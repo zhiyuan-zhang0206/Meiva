@@ -187,7 +187,6 @@ def _message_items(
                 "inbound_compact_summary",
                 content,
                 created_at,
-                kwargs.get("meiva_compact_id"),
                 inputs=inputs,
             )
         ]
@@ -198,7 +197,6 @@ def _message_items(
                 "inbound_compact_request",
                 content,
                 created_at,
-                kwargs.get("meiva_compact_id"),
                 inputs=inputs,
             )
         ]
@@ -383,7 +381,6 @@ def _compact_item(
     kind: Literal["inbound_compact_summary", "inbound_compact_request"],
     content: str,
     created_at: str | None,
-    compact_id: str | None = None,
     *,
     inputs: TimestampPolicy,
 ) -> TimelineItem:
@@ -396,7 +393,6 @@ def _compact_item(
         payload=f"{label}{ts}:\n\n{unwrap_system_note(content)}",
         created_at=created_at,
         inbound_id=None,
-        compact_id=compact_id,
     )
 
 

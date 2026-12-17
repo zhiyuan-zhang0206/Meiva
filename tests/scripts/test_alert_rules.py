@@ -39,7 +39,7 @@ _EXPECTED_UIDS = {
     "meiva-ops-grafana-rule-evaluation-failed",
     "meiva-ops-warning-error-spike",
     "meiva-ops-llm-rate-limit",
-    "meiva-ops-sse-drop-backlog",
+    "meiva-ops-event-log-drop-backlog",
     "meiva-ops-telemetry-queue-loss",
     "meiva-ops-llm-latency-p95",
     "meiva-ops-delivery-stalled-backlog",
@@ -149,7 +149,7 @@ def test_loki_rules_filter_to_prod_cluster_after_json() -> None:
 @pytest.mark.parametrize(
     ("uid", "event_filter"),
     [
-        ("meiva-ops-sse-drop-backlog", 'event_name=~"sse_drop|event_log_drop"'),
+        ("meiva-ops-event-log-drop-backlog", 'event_name="event_log_drop"'),
         ("meiva-ops-delivery-stalled-backlog", 'event_name="delivery_stalled"'),
         ("meiva-ops-llm-rate-limit", 'event_name="llm_provider_error"'),
         ("meiva-ops-llm-billing-quota", 'event_name="llm_provider_error"'),
@@ -168,7 +168,7 @@ def test_event_name_rules_filter_by_event_name(uid: str, event_filter: str) -> N
 
 def test_drop_backlog_rule_unwraps_payload_n() -> None:
     rules = {r["uid"]: r for r in load_rules()}
-    exprs = rule_query_exprs(rules["meiva-ops-sse-drop-backlog"], "loki")
+    exprs = rule_query_exprs(rules["meiva-ops-event-log-drop-backlog"], "loki")
     assert any("unwrap attributes_n" in e for e in exprs), (
         f"R2 must unwrap attributes_n, got:\n{exprs[0]}"
     )
@@ -389,7 +389,7 @@ def test_a_per_agent_rule_groups_by_and_names_its_agent(uid: str) -> None:
 # window, `or vector(0)` keeps it a number when no row carries an agent id, and reduce N is what
 # the summary interpolates.
 _AGENT_COUNT_RULES = (
-    "meiva-ops-sse-drop-backlog",
+    "meiva-ops-event-log-drop-backlog",
     "meiva-ops-delivery-stalled-backlog",
 )
 

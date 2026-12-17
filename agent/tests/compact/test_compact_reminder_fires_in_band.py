@@ -36,13 +36,9 @@ from base.agents.context import MeivaContext
 from base.agents.context.extensions import EMPTY
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
-from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
@@ -278,10 +274,9 @@ async def test_compact_summary_replaces_whole_history_no_tail():
 
 
 @pytest.mark.parametrize("reminded", [False, True])
-async def test_compact_summary_emits_compact_done(
+async def test_compact_summary_logs_compaction_completed(
     reminded: bool,
     loguru_records: LogRecords,
-    live_events: LiveEvents,
 ):
     tid = _TID
     summary = [compact_summary_row(tid, "summary after compact")]
@@ -296,9 +291,7 @@ async def test_compact_summary_emits_compact_done(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
         llm=AsyncMock(),
-        event_publisher=live_events.publisher,
         agent=fixture_slices(default_reader=defaults()),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
     )
@@ -306,8 +299,6 @@ async def test_compact_summary_emits_compact_done(
 
     await claim_node(state, runtime, make_config(tid))
 
-    emitted = await live_events.payloads()
-    assert any('"compact_done"' in e for e in emitted), f"no CompactDone emitted; saw {emitted}"
     [monitoring] = loguru_records.extras(event="compaction_completed")
     assert monitoring | {"msg": None} == {
         "agent_id": tid,

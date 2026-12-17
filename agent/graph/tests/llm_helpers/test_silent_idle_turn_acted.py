@@ -10,7 +10,7 @@ from langgraph.types import Command
 
 from agent.graph.llm.goto import LlmGoto
 from agent.graph.llm.node import llm_node
-from agent.graph.llm.tests.llm_support import ScriptedModel, sink_publisher
+from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.test_llm_helpers import make_runtime
 from agent.messages import exec_output_message
 from agent.state import AgentState
@@ -83,7 +83,6 @@ async def _llm_turn(
         make_runtime(
             resources=hosted_resources,
             llm=_reasoning_only(output_tokens),
-            event_publisher=sink_publisher(),
         ),
         CONFIG,
         rng=_rng(),

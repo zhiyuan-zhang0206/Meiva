@@ -1,7 +1,7 @@
 # meiva:note
 # The decision half of exec result dispatch: which outcome an `ExecResult` is, whether the turn
 # halts, the status and the text handed to the envelope, and which markers the envelope carries.
-# `node.dispatch_exec_result` wraps, logs and announces what this plan says.
+# `node.dispatch_exec_result` wraps and logs what this plan says.
 # meiva:link agent/graph/exec/docs/exec.md
 
 from __future__ import annotations
@@ -49,9 +49,8 @@ class CrashFacts:
 
 
 # meiva:note
-# The outcome of one exec as values; the shell executes it (wrap, log, announce). `writes_back`
-# is False for a compaction halt: claim wipes the history, so no ToolMessage and no ExecOutput
-# follow. `halt_log` words the halt line a lifecycle outcome logs. `boot_failed` marks a child
+# The outcome of one exec as values; the shell executes it (wrap, log). `writes_back`
+# is False for a compaction halt: claim wipes the history, so no ToolMessage follows. `halt_log` words the halt line a lifecycle outcome logs. `boot_failed` marks a child
 # that died before the agent's code ran, the operator-visible boot-failure signal.
 @dataclass(frozen=True)
 class DispatchPlan:

@@ -4,15 +4,6 @@
 reach for: the timeline renderer matches on it and the claim node dispatches
 on it. The Native host claims rows from the agent's own SQLite store and hands them over as
 `ClaimedInbound`.
-
-Wake is Redis pub/sub: `insert_inbound_message` (`base/agents/inbox/insert.py`) and the
-transactionally keyed chat path (`base/agents/inbox/chat_delivery.py`) publish to
-the cluster-scoped channel `<prefix>:inbound:<agent_id>`
-(`base.cluster.inbound_channel`) on every inbound INSERT, and the claim node
-blocks on `RedisInboundListener.wait_one(timeout=...)` (`base/events/live/redis_listener.py`)
-until a publish arrives. There is no module-level channel constant because the
-channel is per-agent and cluster-scoped — a hardcoded prefix would fall outside
-a dev cluster's `&<prefix>:*` redis ACL grant.
 """
 
 from collections.abc import Mapping

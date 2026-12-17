@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 
 from langchain_core.runnables import RunnableConfig
@@ -23,15 +23,11 @@ from agent.llm.errors import (
 from agent.state import BaseAgentState
 from agent.state_channels import CircuitState
 from agent.turn.failure_decision import (
-    abort_message,
     breaker_already_open,
     circuit_reason,
-    provider_recovery,
 )
 from base.agents.context import MeivaContext
 from base.agents.history.delta_read_compat import bind_checkpoint_incarnation
-from base.events.live.bus import EventBus
-from base.events.live.projection import Error
 from base.host.boundary.untyped import object_mapping
 from base.lm.errors import is_retryable_provider_error
 from base.log import logger
@@ -58,51 +54,6 @@ _NO_TURN_END: dict[str, object] = {
     "ended_with_reason": None,
     "turn_end_held_seconds": None,
 }
-
-
-def emit_error_event(
-    ctx: MeivaContext,
-    agent_id: int,
-    content: str,
-    *,
-    error_class: str | None = None,
-    provider: str | None = None,
-    status: int | None = None,
-    reason: str | None = None,
-    blocked: bool = False,
-    recovery: str | None = None,
-    deferred: list[Error] | None = None,
-) -> None:
-    """Best-effort single Error event to the frontend SSE channel.
-
-    A context built without a publisher (an embedding caller) has no channel, so the event
-    is dropped; a failing emit is logged, never raised over the original exception.
-    Hosted failures defer the same typed payload until their durable settlement.
-    """
-    publisher = ctx.event_publisher
-    if publisher is None:
-        return
-    try:
-        error = Error(
-            agent_id=agent_id,
-            content=content,
-            error_class=error_class,
-            provider=provider,
-            status=status,
-            reason=reason,
-            blocked=blocked,
-            recovery=recovery,
-        )
-        if deferred is not None:
-            deferred.append(error)
-        else:
-            publisher.emit(error.model_dump_json())
-    except Exception:
-        # Reporting must not mask the original exception.
-        logger.opt(exception=True).warning(
-            "emitting the turn Error event for agent {} failed; the frontend does not see it",
-            agent_id,
-        )
 
 
 def _open_breaker(
@@ -158,10 +109,9 @@ def _apply_provider_failure(
 
 
 # meiva:note
-# Abort the turn, report the error, and wait for new input.
+# Abort the turn, log the error, and wait for new input.
 # A provider rejection opens the checkpoint heartbeat circuit. A fresh explicit chat may retry after
 # the underlying cause is fixed; original code execution is not resumed.
-# emit_reports=False computes state without repeating notifications.
 # `planned_stop` is the host's own fact that an operator's stop or restart is ending it:
 # the abort is then the stop's cut, and the event carries `cause=planned_restart` so the
 # alert can leave it out; any other abort carries no cause.
@@ -173,8 +123,6 @@ async def handle_fatal_llm_error(
     circuit: CircuitState | None,
     planned_stop: bool,
     occurred_at: datetime | None = None,
-    emit_reports: bool = True,
-    deferred: list[Error] | None = None,
 ) -> dict[str, object]:
     logger.opt(exception=exc).error(
         "LLM turn aborted (retry cap exhausted or provider rejected) — "
@@ -192,23 +140,6 @@ async def handle_fatal_llm_error(
         if isinstance(exc, FatalProviderError)
         else None
     )
-    is_blocked_provider_failure = (
-        isinstance(exc, FatalProviderError) and exc.error_class == "permanent"
-    )
-    content = abort_message(f"{type(exc).__name__}: {exc}", blocked=is_blocked_provider_failure)
-    if emit_reports:
-        emit_error_event(
-            ctx,
-            agent_id,
-            content,
-            error_class=getattr(exc, "error_class", None),
-            provider=getattr(exc, "provider", None),
-            status=getattr(exc, "status", None),
-            reason=reason,
-            blocked=is_blocked_provider_failure,
-            recovery=provider_recovery(reason) if reason is not None else None,
-            deferred=deferred,
-        )
     # meiva:note
     # halted=True so the claim node waits for the next inbound instead of re-entering
     # the LLM with the same messages in an infinite loop.
@@ -242,8 +173,8 @@ def graph_config(
 
 
 # meiva:note
-# Invocation errors that settle a hosted turn into `halted=True` with a user-visible `Error`
-# event rather than escaping as an unclassified host crash or late resource failure.
+# Invocation errors that settle a hosted turn into `halted=True` rather than escaping as an
+# unclassified host crash or late resource failure.
 def is_settled_invocation_abort(exc: BaseException) -> bool:
     return isinstance(exc, (FatalLLMStreamError, FatalProviderError, CompactionFailedError)) or (
         isinstance(exc, Exception) and is_retryable_provider_error(exc)
@@ -256,8 +187,6 @@ def is_settled_invocation_abort(exc: BaseException) -> bool:
 class PendingTurnFailure:
     error: FatalLLMStreamError | FatalProviderError | CompactionFailedError
     prepared_update: dict[str, object] | None = None
-    reports_started: bool = False
-    errors: list[Error] = field(default_factory=list[Error])
 
     # meiva:note
     # Whether the aborted turn leaves the agent a crash corpse for the reaper. A failed compaction
@@ -306,33 +235,18 @@ async def settle_turn_failure(
     *,
     planned_stop: bool,
 ) -> None:
-    """Prepare the abort once; its host publishes errors after durable turn settlement."""
+    """Prepare the abort once and settle it into the checkpoint."""
 
     if pending.prepared_update is None:
         exc = pending.error
-        # meiva:note
-        # Read before the reports start: a database-phase timeout that interrupts this read
-        # has reported nothing yet, so its retry still reports.
         circuit = (
             await _read_circuit(graph, config) if isinstance(exc, FatalProviderError) else None
         )
-        # A database-phase timeout can interrupt preparation after a report
-        # committed. Retrying the state calculation must not repeat that wake.
-        emit_reports = not pending.reports_started
-        pending.reports_started = True
         if isinstance(exc, CompactionFailedError):
             logger.warning(
                 "compaction failed — aborting turn, preserving history for the next inbound",
                 event="compact_turn_aborted",
                 agent_id=agent_id,
-            )
-            emit_error_event(
-                ctx,
-                agent_id,
-                f"CompactionFailedError: {exc} The turn was aborted and conversation history "
-                "was preserved. Send a new message to continue, or request compaction again "
-                "after resolving the cause.",
-                deferred=pending.errors,
             )
             pending.prepared_update = {
                 "halted": True,
@@ -344,8 +258,6 @@ async def settle_turn_failure(
                 ctx,
                 agent_id,
                 circuit=circuit,
-                emit_reports=emit_reports,
-                deferred=pending.errors,
                 planned_stop=planned_stop,
             )
     # meiva:note
@@ -363,23 +275,3 @@ async def settle_turn_failure(
     from agent.checkpoint import flush_checkpoint
 
     await flush_checkpoint(checkpointer, agent_id, incarnation=ctx.original_incarnation)
-
-
-async def publish_turn_failure(pending: PendingTurnFailure, bus: EventBus) -> None:
-    """Deliver the prepared live projection after the host proves its fatal cutoff.
-
-    The invocation publisher has already drained and closed. This uses the same
-    owned bus and its finite best-effort transport without restarting a worker.
-    Consume the local reports before awaiting: a retry or cancellation must not
-    duplicate a notification whose transport outcome is unknown.
-    """
-    errors, pending.errors = pending.errors, []
-    for error in errors:
-        try:
-            delivered = await bus.publish_best_effort(error.model_dump_json())
-            if not delivered:
-                logger.warning("settled turn Error for agent {} was not delivered", error.agent_id)
-        except Exception:
-            logger.opt(exception=True).warning(
-                "publishing the settled turn Error for agent {} failed", error.agent_id
-            )

@@ -16,7 +16,7 @@ from collections.abc import Coroutine
 
 from langgraph.types import Command
 
-from agent.graph._callbacks import RedisStreamHandler
+from agent.graph._callbacks import StreamObserver
 from agent.graph.interrupt import (
     ModelInterruptedError,
     interrupt_halt,
@@ -29,7 +29,6 @@ from agent.llm.errors import (
 )
 from agent.nodes import CLAIM
 from base.agents.context import MeivaContext
-from base.events.live.projection import Cancelled
 from base.log import logger
 
 from .goto import LlmGoto
@@ -48,9 +47,6 @@ from .goto import LlmGoto
 #     with an initial SELECT. On context
 #     exit the watcher is cancelled. A missed signal is not lost — it stays a
 #     pending row the claim node dispatches next pass.
-# Notify frontend the turn was aborted — the SSE Cancelled event
-# resets turn-active state and drops the still-streaming partial
-# bubble. emit() is non-blocking (best-effort live view).
 # Clean discard: an interrupted generation is dropped whole, never
 # committed to history. Generating text has no side effects — the
 # honest record is "the user interrupted before I said anything",
@@ -76,19 +72,15 @@ from .goto import LlmGoto
 # instead of exhausting the full backoff budget and dying into
 # terminated. TRANSIENT errors reach the explicit retry predicate;
 # UNKNOWN errors propagate once with their original traceback.
-# finish: flush any remaining partial-JSON code increment + publish
-# LLMDone (frontend reload trigger). Not called on cancel path —
-# partial items wait for the next event reload; LLMDone would make
-# frontend pull state not yet committed, causing misalignment
+# finish: observe the remaining partial-JSON code increment and close the
+# active block's end time. Not called on the cancel path: a cancelled
+# generation is discarded whole.
 async def race_stream_vs_cancel(
     ctx: MeivaContext,
     agent_id: int,
     stream_coro: Coroutine[object, object, None],
-    handler: RedisStreamHandler,
+    handler: StreamObserver,
 ) -> Command[LlmGoto] | None:
-    assert ctx.event_publisher is not None, (  # noqa: S101
-        "race_stream_vs_cancel requires ctx.event_publisher"
-    )
     async with subscribe_interrupt(
         agent_id,
         resources=ctx.hosted_resources,
@@ -96,7 +88,6 @@ async def race_stream_vs_cancel(
         try:
             await interruptible_model(stream_coro, cancel_event)
         except ModelInterruptedError as interrupted:
-            ctx.event_publisher.emit(Cancelled(agent_id=agent_id).model_dump_json())
             logger.info(
                 "[{label}] {body}",
                 label="llm-cancelled",

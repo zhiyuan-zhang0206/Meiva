@@ -163,8 +163,8 @@ def launched_identity() -> None:
 
 
 # meiva:note
-# The context a launched script builds from a lite configuration carries the bus as a factory: the
-# build itself loads no bus, redis, psycopg or full-configuration module.
+# The context a launched script builds from a lite configuration loads no redis, psycopg or
+# full-configuration module.
 def launched_context_stays_cold() -> None:
     import json
 
@@ -172,12 +172,10 @@ def launched_context_stays_cold() -> None:
 
     context = boot.launched_context(env={"MEIVA_AGENT_ID": "7"})
     assert context is not None
-    heavy = ("base.events.live.bus", "psycopg", "pydantic_settings", "redis")
+    heavy = ("psycopg", "pydantic_settings", "redis")
     print(
         json.dumps(
             {
-                "eager_bus": context.bus is not None,
-                "bus_factory": context.bus_factory is not None,
                 "loaded": sorted(m for m in heavy if m in sys.modules),
             }
         )

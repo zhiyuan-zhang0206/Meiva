@@ -18,7 +18,7 @@
 - **HTTP/RPC API contracts** (`base/api_contracts/`): gateway↔cli HTTP response types (`ConfigFieldView`/`ConfigSectionView` etc.), route idempotency declarations (`contracts.py`). Operations own the runner RPC envelope (`ops/rpc_schemas/op_envelope.py`). Route templates are converted per lookup and rely on Python's `re.compile` pattern cache without an additional application cache.
 - **Converge status files** (`base/host/converge/_status_file.py`): shared JSON/file framing for screen capture and accessibility status; each caller owns its state and notice text.
 - **Configuration & bootstrapping** ([Configuration and Bootstrap](configuration/configuration.md)): per-domain runtime settings, settings-free field metadata, bootstrap, transport-encryption precondition, and `.env` writes.
-- **Infrastructure utilities** (`base/db/__init__.py`, `base/agents/inbox/chat_delivery.py`, `base/events/live/redis_client.py`, `base/pg_*.py`): Postgres/Redis client wrappers, the transaction-level message identity, the never-raise publish primitive, the streaming live events, and the long-lived pub/sub listener — [Base — infrastructure utilities](infrastructure-utilities.md).
+- **Infrastructure utilities** (`base/db/__init__.py`, `base/agents/inbox/chat_delivery.py`, `base/pg_*.py`): database client wrappers and the transaction-level message identity — [Base — infrastructure utilities](infrastructure-utilities.md).
 - **Canonical Python lock** (`base/toolchain/python_lock.py`): stdlib-only source validation used by the packaged installer and the dependency-free CI lint entry point; see [Locked Python Installation](../../cli/docs/python-install.md).
 - **Installation & paths** (`base/paths/__init__.py`, `base/toolchain/editable_install.py`, `base/host/private_storage.py`): `$MEIVA_HOME` path resolution, and the read-only editable-install inspection: verifies interpreter records and refuses on a violation, caching results per source root to avoid repeated disk traversals. Also provides owner-only storage with atomic local bytes writes for secrets and uploads — see the child nodes below.
 - **Process supervision**: native service/orchestration/agent sessions, agent shells held by the pty-sessions service, start-serving readiness gating, and daemon health/liveness — [Process Supervision](../sessions/docs/process-supervision.md).
@@ -37,8 +37,6 @@ The base-layer public entry points: [Base Library Entry Points](entry-points.md)
 
 ## Notes
 
-- **Notifications** (`base/events/notifications/`): one delivery decision behind every
-  transport.
 - `base/host/system/macos_firewall.py` — declarative macOS Application Firewall manifest,
   audit, status renderer, and rootless-first reconciliation with bounded
   `sudo -n` / manual-command fallback; see

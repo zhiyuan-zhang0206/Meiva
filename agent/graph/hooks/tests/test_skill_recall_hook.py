@@ -37,11 +37,8 @@ from base import paths
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import EMPTY
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
 from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import (
     Decision,
@@ -141,7 +138,6 @@ def _runtime(
                 },
                 default_reader=defaults(),
             ),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=catalog,
             provider_keys=inert_keys(catalog),
             clock_factory=system_clock,

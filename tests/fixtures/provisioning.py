@@ -11,8 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from base.clock import SYSTEM_TIMERS
-from base.clock.tests.seeded_rng import seeded_rng
 from base.native_process.loaded_commit import LoadedCommit
 from tests._os_jobs import host_meiva_os_jobs
 from tests.fixtures.env_bootstrap import (
@@ -187,10 +185,3 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     _fail_on_leaked_os_jobs(session)
     _fail_on_runaway_memory(session)
     shutil.rmtree(TEST_MEIVA_HOME, ignore_errors=True)
-
-
-@pytest.fixture
-def event_bus():
-    from base.events.live.bus import EventBus
-
-    return EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS)

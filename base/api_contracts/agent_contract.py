@@ -24,7 +24,6 @@ Error wire protocol:
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -622,21 +621,6 @@ class TurnFailureReport(Protocol):
 # Scoped checkpoint reader factory bound to one admitted turn's recovery scope.
 class ReconstructionScope[SaverT](Protocol):
     def reader(self) -> SaverT: ...
-
-
-# meiva:note
-# Lifecycle of the event publisher owned by one hosted turn invocation.
-class DrivenEventPublisher(Protocol):
-    def start(self, task_group: asyncio.TaskGroup, /) -> Awaitable[object]: ...
-
-    def aclose(self) -> Awaitable[object]: ...
-
-
-# meiva:note
-# Context surface required by the hosted invocation publisher driver.
-class DrivenContext(Protocol):
-    @property
-    def event_publisher(self) -> DrivenEventPublisher | None: ...
 
 
 @dataclass(frozen=True, slots=True)

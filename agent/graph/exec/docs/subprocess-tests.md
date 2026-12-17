@@ -17,6 +17,4 @@ Real-child tests hand the spawn its environment and working directory as a
 `ParentFacts` (`process_inputs.real_parent`), so the isolation checks (a stale
 `PYTHONPATH`, a foreign cwd, ignored encoding variables) change the value, not the
 test process. They also drop the editable-install guard (`source_root=None`):
-the guard's own tests cover it. Streaming and keepalive checks read the published
-events back from a real subscriber in `test_exec_subprocess_live_events.py`
-(`live_capture.py`).
+the guard's own tests cover it.

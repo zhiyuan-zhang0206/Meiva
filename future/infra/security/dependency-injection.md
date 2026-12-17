@@ -26,7 +26,7 @@ supplies the package doors and the shrink-only baseline practice the enforcement
   the turn identity is still bound in a ContextVar.
 - **`MeivaContext`** (`base/agents/context/__init__.py`) is LangGraph's per-run context. The
   host builds one per turn in `services/agent_runner/agent_host/host.py` with the handles (model,
-  event publisher, database pool, `Database`, `EventBus`) and the agent's resolved
+  database pool, `Database`) and the agent's resolved
   `AgentSlices` (`base/host/env/agent_slices.py`); graph code reads
   `runtime.context.agent`.
 - **One compiled graph** is shared by every agent in a host
@@ -301,20 +301,8 @@ and the clock; the endpoint table is indexed by service name, a daemon taking on
   entry points of the commands and probes that read a daemon's row (agent pause, cluster pause,
   lifecycle, cluster status, roster, machine registration). Those entry points
   are their own roots; threading the table through them is not done.
-- **Done, the event bus** (`base/events/live/bus.py`): `EventBusConfig` (Redis URL, events
-  channel) is read once, by `EventBus.from_settings()`; the handle gives `async_redis()` (one
-  shared client per event loop), `open_async_redis()`, `sync_redis()` and the never-raise
-  `publish_best_effort` / `publish_best_effort_sync` on the events channel (or a named one). The
-  transport (resilience kwargs, auth retry, publish discipline) stays in `redis_client`, which
-  no longer reads the settings; `get_async_redis`, `sync_redis` and the module-level publishes
-  are gone. The announce hints (`announce.publish_*`) and the ops lifecycle event publishes take
-  the bus as their first argument. A daemon root builds one bus and passes it down; the gateway
-  builds `app.state.bus` in the lifespan and its handlers read it from `request`. The
-  `ambient-bus` rule fails `EventBus.from_settings()` outside the modules named in `BUS_PACKAGES`
-  (the daemon roots of agent host, delivery watchdog, heartbeat and TTL reaper, the
-  CLI health probe, and no root at all in `gateway/events`, `gateway/alerts`, `gateway/routers`).
-  Library code (`base/agents`, `ops`, `agent/ownership`, the fleet plugin) builds its own bus at
-  the call; threading one through those call chains is not done.
+- **Removed, the event bus**: the in-process live-events `EventBus` was deleted with
+  `base/events`; there is no bus handle to inject.
 - **Done, the clock** (`base/clock`): `ClockConfig` (the cluster timezone name, the authoritative
   name when this process holds one, the message-timestamp weekday flag) is read once, by
   `Clock.from_settings()`; the handle gives `timezone`, `authoritative_timezone`, `zone()` (None =

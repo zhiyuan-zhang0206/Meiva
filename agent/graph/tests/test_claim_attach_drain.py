@@ -13,18 +13,14 @@ from langgraph.runtime import Runtime
 from agent.graph._attach_drain import build_attach_drain
 from agent.graph._attach_merge import merge_attachments
 from agent.graph.claim.node import claim_node_impl
-from agent.graph.llm.tests.llm_support import sink_publisher
 from agent.nodes import CLAIM
 from agent.state import AttachEntry, AttachState, BaseAgentState
 from base.agents.context import MeivaContext
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.tests.langgraph_views import command_update
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_sequence
 from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES
@@ -41,9 +37,7 @@ def _write_png(path: Path) -> None:
 def _context(model_name: str) -> MeivaContext:
     return MeivaContext(
         llm=cast("BaseChatModel", SimpleNamespace(model_name=model_name)),
-        event_publisher=sink_publisher(),
         agent=fixture_slices(default_reader=defaults()),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
     )

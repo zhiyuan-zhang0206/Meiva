@@ -19,9 +19,7 @@ instead of blocking, and patching one of the globals cannot silently reach a loo
 that already bound its default. `idempotent=False` runs exactly once, and a final
 failure stays visible through `on_final_failure` or the raised exception; silent
 loss is structurally impossible. Bootstrap fetches use this owner; `base/lm/call`
-and the Redis listener keep dedicated loops with their own consumer semantics, and
-the remaining Redis audit is a
-[future item](../../../future/infra/engineering/retry-consumer-contracts.md).
+keeps a dedicated loop with its own consumer semantics.
 
 `jittered` samples the process phase and random noise; `jitter_delay` owns the
 mode arithmetic and nonnegative clamp from explicit numeric values. The existing

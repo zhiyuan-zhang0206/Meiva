@@ -82,11 +82,6 @@ class TimelineItem(BaseModel):
     source_message_id: str | None = None
     source_inbound_id: int | None = None
     source_block_idx: int | None = None
-    # The compact run this item belongs to (None elsewhere): a forced/auto
-    # compact's summary message carries `meiva_compact_id`, pairing the item
-    # with the live compact_started / compact_finished events (ticking
-    # "Compacting" block → summary item handoff on the frontend).
-    compact_id: str | None = None
     reasoning_tokens: int | None = None
     measured_duration_ms: int | None = Field(default=None, exclude=True)
     # Whether the frontend chip shows this item's wall-clock ts. True everywhere
