@@ -159,14 +159,6 @@ def test_extract_fallback_to_content_reasoning_blocks():
     assert extract_reasoning_tokens(usage, content=content) == max(1, 17 // 3)
 
 
-def test_extract_total_reasoning_chars_takes_precedence():
-    """When total_reasoning_chars is given, it wins over content scanning."""
-    content = [{"type": "thinking", "thinking": "short"}]
-    usage = cast(UsageMetadata, {"input_tokens": 100, "output_tokens": 50})
-    # total_reasoning_chars=99 → 33 tokens, content=5 chars → 1 token
-    assert extract_reasoning_tokens(usage, content=content, total_reasoning_chars=99) == 33
-
-
 def test_extract_none_usage_returns_zero_unless_fallback():
     """None usage_metadata → no fallback (no LLM call happened)."""
     assert extract_reasoning_tokens(None) == 0

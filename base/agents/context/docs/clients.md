@@ -31,13 +31,4 @@ back to process settings.
 A ClientSet closes every client it builds; its constructors' builders are the only way a client
 enters it.
 
-## The event bus
-
-The cluster event bus is not a client of the set: a root that already holds one passes it as
-`MeivaContext.bus`; a root that must stay off the Redis stack at start (an exec child, a script an
-agent launched, a schedule runner) passes `bus_factory=deferred_event_bus(rng=rng, timers=timers)` (from `base.agents.context`) instead.
-The first `require_bus()` builds one `EventBus` over the root's own data-plane configuration, drawing
-its retry jitter from the root's generator, and every later call answers that bus. A context with
-neither refuses at the call that needed a bus.
-
 Parent: [agent contracts](../../docs/agents.md).

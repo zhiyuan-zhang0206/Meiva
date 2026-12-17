@@ -30,15 +30,11 @@ from base.agents.context import AgentIdentity, MeivaContext
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.lifecycle_text import interrupt_note
 from base.agents.tests.langgraph_views import command_update, update_messages
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
-from base.events.live.publisher import AgentEventPublisher
-from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
-from base.host.boundary.untyped import object_mapping, object_of
+from base.host.boundary.untyped import object_of
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources
@@ -81,7 +77,6 @@ def _runtime(
     model: object,
     *,
     hosted_resources: HostedTurnResources,
-    event_publisher: AgentEventPublisher,
     inbox: Sequence[list[ClaimedInbound]] = (),
 ) -> Runtime[MeivaContext]:
     pending = deque(inbox)
@@ -97,12 +92,10 @@ def _runtime(
         hosted_resources=hosted_resources,
         llm=cast(BaseChatModel, model),
         rng=seeded_rng(),
-        event_publisher=event_publisher,
         agent=fixture_slices(
             {"auto_compact_fraction": 1e-6, "compact_reminder_fraction": 1e-6},
             default_reader=defaults(),
         ),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
         commands=CommandCatalog.system(
@@ -122,7 +115,6 @@ def _runtime(
 )
 async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     hosted_resources: HostedTurnResources,
-    live_events: LiveEvents,
     kind: StopKind,
     expected: dict[str, bool],
 ) -> None:
@@ -137,7 +129,6 @@ async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     runtime = _runtime(
         model,
         hosted_resources=stops.bind(hosted_resources),
-        event_publisher=live_events.publisher,
     )
     invocation = asyncio.create_task(
         llm_node(
@@ -160,14 +151,6 @@ async def test_auto_compaction_cancels_at_llm_node_without_replacing_context(
     assert state.compact.version == 4
     assert state.context_reset.tail == []
     assert state.messages[0].content == "uncompacted original work " * 30
-    compact_events = [
-        event
-        for event in map(object_mapping, await live_events.events())
-        if str(event["role"]).startswith("compact_")
-    ]
-    assert [event["role"] for event in compact_events] == ["compact_started", "compact_finished"]
-    assert compact_events[1]["status"] == "replaced"
-    assert compact_events[0]["compact_id"] == compact_events[1]["compact_id"]
 
 
 def _round_tripped(messages: Sequence[BaseMessage]) -> list[BaseMessage]:
@@ -192,7 +175,6 @@ def _apply[N](state: AgentState, command: Command[N]) -> AgentState:
 @pytest.mark.parametrize("marker", ["compact_summary", "compact_request"])
 async def test_compaction_returns_through_claim_then_generates_before_compacting_again(
     hosted_resources: HostedTurnResources,
-    live_events: LiveEvents,
     marker: str,
 ) -> None:
     model = ScriptedModel(
@@ -208,7 +190,6 @@ async def test_compaction_returns_through_claim_then_generates_before_compacting
     runtime = _runtime(
         model,
         hosted_resources=hosted_resources,
-        event_publisher=live_events.publisher,
         inbox=[[_interrupt_note(1, tid)], [_chat(2, tid, "continue")]],
     )
     state = AgentState(messages=[HumanMessage(content="old work " * 100)], halted=False)

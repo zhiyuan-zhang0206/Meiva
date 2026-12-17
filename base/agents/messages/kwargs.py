@@ -107,7 +107,6 @@ class MeivaMessageKwargs(TypedDict, total=False):
     meiva_inbound_body_start: int
     meiva_created_at: str
     meiva_picked_up_at: str
-    meiva_compact_id: str
     meiva_image_urls: list[str]
     meiva_image_dimensions: list[dict[str, int] | None]
     meiva_image_uploads: list[dict[str, object]]

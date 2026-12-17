@@ -62,12 +62,8 @@ Every completed turn marks the agent's activity on the host's turn-progress cloc
 Post-stream finalization (`_finalize_turn_observability`) stamps
 `meiva_created_at` and str-keyed per-block timing (`meiva_reasoning_ms_by_block` /
 `meiva_code_ms_by_block`; `base/agents/history/timeline.py` reads them back),
-logs `llm_usage`, and emits the live `TokenUsage` SSE — accurate only once the
-stream completed. Retry lives in the node, not a graph-level policy (the host's
-single graph serves every agent), and the wait clips to the budget the settled
-attempt recorded on the exception (`RETRY_REMAINING_ATTR`). Streaming item ids
-use `msg_idx` (the message count at node entry) plus the block index,
-reproducing the gateway timeline endpoint's id for the same committed
-AIMessage, so the frontend merges by stable key instead of a timestamp
-heuristic. An empty stream returns an empty message to `before_exec`
+and logs `llm_usage` — accurate only once the stream completed. Retry lives in
+the node, not a graph-level policy (the host's single graph serves every agent),
+and the wait clips to the budget the settled attempt recorded on the exception
+(`RETRY_REMAINING_ATTR`). An empty stream returns an empty message to `before_exec`
 (historical behavior).

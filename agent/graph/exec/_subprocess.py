@@ -55,9 +55,9 @@ from ._child_boundary import (
 )
 from ._guard import inspection_refusal, violation_refusal
 from ._output_pipe import ExecOutputPipe
-from ._poll import Stop, plan_poll
+from ._poll import Stop, poll_stop
 from ._result import ExecCrashed, ExecResult
-from ._stream import ExecOutputChunkPublisher, StreamingTextIO
+from ._stream import StreamingTextIO
 
 # Same cadence as the old worker-thread poll loop: near-free, and cancel /
 # timeout response latency stays <= 50ms + signal delivery.
@@ -128,43 +128,26 @@ def _leader_exited(leader: psutil.Process) -> bool:
 
 
 # meiva:note
-# Poll every 50ms and publish chunks. Signals SIGINT to the group on cancel and
-# SIGTERM on deadline. Returns (cancelled, timed_out); on a same-tick race cancel wins.
-# What each beat does is `plan_poll`'s decision.
+# Poll every 50ms. Signals SIGINT to the group on cancel and SIGTERM on deadline. Returns
+# (cancelled, timed_out); on a same-tick race cancel wins. Each beat's stop is `poll_stop`'s decision.
 async def _poll_child(
     domain: ExecProcessDomain,
     leader: psutil.Process,
-    stream: StreamingTextIO,
-    chunk_publisher: ExecOutputChunkPublisher | None,
     cancel_event: asyncio.Event,
     timeout: float,
     reader: ExecOutputPipe,
     timers: Timers,
 ) -> tuple[bool, bool]:
-    started = timers.monotonic()
-    deadline = started + timeout
-    last_activity = started
+    deadline = timers.monotonic() + timeout
     while not _leader_exited(leader):
         reader.pump()
-        pending = stream.take_pending() if chunk_publisher is not None else ""
-        now = timers.monotonic()
-        plan = plan_poll(
-            pending=bool(pending),
-            now=now,
-            last_activity=last_activity,
-            deadline=deadline,
-            cancel_requested=cancel_event.is_set(),
+        stop = poll_stop(
+            now=timers.monotonic(), deadline=deadline, cancel_requested=cancel_event.is_set()
         )
-        if chunk_publisher is not None and plan.forward:
-            chunk_publisher.publish(pending)
-            last_activity = now
-        elif chunk_publisher is not None and plan.keepalive:
-            chunk_publisher.keepalive()
-            last_activity = now
-        if plan.stop is Stop.CANCEL:
+        if stop is Stop.CANCEL:
             domain.signal(signal.SIGINT)
             return True, False
-        if plan.stop is Stop.DEADLINE:
+        if stop is Stop.DEADLINE:
             domain.signal(signal.SIGTERM)
             return False, True
         await timers.asleep(_POLL_INTERVAL_S)
@@ -244,7 +227,6 @@ async def _run_local_child(
     result_path: Path,
     timeout: float,
     stream: StreamingTextIO,
-    chunk_publisher: ExecOutputChunkPublisher | None,
     cancel_event: asyncio.Event,
     config_overlay: dict[str, object] | None,
     timers: Timers,
@@ -273,18 +255,13 @@ async def _run_local_child(
             reader = ExecOutputPipe(proc, stream, timers)
             reader.watch()
             cancelled, timed_out = await _poll_child(
-                domain, leader, stream, chunk_publisher, cancel_event, timeout, reader, timers
+                domain, leader, cancel_event, timeout, reader, timers
             )
         if cancelled or timed_out:
             await _await_leader_exit(domain, leader, timers, agent_id)
         _close_domain(domain)
         await reader.finish(_OUTPUT_DRAIN_TIMEOUT_S)
         _close_output(reader)
-
-        if chunk_publisher is not None:
-            pending = stream.take_pending()
-            if pending:
-                chunk_publisher.publish(pending)
 
         return proc.returncode, cancelled, timed_out
     except BaseException as original:
@@ -320,7 +297,6 @@ async def run_in_subprocess(
     context: MeivaContext,
     cancel_event: asyncio.Event,
     timeout: float,
-    chunk_publisher: ExecOutputChunkPublisher | None = None,
     *,
     accumulation_max_chars: int,
     parent: ParentFacts,
@@ -363,7 +339,6 @@ async def run_in_subprocess(
             result_path=result_path,
             timeout=timeout,
             stream=stream,
-            chunk_publisher=chunk_publisher,
             cancel_event=cancel_event,
             config_overlay=config_overlay,
             timers=clock,

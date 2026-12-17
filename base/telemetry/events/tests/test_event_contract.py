@@ -116,7 +116,6 @@ _DECLARED_PAYLOAD_KEYS = {
         "cost_usd_exact",
         "complete",
     ),
-    "sse_drop": ("kind", "n"),
     "spawn": ("machine", "fork_from", "fork_checkpoint"),
     "sdk_call": ("fn", "duration", "sample_rate", "detail"),
     "node_exit": ("count", "nodes"),

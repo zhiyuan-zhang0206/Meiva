@@ -186,9 +186,6 @@ class MeivaRuntimeSession:
                 try:
                     result = await self._run(submission.sequence)
                     submission.result = result
-                except Exception as error:
-                    self._report_error(error)
-                    raise
                 finally:
                     self._hooks.flush_node_logs(self._agent_id)
                 raw_seal = result.get(NATIVE_CHECKPOINT_CHANNEL) if not callable(result) else None
@@ -218,23 +215,19 @@ class MeivaRuntimeSession:
             raise ValueError("Native reconciliation requires the original observation")
         if submission.completion is not None:
             return submission.completion
-        try:
-            result = submission.result
-            if callable(result):
-                completion = await result(planned_stop=planned_stop)
-            else:
-                await self._flush(result)
-                restart = bool(result["restart_requested"])
-                completion = NativeCompletion(
-                    lifecycle_requested=bool(result["exit_requested"]) or restart,
-                    restart_resumes=restart_resumes_turn(result),
-                    idle=bool(result["turn_idle"]),
-                )
-            submission.completion = completion
-            return completion
-        except Exception as error:
-            self._report_error(error)
-            raise
+        result = submission.result
+        if callable(result):
+            completion = await result(planned_stop=planned_stop)
+        else:
+            await self._flush(result)
+            restart = bool(result["restart_requested"])
+            completion = NativeCompletion(
+                lifecycle_requested=bool(result["exit_requested"]) or restart,
+                restart_resumes=restart_resumes_turn(result),
+                idle=bool(result["turn_idle"]),
+            )
+        submission.completion = completion
+        return completion
 
     async def _flush(self, result: dict[str, object]) -> None:
         await flush_checkpoint(
@@ -242,14 +235,6 @@ class MeivaRuntimeSession:
         )
         seed_latest_checkpoint_messages(self._checkpoints.reconstruction, result.get("messages"))
         await self._hooks.link_trace(self._checkpoints.graph, self._ctx, self._agent_id)
-
-    def _report_error(self, error: Exception) -> None:
-        self._hooks.emit_error(
-            self._ctx,
-            self._agent_id,
-            f"{type(error).__name__}: {error}",
-            error_class=type(error).__name__,
-        )
 
     def interrupt(self, request: StopRequest) -> bool:
         turn = self._ctx.native_turn

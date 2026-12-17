@@ -666,9 +666,6 @@ root = "base/config/domains/tests"
 root = "base/config/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/events/live/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/host/db_authority/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1079,11 +1076,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/db"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/events"
 reportAny = "error"
 reportExplicitAny = "error"
 

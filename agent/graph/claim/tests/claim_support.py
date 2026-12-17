@@ -2,10 +2,9 @@
 
 import os
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import MagicMock
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models.base import LanguageModelInput
@@ -23,14 +22,8 @@ from base.agents.context import MeivaContext
 from base.agents.context.extensions import EMPTY, ExtensionRegistry
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
-from base.events.live.publisher import AgentEventPublisher
-from base.host.boundary.fields import str_field
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.providers.registry import build_model_catalog
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home, resolve_meiva_home
@@ -42,7 +35,6 @@ __all__ = [
     "scalar_int",
     "scripted_inbox",
     "thread_config",
-    "timeline_items",
 ]
 
 
@@ -91,21 +83,6 @@ def make_fake_llm(summary: str = "synthetic compaction summary") -> SummaryModel
     return SummaryModel(summary=summary)
 
 
-def snapshot_items(events: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
-    found: list[Mapping[str, object]] = []
-    for event in events:
-        items = event.get("items", [])
-        assert is_object_list(items)
-        for item in items:
-            assert is_object_dict(item)
-            found.append(item)
-    return found
-
-
-def timeline_items(events: Sequence[Mapping[str, object]]) -> dict[str, Mapping[str, object]]:
-    return {str_field(item, "item_id"): item for item in snapshot_items(events)}
-
-
 def scalar(row: tuple[object, ...] | None) -> object:
     assert row is not None
     return row[0]
@@ -119,13 +96,10 @@ def scalar_int(row: tuple[object, ...] | None) -> int:
 
 # meiva:note
 # Assembles a claim Runtime borrowing the test SDK root's clients and machine. It carries no Native
-# inbox, so the claim node takes the container early-return path. SSE fan-out goes through `ctx.event_publisher.emit`; the
-# default is a sink so the node's `assert ctx.event_publisher` passes, and a test that reads the
-# published events passes `live_events.publisher`.
+# inbox, so the claim node takes the container early-return path.
 def make_runtime(
     *,
     llm: BaseChatModel | None = None,
-    event_publisher: AgentEventPublisher | None = None,
     extensions: ExtensionRegistry = EMPTY,
     agent_id: int | None = None,
     timestamps_enabled: bool | None = None,
@@ -143,7 +117,6 @@ def make_runtime(
         original_incarnation=retained.original_incarnation,
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
         llm=llm if llm is not None else make_fake_llm(),
-        event_publisher=event_publisher if event_publisher is not None else MagicMock(),
         agent=fixture_slices(
             default_reader=(
                 defaults()
@@ -153,7 +126,6 @@ def make_runtime(
         ),
         clock_factory=system_clock,
         extensions=extensions,
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         commands=CommandCatalog.system(
             skills=list, home=meiva_home(), read_field=lambda _domain, _field: True

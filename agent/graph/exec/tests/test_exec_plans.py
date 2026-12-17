@@ -9,7 +9,7 @@ from agent.graph.exec._dispatch import (
     crashed_no_output_body,
     plan_dispatch,
 )
-from agent.graph.exec._poll import KEEPALIVE_INTERVAL_S, Stop, plan_poll
+from agent.graph.exec._poll import Stop, poll_stop
 from agent.graph.exec._result import (
     ExecCancelled,
     ExecChildError,
@@ -148,61 +148,26 @@ def test_the_empty_crash_body_forms() -> None:
 
 
 def _beat(
-    *,
-    pending: bool = False,
-    now: float = 0.0,
-    last_activity: float = 0.0,
-    deadline: float = 100.0,
-    cancel_requested: bool = False,
-):
-    return plan_poll(
-        pending=pending,
-        now=now,
-        last_activity=last_activity,
-        deadline=deadline,
-        cancel_requested=cancel_requested,
-    )
+    *, now: float = 0.0, deadline: float = 100.0, cancel_requested: bool = False
+) -> Stop | None:
+    return poll_stop(now=now, deadline=deadline, cancel_requested=cancel_requested)
 
 
 def test_a_quiet_beat_inside_the_deadline_only_waits() -> None:
-    plan = _beat(now=0.1)
-
-    assert (plan.forward, plan.keepalive, plan.stop) == (False, False, None)
-
-
-def test_accumulated_text_is_forwarded_and_needs_no_keepalive() -> None:
-    plan = _beat(pending=True, now=10.0, last_activity=0.0)
-
-    assert (plan.forward, plan.keepalive) == (True, False)
-
-
-def test_a_silent_exec_is_kept_alive_from_the_keepalive_interval_on() -> None:
-    assert not _beat(now=KEEPALIVE_INTERVAL_S - 0.01).keepalive
-    assert _beat(now=KEEPALIVE_INTERVAL_S).keepalive
-
-
-def test_real_output_restarts_the_keepalive_interval() -> None:
-    last_activity = 0.75
-
-    assert not _beat(now=1.24, last_activity=last_activity).keepalive
-    assert _beat(now=1.25, last_activity=last_activity).keepalive
+    assert _beat(now=0.1) is None
 
 
 def test_the_deadline_stops_the_run_only_once_passed() -> None:
-    assert _beat(now=100.0, deadline=100.0).stop is None
-    assert _beat(now=100.01, deadline=100.0).stop is Stop.DEADLINE
+    assert _beat(now=100.0, deadline=100.0) is None
+    assert _beat(now=100.01, deadline=100.0) is Stop.DEADLINE
 
 
 def test_a_cancel_stops_the_run() -> None:
-    assert _beat(cancel_requested=True).stop is Stop.CANCEL
+    assert _beat(cancel_requested=True) is Stop.CANCEL
 
 
-@pytest.mark.parametrize("pending", [False, True])
-def test_cancel_outranks_the_deadline_on_the_same_beat(pending: bool) -> None:
-    plan = _beat(pending=pending, now=200.0, deadline=100.0, cancel_requested=True)
-
-    assert plan.stop is Stop.CANCEL
-    assert plan.forward is pending
+def test_cancel_outranks_the_deadline_on_the_same_beat() -> None:
+    assert _beat(now=200.0, deadline=100.0, cancel_requested=True) is Stop.CANCEL
 
 
 def _parent(

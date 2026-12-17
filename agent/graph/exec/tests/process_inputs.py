@@ -9,16 +9,11 @@ from langgraph.runtime import Runtime
 
 from agent.execution.protocol import ResultPayload
 from agent.graph.exec._child_boundary import ParentFacts
-from agent.graph.exec.node import ExecDone, ExecOutputChunkPublisher, ExecResult
+from agent.graph.exec.node import ExecDone, ExecResult
 from base.agents.context import MeivaContext
 from base.agents.sdk.operation_ids import ExecutionIdentity
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
-from base.events.live.publisher import AgentEventPublisher
-from base.events.live.tests.live_capture import idle_publisher
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
@@ -31,7 +26,6 @@ class ProcessCall:
     code: str
     context: MeivaContext
     cancel_event: asyncio.Event
-    chunks: ExecOutputChunkPublisher
     state: Mapping[str, object]
     config_overlay: dict[str, object]
 
@@ -52,13 +46,12 @@ class ScriptedExecProcess:
         code: str,
         context: MeivaContext,
         cancel_event: asyncio.Event,
-        chunks: ExecOutputChunkPublisher,
         *,
         state: Mapping[str, object],
         config_overlay: dict[str, object],
         execution_identity: ExecutionIdentity | None = None,
     ) -> Awaitable[Outcome]:
-        call = ProcessCall(code, context, cancel_event, chunks, state, config_overlay)
+        call = ProcessCall(code, context, cancel_event, state, config_overlay)
         return self.answer(call, next(self.outcomes))
 
     async def answer(self, call: ProcessCall, outcome: Outcome) -> Outcome:
@@ -123,16 +116,13 @@ def real_parent(
 def exec_runtime(
     *,
     hosted_resources: HostedTurnResources | None = None,
-    event_publisher: AgentEventPublisher | None = None,
     agent: AgentSlices | None = None,
 ) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
             meiva_home=resolve_meiva_home(),
             hosted_resources=hosted_resources,
-            event_publisher=event_publisher or idle_publisher(),
             agent=agent or fixture_slices(default_reader=defaults()),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=build_model_catalog(home=meiva_home()),
             clock_factory=system_clock,
         )

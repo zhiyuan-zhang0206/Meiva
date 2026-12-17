@@ -13,7 +13,7 @@ by the batch-claim / kind-dispatch / lifecycle-routing axes, behavior preserved)
 - `_routing.py`   — lifecycle routing: ClaimGoto vocabulary + batch winner resolution
 - `_dispatch.py`  — per-kind dispatch: batch state, lifecycle markers, handlers, dispatch loop
 - `_decide.py`    — decision: post-dispatch short-circuit rules → single Command
-- `_present.py`   — display: SSE publishing for the frontend timeline
+- `_present.py`   — display: the claimed chat inputs the host observes
 
 Pipeline (see claim_node_impl): container early-return → host claim →
 idle wait (if halted / no conversation) → routing → dispatch → decide → END
@@ -68,10 +68,7 @@ from ._dispatch import (
 # here so existing `from agent.graph.claim.node import ...` call sites (tests)
 # keep working unchanged. New code should import from the submodule that owns them.
 from ._dispatch import handle_heartbeat as handle_heartbeat
-from ._present import (
-    observe_claimed_inputs,
-    publish_inbound_committed,
-)
+from ._present import observe_claimed_inputs
 from ._routing import ClaimGoto, resolve_routing
 from .turn_end import settle_turn_end, with_native_checkpoint
 
@@ -179,7 +176,6 @@ async def settle_claimed_batch(
     st = BatchState()
     await dispatch_batch(ctx, state, agent_id, batch, routing, st)
     observe_claimed_inputs(ctx, state, st.new_msgs)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
-    await publish_inbound_committed(ctx, agent_id, st.committed_chat_ids)
     outcome = await decide(ctx, state, agent_id, st, routing)
     turn = ctx.native_turn
     if turn is not None:
@@ -217,8 +213,6 @@ async def claim_node(
     require_native_harness(runtime.context.harness)
     agent_id = agent_id_from_config(config)
     flush_node_exit_aggregate(agent_id)
-    event_publisher = runtime.context.event_publisher
-    assert event_publisher is not None, "claim_node requires ctx.event_publisher"  # noqa: S101
     async with node_lifecycle(
         CLAIM,
         messages=state.messages,

@@ -2,7 +2,7 @@
 
 The compiled graph binds one immutable `SubprocessExecProcess` through a required
 `ExecProcess.run` operation. Each invocation supplies its own context, state,
-overlay, cancellation event and output publisher. The node captures overlay before
+overlay and cancellation event. The node captures overlay before
 subscribing to durable interrupts and retains shield timeout, cancellation
 attribution and payload validation. The operation returns the existing result
 sum and raw envelope; unknown SDK tally remains absent, while an empty tally

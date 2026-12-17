@@ -116,5 +116,6 @@
   "meiva-ops-root-unit-unowned-alive",
   "meiva-ops-schedule-verify-failed",
   "meiva-ops-service-start-unready",
+  "meiva-ops-sse-drop-backlog",
   "meiva-ops-trace-disk-watermark"
 ]

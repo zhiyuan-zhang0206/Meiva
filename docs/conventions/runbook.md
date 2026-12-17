@@ -296,9 +296,11 @@ programmatic rotation API at all.
 
 ## Code flow & Events
 
-Event publication and payloads belong to
-[the live event bus](../../base/events/live/docs/live/live.md);
-interrupt and control belong to [the agent graph](../../agent/graph/docs/graph.md).
+Event names and payloads belong to
+[the event contract](../../base/telemetry/events/docs/events.md); events are OTLP log
+records in Loki, inspected as the
+[event-stream reference](../../meiva_builtins/skills/platform/meiva-guide/troubleshooting/references/event-stream.md)
+describes. Interrupt and control belong to [the agent graph](../../agent/graph/docs/graph.md).
 
 ### Exec run-directory hygiene
 

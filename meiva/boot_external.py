@@ -17,9 +17,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import assert_never
 
-from base.agents.context import BusFactory, MeivaContext, deferred_event_bus
+from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import Clock
 from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.host.env.agent_env import (
     CHROME_MCP_SOCKET_ENV,
@@ -66,7 +66,6 @@ class OwnedBoot:
     # all. Its sibling `MeivaContext.environ` prints as a key count for the same reason.
     environ: Mapping[str, str] = field(repr=False)
     rng: random.SystemRandom
-    bus_factory: BusFactory
 
     # meiva:note
     # The context an independent attachment binds before it has any: the owned clients, the clock,
@@ -77,7 +76,6 @@ class OwnedBoot:
         return MeivaContext(
             clients=self.clients,
             clock_factory=lambda: clock,
-            bus_factory=self.bus_factory,
             machine=self.machine,
             user_home=self.user_home,
             meiva_home=self.meiva_home,
@@ -148,7 +146,6 @@ def own_external_process(environ: Mapping[str, str]) -> OwnedBoot:
         meiva_home=resolve_meiva_home(),
         environ=environ,
         rng=rng,
-        bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
     )
 
 

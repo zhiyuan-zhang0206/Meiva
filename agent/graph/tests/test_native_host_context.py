@@ -1,7 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
-from unittest.mock import MagicMock
 
 import pytest
 from langchain_core.messages import AnyMessage, HumanMessage
@@ -63,7 +62,6 @@ async def test_native_host_establishes_and_rebuilds_the_standing_head(tmp_path: 
         user_home=tmp_path,
         environ={},
         identity=AgentIdentity(agent_id=7, owns_loop=True),
-        event_publisher=MagicMock(),
         agent=fixture_slices(
             {"skills_to_inject_into_system_prompt": ["*"]}, default_reader=defaults()
         ),

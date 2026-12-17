@@ -106,33 +106,6 @@ def test_a_single_oversized_write_is_sliced_not_dropped_whole() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Live streaming inherits the bound
-# ---------------------------------------------------------------------------
-
-
-def test_live_stream_is_bounded_and_says_so_exactly_once() -> None:
-    """Redis pushes come off the accumulator, so they inherit the bound. Past
-    the budget the retained text is a rolling window with no append-only
-    increment to publish — one notice goes out, then nothing; the frontend
-    picks up the head+tail envelope when ExecOutput upserts on completion."""
-    stream = StreamingTextIO(max_chars=100)
-    stream.write("a" * 40)
-    first = stream.take_pending()
-    assert first == "a" * 40
-    assert stream.take_pending() == "", "nothing new to publish"
-
-    published = [first]
-    for _ in range(100):
-        stream.write("z" * 1000)
-        published.append(stream.take_pending())
-
-    notices = [p for p in published if "output budget reached" in p]
-    assert len(notices) == 1, f"expected exactly one cap notice, got {len(notices)}"
-    assert published[-1] == "", "publishing stops once the window starts rolling"
-    assert sum(len(p) for p in published) < 500, "the wire must not carry 100k chars"
-
-
-# ---------------------------------------------------------------------------
 # Compatibility with the downstream truncate / overflow envelope
 # ---------------------------------------------------------------------------
 
@@ -269,7 +242,6 @@ async def test_runaway_print_loop_is_truncated_and_the_run_completes(tmp_path: P
         context=exec_context(1),
         cancel_event=asyncio.Event(),
         timeout=60.0,
-        chunk_publisher=None,
         accumulation_max_chars=budget,
         parent=real_parent(),
         exec_dir=tmp_path / "exec",

@@ -19,7 +19,7 @@ from agent.graph.node_log import flush_node_exit_aggregate
 from agent.runtime.native.graph_hooks import CompleteAbort
 from agent.runtime.native.session import TurnCheckpoints
 from agent.runtime.native_contract import StallTiming
-from agent.turn.runloop import emit_error_event, graph_config
+from agent.turn.runloop import graph_config
 from agent.turn.trace_checkpoint import attach_trace_checkpoint_ref
 from base.agents.context import MeivaContext, NativeHostPrompt
 from base.agents.context.clients import ClientSet
@@ -75,7 +75,6 @@ def _native_sdk_disable(
 
 
 class _GraphHooks:
-    emit_error = staticmethod(emit_error_event)
     flush_node_logs = staticmethod(flush_node_exit_aggregate)
     link_trace = staticmethod(attach_trace_checkpoint_ref)
 
@@ -101,14 +100,6 @@ class _GraphHooks:
 
     def is_settled_abort(self, _error: BaseException, /) -> bool:
         return False
-
-
-@dataclass(slots=True)
-class _EventCount:
-    total: int = 0
-
-    def emit(self, _payload: str) -> None:
-        self.total += 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +143,6 @@ class NativeGraph:
         )
         saver = await asyncio.to_thread(binding.open_saver)
         resources = HostedServiceResources()
-        events = _EventCount()
 
         async def open_questions() -> Sequence[OpenQuestion]:
             return await asyncio.to_thread(HostQuestions(executor.writes, clock.now).read, agent)
@@ -182,7 +172,6 @@ class NativeGraph:
             environ=self.parent.environ,
             rng=self.rng,
             llm=llm,
-            event_publisher=events,
         )
         parent = self.parent
         if sdk is not None:
@@ -226,7 +215,6 @@ class NativeGraph:
         record = await asyncio.to_thread(executor.read, agent, request.inbound.receipt.inbox_id)
         if record is None or record.result is None:
             raise RuntimeError("Native graph did not seal its host turn")
-        _log.debug("Native graph sealed a host turn with %d local events", events.total)
         return record.result
 
 

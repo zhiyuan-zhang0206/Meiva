@@ -19,7 +19,6 @@ from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config.tests.configuration import snapshot_process_config
-from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
 from base.paths.home import resolve_meiva_home
@@ -55,7 +54,6 @@ def pin_agent(
     clients: ClientSet | None = None,
     machine: MachineIdentityReader | None = None,
     harness: Harness = Harness.MEIVA,
-    bus: EventBus | None = None,
     meiva_home: Path | None = None,
 ) -> None:
     bound = getattr(meiva, "context", None)
@@ -77,7 +75,6 @@ def pin_agent(
                 else (None if bound is None else bound.clock_factory)
             ),
             rng=SystemRandom() if bound is None or bound.rng is None else bound.rng,
-            bus=bus if bus is not None else (None if bound is None else bound.bus),
             user_home=Path.home(),
             environ=os.environ if bound is None or bound.environ is None else bound.environ,
         )

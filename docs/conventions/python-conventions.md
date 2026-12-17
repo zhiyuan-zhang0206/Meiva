@@ -496,11 +496,11 @@ enum, and reject an unknown value at the receiving boundary with `ValueError`.
 
 ## Model new cross-process / cross-layer wire shapes
 
-A payload crossing a process boundary (host↔host peer requests, SSE events,
+A payload crossing a process boundary (host↔host peer requests,
 `additional_kwargs` metadata bags) gets a `BaseModel` / `TypedDict` / `StrEnum`
 at the boundary, not a `dict[str, Any]` unpacked by hand at each call site.
-`base/events/live/projection.py`'s discriminated union (`role: Literal[...]` discriminator +
-a `TypeAdapter`) is the template. Not lint-enforced — see
+A discriminated union (`kind: Literal[...]` discriminator + a `TypeAdapter`) is the
+template for a payload with several shapes. Not lint-enforced — see
 the git log (typed-boundaries design record)
 for why pyright's `reportUnknown*` family can't substitute for this.
 

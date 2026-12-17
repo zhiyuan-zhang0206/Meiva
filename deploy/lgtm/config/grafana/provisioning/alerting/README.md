@@ -161,7 +161,7 @@ Application layer — the Loki event stream plus the LLM latency histogram:
 | uid | Metric | Condition | `for` | Severity |
 |-----|--------|-----------|-------|----------|
 | `meiva-ops-warning-error-spike` | WARNING+ERROR+CRITICAL spike | 5m count > 3× prior-15m rate AND ≥ 30 (Loki) | 5m | error |
-| `meiva-ops-sse-drop-backlog` | sse_drop + event_log_drop backlog | SUM(payload.n) in 10m > 100 (Loki unwrap); summary adds the distinct agent count | 5m | warning |
+| `meiva-ops-event-log-drop-backlog` | event_log_drop backlog | SUM(payload.n) in 10m > 100 (Loki unwrap); summary adds the distinct agent count | 5m | warning |
 | `meiva-ops-llm-latency-p95` | llm_usage latency p95 | histogram p95 in 10m > 60000 ms (Prometheus) | 10m | error |
 | `meiva-ops-delivery-stalled-backlog` | delivery_stalled fresh backlog | fresh (age_s<600) count in 10m > 50 (Loki); summary adds the distinct agent count | 5m | warning |
 | `meiva-ops-events-freshness` | event stream stalled | no events in Loki for 5m (absent_over_time) | 5m | error |

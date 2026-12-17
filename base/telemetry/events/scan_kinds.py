@@ -10,8 +10,6 @@ Regenerates the raw material behind base/telemetry/events/registry.md:
 
   1. Static `event=` literals in production Python code (agent_events event names).
   2. `prepare_event_log` event_type values (category=audit event names).
-  3. SSE role discriminators in base/events/live/projection.py (real-time channel,
-     not persisted).
 
 Usage:
     python base/telemetry/events/scan_kinds.py [--repo ~/Meiva]
@@ -67,7 +65,6 @@ _ROOT_EXCLUDE_DIRS = {"deploy"}
 
 EVENT_RE = re.compile(r"""\bevent\s*=\s*["']([^"']+)["']""")
 EVENT_TYPE_RE = re.compile(r"""event_type\s*=\s*["']([^"']+)["']""")
-SSE_ROLE_RE = re.compile(r'role: Literal\["([^"]+)"\]')
 
 
 def iter_production_py(repo: Path) -> Iterator[tuple[str, Path]]:
@@ -101,21 +98,15 @@ def walk_py(repo: Path) -> Iterator[tuple[str, list[str]]]:
         yield rel, lines
 
 
-def scan_code(repo: Path) -> tuple[Counter[str], Counter[str], Counter[str]]:
-    """Return (event_kinds, event_type_kinds, sse_roles)."""
+def scan_code(repo: Path) -> tuple[Counter[str], Counter[str]]:
+    """Return (event_kinds, event_type_kinds)."""
     event_kinds: Counter[str] = Counter()
     event_type_kinds: Counter[str] = Counter()
-    sse_roles: Counter[str] = Counter()
     for _, lines in walk_py(repo):
         for line in lines:
             event_kinds.update(m.group(1) for m in EVENT_RE.finditer(line))
             event_type_kinds.update(m.group(1) for m in EVENT_TYPE_RE.finditer(line))
-    # The live-event projection declares the SSE roles; a missing file is a moved
-    # module this scanner must follow, not an empty role set.
-    with (repo / "base" / "events" / "live" / "projection.py").open(encoding="utf-8") as f:
-        for line in f:
-            sse_roles.update(m.group(1) for m in SSE_ROLE_RE.finditer(line))
-    return event_kinds, event_type_kinds, sse_roles
+    return event_kinds, event_type_kinds
 
 
 # ── label-only loguru record calls (AST) ────────────────────────────────────
@@ -280,7 +271,7 @@ def main() -> int:
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parents[3]))
     args = options(ap.parse_args(), Options)
 
-    event_kinds, event_type_kinds, sse_roles = scan_code(Path(args.repo))
+    event_kinds, event_type_kinds = scan_code(Path(args.repo))
 
     print(f"===== agent_events event= literals (prod code): {len(event_kinds)} =====")
     for k, n in event_kinds.most_common():
@@ -288,11 +279,6 @@ def main() -> int:
     print(f"\n===== event_log event_type literals (prod code): {len(event_type_kinds)} =====")
     for k, n in event_type_kinds.most_common():
         print(f"  {n:4d}  {k}")
-    print(
-        f"\n===== SSE role discriminators (base/events/live/projection.py): {len(sse_roles)} ====="
-    )
-    for k in sorted(sse_roles):
-        print(f"  {k}")
 
     return 0
 

@@ -26,7 +26,7 @@ from agent.execution.delivery_plan import (
     rewrites_result_after_delivery_failure,
 )
 from agent.execution.protocol import RequestPayload, ResultPayload
-from base.agents.context import MeivaContext, deferred_event_bus
+from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.extensions import ExtensionRegistry
 from base.agents.sdk.operation_ids import ExecutionIdentity, OperationIds
@@ -460,7 +460,6 @@ def _request_context(
         user_home=Path.home(),
         environ=os.environ,
         rng=rng,
-        bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
     )
 
 

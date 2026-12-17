@@ -14,7 +14,7 @@ Meiva agent's LLM invocation layer — containing tool schema definition (`agent
 - **Failures, validation, and bounded retry**: provider exception classification (`base/lm/errors.py:classify_error`), the `FatalLLMStreamError` / `FatalProviderError` / `LLMRetryExhaustedError` taxonomy (`agent/llm/errors.py`), chunk/stop-reason validation (`agent/graph/llm_stream/chunk.py`), and the pure `RetryPolicy` / `_backoff.py` transient retry shell (`agent/graph/llm/_retry.py`) are detailed in [LLM Stream Failures, Validation, and Retry Policy](failures-and-retry.md).
 - **typed content block reading**: `AIMessage(Chunk).content`'s list branch is flattened by langchain into `list[str | dict[str, Any]]`, `base/lm/reasoning.py:content_blocks()` re-tags it as `ContentBlock` (`TypedDict, total=False`), validators like `_validate_thinking_blocks` use it for block-type traversal instead of bare `.get()`; similarly, `additional_kwargs`'s `meiva_*` fields via `base/agents/messages/kwargs.py:read_meiva_kwargs()` obtain typed views (see [Agent Messages](../../../messages/docs/messages.md))
 - **Quiet completion**: a valid completed response with no tool call ends the turn (`halted=True`, `after_exec`), including empty text or reasoning-only content. The response and its usage remain in history. No automatic continuation or completion nudge is injected. Tool calls still route to execution; protocol errors, truncation, and cancellation retain their existing handling.
-- **streaming output**: AIMessage text goes through two paths — real-time (RedisStreamHandler → ChatStart/ChatDelta → UI) and persistence (LangGraph state.messages → timeline endpoint)
+- **streaming observation**: `StreamObserver` (`agent/graph/_callbacks.py`) measures per-block reasoning time, block end times and the call's latency and decode window while the stream flows; the committed AIMessage in LangGraph state.messages is what the timeline endpoint serves
 - **cancel-race tests**: each of `llm`, `exec` and the compact hook has its own opt-in `tests/cancel_fixture.py`, and `graph/tests/cancel_fixture.py` combines them, bound beside the real consumers, rather than in the root feature roster. Tests retain real node logic and restore subscription patches at teardown. The `llm` package's own tests do not need a cancel event: their context has no ops pool (no inbound queue), where `subscribe_interrupt` yields an event that never fires, and they stream from a scripted chat model (`agent/graph/llm/tests/llm_support.py:ScriptedModel`) through the real path.
 - **interrupt handling**: `agent/graph/llm/_cancel.py:race_stream_vs_cancel` — `subscribe_interrupt` RAII, node entry listens for cancel/terminate inbound, `asyncio.wait` races streaming task; cancel discards partial generation of current turn, not entering history
 
@@ -34,9 +34,9 @@ Meiva agent's LLM invocation layer — containing tool schema definition (`agent
 
 ## Notes
 
-The stream handler records the first-to-last chunk window as decode time, separately
-from request latency; an empty stream has no decode window. In unit tests the handler's publisher
-is a sink, so those assertions do not prove event delivery or live provider speed.
+The stream observer records the first-to-last chunk window as decode time, separately
+from request latency; an empty stream has no decode window. Unit tests stream from a scripted
+model, so those assertions do not prove live provider speed.
 
 - State type hint uses `from __future__ import annotations` + module attribute references to avoid capturing `BaseAgentState` alias and losing feature dynamic fields
 - Stream failure taxonomy, chunk validation, and bounded transient retries: [LLM Stream Failures, Validation, and Retry Policy](failures-and-retry.md).

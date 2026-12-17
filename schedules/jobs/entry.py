@@ -7,9 +7,9 @@ from collections.abc import Generator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
-from base.agents.context import MeivaContext, deferred_event_bus
+from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import Clock
 from base.daemon.schedules.inputs import ScheduleInputs, schedule_entry
 from base.log import prepare_process_logging
 from base.native_process.loaded_commit import LoadedCommit
@@ -81,7 +81,6 @@ def fresh_schedule_entry(
             user_home=Path.home(),
             environ=process_env,
             rng=rng,
-            bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
         )
     )
     try:
