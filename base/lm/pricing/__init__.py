@@ -3,7 +3,7 @@
 #
 # ``pricing_catalog_archive.json`` is the reviewed catalog source. It preserves
 # effective intervals, input-token tiers, recurring UTC windows, and provenance;
-# provider plugins mirror that complete shape for chat models, while catalog-only
+# providers mirror that complete shape for chat models, while catalog-only
 # services such as embeddings continue to price directly from the archive. Both
 # sources use the same parser and deterministic selection path.
 # ``quote`` returns the selected rates with their cost atomically, and
@@ -133,19 +133,17 @@ def plugin_model_price(
     plugin: str = "<unknown>",
 ) -> ModelPrice:
     if not price.source_url.startswith("https://"):
-        raise ValueError(
-            f"provider plugin {plugin!r}: source_url must be HTTPS, got {price.source_url!r}"
-        )
+        raise ValueError(f"provider {plugin!r}: source_url must be HTTPS, got {price.source_url!r}")
     try:
         checked_at = date.fromisoformat(price.source_checked_at)
     except ValueError as e:
         raise ValueError(
-            f"provider plugin {plugin!r}: source_checked_at must be YYYY-MM-DD, "
+            f"provider {plugin!r}: source_checked_at must be YYYY-MM-DD, "
             f"got {price.source_checked_at!r}"
         ) from e
     if checked_at.isoformat() != price.source_checked_at:
         raise ValueError(
-            f"provider plugin {plugin!r}: source_checked_at must be YYYY-MM-DD, "
+            f"provider {plugin!r}: source_checked_at must be YYYY-MM-DD, "
             f"got {price.source_checked_at!r}"
         )
     for name, value in (
@@ -158,7 +156,7 @@ def plugin_model_price(
     ):
         if value is not None and (not math.isfinite(value) or value < 0):
             raise ValueError(
-                f"provider plugin {plugin!r}: {model!r} price {name} must be finite and non-negative"
+                f"provider {plugin!r}: {model!r} price {name} must be finite and non-negative"
             )
     raw_periods: list[dict[str, object]] = (
         [

@@ -145,26 +145,26 @@ def _check_prefix(
     """
     if not prefix or not prefix.endswith("-"):
         raise ProviderRegistrationError(
-            f"provider plugin {plugin!r}: prefix {prefix!r} must end with '-' "
+            f"provider {plugin!r}: prefix {prefix!r} must end with '-' "
             "(e.g. 'foo-'); dispatch is model.startswith(prefix)"
         )
     for existing, owner in other_kind_owners.items():
         if owner != plugin and (prefix.startswith(existing) or existing.startswith(prefix)):
             raise ProviderRegistrationError(
-                f"provider plugin {plugin!r}: prefix {prefix!r} collides with prefix "
+                f"provider {plugin!r}: prefix {prefix!r} collides with prefix "
                 f"{existing!r} of plugin {owner!r} (chat and decision providers share one "
                 "prefix namespace across plugins)"
             )
     for existing in existing_prefixes:
         if prefix == existing:
             raise ProviderRegistrationError(
-                f"provider plugin {plugin!r}: prefix {prefix!r} already claimed "
+                f"provider {plugin!r}: prefix {prefix!r} already claimed "
                 "by another plugin — the prefix map is flat and a "
                 "collision is an error, not a precedence order"
             )
         if prefix.startswith(existing) or existing.startswith(prefix):
             raise ProviderRegistrationError(
-                f"provider plugin {plugin!r}: prefix {prefix!r} nests inside "
+                f"provider {plugin!r}: prefix {prefix!r} nests inside "
                 f"existing prefix {existing!r} — nested prefixes are an ordered "
                 "fallback chain wearing another name; rejected"
             )
@@ -230,7 +230,7 @@ class CatalogBuilder:
         stop_spec = binding.stop_spec
         if stop_spec is not None and stop_spec.provider_key in self._stops:
             raise ProviderRegistrationError(
-                f"provider plugin {plugin!r}: stop vocabulary key {stop_spec.provider_key!r} already "
+                f"provider {plugin!r}: stop vocabulary key {stop_spec.provider_key!r} already "
                 "registered — bind the existing client class's entry instead of "
                 "re-declaring it"
             )
@@ -294,18 +294,18 @@ class CatalogBuilder:
         extra_prices = set(pricing) - set(models)
         if extra_prices:
             raise ProviderRegistrationError(
-                f"provider plugin {plugin!r}: prices declared for unregistered models "
+                f"provider {plugin!r}: prices declared for unregistered models "
                 f"{sorted(extra_prices)!r}"
             )
         for model_id, spec in models.items():
             if not model_id.startswith(binding.prefix):
                 raise ProviderRegistrationError(
-                    f"provider plugin {plugin!r}: model id {model_id!r} must start with "
+                    f"provider {plugin!r}: model id {model_id!r} must start with "
                     f"the binding prefix {binding.prefix!r} so factory dispatch can reach it"
                 )
             if spec.provider != provider:
                 raise ProviderRegistrationError(
-                    f"provider plugin {plugin!r}: model {model_id!r} declares "
+                    f"provider {plugin!r}: model {model_id!r} declares "
                     f"provider {spec.provider!r} but the binding prefix {binding.prefix!r} "
                     f"implies {provider!r} — fix the ModelSpec.provider"
                 )

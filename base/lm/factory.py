@@ -583,5 +583,5 @@ def build_chat_model_bound(
 
     raise ValueError(
         f"Unknown model {model!r} — add a {model.split('-', maxsplit=1)[0]}-* "
-        "provider plugin (base/lm/provider_api.py)"
+        "provider (base/lm/provider_api.py)"
     )

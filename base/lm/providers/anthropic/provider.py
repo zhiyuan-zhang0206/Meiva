@@ -1,4 +1,4 @@
-"""Anthropic Claude provider plugin for Meiva."""
+"""Anthropic Claude provider for Meiva."""
 
 # meiva:note
 # The provider face: how a ``claude-*`` call is built, and the contributions the plugin

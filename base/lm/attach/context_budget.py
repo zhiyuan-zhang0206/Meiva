@@ -86,7 +86,7 @@ def resolve_context_budget(
     ``min(auto_compact_fraction * window, auto_compact_ceiling_tokens)`` and the
     soft threshold scaled by the same factor the ceiling applied.
 
-    The provider plugins are ensured loaded first, so the lookup below sees the
+    The providers are ensured loaded first, so the lookup below sees the
     registry a model build would see even when this call is the process's first
     registry use.
 
@@ -96,14 +96,14 @@ def resolve_context_budget(
 
     Raises:
         UnknownModelWindowError: ``model`` has no registry ``context_window``.
-        RuntimeError: no provider plugin is enabled — the loader's fail-loud
+        RuntimeError: no provider is enabled — the loader's fail-loud
             startup error, surfaced here when this call triggers the load.
     """
     spec = catalog.models.get(model)
     if spec is None or spec.context_window is None:
         raise UnknownModelWindowError(
             f"model {model!r} has no context_window in the model registry — add "
-            f"it in its provider plugin's ModelSpec so its compaction thresholds "
+            f"it in its provider's ModelSpec so its compaction thresholds "
             f"can be derived"
         )
     window = spec.context_window

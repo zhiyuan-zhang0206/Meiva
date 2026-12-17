@@ -1,4 +1,4 @@
-"""Alibaba Qwen provider plugin for Meiva."""
+"""Alibaba Qwen provider for Meiva."""
 
 from __future__ import annotations
 
