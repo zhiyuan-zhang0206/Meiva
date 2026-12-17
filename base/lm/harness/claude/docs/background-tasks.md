@@ -136,8 +136,8 @@ so the work above keeps running and its reports arrive in the same process:
 - **End.** The policy and causes are in [background work](../../docs/background-work.md#when-a-cli-process-is-closed).
   A CLI that dies ends its resident at once, so its work stops counting as the agent's schedule
   work and the next input resumes the record in a fresh CLI. Closing a resident while the CLI still
-  reports background work (a host restart or deploy, a configuration change, an operator stop, the
-  size bound, or a CLI that died) stops that work, so the agent gets a `system` input listing what
+  reports background work (a host restart or deploy, a configuration change, an operator stop, or a
+  CLI that died) stops that work, so the agent gets a `system` input listing what
   was stopped: nothing else would ever report back from it, and an idle agent would wait for it
   forever. A stop gives one System Note (`stage_stop_note` in `invocation/settlement/recovery.py`):
   when it cancelled a running turn, that turn's settlement writes the note with the interrupted
