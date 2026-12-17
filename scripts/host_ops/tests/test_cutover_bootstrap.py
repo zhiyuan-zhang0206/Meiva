@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import dataclasses
+import os
 import plistlib
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -10,6 +13,7 @@ from pydantic import TypeAdapter
 
 from scripts.host_ops.host_deploy.cutover_bootstrap import (
     Ops,
+    _cutover_script,  # pyright: ignore[reportPrivateUsage]
     extract_daemon_args,
     match_sidecar,
     plan_target,
@@ -238,3 +242,73 @@ def test_dry_run_reports_full_plan_without_mutation(tmp_path: Path) -> None:
 def test_unknown_kind_is_rejected_by_label_guard() -> None:
     with pytest.raises(ValueError, match="Unknown sidecar kind"):
         _ = sidecar_plist_label("mini", "otel-collector")
+
+
+def _seed_release_tree(home: Path) -> Path:
+    for rel in ("rel-old", "rel-prev"):
+        (home / "releases" / rel).mkdir(parents=True)
+    (home / "current").symlink_to("releases/rel-old")
+    (home / "previous").symlink_to("releases/rel-prev")
+    (home / "bin").mkdir()
+    stage = home / "state" / "deploy-staging" / "cutover-rel-new"
+    (stage / "plists").mkdir(parents=True)
+    for entry in ("node_entry.py", "web_entry.py"):
+        _ = (home / "bin" / entry).write_text("old", encoding="utf-8")
+        _ = (stage / entry).write_text("new", encoding="utf-8")
+    return stage
+
+
+def _fake_tools(tmp_path: Path) -> tuple[Path, Path]:
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    log = tmp_path / "launchctl.log"
+    _ = (fake / "launchctl").write_text(f'#!/bin/sh\necho "$@" >> {shlex.quote(str(log))}\n')
+    _ = (fake / "curl").write_text("#!/bin/sh\nexit 22\n")
+    for tool in fake.iterdir():
+        tool.chmod(0o755)
+    return fake, log
+
+
+def _assert_services_restored(calls: str) -> None:
+    lines = calls.rstrip().splitlines()
+    assert any(line.startswith("bootout gui/") for line in lines)
+    assert any(
+        "bootstrap" in line and "metaharness.sidecar.browser.plist" in line for line in lines
+    )
+    assert lines[-1].startswith("kickstart -k gui/")
+    assert lines[-1].endswith("io.meiva.host.mini")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="cutover.sh uses BSD mv -h and launchctl")
+def test_failed_healthz_rolls_back_entrypoints_plists_and_services(tmp_path: Path) -> None:
+    agents = tmp_path / "Library" / "LaunchAgents"
+    _legacy_browser(agents)
+    web_old = _write_plist(
+        agents,
+        "io.meiva.web.mini.plist",
+        {"Label": "io.meiva.web.mini", "WorkingDirectory": str(tmp_path / "host" / "web")},
+    )
+    legacy_old = (agents / "io.meiva.metaharness.sidecar.browser.plist").read_bytes()
+    target = dataclasses.replace(_target(tmp_path), health_timeout_s=2.0)
+    plan = plan_target(_fake_ops(target, tmp_path), target)
+    home = Path(target.host_home)
+    stage = _seed_release_tree(home)
+    installs = [f"{c.new_label}.plist" for c in plan.sidecars]
+    _ = (stage / "plists" / installs[0]).write_bytes(plan.sidecars[0].rendered)
+    assert plan.web_rendered is not None
+    _ = (stage / "plists" / "io.meiva.web.mini.plist").write_bytes(plan.web_rendered)
+    installs.append("io.meiva.web.mini.plist")
+    fake, log = _fake_tools(tmp_path)
+    script = _cutover_script(target, plan, installs, str(agents), "a" * 40, "rel-new")
+    env = {**os.environ, "PATH": f"{fake}:/usr/bin:/bin"}
+    done = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
+    assert done.returncode != 0
+    assert (home / "current").readlink() == Path("releases/rel-old")
+    assert (home / "previous").readlink() == Path("releases/rel-prev")
+    assert [
+        (home / "bin" / e).read_text(encoding="utf-8") for e in ("node_entry.py", "web_entry.py")
+    ] == ["old", "old"]
+    assert (agents / "io.meiva.metaharness.sidecar.browser.plist").read_bytes() == legacy_old
+    assert (agents / "io.meiva.web.mini.plist").read_bytes() == web_old
+    assert not (agents / "io.meiva.host.mini.sidecar.browser.plist").exists()
+    _assert_services_restored(log.read_text(encoding="utf-8"))
