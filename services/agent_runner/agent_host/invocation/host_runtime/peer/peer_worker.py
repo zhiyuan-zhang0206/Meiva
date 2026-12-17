@@ -115,19 +115,12 @@ async def start_peer_worker(
         local_node=writes.node.local_node,
     )
     machine = None if not grants else MachineSchedulePeer(writes, signer.sign, grants)
-    host_deliver = (
-        None
-        if clock is None
-        else HostDeliverClient(
-            client=client,
-            endpoints=endpoints,
-            resolve_endpoint=partial(resolve_peer_endpoint, peer),
-            sign=signer.sign,
-            clock=clock,
-            cluster_id=trust.cluster_id,
-            local_node=writes.node.local_node,
-            bearer_token=bearer_token,
-        )
+    host_deliver = HostDeliverClient(
+        client=client,
+        endpoints=endpoints,
+        resolve_endpoint=partial(resolve_peer_endpoint, peer),
+        local_node=writes.node.local_node,
+        bearer_token=bearer_token,
     )
     _ = nonce
     status = None
@@ -206,25 +199,11 @@ async def serve_peer_worker(
         additional_actions=frozenset({MACHINE_SUBMIT, MACHINE_LOOKUP}),
         agent_call=None if calls is None else calls.peer_handler(),
     )
-    route_clock = (
-        clock
-        if clock is not None
-        else (None if peer.host_deliver is None else peer.host_deliver.clock)
-    )
-    cluster_id = (
-        peer.host_deliver.cluster_id
-        if peer.host_deliver is not None
-        else peer.delivery.writes.node.membership.cluster_id
-    )
+    route_clock = clock
     routes = (
         PeerRoute(AGENT_MESSAGE_PEER_PATH, handler, MAX_AGENT_MESSAGE_PACKET_BYTES),
-        None
-        if route_clock is None
-        else host_deliver_peer_route(
-            peer.delivery.writes,
-            route_clock,
-            cluster_id=cluster_id,
-            local_node=peer.delivery.writes.node.local_node,
+        host_deliver_peer_route(
+            peer.delivery.writes, local_node=peer.delivery.writes.node.local_node
         ),
         None
         if operator is None
