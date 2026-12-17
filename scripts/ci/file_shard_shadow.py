@@ -330,17 +330,22 @@ def _record(item: pytest.Item, root: Path) -> Node:
     )
 
 
+def _group_count(config: pytest.Config, files: int) -> int:
+    count = _int_option(config, "file_shard_count")
+    if files and files < count and config.getoption("file_shard_shrink"):
+        return files
+    if files < count:
+        raise pytest.UsageError("Shadow requires at least one eligible file per group")
+    return count
+
+
 def _plan(session: pytest.Session) -> Plan:
     durations, digest = _durations(session.config)
     items = session.items
     by_file: dict[Path, list[pytest.Item]] = defaultdict(list)
     for item in items:
         by_file[item.path].append(item)
-    count = _int_option(session.config, "file_shard_count")
-    if by_file and len(by_file) < count and session.config.getoption("file_shard_shrink"):
-        count = len(by_file)
-    if len(by_file) < count:
-        raise pytest.UsageError("Shadow requires at least one eligible file per group")
+    count = _group_count(session.config, len(by_file))
     known = [durations[item.nodeid] for item in items if item.nodeid in durations]
     # Match pytest-split's relevant-node mean before aggregating whole files.
     average = sum(known) / len(known) if known else 1.0
