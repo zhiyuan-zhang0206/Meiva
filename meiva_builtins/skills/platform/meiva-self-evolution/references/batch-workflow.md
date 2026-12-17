@@ -163,7 +163,7 @@ Use Ask separately when the report needs a user decision.
 
 For a high-confidence skill fix, open a PR to `main` following the
 `meiva-self-development` skill's workflow (PR title without an `[Meiva-<id>]`
-prefix, commit `Co-authored-by: Meiva #<your-id>`). Do not merge it yourself —
+prefix). Do not merge it yourself —
 leave it for the user to review.
 
 ## Data source

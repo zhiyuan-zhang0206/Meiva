@@ -93,8 +93,8 @@ updated by a reviewable PR rather than drifting silently or going stale.
 
 ### Repository automation and external-state audits
 
-Proof workflow triggers, CI reruns, official-price proposals, the weekly
-branch-protection drift loop and the pull-request attribution reminder are detailed in
+Proof workflow triggers, CI reruns, official-price proposals and the weekly
+branch-protection drift loop are detailed in
 [Repository Automation](repository-automation.md).
 
 ## Key dependencies
