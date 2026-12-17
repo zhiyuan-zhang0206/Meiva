@@ -346,7 +346,7 @@ async def _wait_any(stop: asyncio.Event, changed: asyncio.Event, *, timeout: flo
 # meiva:note
 # The CLI and web routes of the schedule engine, and the peer route another member's request
 # arrives on.
-def _nothing_undelivered() -> tuple[tuple[UUID, int], ...]:
+def _nothing_undelivered(_source: UUID | None) -> tuple[tuple[UUID, int], ...]:
     return ()
 
 
@@ -372,7 +372,7 @@ def build_schedule_service(
         agents=agents,
         agent_alias=agent_alias,
         import_failures=partial(read_import_failures, writes.node.node_database),
-        undelivered=_nothing_undelivered if delivery is None else delivery.node_pending,
+        undelivered=_nothing_undelivered if delivery is None else delivery.pending,
     ).with_peer(
         None if peer is None else peer.exchange,
         frozenset() if peer is None or peer.endpoints is None else frozenset(peer.endpoints),

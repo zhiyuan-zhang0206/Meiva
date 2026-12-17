@@ -14,9 +14,12 @@ The node has an outbox of its own, in `host.db` (`NODE_OUTBOX`). A node schedule
 (a message schedule or a schedule script's `send_message`) queues there through
 `AgentMessageDelivery.enqueue_from_node`, keyed by the schedule slot, and it
 delivers exactly like an Agent's outbox to a local or a remote target. Its
-messages carry `machine-schedule:<node>`. `meiva schedules ls` lists what the
-node outbox has not delivered yet, by target (`node_pending`), so a message that
-never arrives is visible.
+messages carry `machine-schedule:<node>`. `meiva schedules ls` and the
+schedules page list what each outbox has not delivered yet, by target
+(`AgentMessageDelivery.pending`): the node outbox as an issue of the machine
+scope, and each local Agent's outbox (its schedules' messages and its own
+sends) as an issue of that Agent's scope. A message that never arrives is
+visible, not a silent stall.
 
 The daemon wakes a source's outbox after it commits a pending delivery. A
 dispatch takes a bounded batch from durable storage. Pending rows get an
