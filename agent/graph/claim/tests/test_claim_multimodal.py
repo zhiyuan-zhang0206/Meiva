@@ -60,7 +60,9 @@ def test_plain_text_inbound_is_string_message() -> None:
     msg = build_chat_inbound(
         _inbound("hello there"),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
     assert isinstance(msg.content, str)
@@ -78,7 +80,9 @@ def test_non_image_reference_degrades_to_a_note() -> None:
     msg = build_chat_inbound(
         _inbound("[image]", payload),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
     blocks = _blocks(msg)
@@ -97,7 +101,9 @@ def test_a_historical_image_url_reference_degrades_to_a_note() -> None:
     msg = build_chat_inbound(
         _inbound("see this", payload),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
     text_block, note = _blocks(msg)
@@ -126,7 +132,9 @@ def test_a_delivered_image_is_inlined_from_its_workspace_copy(tmp_path: Path) ->
     msg = build_chat_inbound(
         _inbound("what is this?", {"image_uploads": uploads}),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
     text_block, image_block = _blocks(msg)
@@ -148,7 +156,9 @@ def test_command_chain_expands_inside_the_one_message() -> None:
     msg = build_chat_inbound(
         _inbound("/recap the week /compact after the recap"),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
     assert isinstance(msg.content, str)
@@ -165,7 +175,9 @@ def test_lifecycle_command_chains_like_any_other() -> None:
     msg = build_chat_inbound(
         _inbound("/compact /recap"),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
     assert isinstance(msg.content, str)
@@ -178,7 +190,9 @@ def test_text_that_reads_like_an_instruction_override_is_delivered_unchanged() -
     msg = build_chat_inbound(
         _inbound(text),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
     assert isinstance(msg.content, str)
@@ -194,7 +208,9 @@ def test_inbound_metadata_keeps_arrival_and_adds_pickup_time() -> None:
     msg = build_chat_inbound(
         _inbound("hello"),
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
     kw = msg.additional_kwargs
@@ -227,7 +243,9 @@ def test_upload_note_inbound_carries_meiva_upload_files() -> None:
     msg = build_chat_inbound(
         row,
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
     kw = read_meiva_kwargs(msg)
@@ -290,7 +308,9 @@ def test_claim_measures_and_forwards_image_dimensions_into_timeline_items(tmp_pa
     msg = build_chat_inbound(
         row,
         envelope_inputs=_ENVELOPE_INPUTS,
-        expand_command=CommandCatalog.system(skills=list, home=meiva_home(), environ={}).expand,
+        expand_command=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ).expand,
         picked_up_at=_PICKED_UP_AT,
     )
 

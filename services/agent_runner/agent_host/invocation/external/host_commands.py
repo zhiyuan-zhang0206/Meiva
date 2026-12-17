@@ -46,6 +46,15 @@ def _default_load_skills(home: Path, environ: Mapping[str, str]) -> Sequence[Ski
     return meiva_skills.names_under(home=home, environ=environ)
 
 
+# meiva:note
+# An external harness's launch facts are the environment the host launched it with; the
+# catalog reads its flags through this reader, never through a home's `.env`.
+def _launch_reader(environ: Mapping[str, str]) -> Callable[[str, str], object]:
+    from base.config.environment_read import environment_field_reader
+
+    return environment_field_reader(environ)
+
+
 def skills_disabled(sdk_disable: Sequence[str]) -> bool:
     return any(entry == "skills" for entry in sdk_disable)
 
@@ -59,7 +68,7 @@ def list_host_commands(
     load_skills: SkillLoader = _default_load_skills,
 ) -> list[CommandItem]:
     skills_fn = tuple if skills_disabled(sdk_disable) else partial(load_skills, home, environ)
-    catalog = CommandCatalog.system(skills=skills_fn, home=home, environ=environ)
+    catalog = CommandCatalog.system(skills=skills_fn, home=home, read_field=_launch_reader(environ))
     items: list[CommandItem] = []
     for cmd in catalog.discover():
         if not allow_compact and match_key(cmd["name"]) in _HARNESS_FORBIDDEN_COMMANDS:
@@ -242,5 +251,7 @@ async def expand_external_slash_input(
         if skills_disabled(config.sdk_disable)
         else partial(loader, meiva_home, config.environ)
     )
-    catalog = CommandCatalog.system(skills=skills_fn, home=meiva_home, environ=config.environ)
+    catalog = CommandCatalog.system(
+        skills=skills_fn, home=meiva_home, read_field=_launch_reader(config.environ)
+    )
     return await asyncio.to_thread(catalog.expand_for_external, content)

@@ -16,15 +16,13 @@ from base.paths import repo_plugins_dir, repo_root
 
 
 # meiva:link base/packages/docs/composer-commands.md
-def _commands_enabled(*, home: Path, environ: Mapping[str, str]) -> bool:
-    from base.config.environment_read import environment_field_reader
-    from base.host.env.dotenv_file import env_file_path, read_env_aliases
-
-    # The cluster `.env` is read live so an edit applies without a restart; the process
-    # environment wins over it, as everywhere else.
-    environment = {**read_env_aliases(env_file_path(home)), **environ}
+# meiva:note
+# The flag comes from the caller's reader over its launch facts (a native agent's slices, an
+# external harness's launch environment). No `.env` is read here: the value has one owner, the
+# launcher that resolved it (docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md).
+def _commands_enabled(read_field: Callable[[str, str], object]) -> bool:
     flag = "agent.commands_enabled"
-    return bool(read_declared_flag(flag, (flag,), environment_field_reader(environment)))
+    return bool(read_declared_flag(flag, (flag,), read_field))
 
 
 # meiva:link base/packages/docs/composer-commands.md
@@ -60,12 +58,12 @@ class CommandEnvironment(Protocol):
 
 
 class _SystemCommandEnvironment:
-    def __init__(self, home: Path, environ: Mapping[str, str]) -> None:
+    def __init__(self, home: Path, read_field: Callable[[str, str], object]) -> None:
         self._home = home
-        self._environ = environ
+        self._read_field = read_field
 
     def enabled(self) -> bool:
-        return _commands_enabled(home=self._home, environ=self._environ)
+        return _commands_enabled(self._read_field)
 
     def sources(self) -> CommandSources:
         return CommandSources.system(home=self._home)
@@ -204,9 +202,13 @@ class CommandCatalog:
 
     @classmethod
     def system(
-        cls, *, skills: Callable[[], Sequence[Skill]], home: Path, environ: Mapping[str, str]
+        cls,
+        *,
+        skills: Callable[[], Sequence[Skill]],
+        home: Path,
+        read_field: Callable[[str, str], object],
     ) -> Self:
-        return cls(skills=skills, environment=_SystemCommandEnvironment(home, environ))
+        return cls(skills=skills, environment=_SystemCommandEnvironment(home, read_field))
 
     def discover(self) -> list[Command]:
         if not self.environment.enabled():
