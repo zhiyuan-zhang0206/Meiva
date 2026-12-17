@@ -5,7 +5,7 @@ exports = ["composer_commands.py", "docs", "mcp_config.py", "mcp_enabled.py", "m
 "mcp_config.py" = ["mcp_enabled.py"]
 "note_files.py" = ["docs"]
 "skills" = ["docs"]
-"tests" = ["composer_commands.py", "mcp_config.py", "mcp_enabled.py", "note_files.py", "skills", "text_budget.py"]
+"tests" = ["composer_commands.py", "mcp_enabled.py", "note_files.py", "skills", "text_budget.py"]
 
 [purity]
 "__init__.py" = "strict"
