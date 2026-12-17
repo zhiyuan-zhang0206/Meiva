@@ -29,7 +29,7 @@ Stopping root does not stop an adopted cloudflared: the daemon never kills an ex
 
 ### Tailscale proposal
 
-Tailscale.app keeps the desired state ("want running") across restarts, so the watchdog only matters after a manual `down`, an expired key or a crashed tailscaled. Smallest replacement: a single-shot job (`python -m ... --once` around the existing pure `reconcile_tailscale_once`) rendered by host_deploy as a launchd unit with `StartInterval=30`, same config keys. If that is judged too much machinery, accept the loss and rely on `tailscale status` in the fleet health probe; all four nodes are `Running` today. Decision needed from the operator before root is stopped on company-mini (its tailscale serve is the only route to the staging UI).
+Tailscale.app keeps the desired state ("want running") across restarts, so the watchdog only matters after a manual `down`, an expired key or a crashed tailscaled. Smallest replacement: a single-shot job (`python -m ... --once` around the existing pure `reconcile_tailscale_once`) rendered by host_deploy as a launchd unit with `StartInterval=30`, same config keys. If that is judged too much machinery, accept the loss and rely on `tailscale status` in the fleet health probe; all four nodes are `Running` today. The operator decides this before root is stopped on the first machine.
 
 ## Remaining users of `~/.meiva/source`
 
