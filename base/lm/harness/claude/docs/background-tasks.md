@@ -139,7 +139,10 @@ so the work above keeps running and its reports arrive in the same process:
   reports background work (a host restart or deploy, a configuration change, an operator stop, the
   size bound, or a CLI that died) stops that work, so the agent gets a `system` input listing what
   was stopped: nothing else would ever report back from it, and an idle agent would wait for it
-  forever.
+  forever. A stop gives one System Note (`stage_stop_note` in `invocation/settlement/recovery.py`):
+  when it cancelled a running turn, that turn's settlement writes the note with the interrupted
+  inbox and the stopped work (`HostClaudeResidents.stopped_work`); any other close writes it with the
+  stopped work alone.
 - **SDK.** The resident holds one `ProcessSDKRegistration` (`provider/sdk_tools.py`) for its CLI: the
   first input registers the CLI process for the agent and generation, later inputs renew their
   grants, and every close path closes it, a dead CLI included. Background work and the CLI's own

@@ -91,8 +91,8 @@ from services.agent_runner.agent_host.invocation.settlement.execution import Tur
 from services.agent_runner.agent_host.invocation.settlement.recovery import (
     interrupted,
     native_admission_seal,
+    note_turn_stop,
     quarantine,
-    stage_restart_note,
     unreadable,
 )
 from services.agent_runner.agent_host.invocation.settlement.replay import (
@@ -153,6 +153,8 @@ class HostTurnExecutor:
     isolate_writer: Callable[[UUID], Awaitable[bool]] | None = field(default=None, kw_only=True)
     isolate_startup_writer: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     prove_completion: CompletionProof | None = field(default=None, kw_only=True)
+    # The background work a stop ended under the turn, for the one note its settlement writes.
+    stopped_work: Callable[[UUID], tuple[str, ...]] | None = field(default=None, kw_only=True)
     _executions: dict[UUID, TurnExecution[_Terminal]] = field(
         default_factory=dict[UUID, TurnExecution[_Terminal]], init=False, compare=False
     )
@@ -693,8 +695,8 @@ class HostTurnExecutor:
                 None if steering is None else steering.results,
                 settle_unconfirmed_interrupted=isolated,
             )
-            if execution.shutdown_cancelling:
-                stage_restart_note(conn, agent, settled)
+            lost = () if self.stopped_work is None else self.stopped_work(agent)
+            note_turn_stop(conn, agent, settled, shutdown=execution.shutdown_cancelling, lost=lost)
             return settled
 
     def _steering(

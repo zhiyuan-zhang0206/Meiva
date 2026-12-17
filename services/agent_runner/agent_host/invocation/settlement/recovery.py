@@ -3,7 +3,7 @@
 
 - Path A, a planned stop: an operator interrupt, a quiesce or deploy SIGTERM. Once the writer is
   isolated the turn settles `FAILED(INTERRUPTED)` and the inbox moves on. The input is never
-  replayed; a shutdown interruption queues one system note for the next turn instead.
+  replayed; a shutdown interruption queues one System Note (`stage_stop_note`) instead.
 - Path B, an unexpected end: a provider crash, an unconfirmed stop or a daemon restart. Once the
   writer is isolated the turn settles from the provider record: `COMPLETED` when the record holds
   its terminal result, `FAILED(INTERRUPTED)` otherwise.
@@ -103,47 +103,101 @@ def quarantine(agent: UUID, running: HostTurnRecord, cause: str) -> HostTurnReco
     return uncertain_turn(running)
 
 
-def restart_note_text(inbox_id: int, *, resuming: bool = False) -> str:
-    earlier = (
-        " That input was itself the note of an earlier restart, so the work it resumed is not"
-        " finished."
-        if resuming
-        else ""
+def stop_note_text(*, interrupted: int | None, resuming: bool, lost: tuple[str, ...]) -> str:
+    """The one System Note of a host stop: what it interrupted and which background work it ended."""
+    parts = [
+        "The host stopped your work (a deploy, a planned restart, or the host closing your CLI)."
+    ]
+    if interrupted is not None:
+        parts.append(
+            f"You were working on inbox #{interrupted}. That turn was interrupted and its input "
+            "will not be replayed."
+        )
+        if resuming:
+            parts.append(
+                "That input was itself the note of an earlier restart, so the work it resumed is "
+                "not finished."
+            )
+    if lost:
+        listed = "\n".join(f"- {item}" for item in lost)
+        parts.append(
+            "Background work that was still running stopped, and nothing will report back from "
+            f"it:\n\n{listed}\n"
+        )
+    else:
+        parts.append("Running tools and shell sessions may not have survived.")
+    parts.append(
+        "Check the state of what you were doing, tell the user if it matters, and decide how to "
+        "continue."
     )
-    return wrap_system_note(
-        f"The host stopped (a deploy or a planned restart) while you were working on inbox "
-        f"#{inbox_id}. That turn was interrupted and its input will not be replayed.{earlier} "
-        "Running tools and shell sessions may not have survived. Check the state of what you were "
-        "doing and decide how to continue."
-    )
+    return wrap_system_note(" ".join(parts))
 
 
-def stage_restart_note(conn: Connection, agent: UUID, settled: HostTurnRecord) -> None:
-    """Queue the one system note that tells the Agent a shutdown interrupted its turn."""
-    if settled.failure_reason is not HostTurnFailure.INTERRUPTED or has_native_admission(
-        conn, settled.inbox_id
-    ):
-        return
-    interrupted_input = sqlite_store.read_inbound_fact(conn, agent, settled.inbox_id)
-    if interrupted_input is None:
-        return
-    notes, root = _note_chain(interrupted_input.receipt, settled.inbox_operation_id)
-    if notes >= MAX_RESTART_NOTES_IN_A_ROW:
+# meiva:note
+# The one notice mechanism of a host stop (decision 2026-12-18, rule 5): a stop that interrupted a
+# turn, ended background work, or both, queues one System Note. A note about an interrupted input
+# is keyed by that input's chain, so the note turn a later stop interrupts gets the next note, up
+# to `MAX_RESTART_NOTES_IN_A_ROW`. A stop that interrupted no turn is keyed by `key` (the caller's
+# identity for that stop), so a repeated close of the same work queues it once.
+def stage_stop_note(
+    conn: Connection,
+    agent: UUID,
+    generation: int,
+    *,
+    interrupted: HostTurnRecord | None,
+    lost: tuple[str, ...],
+    key: str | None = None,
+) -> None:
+    """Queue the one System Note that tells the Agent what a host stop ended."""
+    notes, operation = 0, key
+    if interrupted is not None:
+        fact = sqlite_store.read_inbound_fact(conn, agent, interrupted.inbox_id)
+        if fact is None:
+            return
+        notes, root = _note_chain(fact.receipt, interrupted.inbox_operation_id)
+        if notes >= MAX_RESTART_NOTES_IN_A_ROW:
+            return
+        operation = _RESTART_NOTE_KEY * (notes + 1) + root
+    if operation is None or (interrupted is None and not lost):
         return
     request = InboundRequest(
         agent=agent,
-        routed_generation=settled.generation,
+        routed_generation=generation,
         principal=RESTART_NOTE_PRINCIPAL,
-        operation_key=OperationKey(_RESTART_NOTE_KEY * (notes + 1) + root),
+        operation_key=OperationKey(operation),
         kind="chat",
-        content=restart_note_text(settled.inbox_id, resuming=notes > 0),
+        content=stop_note_text(
+            interrupted=None if interrupted is None else interrupted.inbox_id,
+            resuming=notes > 0,
+            lost=lost,
+        ),
     )
     receipt = sqlite_store.read_receipt(conn, agent, request.principal, request.operation_key)
-    decision = _decide_inbound(receipt, request, host_generation=settled.generation)
+    decision = _decide_inbound(receipt, request, host_generation=generation)
     if isinstance(decision, Insert):
         _ = sqlite_store.insert_inbound(
-            conn, request, generation=settled.generation, digest=decision.digest
+            conn, request, generation=generation, digest=decision.digest
         )
+
+
+def note_turn_stop(
+    conn: Connection,
+    agent: UUID,
+    settled: HostTurnRecord,
+    *,
+    shutdown: bool,
+    lost: tuple[str, ...],
+) -> None:
+    """The stop note of a settled turn: its interruption by a shutdown, or the work a stop ended."""
+    if (
+        shutdown
+        and settled.failure_reason is HostTurnFailure.INTERRUPTED
+        and not has_native_admission(conn, settled.inbox_id)
+    ):
+        stage_stop_note(conn, agent, settled.generation, interrupted=settled, lost=lost)
+    else:
+        key = f"host-turn-stopped:{settled.inbox_operation_id}"
+        stage_stop_note(conn, agent, settled.generation, interrupted=None, lost=lost, key=key)
 
 
 def _note_chain(interrupted: DeliveryReceipt, operation_id: str) -> tuple[int, str]:

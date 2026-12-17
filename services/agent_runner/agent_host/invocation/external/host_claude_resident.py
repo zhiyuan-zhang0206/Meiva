@@ -46,22 +46,11 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     VisibleDraft,
 )
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from services.agent_runner.agent_host.invocation.settlement.recovery import stage_stop_note
 
 from .resident_policy import ResidentPolicy, ResidentState, evictions
 
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
-
-
-def background_stopped_text(items: tuple[BackgroundItem, ...]) -> str:
-    listed = "\n".join(f"- {item.description}" for item in items)
-    return (
-        "The host closed the Claude Code process of this session (a host restart or deploy, a "
-        "configuration change, an operator stop, the host's bound on open sessions, or the CLI "
-        "exiting), and that stopped the background work it "
-        f"still ran:\n\n{listed}\n\n"
-        "Nothing will report back from that work. Check its state yourself, tell the user if it "
-        "matters, and start again whatever is still needed."
-    )
 
 
 def _unregistered(_pid: int | None) -> AbstractContextManager[None]:
@@ -101,6 +90,9 @@ class HostClaudeResidents:
         self._used: dict[UUID, float] = {}
         self._turning: set[UUID] = set()
         self._closing: dict[UUID, asyncio.Task[None]] = {}
+        # The background work a stop ended under a running turn, until that turn's settlement
+        # takes it into the stop's one System Note (`stopped_work`).
+        self._stopped: dict[UUID, tuple[str, ...]] = {}
         self._tasks: asyncio.TaskGroup | None = None
         self._closes: asyncio.TaskGroup | None = None
 
@@ -180,8 +172,15 @@ class HostClaudeResidents:
             )
         except asyncio.CancelledError:
             if resident.submitted:
-                self._retire_soon(agent, resident)
+                lost = tuple(item.description for item in resident.open_work())
+                if lost:
+                    self._stopped[agent] = lost
+                self._retire_soon(agent, resident, noted=True)
             raise
+
+    def stopped_work(self, agent: UUID) -> tuple[str, ...]:
+        """Take the background work a stop ended under the agent's turn, for that turn's note."""
+        return self._stopped.pop(agent, ())
 
     def interrupt(self, agent: UUID) -> bool:
         """End the agent's foreground turn in band and keep its CLI; False when none can take it."""
@@ -303,12 +302,17 @@ class HostClaudeResidents:
                 )
         self._writes.waker.wake(agent)
 
-    def _retire_soon(self, agent: UUID, resident: HostClaudeResident) -> None:
-        """Close a resident from a callback or a cancelled turn, which cannot await the close."""
+    def _retire_soon(
+        self, agent: UUID, resident: HostClaudeResident, *, noted: bool = False
+    ) -> None:
+        """Close a resident from a callback or a cancelled turn, which cannot await the close.
+
+        `noted` says the cancelled turn's settlement writes the stop's note, so the close does not.
+        """
         if self._live.get(agent) is not resident or self._closes is None:
             return
         del self._live[agent]
-        self._closing[agent] = self._closes.create_task(self._finish(agent, resident))
+        self._closing[agent] = self._closes.create_task(self._finish(agent, resident, noted=noted))
 
     async def retire(self, agent: UUID) -> None:
         resident, closes = self._live.pop(agent, None), self._closes
@@ -319,9 +323,11 @@ class HostClaudeResidents:
         if (closing := self._closing.get(agent)) is not None:
             await asyncio.shield(closing)
 
-    async def _finish(self, agent: UUID, resident: HostClaudeResident) -> None:
+    async def _finish(
+        self, agent: UUID, resident: HostClaudeResident, *, noted: bool = False
+    ) -> None:
         try:
-            await self._stop(agent, resident)
+            await self._stop(agent, resident, noted=noted)
         except Exception:
             logger.opt(exception=True).warning(
                 "Resident Claude session {} did not close cleanly", resident.session_id
@@ -330,16 +336,36 @@ class HostClaudeResidents:
             if self._closing.get(agent) is asyncio.current_task():
                 del self._closing[agent]
 
-    async def _stop(self, agent: UUID, resident: HostClaudeResident) -> None:
-        stopped = resident.open_work()
+    # meiva:note
+    # The graceful stop of a CLI (decision 2026-12-18, rule 5). A running turn is interrupted in band
+    # first: a cancelled turn sends the interrupt itself (`interrupt_provider_turn`), and an operator
+    # interrupt that timed out already tried. The close then ends stdin, and the SDK terminates the
+    # CLI only if it has not exited after its grace. What the stop ended goes into one System Note:
+    # the cancelled turn's settlement writes it (`stopped_work`), any other stop writes it here.
+    async def _stop(self, agent: UUID, resident: HostClaudeResident, *, noted: bool) -> None:
+        lost = () if noted else tuple(item.description for item in resident.open_work())
         if not await self._close(resident):
             logger.warning("Resident Claude session {} left processes behind", resident.session_id)
-        if stopped:
-            content = background_stopped_text(stopped)
-            digest = sha256(content.encode()).hexdigest()[:16]
-            key = OperationKey(f"claude-stopped:{resident.session_id}:{digest}")
-            principal = OriginPrincipal("system")
-            await self._send(agent, resident.generation, key, principal, "chat", content)
+        if lost:
+            digest = sha256("\n".join(lost).encode()).hexdigest()[:16]
+            await self._note_stop(
+                agent, resident.generation, f"claude-stopped:{resident.session_id}:{digest}", lost
+            )
+
+    async def _note_stop(
+        self, agent: UUID, generation: int, key: str, lost: tuple[str, ...]
+    ) -> None:
+        def stage() -> None:
+            with self._writes.local_turn_transaction(agent, write=True) as (conn, state):
+                if not state.writable or state.placement.generation != generation:
+                    raise NotCurrentHostError("A stop note needs the current host")
+                stage_stop_note(conn, agent, generation, interrupted=None, lost=lost, key=key)
+            self._writes.waker.wake(agent)
+
+        try:
+            await asyncio.to_thread(stage)
+        except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
+            logger.opt(exception=True).warning("The Claude stop note could not reach the inbox")
 
     async def _close(self, resident: HostClaudeResident) -> bool:
         try:
