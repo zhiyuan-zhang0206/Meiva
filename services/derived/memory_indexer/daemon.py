@@ -24,7 +24,6 @@ from base.lm.providers.registry import build_model_catalog
 from base.log import prepare_process_logging
 from base.log.process import start_process_logging
 from base.native_process.loaded_commit import LoadedCommit
-from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 from services.derived.memory_indexer import config as indexer_config
 from services.derived.memory_indexer.backends.base import MemorySearchBackend, content_hash
