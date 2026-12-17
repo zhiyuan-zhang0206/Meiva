@@ -55,7 +55,7 @@ restart_host() {{
     for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
     kill -0 "$pid" 2>/dev/null && launchctl kickstart -k "gui/$U/$HL"
   fi
-  launchctl kickstart "gui/$U/$HL" >/dev/null 2>&1 || true; }}
+  reload "$HL"; }}
 if [ -n "$CL" ] && ! launchctl print "gui/$U/$CL" >/dev/null 2>&1 && pgrep -x cloudflared >/dev/null; then
   finish false "a cloudflared process is already running outside $CL; stop it first"
 fi
@@ -207,6 +207,9 @@ def plan_target(ops: Ops, target: FleetHostTarget) -> SingleOriginPlan:
             credentials_file=Path(config.cloudflared.credentials_file),
             hostnames=config.cloudflared.hostnames,
             origin_port=target.browser_port,
+            access_team=config.cloudflared.access_team,
+            access_aud=config.cloudflared.access_aud,
+            protocol=config.cloudflared.protocol,
         )
         cf_plist = render_cloudflared_plist(
             host_home=home,
