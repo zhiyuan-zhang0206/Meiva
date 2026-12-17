@@ -16,6 +16,8 @@ from base.cluster.authority.peer_contract.trust import (
 )
 
 INBOX_ACCEPT = "inbox.accept"
+# A node schedule's message; the packet's `agent` is the target, the sender node is the source.
+INBOX_ACCEPT_NODE = "inbox.accept-node"
 INBOX_ACK = "inbox.ack"
 MAX_AGENT_MESSAGE_BODY_BYTES = 256 * 1024
 
@@ -79,7 +81,8 @@ class AgentMessagePacket:
     The packet is not signed. The peer listener requires the cluster token, the receiving route
     requires `sender` to be another active member of the signed membership, and the audience
     checks locally that it hosts the addressed Agent. `agent` is the source Agent of a request and
-    the target Agent of a reply.
+    the target Agent of a reply; a node's own request (`inbox.accept-node`) has no source Agent
+    and names its target.
     """
 
     sender: str

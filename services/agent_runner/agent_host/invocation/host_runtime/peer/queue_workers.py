@@ -8,6 +8,7 @@ from uuid import UUID
 from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
     AgentMessageDelivery,
+    OutboxSource,
     PeerMessageExchange,
 )
 from services.agent_runner.agent_host.invocation.external.host_harness import (
@@ -22,9 +23,9 @@ _OUTBOX_BATCH = 32
 @dataclass(slots=True)
 class QueueWake:
     loop: asyncio.AbstractEventLoop
-    pending: dict[UUID, asyncio.Event] = field(default_factory=dict)
+    pending: dict[OutboxSource, asyncio.Event] = field(default_factory=dict)
 
-    def register(self, agent: UUID) -> asyncio.Event:
+    def register(self, agent: OutboxSource) -> asyncio.Event:
         if agent in self.pending:
             raise ValueError("An Agent queue is already registered")
         signal = asyncio.Event()
@@ -32,7 +33,7 @@ class QueueWake:
         signal.set()
         return signal
 
-    def wake(self, agent: UUID) -> None:
+    def wake(self, agent: OutboxSource) -> None:
         signal = self.pending.get(agent)
         if signal is not None:
             _ = self.loop.call_soon_threadsafe(signal.set)
@@ -62,7 +63,7 @@ async def run_inbox(
 async def run_outbox(
     delivery: AgentMessageDelivery,
     exchange: PeerMessageExchange,
-    agent: UUID,
+    agent: OutboxSource,
     wake: asyncio.Event,
     stop: asyncio.Event,
     *,

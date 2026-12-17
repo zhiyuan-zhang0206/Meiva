@@ -10,6 +10,12 @@ different data raises a conflict. A queued result means sender custody, and a
 receipt means host acceptance. The sender needs no live connection or known
 target placement to queue.
 
+The node has an outbox of its own, in `host.db` (`NODE_OUTBOX`). A node schedule
+(a message schedule or a schedule script's `send_message`) queues there through
+`AgentMessageDelivery.enqueue_from_node`, keyed by the schedule slot, and it
+delivers exactly like an Agent's outbox to a local or a remote target. Its
+messages carry `machine-schedule:<node>`.
+
 The daemon wakes a source's outbox after it commits a pending delivery. A
 dispatch takes a bounded batch from durable storage. Pending rows get an
 initial dispatch on startup and retry at the configured interval when a
@@ -27,7 +33,10 @@ requires the cluster token; `agent_message_peer_route` refuses with `403` a
 packet whose sender is not another active member of the committed membership or
 that is addressed to another node. The receiver accepts the message only for an
 Agent it hosts at the generation the sender routed to, under the
-`agent:<source>` principal and its local admission. Its acknowledgement binds
+`agent:<source>` principal and its local admission. A node's own message uses
+the action `inbox.accept-node`, names the target as the packet's Agent, and is
+accepted as `machine-schedule:<sender>`: the receiver derives the principal from
+the member that sent the packet. Its acknowledgement binds
 the attempt digest and the persisted operation's digest, inbox ID and
 acceptance generation; the sender settles only an acknowledgement from the node
 it addressed, in a transaction that still holds the source's local authority. It
@@ -40,8 +49,8 @@ listener at `AGENT_MESSAGE_PEER_PATH`, using
 `AgentMessagePeerExchange(client, endpoint_for, bearer_token=...)` for
 configured peer endpoints and a bounded HTTP timeout. The deployment supplies
 transport privacy through its private encrypted network (the Tailscale overlay).
-The same route carries SDK Agent calls, cross-host spawn and machine schedule
-wakes, with the same admission.
+The same route carries SDK Agent calls, cross-host spawn and node schedule
+messages, with the same admission.
 
 A missing host, an interrupted connection, a refusal, a malformed response, or a
 frozen host leaves the entry pending, and the sender forgets the directory
