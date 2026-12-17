@@ -161,9 +161,12 @@ def ensure_shared_node_modules(
     hit = installed.is_dir()
     if not hit:
         shutil.rmtree(modules, ignore_errors=True)
-        staging = modules.with_name(f".tmp-{key}-{os.getpid()}")
+        # Not under the `node_modules` pool dir: corepack ignores package.json files
+        # that live inside a path component named node_modules.
+        staging = host_home / "shared" / f".tmp-node-{key}-{os.getpid()}"
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
+        modules.parent.mkdir(parents=True, exist_ok=True)
         for path in inputs:
             target = staging / path.relative_to(web)
             target.parent.mkdir(parents=True, exist_ok=True)
