@@ -731,7 +731,7 @@ it("shows external agent label without header badges and passes display_to_user 
   expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("Approve|Request changes");
 });
 
-it("renders AgentStepsCard above the composer in HomePageView when continuation.steps has items", () => {
+function renderStepsHome(pending: boolean) {
   const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [] })));
   const props = homePageProps();
   const continuation: LiveContinuationView = {
@@ -753,6 +753,9 @@ it("renders AgentStepsCard above the composer in HomePageView when continuation.
     submit: vi.fn().mockResolvedValue(true),
     stop: vi.fn(),
     readDocument: vi.fn(),
+    pendingMessages: pending
+      ? [{ id: 1, source: "user", sender: "user", content: "queued while working", images: null }]
+      : [],
     steps: {
       steps: [
         { title: "Build UI", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T09:00:00Z" },
@@ -767,8 +770,49 @@ it("renders AgentStepsCard above the composer in HomePageView when continuation.
       <HomePageView {...props} selectedAddress={405} continuation={continuation} />
     </ApiProvider>,
   );
-  const stepsCard = screen.getByTestId("agent-steps");
-  const composer = screen.getByTestId("composer");
+}
+
+const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+it("renders AgentStepsCard above the composer in HomePageView when continuation.steps has items", () => {
+  renderStepsHome(false);
   expect(screen.getByText("Verify tests")).toBeTruthy();
-  expect(Boolean(stepsCard.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(follows(screen.getByTestId("agent-steps"), screen.getByTestId("composer"))).toBe(true);
+});
+
+it("stacks timeline, steps, pending and composer top to bottom, with steps in flow rather than in the floating dock", () => {
+  renderStepsHome(true);
+  const timeline = screen.getByTestId("timeline");
+  const steps = screen.getByTestId("agent-steps");
+  const pending = screen.getByTestId("pending-strip");
+  const composer = screen.getByTestId("composer");
+  expect(follows(timeline, steps)).toBe(true);
+  expect(follows(steps, pending)).toBe(true);
+  expect(follows(pending, composer)).toBe(true);
+
+  // The floating dock is absolutely positioned over the timeline; anything inside it covers rows.
+  // Steps instead sit in a sibling row of the same column as the timeline and the dock slot, so the
+  // timeline viewport ends above them.
+  const slot = screen.getByTestId("agent-steps-slot");
+  const dock = screen.getByTestId("composer-bottom-dock");
+  const surface = screen.getByTestId("timeline-surface");
+  expect(dock.contains(steps)).toBe(false);
+  expect(dock.contains(pending)).toBe(true);
+  expect(slot.parentElement).toBe(surface);
+  expect(slot.className).toContain("shrink-0");
+  expect(slot.className).not.toMatch(/\babsolute\b/);
+  expect(slot.className).not.toMatch(/\bfixed\b/);
+  expect(screen.getByTestId("composer-dock-slot").parentElement).toBe(surface);
+});
+
+it("keeps steps clear of the dock overhang that pending messages and questions float above the composer", () => {
+  const offsetHeight = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.testid === "composer-bottom-dock" ? 150 : this.dataset.testid === "composer-dock-slot" ? 100 : 0;
+  });
+  try {
+    renderStepsHome(true);
+    expect(screen.getByTestId("agent-steps-slot").style.marginBottom).toBe("50px");
+  } finally {
+    offsetHeight.mockRestore();
+  }
 });
