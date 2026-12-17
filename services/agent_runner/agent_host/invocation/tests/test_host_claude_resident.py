@@ -31,6 +31,7 @@ from base.lm.harness import HarnessInput
 from base.lm.harness.session import BackgroundKind
 from services.agent_runner.agent_host.invocation.external.host_claude_resident import (
     HostClaudeResidents,
+    process_tree_rss,
 )
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
@@ -571,3 +572,15 @@ async def test_a_failed_provider_task_still_closes_every_resident_cli(tmp_path: 
 
 async def _ignore_step(_step: object) -> None:
     return None
+
+
+async def test_the_recorded_memory_of_a_cli_counts_its_descendants() -> None:
+    child = await asyncio.create_subprocess_exec("sleep", "30")
+    try:
+        alone = process_tree_rss(child.pid)
+        total = process_tree_rss(os.getpid())
+        assert alone is not None and total is not None and total > alone > 0
+    finally:
+        child.kill()
+        _ = await child.wait()
+    assert process_tree_rss(child.pid) is None

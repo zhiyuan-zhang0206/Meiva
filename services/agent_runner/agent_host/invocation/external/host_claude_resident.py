@@ -10,6 +10,8 @@ from hashlib import sha256
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
+import psutil
+
 from base.agents.inbox import sqlite_store
 from base.agents.inbox.host_write import (
     AgentFrozenError,
@@ -52,6 +54,9 @@ from .resident_policy import ResidentPolicy, ResidentState, evictions
 
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
 
+# How often the sweep records the memory of each resident CLI's process tree.
+MEMORY_RECORD_SECONDS = 600.0
+
 
 def _unregistered(_pid: int | None) -> AbstractContextManager[None]:
     raise AssertionError("A resident identity never registers a process")
@@ -59,6 +64,24 @@ def _unregistered(_pid: int | None) -> AbstractContextManager[None]:
 
 def _unrenewed(_pid: int | None) -> None:
     raise AssertionError("A resident identity never renews grants")
+
+
+def process_tree_rss(pid: int) -> int | None:
+    """The resident set size of a CLI and its descendants, in bytes; None once it is gone."""
+    try:
+        root = psutil.Process(pid)
+        tree = (root, *root.children(recursive=True))
+    except psutil.Error:
+        return None
+    total = 0
+    for process in tree:
+        try:
+            # psutil leaves memory_info unannotated; its `rss` field is an int on every platform.
+            rss: int = process.memory_info().rss  # pyright: ignore[reportAny]
+            total += rss
+        except psutil.Error:
+            continue
+    return total
 
 
 def _identity(config: HostHarnessConfig, *, live_reply: bool) -> tuple[object, ...]:
@@ -88,6 +111,7 @@ class HostClaudeResidents:
         self._monotonic = monotonic
         self._live: dict[UUID, HostClaudeResident] = {}
         self._used: dict[UUID, float] = {}
+        self._memory_recorded: float | None = None
         self._turning: set[UUID] = set()
         self._closing: dict[UUID, asyncio.Task[None]] = {}
         # The background work a stop ended under a running turn, until that turn's settlement
@@ -252,6 +276,7 @@ class HostClaudeResidents:
         return resident
 
     async def _report(self, agent: UUID, generation: int, record: ClaudeHostRecord) -> None:
+        self._used[agent] = self._monotonic()
         key = OperationKey(f"claude-harness-turn:{record.session_id}:{record.start}")
         principal = OriginPrincipal(HARNESS_TURN_PRINCIPAL)
         await self._send(
@@ -387,10 +412,13 @@ class HostClaudeResidents:
             await self.retire(agent)
 
     async def sweep(self) -> None:
-        """Close what the policy no longer keeps: idle past the TTL, or over the size bound."""
+        """Close what the policy no longer keeps (idle past the TTL) and record CLI memory."""
         for agent in tuple(self._live):
             await self.quiesce(agent)
         now = self._monotonic()
+        if self._memory_recorded is None or now - self._memory_recorded >= MEMORY_RECORD_SECONDS:
+            self._memory_recorded = now
+            await asyncio.to_thread(self._record_memory)
         states = tuple(
             ResidentState(
                 agent,
@@ -403,6 +431,15 @@ class HostClaudeResidents:
         for agent in evictions(states, self._policy, now=now):
             logger.info("Closing the resident Claude CLI of agent {}", agent)
             await self.retire(agent)
+
+    def _record_memory(self) -> None:
+        for agent, resident in tuple(self._live.items()):
+            pid = resident.pid
+            rss = None if pid is None or resident.ended else process_tree_rss(pid)
+            if rss is not None:
+                logger.info(
+                    "Resident Claude CLI {} of agent {} holds {} MiB", pid, agent, rss >> 20
+                )
 
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
         resident = self._live.get(agent)
