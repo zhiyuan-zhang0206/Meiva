@@ -1,5 +1,5 @@
 # meiva:note
-# Semantic recall for the host's `memory_search` tool. The memory-search service is a vector
+# Semantic recall for the host's `memory_search` capability. The memory-search service is a vector
 # store: it ranks rows against a query vector, not text. So the host embeds the query with the
 # same EmbeddingGemma server the indexer used (the index only answers inside that embedding
 # space), asks the service for the nearest chunks, and restores each hit's passage, title and
@@ -102,6 +102,7 @@ def _row(root: Path, hit: _Hit) -> dict[str, object] | None:
     return {
         "path": rel,
         "title": note.title if note is not None else file.stem,
+        "description": (note.description or "") if note is not None else "",
         "score": hit.score,
         "snippet": passage[:_PASSAGE_CHARS].strip(),
         "tags": list(note.tags) if note is not None else [],

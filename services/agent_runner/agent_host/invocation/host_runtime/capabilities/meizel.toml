@@ -1,0 +1,11 @@
+exports = ["decisions.py", "memory.py", "sdk_routes.py", "service.py"]
+
+[uses]
+"sdk_routes.py" = ["decisions.py", "reads.py", "service.py"]
+"service.py" = ["decisions.py", "memory.py", "reads.py"]
+"tests" = ["decisions.py", "memory.py", "reads.py", "sdk_routes.py", "service.py"]
+
+[purity]
+"__init__.py" = "strict"
+"decisions.py" = "strict"
+"reads.py" = "strict"

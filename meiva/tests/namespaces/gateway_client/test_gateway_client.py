@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from base.agents.context import MeivaContext
-from base.agents.context.gateway_client import memory_search as memory_client
 from base.agents.context.identity import AgentIdentity
 from base.api_contracts.agent_contract import GatewayUnavailable
 from meiva import gateway_client
@@ -333,118 +332,10 @@ class TestRequestMethods:
 # --- transient HTTP 429/5xx retry ---
 
 _FASTAPI_DEFAULT_500 = Reply(500, "Internal Server Error")
-_NO_RESULTS: dict[str, list[object]] = {"results": []}
-_ONE_RESULT: dict[str, list[object]] = {
-    "results": [{"path": "a.md", "description": "", "tags": [], "score": 0.5, "chunk": "c"}]
-}
 
 
 class TestTransientHttpRetry:
     """Idempotent requests retry known transient statuses with bounded backoff."""
-
-    def test_memory_search_unknown_500_is_exposed_once(self, wire: GatewayWire):
-        """An unhandled server failure must not be retried as backend congestion."""
-        from base.agents.context.gateway_client.memory_search import memory_search
-
-        wire.stub.reply_in_turn(
-            "POST", "/api/memory/search", [_FASTAPI_DEFAULT_500, Reply(200, _NO_RESULTS)]
-        )
-
-        with pytest.raises(httpx.HTTPStatusError):
-            memory_search("query", 5, purpose="search", context=wire.context)
-        assert len(wire.sent) == 1
-
-    def test_memory_search_dedicated_timeout_and_single_retry(self, wire: GatewayWire):
-        """Memory search carries its own budget (an earlier task/A): the
-        per-attempt timeout is the gateway's search deadline + margin (not
-        the global MEIVA_GATEWAY_HTTP_TIMEOUT_SECONDS), and a persistent 503 is
-        exhausted after ONE retry instead of stacking the default 3 — the
-        gateway's own deadline has already spent that time, so re-sending only
-        re-queues behind the same congestion."""
-        from base.api_contracts.agent_contract import IndexerUnavailable
-
-        wire.stub.reply(
-            "POST",
-            "/api/memory/search",
-            {"reason": "indexer_unavailable", "detail": "busy"},
-            status=503,
-        )
-
-        with pytest.raises(IndexerUnavailable, match="busy"):
-            memory_client.memory_search("query", 5, purpose="search", context=wire.context)
-        assert len(wire.sent) == 2
-
-        # Per-attempt timeout derives from the gateway deadline + 3s margin.
-        wire.stub.reply("POST", "/api/memory/search", _ONE_RESULT)
-        memory_client.memory_search("query", 5, purpose="search", context=wire.context)
-        assert wire.sent[-1].timeout["read"] == 15.0 + memory_client.MEMORY_SEARCH_TIMEOUT_MARGIN_S
-
-    def test_memory_search_sends_the_purpose(self, wire: GatewayWire):
-        wire.stub.reply("POST", "/api/memory/search", _NO_RESULTS)
-        memory_client.memory_search("query", 5, purpose="recall", context=wire.context)
-        assert wire.sent[0].body == {"query": "query", "k": 5, "purpose": "recall"}
-
-    def test_memory_search_maps_the_wire_result(self, wire: GatewayWire):
-        """Every wire field lands on `MemorySearchResult`, tags as a tuple."""
-        wire.stub.reply(
-            "POST",
-            "/api/memory/search",
-            {
-                "results": [
-                    {
-                        "path": "n/a.md",
-                        "description": "d",
-                        "tags": ["type/user", "x"],
-                        "score": 0.75,
-                        "chunk": "the passage",
-                    }
-                ]
-            },
-        )
-        assert memory_client.memory_search("query", 5, purpose="search", context=wire.context) == [
-            memory_client.MemorySearchResult("n/a.md", "d", ("type/user", "x"), 0.75, "the passage")
-        ]
-
-    def test_memory_search_caller_timeout_travels_in_the_request(self, wire: GatewayWire):
-        """An explicit `timeout` is the caller's deadline: the gateway is told, and the HTTP
-        timeout sits a margin above it so the gateway's own answer arrives first."""
-        wire.stub.reply("POST", "/api/memory/search", _NO_RESULTS)
-        memory_client.memory_search("query", 5, purpose="search", timeout=9.0, context=wire.context)
-        [sent] = wire.sent
-        assert sent.timeout["read"] == 9.0 + memory_client.MEMORY_SEARCH_TIMEOUT_MARGIN_S
-        assert sent.body["deadline_seconds"] == 9.0
-
-    def test_memory_search_without_a_timeout_sends_no_deadline(self, wire: GatewayWire):
-        wire.stub.reply("POST", "/api/memory/search", _NO_RESULTS)
-        memory_client.memory_search("query", 5, purpose="search", context=wire.context)
-        assert "deadline_seconds" not in wire.sent[0].body
-
-    def test_memory_search_sends_the_exclusion_sorted_and_only_when_given(self, wire: GatewayWire):
-        wire.stub.reply("POST", "/api/memory/search", _NO_RESULTS)
-        memory_client.memory_search(
-            "query", 3, purpose="recall", exclude={"b.md", "a/c.md", "a.md"}, context=wire.context
-        )
-        memory_client.memory_search("query", 3, purpose="recall", exclude=(), context=wire.context)
-        with_exclusion, without = wire.sent
-        assert with_exclusion.body["exclude"] == ["a.md", "a/c.md", "b.md"]
-        assert "exclude" not in without.body
-
-    def test_memory_search_attempts_bound_the_retries(self, wire: GatewayWire):
-        """A caller that gives up on its own deadline asks for one attempt: a retry would start
-        a second search after it stopped waiting for the first."""
-        from base.api_contracts.agent_contract import IndexerUnavailable
-
-        wire.stub.reply(
-            "POST",
-            "/api/memory/search",
-            {"reason": "indexer_unavailable", "detail": "busy"},
-            status=503,
-        )
-        with pytest.raises(IndexerUnavailable):
-            memory_client.memory_search(
-                "query", 5, purpose="recall", attempts=1, context=wire.context
-            )
-        assert len(wire.sent) == 1
 
     def test_transient_5xx_exhausted_surfaces_wire_error(self, wire: GatewayWire):
         """After retries are exhausted the wire contract is preserved: a 503

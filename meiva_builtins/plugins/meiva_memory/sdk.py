@@ -13,8 +13,8 @@ from typing import NamedTuple
 
 import base.paths
 import meiva as _meiva
-from base.agents.context.gateway_client import memory_search as _client
-from base.api_contracts.agent_contract import IndexerUnavailable as IndexerUnavailable
+from base.agents.incarnation.host_capability_wire import SearchMemory
+from base.agents.incarnation.host_sdk import host_sdk_client
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 
@@ -75,7 +75,8 @@ class MemoryMatch(NamedTuple):
     path: absolute path of the note.
     description: the note's description; empty when it has none.
     tags: the note's tags, including its `type/<x>` tag.
-    score: probability from 0 to 1 that the passage is relevant to the query.
+    score: how relevant the passage is, higher first: the embedding similarity when the
+        memory index answers, a term-match score when the host falls back to scanning notes.
     chunk: the matched passage of the note, or its description line.
     """
 
@@ -92,17 +93,23 @@ def search_unwrapped(query: str, k: int = 5, *, timeout: float | None = None) ->
     Return up to `k` matches, most relevant first. Each is judged on its best passage,
     so a high score means that passage is relevant, not that the whole note is. Matches
     are returned whatever their score; use `score` to decide how much weight a weak one
-    deserves. `timeout` bounds each search attempt in seconds; omit it to use the
-    configured limit."""
+    deserves. `timeout` bounds the search in seconds (at most 15); omit it to let the host
+    bound it."""
     query = coerce_str(query, "query")
     k = coerce_typed(k, "k", int)
     timeout = coerce_typed(timeout, "timeout", (int, float), allow_none=True)
-    results = _client.memory_search(
-        query, k, purpose="search", timeout=timeout, context=_meiva.context
+    request = SearchMemory(
+        query=query,
+        k=k,
+        purpose="search",
+        deadline_seconds=None if timeout is None else float(timeout),
     )
+    host = host_sdk_client(process_context.current_context().require_environ())
+    if host is None:
+        raise RuntimeError("meiva.memory.search requires an active node host SDK socket")
     return [
-        MemoryMatch(pool_root() / r.path, r.description, list(r.tags), r.score, r.chunk)
-        for r in results
+        MemoryMatch(pool_root() / hit.path, hit.description, list(hit.tags), hit.score, hit.chunk)
+        for hit in host.search_memory(request)
     ]
 
 

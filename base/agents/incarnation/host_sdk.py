@@ -1,5 +1,5 @@
 import socket
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
@@ -15,10 +15,26 @@ from pydantic import (
     ValidationError,
 )
 
+from base.agents.incarnation.host_capability_wire import (
+    BornAncestor,
+    BornChainRead,
+    CreateSchedule,
+    HostCapabilityCall,
+    HostCapabilityResult,
+    ManageSchedule,
+    MemoryHit,
+    MemorySearchRead,
+    ReadBornChain,
+    ScheduleOperation,
+    ScheduleReadFields,
+    ScheduleWritten,
+    SearchMemory,
+)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AskBatch
 from base.api_contracts.runtime_event import LegacyAgentAlias
 from base.api_contracts.user_delivery import MAX_AGENT_STEPS, AgentStepsSnapshot, StepItemIn
+from base.host.env.agent_env import host_sdk_socket_from
 
 HOST_SDK_FRAME_LIMIT = 64 * 1024
 HOST_SDK_READ_LIMIT = 4 * 1024 * 1024
@@ -300,9 +316,6 @@ class AgentDirectoryRead(_Wire):
     uncovered_legacy_count: int = Field(default=0, ge=0, exclude_if=_no_uncovered_legacy)
 
 
-type ScheduleReadFields = dict[str, int | str | bool | None]
-
-
 class ScheduleDirectoryRead(_Wire):
     result: Literal["schedule_directory"] = "schedule_directory"
     rows: tuple[ScheduleReadFields, ...]
@@ -358,6 +371,7 @@ type HostSDKRequest = (
     | CloseUserQuestion
     | SetSteps
     | HostShellCall
+    | HostCapabilityCall
 )
 type HostSDKResult = (
     CallerIdentity
@@ -372,6 +386,7 @@ type HostSDKResult = (
     | QuestionClosed
     | StepsUpdatedResult
     | HostShellResult
+    | HostCapabilityResult
 )
 
 HOST_SDK_REQUEST: TypeAdapter[HostSDKRequest] = TypeAdapter(
@@ -491,6 +506,30 @@ class HostSDKClient:
             raise HostSDKError("Node host SDK returned another response")
         return response.rows[0]
 
+    def create_schedule(self, request: CreateSchedule) -> ScheduleReadFields:
+        response = self._request(request)
+        if not isinstance(response, ScheduleWritten):
+            raise HostSDKError("Node host SDK returned another response")
+        return response.row
+
+    def manage_schedule(self, schedule_id: int, operation: ScheduleOperation) -> ScheduleReadFields:
+        response = self._request(ManageSchedule(schedule_id=schedule_id, operation=operation))
+        if not isinstance(response, ScheduleWritten):
+            raise HostSDKError("Node host SDK returned another response")
+        return response.row
+
+    def search_memory(self, request: SearchMemory) -> tuple[MemoryHit, ...]:
+        response = self._request(request)
+        if not isinstance(response, MemorySearchRead):
+            raise HostSDKError("Node host SDK returned another response")
+        return response.hits
+
+    def born_chain(self) -> tuple[BornAncestor, ...]:
+        response = self._request(ReadBornChain())
+        if not isinstance(response, BornChainRead):
+            raise HostSDKError("Node host SDK returned another response")
+        return response.ancestors
+
     def allocate_shell(
         self,
         *,
@@ -570,9 +609,15 @@ class HostSDKClient:
                 ReadScheduleDetails,
                 ReadAgentLastMessage,
                 ListShellSessions,
+                SearchMemory,
+                ReadBornChain,
             ),
         )
-        timeout = 20 if read or isinstance(request, (InterruptAgent, SpawnAgent)) else 6
+        slow = (InterruptAgent, SpawnAgent, ManageSchedule)
+        timeout = 20 if read or isinstance(request, slow) else 6
+        if isinstance(request, SearchMemory) and request.deadline_seconds is not None:
+            # The host stops at the deadline; the margin carries its answer back.
+            timeout = request.deadline_seconds + 3
         limit = HOST_SDK_READ_LIMIT if read else HOST_SDK_FRAME_LIMIT
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as channel:
@@ -595,6 +640,10 @@ class HostSDKClient:
 
     @staticmethod
     def _raise_refusal(request: HostSDKRequest, reason: str) -> NoReturn:
+        if isinstance(request, ManageSchedule) and reason == "schedule_not_found":
+            raise LookupError(f"schedule {request.schedule_id} does not exist")
+        if isinstance(request, CreateSchedule) and reason == "unknown_alias":
+            raise LookupError(f"agent {request.target} is not known to this host")
         if isinstance(request, CloseUserQuestion):
             if reason == "question_not_found":
                 raise LookupError(f"question {request.id} does not exist")
@@ -612,3 +661,11 @@ class HostSDKClient:
                     "expired sessions are reclaimed automatically; renew before the deadline"
                 )
         raise HostSDKError(f"Node host SDK refused the operation: {reason}")
+
+
+# meiva:note
+# The host SDK client of a process whose launch environment names the host's SDK socket, or
+# `None` for a process the host did not launch (no host capability is reachable from it).
+def host_sdk_client(environ: Mapping[str, str]) -> HostSDKClient | None:
+    configured = host_sdk_socket_from(environ)
+    return None if configured is None else HostSDKClient(Path(configured))

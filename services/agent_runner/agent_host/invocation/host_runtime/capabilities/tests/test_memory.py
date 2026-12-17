@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel
 
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.host_memory_search import (
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.memory import (
     DEFAULT_MEMORY_SEARCH_URI,
     SemanticMemory,
     search_memory,
@@ -103,6 +103,7 @@ async def test_semantic_hits_carry_passage_tags_and_score_inside_the_vault(tmp_p
     assert rows[0]["title"] == "Alpha Note"
     assert rows[0]["score"] == 0.83
     assert rows[0]["tags"] == ["recall", "vectors"]
+    assert rows[0]["description"] == "About vector recall"
     assert rows[0]["snippet"] == "About vector recall"
     search = seen[-1]
     assert search.url.path == "/v1/search"

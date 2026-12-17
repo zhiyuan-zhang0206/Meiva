@@ -1,0 +1,4 @@
+exports = []
+
+[uses]
+"test_sdk.py" = ["child_schedule_calls.py"]

@@ -32,6 +32,7 @@ from ..host_local import HostLocalWrites
 from ..host_turn import HostTurnExecutor
 from ..host_turn_types import HostTurnInput, HostTurnResult
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
+from .capabilities.memory import semantic_memory
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
 from .host_registry import HostRegistry
 from .host_sdk import HostSDKServer
@@ -46,7 +47,7 @@ from .interactions.activity import (
 )
 from .interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
 from .interactions.host_shells import HostShells
-from .interactions.mcp_ops.external_mcp_ops import HostDeliverFn, semantic_memory
+from .interactions.mcp_ops.external_mcp_ops import HostDeliverFn
 from .interactions.questions import HostQuestions
 from .interactions.runtime_overrides import (
     RUNTIME_PATH,
@@ -529,8 +530,8 @@ async def _run_live_services(
             available_harnesses=config.available_harnesses(),
             memory_root=vault_memory_root(home, process.user_home),
             memory_search_uri=config.memory_search_uri,
+            memory_semantic=semantic_memory(process.environ, config.memory_search_uri),
         )
-        mcp_bridge.memory_semantic = semantic_memory(process.environ, config.memory_search_uri)
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         if sdk is not None:
             sdk.register_external_bridge(mcp_bridge)

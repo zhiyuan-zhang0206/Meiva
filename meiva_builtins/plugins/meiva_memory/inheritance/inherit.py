@@ -6,8 +6,7 @@ from langchain_core.messages import HumanMessage
 
 from agent.messages import NoteTag, system_note_message
 from base.agents.context import MeivaContext
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_sequence
+from base.agents.incarnation.host_sdk import HostSDKError, host_sdk_client
 from base.log import logger
 from base.paths import workspace_path
 
@@ -25,16 +24,19 @@ from .workspace import read_workspace_inherit as read_workspace_inherit
 _PER_AGENT_MEMORY_DIRNAME = "memory"
 
 
+# meiva:note
+# The birth chain above this agent, read from the host that runs it. A process the host did not
+# launch has no chain to read, and a host that cannot answer now skips the note for this window
+# (the chain is immutable, so the next establishment reads the same one).
 # meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-inheritance.md
 def _ancestor_chain(agent_id: int, ctx: MeivaContext) -> tuple[Ancestor, ...] | None:
-    import httpx
-
-    from base.api_contracts.agent_contract import GatewayUnavailable
-    from meiva import gateway_client
-
+    host = host_sdk_client(ctx.require_environ())
+    if host is None:
+        logger.debug("[inherited-memory] no host SDK connection (agent {})", agent_id)
+        return None
     try:
-        rows = object_sequence(gateway_client.get_born_chain(agent_id, context=ctx))
-    except (GatewayUnavailable, httpx.HTTPStatusError) as exc:
+        rows = host.born_chain()
+    except HostSDKError as exc:
         logger.warning(
             "[inherited-memory] born-chain read failed (agent {}): {}",
             agent_id,
@@ -42,26 +44,9 @@ def _ancestor_chain(agent_id: int, ctx: MeivaContext) -> tuple[Ancestor, ...] | 
             agent_id=agent_id,
         )
         return None
-    return tuple(_ancestor(row) for row in rows)
-
-
-# meiva:note
-# One row of the gateway's born-chain answer. The gateway sends `agent_id` as an integer and `label`
-# / `machine` as a string or null; any other shape is a contract break, so it raises instead of
-# building an ancestor from a value of the wrong type.
-def _ancestor(row: object) -> Ancestor:
-    if not is_object_dict(row):
-        raise TypeError(f"born-chain row must be an object, got {type(row).__name__}")
-    agent_id = row["agent_id"]
-    label = row.get("label")
-    machine = row.get("machine")
-    if not isinstance(agent_id, int) or isinstance(agent_id, bool):
-        raise TypeError(f"born-chain agent_id must be an integer, got {agent_id!r}")
-    if label is not None and not isinstance(label, str):
-        raise TypeError(f"born-chain label must be a string or null, got {label!r}")
-    if machine is not None and not isinstance(machine, str):
-        raise TypeError(f"born-chain machine must be a string or null, got {machine!r}")
-    return Ancestor(agent_id=agent_id, label=label, machine=machine)
+    return tuple(
+        Ancestor(agent_id=row.agent_id, label=row.label, machine=row.machine) for row in rows
+    )
 
 
 # meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-inheritance.md

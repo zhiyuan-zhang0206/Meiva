@@ -711,13 +711,13 @@ def test_schedules_help_renders_clean_types_and_payload_docs() -> None:
     assert "Owner =" not in out
     assert "builtins.list" not in out
     assert "trigger_kind: Literal['at', 'cron', 'every']" in out
-    assert "owner_agent_id: int | Literal['self'] | None = 'self'" in out
+    assert "owner_agent_id: int | None" in out
     assert "def list() -> list[Schedule]:" in out
     for fn in (meiva.schedules.at, meiva.schedules.cron, meiva.schedules.every):
         fn_out = _render(fn)
-        assert "`script`" in fn_out
-        assert "`message`" in fn_out
+        assert "message: str" in fn_out
         assert "`target_agent_id`" in fn_out
+        assert "script:" not in fn_out
 
 
 def test_understand_and_web_help_surfaces_have_no_enum_or_internal_leaks() -> None:

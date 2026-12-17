@@ -5,7 +5,7 @@ shared memory pool at meiva.memory.SHARED_PATH):
 
 1. **meiva.memory namespace** (PATH + PERSONAL_PATH + search) — the agent-facing SDK surface.
    This plugin OWNS the `meiva.memory` top-level namespace. Disabling it removes
-   `meiva.memory` entirely — PATH, PERSONAL_PATH, search(), IndexerUnavailable — not just
+   `meiva.memory` entirely — PATH, PERSONAL_PATH and search() — not just
    passive recall. There is no writer: an agent writes a note with `meiva.files.write` under
    PATH or PERSONAL_PATH.
 
