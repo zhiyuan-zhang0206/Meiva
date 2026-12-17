@@ -488,13 +488,14 @@ class _Slots:
         return self.running.get(pid)
 
 
-async def test_a_schedule_process_messages_a_local_agent_only_while_the_engine_runs_its_slot(
+async def test_a_schedule_process_messages_any_agent_only_while_the_engine_runs_its_slot(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
     writes = _host(home, pending=False)
     cut = "a" * 64
-    signed = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
+    # 43 is an agent another host runs; the node outbox delivers to it there.
+    signed = legacy_alias_payload(CLUSTER, cut, [(42, AGENT), (43, OTHER_AGENT)])
     aliases = verify_legacy_aliases(
         writes.read_membership_snapshot(), signed, KEYS["operator"].sign(signed), expected_cut=cut
     )
@@ -522,10 +523,15 @@ async def test_a_schedule_process_messages_a_local_agent_only_while_the_engine_r
         sdk.register_schedule_process(caller.pid, 3, nominal)
         slots.running[caller.pid] = (3, nominal)
         assert await _request(caller, b"schedule-send") == "accepted"
-        assert [(target, content) for target, _key, content in sent] == [(AGENT, "tick")]
+        assert await _request(caller, b"schedule-send-remote") == "accepted"
+        assert [(target, content) for target, _key, content in sent] == [
+            (AGENT, "tick"),
+            (OTHER_AGENT, "tick"),
+        ]
+        assert len({key for _target, key, _content in sent}) == 2
         slots.running.clear()
         await _reject_unauthorized(caller, b"schedule-send")
-        assert len(sent) == 1
+        assert len(sent) == 2
 
 
 async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_and_handoff(

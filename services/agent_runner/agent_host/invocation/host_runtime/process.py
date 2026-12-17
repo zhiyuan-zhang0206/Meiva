@@ -26,7 +26,7 @@ from services.agent_runner.browser_http.server import (
 )
 from services.agent_runner.tailscale_keeper.keeper import health_extra
 
-from ..agent_message_delivery import AgentMessageDelivery
+from ..agent_message_delivery import NODE_OUTBOX, AgentMessageDelivery, OutboxSource
 from ..agent_message_http import unconfigured_exchange
 from ..external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
 from ..host_boot import HostLocalBoot
@@ -408,20 +408,26 @@ class _BirthWorkers:
     workers: dict[UUID, WorkerIdentity]
 
     def start(self, agent: UUID) -> None:
-        poll_s = self.process.config.poll_s
         _ = self.tasks.create_task(
             self.harness.run_inbox(self.turns, agent, self.inbox.register(agent), self.stop)
         )
+        self._start_outbox(agent)
+
+    # The node's own outbox (`host.db`) carries what its node schedules send.
+    def start_node_outbox(self) -> None:
+        self._start_outbox(NODE_OUTBOX)
+
+    def _start_outbox(self, source: OutboxSource) -> None:
         if self.delivery is not None:
             exchange = unconfigured_exchange if self.peer is None else self.peer.exchange
             _ = self.tasks.create_task(
                 run_outbox(
                     self.delivery,
                     exchange,
-                    agent,
-                    self.outbox.register(agent),
+                    source,
+                    self.outbox.register(source),
                     self.stop,
-                    poll_s=poll_s,
+                    poll_s=self.process.config.poll_s,
                 )
             )
 
@@ -664,6 +670,7 @@ async def _run_live_services(
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         for agent in active:
             workers.start(agent)
+        workers.start_node_outbox()
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
         _ = tasks.create_task(shells.sweep_loop(stop))
         _ = tasks.create_task(harness.monitor(stop, poll_s=config.poll_s))

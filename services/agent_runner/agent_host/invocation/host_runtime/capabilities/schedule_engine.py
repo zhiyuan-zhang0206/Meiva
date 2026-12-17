@@ -53,6 +53,7 @@ _log = logging.getLogger(__name__)
 # Where a node schedule's script runs, under the host's state directory.
 WORK_DIRECTORY = "node-schedules"
 _RETRY_S = 5.0
+_STOP_POLL_S = 1.0
 # Beside `host.json`, the copy its first rewrite without the retired keys keeps.
 BACKUP_SUFFIX: Final = ".pre-schedule-import"
 _OBJECT = TypeAdapter(dict[str, object])
@@ -116,10 +117,12 @@ class HostScheduleDatabases:
 
 
 # meiva:note
-# Where a fire's message goes. An AgentSchedule enqueues into its owner's outbox, which delivers
-# to a local or remote agent. A NodeSchedule is accepted by the local target as
-# `machine-schedule:<node>`; a target another host serves is refused, so the schedule records
-# the refusal as its `last_error`.
+# Where a fire's message goes, on the path agent-to-agent messages take. An AgentSchedule
+# enqueues into its owner's outbox; a NodeSchedule (and a node schedule script's send) into the
+# node's own outbox in `host.db`, as `machine-schedule:<node>`. Either outbox delivers to a local
+# agent here or to the host that runs a remote one, once per operation key. A host without
+# message delivery (no peers and no managed agents) accepts a node message for a local agent
+# directly and refuses any other target, which the schedule records as its `last_error`.
 @dataclass(frozen=True, slots=True)
 class HostScheduleSink:
     writes: HostLocalWrites
@@ -131,12 +134,14 @@ class HostScheduleSink:
         _ = self.delivery.enqueue(owner, target, OperationKey(key), content, kind="chat")
 
     def from_node(self, target: UUID, key: str, content: str) -> None:
+        if self.delivery is not None:
+            _ = self.delivery.enqueue_from_node(target, OperationKey(key), content)
+            return
         node = self.writes.node.local_node
         _, route, _ = self.writes.read_route_snapshot(target)
         if route.host_node != node:
             raise NotCurrentHostError(
-                f"agent {target} is hosted on {route.host_node}; a node schedule only reaches "
-                f"agents on {node}"
+                f"agent {target} is hosted on {route.host_node}; this host has no peer delivery"
             )
         _ = self.writes.accept(
             InboundRequest(
@@ -234,21 +239,41 @@ def strip_retired_schedule_config(registry: HostRegistry, config_path: Path | No
 
 # meiva:note
 # The engine's one task: recover once, then tick and sleep as long as the engine says, or until
-# the host stops. A tick that cannot reach a database is logged and retried; a script run never
-# outlives the host, so stopping the engine ends every run it still has.
+# the host stops or a change (create, start, stop, run-now) wakes it. A tick that cannot reach a
+# database is logged and retried; a script run never outlives the host, so stopping the engine
+# ends every run it still has.
 async def run_schedule_engine(engine: HostScheduleEngine, stop: asyncio.Event) -> None:
+    loop = asyncio.get_running_loop()
+    changed = asyncio.Event()
+
+    def wake() -> None:
+        _ = loop.call_soon_threadsafe(changed.set)
+
+    engine.wake = wake
     await asyncio.to_thread(engine.recover)
     try:
         while not stop.is_set():
+            changed.clear()
             try:
                 seconds = await asyncio.to_thread(engine.tick)
             except (OSError, sqlite3.Error) as exc:
                 _log.warning("Schedule tick failed: %s", exc)
                 seconds = _RETRY_S
-            with suppress(TimeoutError):
-                _ = await asyncio.wait_for(stop.wait(), timeout=seconds)
+            await _wait_any(stop, changed, timeout=seconds)
     finally:
         await asyncio.shield(asyncio.to_thread(engine.stop))
+
+
+# Sleep until the deadline or a wake, looking at `stop` at least once a second.
+async def _wait_any(stop: asyncio.Event, changed: asyncio.Event, *, timeout: float) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not stop.is_set() and not changed.is_set():
+        left = deadline - loop.time()
+        if left <= 0:
+            return
+        with suppress(TimeoutError):
+            _ = await asyncio.wait_for(changed.wait(), timeout=min(left, _STOP_POLL_S))
 
 
 # meiva:note

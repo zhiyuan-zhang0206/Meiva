@@ -73,8 +73,8 @@ async def test_a_caller_without_an_agent_identity_creates_a_node_schedule(
     assert row["creator_agent_uuid"] is None and row["target_alias"] == 406
     assert row["source"] == "machine"
     assert [r["id"] for r in await host.service.list_schedules(None)] == [row["id"]]
-    with pytest.raises(ValueError, match="only reaches an agent this host runs"):
-        _ = await host.service.create_schedule(_every(target=407), creator=None)
+    remote = await host.service.create_schedule(_every(target=407), creator=None)
+    assert remote["target_alias"] == 407
 
 
 async def test_manage_disables_enables_and_runs_now_through_the_engine(

@@ -109,7 +109,8 @@ class ScheduleSlots(Protocol):
     def running_slot(self, pid: int) -> tuple[int, datetime] | None: ...
 
 
-# Delivers a message to a local agent as `machine-schedule:<node>`: target, operation key, content.
+# Queues a message as `machine-schedule:<node>` for a local or remote agent: target, operation
+# key, content.
 type NodeSend = Callable[[UUID, str, str], None]
 
 
@@ -632,17 +633,7 @@ class HostSDKServer:
 
     def _schedule_target(self, launch: ScheduleProcess, alias: int) -> UUID | None:
         self._require_schedule_slot(launch)
-        target = self._resolve_agent_number(alias)
-        if target is None or not self._hosted_here(target):
-            return None
-        return target
-
-    def _hosted_here(self, target: UUID) -> bool:
-        try:
-            _, route, _ = self._writes.read_route_snapshot(target)
-        except NotCurrentHostError:
-            return False
-        return route.host_node == self._writes.node.local_node
+        return self._resolve_agent_number(alias)
 
     def _reserve_schedule(
         self, launch: ScheduleProcess, peer: OwnedProcess, alias: int
@@ -656,8 +647,8 @@ class HostSDKServer:
         return ReservedScheduleCall(ordinal=ordinal)
 
     # meiva:note
-    # A schedule process messages an agent this node hosts as `machine-schedule:<node>`, keyed by
-    # schedule, slot and call ordinal (a repeated send delivers once); remote agents are refused.
+    # A schedule process messages any agent of the cluster as `machine-schedule:<node>` through
+    # the node outbox, keyed by schedule, slot and call ordinal (a repeated send delivers once).
     def _send_schedule(
         self, launch: ScheduleProcess, peer: OwnedProcess, request: SendFromSchedule
     ) -> SendAccepted | HostSDKRefusal:

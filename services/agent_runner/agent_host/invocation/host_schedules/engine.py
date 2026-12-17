@@ -105,8 +105,9 @@ def operation_key(scope: ScheduleScope, schedule_id: int, nominal: datetime) -> 
 # `HostScheduleEngine` is the only writer of schedule rows on a host. `tick` fires what is due
 # (one slot per schedule, catching up without replay), observes running scripts, and returns how
 # long to sleep. Create/stop/start/delete/run-now from the CLI, web or SDK call it, so its index
-# of earliest fires stays exact. A script run never outlives the host: `recover` (at start) and
-# `stop` end every running run `interrupted`.
+# of earliest fires stays exact, and each such change calls `wake` so a sleeping tick loop runs
+# again at once. A script run never outlives the host: `recover` (at start) and `stop` end every
+# running run `interrupted`.
 @dataclass
 class HostScheduleEngine:
     databases: ScheduleDatabases
@@ -114,6 +115,7 @@ class HostScheduleEngine:
     launch: ScriptLaunch
     now: Callable[[], datetime]
     register_process: RegisterProcess | None = None
+    wake: Callable[[], None] = field(default=lambda: None, repr=False)
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False)
     _due: dict[ScheduleScope, datetime | None] = field(default_factory=dict, init=False)
     _hold: dict[ScheduleScope, datetime] = field(default_factory=dict, init=False)
@@ -386,6 +388,7 @@ class HostScheduleEngine:
             row = read_schedule(conn, schedule_id)
         if row is None:
             raise RuntimeError("created schedule is unreadable")
+        self.wake()
         return row
 
     def set_enabled(self, scope: ScheduleScope, schedule_id: int, *, enabled: bool) -> ScheduleRow:
@@ -402,6 +405,7 @@ class HostScheduleEngine:
             updated = read_schedule(conn, schedule_id)
         if updated is None:
             raise RuntimeError("updated schedule is unreadable")
+        self.wake()
         return updated
 
     def delete(self, scope: ScheduleScope, schedule_id: int) -> None:
@@ -420,4 +424,5 @@ class HostScheduleEngine:
                 raise ValueError(f"schedule {schedule_id} is already running")
             now = self.now()
             self._deliver(scope, row, now, now)
+            self.wake()
             return self.read(scope, schedule_id)
