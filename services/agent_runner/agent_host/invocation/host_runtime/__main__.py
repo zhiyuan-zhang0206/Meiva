@@ -27,7 +27,6 @@ from base.log import guard_default_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths.home import home_from_env, is_default_home_of
 from services.agent_runner.browser_http.app import read_gateway_token
-from services.agent_runner.browser_http.live_labels import LiveChatLabels
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
 from services.agent_runner.host_deploy import default_run_subprocess, reap_stale_deploy_plists
 
@@ -66,7 +65,6 @@ class _HostArguments(argparse.Namespace):
     browser_token_file: Path | None
     browser_tls_cert_file: Path | None
     browser_tls_key_file: Path | None
-    live_chat_labels_file: Path | None
     external_mcp_issuer_url: str | None
     external_mcp_allow_fake_ip_webhooks: bool
 
@@ -215,11 +213,6 @@ def _browser_listener(
         if args.browser_token_file is None
         else digest_local_token(read_gateway_token(home, args.browser_token_file))
     )
-    labels = (
-        None
-        if args.live_chat_labels_file is None
-        else LiveChatLabels.load(home, args.live_chat_labels_file, euid=os.geteuid())
-    )
     session_db = (
         args.browser_session_db
         if args.browser_session_db is not None
@@ -232,7 +225,6 @@ def _browser_listener(
         mint_session=lambda: new_session_id(random.SystemRandom()),
         browser_origins=tuple(args.browser_origin),
         session_db_path=session_db,
-        live_chat_labels=labels,
         tls_cert_file=args.browser_tls_cert_file,
         tls_key_file=args.browser_tls_key_file,
         commit_sha=commit_sha,
@@ -286,7 +278,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument("--browser-token-file", type=Path, default=None)
     _ = parser.add_argument("--browser-tls-cert-file", type=Path, default=None)
     _ = parser.add_argument("--browser-tls-key-file", type=Path, default=None)
-    _ = parser.add_argument("--live-chat-labels-file", type=Path, default=None)
     _ = parser.add_argument("--external-mcp-issuer-url", default=None)
     _ = parser.add_argument(
         "--external-mcp-allow-fake-ip-webhooks",

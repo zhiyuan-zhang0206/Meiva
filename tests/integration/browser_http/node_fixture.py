@@ -212,7 +212,6 @@ async def start_host(
     *,
     browser_port: int | None = None,
     browser_origin: str | None = None,
-    live_chat_labels_file: str | None = None,
 ) -> asyncio.subprocess.Process:
     browser = (
         ()
@@ -223,7 +222,6 @@ async def start_host(
             "--browser-token-file",
             "gateway-token",
             *(("--browser-origin", browser_origin) if browser_origin else ()),
-            *(("--live-chat-labels-file", live_chat_labels_file) if live_chat_labels_file else ()),
         )
     )
     return await asyncio.create_subprocess_exec(

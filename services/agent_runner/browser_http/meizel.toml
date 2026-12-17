@@ -1,19 +1,9 @@
-exports = [
-    "app.py",
-    "chat_view.py",
-    "live_chat.py",
-    "live_labels.py",
-    "schedules.py",
-    "server.py",
-    "session.py",
-    "status.py",
-    "web_proxy.py",
-]
+exports = ["app.py", "chat_view.py", "live_chat.py", "schedules.py", "server.py", "session.py", "status.py", "web_proxy.py"]
 
 [uses]
-"app.py" = ["chat_view.py", "live_chat.py", "live_labels.py", "schedules.py", "session.py", "status.py", "web_proxy.py"]
+"app.py" = ["chat_view.py", "live_chat.py", "schedules.py", "session.py", "status.py", "web_proxy.py"]
 "chat_view.py" = ["session.py"]
-"server.py" = ["app.py", "live_labels.py"]
+"server.py" = ["app.py"]
 "tests" = ["app.py", "server.py", "session.py", "web_proxy.py"]
 
 [purity]

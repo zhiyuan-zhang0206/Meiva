@@ -69,5 +69,5 @@ child_id = meiva.agents.spawn(
 ## Relationship with Other Subsystems
 
 - [Neighbors — Inter-Agent Communication and Discovery](neighbors/neighbors.md) — spawn, fork and messaging establish ties
-- [meiva.self](../../../../meiva/self/README.md) — `set_label` changes the label after spawn
+- [meiva.self](../../../../meiva/self/README.md) — how an agent learns its own label
 - [meiva_fleet — Fleet Overview](meiva_fleet.md) — Overview
