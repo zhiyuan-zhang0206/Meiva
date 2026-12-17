@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 import pytest
 import yaml
 
-from base.events.contract import EVENTS, payload_keys
+from base.telemetry.events.contract import EVENTS, payload_keys
 
 _RULES = (
     Path(__file__).resolve().parents[2]

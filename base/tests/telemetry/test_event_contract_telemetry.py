@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from base.events.contract import payload_keys, telemetry_events
+from base.telemetry.events.contract import payload_keys, telemetry_events
 
 
 def test_category_projection_matches_telemetry_whitelist() -> None:

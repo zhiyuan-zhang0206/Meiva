@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from base.events.contract import (
+from base.telemetry.events.contract import (
     EVENTS,
     LLM_ERROR_FAMILY,
     TIER_BY_EVENT,
@@ -144,7 +144,7 @@ def test_payload_keys_unknown_event_empty() -> None:
 
 
 def test_computer_session_events_registered_as_audit() -> None:
-    from base.events.declarations.audit import ComputerSessionEnd, ComputerSessionStart
+    from base.telemetry.events.declarations.audit import ComputerSessionEnd, ComputerSessionStart
 
     start = EVENTS["computer_session_start"]
     assert start.category == "audit"

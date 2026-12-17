@@ -328,10 +328,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "probes the ruff contextvars ban configured in pyproject.toml",
     ),
-    "tests/contracts/test_lint_event_kinds.py": (
-        "contract",
-        "scans every production module against the event registry",
-    ),
     "tests/contracts/test_lint_fixture_secret_prefix.py": (
         "contract",
         "scans every test tree in the repository for a credential fixture a secret scanner would report",

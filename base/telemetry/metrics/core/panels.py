@@ -6,7 +6,11 @@
 
 from __future__ import annotations
 
-from base.events.contract import DELIVERY_STALLED_KEYS, GATEWAY_LATENCY_KEYS, LLM_USAGE_KEYS
+from base.telemetry.events.contract import (
+    DELIVERY_STALLED_KEYS,
+    GATEWAY_LATENCY_KEYS,
+    LLM_USAGE_KEYS,
+)
 from base.telemetry.metrics.logql import (
     CATEGORY_OR_LOG,
     HARNESS_ORDER,

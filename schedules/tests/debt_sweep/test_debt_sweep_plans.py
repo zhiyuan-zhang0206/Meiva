@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from base.events.contract import payload_keys
+from base.telemetry.events.contract import payload_keys
 from schedules.plans.debt_sweep_scan import (
     ScanExited,
     ScanReport,

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from base.events import scan_kinds
+from base.telemetry.events import scan_kinds
 
 
 def test_an_unreadable_source_is_named_not_silently_unscanned(

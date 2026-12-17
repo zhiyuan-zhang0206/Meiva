@@ -300,7 +300,7 @@ def test_stdlib_intercept_emit_never_raises(monkeypatch: pytest.MonkeyPatch) -> 
 # ─── call-site contract: the delta read-compat reconstruction ──
 #
 # `log_reconstruction` passes an explicit `event=` registered as
-# `delta_read_compat` in base/events/declarations/agent_runtime.py (naming
+# `delta_read_compat` in base/telemetry/events/declarations/agent_runtime.py (naming
 # rules §6.2: label is display-only).
 
 

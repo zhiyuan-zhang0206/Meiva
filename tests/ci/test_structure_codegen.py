@@ -15,8 +15,8 @@ from unittest import TestCase
 
 import yaml
 
-from base.events.tests.codegen_sources import SourceGraph
 from base.host.proc import run_bounded
+from base.telemetry.events.tests.codegen_sources import SourceGraph
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
@@ -115,7 +115,7 @@ def test_openapi_component_sources_are_in_types_hook() -> None:
 
 
 def test_event_contract_sources_are_in_events_hook() -> None:
-    sources = SourceGraph(ROOT).imported_sources("base.events.contract")
+    sources = SourceGraph(ROOT).imported_sources("base.telemetry.events.contract")
     assert_sources_covered(sources, HOOKS["events-registry-fresh"]["files"])
 
 
@@ -199,18 +199,18 @@ def test_closure_ignores_routes_declared_by_a_gateway_tests_directory(tmp_path: 
 
 def test_events_closure_follows_payload_moves_outside_package(tmp_path: Path) -> None:
     sources = {
-        "base/events/contract.py": "from .payloads import Spawn\n",
-        "base/events/payloads.py": "from base.moved_payload import Spawn\n",
+        "base/telemetry/events/contract.py": "from .payloads import Spawn\n",
+        "base/telemetry/events/payloads.py": "from base.moved_payload import Spawn\n",
         "base/moved_payload.py": "class Spawn: pass\n",
     }
     for name, content in sources.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
-    paths = SourceGraph(tmp_path).imported_sources("base.events.contract")
+    paths = SourceGraph(tmp_path).imported_sources("base.telemetry.events.contract")
     assert paths == sources.keys()
     with TestCase().assertRaisesRegex(AssertionError, "base/moved_payload.py"):
-        assert_sources_covered(paths, r"^base/events/")
+        assert_sources_covered(paths, r"^base/telemetry/events/")
 
 
 def test_closure_resolves_module_alias_reexports_before_regeneration(tmp_path: Path) -> None:
@@ -441,7 +441,7 @@ def test_selector_ids_and_regexes_follow_hook_config() -> None:
     assert set(ast.literal_eval(assignments["codegen_ids"])) == CODEGEN
     assert ".pre-commit-config.yaml" in SCRIPT
     assert 'hooks[hook_id]["files"]' in SCRIPT
-    for path in ("base/events/", "ui/web/openapi.json", "base/config/"):
+    for path in ("base/telemetry/events/", "ui/web/openapi.json", "base/config/"):
         assert path in SCRIPT
 
 
@@ -654,13 +654,13 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "base/agents/messages/reply_intent.py",
         "scripts/codegen/dump_frontend_constants.py",
         "ui/web/src/lib/contracts/constants-generated.ts",
-        "base/events/contract.py",
-        "base/events/vocabulary.py",
-        "base/events/loader.py",
-        "base/events/declarations/__init__.py",
-        "base/events/declarations/host.py",
+        "base/telemetry/events/contract.py",
+        "base/telemetry/events/vocabulary.py",
+        "base/telemetry/events/loader.py",
+        "base/telemetry/events/declarations/__init__.py",
+        "base/telemetry/events/declarations/host.py",
         "scripts/codegen/gen_event_registry.py",
-        "base/events/registry.md",
+        "base/telemetry/events/registry.md",
         "base/config/config_registry.py",
         "base/config/domains/agent/settings.py",
         "scripts/codegen/gen_config_lite_table.py",

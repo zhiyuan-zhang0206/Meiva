@@ -1,15 +1,15 @@
 """Event contract registry — the single source of truth for event names.
 
-Current structure: base/events/docs/events.meiva.okf.md.
+Current structure: base/telemetry/events/docs/events.md.
 
-``EVENTS`` is one ``EventSpec`` per event name (the stream's
-``event_name`` field, OTel LogRecord semantics): writers add one entry;
-producers emit through ``base.telemetry.emit`` (fail-fast on unregistered
-names); readers consume payload keys through the derived SQL fragment
-constants (a hand-written ``attributes->>'...'`` literal elsewhere fails the
-SQL-key lint); base/events/registry.md is generated from this module.
+``EVENTS`` is one ``EventSpec`` per event name (the OTLP LogRecord's
+``event_name``): writers add one entry; producers emit through
+``base.telemetry.emit`` (fail-fast on unregistered names); readers (the Grafana
+panel builders) take payload keys from the derived key tuples below;
+base/telemetry/events/registry.md is generated from this module.
 Payload schemas and event declarations live in the domain modules of
-``base/events/declarations/``; ``load_events`` merges them and this module derives the views.
+``base/telemetry/events/declarations/``; ``load_events`` merges them and this module
+derives the views.
 
 Derived views live here and nowhere else: ``category_for_kind``,
 ``telemetry_events``, ``family_events``,
@@ -21,12 +21,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import get_type_hints
 
-from base.events.loader import load_events
-from base.events.vocabulary import LLM_ERROR_FAMILY as LLM_ERROR_FAMILY
-from base.events.vocabulary import Category as Category
-from base.events.vocabulary import EventGroupBy as EventGroupBy
-from base.events.vocabulary import EventSpec as EventSpec
-from base.events.vocabulary import EventTier as EventTier
+from base.telemetry.events.loader import load_events
+from base.telemetry.events.vocabulary import LLM_ERROR_FAMILY as LLM_ERROR_FAMILY
+from base.telemetry.events.vocabulary import Category as Category
+from base.telemetry.events.vocabulary import EventGroupBy as EventGroupBy
+from base.telemetry.events.vocabulary import EventSpec as EventSpec
+from base.telemetry.events.vocabulary import EventTier as EventTier
 
 EVENTS: dict[str, EventSpec] = load_events()
 
@@ -87,30 +87,15 @@ def payload_keys(event_name: str) -> tuple[str, ...]:
     return tuple(get_type_hints(spec.payload))
 
 
-# ── SQL fragment constants — the only key spellings read sites may use ──
-# One dict per payload-bearing event, derived from the payload TypedDict: a
-# renamed key empties the dict and every reader fails (KeyError). A literal
-# ``attributes->>'...'`` elsewhere fails the SQL-key lint.
+# ── payload key tuples — the only key spellings reader sites may use ──
+# One tuple per payload-bearing event a reader consumes, derived from the payload TypedDict:
+# a renamed key drops out of the tuple and every reader that indexes it fails.
 
-
-def _sql_keys(event_name: str) -> dict[str, str]:
-    """``{key: "attributes->>'key'"}`` per declared payload key."""
-    return {k: f"attributes->>'{k}'" for k in payload_keys(event_name)}
-
-
-LLM_USAGE_KEYS = _sql_keys("llm_usage")
-TURN_END_KEYS = _sql_keys("turn_end")
-HALT_KEYS = _sql_keys("halt")
-EVENT_LOG_DROP_KEYS = _sql_keys("event_log_drop")
-DELIVERY_STALLED_KEYS = _sql_keys("delivery_stalled")
-FRONTEND_INTERACTION_KEYS = _sql_keys("frontend_interaction")
-SDK_CALL_KEYS = _sql_keys("sdk_call")
-NODE_EXIT_KEYS = _sql_keys("node_exit")
-PASSIVE_RECALL_KEYS = _sql_keys("passive_recall")
-GATEWAY_LATENCY_KEYS = _sql_keys("gateway_latency")
-LOG_KEYS = _sql_keys("log")
-
-
-def registered_payload_keys() -> frozenset[str]:
-    """Every declared attribute key — the SQL-key lint's registration surface."""
-    return frozenset(k for spec in EVENTS.values() for k in payload_keys(spec.name))
+LLM_USAGE_KEYS = payload_keys("llm_usage")
+TURN_END_KEYS = payload_keys("turn_end")
+HALT_KEYS = payload_keys("halt")
+DELIVERY_STALLED_KEYS = payload_keys("delivery_stalled")
+FRONTEND_INTERACTION_KEYS = payload_keys("frontend_interaction")
+SDK_CALL_KEYS = payload_keys("sdk_call")
+PASSIVE_RECALL_KEYS = payload_keys("passive_recall")
+GATEWAY_LATENCY_KEYS = payload_keys("gateway_latency")

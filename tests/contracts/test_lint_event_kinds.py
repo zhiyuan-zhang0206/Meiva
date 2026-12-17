@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
-from base.events import scan_kinds
-from base.events.contract import EVENTS, registered_payload_keys, telemetry_events
+from base.telemetry.events import scan_kinds
+from base.telemetry.events.contract import EVENTS, telemetry_events
 
 _REPO = Path(__file__).resolve().parents[2]
-_REGISTRY = _REPO / "base" / "events" / "registry.md"
+_REGISTRY = _REPO / "base" / "telemetry" / "events" / "registry.md"
 
 _SQL_OR_DYNAMIC_KINDS = frozenset(name for name, spec in EVENTS.items() if spec.site)
 
@@ -21,9 +20,9 @@ def test_every_static_event_kind_is_registered() -> None:
     event_kinds, _ = _code_kinds()
     unregistered = sorted(k for k in event_kinds if k not in EVENTS)
     assert not unregistered, (
-        "event= kind(s) missing from the base/events/declarations modules: "
+        "event= kind(s) missing from the base/telemetry/events/declarations modules: "
         f"{unregistered}. Register each in the same PR that introduces it "
-        "(one EventSpec line in its domain module — base/events/registry.md regenerates)."
+        "(one EventSpec line in its domain module — base/telemetry/events/registry.md regenerates)."
     )
 
 
@@ -55,48 +54,9 @@ def test_registry_doc_matches_generated() -> None:
     generated = render()
     current = _REGISTRY.read_text(encoding="utf-8")
     assert current == generated, (
-        "base/events/registry.md is out of sync with the EVENTS registry — "
+        "base/telemetry/events/registry.md is out of sync with the EVENTS registry — "
         "run .venv/bin/python scripts/codegen/gen_event_registry.py and commit the "
         "regenerated doc in the same PR."
-    )
-
-
-_ATTRIBUTES_KEY_RE = re.compile(r"""attributes(?:->>|\s*\?\s*)'([^']+)'""")
-
-_EXEMPT_SQL_KEY_FILES = frozenset({"base/events/contract.py"})
-
-
-def test_attributes_key_literals_are_registered() -> None:
-    unregistered: list[tuple[str, int, str]] = []
-    for path in sorted(_REPO.rglob("*.py")):
-        rel = path.relative_to(_REPO).as_posix()
-        if any(
-            seg in rel
-            for seg in (
-                ".venv",
-                ".git",
-                ".worktrees",
-                "__pycache__",
-                ".cache",
-            )
-        ):
-            continue
-        if rel in _EXEMPT_SQL_KEY_FILES:
-            continue
-        for lineno, line in enumerate(
-            path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
-        ):
-            if line.lstrip().startswith("#"):
-                continue
-            for match in _ATTRIBUTES_KEY_RE.finditer(line):
-                key = match.group(1)
-                if key not in registered_payload_keys():
-                    unregistered.append((rel, lineno, key))
-    assert not unregistered, (
-        "attributes key literal(s) not declared in any payload TypedDict "
-        f"(base/events/contract.py): {unregistered[:10]}. Declare the key "
-        "on the event's payload TypedDict, or use the registry SQL fragment "
-        "constants."
     )
 
 

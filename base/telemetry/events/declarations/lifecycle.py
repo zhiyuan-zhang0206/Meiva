@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TypedDict
 
-from base.events.vocabulary import EventSpec, telemetry_event
+from base.telemetry.events.vocabulary import EventSpec, telemetry_event
 
 
 class Halt(TypedDict):

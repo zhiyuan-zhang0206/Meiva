@@ -2,7 +2,7 @@ from __future__ import annotations
 
 
 def test_gateway_runtime_payloads_stay_in_the_event_stream() -> None:
-    from base.events.contract import payload_keys
+    from base.telemetry.events.contract import payload_keys
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 
     assert payload_keys("sse") == ("mode", "active_connections", "opened", "closed")
@@ -12,7 +12,7 @@ def test_gateway_runtime_payloads_stay_in_the_event_stream() -> None:
 
 
 def test_checkpoint_table_sizes_payload_and_metric_disposition() -> None:
-    from base.events.contract import payload_keys
+    from base.telemetry.events.contract import payload_keys
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 
     assert payload_keys("checkpoint_table_sizes") == (
@@ -31,7 +31,7 @@ def test_checkpoint_table_sizes_payload_and_metric_disposition() -> None:
 
 
 def test_pr_flow_payload_stays_in_the_event_stream() -> None:
-    from base.events.contract import payload_keys
+    from base.telemetry.events.contract import payload_keys
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 
     assert payload_keys("pr_flow_daily") == (
@@ -44,7 +44,7 @@ def test_pr_flow_payload_stays_in_the_event_stream() -> None:
 
 
 def test_agent_registry_payload_and_metric_disposition() -> None:
-    from base.events.contract import payload_keys
+    from base.telemetry.events.contract import payload_keys
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 
     assert payload_keys("agent_registry") == ("max_id",)
@@ -52,7 +52,7 @@ def test_agent_registry_payload_and_metric_disposition() -> None:
 
 
 def test_memory_search_stats_payload_and_metric_disposition() -> None:
-    from base.events.contract import payload_keys
+    from base.telemetry.events.contract import payload_keys
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 
     assert payload_keys("memory_search_stats") == ("rows", "last_save_seconds")
@@ -61,7 +61,7 @@ def test_memory_search_stats_payload_and_metric_disposition() -> None:
 
 
 def test_state_alert_gauges_payload_and_metric_dispositions() -> None:
-    from base.events.contract import payload_keys
+    from base.telemetry.events.contract import payload_keys
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
 
     assert payload_keys("schedule_manager_state") == (

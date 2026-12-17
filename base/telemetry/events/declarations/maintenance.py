@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from typing import NotRequired, TypedDict
 
-from base.events.vocabulary import EventSpec, telemetry_event
+from base.telemetry.events.vocabulary import EventSpec, telemetry_event
 
 
 # meiva:note
 # One ci_usage_daily event per reconciliation day (05:00-05:00 cluster time): the CI workflow's runs and ceil-billed minutes for the window, split by attribution and OS; the attribution source is the legacy [Meiva-<id>] prefix, read from PR titles and commit subjects only when present (new PR titles carry none — rule. est_usd is the private-repo overage equivalent at the GitHub-hosted rates; the repo is currently public, so minutes are the billing fact. Per-agent detail lives in the attribution ledger, not here.
-# meiva:link base/events/docs/maintenance-payloads.md
+# meiva:link base/telemetry/events/docs/maintenance-payloads.md
 class CiUsageDaily(TypedDict):
     day: str
     window_start: str
@@ -33,7 +33,7 @@ class DebtSweepDaily(TypedDict):
 # meiva:note
 # PrFlowDaily carries a complete cluster-local day's snapshot. The exporter re-emits its trailing
 # window for the Loki table. A day without merges has no latency percentiles.
-# meiva:link base/events/docs/maintenance-payloads.md
+# meiva:link base/telemetry/events/docs/maintenance-payloads.md
 class PrFlowDaily(TypedDict):
     day: str
     merged_count: int
@@ -56,7 +56,7 @@ class UnderstandingChunkFailed(TypedDict):
 
 # meiva:note
 # understanding_chunk_gap reports the stretches of a chunk that no node will describe — the runs after the first uncovered run of a chunk that overlapped existing nodes, and the turns a closing chunk's boundary snapshot lacks. The rest of the chunk was described.
-# meiva:link base/events/docs/maintenance-payloads.md
+# meiva:link base/telemetry/events/docs/maintenance-payloads.md
 class UnderstandingChunkGap(TypedDict):
     agent_id: int
     job_id: int
@@ -89,7 +89,7 @@ class UnderstandingCallRecordFailed(TypedDict):
 
 # meiva:note
 # understanding_rebuild_failed marks a rebuild closed as failed after its last allowed attempt; the agent's leaves stay as they were (no partial replacement), and the failure is never silent.
-# meiva:link base/events/docs/maintenance-payloads.md
+# meiva:link base/telemetry/events/docs/maintenance-payloads.md
 class UnderstandingRebuildFailed(TypedDict):
     agent_id: int
     rebuild_id: int
@@ -99,7 +99,7 @@ class UnderstandingRebuildFailed(TypedDict):
 
 # meiva:note
 # A level-1 node that landed before one that already has a parent reports understanding_leaf_out_of_order; nothing repairs it automatically and the agent's upper levels need a manual build.
-# meiva:link base/events/docs/maintenance-payloads.md
+# meiva:link base/telemetry/events/docs/maintenance-payloads.md
 class UnderstandingLeafOutOfOrder(TypedDict):
     agent_id: int
     job_id: int
@@ -109,7 +109,7 @@ class UnderstandingLeafOutOfOrder(TypedDict):
 # meiva:note
 # One external harness CLI convergence round: status ("ok" | "failed" | "skipped"),
 # count of updated CLIs, count of failed CLIs, reason (when skipped), and list of CLI outcomes.
-# meiva:link base/events/docs/maintenance-payloads.md
+# meiva:link base/telemetry/events/docs/maintenance-payloads.md
 class HarnessCliUpdateRound(TypedDict):
     status: str
     updated_count: NotRequired[int]
@@ -122,7 +122,7 @@ class HarnessCliUpdateRound(TypedDict):
 # One Claude Code login keepalive round: status ("ok" | "failed" | "skipped"), the reason it did not
 # succeed (claude_not_found, not_logged_in, nonzero_exit, timeout, non_production), and the exit code
 # of the keepalive command when it ran. The command's output never enters the payload.
-# meiva:link base/events/docs/maintenance-payloads.md
+# meiva:link base/telemetry/events/docs/maintenance-payloads.md
 class ClaudeAuthKeepaliveRound(TypedDict):
     status: str
     reason: NotRequired[str]

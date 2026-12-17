@@ -24,8 +24,8 @@ that ran out of its deadline is an INFO row whose ``body`` starts
 ``skip: recall exceeded`` and carries neither number.
 """
 
-from base.events.contract import PASSIVE_RECALL_KEYS
 from base.packages.plugins.extensions import PluginContributions
+from base.telemetry.events.contract import PASSIVE_RECALL_KEYS
 from base.telemetry.metrics.logql import CATEGORY_MATCH, event_count
 from base.telemetry.metrics.plugin_metrics import MetricSpec, ThresholdStep
 

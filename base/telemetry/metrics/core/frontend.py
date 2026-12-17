@@ -8,7 +8,7 @@ telemetry events.
 
 from __future__ import annotations
 
-from base.events.contract import FRONTEND_INTERACTION_KEYS
+from base.telemetry.events.contract import FRONTEND_INTERACTION_KEYS
 from base.telemetry.metrics.logql import event_count
 from base.telemetry.metrics.plugin_metrics import MetricSpec
 

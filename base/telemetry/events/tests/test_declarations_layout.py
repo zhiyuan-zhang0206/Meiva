@@ -8,10 +8,10 @@ from types import ModuleType
 
 import pytest
 
-from base.events import declarations
-from base.events.contract import EVENTS
-from base.events.loader import merge_events
-from base.events.vocabulary import EventSpec, telemetry_event
+from base.telemetry.events import declarations
+from base.telemetry.events.contract import EVENTS
+from base.telemetry.events.loader import merge_events
+from base.telemetry.events.vocabulary import EventSpec, telemetry_event
 
 _EVENTS_DIR = Path(__file__).resolve().parents[1]
 _BUILDERS = {"audit_event", "telemetry_event", "telemetry_audit_event", "EventSpec"}

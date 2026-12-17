@@ -32,8 +32,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from base.api_contracts.agent_contract import EventSink
-from base.events.contract import EVENTS
-from base.events.contract import category_for_kind as registry_category
 from base.telemetry.delivery.pipeline import EventPipeline
 from base.telemetry.delivery.receipts import (
     Category,
@@ -61,6 +59,8 @@ from base.telemetry.delivery.state import (
     process_state,
     resolve_machine,
 )
+from base.telemetry.events.contract import EVENTS
+from base.telemetry.events.contract import category_for_kind as registry_category
 from base.telemetry.observability import UNKNOWN_CLUSTER, cluster_label
 
 __all__ = [
@@ -88,7 +88,7 @@ __all__ = [
 
 
 # Telemetry event names — derived from the event contract registry
-# (base/events/contract.py EVENTS, R2-C): the registry is the single source
+# (base/telemetry/events/contract.py EVENTS, R2-C): the registry is the single source
 # of truth; this set is its category projection (kept as a module-level name
 # because tests/lint import it). Adding an event = one registry entry; this
 # view updates automatically.
@@ -301,7 +301,7 @@ def _as_utc(ts: datetime | None) -> datetime:
 
 # meiva:note
 # Enqueue one event into the unified stream. Never raises — except for a contract violation
-# (R2-C): an `event_name` with no `EventSpec` in `base/events/declarations`, or a category that
+# (R2-C): an `event_name` with no `EventSpec` in `base/telemetry/events/declarations`, or a category that
 # contradicts the declaration, raises `ValueError` (AGENTS.md "explode on unknown enums"), and
 # an event with no `ts` in a process that bound no clock raises `RuntimeError` (`_process_now`)
 # instead of stamping a second time source. An explicitly supplied producer capture callback
@@ -370,7 +370,7 @@ def _declared(category: Category, event_name: str) -> None:
     if spec is None:
         raise ValueError(
             f"emit() got unregistered event_name={event_name!r} — declare an "
-            "EventSpec in a base/events/declarations module first (base/events/"
+            "EventSpec in a base/telemetry/events/declarations module first (base/telemetry/events/"
             "registry.md is generated from it)"
         )
     if category != spec.category and category not in spec.extra_categories:

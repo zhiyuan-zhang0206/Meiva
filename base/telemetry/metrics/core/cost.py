@@ -11,7 +11,7 @@ the window spend over the panel range.
 
 from __future__ import annotations
 
-from base.events.contract import LLM_USAGE_KEYS
+from base.telemetry.events.contract import LLM_USAGE_KEYS
 from base.telemetry.metrics.logql import (
     EVENT_NAME_SELECTOR,
     HARNESS_ORDER,

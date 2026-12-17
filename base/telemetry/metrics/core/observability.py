@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from types import ModuleType
 
-from base.events.contract import (
+from base.telemetry.events.contract import (
     FRONTEND_INTERACTION_KEYS,
     HALT_KEYS,
     LLM_USAGE_KEYS,

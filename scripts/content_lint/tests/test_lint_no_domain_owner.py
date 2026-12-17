@@ -118,7 +118,7 @@ def test_banned_domain_owner_identifiers_are_reported(
     [
         ("ui/web/src/schedules.ts", "const x = row.{w}_agent_id;\n"),
         ("base/api_contracts/schedules.py", "{w}_plugin: str | None\n"),
-        ("base/events/declarations/audit.py", "'{w}': runtime_{w}\n"),
+        ("base/telemetry/events/declarations/audit.py", "'{w}': runtime_{w}\n"),
         ("services/agent_runner/agent_host/invocation/example.py", "x = {w}_agent_id\n"),
     ],
 )

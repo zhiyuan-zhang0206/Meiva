@@ -55,7 +55,7 @@ def emit(
     ``detail`` is omitted from the payload when empty, so a plain call stays ``{fn}``;
     ``duration`` (seconds, measured by ``run_metered``) rides as a top-level payload
     key — the registry declares it (``contract.SdkCall``), so a reader may reference
-    ``attributes->>'duration'``. Policy errors propagate before emission; metered
+    the ``duration`` attribute. Policy errors propagate before emission; metered
     calls supply their entry snapshot so a refresh cannot mask the SDK outcome."""
     current = sampling_owner.read() if sampling_policy is None else sampling_policy
     every = current.sample_every if current.sampling_enabled else 1
