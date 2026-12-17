@@ -602,7 +602,6 @@ def _start_background_task(
 
 
 def _schedule_wakeup(record: Path, common: dict[str, object], session: str) -> None:
-    due = datetime.now(UTC).timestamp() + 60
     call: dict[str, object] = {
         "type": "tool_use",
         "id": "toolu_wakeup_fixture",
@@ -625,8 +624,9 @@ def _schedule_wakeup(record: Path, common: dict[str, object], session: str) -> N
         {
             "type": "user",
             "message": {"role": "user", "content": [returned]},
+            # No `scheduledFor`: this process's wall clock is not the host's under `--clock-at`,
+            # so the host dates the timer from the delay in the content.
             "tool_use_result": {
-                "scheduledFor": int(due * 1000),
                 "clampedDelaySeconds": 60,
                 "wasClamped": False,
             },
