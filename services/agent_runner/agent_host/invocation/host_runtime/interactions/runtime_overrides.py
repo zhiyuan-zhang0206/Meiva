@@ -86,33 +86,7 @@ def _entry(config: NodeConfig, base: AgentConfig, harness: Harness) -> AgentConf
     )
 
 
-def _migrate_runtime_overrides(conn: Connection) -> None:
-    # domain-owner-ok: sqlite migration from legacy owner schema
-    has_old = (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'owner_runtime_overrides'"
-        ).fetchone()
-        is not None
-    )
-    if not has_old:
-        return
-    has_new = (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_runtime_overrides'"
-        ).fetchone()
-        is not None
-    )
-    if has_new:
-        # domain-owner-ok: sqlite migration from legacy owner schema
-        raise RuntimeError(
-            "cannot rename owner_runtime_overrides: host_runtime_overrides already exists"
-        )
-    # domain-owner-ok: sqlite migration from legacy owner schema
-    _ = conn.execute("ALTER TABLE owner_runtime_overrides RENAME TO host_runtime_overrides")
-
-
 def _ensure_overrides_schema(conn: Connection) -> None:
-    _migrate_runtime_overrides(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS host_runtime_overrides (
             agent TEXT PRIMARY KEY,
