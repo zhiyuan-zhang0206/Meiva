@@ -132,6 +132,7 @@ def _fake_pnpm(calls: list[str]):
         if args[0] == "cp":
             return 1, "no clone"
         if "build" in args:
+            assert cwd is not None
             nxt = cwd / ".next"
             nxt.mkdir()
             (nxt / "BUILD_ID").write_text("b1")
