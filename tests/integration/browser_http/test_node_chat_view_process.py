@@ -107,16 +107,16 @@ async def _assert_chat_view_after_restart(
     assert (await _operator_chat_view(local)) == cleared
 
 
-async def test_chat_view_preferences_use_the_current_owner_and_survive_restart(
+async def test_chat_view_preferences_use_the_current_host_and_survive_restart(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    source, target = tmp_path.resolve() / "ingress", tmp_path.resolve() / "owner"
+    source, target = tmp_path.resolve() / "ingress", tmp_path.resolve() / "host"
     source.mkdir()
     target.mkdir()
     source_port, target_port, source_peer, target_peer, source_gateway, target_gateway = (
         unused_tcp_port_factory() for _ in range(6)
     )
-    origin, owner = configure_operator_relay(
+    origin, host = configure_operator_relay(
         source,
         target,
         source_port,
@@ -125,14 +125,14 @@ async def test_chat_view_preferences_use_the_current_owner_and_survive_restart(
         target_peer,
         target_peer,
     )
-    receiver = partial(start_host, target, owner, browser_port=target_gateway)
+    receiver = partial(start_host, target, host, browser_port=target_gateway)
     ingress = partial(start_host, source, origin, browser_port=source_gateway)
     async with (
-        serve_fixture(source, "owner.log", ingress),
+        serve_fixture(source, "host.log", ingress),
         _chat_gateway_client(source_gateway) as remote,
         _chat_gateway_client(target_gateway) as local,
     ):
-        async with serve_fixture(target, "owner.log", receiver):
+        async with serve_fixture(target, "host.log", receiver):
             for client in (local, remote):
                 _ = await get_when(
                     client, "/api/agents", lambda response: response.status_code == 200

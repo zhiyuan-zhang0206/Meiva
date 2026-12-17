@@ -293,7 +293,7 @@ def _permission_reply() -> str:
     return json.dumps(
         {
             "mode": "default" if scrubbed else mode,
-            "owner_mcp": "meiva_owner" in mcp,
+            "host_mcp": "meiva_host" in mcp,
             "codeact": "Meiva Python SDK (CodeAct)" in instruction,
             "send_advertised": "meiva.agents.send_message(" in instruction,
             "sdk_env": [

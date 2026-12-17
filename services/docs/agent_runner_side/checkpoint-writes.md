@@ -79,13 +79,13 @@ result. Writes anchored on the selected checkpoint describe work *after* the
 cut and stay with the parent. The copied history carries no authority to settle
 the parent's inbounds.
 
-## Owner SQLite checkpoint transactions
+## Host SQLite checkpoint transactions
 
 `SQLiteNativeSaver` operates on the same checkpoint, blob, and pending-write
 tables as the frozen native importer. It takes read and write transactions
-from the owner and checks the original writer before each durable mutation in
+from the host and checks the original writer before each durable mutation in
 the write transaction. Bind it to one checkpoint thread and carry the original
-invocation token in the graph configuration. The owner callback checks the
+invocation token in the graph configuration. The host callback checks the
 current placement and claim against that original admission; the saver checks
 thread scope and token equality. Use the platform SQLite transaction factory.
 
@@ -117,13 +117,13 @@ pending reconciliation.
 
 This binding covers one plain text chat with naive reply delivery. The
 composition root supplies the original numeric LangGraph thread and explicitly
-selects cooperative cancellation for its Native turns. A frozen owner can
+selects cooperative cancellation for its Native turns. A frozen host can
 drain its admitted session under the same generation.
 
-The owner cancel route writes its existing request for the exact inbox cursor
+The host cancel route writes its existing request for the exact inbox cursor
 and placement generation. The existing Native watcher claims that request against
 the admitted lease. The SQLite checkpoint transaction records observed stops
-and atomically settles a final checkpoint with the owner result and any reply.
+and atomically settles a final checkpoint with the host result and any reply.
 When the graph finishes before a requested stop takes effect, final settlement
 records `target_gone`. The existing stall guard can record a hard-unwind receipt
 without a final checkpoint. Recovery keeps a previously running claim without
@@ -142,7 +142,7 @@ after reopening the database.
 Hosted Native stop fencing, polling and terminal stop settlement use the
 operations pool through `hosted_native_stops`. The Hosted turn driver also
 uses PostgreSQL for abort settlement and timeline boundaries. The standalone
-owner selects the Native graph for a configured and admitted
+host selects the Native graph for a configured and admitted
 [Native prefix profile](../../agent_runner/agent_host/lifecycle/docs/host-local.md).
 
 LangGraph can submit the root START pending writes before its asynchronous

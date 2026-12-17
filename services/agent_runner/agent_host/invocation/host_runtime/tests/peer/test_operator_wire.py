@@ -109,7 +109,7 @@ def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrite
     return writes
 
 
-def _build_remote_owner_relay(tmp_path: Path) -> OperatorRelay:
+def _build_remote_host_relay(tmp_path: Path) -> OperatorRelay:
     writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
     prices = PriceBook(load_archive(), {})
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
@@ -230,7 +230,7 @@ async def _serve_peer(relay: OperatorRelay, request: httpx.Request) -> tuple[int
 
 @asynccontextmanager
 async def _relay_http(tmp_path: Path) -> "AsyncGenerator[httpx.AsyncClient]":
-    relay_b = _build_remote_owner_relay(tmp_path)
+    relay_b = _build_remote_host_relay(tmp_path)
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:

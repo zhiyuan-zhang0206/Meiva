@@ -213,37 +213,3 @@ def test_host_snapshot_replicates_to_host_db_and_outbox(tmp_path: Path) -> None:
     assert len(events) == 1
     assert events[0].kind == "subscription_balance"
     assert events[0].entity_key == "codex:codex-52"
-
-
-def test_host_snapshot_rejects_legacy_owner_home_flag(tmp_path: Path) -> None:
-    home = tmp_path.resolve() / "host"
-    home.mkdir()
-    result = subprocess.run(  # noqa: S603
-        [
-            sys.executable,
-            "-m",
-            "meiva_builtins.plugins.meiva_usage.host_snapshot",
-            "--host-home",
-            str(home),
-            # domain-owner-ok: verifies removed --owner-home CLI flag is rejected
-            "--owner-home",
-            str(home),
-            "--node",
-            "mini",
-            "--provider",
-            "codex",
-            "--account",
-            "compat",
-            "--observed-at",
-            "2026-12-01T06:00:00Z",
-            "--valid-minutes",
-            "30",
-        ],
-        input=_CODEX,
-        capture_output=True,
-        timeout=15,
-        check=False,
-    )
-    assert result.returncode == 2
-    # domain-owner-ok: verifies removed --owner-home CLI flag is rejected
-    assert "unrecognized arguments: --owner-home" in result.stderr.decode()

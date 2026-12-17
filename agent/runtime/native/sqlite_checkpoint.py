@@ -129,7 +129,7 @@ class InvalidNativeCheckpointError(ValueError):
 
 def _require_transaction(conn: Connection) -> None:
     if not conn.in_transaction:
-        raise RuntimeError("native checkpoints require an owner transaction")
+        raise RuntimeError("native checkpoints require a host transaction")
 
 
 def _checkpoint_key(row: CheckpointRow) -> tuple[str, str, str]:

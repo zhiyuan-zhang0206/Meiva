@@ -1,4 +1,4 @@
-exports = ["native_owner.py", "native_stops.py"]
+exports = ["native_host.py", "native_stops.py"]
 
 [uses]
 "test_owner.py" = ["native_stops.py"]

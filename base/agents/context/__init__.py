@@ -74,7 +74,7 @@ __all__ = [
     "BusFactory",
     "ContextCaptureOwner",
     "MeivaContext",
-    "NativeOwnerPrompt",
+    "NativeHostPrompt",
     "agent_id_from_config",
     "deferred_event_bus",
 ]
@@ -161,14 +161,14 @@ def _printed_value(value: object) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class NativeOwnerPrompt:
+class NativeHostPrompt:
     workspace: Path
     label: str | None
     open_questions: Callable[[], Awaitable[Sequence[OpenQuestion]]]
 
     def __post_init__(self) -> None:
         if not self.workspace.is_absolute():
-            raise ValueError("Native owner prompt requires an absolute workspace")
+            raise ValueError("Native host prompt requires an absolute workspace")
 
 
 @dataclass(frozen=True)
@@ -349,23 +349,23 @@ class MeivaContext:
     """The exact admission this run received; never refreshed from a replacement row."""
 
     claim_native_inbox: Callable[[], Awaitable[list[ClaimedInbound]]] | None = None
-    native_owner_prompt: NativeOwnerPrompt | None = None
+    native_host_prompt: NativeHostPrompt | None = None
 
     def builds_standing_context(self) -> bool:
-        if self.native_owner_prompt is None:
+        if self.native_host_prompt is None:
             if self.claim_native_inbox is not None:
-                raise RuntimeError("Native owner graph requires standing context")
+                raise RuntimeError("Native host graph requires standing context")
             return False
         if self.claim_native_inbox is None:
-            raise RuntimeError("Native owner standing context requires an inbox")
+            raise RuntimeError("Native host standing context requires an inbox")
         return True
 
     def agent_workspace(self, agent_id: int) -> Path:
-        owner = self.native_owner_prompt
-        if owner is not None:
+        prompt = self.native_host_prompt
+        if prompt is not None:
             if self.require_identity().agent_id != agent_id:
-                raise ValueError("Native owner workspace belongs to a different agent")
-            return owner.workspace
+                raise ValueError("Native host workspace belongs to a different agent")
+            return prompt.workspace
         from base.paths import workspace_dir
 
         return workspace_dir(agent_id, home=self.require_meiva_home())

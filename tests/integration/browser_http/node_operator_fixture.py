@@ -22,10 +22,10 @@ def configure_operator_relay(
     proxy_port: int,
 ) -> tuple[Path, Path]:
     origin_config = configure_node(source, source_port, legacy_aliases=True)
-    owner_config = configure_node(target, target_port, legacy_aliases=True)
+    host_config = configure_node(target, target_port, legacy_aliases=True)
     for home, path, node, peer, endpoints in (
         (source, origin_config, "air", source_peer, {"mini": f"http://127.0.0.1:{proxy_port}"}),
-        (target, owner_config, "mini", target_peer, {}),
+        (target, host_config, "mini", target_peer, {}),
     ):
         keyfile = home / "node-key"
         _ = keyfile.write_text(KEYS[node].private_bytes_raw().hex())
@@ -42,4 +42,4 @@ def configure_operator_relay(
         if node == "air":
             config["agents"] = []
         _ = path.write_text(json.dumps(config), encoding="utf-8")
-    return origin_config, owner_config
+    return origin_config, host_config

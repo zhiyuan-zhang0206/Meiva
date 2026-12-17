@@ -102,14 +102,14 @@ class HostNativeTurn:
         if self.request.inbound.kind != "chat" or (
             payload is not None and not inbound_attachments(payload)
         ):
-            raise ValueError("Native owner checkpoint binding requires a Chat input")
+            raise ValueError("Native host checkpoint binding requires a Chat input")
         previous = self.request.previous
         if (
             previous is not None
             and previous.harness == "meiva"
             and previous.session_id != self._thread
         ):
-            raise ValueError("Native owner admission differs from the previous checkpoint thread")
+            raise ValueError("Native host admission differs from the previous checkpoint thread")
 
     def _require_admission(self) -> None:
         receipt = self.request.inbound.receipt
@@ -124,7 +124,7 @@ class HostNativeTurn:
             or self.turn < 1
             or self.attempt.claimed_at.utcoffset() is None
         ):
-            raise ValueError("Native checkpoint binding requires the original owner admission")
+            raise ValueError("Native checkpoint binding requires the original host admission")
 
     @property
     def _agent(self) -> UUID:
@@ -174,7 +174,7 @@ class HostNativeTurn:
             else principal
         )
         if source != "user" and not source.startswith("agent:"):
-            raise ValueError("Native owner chat has an unsupported principal")
+            raise ValueError("Native host chat has an unsupported principal")
         return ClaimedInbound(
             fact.receipt.inbox_id,
             self.incarnation.agent_id,
@@ -224,7 +224,7 @@ class HostNativeTurn:
             or record.generation != self.request.generation
             or not record.matches(self.request.inbound.receipt)
         ):
-            raise NotCurrentHostError("Native stop does not match the original owner claim")
+            raise NotCurrentHostError("Native stop does not match the original host claim")
         return record
 
     def _poll_interrupt(self) -> StopRequest | None:
@@ -328,7 +328,7 @@ class HostNativeTurn:
             raise ValueError("Native checkpoint lacks evidence for its first stop")
         for receipt in seal.stop_receipts:
             if receipt.request.kind == "interrupt" and not record.cancel_requested:
-                raise ValueError("Native interrupt has no matching owner cancel request")
+                raise ValueError("Native interrupt has no matching host cancel request")
             self._journal.record(conn, receipt, checkpoint_id=checkpoint_id)
         if seal.final and record.cancel_requested:
             request = self._claim_interrupt(conn)
@@ -358,7 +358,7 @@ def read_native_host_reply(
             or record.generation > authority.placement.generation
             or record.result != result
         ):
-            raise ValueError("Native reply does not belong to this committed owner turn")
+            raise ValueError("Native reply does not belong to this committed host turn")
         reply = _read_native_result(conn, result, ref, serde=serde)
     if reply is None:
         raise ValueError("Native checkpoint has no published reply")

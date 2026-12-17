@@ -38,7 +38,7 @@ from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
 from .work_record import project_work_record
 
-# meiva:link base/lm/harness/docs/owner-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 
 _BOUNDARY_BYTES = 64
 _DISCARD_BYTES = 128 * 1024

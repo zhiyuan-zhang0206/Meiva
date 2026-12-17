@@ -52,7 +52,7 @@ def _now() -> datetime:
     return datetime(2026, 12, 17, tzinfo=UTC)
 
 
-def _owner(path: Path) -> HostLocalWrites:
+def _host(path: Path) -> HostLocalWrites:
     (path / str(AGENT)).mkdir(exist_ok=True)
     genesis = signed_membership()
     log = MembershipLog(
@@ -90,7 +90,7 @@ async def _completes(_turn: HostTurnInput) -> HostTurnResult:
 
 
 async def test_unknown_provider_outcome_settles_from_the_record(tmp_path: Path) -> None:
-    writes = _owner(tmp_path.resolve())
+    writes = _host(tmp_path.resolve())
     lost, proved, queued = (_accept(writes, text) for text in ("lost", "proved", "queued"))
     isolated: list[UUID] = []
 
@@ -125,7 +125,7 @@ async def test_unknown_provider_outcome_settles_from_the_record(tmp_path: Path) 
 async def test_contract_error_quarantines_with_an_alert_until_the_operator_settles(
     tmp_path: Path,
 ) -> None:
-    writes = _owner(tmp_path.resolve())
+    writes = _host(tmp_path.resolve())
     broken, queued = _accept(writes, "broken"), _accept(writes, "queued")
 
     async def execute(turn: HostTurnInput) -> HostTurnResult:
@@ -172,7 +172,7 @@ def _admit_native(writes: HostLocalWrites, inbox_id: int) -> None:
 
 
 async def test_startup_interrupts_a_native_admission_and_frees_the_inbox(tmp_path: Path) -> None:
-    writes = _owner(tmp_path.resolve())
+    writes = _host(tmp_path.resolve())
     admitted, queued = _accept(writes, "native"), _accept(writes, "queued")
 
     async def admit_and_crash(turn: HostTurnInput) -> HostTurnResult:
@@ -193,7 +193,7 @@ async def test_startup_interrupts_a_native_admission_and_frees_the_inbox(tmp_pat
 
 
 async def test_startup_quarantines_when_the_old_writer_survives(tmp_path: Path) -> None:
-    writes = _owner(tmp_path.resolve())
+    writes = _host(tmp_path.resolve())
     running, _queued = _accept(writes, "running"), _accept(writes, "queued")
     with pytest.raises(CancelledError):
         _ = await HostTurnExecutor(writes, _crash, _now).run_next(AGENT)
@@ -210,7 +210,7 @@ async def test_startup_settles_codex_and_antigravity_turns_without_a_record(
     tmp_path: Path, harness: Harness
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     running, queued = _accept(writes, "running"), _accept(writes, "queued")
     with pytest.raises(CancelledError):
         _ = await HostTurnExecutor(writes, _crash, _now).run_next(AGENT)
@@ -239,7 +239,7 @@ async def test_startup_settles_codex_and_antigravity_turns_without_a_record(
 
 
 def test_writer_fence_reaps_a_surviving_provider_process(tmp_path: Path) -> None:
-    writes = _owner(tmp_path.resolve())
+    writes = _host(tmp_path.resolve())
     fence = WriterFence(writes)
     survivor = subprocess.Popen(["/bin/sleep", "60"])
     try:
@@ -254,7 +254,7 @@ def test_writer_fence_reaps_a_surviving_provider_process(tmp_path: Path) -> None
 
 
 def test_writer_fence_reports_a_survivor_and_keeps_its_record(tmp_path: Path) -> None:
-    writes = _owner(tmp_path.resolve())
+    writes = _host(tmp_path.resolve())
     survivor = subprocess.Popen(["/bin/sleep", "60"])
     try:
         fence = WriterFence(writes, reap=tuple)

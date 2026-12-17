@@ -72,7 +72,7 @@ receipt visible in one local transaction, wakes the scheduler, then answers with
 - **Generation**: `routed_generation` is only the caller's claimed route. A claim above the verified
   placement generation raises `UnprovenFutureHostError` (reject and re-route, never stop execution).
   A claim below it raises `StaleHostRouteError` for a new operation. The one exception is a replay:
-  an active owner that holds a stored receipt for the same `(principal, key)` and identical content
+  an active host that holds a stored receipt for the same `(principal, key)` and identical content
   answers it from an older route, so a sender that lost the response before the transfer still gets
   its receipt. Only a verified placement handoff proof (workstream E) changes the placement
   generation or status.

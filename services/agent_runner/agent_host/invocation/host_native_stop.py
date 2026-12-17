@@ -16,7 +16,7 @@ from base.native_process.runtime_incarnation import (
     StopRequest,
 )
 
-type OwnerNativeStopKind = Literal["interrupt", "stall"]
+type HostNativeStopKind = Literal["interrupt", "stall"]
 
 
 def has_native_admission(conn: Connection, inbox_id: int) -> bool:
@@ -85,7 +85,7 @@ class NativeStopJournal:
             self._identity(),
         )
         if row.rowcount != 1:
-            raise NotCurrentHostError("owner inbox already has a Native admission")
+            raise NotCurrentHostError("host inbox already has a Native admission")
 
     def require(self, conn: Connection) -> None:
         identity = object_of(
@@ -96,10 +96,10 @@ class NativeStopJournal:
             ).fetchone
         )
         if identity != self._identity():
-            raise NotCurrentHostError("Native admission differs from the original owner claim")
+            raise NotCurrentHostError("Native admission differs from the original host claim")
 
     def claim(
-        self, conn: Connection, kind: OwnerNativeStopKind, *, deadline: datetime
+        self, conn: Connection, kind: HostNativeStopKind, *, deadline: datetime
     ) -> StopRequest:
         _ = conn.execute(
             "INSERT INTO host_native_stops (inbox_id, kind, deadline) VALUES (?, ?, ?) "
@@ -111,7 +111,7 @@ class NativeStopJournal:
             raise ValueError("Native stop claim is missing")
         return request
 
-    def read(self, conn: Connection, kind: OwnerNativeStopKind) -> StopRequest | None:
+    def read(self, conn: Connection, kind: HostNativeStopKind) -> StopRequest | None:
         row = object_of(
             conn.execute(
                 "SELECT command_id, deadline FROM host_native_stops WHERE inbox_id = ? AND kind = ?",

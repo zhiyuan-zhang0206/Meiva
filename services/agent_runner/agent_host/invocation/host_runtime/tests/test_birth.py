@@ -204,7 +204,7 @@ def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -
         "codex": Path("/usr/bin/false"),
         "agents": [codex],
     }
-    with pytest.raises(ValueError, match="require the owner SDK"):
+    with pytest.raises(ValueError, match="require the host SDK"):
         _ = NodeConfig.model_validate(node_fields)
     managed = NodeConfig.model_validate({**node_fields, "enable_sdk": True})
     assert managed.agents[0].codex_workspace_tools is True

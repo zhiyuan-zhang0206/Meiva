@@ -18,7 +18,7 @@ from langgraph.runtime import Runtime
 
 import meiva
 from agent.graph.hooks.tests.scripted_model import asks_for_summary, closing_chunk
-from agent.graph.interrupt.tests.native_owner import as_native_owner
+from agent.graph.interrupt.tests.native_host import as_native_host
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
@@ -170,7 +170,7 @@ def scripted_inbox(*batches: list[ClaimedInbound], agent_id: int) -> Runtime[Mei
 
 
 # meiva:note
-# A hosted owner's context over `batches`: the owner prompt the host's turn carries, and an inbox
+# A Native host's context over `batches`: the host prompt its turn carries, and an inbox
 # where each claim takes the next batch.
 def _owning(ctx: MeivaContext, batches: Sequence[list[ClaimedInbound]]) -> Runtime[MeivaContext]:
     pending = deque(batches)
@@ -178,8 +178,8 @@ def _owning(ctx: MeivaContext, batches: Sequence[list[ClaimedInbound]]) -> Runti
     async def claim() -> list[ClaimedInbound]:
         return pending.popleft() if pending else []
 
-    owner = as_native_owner(ctx, resolve_meiva_home())
-    return Runtime(context=replace(owner, claim_native_inbox=claim))
+    host_ctx = as_native_host(ctx, resolve_meiva_home())
+    return Runtime(context=replace(host_ctx, claim_native_inbox=claim))
 
 
 # meiva:note

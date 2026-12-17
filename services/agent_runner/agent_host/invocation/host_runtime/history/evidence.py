@@ -441,7 +441,7 @@ def _require_inactive_origin(
         or state.status is not AuthorityStatus.RELINQUISHED
         or state.placement != verified
     ):
-        raise ValueError("blocked history requires an inactive original owner database")
+        raise ValueError("blocked history requires an inactive original host database")
 
 
 def _verify_publication_inventory(

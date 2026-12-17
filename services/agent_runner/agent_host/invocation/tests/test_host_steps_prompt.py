@@ -129,7 +129,7 @@ def test_provider_instructions_advertise_set_steps_without_native_bridging(tmp_p
     assert USER_MESSAGE_STEPS_REMINDER not in inst_hidden
 
 
-async def test_owner_harness_prepare_input_injects_steps_reminders_and_context(
+async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()

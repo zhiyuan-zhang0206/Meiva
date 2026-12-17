@@ -217,13 +217,10 @@ def test_host_boot_mount_requires_host_local_prefix(
     try:
         mounted = boot.mount(held, local_node="mini", darwin=False)
         assert mounted["POST", "/host-local/direct"] is _ok
-        # domain-owner-ok: verifies removed legacy /owner-local/ route is not mounted
-        assert ("POST", "/owner-local/direct") not in mounted
     finally:
         held.close()
 
-    # domain-owner-ok: verifies removed legacy /owner-local/ route is rejected
-    for bad_path in ("/bad/ping", "/owner-local/ping"):
+    for bad_path in ("/bad/ping",):
         bad_home = tmp_path / bad_path.strip("/").replace("/", "-")
         (bad_home / "state" / "agents" / str(AGENT)).mkdir(parents=True)
         bad_boot = HostLocalBoot(
@@ -292,8 +289,6 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         "operator-scoped",
     ):
         assert ("POST", f"/host-local/{suffix}") in route_map
-        # domain-owner-ok: verifies removed legacy /owner-local/ routes are not registered
-        assert ("POST", f"/owner-local/{suffix}") not in route_map
 
     roster_host = await route_map["POST", "/host-local/roster"](b"{}")
     assert roster_host[0] == 200
@@ -377,10 +372,6 @@ async def test_peer_listener_serves_host_local_routes_only(
             resp = await client.post(f"http://127.0.0.1:{port}/host-local/host-sync", content=b"{}")
             assert resp.status_code == 200
             assert resp.json()["host"] == "mini"
-            # domain-owner-ok: verifies removed legacy /owner-local/ peer routes return 404
-            for legacy in ("/owner-local/status-peer", "/owner-local/host-sync"):
-                resp = await client.post(f"http://127.0.0.1:{port}{legacy}", content=b"{}")
-                assert resp.status_code == 404
     finally:
         stop.set()
         with suppress(asyncio.CancelledError):

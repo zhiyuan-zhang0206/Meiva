@@ -23,7 +23,7 @@ from agent.graph.hooks.compact import (
     auto_compact_for_llm,
     compose_summary_message,
 )
-from agent.graph.interrupt.tests.native_owner import as_native_owner
+from agent.graph.interrupt.tests.native_host import as_native_host
 from agent.hooks import Hook
 from agent.state import AgentState, CompactState, ContextReset
 from agent.tests.scripted_model import ScriptedChatModel
@@ -451,7 +451,7 @@ def compact_summary_row(tid: int, content: str, row_id: int = 1) -> ClaimedInbou
 
 
 # meiva:note
-# A hosted owner's runtime whose inbox hands over `batch` on the first claim and is empty after.
+# A Native host's runtime whose inbox hands over `batch` on the first claim and is empty after.
 def owning_inbox(ctx: MeivaContext, batch: list[ClaimedInbound]) -> Runtime[MeivaContext]:
     pending = deque([batch])
 
@@ -461,8 +461,8 @@ def owning_inbox(ctx: MeivaContext, batch: list[ClaimedInbound]) -> Runtime[Meiv
     ctx = replace(
         ctx, identity=ctx.identity or AgentIdentity(agent_id=batch[0].agent_id, owns_loop=True)
     )
-    owner = as_native_owner(ctx, resolve_meiva_home())
-    return Runtime(context=replace(owner, claim_native_inbox=claim))
+    host_ctx = as_native_host(ctx, resolve_meiva_home())
+    return Runtime(context=replace(host_ctx, claim_native_inbox=claim))
 
 
 def make_runtime(

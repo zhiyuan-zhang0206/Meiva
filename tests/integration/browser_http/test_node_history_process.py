@@ -36,7 +36,7 @@ from base.db.sqlite.write import read_transaction, write_transaction
 from base.lm.harness.session.transcript.record_file import extend_jsonl_anchor
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
-    OWNER_TOKEN,
+    HOST_TOKEN,
     configure_node,
     get_when,
     seed_old_publications,
@@ -229,21 +229,21 @@ async def test_import_history_resolves_only_frozen_locally_owned_provider_record
     revision: int,
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     database, receipt = seed_old_publications(home)
     proof, record = _seed_reference_manifest(
         home, database, receipt.read_bytes(), harness, revision=revision
     )
     config = configure_node(
         home,
-        owner_port,
+        host_port,
         history_receipt=sha256(receipt.read_bytes()).hexdigest(),
         reference_receipt=sha256(proof.read_bytes()).hexdigest(),
     )
     before = sha256(database.read_bytes()).hexdigest()
     async with (
         serve_fixture(
-            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+            home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -279,15 +279,15 @@ async def test_node_import_history_requires_proof_and_local_ownership(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     database, receipt = seed_old_publications(home)
     proof = receipt.read_bytes()
     before = sha256(database.read_bytes()).digest()
-    config = configure_node(home, owner_port, history_receipt=sha256(proof).hexdigest())
+    config = configure_node(home, host_port, history_receipt=sha256(proof).hexdigest())
     history = f"{_AGENT_ROUTE}/history"
     async with (
         serve_fixture(
-            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+            home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -303,7 +303,7 @@ async def test_node_import_history_requires_proof_and_local_ownership(
         }
         await _assert_imported_history_pages(web, history)
         assert (
-            await web.get(history, headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
+            await web.get(history, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
         ).status_code == 401
         assert (await web.get(f"/api/agents/{OTHER_AGENT}/history")).status_code == 404
         assert (await web.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
@@ -407,7 +407,7 @@ async def test_blocked_import_has_independent_read_only_history(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int], case: str
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     database, receipt = seed_old_publications(home)
     original_digest, proof = _blocked_proof(database, receipt, case=case)
     references, record = _seed_reference_manifest(
@@ -421,7 +421,7 @@ async def test_blocked_import_has_independent_read_only_history(
             )
     config = configure_node(
         home,
-        owner_port,
+        host_port,
         history_receipt=original_digest,
         reference_receipt=sha256(references.read_bytes()).hexdigest(),
         blocked_history_receipt=sha256(proof.read_bytes()).hexdigest(),
@@ -430,7 +430,7 @@ async def test_blocked_import_has_independent_read_only_history(
     before = sha256(database.read_bytes()).digest()
     async with (
         serve_fixture(
-            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+            home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -468,7 +468,7 @@ async def _assert_blocked_execution(web: httpx.AsyncClient) -> None:
     assert (await web.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
     route = f"{_AGENT_ROUTE}/history"
     assert (
-        await web.get(route, headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
+        await web.get(route, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
     ).status_code == 401
 
 

@@ -104,7 +104,7 @@ def _launches(config: HostHarnessConfig) -> list[str]:
     return (config.provider_home / "launches").read_text(encoding="utf-8").splitlines()
 
 
-async def test_owner_observes_only_the_opened_claude_session(config: HostHarnessConfig) -> None:
+async def test_host_observes_only_the_opened_claude_session(config: HostHarnessConfig) -> None:
     observed: list[RateLimitObserved] = []
 
     async def collect(signal: RateLimitObserved) -> None:
@@ -232,7 +232,7 @@ async def test_turn_only_passes_configured_authentication_keys(config: HostHarne
 @pytest.mark.parametrize("sdk_access", [False, True], ids=["sdk-disabled", "sdk-authorized"])
 @pytest.mark.parametrize("approved", [False, True], ids=["provider-approval", "node-authorized"])
 @pytest.mark.parametrize("managed", [False, True], ids=["ordinary", "managed"])
-async def test_claude_cli_uses_the_owner_permissions_on_start_and_resume(
+async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
     config: HostHarnessConfig, approved: bool, managed: bool, sdk_access: bool
 ) -> None:
     ready = replace(
@@ -279,7 +279,7 @@ async def test_claude_cli_uses_the_owner_permissions_on_start_and_resume(
         assert reply == {
             "mode": "bypassPermissions" if approved and not managed else "default",
             "allowed": sorted(allowed),
-            "owner_mcp": False,
+            "host_mcp": False,
             "codeact": True,
             "send_advertised": sdk_access,
             "sdk_env": [
@@ -349,7 +349,7 @@ def test_appended_row_over_budget_has_no_completion_proof(config: HostHarnessCon
 
 
 @pytest.mark.parametrize("absorb", [True, False])
-async def test_claude_owner_keeps_the_reader_for_the_steered_prompt(
+async def test_claude_host_keeps_the_reader_for_the_steered_prompt(
     config: HostHarnessConfig, absorb: bool
 ) -> None:
     pending = [HarnessInput.of("steered", "added request")]

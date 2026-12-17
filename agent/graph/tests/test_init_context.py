@@ -23,7 +23,7 @@ from langgraph.runtime import Runtime
 
 from agent.graph._init_context import init_context_node
 from agent.graph.hooks.tests.scripted_model import closing_chunk
-from agent.graph.interrupt.tests.native_owner import as_native_owner
+from agent.graph.interrupt.tests.native_host import as_native_host
 from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.node_output import messages_of
 from agent.state import AgentState, CapabilitiesState, ContextReset
@@ -81,7 +81,7 @@ def _runtime(
     pins: Mapping[str, object] | None = None,
     llm: BaseChatModel | None = None,
 ) -> Runtime[MeivaContext]:
-    """Without a Native owner the node takes the container path."""
+    """Without a Native host the node takes the container path."""
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         environ=os.environ,
@@ -104,7 +104,7 @@ def _runtime(
         return Runtime(context=ctx)
     workspace = workspace_dir(_TID, home=meiva_home())
     workspace.mkdir(parents=True, exist_ok=True)
-    return Runtime(context=as_native_owner(ctx, workspace))
+    return Runtime(context=as_native_host(ctx, workspace))
 
 
 def _note(tag: str) -> HumanMessage:
@@ -124,7 +124,7 @@ def _note_builder(tag: str) -> Callable[[MeivaContext], HumanMessage]:
 # meiva:note
 # A registry whose plugin declares exactly these context notes, in this order, so ordering
 # assertions do not depend on which layers happen to be enabled in the test environment. A hosted
-# runtime carries the agent identity a Native owner needs, so the framework's own notes join the
+# runtime carries the agent identity a Native host needs, so the framework's own notes join the
 # head too; `_ours` drops them, leaving these to assert order against.
 def _registry(*tags: str) -> ExtensionRegistry:
     notes = tuple(ContextNote(_note_builder(tag), rank=rank) for rank, tag in enumerate(tags))
@@ -306,7 +306,7 @@ async def test_consumed_reset_is_cleared() -> None:
 
 
 async def test_container_mode_head_is_the_bare_prompt() -> None:
-    """The eval harness has no Native owner, no workspace, and nothing the notes
+    """The eval harness has no Native host, no workspace, and nothing the notes
     describe — its head is the system prompt alone, so an eval's context stays
     deterministic."""
     tid = _TID

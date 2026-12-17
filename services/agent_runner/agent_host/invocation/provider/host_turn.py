@@ -55,7 +55,7 @@ from .reply_stream import REPLY_DRAFT_INSTRUCTION, ProviderReplyDrafts, VisibleD
 from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
 from .work_steps import ProviderWorkSteps
 
-# meiva:link base/lm/harness/docs/owner-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 
 HOST_HARNESS_ENV_KEYS = NETWORK_PROXY_KEYS | frozenset(
     {
@@ -120,7 +120,7 @@ class HostHarnessConfig:
 
     def __post_init__(self) -> None:
         if not isinstance(self.harness, Harness) or self.harness is Harness.MEIVA:
-            raise ValueError("An owner harness must be an external harness")
+            raise ValueError("A host harness must be an external harness")
         if self.antigravity_workspace_reads and self.harness is not Harness.ANTIGRAVITY:
             raise ValueError("Workspace MCP reads require Antigravity")
         if self.codex_workspace_tools and self.harness is not Harness.CODEX:
@@ -129,14 +129,14 @@ class HostHarnessConfig:
             raise ValueError("Claude rate limit observation requires Claude Code")
         for path in (self.workspace, self.executable, self.provider_home):
             if not path.is_absolute():
-                raise ValueError("Owner harness paths must be absolute")
+                raise ValueError("Host harness paths must be absolute")
         if not Path(self.environ.get("HOME", "")).is_absolute():
-            raise ValueError("Owner harness requires an explicit absolute HOME")
+            raise ValueError("Host harness requires an explicit absolute HOME")
 
 
 def _require_session_id(value: str) -> str:
     if str(UUID(value)) != value:
-        raise ValueError("Owner harness requires a canonical provider session UUID")
+        raise ValueError("Host harness requires a canonical provider session UUID")
     return value
 
 
@@ -515,7 +515,7 @@ async def interrupt_provider_turn(session: _Session, turn_id: str | None) -> Non
         async with asyncio.timeout(session.config.cancel_settle_seconds):
             _ = await session.interrupt(turn_id=turn_id)
     except Exception as error:
-        logger.opt(exception=error).warning("Owner harness interrupt did not settle")
+        logger.opt(exception=error).warning("Host harness interrupt did not settle")
 
 
 async def run_host_turn(
@@ -565,14 +565,14 @@ async def run_host_turn(
                 display_to_user=config.display_to_user,
             )
         case _:
-            return HostHarnessOutcome("not_submitted", resume, "unsupported owner harness")
+            return HostHarnessOutcome("not_submitted", resume, "unsupported host harness")
 
 
 def validate_directories(config: HostHarnessConfig) -> None:
     if config.workspace.resolve(strict=True) != config.workspace or not config.workspace.is_dir():
-        raise ValueError("Owner harness workspace must be an existing canonical directory")
+        raise ValueError("Host harness workspace must be an existing canonical directory")
     if not config.provider_home.is_dir():
-        raise ValueError("Owner harness provider home must be an existing directory")
+        raise ValueError("Host harness provider home must be an existing directory")
 
 
 async def _run_session(
@@ -658,7 +658,7 @@ async def _release_session(
     try:
         await session.close()
     except Exception as error:
-        logger.opt(exception=error).warning("Owner harness shutdown failed")
+        logger.opt(exception=error).warning("Host harness shutdown failed")
         outcome = HostHarnessOutcome("unknown", expected, "provider shutdown failed")
     finally:
         registration.close()

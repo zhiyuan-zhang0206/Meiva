@@ -52,18 +52,18 @@ def _timeline_completed(response: httpx.Response, *, input_contains: str | None 
 async def _relay_fixture(
     home: Path, port: Callable[[], int], *, prefix: bool = False
 ) -> AsyncGenerator[tuple[httpx.AsyncClient, Path, Path]]:
-    source, target = home / "ingress", home / "owner"
+    source, target = home / "ingress", home / "host"
     source.mkdir()
     target.mkdir()
     ingress, local, relay, peer, gateway = (port() for _ in range(5))
-    origin, owner = configure_operator_relay(source, target, ingress, local, relay, peer, peer)
-    config = _OBJECT.validate_json(owner.read_bytes())
+    origin, host = configure_operator_relay(source, target, ingress, local, relay, peer, peer)
+    config = _OBJECT.validate_json(host.read_bytes())
     config["enable_sdk"] = True
     if prefix:
         (agent,) = _ROWS.validate_python(config["agents"])
         agent["user_delivery_mode"] = "prefix"
         config["agents"] = [agent]
-    _ = owner.write_text(json.dumps(config))
+    _ = host.write_text(json.dumps(config))
     async with (
         serve_fixture(
             source, "ingress.log", partial(start_host, source, origin, browser_port=gateway)
@@ -74,7 +74,7 @@ async def _relay_fixture(
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
         ) as client,
     ):
-        yield client, target, owner
+        yield client, target, host
 
 
 @asynccontextmanager
@@ -82,8 +82,8 @@ async def _fixture(
     home: Path, port: Callable[[], int]
 ) -> AsyncGenerator[tuple[httpx.AsyncClient, Path]]:
     async with (
-        _relay_fixture(home, port) as (client, target, owner),
-        serve_fixture(target, "owner.log", partial(start_host, target, owner)),
+        _relay_fixture(home, port) as (client, target, host),
+        serve_fixture(target, "host.log", partial(start_host, target, host)),
     ):
         _ = await get_when(
             client, f"{_TARGET}/questions?generation=0", lambda response: response.is_success
@@ -339,8 +339,8 @@ def _codex_fixture_head(home: Path, key: str) -> HostTurnResult:
     )
 
 
-def _switch_to_codex(target: Path, owner: Path, newest: int) -> None:
-    config = _OBJECT.validate_json(owner.read_bytes())
+def _switch_to_codex(target: Path, host: Path, newest: int) -> None:
+    config = _OBJECT.validate_json(host.read_bytes())
     (agent,) = _ROWS.validate_python(config["agents"])
     agent["harness"] = "codex"
     config["agents"] = [agent]
@@ -362,7 +362,7 @@ def _switch_to_codex(target: Path, owner: Path, newest: int) -> None:
             "UPDATE host_turns SET result_json=? WHERE inbox_id=? AND publication_id IS NULL",
             (result.model_dump_json(), newest),
         )
-    _ = owner.write_text(json.dumps(config))
+    _ = host.write_text(json.dumps(config))
 
 
 def _compact_prior_reply(target: Path) -> None:
@@ -390,18 +390,18 @@ async def test_public_quote_survives_losing_its_original_body(
     async with _relay_fixture(tmp_path.resolve(), unused_tcp_port_factory, prefix=True) as (
         client,
         target,
-        owner,
+        host,
     ):
-        async with serve_fixture(target, "first.log", partial(start_host, target, owner)):
+        async with serve_fixture(target, "first.log", partial(start_host, target, host)):
             _ = await get_when(client, _TIMELINE, lambda reply: reply.is_success)
             published, hidden = await _completed_quote_pair(client)
         if interrupt == "compact":
             _compact_prior_reply(target)
         else:
             assert type(hidden) is int
-            _switch_to_codex(target, owner, hidden)
+            _switch_to_codex(target, host, hidden)
 
-        async with serve_fixture(target, "cold.log", partial(start_host, target, owner)):
+        async with serve_fixture(target, "cold.log", partial(start_host, target, host)):
             await _assert_quote_with_unavailable_body(client, published, hidden, interrupt)
 
 

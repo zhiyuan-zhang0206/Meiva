@@ -159,10 +159,10 @@ async def _unexpected(_turn: HostTurnInput) -> HostTurnResult:
 
 @asynccontextmanager
 async def _wire(
-    owner: HostLocalWrites, turns: HostTurnExecutor, *, lose_ack: bool
+    host: HostLocalWrites, turns: HostTurnExecutor, *, lose_ack: bool
 ) -> AsyncGenerator[tuple[PeerMessageExchange, asyncio.Server]]:
-    receiver = AgentMessageDelivery(owner)
-    service = AgentPeerCalls(owner, turns, _nonce_factory(), receiver)
+    receiver = AgentMessageDelivery(host)
+    service = AgentPeerCalls(host, turns, _nonce_factory(), receiver)
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
     server = await start_daemon_http(
         host="127.0.0.1",
@@ -174,8 +174,8 @@ async def _wire(
     )
     address = object_of(server.sockets[0].getsockname)
     match address:
-        case (str() as host, int() as port):
-            url = httpx.URL(f"http://{host}:{port}")
+        case (str() as bound, int() as port):
+            url = httpx.URL(f"http://{bound}:{port}")
         case _:
             raise AssertionError("fixture server did not bind IPv4")
 
@@ -200,7 +200,7 @@ def require_claim(_conn: Connection, generation: int) -> None:
 
 
 async def _check_replay(
-    owner: HostLocalWrites,
+    host: HostLocalWrites,
     turns: HostTurnExecutor,
     calls: AgentPeerCalls,
     entered: asyncio.Queue[str],
@@ -231,7 +231,7 @@ async def _check_replay(
     assert await calls.call(AGENT, OTHER_AGENT, idle, require_claim) == AgentInterruptResult(
         interrupted=False
     )
-    with owner.local_turn_transaction(OTHER_AGENT, write=False) as (conn, _state):
+    with host.local_turn_transaction(OTHER_AGENT, write=False) as (conn, _state):
         facts = read_inbound_facts(conn, OTHER_AGENT, after_id=0, limit=20)
     assert [fact.content for fact in facts] == ["first", "next", "stop this work", "now idle"]
 
@@ -250,7 +250,7 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
         agent=OTHER_AGENT,
     )
     ingress = _node(tmp_path / "source", "mini", source, target)
-    owner = _node(tmp_path / "target", "air", source, target) if remote else ingress
+    host = _node(tmp_path / "target", "air", source, target) if remote else ingress
     entered: asyncio.Queue[str] = asyncio.Queue()
     finish = asyncio.Event()
 
@@ -272,8 +272,8 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
     async def resolve(_agent: UUID, result: HostTurnResult) -> str:
         return "verified " + result.provider_turn_id
 
-    turns = HostTurnExecutor(owner, execute, _now, resolve_reply=resolve)
-    async with _wire(owner, turns, lose_ack=remote) as (exchange, server):
+    turns = HostTurnExecutor(host, execute, _now, resolve_reply=resolve)
+    async with _wire(host, turns, lose_ack=remote) as (exchange, server):
         calls = AgentPeerCalls(
             ingress,
             turns if not remote else HostTurnExecutor(ingress, _unexpected, _now),
@@ -292,8 +292,8 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
         assert await calls.call(AGENT, OTHER_AGENT, last, require_claim) == AgentLastMessageRead(
             text=None
         )
-        _submit(owner, "first")
-        _submit(owner, "next")
+        _submit(host, "first")
+        _submit(host, "next")
         first = asyncio.create_task(turns.run_next(OTHER_AGENT))
         assert await asyncio.wait_for(entered.get(), 3) == "first"
         assert await calls.call(AGENT, OTHER_AGENT, status, require_claim) == AgentStatusRead(
@@ -311,7 +311,7 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
         assert await calls.call(AGENT, OTHER_AGENT, last, require_claim) == AgentLastMessageRead(
             text="verified first"
         )
-        await _check_replay(owner, turns, calls, entered, finish, request)
+        await _check_replay(host, turns, calls, entered, finish, request)
         if remote:
             server.close()
             await server.wait_closed()

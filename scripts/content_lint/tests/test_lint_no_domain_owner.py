@@ -88,6 +88,17 @@ def _tok(template: str) -> str:
         ("tbl = '{w}_directory_activity'\n", "{w}_directory_activity"),
         ("flag = '--{w}-url'\n", "--{w}-url"),
         ("flag = '--{w}-home'\n", "--{w}-home"),
+        ("log('{c} turn failed')\n", "{c} turn"),
+        ("doc = '{w}-turn.md'\n", "{w}-turn"),
+        ("title = '{c}-local Chat'\n", "{c}-local"),
+        ("msg = 'requires the {w} SDK'\n", "{w} SDK"),
+        ("msg = 'the {w} daemon'\n", "{w} daemon"),
+        ("msg = 'this {c} node'\n", "{c} node"),
+        ("class Native{c}Prompt: pass\n", "Native{c}Prompt"),
+        ("ctx.native_{w}_prompt\n", "native_{w}_prompt"),
+        ("class {c}WorkOutput: pass\n", "{c}WorkOutput"),
+        ("port = {w}_port\n", "{w}_port"),
+        ("peer = {w}_peer\n", "{w}_peer"),
     ],
 )
 def test_banned_domain_owner_identifiers_are_reported(
@@ -138,6 +149,8 @@ def test_wire_and_ui_paths_ban_schedule_and_pg_owner_names(
         ),
         ("agent/ownership/hosted.py", "sql = 'SELECT runtime_owner FROM agents_meta'\n"),
         ("base/sessions/session_owner.py", "class SessionOwner: pass\n"),
+        ("base/history/link.md", _tok("see codex-{w}-turn-reconciliation.md\n")),
+        ("base/locks/lease.py", "msg = 'the lock owner process exited'\n"),
         ("assets/data.bin", _tok("{w}_runtime\x00more").encode()),
         ("assets/invalid.bin", _tok("{w}_runtime").encode() + b"\xff\xfe"),
     ],
@@ -174,15 +187,12 @@ def test_inline_opt_out_applies_only_to_its_own_line(
 ) -> None:
     bad_a = _tok("{w}_local")
     bad_b = _tok("{w}_runtime")
-    _write(
-        repo,
-        "tests/fixture.py",
-        f"a = '{bad_a}'  # domain-owner-ok: legacy compat fixture\nb = '{bad_b}'\n",
-    )
-    assert gate.main(["tests/fixture.py"], repo_root=repo) == 1
-    assert capsys.readouterr().out == f"tests/fixture.py:2: {bad_b} | b = '{bad_b}'\n"
-    _write(repo, "tests/fixture.py", f"a = '{bad_a}'  # domain-owner-ok: legacy compat fixture\n")
-    assert gate.main(["tests/fixture.py"], repo_root=repo) == 0
+    rel = "base/db/sqlite/agent_migration.py"
+    _write(repo, rel, f"a = '{bad_a}'  # domain-owner-ok: legacy table\nb = '{bad_b}'\n")
+    assert gate.main([rel], repo_root=repo) == 1
+    assert capsys.readouterr().out == f"{rel}:2: {bad_b} | b = '{bad_b}'\n"
+    _write(repo, rel, f"a = '{bad_a}'  # domain-owner-ok: legacy table\n")
+    assert gate.main([rel], repo_root=repo) == 0
     assert capsys.readouterr() == ("", "")
 
 
@@ -192,9 +202,10 @@ def test_preceding_opt_out_covers_following_python_statement_only(
     bad_a = _tok("{w}_turns")
     bad_b = _tok("{w}_inbox")
     bad_c = _tok("{w}_runtime")
+    rel = "base/db/sqlite/tests/test_agent_migration.py"
     _write(
         repo,
-        "tests/migration.py",
+        rel,
         (
             "# domain-owner-ok: sqlite migration from legacy schema\n"
             "TABLES = (\n"
@@ -204,33 +215,34 @@ def test_preceding_opt_out_covers_following_python_statement_only(
             f"OTHER = '{bad_c}'\n"
         ),
     )
-    assert gate.main(["tests/migration.py"], repo_root=repo) == 1
-    assert capsys.readouterr().out == f"tests/migration.py:6: {bad_c} | OTHER = '{bad_c}'\n"
+    assert gate.main([rel], repo_root=repo) == 1
+    assert capsys.readouterr().out == f"{rel}:6: {bad_c} | OTHER = '{bad_c}'\n"
 
 
-def test_text_comment_opt_out_and_fail_closed_invalid_markers(
+def test_markers_outside_the_migration_files_and_invalid_markers_fail_closed(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     bad = _tok("{w}_model")
+    # A marker exempts nothing outside the listed migration and persisted-format files.
+    _write(repo, "tests/compat.py", f"# domain-owner-ok: removed field is ignored\nx = '{bad}'\n")
+    assert gate.main(["tests/compat.py"], repo_root=repo) == 1
     _write(
         repo,
         "ui/web/src/live.test.ts",
         f"// domain-owner-ok: verifies removed {bad} field is ignored\nconst x = {{ {bad}: 1 }};\n",
     )
-    assert gate.main(["ui/web/src/live.test.ts"], repo_root=repo) == 0
+    assert gate.main(["ui/web/src/live.test.ts"], repo_root=repo) == 1
+    _ = capsys.readouterr()
 
+    rel = "base/db/sqlite/agent_migration.py"
     # Empty reason must fail closed.
-    _write(repo, "tests/empty_reason.py", f"x = '{bad}'  # domain-owner-ok:\n")
-    assert gate.main(["tests/empty_reason.py"], repo_root=repo) == 1
+    _write(repo, rel, f"x = '{bad}'  # domain-owner-ok:\n")
+    assert gate.main([rel], repo_root=repo) == 1
 
     # Marker inside a string literal must fail closed.
-    _write(
-        repo,
-        "tests/string_marker.py",
-        f'x = "{bad} # domain-owner-ok: fake marker in string"\n',
-    )
-    assert gate.main(["tests/string_marker.py"], repo_root=repo) == 1
-    assert "tests/string_marker.py:1:" in capsys.readouterr().out
+    _write(repo, rel, f'x = "{bad} # domain-owner-ok: fake marker in string"\n')
+    assert gate.main([rel], repo_root=repo) == 1
+    assert f"{rel}:1:" in capsys.readouterr().out
 
 
 def test_default_scan_uses_git_index_and_line_order(

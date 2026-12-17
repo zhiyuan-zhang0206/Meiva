@@ -93,7 +93,7 @@ def test_managed_codex_keeps_the_turn_bound_sdk(executable: Path, full_access: b
     assert f'shell_environment_policy.set.MEIVA_HOST_SDK_SOCKET="{tools.socket_path}"' in command
     settings: dict[str, object] = tomllib.loads("\n".join(policy.overrides()[1::2]))
     policy.verify_configuration({"config": settings})
-    active_servers: dict[str, dict[str, object]] = {"meiva_owner": {}}
+    active_servers: dict[str, dict[str, object]] = {"meiva_host": {}}
     with pytest.raises(ValueError, match="unexpected active MCP server"):
         policy.verify_configuration({"config": settings | {"mcp_servers": active_servers}})
     assert config.developer_instructions is not None

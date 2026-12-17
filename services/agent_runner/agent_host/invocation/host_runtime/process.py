@@ -391,7 +391,7 @@ class _BirthWorkers:
         if entry.agent in self.active:
             return
         if self.stop.is_set():
-            raise RuntimeError("Owner is stopping")
+            raise RuntimeError("Host is stopping")
         facts = entry.managed_birth
         if facts is None:
             raise ValueError("New Agent has no permitted managed birth")
@@ -683,7 +683,7 @@ async def _start_birth_service(
     if managed is None:
         return None
     if sdk is None:
-        raise ValueError("Managed child creation requires the local Owner SDK")
+        raise ValueError("Managed child creation requires the local Host SDK")
     clock = workers.process.clock
     service = await asyncio.to_thread(
         ManagedBirthService,

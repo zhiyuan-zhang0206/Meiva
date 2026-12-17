@@ -15,11 +15,11 @@ from .host_sdk import HostSDKServer
 
 
 def host_sdk_socket_path(home: Path, lifetime: AsyncExitStack) -> Path:
-    path = run_dir(home) / "owner-sdk.sock"
+    path = run_dir(home) / "host-sdk.sock"
     if len(os.fsencode(path)) < 104:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         return path
-    directory = lifetime.enter_context(TemporaryDirectory(prefix="meiva-owner-sdk.", dir="/tmp"))
+    directory = lifetime.enter_context(TemporaryDirectory(prefix="meiva-host-sdk.", dir="/tmp"))
     return Path(directory).resolve() / path.name
 
 
@@ -27,14 +27,14 @@ def host_sdk_socket_path(home: Path, lifetime: AsyncExitStack) -> Path:
 async def serve_host_sdk(sdk: HostSDKServer, *, euid: int) -> AsyncGenerator[HostSDKServer]:
     path = sdk.path
     if path.parent.resolve() != path.parent or len(os.fsencode(path)) >= 104:
-        raise ValueError("Owner SDK socket requires a short canonical Node run directory")
+        raise ValueError("Host SDK socket requires a short canonical Node run directory")
     try:
         existing = path.lstat()
     except FileNotFoundError:
         existing = None
     if existing is not None:
         if not stat.S_ISSOCK(existing.st_mode) or existing.st_uid != euid:
-            raise ValueError("Owner SDK socket path already names an unrelated file")
+            raise ValueError("Host SDK socket path already names an unrelated file")
         path.unlink()
     server = await asyncio.start_unix_server(
         sdk.handle, path, start_serving=False, limit=HOST_SDK_FRAME_LIMIT

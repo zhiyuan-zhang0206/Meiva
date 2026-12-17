@@ -102,7 +102,7 @@ def import_seen_position(
 
     initialize_read_state(conn)
     if conn.execute("SELECT 1 FROM publication_read_receipts LIMIT 1").fetchone() is not None:
-        raise ReadStateOperationConflictError("read state already has owner operation receipts")
+        raise ReadStateOperationConflictError("read state already has host operation receipts")
     cursor = conn.execute("SELECT seen_id, manual_generation FROM publication_read_state")
     match object_of(cursor.fetchone):
         case None:
@@ -134,7 +134,7 @@ def read_state(conn: sqlite3.Connection) -> PublicationReadState:
 
 def read_publication_attention(conn: sqlite3.Connection) -> PublicationAttention:
     if not conn.in_transaction:
-        raise RuntimeError("publication attention requires the owner read transaction")
+        raise RuntimeError("publication attention requires the host read transaction")
     state = read_state(conn)
     revision = state.manual_unread_revision
     return PublicationAttention(
@@ -152,7 +152,7 @@ def apply_read_state(
     latest_delivery_id: LatestDeliveryId,
 ) -> PublicationReadState:
     if not conn.in_transaction:
-        raise RuntimeError("read state requires an authorized owner transaction")
+        raise RuntimeError("read state requires an authorized host transaction")
     identity = (principal, operation_key)
     fingerprint = _fingerprint(command)
     receipt = conn.execute(
