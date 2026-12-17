@@ -60,6 +60,11 @@ class OperatorReconcileTurn(OperatorReadTurn):
     dry_run: bool
 
 
+class OperatorSettleTurn(OperatorReadTurn):
+    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)]
+    dry_run: bool
+
+
 class OperatorTimelineTail(StrictJSON):
     agent: UUID
     after_id: Annotated[int, Field(ge=0, le=MAX_SEQ)] = 0

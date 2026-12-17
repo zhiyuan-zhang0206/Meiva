@@ -386,7 +386,7 @@ class HostTurnExecutor:
                     status=HostTurnStatus.RECONCILIATION_REQUIRED,
                     failure_reason=HostTurnFailure.DAEMON_RESTART,
                 ),
-                self._finish,
+                self.finish,
             )
         if self.observe_activity is not None:
             self.observe_activity(agent, recovered)
@@ -432,7 +432,7 @@ class HostTurnExecutor:
                 )
             )
             settled = finish_steered_group(
-                conn, current, terminal, self._finish, settle_unconfirmed_interrupted=True
+                conn, current, terminal, self.finish, settle_unconfirmed_interrupted=True
             )
         if self.observe_activity is not None:
             self.observe_activity(agent, settled)
@@ -474,7 +474,7 @@ class HostTurnExecutor:
                 terminal = replace(
                     current, status=HostTurnStatus.COMPLETED, result=result, failure_reason=None
                 )
-            settled = finish_steered_group(conn, current, terminal, self._finish)
+            settled = finish_steered_group(conn, current, terminal, self.finish)
         self.record_external_settlement(agent, settled)
         return settled
 
@@ -700,7 +700,7 @@ class HostTurnExecutor:
                 conn,
                 running,
                 terminal,
-                self._finish,
+                self.finish,
                 None if steering is None else steering.results,
             )
 
@@ -767,9 +767,9 @@ class HostTurnExecutor:
             raise ValueError("Native checkpoint requires a Native turn result")
         claim = require_running_claim(conn, request)
         terminal = replace(claim, status=HostTurnStatus.COMPLETED, result=result)
-        _ = self._finish(conn, claim, terminal)
+        _ = self.finish(conn, claim, terminal)
 
-    def _finish(
+    def finish(
         self, conn: Connection, claim: HostTurnRecord, record: HostTurnRecord
     ) -> HostTurnRecord:
         now = self.now()
