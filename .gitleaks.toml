@@ -69,3 +69,11 @@ regexTarget = "match"
 regexes = [
     '''(?s)[A-Z]{3,5}_TELEGRAM_BOT_TOKEN=\n[A-Z]{3,5}_TELEGRAM_OWNER_ID=0''',
 ]
+
+# Claude record-proof fixtures: the turn attribution key is a content hash of the input, not a credential.
+[[allowlists]]
+description = "Parallel tool result record-proof fixture hashes"
+paths = [
+    '''^base/lm/harness/claude/transcript/tests/test_parallel_tool_results\.py$''',
+    '''^base/lm/harness/claude/transcript/tests/fixtures/parallel_tool_results/main\.jsonl$''',
+]

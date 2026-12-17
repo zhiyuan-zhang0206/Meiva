@@ -42,8 +42,8 @@ from .interactions.activity import (
     run_initial_usage_sync,
 )
 from .interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
-from .interactions.external_mcp_ops import HostDeliverFn, semantic_memory
 from .interactions.host_shells import HostShells
+from .interactions.mcp_ops.external_mcp_ops import HostDeliverFn, semantic_memory
 from .interactions.questions import HostQuestions
 from .interactions.runtime_overrides import (
     RUNTIME_PATH,
