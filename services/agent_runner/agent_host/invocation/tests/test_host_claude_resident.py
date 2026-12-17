@@ -1,13 +1,17 @@
 import asyncio
+import os
 import re
+import signal
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
 import psutil
+import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
@@ -23,10 +27,14 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.lm.harness import HarnessInput
+from base.lm.harness.session import BackgroundKind
 from services.agent_runner.agent_host.invocation.external.host_claude_resident import (
+    HostClaudeResidents,
     background_input_text,
 )
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -36,6 +44,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
+from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 _STOPPED = "The host closed the Claude Code process of this session"
 _CLI = Path(__file__).parents[1] / "provider" / "tests" / "host_claude_cli.py"
@@ -48,6 +57,40 @@ class _Wake:
     def wake(self, agent: UUID) -> None:
         assert agent == AGENT
         self.woken.set()
+
+
+@dataclass
+class _Host:
+    writes: HostLocalWrites
+    wake: _Wake
+    config: HostHarnessConfig
+    adapter: HostHarnessAdapter
+    executor: HostTurnExecutor
+
+    def accept(self, text: str) -> None:
+        sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
+        _ = self.writes.accept(InboundRequest(AGENT, 0, sender, OperationKey(text), "chat", text))
+
+    async def next(self) -> HostTurnRecord:
+        while (record := await self.executor.run_next(AGENT)) is None:
+            self.wake.woken.clear()
+            _ = await self.wake.woken.wait()
+        assert record.status is HostTurnStatus.COMPLETED and record.result is not None
+        return record
+
+    async def reply(self, record: HostTurnRecord) -> str:
+        assert record.result is not None
+        return await self.adapter.read_reply(AGENT, record.result)
+
+    def launches(self) -> list[str]:
+        path = self.config.provider_home / "launches"
+        return path.read_text(encoding="utf-8").splitlines()
+
+    def pids(self) -> list[int]:
+        return [int(line.split()[2]) for line in self.launches()]
+
+    def release(self, name: str) -> None:
+        (_record_dir(self.config) / name).touch()
 
 
 def _activate(home: Path, wake: _Wake) -> HostLocalWrites:
@@ -77,19 +120,17 @@ def _record_dir(config: HostHarnessConfig) -> Path:
     return config.provider_home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(config.workspace))
 
 
-def _launches(config: HostHarnessConfig) -> list[str]:
-    return (config.provider_home / "launches").read_text(encoding="utf-8").splitlines()
+async def _holding_work(host: _Host, generation: int) -> None:
+    """Waits for the CLI's report of background work, which may follow the turn's record proof."""
+    while not host.adapter.schedule_work(AGENT, generation):
+        await asyncio.sleep(0.02)
 
 
-async def _next(executor: HostTurnExecutor, wake: _Wake) -> HostTurnRecord:
-    while (record := await executor.run_next(AGENT)) is None:
-        wake.woken.clear()
-        _ = await wake.woken.wait()
-    assert record.status is HostTurnStatus.COMPLETED and record.result is not None
-    return record
-
-
-async def test_background_work_outlives_its_turn_and_reports_back(tmp_path: Path) -> None:
+def _host(
+    tmp_path: Path,
+    *,
+    register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None = None,
+) -> _Host:
     root = tmp_path.resolve()
     host = root / "host"
     host.mkdir()
@@ -97,98 +138,128 @@ async def test_background_work_outlives_its_turn_and_reports_back(tmp_path: Path
     writes = _activate(host, wake)
     config = _claude(root)
     clock = system_clock()
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+    adapter = HostHarnessAdapter(
+        {AGENT: config}, writes, clock=clock, register_tools=register_tools
+    )
     executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    return _Host(writes, wake, config, adapter, executor)
 
-    def accept(text: str) -> None:
-        sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
-        _ = writes.accept(InboundRequest(AGENT, 0, sender, OperationKey(text), "chat", text))
 
-    async with asyncio.timeout(30), adapter.resident_scope():
-        accept("fixture background task")
-        first = await _next(executor, wake)
+@pytest.mark.parametrize(
+    ("prompt", "release", "answer"),
+    [
+        ("fixture background task", "release-background-fixture", "background fixture done"),
+        ("fixture background bash", "release-bash-fixture", "background bash done"),
+    ],
+    ids=["async-sub-agent", "background-bash"],
+)
+async def test_turns_share_one_cli_and_background_work_finishes_after_its_turn(
+    tmp_path: Path, prompt: str, release: str, answer: str
+) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept(prompt)
+        first = await host.next()
         assert first.result is not None
         session = first.result.session_id
-        (pid,) = {int(line.split()[2]) for line in _launches(config)}
-        assert psutil.pid_exists(pid), "the turn must not stop the CLI that runs its sub-agent"
-        assert adapter.schedule_work(AGENT, first.generation)
+        (pid,) = host.pids()
+        assert psutil.pid_exists(pid), "a settled turn leaves the agent's CLI running"
+        await _holding_work(host, first.generation)
 
-        accept("while it runs")
-        second = await _next(executor, wake)
+        host.accept("while it runs")
+        second = await host.next()
         assert second.result is not None and second.result.session_id == session
-        assert await adapter.read_reply(AGENT, second.result) == "reply 2: while it runs"
-        assert len(_launches(config)) == 1, "a foreground input reuses the kept process"
+        assert await host.reply(second) == "reply 2: while it runs"
+        assert host.pids() == [pid], "the next turn runs in the same CLI"
 
-        (_record_dir(config) / "release-background-fixture").touch()
-        report = await _next(executor, wake)
+        host.release(release)
+        report = await host.next()
         assert report.result is not None and report.result.session_id == session
-        reply = await adapter.read_reply(AGENT, report.result)
-        assert background_input_text("background fixture done") in reply
-
-        while adapter.schedule_work(AGENT, first.generation) or psutil.pid_exists(pid):
+        assert background_input_text(answer) in await host.reply(report)
+        while host.adapter.schedule_work(AGENT, first.generation):
             await asyncio.sleep(0.05)
 
-
-async def test_a_turn_without_background_work_closes_its_cli(tmp_path: Path) -> None:
-    root = tmp_path.resolve()
-    host = root / "host"
-    host.mkdir()
-    wake = _Wake()
-    writes = _activate(host, wake)
-    config = _claude(root)
-    clock = system_clock()
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
-
-    async with asyncio.timeout(30), adapter.resident_scope():
-        sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
-        _ = writes.accept(InboundRequest(AGENT, 0, sender, OperationKey("a"), "chat", "plain"))
-        record = await _next(executor, wake)
-        (pid,) = {int(line.split()[2]) for line in _launches(config)}
-        assert not psutil.pid_exists(pid)
-        assert adapter.schedule_work(AGENT, record.generation) == ()
+        host.accept("after the work")
+        third = await host.next()
+        assert third.result is not None and third.result.session_id == session
+        assert host.pids() == [pid], "finished background work does not close the CLI"
+        assert psutil.pid_exists(pid)
+    assert not psutil.pid_exists(pid), "closing the host closes the CLI"
 
 
-async def test_closing_the_host_tells_the_agent_its_background_work_stopped(tmp_path: Path) -> None:
-    root = tmp_path.resolve()
-    host = root / "host"
-    host.mkdir()
-    wake = _Wake()
-    writes = _activate(host, wake)
-    config = _claude(root)
-    clock = system_clock()
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
-    sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
-    request = InboundRequest(AGENT, 0, sender, OperationKey("b"), "chat", "fixture background task")
+async def test_a_scheduled_wakeup_fires_after_its_turn_settled(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept("fixture schedule wakeup")
+        first = await host.next()
+        await _holding_work(host, first.generation)
+        kinds = [item.kind for item in host.adapter.schedule_work(AGENT, first.generation)]
+        assert kinds == [BackgroundKind.WAKEUP]
+        host.release("release-wakeup-fixture")
+        fired = await host.next()
+        assert background_input_text("wakeup fired") in await host.reply(fired)
+        assert len(host.pids()) == 1
 
+
+async def test_a_killed_cli_frees_the_resident_and_the_next_turn_resumes(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept("fixture background task")
+        first = await host.next()
+        assert first.result is not None
+        (pid,) = host.pids()
+        await _holding_work(host, first.generation)
+
+        os.kill(pid, signal.SIGKILL)
+        while host.adapter.schedule_work(AGENT, first.generation):
+            await asyncio.sleep(0.05)
+
+        notice = await host.next()
+        assert _STOPPED in await host.reply(notice)
+        assert notice.result is not None and notice.result.session_id == first.result.session_id
+        launches = host.launches()
+        assert len(launches) == 2 and launches[1].startswith(f"resume {first.result.session_id} ")
+
+        host.accept("after the crash")
+        after = await host.next()
+        assert await host.reply(after) == "reply 3: after the crash"
+        assert len(host.launches()) == 2
+
+
+async def test_closing_the_host_tells_the_agent_and_a_restart_resumes_the_record(
+    tmp_path: Path,
+) -> None:
+    host = _host(tmp_path)
     async with asyncio.timeout(30):
-        async with adapter.resident_scope():
-            _ = writes.accept(request)
-            first = await _next(executor, wake)
-            (pid,) = {int(line.split()[2]) for line in _launches(config)}
-            assert adapter.schedule_work(AGENT, first.generation)
-            wake.woken.clear()
-        assert not psutil.pid_exists(pid), "closing the host stops the kept CLI and its work"
-        assert wake.woken.is_set(), "the stopped work is reported to the agent's inbox"
-        async with adapter.resident_scope():
-            notice = await _next(executor, wake)
+        async with host.adapter.resident_scope():
+            host.accept("fixture background task")
+            first = await host.next()
+            assert first.result is not None
+            (pid,) = host.pids()
+            await _holding_work(host, first.generation)
+            host.wake.woken.clear()
+        assert not psutil.pid_exists(pid), "closing the host stops the CLI and its work"
+        assert host.wake.woken.is_set(), "the stopped work is reported to the agent's inbox"
+        async with host.adapter.resident_scope():
+            notice = await host.next()
             assert notice.result is not None
-            assert _STOPPED in await adapter.read_reply(AGENT, notice.result)
+            assert notice.result.session_id == first.result.session_id
+            assert _STOPPED in await host.reply(notice)
+            assert host.launches()[1].startswith(f"resume {first.result.session_id} ")
 
 
 class _Registrations:
-    """Records the SDK registrations the provider opens and closes, in order."""
+    """Records the SDK registrations the provider opens, renews and closes, in order."""
 
     def __init__(self) -> None:
         self.events: list[tuple[str, int | None]] = []
 
     def tools(self, _turn: HostTurnInput, config: HostHarnessConfig) -> HostToolLaunch:
-        python = Path(sys.executable)
         return HostToolLaunch(
             config.workspace / "sdk.sock",
-            python,
+            Path(sys.executable),
             self._register,
+            renew_grants=lambda pid: self.events.append(("renew", pid)),
             may_identify=False,
             may_send=False,
         )
@@ -202,40 +273,78 @@ class _Registrations:
             self.events.append(("close", pid))
 
 
-async def test_the_sdk_registration_lives_as_long_as_the_kept_cli(tmp_path: Path) -> None:
-    root = tmp_path.resolve()
-    host = root / "host"
-    host.mkdir()
-    wake = _Wake()
-    writes = _activate(host, wake)
-    config = _claude(root)
-    clock = system_clock()
+async def test_the_sdk_registration_lives_as_long_as_the_resident_cli(tmp_path: Path) -> None:
     registrations = _Registrations()
-    adapter = HostHarnessAdapter(
-        {AGENT: config}, writes, clock=clock, register_tools=registrations.tools
-    )
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
-
-    def accept(text: str) -> None:
-        sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
-        _ = writes.accept(InboundRequest(AGENT, 0, sender, OperationKey(text), "chat", text))
-
-    async with asyncio.timeout(30), adapter.resident_scope():
-        accept("fixture background task")
-        first = await _next(executor, wake)
-        (pid,) = {int(line.split()[2]) for line in _launches(config)}
+    host = _host(tmp_path, register_tools=registrations.tools)
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept("fixture background task")
+        first = await host.next()
+        (pid,) = host.pids()
         assert registrations.events == [("open", pid)], "the settled turn keeps the CLI's SDK"
-        accept("while it runs")
-        _ = await _next(executor, wake)
-        assert registrations.events == [("open", pid)], "a later input reuses the registration"
+        host.accept("while it runs")
+        _ = await host.next()
+        assert registrations.events == [("open", pid), ("renew", pid)]
 
-        (_record_dir(config) / "release-background-fixture").touch()
-        _ = await _next(executor, wake)
-        while adapter.schedule_work(AGENT, first.generation) or psutil.pid_exists(pid):
+        os.kill(pid, signal.SIGKILL)
+        while host.adapter.schedule_work(AGENT, first.generation):
             await asyncio.sleep(0.05)
-        while len(registrations.events) % 2:
+        while ("close", pid) not in registrations.events:
             await asyncio.sleep(0.05)
-        assert registrations.events[:2] == [("open", pid), ("close", pid)]
-        opened = [event for kind, event in registrations.events if kind == "open"]
-        closed = [event for kind, event in registrations.events if kind == "close"]
-        assert opened == closed, "every CLI's registration closes with its process"
+        notice = await host.next()
+        (_, resumed) = host.pids()
+        assert _STOPPED in await host.reply(notice)
+        assert registrations.events[-1] == ("open", resumed), "a dead CLI's registration closes"
+    assert registrations.events[-1] == ("close", resumed)
+
+
+async def test_an_idle_resident_outlives_no_ttl_unless_it_holds_background_work(
+    tmp_path: Path,
+) -> None:
+    host = _host(tmp_path)
+    now = [0.0]
+    residents = HostClaudeResidents(
+        host.writes,
+        system_clock(),
+        policy=ResidentPolicy(idle_ttl_seconds=60.0),
+        monotonic=lambda: now[0],
+    )
+    work = ProviderWorkSteps(_ignore_step, clock=system_clock().now)
+
+    async def turn(key: str, content: str, resume: str | None) -> str:
+        outcome = await residents.run(
+            AGENT,
+            0,
+            host.config,
+            HarnessInput.of(key, content),
+            resume,
+            draft=None,
+            work=work,
+            steering=None,
+        )
+        assert outcome.status == "completed" and outcome.session_id is not None, outcome
+        return outcome.session_id
+
+    async with asyncio.timeout(30), asyncio.TaskGroup() as tasks:
+        residents.bind(tasks)
+        session = await turn("held", "fixture background task", None)
+        (pid,) = host.pids()
+        now[0] = 3600.0
+        await residents.sweep()
+        assert residents.resident_pid(AGENT) == pid, "background work exempts the TTL"
+
+        host.release("release-background-fixture")
+        while residents.schedule_work(AGENT, 0):
+            await asyncio.sleep(0.05)
+        _ = await turn("idle", "plain", session)
+        now[0] = 3630.0
+        await residents.sweep()
+        assert residents.resident_pid(AGENT) == pid, "an idle CLI stays within the TTL"
+        now[0] = 3700.0
+        await residents.sweep()
+        assert residents.resident_pid(AGENT) is None
+        assert not psutil.pid_exists(pid)
+        residents.bind(None)
+
+
+async def _ignore_step(_step: object) -> None:
+    return None

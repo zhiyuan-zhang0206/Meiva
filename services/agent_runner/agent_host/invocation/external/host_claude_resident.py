@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import replace
 from functools import partial
 from hashlib import sha256
 from sqlite3 import Error as SQLiteError
@@ -18,7 +21,7 @@ from base.agents.inbox.host_write import (
     decide_inbound,
 )
 from base.lm.harness import HarnessInput
-from base.lm.harness.claude.session import ClaudeSession
+from base.lm.harness.base_session import SessionClock
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -26,28 +29,23 @@ from services.agent_runner.agent_host.invocation.provider.claude_resident import
     RESIDENT_UNAVAILABLE,
     BackgroundReport,
     HostClaudeResident,
+    claude_resident,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
-    KeepClaude,
     ProviderChatSteering,
+    validate_directories,
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     ProviderReplyDrafts,
     VisibleDraft,
 )
-from services.agent_runner.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
+from .resident_policy import ResidentPolicy, ResidentState, evictions
+
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
-
-# meiva:note
-# Long enough for a sub-agent that builds, tests and opens a pull request; a session still running
-# background work after it is closed, which stops that work, so a stuck task cannot hold a CLI forever.
-RESIDENT_MAX_SECONDS = 6 * 3600.0
-
-type ColdTurn = Callable[[KeepClaude | None], Awaitable[HostHarnessOutcome]]
 
 
 def background_input_text(text: str) -> str:
@@ -63,23 +61,50 @@ def background_input_text(text: str) -> str:
 def background_stopped_text(items: tuple[BackgroundItem, ...]) -> str:
     listed = "\n".join(f"- {item.description}" for item in items)
     return (
-        "The host closed the Claude Code process of this session (a host restart or deploy, the "
-        "six-hour limit, a new session taking its place, or the CLI exiting), and that stopped the "
-        "background work it "
+        "The host closed the Claude Code process of this session (a host restart or deploy, a "
+        "configuration change, an operator stop, the host's bound on open sessions, or the CLI "
+        "exiting), and that stopped the background work it "
         f"still ran:\n\n{listed}\n\n"
         "Nothing will report back from that work. Check its state yourself, tell the user if it "
         "matters, and start again whatever is still needed."
     )
 
 
+def _unregistered(_pid: int | None) -> AbstractContextManager[None]:
+    raise AssertionError("A resident identity never registers a process")
+
+
+def _unrenewed(_pid: int | None) -> None:
+    raise AssertionError("A resident identity never renews grants")
+
+
+def _identity(config: HostHarnessConfig, *, live_reply: bool) -> tuple[object, ...]:
+    """What shapes the CLI and its SDK registration (sdk_disable included): a change reopens it."""
+    tools = config.tools
+    launch = (
+        None if tools is None else replace(tools, register=_unregistered, renew_grants=_unrenewed)
+    )
+    return replace(config, tools=None, observe_claude_rate_limit=None), launch, live_reply
+
+
 class HostClaudeResidents:
-    """Claude sessions this host keeps open between turns because the CLI still runs work."""
+    """Each Claude agent's one CLI on this host, and when the host closes it."""
 
     def __init__(
-        self, writes: HostLocalWrites, *, max_seconds: float = RESIDENT_MAX_SECONDS
+        self,
+        writes: HostLocalWrites,
+        clock: SessionClock,
+        *,
+        policy: ResidentPolicy | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._writes, self._max_seconds = writes, max_seconds
+        self._writes, self._clock = writes, clock
+        self._policy = policy or ResidentPolicy()
+        self._monotonic = monotonic
         self._live: dict[UUID, HostClaudeResident] = {}
+        self._used: dict[UUID, float] = {}
+        self._turning: set[UUID] = set()
+        self._closing: dict[UUID, asyncio.Task[None]] = {}
         self._tasks: asyncio.TaskGroup | None = None
 
     def bind(self, tasks: asyncio.TaskGroup | None) -> None:
@@ -92,62 +117,102 @@ class HostClaudeResidents:
         config: HostHarnessConfig,
         input: HarnessInput,
         resume: str | None,
-        cold: ColdTurn,
         *,
         draft: VisibleDraft | None,
         work: ProviderWorkSteps,
         steering: ProviderChatSteering | None,
     ) -> HostHarnessOutcome:
-        resident = self._live.get(agent)
-        if resident is not None:
-            if resident.usable and (resident.generation, resident.session_id) == (
-                generation,
-                resume,
-            ):
-                outcome = await resident.turn(
-                    input,
-                    tools=config.tools,
-                    drafts=ProviderReplyDrafts(config.harness, draft),
-                    work=work,
-                    steering=steering,
-                    observe_claude_rate_limit=config.observe_claude_rate_limit,
-                )
+        validate_directories(config)
+        if resume is not None and str(UUID(resume)) != resume:
+            raise ValueError("Owner harness requires a canonical provider session UUID")
+        outcome = HostHarnessOutcome("not_submitted", resume, RESIDENT_UNAVAILABLE)
+        self._turning.add(agent)
+        try:
+            for _attempt in range(2):
+                opened = await self._resident(agent, generation, config, input, resume, draft)
+                if isinstance(opened, HostHarnessOutcome):
+                    return opened
+                outcome = await self._turn(agent, opened, config, input, draft, work, steering)
+                if outcome.status == "completed":
+                    return outcome
+                await self.retire(agent)
                 if (outcome.status, outcome.detail) != ("not_submitted", RESIDENT_UNAVAILABLE):
                     return outcome
-            await self.retire(agent)
-        keep = None if self._tasks is None else partial(self._keep, agent, generation, config)
-        return await cold(keep)
+            return outcome
+        finally:
+            self._turning.discard(agent)
+            self._used[agent] = self._monotonic()
 
-    def _keep(
+    async def _turn(
+        self,
+        agent: UUID,
+        resident: HostClaudeResident,
+        config: HostHarnessConfig,
+        input: HarnessInput,
+        draft: VisibleDraft | None,
+        work: ProviderWorkSteps,
+        steering: ProviderChatSteering | None,
+    ) -> HostHarnessOutcome:
+        try:
+            return await resident.turn(
+                input,
+                tools=config.tools,
+                drafts=ProviderReplyDrafts(config.harness, draft),
+                work=work,
+                steering=steering,
+                observe_claude_rate_limit=config.observe_claude_rate_limit,
+            )
+        except asyncio.CancelledError:
+            self._retire_soon(agent, resident)
+            raise
+
+    async def _resident(
         self,
         agent: UUID,
         generation: int,
         config: HostHarnessConfig,
-        session: ClaudeSession,
-        sid: str,
-        registration: ProcessSDKRegistration,
-    ) -> bool:
-        if self._tasks is None or agent in self._live:
-            return False
-        resident = HostClaudeResident(
-            session,
-            session_id=sid,
+        input: HarnessInput,
+        resume: str | None,
+        draft: VisibleDraft | None,
+    ) -> HostClaudeResident | HostHarnessOutcome:
+        if (closing := self._closing.get(agent)) is not None:
+            await asyncio.shield(closing)
+        identity = _identity(config, live_reply=draft is not None)
+        current = self._live.get(agent)
+        if current is not None:
+            if current.usable and (current.generation, current.session_id, current.identity) == (
+                generation,
+                resume,
+                identity,
+            ):
+                return current
+            await self.retire(agent)
+        if self._tasks is None:
+            raise RuntimeError("The Claude resident task group is not running")
+        resident = claude_resident(
+            config,
+            self._clock,
+            input.key,
+            resume,
             generation=generation,
-            provider_home=config.provider_home,
-            workspace=config.workspace,
-            registration=registration,
+            identity=identity,
+            live_reply=draft is not None,
             report=partial(self._report, agent, generation),
-            retire=partial(self._retire_own, agent),
-            max_seconds=self._max_seconds,
+            ended=partial(self._retire_soon, agent),
         )
-        try:
-            resident.start(self._tasks)
-        except RuntimeError:
-            logger.opt(exception=True).warning("Claude session {} could not stay open", sid)
-            return False
+        if isinstance(resident, HostHarnessOutcome):
+            return resident
+        failure = await resident.open(self._tasks)
+        if failure is not None:
+            _ = await self._close(resident)
+            return failure
         self._live[agent] = resident
-        logger.info("Kept Claude session {} open for its background work", sid)
-        return True
+        self._used[agent] = self._monotonic()
+        logger.info(
+            "Opened the resident Claude CLI {} for session {}", resident.pid, resident.session_id
+        )
+        await self.sweep()
+        return resident
 
     async def _report(self, agent: UUID, generation: int, report: BackgroundReport) -> None:
         content = background_input_text(report.text)
@@ -181,27 +246,46 @@ class HostClaudeResidents:
                 )
         self._writes.waker.wake(agent)
 
+    def _retire_soon(self, agent: UUID, resident: HostClaudeResident) -> None:
+        """Close a resident from a callback or a cancelled turn, which cannot await the close."""
+        if self._live.get(agent) is not resident or self._tasks is None:
+            return
+        try:
+            task = self._tasks.create_task(self._finish(agent, resident))
+        except RuntimeError:
+            return
+        del self._live[agent]
+        self._closing[agent] = task
+
     async def retire(self, agent: UUID) -> None:
         resident = self._live.pop(agent, None)
-        if resident is None:
-            return
-        stopped = resident.open_work()
+        if resident is not None:
+            self._closing[agent] = asyncio.ensure_future(self._finish(agent, resident))
+        if (closing := self._closing.get(agent)) is not None:
+            await asyncio.shield(closing)
+
+    async def _finish(self, agent: UUID, resident: HostClaudeResident) -> None:
         try:
-            isolated = await resident.close()
+            stopped = resident.open_work()
+            if not await self._close(resident):
+                logger.warning(
+                    "Resident Claude session {} left processes behind", resident.session_id
+                )
+            if stopped:
+                content = background_stopped_text(stopped)
+                digest = sha256(content.encode()).hexdigest()[:16]
+                key = OperationKey(f"claude-stopped:{resident.session_id}:{digest}")
+                await self._send(agent, resident.generation, key, content)
+        finally:
+            if self._closing.get(agent) is asyncio.current_task():
+                del self._closing[agent]
+
+    async def _close(self, resident: HostClaudeResident) -> bool:
+        try:
+            return await resident.close()
         except (OSError, RuntimeError, ValueError):
             logger.opt(exception=True).warning("Resident Claude session did not close cleanly")
-            isolated = True
-        if not isolated:
-            logger.warning("Resident Claude session {} left processes behind", resident.session_id)
-        if stopped:
-            content = background_stopped_text(stopped)
-            digest = sha256(content.encode()).hexdigest()[:16]
-            key = OperationKey(f"claude-stopped:{resident.session_id}:{digest}")
-            await self._send(agent, resident.generation, key, content)
-
-    async def _retire_own(self, agent: UUID, resident: HostClaudeResident) -> None:
-        if self._live.get(agent) is resident:
-            await self.retire(agent)
+            return True
 
     async def quiesce(self, agent: UUID) -> None:
         resident = self._live.get(agent)
@@ -215,12 +299,36 @@ class HostClaudeResidents:
         if not current:
             await self.retire(agent)
 
+    async def sweep(self) -> None:
+        """Close what the policy no longer keeps: idle past the TTL, or over the size bound."""
+        for agent in tuple(self._live):
+            await self.quiesce(agent)
+        now = self._monotonic()
+        states = tuple(
+            ResidentState(
+                agent,
+                self._used.get(agent, now),
+                in_turn=agent in self._turning or resident.in_turn,
+                holds_work=bool(resident.schedule_work()),
+            )
+            for agent, resident in self._live.items()
+        )
+        for agent in evictions(states, self._policy, now=now):
+            logger.info("Closing the resident Claude CLI of agent {}", agent)
+            await self.retire(agent)
+
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
         resident = self._live.get(agent)
         if resident is None or resident.generation != generation:
             return ()
         return resident.schedule_work()
 
+    def resident_pid(self, agent: UUID) -> int | None:
+        resident = self._live.get(agent)
+        return None if resident is None or resident.ended else resident.pid
+
     async def close(self) -> None:
         for agent in tuple(self._live):
+            await self.retire(agent)
+        for agent in tuple(self._closing):
             await self.retire(agent)

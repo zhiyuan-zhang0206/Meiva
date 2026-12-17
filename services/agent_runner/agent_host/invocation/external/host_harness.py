@@ -127,7 +127,7 @@ class HostHarnessAdapter:
         self._residents: dict[UUID, _Resident] = {}
         self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
         self._provider_tasks: asyncio.TaskGroup | None = None
-        self._claude = HostClaudeResidents(writes)
+        self._claude = HostClaudeResidents(writes, clock)
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:
@@ -384,8 +384,18 @@ class HostHarnessAdapter:
                 request, config, input, resume, self._background, drafts=drafts, work=work
             )
         agent, steering = request.inbound.receipt.agent, self._steering(request, config)
-        cold = partial(
-            run_host_turn,
+        if config.harness is Harness.CLAUDE_CODE:
+            return await self._claude.run(
+                agent,
+                request.generation,
+                config,
+                input,
+                resume,
+                draft=draft,
+                work=work,
+                steering=steering,
+            )
+        return await run_host_turn(
             config,
             input,
             resume=resume,
@@ -394,19 +404,6 @@ class HostHarnessAdapter:
             work=work,
             steering=steering,
             on_session=partial(self._track_session, agent, request.generation),
-        )
-        if config.harness is not Harness.CLAUDE_CODE:
-            return await cold()
-        return await self._claude.run(
-            agent,
-            request.generation,
-            config,
-            input,
-            resume,
-            lambda keep: cold(keep_claude=keep),
-            draft=draft,
-            work=work,
-            steering=steering,
         )
 
     @contextmanager
@@ -504,6 +501,7 @@ class HostHarnessAdapter:
             await self.retire(agent)
 
     async def quiesce_frozen_residents(self) -> None:
+        await self._claude.sweep()
         for agent in tuple(self._residents):
             await self.quiesce_frozen(agent)
 
