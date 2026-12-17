@@ -70,7 +70,7 @@ async def _uncertain_turn(writes: HostLocalWrites) -> tuple[HostTurnExecutor, Ho
     async def lost(_turn: HostTurnInput) -> HostTurnResult:
         raise RuntimeError("lost connection")
 
-    turns = HostTurnExecutor(writes, lost, _now)
+    turns = HostTurnExecutor(writes, lost, _now, isolate_writer=_writer_survives)
     stuck = await turns.run_next(AGENT)
     assert stuck is not None
     assert stuck.status is HostTurnStatus.RECONCILIATION_REQUIRED
@@ -119,3 +119,8 @@ async def test_settle_unresolved_rejects_wrong_generation_and_unknown_turn(
     with pytest.raises(HostTurnNotFoundError):
         _ = settle_unresolved(turns, AGENT, stuck.inbox_id + 50, generation=0)
     assert turns.read(AGENT, stuck.inbox_id) == stuck
+
+
+async def _writer_survives(_agent: UUID) -> bool:
+    """An old provider writer survives isolation: the one state that quarantines a turn."""
+    return False

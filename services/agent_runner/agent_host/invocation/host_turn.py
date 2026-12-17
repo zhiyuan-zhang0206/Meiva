@@ -77,6 +77,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostAgyStopWithoutProjectionError,
     HostChatSteering,
     HostScopeCheck,
+    HostTurnContractError,
     HostTurnFailure,
     HostTurnInput,
     HostTurnInterruptedError,
@@ -92,6 +93,7 @@ from services.agent_runner.agent_host.invocation.settlement.recovery import (
     native_admission_seal,
     quarantine,
     stage_restart_note,
+    unreadable,
 )
 from services.agent_runner.agent_host.invocation.settlement.replay import (
     HostWorkOutput,
@@ -230,9 +232,14 @@ class HostTurnExecutor:
         except HostTurnOutcomeUnknownError as error:
             logger.warning("Turn {} outcome is unknown: {}", running.inbox_operation_id, error)
             return await self._recover_unknown(agent, running, turn_input)
+        except HostTurnContractError as error:
+            # The provider ended the turn and only our reading of it failed: its writer is done.
+            return unreadable(agent, running, str(error)), False
         except Exception as error:
             logger.opt(exception=True).warning("Turn {} failed", running.inbox_operation_id)
-            return quarantine(agent, running, f"{type(error).__name__}: {error}"), False
+            if not await self._isolate(agent):
+                return quarantine(agent, running, "provider writer isolation unconfirmed"), False
+            return unreadable(agent, running, f"{type(error).__name__}: {error}"), True
         return replace(running, status=HostTurnStatus.COMPLETED, result=result), False
 
     async def _isolate(self, agent: UUID) -> bool:

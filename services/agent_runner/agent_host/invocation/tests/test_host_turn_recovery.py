@@ -122,37 +122,64 @@ async def test_unknown_provider_outcome_settles_from_the_record(tmp_path: Path) 
     assert third.status is HostTurnStatus.COMPLETED and isolated == [AGENT, AGENT]
 
 
-async def test_contract_error_quarantines_with_an_alert_until_the_operator_settles(
+async def test_our_contract_error_settles_the_turn_with_an_alert_and_never_parks_the_inbox(
     tmp_path: Path,
 ) -> None:
     writes = _host(tmp_path.resolve())
-    broken, queued = _accept(writes, "broken"), _accept(writes, "queued")
+    broken, crashed, queued = (_accept(writes, text) for text in ("broken", "crashed", "queued"))
+    isolated: list[UUID] = []
 
     async def execute(turn: HostTurnInput) -> HostTurnResult:
         if turn.inbound.receipt.inbox_id == queued:
             return _result("queued")
+        if turn.inbound.receipt.inbox_id == crashed:
+            raise ValueError("an unexpected host bug")
         raise HostTurnContractError("Provider completion is unverifiable: parser bug")
 
-    turns = HostTurnExecutor(writes, execute, _now)
+    async def isolate(agent: UUID) -> bool:
+        isolated.append(agent)
+        return True
+
+    turns = HostTurnExecutor(writes, execute, _now, isolate_writer=isolate)
     alerts: list[str] = []
     sink = logger.add(lambda message: alerts.append(str(message)), level="ERROR")
     try:
-        parked = await turns.run_next(AGENT)
+        unread = await turns.run_next(AGENT)
+        failed = await turns.run_next(AGENT)
     finally:
         logger.remove(sink)
-    assert parked is not None and parked.inbox_id == broken
-    assert parked.status is HostTurnStatus.RECONCILIATION_REQUIRED
-    assert parked.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
-    assert any("ALERT" in alert and "quarantined" in alert for alert in alerts)
-    assert await turns.run_next(AGENT) is None
-
-    settled = settle_unresolved(turns, AGENT, broken, generation=0)
-    assert (settled.status, settled.failure_reason) == (
-        HostTurnStatus.FAILED,
-        HostTurnFailure.INTERRUPTED,
-    )
+    for settled, inbox_id in ((unread, broken), (failed, crashed)):
+        assert settled is not None and settled.inbox_id == inbox_id
+        assert (settled.status, settled.failure_reason) == (
+            HostTurnStatus.FAILED,
+            HostTurnFailure.INTERRUPTED,
+        )
+    assert isolated == [AGENT], "only the unexpected error isolates the writer first"
+    assert sum("ALERT" in alert and "could not read" in alert for alert in alerts) == 2
     following = await turns.run_next(AGENT)
     assert following is not None and following.inbox_id == queued
+    assert following.status is HostTurnStatus.COMPLETED
+
+
+async def test_an_unexpected_error_quarantines_only_when_the_writer_survives(
+    tmp_path: Path,
+) -> None:
+    writes = _host(tmp_path.resolve())
+    crashed = _accept(writes, "crashed")
+
+    async def execute(_turn: HostTurnInput) -> HostTurnResult:
+        raise ValueError("an unexpected host bug")
+
+    async def survives(_agent: UUID) -> bool:
+        return False
+
+    turns = HostTurnExecutor(writes, execute, _now, isolate_writer=survives)
+    parked = await turns.run_next(AGENT)
+    assert parked is not None and parked.inbox_id == crashed
+    assert parked.status is HostTurnStatus.RECONCILIATION_REQUIRED
+    assert parked.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
+    settled = settle_unresolved(turns, AGENT, crashed, generation=0)
+    assert settled.status is HostTurnStatus.FAILED
 
 
 def _admit_native(writes: HostLocalWrites, inbox_id: int) -> None:

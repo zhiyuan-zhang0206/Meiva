@@ -160,8 +160,14 @@ EVENTS: dict[str, EventSpec] = {
     ),
     "turn_quarantined": telemetry_event(
         "turn_quarantined",
-        "the host quarantined a turn after its own parser or contract rejected the provider "
-        "outcome, or its writer survived isolation; only that agent's new turns wait",
+        "the host quarantined a turn whose provider writer survived isolation; only that "
+        "agent's new turns wait",
+        tier="anomaly",
+    ),
+    "turn_unreadable": telemetry_event(
+        "turn_unreadable",
+        "the host's own parser or contract could not read a turn's outcome, so the turn settled "
+        "interrupted and the agent's inbox moved on",
         tier="anomaly",
     ),
     "runtime_timeline_timing_coverage": telemetry_event(
