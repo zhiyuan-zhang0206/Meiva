@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 
 import meiva
 from base.daemon.schedules.heartbeat import write_round_beat
-from base.deploy.schedule_timing import SCHEDULE_FIRST_ROUND_BUDGET_S
+from base.toolchain.schedule_timing import SCHEDULE_FIRST_ROUND_BUDGET_S
 from schedules.plans.watch.keepalive_rule import (
     KeepaliveState,
     RoundContext,

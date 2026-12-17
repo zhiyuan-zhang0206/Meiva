@@ -1,0 +1,14 @@
+exports = ["collector", "editable_install.py", "git", "health", "progress_timeout.py", "python_lock.py", "schedule_timing.py"]
+
+[uses]
+"editable_install.py" = ["editable_layout.py", "editable_policy.py"]
+"editable_layout.py" = ["editable_policy.py"]
+
+[purity]
+"__init__.py" = "strict"
+"progress_timeout.py" = "strict"
+"schedule_timing.py" = "strict"
+"editable_install.py" = { mode = "off", why = "the reader of a checkout's editable install: it globs the virtualenv for the pointer and metadata records, reads and resolves them, probes the interpreters and the console script and resolves an interpreter's checkout root; the lines to resolve, the pointer beside a record and the pointers without one, the interpreter candidates, the console script and the layout rule are decided in editable_layout.py, and the comparison key, the allowed roots in both spellings and the legality of what it read in editable_policy.py" }
+"editable_layout.py" = "strict"
+"editable_policy.py" = "strict"
+"python_lock.py" = "strict"

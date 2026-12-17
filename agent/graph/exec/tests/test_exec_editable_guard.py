@@ -9,7 +9,7 @@ from agent.graph.exec._guard import inspection_refusal, violation_refusal
 from agent.graph.exec._result import ExecChildError, ExecDone
 from agent.graph.exec._subprocess import run_in_subprocess
 from agent.graph.exec.tests.process_inputs import real_parent
-from base.deploy.release import editable_install
+from base.toolchain import editable_install
 from meiva.tests.fixtures.pin_agent import exec_context
 
 _AGENT_ID = 424242

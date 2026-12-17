@@ -17,7 +17,6 @@ from pathlib import Path
 from base.host.system.hostport import Host
 from base.native_process.os_platform import LockTimeoutError, file_lock
 from base.paths.private_dir import ensure_private_dir
-from cli.commands.converge.spec import ConvergeCtx
 from cli.commands.extensions.external_skill_host.cleanup import (
     cleanup_garbage_impl,
     queue_garbage,
@@ -53,6 +52,7 @@ from cli.commands.extensions.external_skill_host.records import (
     ManifestEntry,
     Transaction,
 )
+from cli.commands.host_render.spec import ConvergeCtx
 
 SKILL_NAMES: tuple[str, ...] = ("meiva-guide",)
 _MARKER_NAME = ".meiva-managed.json"

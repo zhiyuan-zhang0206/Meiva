@@ -1,4 +1,4 @@
-"""Tests for base/deploy/git/worktree_guard.py — the `git worktree remove` guard."""
+"""Tests for base/toolchain/git/worktree_guard.py — the `git worktree remove` guard."""
 
 from __future__ import annotations
 

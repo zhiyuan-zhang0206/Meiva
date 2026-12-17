@@ -20,7 +20,7 @@ import pytest
 _REPO = Path(__file__).resolve().parents[2]
 _SEEDED = (
     ".python-version",
-    "base/deploy/git/check_git_hooks.py",
+    "base/toolchain/git/check_git_hooks.py",
     "scripts/setup-worktree.sh",
     "scripts/hooks/prod-source.sh",
     "scripts/provision/check_git_hooks.py",

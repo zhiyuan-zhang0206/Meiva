@@ -6,41 +6,6 @@ from typing import TypedDict
 
 from base.events.vocabulary import EventSpec, telemetry_event
 
-
-class RootHealthTick(TypedDict):
-    """Completed service/diagnostic observation round, regardless of its verdicts."""
-
-    home_id: str
-    last_tick_timestamp_seconds: float
-
-
-class RootHealthExpected(TypedDict):
-    """Observer start time before its first sample; zero explicitly retires it."""
-
-    home_id: str
-    expected_since_timestamp_seconds: float
-
-
-class RootRestartFailed(TypedDict):
-    """One member's failed replacement half, recorded explicitly.
-
-    Emitted when a unit enters `restart_failed`: the unit ends an interrupted
-    replacement in an explicit failure state instead of a stop residue, its
-    intent stays running, and the health monitor has a finite automatic restart budget.
-    """
-
-    unit: str
-    stage: str
-    detail: str
-
-
-class RootRestartCleared(TypedDict):
-    """A recorded replacement failure cleared by a fresh active generation."""
-
-    unit: str
-    failed_for_s: float
-
-
 # meiva:note
 # One root unit sits in an explicit failure state, emitted on EVERY
 # health round while it holds: the unit's intent is running and it has an open
@@ -50,12 +15,6 @@ class RootRestartCleared(TypedDict):
 # `detail` is the bounded evidence line and never a grouping key, `attempts` counts
 # the replacements this outage spent and `last_error` is the unit's recorded exit
 # error.
-class RootUnitFailureState(TypedDict):
-    unit: str
-    kind: str
-    detail: str
-    attempts: int
-    last_error: str
 
 
 # meiva:note
@@ -64,100 +23,17 @@ class RootUnitFailureState(TypedDict):
 # (one attempt on the first usable database observed, then one per
 # unavailable-to-answering edge), replaces it now. `detail` is the last
 # error the unit left behind.
-class RootUnitBreakerOpen(TypedDict):
-    unit: str
-    attempts: int
-    detail: str
 
 
 # meiva:note
 # One transition, once: a fresh ALIVE observation or an observed operator stop ended
 # the episode, and `open_for_s` is how long the breaker held it.
-class RootUnitBreakerClosed(TypedDict):
-    unit: str
-    open_for_s: float
-    detail: str
 
 
 # meiva:note
 # One report per stop record: an explicit operator stop left the unit down past the
 # alarm age, so the fact that nobody came back is itself the signal. `caller` is the
 # recorded asking process, "unknown" when the record predates caller capture.
-class RootUnitOperatorStopUnattended(TypedDict):
-    unit: str
-    held_h: float
-    caller: str
-    stopped_at: float
-
-
-class RootUnitNotRevivable(TypedDict):
-    """A unit has no automatic restart authority for its observed failure.
-
-    Emitted on every health round that observes a terminal verdict (unknown
-    identity, inspection error, timeout, foreign listener) outside an operator
-    stop. DOWN with NEVER policy, no restart verb or a code-gate exit also reports
-    here. One round is often an inspection race; a streak is the incident —
-    the rule's pending period tells them apart. ``detail`` is the probe's
-    evidence, never a grouping key.
-    """
-
-    unit: str
-    detail: str
-
-
-class RootUnitStopEvent(TypedDict):
-    # meiva:note
-    # A stop exhausted its declared window.
-    #
-    # root_unit_stop_escalated: the window expired and root killed the captured
-    # leader group with one SIGKILL. root_unit_stop_aborted: the same expiry, but
-    # root refused to signal because the leader identity was never captured
-    # (identity_unavailable) or no longer matched (identity_changed).
-    # graceful_waited_s is the measured wait; starttime is the leader's native
-    # birth reading when root captured one.
-
-    unit: str
-    generation: int
-    pid: int
-    starttime: int | None
-    graceful_waited_s: float
-    reason: str
-
-
-class RootUnitStopped(TypedDict):
-    # meiva:note
-    # One retained generation stopped inside its window.
-    #
-    # INFO, one per successful stop, carrying the measured graceful duration so a
-    # unit whose real stop time approaches its declared window is visible before
-    # it hangs.
-
-    unit: str
-    generation: int
-    stopped_in_s: float
-
-
-class RootUnitLeftBehind(TypedDict):
-    # meiva:note
-    # A unit's recorded previous process was still running when this root started.
-
-    unit: str
-    pid: int
-
-
-class RootDiagnostic(TypedDict):
-    """`root_diagnostic` payload — services/supervision/meiva_root_glue/diagnostics.py.
-
-    One row per non-alive diagnostic sample (WARNING, every sample while the
-    condition persists) and one on recovery (INFO). ``diagnostic`` names the
-    check, ``verdict`` is its reading, ``consecutive_failures`` the streak the
-    sample extends; ``detail`` is the evidence, never a grouping key.
-    """
-
-    diagnostic: str
-    verdict: str
-    detail: str
-    consecutive_failures: int
 
 
 # meiva:note
@@ -165,8 +41,6 @@ class RootDiagnostic(TypedDict):
 #
 # One row per non-critical service that missed its readiness window at an
 # `meiva start` (the start does not fail on it).
-class ServiceStartUnready(TypedDict):
-    service: str
 
 
 # meiva:note
@@ -199,7 +73,7 @@ class ConvergeFilePreserved(TypedDict):
 # meiva:note
 # One row per repository-owned converge destination that drifted from the record
 # and was restored from its source.
-# meiva:link cli/commands/converge/docs/rendered-files.md
+# meiva:link cli/commands/host_render/docs/rendered-files.md
 class ConvergeFileOverwritten(TypedDict):
     path: str
     key: str
@@ -233,7 +107,7 @@ EVENTS: dict[str, EventSpec] = {
         "be spawned until a new generation or an explicit re-admission",
         payload=ConvergeSealedInputChanged,
         tier="anomaly",
-        site="cli/commands/converge/rendered_file.py:warn_sealed_inputs",
+        site="cli/commands/host_render/rendered_file.py:warn_sealed_inputs",
     ),
     "converge_file_overwritten": telemetry_event(
         "converge_file_overwritten",
@@ -246,120 +120,5 @@ EVENTS: dict[str, EventSpec] = {
             'telemetry.emit("telemetry", ...)'
         ),
     ),
-    "root_restart_failed": telemetry_event(
-        "root_restart_failed",
-        "root unit replacement failed at its down|up half — explicit failure state recorded; "
-        "intent stays running and the health monitor has a finite automatic restart budget",
-        payload=RootRestartFailed,
-        tier="anomaly",
-    ),
-    "root_restart_cleared": telemetry_event(
-        "root_restart_cleared",
-        "root unit replacement succeeded — the recorded failure state was cleared",
-        payload=RootRestartCleared,
-        tier="noise",
-    ),
-    "root_unit_stopped": telemetry_event(
-        "root_unit_stopped",
-        "root unit generation exited inside its stop window — one INFO event per "
-        "successful stop, carrying the measured graceful duration",
-        payload=RootUnitStopped,
-        tier="noise",
-    ),
-    "root_unit_stop_escalated": telemetry_event(
-        "root_unit_stop_escalated",
-        "root unit outlived its declared stop window and root killed its captured leader "
-        "group with one SIGKILL",
-        payload=RootUnitStopEvent,
-        tier="anomaly",
-        site="services/supervision/meiva_root/stopping.py:_emit_stop_event",
-    ),
-    "root_unit_stop_aborted": telemetry_event(
-        "root_unit_stop_aborted",
-        "root unit outlived its declared stop window and root refused to kill it because "
-        "the leader identity was never captured or no longer matched",
-        payload=RootUnitStopEvent,
-        tier="anomaly",
-        site="services/supervision/meiva_root/stopping.py:_emit_stop_event",
-    ),
-    "root_unit_failure_state": telemetry_event(
-        "root_unit_failure_state",
-        "root unit sits in an explicit failure state (intent running, and restart_failed, "
-        "restart attempts exhausted) — emitted every health round while it holds "
-        "",
-        payload=RootUnitFailureState,
-        tier="anomaly",
-    ),
-    "root_unit_breaker_open": telemetry_event(
-        "root_unit_breaker_open",
-        "root unit spent its automatic restart budget on one continuous outage — the "
-        "circuit breaker is open, so only the backoff ladder's capped cadence or a "
-        "recovered database replaces it",
-        payload=RootUnitBreakerOpen,
-        tier="anomaly",
-    ),
-    "root_unit_operator_stop_unattended": telemetry_event(
-        "root_unit_operator_stop_unattended",
-        "an explicit operator stop left a unit down past the alarm age — the stop is "
-        "policy, but no owner came back for it",
-        payload=RootUnitOperatorStopUnattended,
-        tier="anomaly",
-    ),
-    "root_unit_breaker_closed": telemetry_event(
-        "root_unit_breaker_closed",
-        "root unit's open circuit breaker closed again — a fresh ALIVE observation or "
-        "an observed operator stop ended the outage",
-        payload=RootUnitBreakerClosed,
-        tier="noise",
-    ),
-    "root_unit_left_behind_reclaimed": telemetry_event(
-        "root_unit_left_behind_reclaimed",
-        "a unit's recorded previous process outlived the root that spawned it — this "
-        "root stopped it before spawning its own replacement",
-        payload=RootUnitLeftBehind,
-        tier="anomaly",
-        site="services/supervision/meiva_root/left_behind.py:_emit_left_behind",
-    ),
-    "root_unit_not_revivable": telemetry_event(
-        "root_unit_not_revivable",
-        "root health round observed a terminal probe verdict the unit cannot revive "
-        "(unknown identity, inspection error, foreign listener) — emitted every round "
-        "it is observed, WARNING",
-        payload=RootUnitNotRevivable,
-        tier="anomaly",
-    ),
     # Parent-helper diagnosis never grants root authority to replace its ancestor.
-    "permissions_helper_unhealthy": telemetry_event(
-        "permissions_helper_unhealthy",
-        "permissions helper failed its healthcheck (ping plus launchd job classification) — one alert per episode, held until a ping-alive round",
-        tier="anomaly",
-    ),
-    "root_health_expected": telemetry_event(
-        "root_health_expected",
-        "root health observation rounds expected, including before the first sample",
-        payload=RootHealthExpected,
-        tier="noise",
-    ),
-    "root_diagnostic": telemetry_event(
-        "root_diagnostic",
-        "root diagnostic sampled a failing verdict (every sample while it persists, WARNING), "
-        "reached no verdict -- ran out of its observation deadline or could not inspect at all "
-        "(inconclusive / unavailable, INFO) -- or recovered (once, INFO); observation only, no "
-        "recovery authority",
-        payload=RootDiagnostic,
-        tier="anomaly",
-    ),
-    "root_health_tick": telemetry_event(
-        "root_health_tick",
-        "root completed one service health and diagnostic observation round",
-        payload=RootHealthTick,
-        tier="noise",
-    ),
-    "service_start_unready": telemetry_event(
-        "service_start_unready",
-        "a non-critical service missed its readiness window at meiva start",
-        payload=ServiceStartUnready,
-        tier="anomaly",
-        site="cli/commands/probe.py:report_non_critical_unready_services telemetry.emit",
-    ),
 }

@@ -1,0 +1,7 @@
+exports = ["rendered_file.py", "spec.py", "tests"]
+
+[uses]
+"tests" = ["rendered_file.py"]
+
+[purity]
+"__init__.py" = "strict"

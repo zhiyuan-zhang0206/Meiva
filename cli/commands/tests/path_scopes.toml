@@ -1,8 +1,5 @@
 # Fixture modules (tests/path_scoped/) that govern this directory's tests: "." is the
 # directory itself, otherwise the test files named here (tests/fixtures/path_scopes.py).
 "cli.database.tests.cli_tests" = [
-    "test_repo_browser_gate.py",
-    "test_repo_heartbeat_gate.py",
-    "test_service_probe_ports.py",
     "test_session_naming.py",
 ]

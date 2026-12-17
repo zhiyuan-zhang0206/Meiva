@@ -300,7 +300,6 @@ check-typed-exception = true
 # production scan; preserve that boundary.
 "scripts/codegen/gen_config_lite_table.py" = ["S110"]
 "agent/graph/claim/tests/test_core.py" = ["S110"]
-"base/deploy/schema/tests/test_migration_reset.py" = ["S110"]
 "tests/integration/test_grafana_native_runtime.py" = ["S110"]
 # T20 exemptions — print() is legitimate here: cli/ writes to the user's
 # terminal; meiva/ and plugins/ print() is agent-facing dump (help() / context
@@ -312,8 +311,6 @@ check-typed-exception = true
 # S603 (subprocess untrusted input) is meaningless.
 "cli/commands/*.py" = ["S603"]
 "services/desktop/permissions_helper/tests/test_helper_retirement.py" = ["S603"]
-"services/supervision/healthchecks/*.py" = ["S603"]
-"base/deploy/lifecycle/tests/*.py" = ["S603", "T201"]
 "tests/ci/prepush/test_prepush_branch_diff.py" = ["S603"]
 # Pre-push selectors run only fixed repo-local commands — git queries and
 # scripts/hooks/prepush-*.sh — with repo-owned path arguments, never a shell;
@@ -672,18 +669,6 @@ root = "base/config/domains/tests"
 root = "base/config/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/deploy/git/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/deploy/lifecycle/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/deploy/release/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/deploy/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/events/live/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -768,9 +753,6 @@ root = "base/packages/plugins/tests"
 root = "base/packages/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/sessions/exec_host/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/sessions/pty/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -795,13 +777,13 @@ root = "base/telemetry/tests"
 root = "cli/commands/agents/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "cli/commands/converge/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "cli/commands/extensions/plans/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "cli/commands/extensions/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "cli/commands/host_render/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "cli/commands/jobs/tests"
@@ -1002,24 +984,6 @@ root = "services/desktop/tests"
 root = "services/desktop/win_helper/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/entrypoints/gate/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/supervision/healthchecks/plans/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/supervision/healthchecks/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/supervision/meiva_root/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/supervision/meiva_root_glue/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/supervision/roster/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/wake/schedule_manager/tests"
 
 # END GENERATED pyright tests environments
@@ -1099,11 +1063,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/db"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/deploy"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1233,11 +1192,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/supervision"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/wake"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -1328,11 +1282,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_cloudflared/service_declaration"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/plugins/meiva_cloudflared/tests"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -1353,22 +1302,12 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_memory/service_declaration"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/plugins/meiva_memory"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/plugins/meiva_self_evolution"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_tailscale/service_declaration"
 reportAny = "error"
 reportExplicitAny = "error"
 

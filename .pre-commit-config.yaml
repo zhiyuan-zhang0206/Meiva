@@ -371,20 +371,6 @@ repos:
         language: system
         stages: [manual]
 
-      # The root supervisor's own code (services/supervision/meiva_root/) must stay free of
-      # permission-domain and macOS-specific symbols — the privileged helper
-      # program is a separate codebase by design (ruling 2026-09-12), and this
-      # lint is the machine-checkable half of that constraint. A line that
-      # genuinely must carry a name opts out inline with
-      # `# meiva-root-scope-ok: <reason>`; see scripts/lint/meiva_root_scope.py header.
-      - id: lint-meiva-root-scope
-        name: lint meiva-root scope (no permission-domain symbols)
-        entry: .venv/bin/python scripts/lint/meiva_root_scope.py
-        language: system
-        stages: [manual]
-        files: ^(services/supervision/meiva_root/(?!(?:.*/)?tests/)|scripts/lint/meiva_root_scope\.py$|scripts/lint/tests/test_lint_meiva_root_scope\.py$)
-        pass_filenames: false
-
       # Ban bare `meiva.x.y = ...` / setattr monkey-patching in plugins — SDK wraps
       # go through `meiva.extend.wrap` so the stack stays introspectable + reversible.
       # Deliberate exceptions use an inline `# wrap-ok: <reason>`; see
@@ -461,7 +447,7 @@ repos:
         entry: .venv/bin/python scripts/content_lint/lint_core_content_manifests.py
         language: system
         stages: [manual]
-        files: '(meiva-plugin\.json$|^meiva_builtins/plugins/[^/]+/plugin\.py$|^scripts/content_lint/lint_core_content_manifests\.py$|^base/packages/plugins/manifest\.py$|^base/deploy/git/host_version\.py$)'
+        files: '(meiva-plugin\.json$|^meiva_builtins/plugins/[^/]+/plugin\.py$|^scripts/content_lint/lint_core_content_manifests\.py$|^base/packages/plugins/manifest\.py$)'
         pass_filenames: false
 
       # Every CLI flag written as a command invocation, and every relative

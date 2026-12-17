@@ -1,3 +1,0 @@
-[uses]
-"test_spec_roster.py" = ["gate_roster_child.py"]
-"test_import_surface.py" = ["import_surface_child.py"]

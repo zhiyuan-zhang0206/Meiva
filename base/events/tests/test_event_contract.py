@@ -51,28 +51,6 @@ def test_tier_for_fails_fast_when_a_registered_event_lacks_a_tier() -> None:
         tier_for("llm_usage", "telemetry", "info", tiers={})
 
 
-def test_root_restart_payloads_name_the_evidence() -> None:
-    from base.events.contract import payload_keys
-
-    assert payload_keys("root_restart_failed") == ("unit", "stage", "detail")
-    assert payload_keys("root_restart_cleared") == ("unit", "failed_for_s")
-
-
-def test_root_unit_failure_payloads_name_the_evidence() -> None:
-    from base.events.contract import payload_keys
-
-    assert payload_keys("root_unit_failure_state") == (
-        "unit",
-        "kind",
-        "detail",
-        "attempts",
-        "last_error",
-    )
-    assert payload_keys("root_unit_breaker_open") == ("unit", "attempts", "detail")
-    assert payload_keys("root_unit_breaker_closed") == ("unit", "open_for_s", "detail")
-    assert payload_keys("root_unit_not_revivable") == ("unit", "detail")
-
-
 def test_exec_child_boot_payload_exposes_ready_duration() -> None:
     assert payload_keys("exec_child_boot") == ("duration_ms",)
 

@@ -1,6 +1,0 @@
-exports = ["meiva_root", "meiva_root_glue", "healthchecks", "roster"]
-
-[uses]
-"meiva_root" = ["healthchecks"]
-"meiva_root_glue" = ["meiva_root", "healthchecks", "roster"]
-"roster" = ["healthchecks"]

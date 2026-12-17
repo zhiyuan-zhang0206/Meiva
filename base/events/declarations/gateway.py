@@ -190,29 +190,6 @@ class UploadDeliveryHeld(TypedDict):
     reason: str
 
 
-class GateAuthProbeFailed(TypedDict):
-    """`gate_auth_probe_failed` payload — services/entrypoints/gate/daemon.py.
-
-    One row per failed gateway auth probe, emitted by the gate's fail-closed
-    verdict (audit #1736: probe exceptions used to collapse into an
-    unobservable "down").
-
-    ``category`` is the classification a postmortem keys on — ``auth``
-    (the gateway answered 401/403), ``timeout`` (the probe's 3s budget
-    elapsed), ``network`` (transport failure), or ``application`` (the
-    gateway answered but not with a valid auth check, or an unexpected
-    failure). ``status`` is the HTTP status when the gateway answered with
-    an error, else None. ``latency_ms`` is the probe duration, including
-    the timeout budget when one elapsed.
-    """
-
-    category: str
-    exception_type: str
-    exception_value: str
-    status: int | None
-    latency_ms: int
-
-
 EVENTS: dict[str, EventSpec] = {
     # frontend user modeling
     "frontend_interaction": telemetry_event(
@@ -318,12 +295,6 @@ EVENTS: dict[str, EventSpec] = {
         site="gateway/upload_delivery/worker.py:UploadRecovery.failure",
     ),
     # gate entry-point diagnostics
-    "gate_auth_probe_failed": telemetry_event(
-        "gate_auth_probe_failed",
-        "gate auth probe failed — carries the classification (auth/timeout/network/application) and exception shape",
-        payload=GateAuthProbeFailed,
-        tier="anomaly",
-    ),
     "shell_ttl_expired": EventSpec(
         name="shell_ttl_expired",
         category="log",

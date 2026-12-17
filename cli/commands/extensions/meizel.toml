@@ -1,4 +1,4 @@
-exports = ["external_skills.py", "memory.py", "parsers", "plugins.py", "skill.py", "skills_sync.py"]
+exports = ["external_skills.py", "memory.py", "parsers", "plugins.py", "skill.py", "skills_sync.py", "tests"]
 
 [uses]
 "external_skills.py" = ["external_skill_host"]

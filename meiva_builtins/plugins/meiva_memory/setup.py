@@ -85,7 +85,7 @@ def _initialize_authoring(
     # The authoring stage's provisioning inputs are the `facts` the command read; nothing here
     # reads the process settings.
     # meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-pool-scaffold.md
-    from base.deploy.git.memory_repo import (
+    from base.toolchain.git.memory_repo import (
         MemoryPoolBootstrapFailed,
         MemoryRemoteMissing,
         bootstrap_from_gateway,
@@ -137,7 +137,7 @@ def _ensure_memory_repo(
     # meiva:note
     # Keep the outer probe's logging and error boundary separate from init's probe.
     # meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-pool-scaffold.md
-    from base.deploy.git.memory_repo import branch_name, is_initialized
+    from base.toolchain.git.memory_repo import branch_name, is_initialized
 
     if is_initialized(root=target):
         _initialize_authoring(machine=machine, facts=facts, target=target)
@@ -157,7 +157,7 @@ def _initialize_gateway(*, facts: ScaffoldFacts, target: Path) -> None:
     # meiva:note
     # The consolidated checkout's provisioning inputs are the `facts` the command read.
     # meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-pool-scaffold.md
-    from base.deploy.git.memory_repo import (
+    from base.toolchain.git.memory_repo import (
         MemoryRemoteMissing,
         init,
         init_local_repo,
@@ -190,7 +190,7 @@ def _ensure_gateway_memory_repo(
     # meiva:note
     # Provision the captured consolidated target only for a gateway-capable unit.
     # meiva:link meiva_builtins/plugins/meiva_memory/docs/memory-pool-scaffold.md
-    from base.deploy.git.memory_repo import is_initialized
+    from base.toolchain.git.memory_repo import is_initialized
 
     if "gateway" not in machine.role():
         return

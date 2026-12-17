@@ -39,12 +39,12 @@ from base.agents.context import MeivaContext
 from base.agents.context.browser_identity import BROWSER_CALLER_ENV
 from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.clock import Timers
-from base.deploy.release import editable_install
 from base.log import logger
 from base.native_process.exec_domain import KILL_GRACE_S, ExecProcessDomain
 from base.native_process.exec_kill_notice import read_notice
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.telemetry.tracing import exec_trace_environment
+from base.toolchain import editable_install
 
 from ._child_boundary import (
     ChildLaunch,
@@ -56,7 +56,6 @@ from ._child_boundary import (
 from ._guard import inspection_refusal, violation_refusal
 from ._output_pipe import ExecOutputPipe
 from ._poll import Stop, plan_poll
-from ._remote import run_via_exec_host
 from ._result import ExecCrashed, ExecResult
 from ._stream import ExecOutputChunkPublisher, StreamingTextIO
 
@@ -360,36 +359,19 @@ async def run_in_subprocess(
         env[BROWSER_CALLER_ENV] = caller
     parent = replace(parent, environ=env)
     try:
-        outcome = None
-        if parent.host_sdk is None:
-            outcome = await run_via_exec_host(
-                exec_dir=exec_dir,
-                parent=parent,
-                agent_id=agent_id,
-                request_path=request_path,
-                result_path=result_path,
-                timeout=timeout,
-                stream=stream,
-                chunk_publisher=chunk_publisher,
-                cancel_event=cancel_event,
-                config_overlay=config_overlay,
-                birth_config=birth_config,
-                timers=clock,
-            )
-        if outcome is None:
-            outcome = await _run_local_child(
-                parent=parent,
-                agent_id=agent_id,
-                request_path=request_path,
-                result_path=result_path,
-                timeout=timeout,
-                stream=stream,
-                chunk_publisher=chunk_publisher,
-                cancel_event=cancel_event,
-                config_overlay=config_overlay,
-                birth_config=birth_config,
-                timers=clock,
-            )
+        outcome = await _run_local_child(
+            parent=parent,
+            agent_id=agent_id,
+            request_path=request_path,
+            result_path=result_path,
+            timeout=timeout,
+            stream=stream,
+            chunk_publisher=chunk_publisher,
+            cancel_event=cancel_event,
+            config_overlay=config_overlay,
+            birth_config=birth_config,
+            timers=clock,
+        )
         if isinstance(outcome, ExecCrashed):
             return outcome, None
         returncode, cancelled, timed_out = outcome

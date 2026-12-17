@@ -35,8 +35,8 @@ from base.telemetry import EventPipeline
 from base.telemetry.lgtm_local import BACKENDS, TempoListeners, binary_path
 from base.telemetry.loki_index_labels import validate_loki_deploy_config
 from base.telemetry.station_endpoint import validated_observability_base
-from cli.commands.converge.rendered_file import warn_sealed_inputs
-from cli.commands.converge.spec import ConvergeCtx
+from cli.commands.host_render.rendered_file import warn_sealed_inputs
+from cli.commands.host_render.spec import ConvergeCtx
 from cli.commands.observability._grafana_release import (
     GRAFANA_BACKUP_PREFIX,
     GRAFANA_DOWNLOAD_PREFIX,

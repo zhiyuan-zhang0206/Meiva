@@ -1,8 +1,7 @@
-exports = ["agent_runner", "derived", "desktop", "entrypoints", "external_bridge", "pidfile.py", "supervision", "wake"]
+exports = ["agent_runner", "derived", "desktop", "entrypoints", "external_bridge", "pidfile.py", "wake"]
 
 [uses]
 "agent_runner" = ["desktop", "wake"]
 "derived" = ["pidfile.py"]
 "entrypoints" = ["desktop"]
-"supervision" = ["agent_runner", "derived", "desktop", "entrypoints"]
 "tests" = ["derived", "desktop", "pidfile.py"]

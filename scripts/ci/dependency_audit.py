@@ -437,7 +437,7 @@ def run_json(argv: list[str], cwd: Path, *, run: AuditProcess) -> dict[str, obje
 PINS: tuple[tuple[str, str, str], ...] = (
     (
         "otelcol-contrib",
-        "base/deploy/release/collector/plan.py",
+        "base/toolchain/collector/plan.py",
         r'^OTELCOL_CONTRIB_VERSION = "([^"]+)"',
     ),
     _UV_PIN,

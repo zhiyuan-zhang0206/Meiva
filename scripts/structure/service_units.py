@@ -15,9 +15,7 @@ __all__ = [
     "unit_of",
 ]
 
-SERVICE_GROUPS = frozenset(
-    {"agent_runner", "derived", "desktop", "entrypoints", "supervision", "wake"}
-)
+SERVICE_GROUPS = frozenset({"agent_runner", "derived", "desktop", "entrypoints", "wake"})
 
 
 def unit_of(parts: list[str]) -> str:

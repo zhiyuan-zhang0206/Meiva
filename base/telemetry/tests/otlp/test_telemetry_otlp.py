@@ -410,67 +410,6 @@ def test_claude_keepalive_exports_round_and_expiry_gauges(otlp_backend: OtlpFixt
     assert all(p.value == 0.0 for p in expiry.data.data_points)
 
 
-def test_root_health_tick_uses_latest_timestamp_gauge(otlp_backend: OtlpFixture) -> None:
-    backend, _, metric_reader = otlp_backend
-    backend.export_batch(
-        [
-            otlp_test_event(
-                event_name="root_health_tick",
-                attributes={"last_tick_timestamp_seconds": 1_725_000_000.0},
-            ),
-            otlp_test_event(
-                event_name="root_health_tick",
-                attributes={"last_tick_timestamp_seconds": 1_725_000_060.0},
-            ),
-        ]
-    )
-    backend.flush()
-
-    tick = collected_metrics(metric_reader)["meiva_root_health_tick_last_tick_timestamp"]
-    assert tick.unit == "s"
-    assert tick.data.data_points[0].value == 1_725_000_060.0
-
-
-def test_root_health_gauges_keep_separate_home_identity_and_expected_only(
-    otlp_backend: OtlpFixture,
-) -> None:
-    backend, _, metric_reader = otlp_backend
-    backend.export_batch(
-        [
-            otlp_test_event(
-                event_name="root_health_expected",
-                attributes={
-                    "home_id": "a" * 64,
-                    "expected_since_timestamp_seconds": 100.0,
-                },
-            ),
-            otlp_test_event(
-                event_name="root_health_expected",
-                attributes={
-                    "home_id": "b" * 64,
-                    "expected_since_timestamp_seconds": 120.0,
-                },
-            ),
-            otlp_test_event(
-                event_name="root_health_tick",
-                attributes={
-                    "home_id": "a" * 64,
-                    "last_tick_timestamp_seconds": 150.0,
-                },
-            ),
-        ]
-    )
-    backend.flush()
-    metrics = collected_metrics(metric_reader)
-    expected = metrics["meiva_root_health_expected_expected_since_timestamp"]
-    assert {point.attributes["home_id"] for point in expected.data.data_points} == {
-        "a" * 64,
-        "b" * 64,
-    }
-    ticks = metrics["meiva_root_health_tick_last_tick_timestamp"]
-    assert {point.attributes["home_id"] for point in ticks.data.data_points} == {"a" * 64}
-
-
 def test_metric_view_keeps_the_llm_latency_tail() -> None:
     from opentelemetry.sdk.metrics import MeterProvider
 

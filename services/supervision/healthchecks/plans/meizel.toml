@@ -1,8 +1,0 @@
-exports = ["collector_metrics.py", "lgtm_plan.py"]
-
-[purity]
-"collector_metrics.py" = "strict"
-"lgtm_plan.py" = "strict"
-
-[uses]
-"tests" = ["collector_metrics.py", "lgtm_plan.py"]

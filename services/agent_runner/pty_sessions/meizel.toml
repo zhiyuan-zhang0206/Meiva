@@ -1,4 +1,4 @@
-exports = ["daemon.py", "ledger.py", "shutdown_budget.py"]
+exports = ["daemon.py", "ledger.py"]
 
 [uses]
 "daemon.py" = ["ledger.py", "service.py", "shutdown_budget.py"]

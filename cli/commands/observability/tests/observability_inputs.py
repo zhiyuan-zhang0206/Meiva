@@ -103,7 +103,7 @@ def lgtm_settings(**changes: Any) -> LgtmSettings:
 # meiva:note
 # Collector settings: default observability values and fast downloads.
 def collector_settings(**changes: Any) -> CollectorSettings:
-    from base.deploy.release.collector import plan as collector_plan
+    from base.toolchain.collector import plan as collector_plan
 
     return replace(
         CollectorSettings(

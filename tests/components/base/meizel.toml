@@ -1,4 +1,3 @@
 exports = []
 
 [uses]
-"test_shutdown.py" = ["child_graceful_stop.py"]

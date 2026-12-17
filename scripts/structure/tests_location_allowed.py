@@ -64,10 +64,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans every production module for writers of the crash-row predicate fields",
     ),
-    "tests/components/base/test_proc_contract.py": (
-        "contract",
-        "scans the git-driving modules of the whole tree for subprocess.run timeouts",
-    ),
     "tests/components/base/test_scan_contract.py": (
         "contract",
         "scans every first-party skill of the repository for critical findings",
@@ -75,10 +71,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/components/base/test_schedule_timezone.py": (
         "contract",
         "scans the schedules/ templates for the cluster wall clock",
-    ),
-    "tests/components/base/test_shutdown.py": (
-        "integration",
-        "signal registration proven against real supervised daemons of agent host, agent ops and meiva-root: spans base, services.agent_runner.agent_host, services.agent_runner.agent_ops, services.supervision.meiva_root, no one of which may import all the others",
     ),
     "tests/components/base/test_uvicorn_stdlib_intercept.py": (
         "integration",

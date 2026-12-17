@@ -13,8 +13,8 @@ from dataclasses import replace
 
 import pytest
 
-from base.deploy.release.collector import plan as collector_plan
 from base.paths import otel_collector_config, otel_collector_dir
+from base.toolchain.collector import plan as collector_plan
 from cli.commands.observability.tests.converge_otel_collector.collector_harness import (
     RUNNER,
     CollectorUnit,

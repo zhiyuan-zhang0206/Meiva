@@ -5,15 +5,15 @@ from pathlib import Path
 from base.cluster.machine import MachineIdentityReader
 from base.native_process.os_platform import Platform
 from base.telemetry.lgtm_local import BACKENDS, LgtmSettings, backend_urls
-from cli.commands.observability._lgtm_provisioning import (
-    verify_alert_rule_provisioning,
-    verify_dashboard_provisioning,
-)
-from services.supervision.healthchecks.lgtm import (
+from base.toolchain.health.lgtm import (
     is_lgtm_host,
     lgtm_roles,
     probe_backend,
     probe_tempo,
+)
+from cli.commands.observability._lgtm_provisioning import (
+    verify_alert_rule_provisioning,
+    verify_dashboard_provisioning,
 )
 
 

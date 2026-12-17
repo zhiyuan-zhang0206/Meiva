@@ -19,13 +19,13 @@ from base.host.system.tests.fake_commands import fake_host
 from base.paths.scratch import SYSTEM_SCRATCH
 from base.sessions.tests.refuse_helper import refuse_helper
 from base.telemetry import EventPipeline
-from cli.commands.converge import spec as converge_host
 from cli.commands.extensions import external_skills as external_skills_module
 from cli.commands.extensions.external_skill_host import filesystem as filesystem_module
 from cli.commands.extensions.external_skill_host.ledger import load_ledger, load_retained_items
 from cli.commands.extensions.external_skill_host.records import CleanupItem
 from cli.commands.extensions.tests.support import killed_converge as killed
 from cli.commands.extensions.tests.support.source_bindings import PROD_ELSEWHERE
+from cli.commands.host_render import spec as converge_host
 from cli.database.runtime import UserSession
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_config_machine as command_config_machine

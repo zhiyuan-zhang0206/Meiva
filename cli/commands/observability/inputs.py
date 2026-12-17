@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from base.config import ConfigBoot
-from base.deploy.release.collector import plan as collector_plan
+from base.toolchain.collector import plan as collector_plan
 from cli.commands.observability.plans.lgtm.download_retry import DownloadLimits
 from cli.commands.observability.plans.observability_config import (
     AlertWebhookInputs,
