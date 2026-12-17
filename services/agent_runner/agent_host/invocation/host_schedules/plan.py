@@ -1,14 +1,14 @@
 # meiva:note
 # The decisions of `HostScheduleEngine`: the shape of a trigger, the instant its next slot is
-# computed after (`triggers.py` does the calendar arithmetic), whether a due schedule fires,
-# waits or skips a slot, and how a script run that was observed ends. Values in, decisions out;
+# computed after (`triggers.py` does the calendar arithmetic), whether a due schedule fires or
+# skips a slot, and how a script run that was observed ends. Values in, decisions out;
 # the engine shell reads the databases and processes and executes what these functions return.
 # meiva:link docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Final, Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -19,19 +19,15 @@ __all__ = [
     "MIN_INTERVAL_SECONDS",
     "FireDecision",
     "RunObservation",
-    "RunOutcome",
     "RunState",
     "RunVerdict",
     "ScheduleTrigger",
     "catch_up_base",
     "decide_fire",
-    "retry_after",
     "settle_run",
 ]
 
 MIN_INTERVAL_SECONDS: Final[int] = 30
-_RETRY_BASE: Final[timedelta] = timedelta(seconds=30)
-_RETRY_CAP: Final[timedelta] = timedelta(minutes=30)
 
 type TriggerKind = Literal["at", "cron", "every"]
 
@@ -87,38 +83,20 @@ def catch_up_base(*, nominal: datetime, now: datetime) -> datetime:
 class FireDecision(StrEnum):
     NOT_DUE = "not_due"
     FIRE = "fire"
-    WAIT = "wait"
     SKIP_OVERRUN = "skip_overrun"
 
 
 # meiva:note
-# What to do with a schedule at `now`. Not yet due, or held by a retry after a refused delivery:
-# wait. Due while its previous script run is still running: skip the slot and advance (fires
-# never overlap). Otherwise fire.
-def decide_fire(
-    *,
-    next_fire_at: datetime | None,
-    retry_at: datetime | None,
-    running: bool,
-    now: datetime,
-) -> FireDecision:
+# What to do with a schedule at `now`. Not yet due: nothing. Due while its previous script run is
+# still running: skip the slot and advance (fires never overlap). Otherwise fire. A fire that is
+# refused (frozen agent, inactive target) is not retried: the slot is skipped and the refusal is
+# the schedule's `last_error`.
+def decide_fire(*, next_fire_at: datetime | None, running: bool, now: datetime) -> FireDecision:
     if next_fire_at is None or next_fire_at > now:
         return FireDecision.NOT_DUE
-    if retry_at is not None and retry_at > now:
-        return FireDecision.WAIT
     if running:
         return FireDecision.SKIP_OVERRUN
     return FireDecision.FIRE
-
-
-# meiva:note
-# When a schedule whose fire was refused (frozen agent, not the current host, inactive target)
-# is tried again: exponential from 30 s, capped at 30 min, so a blocked head never spins.
-def retry_after(*, attempt: int, now: datetime) -> datetime:
-    if attempt < 1:
-        raise ValueError("a retry follows at least one refused attempt")
-    delay = min(_RETRY_BASE * (1 << min(attempt - 1, 16)), _RETRY_CAP)
-    return now + delay
 
 
 class RunState(StrEnum):
@@ -128,24 +106,16 @@ class RunState(StrEnum):
     INTERRUPTED = "interrupted"
 
 
-class RunOutcome(StrEnum):
-    SUCCEEDED = "succeeded"
-    FAILED = "failed"
-    TIMED_OUT = "timed_out"
-    MISSING = "missing"
-    INVALID = "invalid"
-
-
 # meiva:note
-# One look at a running script run. `group_alive` is None when liveness cannot be proven either
-# way; `outcome` is what the runner wrote; `member_started` says the payload itself was launched.
+# One look at a running script run: whether its process group (recorded by pgid) is alive, and
+# the runner's exit status once the host reaped it. The host is the runner's parent, so a run
+# that ended under the same host always has a status; one found after a restart has none.
 @dataclass(frozen=True, slots=True)
 class RunObservation:
-    group_alive: bool | None
+    group_alive: bool
     past_deadline: bool
     host_restarted: bool
-    outcome: RunOutcome
-    member_started: bool
+    returncode: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,29 +126,20 @@ class RunVerdict:
 
 
 # meiva:note
-# How a script run ends. A live group keeps running unless it is past its deadline or survived a
-# host restart, which kill it (a run never outlives the host that started it). An empty group
-# always settles: success needs an ok outcome from a launched payload, a timed-out outcome or a
-# kill is a failure or an interruption, and no outcome is a failure. Unprovable liveness waits.
+# How a script run ends. A run never outlives the host that started it: after a restart it is
+# killed if still alive and is `interrupted`. Under the same host a live run keeps running until
+# its deadline, which kills it; an ended run succeeded on exit status 0 and failed otherwise.
 def settle_run(observation: RunObservation) -> RunVerdict | None:
-    if observation.group_alive is None:
-        return None
+    if observation.host_restarted:
+        return RunVerdict(
+            kill=observation.group_alive, state=RunState.INTERRUPTED, error="host restarted"
+        )
     if observation.group_alive:
-        if observation.host_restarted:
-            return RunVerdict(kill=True, state=RunState.INTERRUPTED, error="host restarted")
         if observation.past_deadline:
             return RunVerdict(kill=True, state=RunState.FAILED, error="timed out")
         return None
-    if observation.host_restarted and observation.outcome is RunOutcome.MISSING:
-        return RunVerdict(kill=False, state=RunState.INTERRUPTED, error="host restarted")
-    match observation.outcome:
-        case RunOutcome.SUCCEEDED if observation.member_started:
-            return RunVerdict(kill=False, state=RunState.SUCCEEDED)
-        case RunOutcome.SUCCEEDED:
-            return RunVerdict(kill=False, state=RunState.FAILED, error="payload never started")
-        case RunOutcome.TIMED_OUT:
-            return RunVerdict(kill=False, state=RunState.FAILED, error="timed out")
-        case RunOutcome.MISSING:
-            return RunVerdict(kill=False, state=RunState.FAILED, error="no outcome")
-        case _:
-            return RunVerdict(kill=False, state=RunState.FAILED, error=observation.outcome.value)
+    if observation.returncode == 0:
+        return RunVerdict(kill=False, state=RunState.SUCCEEDED)
+    return RunVerdict(
+        kill=False, state=RunState.FAILED, error=f"exit status {observation.returncode}"
+    )

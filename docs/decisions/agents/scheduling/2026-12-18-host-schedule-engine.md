@@ -36,7 +36,7 @@ constraints: the system timezone is the authority and a schedule carries its own
   `external_schedules` loop and the three read backends.
   - Its decisions live in the `strict` module
     `services/agent_runner/agent_host/invocation/host_schedules/plan.py`: trigger shape, catch-up
-    without replay, overrun skip, retry backoff, and run settlement. The cron arithmetic sits
+    without replay, overrun skip, and run settlement. The cron arithmetic sits
     beside it in `triggers.py`.
 - **One row shape in two places.**
   - An `AgentSchedule` lives in its owner's `agent.db` and only delivers a message. It travels
@@ -45,12 +45,16 @@ constraints: the system timezone is the authority and a schedule carries its own
     release built-in or an operator-approved imported script.
   - A message fire is one commit in the owner's `agent.db`: the outbox row, under the key
     `schedule:<owner>:<id>:<slot>`, and the cursor advance together.
-  - An error is recorded and never stops a schedule.
+  - A refused or failed fire skips that slot and becomes the schedule's `last_error`; it is not
+    retried and it never stops a schedule.
+  - A schedule is enabled (with a next fire) or stopped. Deleting or cancelling removes the row,
+    and an `at` schedule that fired is stopped.
 - **Approvals.** The approval plane is deleted. Message schedules need no approval. Built-ins
   are release code. Imported scripts keep their digest, which only an operator CLI changes.
-- **Script runs never outlive the host.** A host stop or start kills a running script and records
-  it `interrupted`. A run whose process group is gone always settles. There is no
-  re-adoption.
+- **Script runs never outlive the host.** The host is each runner's parent and records only its
+  process group id. A host stop or start kills a still-live group and records the run
+  `interrupted`. Under the same host a run ends on its exit status: 0 succeeds, anything else
+  or a kill at the deadline fails. There is no re-adoption and no outcome file.
 - **Schedule processes.** They reach `HostCapabilityService` over the one host SDK socket as
   `machine-schedule:<node>`.
   - They may message any agent.
@@ -61,21 +65,29 @@ constraints: the system timezone is the authority and a schedule carries its own
   system zone. Script children get `TZ`.
 - **Built-ins.** They are reconciled from the running release's manifest. On an existing host
   they are created disabled, and an operator enables each with `meiva schedules start`.
-- **Migration.** It is expand-contract:
-  1. A release that fences the old runners on an import marker.
-  2. A one-off `host schedules import` in the cutover, copying the old rows 1:1. Scripts move
-     their working directory to `<home>/state/node-schedules/<id>/`. The Codex usage collector
-     (`schedule_id=52` on one host, `meiva_usage:codex-wuji`) is retired.
-  3. `host schedules unimport` in the cutover rollback.
-  4. A finalize step that removes `machine_schedules` from `host.json`.
-  5. A later release that drops the legacy tables.
+- **Migration.** One release switches. On its first start the host, as the only writer, imports
+  the old rows once:
+  1. It copies `host.db` and each `agent.db` it imports into a file beside the database.
+  2. In one transaction per database it copies the old rows 1:1 into `schedules` and drops the
+     legacy schedule tables. Scripts move their working directory to
+     `<home>/state/node-schedules/<id>/`. The Codex usage collector (`schedule_id=52` on one
+     host, `meiva_usage:codex-wuji`) is not imported.
 
-  `external_schedules` is dropped together with the other `external_*` tables.
+  The same release removes `machine_schedules` from `host.json` and the registry approval
+  fields. There is no import marker, no fence for older runners and no `unimport`. Rolling back
+  is a documented manual step: stop the host and restore the copies taken before the import.
+
 - **Adversarial batch.** The weekly adversarial batch and its strict xfail are retired. The engine
   ships without eval-isolated spawned workers.
 
 ## Alternatives rejected
 
+- **Expand-contract with a fenced import, an `unimport` rollback and a finalize step.** It adds a
+  marker table, a second writer (a cutover CLI writing live databases) and a rollback path for
+  a one-off event. Importing on first start with a backup beside each database is atomic per
+  database, and restoring a file copy is a fix an operator can do by hand.
+- **Retrying a refused fire with backoff.** A refusal (frozen agent, inactive target) is rare
+  and visible as `last_error`; the next slot fires as usual.
 - **Re-adopting script runs after a restart.**
   - The host SDK authenticates a process only as its descendant, and its registrations are held
     in memory, so re-adoption needs a new ownership token and a stable socket path.
@@ -100,7 +112,7 @@ constraints: the system timezone is the authority and a schedule carries its own
   `get()` read the caller's own schedules.
 - The CLI and web keep their keys and scopes, so a mixed-version fleet still lists. The
   `external` scope disappears only after every host runs the engine.
-- Rolling back across the switch resumes the old runners from the engine's cursors. At most the
-  slot in flight differs.
+- Rolling back across the switch means restoring the pre-import database copies. Fires the
+  engine made after the import are not in the restored databases.
 - If usage-balance collection is still needed, it is a separate design. It is not a schedule
   this engine keeps.
