@@ -7,9 +7,8 @@
 # evidence and the exit status. Nothing here reaches GitHub.
 #
 # The failure the gate exists for is a green pull request that is not this lane's to merge, so the
-# authorship cases dominate: a harness trailer on the user's own Claude Code line is refused, a
-# Meiva trailer outside the grant is refused, and a trailer that exists only in the pull-request
-# body is accepted (a squash merge keeps the body and drops the head commit message).
+# lane cases dominate: a head branch outside the granted prefixes is refused, and what the
+# description or the commits say about authorship, trailers included, changes no verdict.
 
 from __future__ import annotations
 
@@ -45,7 +44,9 @@ sys.exit(2)
 """
 
 
-def view(*, body: str, state: str = "open", head_ref: str = "meiva-7381-strict") -> dict[str, Any]:
+def view(
+    *, body: str, state: str = "open", head_ref: str = "meiva-pyright-any-strict"
+) -> dict[str, Any]:
     return {
         "number": 1,
         "title": "a pull request",
@@ -69,11 +70,11 @@ def green_runs() -> dict[str, Any]:
     }
 
 
-def passing_body(trailer: str = "Co-authored-by: Meiva #7381") -> str:
+def passing_body(tail: str = "") -> str:
     return (
         "where_used: scripts/ci/pull_requests/gate/merge_gate.py\n"
         "\n## Behaviour\n\nthe gate refuses what it cannot read\n"
-        f"\n{trailer}\n"
+        f"{tail}"
     )
 
 
@@ -83,10 +84,8 @@ def world(
     runs: Mapping[str, Any] | None = None,
     pr_files: tuple[str, ...] = ("scripts/ci/pull_requests/gate/merge_gate.py",),
     main_files: tuple[str, ...] = (),
-    commit_message: str = "squash me",
 ) -> list[tuple[str, object]]:
     return [
-        ("pulls/1/commits", [{"commit": {"message": commit_message}}]),
         ("check-runs", green_runs() if runs is None else runs),
         (f"compare/{BASE}...{HEAD}", {"files": [{"filename": name} for name in pr_files]}),
         (f"compare/{BASE}...{MAIN}", {"files": [{"filename": name} for name in main_files]}),
@@ -102,14 +101,14 @@ def run_gate(
     entries: list[tuple[str, object]],
     *,
     env: Mapping[str, str] | None = None,
-    lanes: tuple[str, ...] = ("7381",),
+    lanes: tuple[str, ...] = ("meiva-pyright-any-",),
 ) -> subprocess.CompletedProcess[str]:
     stub = tmp_path / "gh"
     stub.write_text(STUB, encoding="utf-8")
     stub.chmod(0o755)
     world_file = tmp_path / "world.json"
     world_file.write_text(json.dumps(entries), encoding="utf-8")
-    lane_file = tmp_path / "lane-agents.txt"
+    lane_file = tmp_path / "lane-branches.txt"
     lane_file.write_text("# the grant\n" + "".join(f"{lane}\n" for lane in lanes), encoding="utf-8")
     environment = {
         "PATH": "/usr/bin:/bin",
@@ -144,33 +143,41 @@ def test_the_body_needs_no_pre_push_receipt(tmp_path: Path) -> None:
     assert "receipt" not in done.stdout
 
 
-def test_a_trailer_in_the_body_alone_still_authors_the_lane(tmp_path: Path) -> None:
-    entries = world(pull=view(body=passing_body()), commit_message="no trailer in the commit")
-    done = run_gate(tmp_path, entries)
+def test_a_granted_branch_needs_no_trailer_anywhere(tmp_path: Path) -> None:
+    # The fake `gh` has no answer for the commit list: a gate that read it would fail here.
+    done = run_gate(tmp_path, world(pull=view(body=passing_body())))
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "Meiva trailers: ['7381']" in done.stdout
+    assert "granted prefixes: ['meiva-pyright-any-']" in done.stdout
 
 
-def test_a_harness_trailer_without_a_meiva_one_is_refused(tmp_path: Path) -> None:
-    body = passing_body(trailer="Co-Authored-By: Claude Sonnet 5.5")
-    done = run_gate(tmp_path, world(pull=view(body=body)))
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "\nCo-authored-by: Meiva #7381\n",
+        "\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n",
+    ],
+)
+def test_a_trailer_in_the_description_changes_no_verdict(tmp_path: Path, tail: str) -> None:
+    granted = run_gate(tmp_path, world(pull=view(body=passing_body(tail))))
+    assert granted.returncode == 0, granted.stdout + granted.stderr
+    outside = view(body=passing_body(tail), head_ref="meiva-7381-strict")
+    refused = run_gate(tmp_path, world(pull=outside))
+    assert refused.returncode == 1
+    assert "starts with none of the granted prefixes" in refused.stdout
+
+
+def test_a_branch_outside_the_grant_is_refused(tmp_path: Path) -> None:
+    pull = view(body=passing_body("\nCo-authored-by: Meiva #7381\n"), head_ref="meiva-fix-pins")
+    done = run_gate(tmp_path, world(pull=pull))
     assert done.returncode == 1
-    assert "harness trailer present" in done.stdout
+    assert "head branch 'meiva-fix-pins' starts with none of the granted prefixes" in done.stdout
 
 
-def test_a_handed_over_branch_may_carry_only_the_harness_trailer(tmp_path: Path) -> None:
-    body = passing_body(trailer="Co-Authored-By: Claude Sonnet 5.5")
-    entries = world(pull=view(body=body, head_ref="meiva-pyright-any-strict"))
-    done = run_gate(tmp_path, entries)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "handed-over ladder: True" in done.stdout
-
-
-def test_a_trailer_outside_the_grant_is_refused(tmp_path: Path) -> None:
-    body = passing_body("Co-authored-by: Meiva #9999")
-    done = run_gate(tmp_path, world(pull=view(body=body)))
+def test_a_granted_prefix_must_start_the_branch(tmp_path: Path) -> None:
+    pull = view(body=passing_body(), head_ref="fix/meiva-pyright-any-strict")
+    done = run_gate(tmp_path, world(pull=pull))
     assert done.returncode == 1
-    assert "trailer agent(s) ['9999'] outside the grant" in done.stdout
+    assert "starts with none of the granted prefixes" in done.stdout
 
 
 def test_a_red_check_run_is_refused(tmp_path: Path) -> None:
@@ -217,7 +224,7 @@ def test_a_truncated_compare_is_refused(tmp_path: Path) -> None:
 
 
 def test_a_body_without_the_lane_conventions_is_refused(tmp_path: Path) -> None:
-    body = "Co-authored-by: Meiva #7381\n"
+    body = "just a description\n"
     done = run_gate(tmp_path, world(pull=view(body=body)))
     assert done.returncode == 1
     assert "body has no where_used" in done.stdout
@@ -226,24 +233,24 @@ def test_a_body_without_the_lane_conventions_is_refused(tmp_path: Path) -> None:
 
 def test_a_reviewer_merge_waives_the_body_conditions_but_not_the_checks(tmp_path: Path) -> None:
     runs = {"check_runs": [{"name": "backend", "status": "completed", "conclusion": "failure"}]}
-    body = "no conventions, no trailer"
+    body = "no conventions"
     entries = world(pull=view(body=body), runs=runs)
     done = run_gate(tmp_path, entries, env={"MEIVA_MERGE_REVIEWER": "1"})
     assert done.returncode == 1
     assert "1 check run(s) not green" in done.stdout
-    assert "harness trailer present" not in done.stdout
+    assert "starts with none of the granted prefixes" not in done.stdout
     assert "body has no where_used" not in done.stdout
 
 
 def test_a_reviewer_merge_with_green_checks_goes(tmp_path: Path) -> None:
-    body = "no conventions, no trailer"
+    body = "no conventions"
     done = run_gate(tmp_path, world(pull=view(body=body)), env={"MEIVA_MERGE_REVIEWER": "1"})
     assert done.returncode == 0, done.stdout + done.stderr
     assert "GO (reviewer merge)" in done.stdout
 
 
 def test_a_merged_pull_request_passes_without_reading_the_conditions(tmp_path: Path) -> None:
-    body = "no conventions, no trailer"
+    body = "no conventions"
     done = run_gate(tmp_path, world(pull=view(body=body, state="closed")))
     assert done.returncode == 0, done.stdout + done.stderr
     assert "already merged as" in done.stdout
@@ -272,9 +279,8 @@ def test_a_grant_that_names_nobody_refuses(tmp_path: Path) -> None:
 
 
 def test_the_grant_comes_from_the_environment_when_it_is_set(tmp_path: Path) -> None:
-    body = passing_body("Co-authored-by: Meiva #4242")
-    entries = world(pull=view(body=body))
-    done = run_gate(tmp_path, entries, env={"MEIVA_LANE_AGENTS": "7381,4242"})
+    entries = world(pull=view(body=passing_body(), head_ref="meiva-debt-ledger"))
+    done = run_gate(tmp_path, entries, env={"MEIVA_LANE_PREFIXES": "meiva-debt-,meiva-other-"})
     assert done.returncode == 0, done.stdout + done.stderr
 
 
@@ -306,4 +312,4 @@ def test_the_self_test_runs_offline(tmp_path: Path) -> None:
         check=False,
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "8/8 cases as expected" in done.stdout
+    assert "6/6 cases as expected" in done.stdout

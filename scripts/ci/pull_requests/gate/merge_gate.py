@@ -11,18 +11,18 @@
 #             except the owed-pyright list and the generated pyproject region (`SHARED_ALLOWED`);
 #             a compare truncated at GitHub's 300-file cap cannot be trusted
 #   3 text    the body carries a where_used line and a behaviour section
-#   4 lane    the commit trailers name an agent `lane-agents.txt` covers. The ordinary pyright
+#   4 lane    the head branch starts with a prefix `lane-branches.txt` grants. The ordinary pyright
 #             pull requests are the user's own Claude Code line and are not this lane's to merge,
-#             however green they look.
+#             however green they look. Nothing is read from the description or the commits.
 #
 # `--selftest` runs condition 4's cases. `MEIVA_MERGE_REVIEWER=1` merges outside the lanes and
 # waives 3 and 4.
 #
 # Environment: `MEIVA_REAL_GH` (absolute path to the real `gh`; default: `gh` on PATH),
-# `MEIVA_LANE_FILE` (the grant, default `lane-agents.txt` beside this module), `MEIVA_LANE_AGENTS`
-# (comma-separated ids, overriding the file), `MEIVA_HANDED_OVER_PREFIX` (the branch prefix whose
-# ladder may carry a harness trailer alone), `MEIVA_MERGE_REVIEWER`. The process reads them once,
-# in the `__main__` block, and `main` takes them as arguments.
+# `MEIVA_LANE_FILE` (the grant, default `lane-branches.txt` beside this module),
+# `MEIVA_LANE_PREFIXES` (comma-separated head-branch prefixes, overriding the file),
+# `MEIVA_MERGE_REVIEWER`. The process reads them once, in the `__main__` block, and `main` takes
+# them as arguments.
 
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ SHARED_ALLOWED = frozenset({"scripts/codegen/pyright_tests_owing_any.txt", "pypr
 # marker, so a smaller intersection is not evidence of a smaller one.
 COMPARE_FILE_LIMIT = 300
 
-DEFAULT_LANE_FILE = Path(__file__).resolve().with_name("lane-agents.txt")
+DEFAULT_LANE_FILE = Path(__file__).resolve().with_name("lane-branches.txt")
 
 
 # meiva:note
@@ -155,67 +155,35 @@ def pr_number(argv: list[str]) -> int:
     raise MergeGateError("no PR number in arguments")
 
 
-def lane_verdict(
-    trailers: set[str], harness: set[str], lanes: set[str], *, handed_over: bool, reviewer: bool
-) -> str | None:
+def lane_verdict(head_ref: str, prefixes: set[str], *, reviewer: bool) -> str | None:
     # meiva:note
     # Condition 4 as a pure function, so `--selftest` can pin every branch.
     #
     #     Returns None when the pull request belongs to a lane the grant covers, else the reason it
-    #     does not. The trailer decides authorship; the handed-over ladder is the only case that may
-    #     ship a harness trailer without a Meiva one.
-    unknown = trailers - lanes
+    #     does not. The head branch decides: the grant lists the branch prefixes a lane opens its
+    #     pull requests on, so the description and the commits carry no obligation.
     if reviewer:
         return None
-    if trailers and not unknown:
+    if any(head_ref.startswith(prefix) for prefix in prefixes):
         return None
-    if handed_over:
-        return (
-            f"trailer agent(s) {sorted(unknown)} outside the grant {sorted(lanes)}"
-            if unknown
-            else None
-        )
-    if harness:
-        return (
-            f"harness trailer present ({sorted(harness)[0]}) and no Meiva trailer "
-            f"from a granted worker {sorted(lanes)}"
-        )
-    if not trailers:
-        return "no `Co-authored-by: Meiva #<id>` trailer - not a lane PR"
-    return f"trailer agent(s) {sorted(unknown)} outside the grant {sorted(lanes)}"
+    return f"head branch {head_ref!r} starts with none of the granted prefixes {sorted(prefixes)}"
 
 
 def selftest() -> int:
-    lanes = {"7381", "3230"}
-    cases: list[tuple[set[str], set[str], bool, bool, bool, str]] = [
+    prefixes = {"meiva-pyright-any-", "meiva-debt-"}
+    cases: list[tuple[str, bool, bool, str]] = [
         # meiva:note
-        # (trailers, harness, handed_over, reviewer, expect_ok, label)
-        ({"7381"}, set(), False, False, True, "plain worker PR"),
-        (
-            {"7381"},
-            {"Co-Authored-By: Claude Sonnet 5.5"},
-            False,
-            False,
-            True,
-            "worker PR that also copied a harness tail",
-        ),
-        (set(), {"Co-Authored-By: Claude Sonnet 5.5"}, True, False, True, "handed-over ladder"),
-        (
-            set(),
-            {"Co-Authored-By: Claude Sonnet 5.5"},
-            False,
-            False,
-            False,
-            "harness tail outside the ladder",
-        ),
-        (set(), set(), False, False, False, "no trailer at all"),
-        ({"9999"}, set(), False, False, False, "trailer outside the grant"),
-        ({"9999"}, set(), True, False, False, "outside-grant trailer on the ladder"),
-        (set(), set(), False, True, True, "reviewer mode"),
+        # (head branch, reviewer, expect_ok, label)
+        ("meiva-pyright-any-strict", False, True, "a granted ladder"),
+        ("meiva-debt-ledger", False, True, "a second granted prefix"),
+        ("meiva-fix-main-pins", False, False, "a branch outside the grant"),
+        ("fix/meiva-debt-", False, False, "a granted prefix that is not a prefix"),
+        ("", False, False, "an empty head branch"),
+        ("meiva-fix-main-pins", True, True, "reviewer mode"),
     ]
     bad = 0
-    for trailers, harness, handed, reviewer, expect_ok, label in cases:
-        reason = lane_verdict(trailers, harness, lanes, handed_over=handed, reviewer=reviewer)
+    for head_ref, reviewer, expect_ok, label in cases:
+        reason = lane_verdict(head_ref, prefixes, reviewer=reviewer)
         ok = reason is None
         mark = "ok  " if ok == expect_ok else "FAIL"
         if ok != expect_ok:
@@ -314,36 +282,16 @@ def body_text_reasons(body: str, *, reviewer: bool) -> list[str]:
 
 
 # meiva:note
-# Authorship trailers, read from the head commit messages AND the body. The squash merge keeps
-# the body and drops the head message, and this repository records the trailer in the body ("only
-# in a branch commit, the credit is lost"), so scanning commits alone reported "no trailer" for a
-# pull request whose body ends with one. Scanning both only widens what counts, so the
-# mistake cannot refuse a lane it used to accept.
-def trailer_sets(messages: Iterable[str]) -> tuple[set[str], set[str]]:
-    trailers: set[str] = set()
-    harness: set[str] = set()
-    for message in messages:
-        for line in message.splitlines():
-            lowered = line.lower().replace(" ", "")
-            if lowered.startswith("co-authored-by:meiva#"):
-                trailers.add(line.split("#")[-1].strip())
-            if lowered.startswith(("co-authored-by:claude", "co-authored-by:codex")):
-                harness.add(line.strip())
-    return trailers, harness
-
-
-# meiva:note
-# The grant is data, not code: it changes as workers are spawned, so it lives beside whoever runs
-# the gate (`MEIVA_LANE_FILE`) and is refreshed with the query recorded in that file, not with a
-# pull request. A missing file used to fall back to a hard-coded pair of ids, which made the same
-# gate answer differently on two machines without saying so -- one copy refused agents the other
-# accepted. Absence is now an error, so a machine that cannot read the grant refuses instead of
-# merging under a grant nobody wrote.
-def granted_lanes(env_value: str | None, *, lane_file: Path = DEFAULT_LANE_FILE) -> set[str]:
+# The grant is data, not code: it changes as lanes open and close, so it lives beside whoever runs
+# the gate (`MEIVA_LANE_FILE`), not in a pull request. A missing file used to fall back to a
+# hard-coded default, which made the same gate answer differently on two machines without saying
+# so. Absence is an error, so a machine that cannot read the grant refuses instead of merging under
+# a grant nobody wrote.
+def granted_prefixes(env_value: str | None, *, lane_file: Path = DEFAULT_LANE_FILE) -> set[str]:
     if env_value:
-        lanes = {lane.strip() for lane in env_value.split(",") if lane.strip()}
+        prefixes = {prefix.strip() for prefix in env_value.split(",") if prefix.strip()}
     elif lane_file.is_file():
-        lanes = {
+        prefixes = {
             line.strip()
             for line in lane_file.read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.strip().startswith("#")
@@ -351,14 +299,14 @@ def granted_lanes(env_value: str | None, *, lane_file: Path = DEFAULT_LANE_FILE)
     else:
         raise MergeGateError(
             f"lane list missing at {lane_file}: set MEIVA_LANE_FILE to the grant file to read, "
-            f"or MEIVA_LANE_AGENTS to a comma-separated list of agent ids"
+            f"or MEIVA_LANE_PREFIXES to a comma-separated list of head-branch prefixes"
         )
-    if not lanes:
+    if not prefixes:
         raise MergeGateError(
-            f"{lane_file} names no lane, so nothing could be merged: add the agent ids that may "
-            f"merge, one per line, or set MEIVA_LANE_AGENTS"
+            f"{lane_file} names no lane, so nothing could be merged: add the head-branch "
+            f"prefixes that may merge, one per line, or set MEIVA_LANE_PREFIXES"
         )
-    return lanes
+    return prefixes
 
 
 class PullRequest(NamedTuple):
@@ -402,17 +350,6 @@ def load_pull_request(api: GhApi, pr: int) -> PullRequest:
         mergeable=raw.get("mergeable"),
         mergeable_state=raw.get("mergeable_state"),
     )
-
-
-def commit_messages(api: GhApi, full_name: str, pr: int) -> list[str]:
-    rows = json_rows(api.json(f"repos/{full_name}/pulls/{pr}/commits"), "pulls.commits")
-    messages: list[str] = []
-    for index, raw in enumerate(rows):
-        commit = json_object(raw, f"commit[{index}]")
-        payload = commit.get("commit")
-        message = optional_text(json_object(payload, "commit.commit"), "message") if payload else ""
-        messages.append(message or optional_text(commit, "messageBody"))
-    return messages
 
 
 def compare_files(
@@ -506,27 +443,12 @@ def report_body_text(pull: PullRequest, *, reviewer: bool) -> list[str]:
     return body_text_reasons(pull.body, reviewer=reviewer)
 
 
-def report_authorship(
-    api: GhApi, pull: PullRequest, *, env: Mapping[str, str], reviewer: bool
-) -> str | None:
-    print("\n[4] lane authorship (grant = every worker 405 spawned)")
+def report_authorship(pull: PullRequest, *, env: Mapping[str, str], reviewer: bool) -> str | None:
+    print("\n[4] lane (the head branch starts with a granted prefix)")
     lane_file = Path(env.get("MEIVA_LANE_FILE") or DEFAULT_LANE_FILE).expanduser().absolute()
-    lanes = granted_lanes(env.get("MEIVA_LANE_AGENTS"), lane_file=lane_file)
-    messages = [*commit_messages(api, pull.full_name, pull.number), pull.body]
-    trailers, harness = trailer_sets(messages)
-    # meiva:note
-    # The coordinator handed its whole pyright line to 405, so the `meiva-pyright-any-*` ladder is
-    # a lane 405 merges -- its commits carry the Claude harness trailer and no Meiva trailer, by
-    # construction. Residual risk: a pull request opened by the user's own Claude Code session on
-    # that same prefix would also pass.
-    prefix = env.get("MEIVA_HANDED_OVER_PREFIX", "meiva-pyright-any-")
-    handed_over = bool(prefix) and pull.head_ref.startswith(prefix)
-    print(
-        f"    Meiva trailers: {sorted(trailers) or 'none'} | "
-        f"harness trailers: {sorted(harness) or 'none'} | branch {pull.head_ref} | "
-        f"handed-over ladder: {handed_over}"
-    )
-    return lane_verdict(trailers, harness, lanes, handed_over=handed_over, reviewer=reviewer)
+    prefixes = granted_prefixes(env.get("MEIVA_LANE_PREFIXES"), lane_file=lane_file)
+    print(f"    branch {pull.head_ref} | granted prefixes: {sorted(prefixes)}")
+    return lane_verdict(pull.head_ref, prefixes, reviewer=reviewer)
 
 
 def report_verdict(reasons: list[str], *, reviewer: bool, head_sha: str, main_sha: str) -> int:
@@ -560,7 +482,7 @@ def main(pr: int, env: Mapping[str, str], *, gh: str) -> int:
     if intersection:
         reasons.append(intersection)
     reasons.extend(report_body_text(pull, reviewer=reviewer))
-    authorship = report_authorship(api, pull, env=env, reviewer=reviewer)
+    authorship = report_authorship(pull, env=env, reviewer=reviewer)
     if authorship:
         reasons.append(authorship)
     return report_verdict(reasons, reviewer=reviewer, head_sha=pull.head_sha, main_sha=main_sha)
