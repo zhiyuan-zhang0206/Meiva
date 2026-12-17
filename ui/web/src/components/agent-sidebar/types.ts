@@ -37,7 +37,6 @@ export interface InnerProps {
   onSelectLive?: (id: ConversationAddress) => void;
   onInspectLiveActivity?: (id: ConversationAddress, agent: AgentUuid, section: InspectorActivitySection) => void;
   onSelect: (agent: AgentRow) => void;
-  onMarkUnread?: (agentUuid: string, agentId: number) => Promise<void>;
   onInspect?: (id: number, section: InspectorActivitySection) => void;
   onVisibility?: (id: number, visible: boolean) => void;
   onSpawn: (opts: { machine?: string; model?: string; reasoning_effort?: string; harness?: Harness }) => void;

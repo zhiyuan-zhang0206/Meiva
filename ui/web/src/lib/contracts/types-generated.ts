@@ -42,10 +42,6 @@ export interface components {
             action: "advance_chat_seen";
             up_to_id: string;
         };
-        AdvancePublicationSeen: {
-            action: "advance_seen";
-            up_to_id: number;
-        };
         AgentAvailability: {
             reason: components["schemas"]["AvailabilityReason"];
             observed_at: string;
@@ -261,10 +257,6 @@ export interface components {
         ClearChatUnread: {
             operation_key: string;
             action: "clear_chat_unread";
-            observed_revision: string;
-        };
-        ClearPublicationUnread: {
-            action: "clear";
             observed_revision: string;
         };
         ClusterPanel: {
@@ -615,12 +607,6 @@ export interface components {
             operation_key: string;
             action: "mark_chat_unread";
         };
-        MarkPublicationUnread: {
-            action: "mark";
-        };
-        MarkSeen: {
-            up_to_id: number;
-        };
         MeivaWorker: {
             id?: number | null;
             external_id?: string | null;
@@ -717,15 +703,6 @@ export interface components {
             quote?: components["schemas"]["Quote"] | null;
             created_at: string;
             browser_send_id?: string | null;
-        };
-        PublicationReadQueued: {
-            state: "queued";
-            operation_key: string;
-        };
-        PublicationReadResult: {
-            state: "applied";
-            seen_id: number;
-            manual_unread_revision: string | null;
         };
         QuestionAnswer: {
             option_ids?: string[];
@@ -1052,10 +1029,6 @@ export interface components {
             method: string;
             count: number;
         };
-        SeenResult: {
-            seen_id: number;
-            advanced: boolean;
-        };
         ServiceItem: {
             name: string;
             label: string;
@@ -1257,22 +1230,6 @@ export interface components {
             quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
         UserDeliveryMode: "naive" | "prefix";
-        UserMessage: {
-            content: string | null;
-            suggestions: string[];
-            id: number;
-            agent_id: number;
-            mode: components["schemas"]["UserDeliveryMode"];
-            source_key: string;
-            created_at: string;
-            seen: boolean;
-            body_state?: "temporarily_unavailable" | null;
-        };
-        UserMessageFeed: {
-            mode: components["schemas"]["UserDeliveryMode"];
-            seen_id: number;
-            items: components["schemas"]["UserMessage"][];
-        };
         WorkerObservation: {
             parent: string;
             worker: components["schemas"]["LiveSubagent"];

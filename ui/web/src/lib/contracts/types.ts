@@ -371,15 +371,6 @@ export type ScheduleLogsView = Schemas["ScheduleLogsView"];
 
 export type CommandItem = Schemas["CommandItem"];
 
-export type {
-  ManualUnreadCommand,
-  MarkUserMessagesSeen,
-  PublicationReadCommand,
-  PublicationReadOutcome,
-  UserMessage,
-  UserMessageFeed,
-  UserMessagesSeen,
-} from "./types-user-delivery";
 
 export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, isChatQuote, isHostQuote, isQuote, quoteRequest } from "./types-quote";
 

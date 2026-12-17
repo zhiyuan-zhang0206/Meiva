@@ -220,7 +220,6 @@ export function homePageProps(): HomePageProps {
     agents: {
       agents: state.agents,
       ancestors: [],
-      nodes: undefined,
       activeAgent: state.agents.find((agent) => agent.agent_id === state.activeId),
       activeId: state.activeId,
       pendingActions: {},
@@ -334,7 +333,6 @@ export async function resetHomePageTestState() {
   });
   homePageRig = gatewayRig(homePageGateway);
   resetTransport();
-  transport.getUserMessages.mockResolvedValue({ mode: "prefix", seen_id: 0, items: [] });
   transport.getReplySuggestion.mockImplementation(() => Promise.resolve(replySuggestions));
   resetStreamHandlers();
   transport.sendMessage.mockResolvedValue({ status: "running", inbound_id: 11, duplicate: false });
@@ -357,9 +355,6 @@ export async function resetHomePageTestState() {
     submitUploadedFiles: transport.submitUploadedFiles,
     getUploadDeliveryStatus: transport.getUploadDeliveryStatus,
     getReplySuggestion: transport.getReplySuggestion,
-    getUserMessages: transport.getUserMessages,
-    markUserMessagesSeen: transport.markUserMessagesSeen,
-    writePublicationReadState: transport.writePublicationReadState,
   };
   vi.clearAllMocks();
   window.sessionStorage.clear();
