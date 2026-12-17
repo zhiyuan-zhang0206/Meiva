@@ -80,6 +80,10 @@ constraints: the system timezone is the authority and a schedule carries its own
      legacy schedule tables. Scripts move their working directory to
      `<home>/state/node-schedules/<id>/`. The Codex usage collector (`schedule_id=52` on one
      host, `meiva_usage:codex-wuji`) is not imported.
+  3. An `agent.db` that cannot be imported is left as it was. Its agent and the reason are
+     recorded in `host.db` (`schedule_import_failures`), and `meiva schedules ls` shows them.
+     Every later start tries only those databases again, so the fix is to repair the database
+     and restart the host.
 
   The same release removes `machine_schedules` from `host.json` and the registry approval
   fields. There is no import marker, no fence for older runners and no `unimport`. Rolling back

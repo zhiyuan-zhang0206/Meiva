@@ -801,6 +801,8 @@ schedule.
   `state/node-schedules/<id>/`, with the host's allowlisted schedule environment and `TZ` set to
   the schedule's zone (`MEIVA_SCHEDULE_ID` names the schedule). A run never outlives the host: a
   host stop or start kills a still-running process group and records the run `interrupted`.
+  A failed run's error, which is also the schedule's `last_error`, carries the last lines the
+  script printed to `latest.log` (bounded), so a traceback names the cause.
   There is no re-adoption and no outcome file.
 - **The host SDK.** The host SDK Unix socket authenticates a script's process and its descendants
   only while the engine reports that run's slot as running. A script may message any Agent this

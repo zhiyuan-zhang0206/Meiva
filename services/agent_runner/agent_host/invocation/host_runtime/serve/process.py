@@ -532,6 +532,7 @@ async def _run_live_services(
             peer,
             agents=lambda: tuple(provider_roster),
             agent_alias=lambda agent: sender_lookup(agent)[1],
+            delivery=delivery,
         )
 
         extra_routes = {

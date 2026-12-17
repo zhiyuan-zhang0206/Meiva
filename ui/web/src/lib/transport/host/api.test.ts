@@ -164,6 +164,9 @@ describe("Node Schedules adapter", () => {
     observed_at: observedAt,
     schedules: [entry],
     unavailable_nodes: ["macmini"],
+    unavailable_scopes: [
+      { host: "macbook-air", scope: "local_agent", scope_agent: "a", agent_id: 405, reason: "unreadable" },
+    ],
   };
   const target = { host: "macbook-air", scope: "machine" as const, id: 1, scope_agent: null };
 
@@ -187,6 +190,7 @@ describe("Node Schedules adapter", () => {
 
     const listed = await api.nodeSchedules.list();
     expect(listed.unavailable_nodes).toEqual(["macmini"]);
+    expect(listed.unavailable_scopes.map((issue) => issue.reason)).toEqual(["unreadable"]);
     expect(listed.schedules[0]?.created_at).toBe(observedAt);
     expect(listed.schedules[0]?.schedule_key).toBe("macbook-air:machine::1");
 

@@ -16,6 +16,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Final
 from uuid import UUID
@@ -39,8 +40,9 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
     HostSchedulesService,
     ScriptLaunch,
-    import_due,
     import_legacy_schedules,
+    pending_import,
+    read_import_failures,
 )
 
 from ..peer.listener import PeerRoute
@@ -157,8 +159,9 @@ class HostScheduleSink:
 
 # meiva:note
 # The first start after the switch: the legacy schedule tables of `host.db` and of every local
-# `agent.db` become `schedules` rows, once. It runs before any writer starts. A `host.db` without
-# a legacy table has nothing to import, which is every later start.
+# `agent.db` become `schedules` rows, once. It runs before any writer starts. A later start only
+# tries again the `agent.db` files an earlier start could not import, which is none on a host
+# whose import went through.
 def import_legacy_if_due(
     writes: HostLocalWrites,
     *,
@@ -167,14 +170,21 @@ def import_legacy_if_due(
     now: datetime,
 ) -> None:
     node = writes.node
-    if not import_due(node.node_database):
+    pending = pending_import(node.node_database)
+    if pending is None:
         return
     agents: list[tuple[UUID, Path]] = []
-    for database in sorted(node.agent_state_dir.glob("*/agent.db")):
-        try:
-            agents.append((UUID(database.parent.name), database))
-        except ValueError:
-            _log.warning("Ignoring %s: its directory is not an agent id", database)
+    if pending.first:
+        for database in sorted(node.agent_state_dir.glob("*/agent.db")):
+            try:
+                agents.append((UUID(database.parent.name), database))
+            except ValueError:
+                _log.warning("Ignoring %s: its directory is not an agent id", database)
+    else:
+        agents = [
+            (agent, node.agent_state_dir / str(agent) / "agent.db")
+            for agent in sorted(pending.failed, key=str)
+        ]
     import_legacy_schedules(
         node.node_database,
         node.local_node,
@@ -279,6 +289,10 @@ async def _wait_any(stop: asyncio.Event, changed: asyncio.Event, *, timeout: flo
 # meiva:note
 # The CLI and web routes of the schedule engine, and the peer route another member's request
 # arrives on.
+def _nothing_undelivered() -> tuple[tuple[UUID, int], ...]:
+    return ()
+
+
 def build_schedule_service(
     writes: HostLocalWrites,
     node: str,
@@ -289,6 +303,7 @@ def build_schedule_service(
     *,
     agents: Callable[[], Sequence[UUID]],
     agent_alias: Callable[[UUID], int | None],
+    delivery: AgentMessageDelivery | None = None,
 ) -> tuple[dict[tuple[str, str], RouteHandler], tuple[PeerRoute, ...]]:
     service = HostSchedulesService(
         node=node,
@@ -299,6 +314,8 @@ def build_schedule_service(
         work_root=home / "state" / WORK_DIRECTORY,
         agents=agents,
         agent_alias=agent_alias,
+        import_failures=partial(read_import_failures, writes.node.node_database),
+        undelivered=_nothing_undelivered if delivery is None else delivery.node_pending,
     ).with_peer(
         None if peer is None else peer.exchange,
         frozenset() if peer is None or peer.endpoints is None else frozenset(peer.endpoints),

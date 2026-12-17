@@ -2904,6 +2904,52 @@
         ],
         "type": "string"
       },
+      "HostScheduleScopeIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/HostScheduleScope"
+          },
+          "scope_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Agent"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Id"
+          },
+          "reason": {
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "scope",
+          "reason"
+        ],
+        "title": "HostScheduleScopeIssue",
+        "type": "object"
+      },
       "HostScheduleTarget": {
         "additionalProperties": false,
         "properties": {
@@ -2964,6 +3010,14 @@
               "type": "string"
             },
             "title": "Unavailable Nodes",
+            "type": "array"
+          },
+          "unavailable_scopes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HostScheduleScopeIssue"
+            },
+            "title": "Unavailable Scopes",
             "type": "array"
           }
         },

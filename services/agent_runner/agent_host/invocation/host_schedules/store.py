@@ -339,6 +339,15 @@ def advance_schedule(
     )
 
 
+def set_last_error(
+    conn: sqlite3.Connection, schedule_id: int, *, error: str, now: datetime
+) -> None:
+    _ = conn.execute(
+        "UPDATE schedules SET last_error = ?, updated_at = ? WHERE id = ?",
+        (error, format_instant(now), schedule_id),
+    )
+
+
 def set_schedule_enabled(
     conn: sqlite3.Connection, schedule_id: int, *, next_fire_at: datetime | None, now: datetime
 ) -> None:

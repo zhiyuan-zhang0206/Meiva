@@ -171,6 +171,24 @@ def has_pending_messages(conn: Connection) -> bool:
     )
 
 
+def pending_targets(conn: Connection) -> tuple[tuple[UUID, int], ...]:
+    """Each target the outbox still holds undelivered messages for, with their count."""
+    if not has_pending_messages(conn):
+        return ()
+    rows = conn.execute(
+        "SELECT target, count(*) FROM agent_message_outbox WHERE inbox_id IS NULL "
+        "GROUP BY target ORDER BY target"
+    ).fetchall()
+    found: list[tuple[UUID, int]] = []
+    for row in object_sequence(rows):
+        match row:
+            case (str() as target, int() as count):
+                found.append((parse_agent_uuid(target), count))
+            case _:
+                raise ValueError("invalid agent outbox target count")
+    return tuple(found)
+
+
 def pending_batch(
     conn: Connection, source: OutboxSource, principal: OriginPrincipal, *, limit: int
 ) -> list[AgentMessage]:
@@ -321,6 +339,11 @@ class AgentMessageDelivery:
             self._principal(NODE_OUTBOX),
         )
         return self._enqueue(message, None)
+
+    def node_pending(self) -> tuple[tuple[UUID, int], ...]:
+        """What the node outbox has not delivered yet, by target."""
+        with self._source_transaction(NODE_OUTBOX, write=False) as (conn, _, _):
+            return pending_targets(conn)
 
     def _enqueue(
         self,
