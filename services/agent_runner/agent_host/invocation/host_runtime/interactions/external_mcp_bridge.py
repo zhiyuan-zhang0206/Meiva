@@ -20,7 +20,7 @@ from base.api_contracts.user_delivery import parse_steps_items
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_memory_search import (
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.host_memory_search import (
     SemanticMemory,
     search_memory,
 )
@@ -62,7 +62,7 @@ from .external_http import (
     format_utc,
     parse_work_step_inputs,
 )
-from .external_mcp_ops import (
+from .mcp_ops.external_mcp_ops import (
     HostDeliverFn,
     cluster_get_last_message,
     cluster_get_status,
@@ -74,7 +74,7 @@ from .external_mcp_ops import (
     memory_read_safe,
     spawn_op_key,
 )
-from .external_oauth import HostOAuthMixin, assert_oauth_principal_claim
+from .mcp_ops.external_oauth import HostOAuthMixin, assert_oauth_principal_claim
 from .quote_admission import format_external_inbox_content
 
 

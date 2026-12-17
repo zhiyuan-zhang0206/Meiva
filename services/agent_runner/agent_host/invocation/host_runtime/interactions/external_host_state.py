@@ -47,7 +47,7 @@ from ..peer.endpoint import resolve_peer_endpoint
 from ..peer.listener import PeerRoute
 from ..peer.peer_worker import PeerWorker
 from .external_http import ExternalWatch, format_utc
-from .external_mcp_ops import run_schedule_loop_once
+from .mcp_ops.external_mcp_ops import run_schedule_loop_once
 from .quote_admission import format_external_inbox_content
 
 _log = logging.getLogger(__name__)

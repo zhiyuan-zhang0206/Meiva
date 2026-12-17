@@ -30,14 +30,14 @@ from base.agents.incarnation.host_sdk import (
 from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_memory_search import (
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.host_memory_search import (
     semantic_memory as semantic_memory,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 
-from ..birth import ManagedBirthService
-from ..config import ManagedBirthFacts
-from ..host_db import (
+from ...birth import ManagedBirthService
+from ...config import ManagedBirthFacts
+from ...host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
     ExternalScheduleRecord,
@@ -45,8 +45,8 @@ from ..host_db import (
     read_all_peer_cursors,
     read_cluster_agent_summaries,
 )
-from ..peer.agent_calls import AgentPeerCalls
-from ..peer.host_status import HostStatusPeer
+from ...peer.agent_calls import AgentPeerCalls
+from ...peer.host_status import HostStatusPeer
 
 _log = logging.getLogger(__name__)
 _RAW_JSON = TypeAdapter(object)
