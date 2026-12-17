@@ -407,3 +407,76 @@ def test_visible_roster_keeps_active_workers_count_strictly_equal_to_active_suba
     assert is_object_list(mixed_subagents)
     assert len(mixed_subagents) == 2
     assert mixed_row.get("active_workers_count") == 2
+
+
+_EXTERNAL = UUID("0190a000-0000-7000-8000-0000000000e1")
+_HIDDEN_WORKER = UUID("0190b000-0000-7000-8000-0000000000a1")
+_SHOWN_WORKER = UUID("0190b000-0000-7000-8000-0000000000a4")
+
+
+def _platform_worker(agent: UUID, status: Literal["running", "idling"]) -> LiveSubagent:
+    return LiveSubagent(
+        source="platform",
+        agent=agent,
+        label="Worker",
+        status=status,
+        harness=Harness.CODEX,
+        node="mini",
+        display_to_user=False,
+    )
+
+
+def _external_spawner_roster() -> list[dict[str, object]]:
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_roster import (
+        external_roster_roots,
+        visible_roster,
+    )
+
+    shown = _platform_worker(_SHOWN_WORKER, "running").model_copy(update={"display_to_user": True})
+    entries = {
+        _SHOWN_WORKER: LiveOperatorAgent(
+            agent=_SHOWN_WORKER,
+            generation=1,
+            harness=Harness.CODEX,
+            node="mini",
+            capabilities=LiveOperations(submit=True, stop=True),
+            status="running",
+            alias="31",
+            worker_parent=_EXTERNAL,
+            worker=shown,
+        )
+    }
+    harness_child = {"source": "harness", "external_id": "research", "status": "running"}
+    external_rows: list[Mapping[str, object]] = [
+        {"agent": str(_EXTERNAL), "alias": "17", "subagents": [harness_child]},
+        {"agent": "not-a-uuid", "alias": "x"},
+    ]
+    grandchild = UUID("0190b000-0000-7000-8000-0000000000a2")
+    idle = UUID("0190b000-0000-7000-8000-0000000000a3")
+    observations = (
+        WorkerObservation(parent=_EXTERNAL, worker=_platform_worker(_HIDDEN_WORKER, "running")),
+        WorkerObservation(parent=_HIDDEN_WORKER, worker=_platform_worker(grandchild, "running")),
+        WorkerObservation(parent=_EXTERNAL, worker=_platform_worker(idle, "idling")),
+    )
+    assert external_roster_roots(external_rows) == (_EXTERNAL,)
+    return visible_roster(entries, observations, external_agents=external_rows)
+
+
+def test_visible_roster_nests_cluster_workers_under_their_external_spawner() -> None:
+    from base.host.boundary.json_values import is_object_dict, is_object_list
+
+    by_agent = {str(row.get("agent")): row for row in _external_spawner_roster()}
+
+    assert str(_HIDDEN_WORKER) not in by_agent
+    assert by_agent[str(_SHOWN_WORKER)].get("parent_alias") == "17"
+    assert by_agent["not-a-uuid"] == {"agent": "not-a-uuid", "alias": "x"}
+    external_row = by_agent[str(_EXTERNAL)]
+    subagents = external_row.get("subagents")
+    assert is_object_list(subagents)
+    items = [item for item in subagents if is_object_dict(item)]
+    assert sorted(str(item.get("agent") or item.get("external_id")) for item in items) == sorted(
+        [str(_HIDDEN_WORKER), "research"]
+    )
+    assert external_row.get("active_workers_count") == 2
+    nested = next(item for item in items if item.get("agent") is not None)
+    assert nested.get("active_workers_count") == 1

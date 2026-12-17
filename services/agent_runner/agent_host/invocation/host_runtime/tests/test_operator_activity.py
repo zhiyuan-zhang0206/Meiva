@@ -67,6 +67,8 @@ from .birth_fixture import birth_fixture, birth_writer
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _SECOND_WORKER = UUID("0190a000-0000-7000-8000-000000000004")
+_EXTERNAL_A = UUID("0190a000-0000-7000-8000-0000000000e1")
+_EXTERNAL_B = UUID("0190a000-0000-7000-8000-0000000000e2")
 
 
 def _managed_worker_fixture(
@@ -506,7 +508,14 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
     assert state is not None
     writes = birth_writer(request, state.config)
     provisioned = provision(writes, state.config, home=request.home, user_home=request.home)
-    ids = iter((_BIRTH_AGENT, _SECOND_WORKER, UUID("0190a000-0000-7000-8000-000000000005")))
+    ids = iter(
+        (
+            _BIRTH_AGENT,
+            _SECOND_WORKER,
+            UUID("0190a000-0000-7000-8000-000000000005"),
+            UUID("0190a000-0000-7000-8000-000000000006"),
+        )
+    )
     registered: list[AgentConfig] = []
 
     async def register(entry: AgentConfig) -> None:
@@ -533,24 +542,40 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
         SpawnAgent(model="gemini-4-hydrogen", operation_key="grandchild-1"),
         nullcontext,
     )
-    external_one = await birth.create_external_child(
-        None,
-        SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", operation_key="ext-spawn-1"),
+    external_spawn = SpawnAgent(
+        harness=Harness.CODEX, model="gpt-6.3-astra", operation_key="ext-spawn-1"
     )
-    external_dup = await birth.create_external_child(
-        None,
-        SpawnAgent(harness=Harness.CODEX, model="gpt-6.3-astra", operation_key="ext-spawn-1"),
-    )
+    external_one = await birth.create_external_child(None, external_spawn, spawner=_EXTERNAL_A)
+    external_dup = await birth.create_external_child(None, external_spawn, spawner=_EXTERNAL_A)
+    external_other = await birth.create_external_child(None, external_spawn, spawner=_EXTERNAL_B)
     assert external_dup == external_one
+    assert external_other[1] != external_one[1]
     assert [entry.harness for entry in registered] == [
         Harness.CLAUDE_CODE,
         Harness.ANTIGRAVITY,
+        Harness.CODEX,
         Harness.CODEX,
     ]
     assert [entry.agent for entry in registered] == [
         first_entry.agent,
         registered[1].agent,
         external_one[1],
+        external_other[1],
+    ]
+    spawned_by = [
+        (facts.parent, facts.spawner)
+        for entry in registered[2:]
+        if (facts := entry.managed_birth) is not None
+    ]
+    assert spawned_by == [(None, _EXTERNAL_A), (None, _EXTERNAL_B)]
+    workers = [
+        managed_worker(facts, entry.model)
+        for entry in registered[2:]
+        if (facts := entry.managed_birth) is not None
+    ]
+    assert [None if worker is None else worker.parent for worker in workers] == [
+        _EXTERNAL_A,
+        _EXTERNAL_B,
     ]
 
 

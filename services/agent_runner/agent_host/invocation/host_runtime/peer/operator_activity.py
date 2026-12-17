@@ -95,9 +95,10 @@ def directory_worker(
 
 
 def managed_worker(facts: ManagedBirthFacts, model: str | None) -> WorkerIdentity | None:
-    if facts.parent is None:
+    parent = facts.parent if facts.parent is not None else facts.spawner
+    if parent is None:
         return None
-    return WorkerIdentity(facts.parent, facts.alias, facts.label, facts.display_to_user, model)
+    return WorkerIdentity(parent, facts.alias, facts.label, facts.display_to_user, model)
 
 
 @dataclass(frozen=True, slots=True)

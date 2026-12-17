@@ -675,16 +675,16 @@ class HostExternalMcpBridge(
             return resolved
         raise ValueError("Cannot fork from an external MCP agent")
 
-    async def spawn_agent(self, params: Mapping[str, object]) -> dict[str, object]:
+    async def spawn_agent(self, params: Mapping[str, object], *, spawner: str) -> dict[str, object]:
         if self.birth_service is None:
             raise RuntimeError("Agent spawning is not configured on this host")
         return await cluster_spawn_agent(
             births=self.birth_service,
             params=params,
+            spawner=await asyncio.to_thread(self.resolve_external, spawner),
             local_node=self.local_node,
             provider_roster=self.provider_roster,
             agent_calls=self.agent_calls,
-            local_anchor=next(iter(self.provider_roster), None),
             cluster_alias_for=self._cluster_alias_for,
             resolve_fork_parent=self._resolve_fork_parent,
         )

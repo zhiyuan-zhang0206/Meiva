@@ -588,6 +588,7 @@ class ManagedBirthService:
         scope: BirthCallerScope,
         *,
         remote: bool = False,
+        spawner: UUID | None = None,
     ) -> AgentConfig:
         state, numbers = self._state, self._numbers
         with scope():
@@ -597,7 +598,7 @@ class ManagedBirthService:
             caller_key = OperationKey(
                 str(self._allocate()) if request.operation_key is None else request.operation_key
             )
-            parent_key = "external" if parent is None else str(parent)
+            parent_key = _birth_parent_key(parent, spawner)
             scoped_key = OperationKey(
                 "sdk-birth-v1:"
                 + body_digest(canonical_json({"parent": parent_key, "key": caller_key.value}))
@@ -624,6 +625,7 @@ class ManagedBirthService:
             facts = ManagedBirthFacts(
                 receipt=receipt,
                 parent=parent,
+                spawner=spawner,
                 alias=reserved.alias,
                 label=request.label,
                 display_to_user=request.display_to_user,
@@ -657,11 +659,17 @@ class ManagedBirthService:
             )
 
     async def _commit_child(
-        self, parent: UUID | None, request: SpawnAgent, scope: BirthCallerScope, *, remote: bool
+        self,
+        parent: UUID | None,
+        request: SpawnAgent,
+        scope: BirthCallerScope,
+        *,
+        remote: bool,
+        spawner: UUID | None = None,
     ) -> tuple[AgentConfig, int]:
         async def commit() -> tuple[AgentConfig, int]:
             entry = await asyncio.to_thread(
-                self._configure_child, parent, request, scope, remote=remote
+                self._configure_child, parent, request, scope, remote=remote, spawner=spawner
             )
             if entry.agent not in self._entries:
                 await self._register(entry)
@@ -709,9 +717,11 @@ class ManagedBirthService:
         return alias
 
     async def create_external_child(
-        self, parent: UUID | None, request: SpawnAgent
+        self, parent: UUID | None, request: SpawnAgent, *, spawner: UUID
     ) -> tuple[int, UUID]:
-        entry, alias = await self._commit_child(parent, request, nullcontext, remote=True)
+        entry, alias = await self._commit_child(
+            parent, request, nullcontext, remote=True, spawner=spawner
+        )
         return alias, entry.agent
 
     async def create_remote_child(
@@ -725,6 +735,12 @@ class ManagedBirthService:
             await asyncio.to_thread(self.record_remote_alias, parent, parent_alias)
         entry, alias = await self._commit_child(parent, request, scope, remote=True)
         return entry.agent, alias, tuple(entry.chain())
+
+
+def _birth_parent_key(parent: UUID | None, spawner: UUID | None) -> str:
+    if parent is not None:
+        return str(parent)
+    return "external" if spawner is None else f"external:{spawner}"
 
 
 def _require_spawn_text(request: SpawnAgent) -> None:
