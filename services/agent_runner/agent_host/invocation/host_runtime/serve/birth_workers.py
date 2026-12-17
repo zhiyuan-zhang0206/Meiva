@@ -6,19 +6,19 @@ from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
 
-from ..agent_message_delivery import NODE_OUTBOX, AgentMessageDelivery, OutboxSource
-from ..agent_message_http import unconfigured_exchange
-from ..host_local import HostLocalWrites
-from ..host_turn import HostTurnExecutor
-from .birth import ManagedBirthService, ManagedBirthState, fresh_agent
-from .config import AgentConfig, ManagedBirthFacts
+from ...agent_message_delivery import NODE_OUTBOX, AgentMessageDelivery, OutboxSource
+from ...agent_message_http import unconfigured_exchange
+from ...host_local import HostLocalWrites
+from ...host_turn import HostTurnExecutor
+from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent
+from ..config import AgentConfig, ManagedBirthFacts
+from ..interactions.runtime_overrides import RuntimeHarnesses
+from ..peer.operator_activity import WorkerIdentity, managed_worker
+from ..peer.peer_worker import PeerWorker
+from ..peer.queue_workers import QueueWake, run_outbox
+from ..provision import ProvisionedNode, ensure_placement_directory
+from ..sdk.host_sdk import HostSDKServer
 from .host_process import HostProcess
-from .interactions.runtime_overrides import RuntimeHarnesses
-from .peer.operator_activity import WorkerIdentity, managed_worker
-from .peer.peer_worker import PeerWorker
-from .peer.queue_workers import QueueWake, run_outbox
-from .provision import ProvisionedNode, ensure_placement_directory
-from .sdk.host_sdk import HostSDKServer
 
 
 @dataclass(slots=True)
