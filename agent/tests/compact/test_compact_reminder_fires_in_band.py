@@ -35,7 +35,8 @@ from agent.tests.test_compact import meiva_compact_loaded as meiva_compact_loade
 from base.agents.context import MeivaContext
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.tests.configuration import defaults, fixture_slices
@@ -218,7 +219,7 @@ async def test_compact_contract_reaches_request_without_resident_self(
         ),
         agent_id=228,
         catalog=build_model_catalog(home=meiva_home()),
-        now=Clock.from_settings().now,
+        now=system_clock().now,
         inputs=TimestampPolicy.off(),
     )
     [request] = llm.requests
@@ -299,7 +300,7 @@ async def test_compact_summary_emits_compact_done(
         agent=fixture_slices(default_reader=defaults()),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
     )
     runtime = owning_inbox(ctx, summary)
 

@@ -12,7 +12,7 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.incarnation.host_capability_wire import BornAncestor, ReadBornChain
 from base.agents.incarnation.host_sdk import HostSDKRefusal
 from base.agents.messages.kwargs import read_meiva_kwargs
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.config.tests.configuration import defaults
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
@@ -47,7 +47,7 @@ def _context(
         agent=AgentSlices.resolve(
             pins, default_reader=defaults(general__message_timestamps=timestamps_enabled)
         ),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
         machine=machine_identity,
         environ=host.environ if host is not None else {},
         meiva_home=resolve_meiva_home(),

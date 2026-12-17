@@ -9,7 +9,7 @@ from agent.graph.hooks.compact import compact_reminder
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.agent_slices import AgentSlices
@@ -39,7 +39,7 @@ def _runtime(slices: AgentSlices) -> Runtime[MeivaContext]:
             agent=slices,
             catalog=build_model_catalog(home=meiva_home()),
             extensions=ExtensionRegistry((("meiva_self_evolution", agent_runtime.contribute()),)),
-            clock_factory=Clock.from_settings,
+            clock_factory=system_clock,
             meiva_home=resolve_meiva_home(),
         )
     )

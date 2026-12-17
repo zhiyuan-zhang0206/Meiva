@@ -30,7 +30,8 @@ from agent.tests.scripted_model import ScriptedChatModel
 from base.agents.context import AgentIdentity, MeivaContext
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
@@ -123,7 +124,7 @@ def runtime_with_llm(
         agent=slices,
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
     )
     return Runtime(context=ctx)
 
@@ -480,7 +481,7 @@ def make_runtime(
         agent=pinned_slices(timestamps_enabled=timestamps_enabled),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
     )
     if inbox:
         return owning_inbox(ctx, inbox)

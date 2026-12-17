@@ -196,11 +196,11 @@ class RunStats:
         }
 
 
-def cluster_tz() -> ZoneInfo:
+def cluster_tz(environ: Mapping[str, str]) -> ZoneInfo:
     """The cluster's wall clock — the day boundary every aggregate uses."""
-    from base.clock import Clock
+    from base.config.domains.general import GeneralSettings
 
-    return Clock.from_settings().explicit_zone()
+    return ZoneInfo(GeneralSettings.from_environment(dict(environ)).timezone)
 
 
 def window_days(now: datetime, days: int, tz: ZoneInfo) -> list[date]:
@@ -564,7 +564,7 @@ def emit_events(
     telemetry.sync()
 
 
-def main(argv: list[str], *, run_process: GhProcess, home: Path) -> int:
+def main(argv: list[str], *, run_process: GhProcess, home: Path, environ: Mapping[str, str]) -> int:
     parser = argparse.ArgumentParser(
         description="Sample the repository's daily pull-request merge flow into telemetry events."
     )
@@ -600,7 +600,7 @@ def main(argv: list[str], *, run_process: GhProcess, home: Path) -> int:
 
         image = LoadedCommit.capture(_REPO_ROOT)
 
-    tz = cluster_tz()
+    tz = cluster_tz(environ)
     now = datetime.now(UTC)
     days = window_days(now, args.window_days, tz)
     since = datetime.combine(days[0], dtime(0, 0), tzinfo=tz).astimezone(UTC)
@@ -666,12 +666,19 @@ def main(argv: list[str], *, run_process: GhProcess, home: Path) -> int:
 if __name__ == "__main__":
     import os
 
+    from base.host.env.boot_actions import boot_process_environment
     from base.host.system.cron.heartbeat_record import recording_exit
     from base.paths import meiva_home
 
+    _home = meiva_home()
     sys.exit(
         recording_exit(
-            lambda: main(sys.argv[1:], run_process=subprocess.run, home=meiva_home()),
+            lambda: main(
+                sys.argv[1:],
+                run_process=subprocess.run,
+                home=_home,
+                environ=boot_process_environment(_home),
+            ),
             environ=os.environ,
             pid=os.getpid(),
             clock=lambda: datetime.now(UTC),
