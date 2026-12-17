@@ -1,6 +1,7 @@
-exports = ["constants.py", "files.py", "packing.py"]
+exports = ["constants.py", "context_budget.py", "files.py", "packing.py"]
 
 [uses]
+"context_budget.py" = []
 "files.py" = ["constants.py", "packing.py"]
 "packing.py" = ["constants.py"]
 

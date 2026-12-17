@@ -15,7 +15,7 @@ from agent.llm.errors import (
     LLMStreamUnexpectedStopReasonError,
     retry_exhausted_error,
 )
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 
 

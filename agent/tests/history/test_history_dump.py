@@ -60,7 +60,7 @@ from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import HistoryDump
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.paths import workspace_dir
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)

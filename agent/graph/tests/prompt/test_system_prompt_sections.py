@@ -31,8 +31,8 @@ from agent.preparation.prompt.system_prompt import (
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
+from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import (
     EMPTY,
     ExtensionRegistry,
@@ -478,7 +478,7 @@ def test_model_knowledge_cutoff_all_entries_valid():
     """Every knowledge cutoff in the catalog is a YYYY-MM string."""
     import re
 
-    from base.packages.plugin_providers import build_model_catalog
+    from base.lm.providers.registry import build_model_catalog
 
     cutoffs = build_model_catalog(home=meiva_home()).knowledge_cutoffs
     assert len(cutoffs) > 0
@@ -488,7 +488,7 @@ def test_model_knowledge_cutoff_all_entries_valid():
 
 def test_supported_models_all_have_cutoff():
     """Every spawnable model in the catalog has a knowledge cutoff."""
-    from base.packages.plugin_providers import build_model_catalog
+    from base.lm.providers.registry import build_model_catalog
 
     catalog = build_model_catalog(home=meiva_home())
     for models in catalog.supported_models.values():

@@ -37,8 +37,8 @@ from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
 from base.events.live.projection import ExecOutput, ExecStart, TokenUsage
 from base.events.live.tests.live_capture import LiveEvents
+from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva.tests.fixtures.pin_agent import snapshot_clients

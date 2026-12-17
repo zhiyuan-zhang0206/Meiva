@@ -5,7 +5,7 @@ import pytest
 from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.config import settings
 from base.config.tests.configuration import defaults, fixture_slices
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home
 

@@ -28,8 +28,8 @@ from base.lm.provider_api import (
     DecisionResult,
     Question,
 )
+from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
 

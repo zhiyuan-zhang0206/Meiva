@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 
-from base.packages import plugin_providers
+from base.lm.providers import registry as plugin_providers
 from base.packages.plugins.config_registration import validate_config_overlay
 from base.paths import meiva_home
 
