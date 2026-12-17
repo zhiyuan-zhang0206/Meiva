@@ -13,6 +13,7 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.host_bootstrap import default_local_token_file
 
 from .config import DEFAULT_EXTRA_PATH
 from .contracts import (
@@ -615,7 +616,7 @@ def default_http_post(
 
 
 def read_configured_token_file(config_path: Path) -> str | None:
-    """The `local_token_file` named in the host config, when set."""
+    """The host config's `local_token_file`, or the home's conventional token file."""
     if not config_path.is_file():
         return None
     try:
@@ -623,7 +624,9 @@ def read_configured_token_file(config_path: Path) -> str | None:
     except (OSError, ValueError):
         return None
     configured = doc.get("local_token_file") if is_object_dict(doc) else None
-    return configured if isinstance(configured, str) and configured else None
+    if isinstance(configured, str) and configured:
+        return configured
+    return str(default_local_token_file(config_path.parent))
 
 
 def read_local_token(config_path: Path, token_file: str | None) -> str | None:

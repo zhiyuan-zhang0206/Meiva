@@ -33,11 +33,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     SignedDocument,
     read_config,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.host_json_ops import (
+    export_legacy_registry,
+    shrink_host_json,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
 from services.agent_runner.agent_host.invocation.host_runtime.registry_import import (
-    export_legacy_registry,
     import_legacy_registry,
-    shrink_host_json,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
     RegistryConflictError,
