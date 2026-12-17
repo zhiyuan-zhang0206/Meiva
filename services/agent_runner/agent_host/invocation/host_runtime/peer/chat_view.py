@@ -11,6 +11,7 @@ from base.agents.to_user.delivery.read_state import (
     apply_read_state,
     read_state,
 )
+from base.agents.to_user.delivery.sqlite_store import latest_publication_id
 from base.api_contracts.live_chat import (
     AdvanceChatSeen,
     ChatViewState,
@@ -20,7 +21,6 @@ from base.api_contracts.live_chat import (
     SetChatVisibility,
 )
 from base.host.boundary.untyped import object_of
-from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema
 
 from ..config import StrictJSON
 
@@ -30,24 +30,7 @@ class ChatViewSubmission(StrictJSON):
     command: ChatViewWrite
 
 
-def _latest_reply(conn: Connection, generation: int) -> int:
-    if not has_turn_schema(conn):
-        return 0
-    match object_of(
-        conn.execute(
-            "SELECT max(publication_id) FROM host_turns WHERE generation = ?",
-            (generation,),
-        ).fetchone
-    ):
-        case (int() as value,):
-            return value
-        case (None,):
-            return 0
-        case _:
-            raise ValueError("Invalid Chat publication position")
-
-
-def read_chat_view(conn: Connection, generation: int) -> ChatViewState:
+def read_chat_view(conn: Connection) -> ChatViewState:
     hidden = False
     if (
         conn.execute(
@@ -62,7 +45,7 @@ def read_chat_view(conn: Connection, generation: int) -> ChatViewState:
     revision = attention.manual_unread_revision
     return ChatViewState(
         hidden=hidden,
-        unread=revision is not None or _latest_reply(conn, generation) > attention.seen_id,
+        unread=revision is not None or latest_publication_id(conn) > attention.seen_id,
         seen_id=str(attention.seen_id),
         manual_unread_revision=None if revision is None else str(revision),
     )
@@ -101,14 +84,14 @@ def _write_visibility(conn: Connection, key: str, *, hidden: bool) -> None:
 
 
 def write_chat_view(
-    conn: Connection, generation: int, principal: OriginPrincipal, command: ChatViewWrite
+    conn: Connection, principal: OriginPrincipal, command: ChatViewWrite
 ) -> ChatViewState:
     key = OperationKey(command.operation_key).value
     step: ReadStateCommand
     match command:
         case SetChatVisibility(hidden=hidden):
             _write_visibility(conn, key, hidden=hidden)
-            return read_chat_view(conn, generation)
+            return read_chat_view(conn)
         case AdvanceChatSeen(up_to_id=position):
             step = AdvanceSeen(int(position))
         case MarkChatUnread():
@@ -121,10 +104,10 @@ def write_chat_view(
             step,
             principal=principal.value,
             operation_key=key,
-            latest_delivery_id=lambda db: _latest_reply(db, generation),
+            latest_delivery_id=latest_publication_id,
         )
     except ReadStateOperationConflictError as error:
         raise OperationKeyConflictError(
             "Operation key identifies a different read change"
         ) from error
-    return read_chat_view(conn, generation)
+    return read_chat_view(conn)

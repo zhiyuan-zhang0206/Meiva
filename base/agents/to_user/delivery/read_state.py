@@ -4,9 +4,6 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from base.agents.to_user.delivery.sqlite_store import (
-    has_present_publication_after,
-)
 from base.host.boundary.untyped import object_of
 
 
@@ -14,12 +11,6 @@ from base.host.boundary.untyped import object_of
 class PublicationReadState:
     seen_id: int
     manual_unread_revision: int | None
-
-
-@dataclass(frozen=True, slots=True)
-class PublicationAttention:
-    has_unread_user_messages: bool
-    manual_unread_revision: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,17 +101,6 @@ def read_state(conn: sqlite3.Connection) -> PublicationReadState:
             return PublicationReadState(seen_id, revision)
         case _:
             raise TypeError("invalid publication read state row")
-
-
-def read_publication_attention(conn: sqlite3.Connection) -> PublicationAttention:
-    if not conn.in_transaction:
-        raise RuntimeError("publication attention requires the host read transaction")
-    state = read_state(conn)
-    revision = state.manual_unread_revision
-    return PublicationAttention(
-        has_unread_user_messages=has_present_publication_after(conn, state.seen_id),
-        manual_unread_revision=None if revision is None else str(revision),
-    )
 
 
 def apply_read_state(
