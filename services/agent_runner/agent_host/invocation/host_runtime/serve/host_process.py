@@ -10,11 +10,11 @@ from base.clock import Clock
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.browser_http.server import BrowserListenerConfig
 
-from ..host_turn import HostTurnExecutor
-from ..host_turn_types import HostTurnInput, HostTurnResult
-from .capabilities.schedule_engine import ScheduleLaunch
-from .config import NodeConfig
-from .sdk.host_sdk import HostSDKServer
+from ...host_turn import HostTurnExecutor
+from ...host_turn_types import HostTurnInput, HostTurnResult
+from ..capabilities.schedule_engine import ScheduleLaunch
+from ..config import NodeConfig
+from ..sdk.host_sdk import HostSDKServer
 
 
 class NativeTurnGraph(Protocol):
