@@ -16,7 +16,7 @@ from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 
 LOCAL_PREFIXES = ("/api", "/mcp", "/healthz", "/oauth", "/.well-known")
-_PROXY_METHODS = ["GET", "HEAD", "POST"]
+_PROXY_METHODS = ["GET", "HEAD"]
 _HOP_BY_HOP = frozenset(
     {
         "connection",

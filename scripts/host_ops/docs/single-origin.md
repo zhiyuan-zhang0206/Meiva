@@ -1,13 +1,13 @@
 # Single-origin front door
 
-One origin serves everything: the Agent Host browser port (`:18280`) answers `/api`, `/mcp`,
+One origin serves everything: the Agent Host browser port (`:8280`) answers `/api`, `/mcp`,
 `/healthz`, `/oauth` and `/.well-known` itself and proxies every other path to the Next.js server,
-which stays on loopback (`127.0.0.1:18290`). A managed `cloudflared` sidecar (`io.meiva.host.<node>.sidecar.cloudflared`, opt-in per host, not restarted by release diffs) is the only public ingress
-and points every hostname at `:18280`. The client falls back across routes (loopback, Tailscale,
+which stays on loopback (`127.0.0.1:8290`). A managed `cloudflared` sidecar (`io.meiva.host.<node>.sidecar.cloudflared`, opt-in per host, not restarted by release diffs) is the only public ingress
+and points every hostname at `:8280`, optionally through an ordered path allowlist. The client falls back across routes (loopback, Tailscale,
 public HTTPS) in `ui/app`; it does not replace this ingress.
 
-Opt in per host with a `single_origin` block in the fleet config (`browser_port: 18280`,
-`web_port: 18290`):
+Opt in per host with a `single_origin` block in the fleet config (the host's `browser_port` and
+`web_port`, 8280 and 8290 by default):
 
 ```json
 "single_origin": {
@@ -22,6 +22,28 @@ request without a valid Cloudflare Access JWT; `cloudflared.protocol` (`auto`, `
 the transport. Copy both from the old tunnel config when migrating a Cloudflare Access protected
 hostname, or the new sidecar silently drops that enforcement.
 
+Optional `cloudflared.path_rules` restricts a hostname to a path allowlist:
+
+```json
+"path_rules": {
+  "mcp.example.test": [{"path": "^/(\\.well-known/|oauth/|mcp($|/))", "port": 8280}],
+  "quiet.example.test": []
+}
+```
+
+Each hostname named there gets its rules in order (`hostname` + `path` regex to the rule's local
+port), then a `http_status:404` for every other path; an empty list makes the hostname answer 404
+for everything. A hostname not named there sends every path to the browser port. Every rule's
+`path` is a Go RE2 regex that must start with `^` (cloudflared matches it anywhere in the path
+otherwise), compile, and avoid lookaround, backreferences, quotes and control characters; rules for
+a hostname outside `hostnames` and unknown rule keys fail the load. cloudflared matches the path
+only: method and query restrictions are the host's half (the proxy forwards GET and HEAD only, and
+`/api` routes answer 405 to methods they do not declare; see
+`services/agent_runner/browser_http/tests/test_public_method_allowlist.py`). When replacing an httpd
+allowlist, copy its path regexes here;
+`services/agent_runner/host_deploy/tests/test_cloudflared_path_rules.py` holds the two
+public allowlists in use today, checked against the retired configs.
+
 What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
 
 - `switch` edits the installed host and web plists in place (`--browser-port`, `--web-upstream-port`,
@@ -33,11 +55,11 @@ What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
 
 ## Old routing and the old tunnel (retire these)
 
-- `~/.codex/staging` httpd routers: `ingress-a1eae6cf57` on macbook-air (public hostname to
-  `:3000/:8000`), and `chat.local-3000` on every host. List their launchd labels in
-  `retire_labels`; the `retire` phase boots them out and keeps their plists. Retire only after the
-  public hostname works through the new ingress; their `httpd.conf` trees under `~/.codex/staging`
-  are left on disk for rollback and can be deleted by hand later.
+- `~/.codex/staging` httpd routers: a public ingress router (public hostname to `:3000/:8000`)
+  where a host had one, and `chat.local-3000`. List their launchd labels in `retire_labels`; the
+  `retire` phase boots them out and keeps their plists. Retire only after the public hostname
+  works through the new ingress. After cutover, `~/.codex/staging` and `~/.meiva/source` are
+  archived on every host and removed later.
 - The `meiva_cloudflared` plugin (started by `meiva_root`) must not run beside the managed sidecar:
   two connectors on one tunnel split traffic, one of them to the dead httpd route. Stop it before
   the switch and set `cloudflared_enabled=false` in the cluster config so a `meiva_root` restart
@@ -53,7 +75,8 @@ What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
 
 ## Not covered by the proxy
 
-WebSocket upgrades are not proxied (GET/HEAD/POST only). `ui/web` opens none in production: live
+WebSocket upgrades and write methods are not proxied (GET and HEAD only; `ui/web` has no server
+actions or POST route handlers). `ui/web` opens no WebSocket in production: live
 streams are SSE under `/api`, and the only `ws:` source is the CSP `connect-src` entry that mirrors
 the gateway origin. A feature that adds a WebSocket must extend `web_proxy.py` first.
 

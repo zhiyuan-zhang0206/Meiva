@@ -21,10 +21,12 @@ about one tree (`<host_home>/releases/<release_id>`), not about a pile of histor
   children by PID must be idempotent so a helper restart never duplicates a process.
 - Respect the SSH-versus-GUI boundary: anything that needs the user session is addressed
   as `launchctl gui/<uid>/<label>`; an SSH shell is never assumed to share that domain.
-- Single origin: `agent_host` serves a front door on `:18280` that reverse-proxies the
-  internal Next.js server on `:18290`. The `:3000` / `:8000` Apache layer and the SSH
-  tunnels that fed it are retired. A native `cloudflared` launchd job provides the public
-  path.
+- Single origin: `agent_host` serves a front door on its browser port (`:8280`, the port the
+  whole fleet already runs) that reverse-proxies the internal Next.js server on `:8290`. Moving
+  them to another pair is a separate change, not part of this decision. The `:3000` /
+  `:8000` Apache layer and the SSH tunnels that fed it are retired. A native `cloudflared`
+  launchd job provides the public path, with per-hostname path allowlists where the Apache
+  layer had them.
 - A `ProcessSupervisor` abstraction has two host implementations, `LaunchdHelperSupervisor`
   and `SystemdSupervisor`, plus an immutable Docker OCI mode where the image is the release.
 - Agent-created `com.meiva.*` workloads are migrated off `~/.meiva/source/.venv` onto
@@ -96,8 +98,8 @@ Rejected: retiring semantic memory with the PG stack (agents use it every turn);
 
 - `ui/web` drops the `MEIVA_NODE_CHAT` / `frozenChat` split: `frozen-chat` becomes the
   single host transport.
-- `ui/app` (`urls.rs`) collapses the `:3000` / `:8000` pair into the single `:18280`
-  origin with an ordered fallback: `127.0.0.1:18280`, then Tailscale, then Cloudflare.
+- `ui/app` (`urls.rs`) collapses the `:3000` / `:8000` pair into the single `:8280`
+  origin with an ordered fallback: `127.0.0.1:8280`, then Tailscale, then Cloudflare.
 - `meizel` module boundaries and the 800-line file cap stay. Lints whose subject was
   retired above are pruned so the gate is one fast pass.
 
@@ -108,7 +110,7 @@ Rejected: a client-side feature flag per transport (it keeps both code paths ali
 Each Wave lands only after the previous one is live on all four machines.
 
 1. Host floor, single origin, supervision retirement. Helper PID re-adoption; the
-   `:18280` front door and the `ui/app` fallback chain; semantic memory and the merged
+   `:8280` front door and the `ui/app` fallback chain; semantic memory and the merged
    `browser` sidecar under `host_deploy`; wild agent LaunchAgents inventoried and brought
    under `ProcessSupervisor`; then `services/supervision`, `base/deploy`, `gate`,
    `converge`, `~/.meiva/source` and `~/.codex/staging` are deleted.

@@ -102,9 +102,9 @@ async def test_frontend_requests_stream_through_with_headers_and_cookies() -> No
             assert got.text == "GET /login?next=%2F||cookie=s=1"
             assert got.headers["content-security-policy"] == "default-src 'self'"
             assert len(got.headers.get_list("set-cookie")) == 2
-            posted = await client.post("/created", content=b"body")
-            assert posted.status_code == 201
-            assert posted.text.startswith("POST /created?|body")
+            # The frontend serves pages and assets only: a write method never reaches it.
+            for method in ("POST", "PUT", "PATCH", "DELETE"):
+                assert (await client.request(method, "/created")).status_code == 405
             head = await client.head("/")
             assert head.status_code == 200 and head.content == b""
 
