@@ -51,6 +51,7 @@ from base.daemon.schedules.sqlite_store import (
 )
 from base.db.sqlite.write import write_transaction
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
+from base.paths import repo_root
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules.contracts import (
@@ -336,6 +337,7 @@ def _build_service(
     m_runner = HostScheduleRunner[str](
         host=m_port,
         interpreter=Path(sys.executable),
+        source_root=repo_root(),
         launch_env=launch_env,
         now=lambda: datetime.now(UTC),
         process_control=SYSTEM_PROCESS_CONTROL,
@@ -350,6 +352,7 @@ def _build_service(
         a_runner = HostScheduleRunner[UUID](
             host=writes,
             interpreter=Path(sys.executable),
+            source_root=repo_root(),
             launch_env=launch_env,
             now=lambda: datetime.now(UTC),
             process_control=SYSTEM_PROCESS_CONTROL,

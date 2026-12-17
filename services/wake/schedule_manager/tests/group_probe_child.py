@@ -12,6 +12,9 @@ def main() -> None:
     mode = sys.argv[1]
     if mode == "noop":
         return
+    if mode == "sleeper":
+        time.sleep(30)
+        return
     if mode == "fork_sleeper":
         pid = os.fork()
         if pid == 0:
