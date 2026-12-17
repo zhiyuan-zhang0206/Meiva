@@ -60,7 +60,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     host_db_connection,
     upsert_local_agent_summary,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_registry import HostRegistry
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
     build_external_mcp_router,
@@ -74,6 +73,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls i
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
     provision,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,

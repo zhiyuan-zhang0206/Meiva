@@ -61,13 +61,6 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
 )
 from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.host_sdk import (
-    HostSDKServer,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.host_sdk_socket import (
-    host_sdk_socket_path,
-    serve_host_sdk,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_call_wire import (
     AGENT_CALL,
     AgentCall,
@@ -82,19 +75,26 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_rela
 from services.agent_runner.agent_host.invocation.host_runtime.provider_settings import (
     resolve_target_machine,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import (
+    HostSDKServer,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
+    host_sdk_socket_path,
+    serve_host_sdk,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
 )
 
-from .birth_fixture import (
+from ..birth_fixture import (
     CROSS_CHILD_ONE as _CHILD_ONE,
 )
-from .birth_fixture import (
+from ..birth_fixture import (
     CROSS_PARENT_ALIAS as _PARENT_ALIAS,
 )
-from .birth_fixture import (
+from ..birth_fixture import (
     two_node_birth_cluster as _two_node_cluster,
 )
 
@@ -344,7 +344,7 @@ def test_resolve_target_machine_aliases_and_refusals() -> None:
 
 
 async def test_cross_machine_fork_refused_cleanly(tmp_path: Path) -> None:
-    child_script = Path(__file__).with_name("sdk_tool_child.py")
+    child_script = Path(__file__).parent.parent / "sdk_tool_child.py"
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         str(child_script),

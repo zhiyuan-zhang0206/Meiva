@@ -20,10 +20,10 @@ The older `host_agents` table is never written. It stays so a release that preda
 registry can still open `host.db`.
 
 The code lives in `invocation/host_runtime/`: [`registry_store.py`](../../invocation/host_runtime/registry_store.py)
-(tables and SQL), [`host_registry.py`](../../invocation/host_runtime/host_registry.py) (typed
-rows and birth reservations), [`registry_import.py`](../../invocation/host_runtime/registry_import.py)
+(tables and SQL), [`host_registry.py`](../../invocation/host_runtime/registry/host_registry.py) (typed
+rows and birth reservations), [`registry_import.py`](../../invocation/host_runtime/registry/registry_import.py)
 (the startup import, which writes only host.db) and
-[`host_json_ops.py`](../../invocation/host_runtime/host_json_ops.py) (`shrink` and `export`, the
+[`host_json_ops.py`](../../invocation/host_runtime/registry/host_json_ops.py) (`shrink` and `export`, the
 only `host.json` writers).
 
 ## Reading and writing

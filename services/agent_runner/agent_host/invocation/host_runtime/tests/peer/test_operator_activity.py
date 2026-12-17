@@ -35,13 +35,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     SignedDocument,
     read_config,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_sdk import (
-    HostSDKServer,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.host_sdk_socket import (
-    host_sdk_socket_path,
-    serve_host_sdk,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
     OperatorActivity,
     WorkerIdentity,
@@ -54,6 +47,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
     provision,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import (
+    HostSDKServer,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
+    host_sdk_socket_path,
+    serve_host_sdk,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
@@ -62,7 +62,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
-from .birth_fixture import birth_fixture, birth_writer, fixture_registry
+from ..birth_fixture import birth_fixture, birth_writer, fixture_registry
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _SECOND_WORKER = UUID("0190a000-0000-7000-8000-000000000004")
@@ -571,7 +571,7 @@ async def _spawn_from_sdk_process(
 ) -> int:
     process = await asyncio.create_subprocess_exec(
         sys.executable,
-        str(Path(__file__).with_name("sdk_tool_child.py")),
+        str(Path(__file__).parent.parent / "sdk_tool_child.py"),
         str(sdk.path),
         str(claim.inbound.receipt.agent),
         stdin=asyncio.subprocess.PIPE,

@@ -16,9 +16,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.db.sqlite.write import read_transaction, write_transaction
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
-    live_operations,
-)
 from tests.integration.browser_http.node_fixture import (
     CLUSTER_TOKEN,
     GATEWAY_TOKEN,
@@ -35,6 +32,17 @@ _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
 _LOST_KEY = operator_key("operator-relay-lost-ack")
 _LIVE_AGENTS = "/api/chat/live/agents"
+_LIVE_OPERATIONS = (
+    "submit",
+    "stop",
+    "set_chat_visibility",
+    "advance_chat_seen",
+    "mark_chat_unread",
+    "clear_chat_unread",
+    "workspace_files",
+    "attachments",
+    "activity",
+)
 _LIVE_TARGET = _AGENT_ROUTE
 
 
@@ -179,7 +187,7 @@ def _assert_live(response: httpx.Response, *, alias: str | None = "42") -> None:
             "harness": "claude_code",
             "node": "mini",
             "status": "idling",
-            "capabilities": live_operations().model_dump(mode="json", exclude_none=True),
+            "capabilities": dict.fromkeys(_LIVE_OPERATIONS, True),
         }.items()
     )
 

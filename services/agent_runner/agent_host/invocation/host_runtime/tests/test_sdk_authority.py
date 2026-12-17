@@ -56,13 +56,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
     SignedDocument,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_sdk import (
-    HostSDKServer,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.host_sdk_socket import (
-    host_sdk_socket_path,
-    serve_host_sdk,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import (
     HostSteps,
 )
@@ -76,6 +69,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.provision import p
 from services.agent_runner.agent_host.invocation.host_runtime.quiesce import (
     QuiesceGate,
     quiesce_route,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import (
+    HostSDKServer,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
+    host_sdk_socket_path,
+    serve_host_sdk,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (

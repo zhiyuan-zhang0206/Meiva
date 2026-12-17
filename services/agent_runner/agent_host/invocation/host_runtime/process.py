@@ -34,9 +34,6 @@ from ..host_turn_types import HostTurnInput, HostTurnResult
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .capabilities.memory import semantic_memory
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
-from .host_registry import HostRegistry
-from .host_sdk import HostSDKServer
-from .host_sdk_socket import host_sdk_socket_path, serve_host_sdk
 from .interactions.activity import (
     HOST_ACTIVITY_PATH,
     HOST_ATTENTION_FOCUS_PATH,
@@ -70,8 +67,11 @@ from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
 from .provider_settings import harness_config, harness_configs_for, initial_known_principals
 from .provision import ProvisionedNode, ensure_placement_directory, provision, vault_memory_root
 from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
+from .registry.host_registry import HostRegistry
 from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
-from .schedules import ScheduleLaunch, machine_schedule_sender, start_host_schedules
+from .sdk.host_sdk import HostSDKServer
+from .sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
+from .sdk.schedules import ScheduleLaunch, machine_schedule_sender, start_host_schedules
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0

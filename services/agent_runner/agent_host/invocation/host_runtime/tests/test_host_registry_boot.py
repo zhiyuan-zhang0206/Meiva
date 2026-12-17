@@ -10,7 +10,9 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
-from services.agent_runner.agent_host.invocation.host_runtime.host_json_ops import shrink_host_json
+from services.agent_runner.agent_host.invocation.host_runtime.registry.host_json_ops import (
+    shrink_host_json,
+)
 
 from .birth_fixture import fixture_registry
 from .registry_fixture import legacy_home

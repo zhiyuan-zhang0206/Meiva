@@ -34,13 +34,6 @@ from base.sessions.backend import PtySessionBackend
 from base.sessions.pty.client import PtyClientConfig
 from base.sessions.pty.paths import service_socket_path
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.host_sdk import (
-    HostSDKServer,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.host_sdk_socket import (
-    host_sdk_socket_path,
-    serve_host_sdk,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
@@ -50,6 +43,13 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_acti
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
     LiveOperations,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk import (
+    HostSDKServer,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.host_sdk_socket import (
+    host_sdk_socket_path,
+    serve_host_sdk,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (

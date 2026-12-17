@@ -17,7 +17,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
 from services.agent_runner.agent_host.invocation.host_runtime.host_json import (
     HOST_BOOTSTRAP_FIELDS,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_json_ops import (
+from services.agent_runner.agent_host.invocation.host_runtime.registry.host_json_ops import (
     shrink_host_json,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
@@ -64,7 +64,7 @@ def test_only_the_operator_module_writes_files_in_host_runtime() -> None:
     ]
     assert sources
     assert [write for path in sources for write in _file_writes(path)] == []
-    assert _file_writes(_PACKAGE / _WRITER)
+    assert _file_writes(_PACKAGE / "registry" / _WRITER)
 
 
 def test_the_host_process_does_not_load_the_host_json_writer() -> None:
