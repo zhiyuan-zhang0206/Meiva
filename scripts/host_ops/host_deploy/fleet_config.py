@@ -20,6 +20,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
 )
 from services.agent_runner.host_deploy import PeerControllerConfig
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
+from services.agent_runner.host_deploy.plist import (
+    CloudflaredPathRule,
+    validate_cloudflared_path_rule,
+)
 
 from .fleet_services import FleetServices, parse_services
 
@@ -65,7 +69,11 @@ _LABEL_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 @dataclass(frozen=True, slots=True)
 class CloudflaredTarget:
-    """The public tunnel a host runs; every hostname routes to the single-origin port."""
+    """The public tunnel a host runs; each hostname routes to the single-origin port.
+
+    `path_rules` restricts a hostname to an ordered allowlist of path rules (everything else on that
+    hostname is a 404); a hostname without an entry sends every path to the single-origin port.
+    """
 
     bin: str
     tunnel: str
@@ -75,6 +83,7 @@ class CloudflaredTarget:
     access_team: str | None = None
     access_aud: tuple[str, ...] = ()
     protocol: str | None = None
+    path_rules: tuple[tuple[str, tuple[CloudflaredPathRule, ...]], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,6 +212,33 @@ def _str_tuple(value: object, *, field: str) -> tuple[str, ...]:
     return tuple(_require_non_empty_str(v, field=field) for v in value)
 
 
+def _parse_path_rules(
+    raw: object, *, prefix: str
+) -> tuple[tuple[str, tuple[CloudflaredPathRule, ...]], ...]:
+    """`{hostname: [{"path": "^...", "port": 8280}, ...]}`, order kept, each rule validated."""
+    if not is_object_dict(raw):
+        raise ValueError(f"{prefix} must be a JSON object")
+    parsed: list[tuple[str, tuple[CloudflaredPathRule, ...]]] = []
+    for hostname, rules in raw.items():
+        if not is_object_list(rules):
+            raise ValueError(f"{prefix}[{hostname!r}] must be a list")
+        host_rules: list[CloudflaredPathRule] = []
+        for index, rule in enumerate(rules):
+            where = f"{prefix}[{hostname!r}][{index}]"
+            if not is_object_dict(rule):
+                raise ValueError(f"{where} must be a JSON object")
+            if unknown := sorted(set(rule) - {"path", "port"}):
+                raise ValueError(f"Unknown keys in {where}: {', '.join(unknown)}")
+            parsed_rule = CloudflaredPathRule(
+                path=_require_non_empty_str(rule.get("path"), field=f"{where}.path"),
+                port=_require_port(rule.get("port"), field=f"{where}.port"),
+            )
+            validate_cloudflared_path_rule(hostname, parsed_rule)
+            host_rules.append(parsed_rule)
+        parsed.append((hostname, tuple(host_rules)))
+    return tuple(parsed)
+
+
 def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
     if not is_object_dict(cf):
         raise ValueError(f"{prefix} must be a JSON object")
@@ -216,6 +252,7 @@ def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
             "access_team",
             "access_aud",
             "protocol",
+            "path_rules",
         }
     ):
         raise ValueError(f"Unknown keys in {prefix}: {', '.join(unknown)}")
@@ -232,7 +269,10 @@ def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
         access_team=_opt_str(cf.get("access_team"), field=f"{prefix}.access_team"),
         access_aud=_str_tuple(cf.get("access_aud", []), field=f"{prefix}.access_aud"),
         protocol=_opt_str(cf.get("protocol"), field=f"{prefix}.protocol"),
+        path_rules=_parse_path_rules(cf.get("path_rules", {}), prefix=f"{prefix}.path_rules"),
     )
+    if unknown_hosts := sorted({name for name, _ in parsed.path_rules} - set(parsed.hostnames)):
+        raise ValueError(f"{prefix}.path_rules names unknown hostnames: {', '.join(unknown_hosts)}")
     if (parsed.access_team is None) != (not parsed.access_aud):
         raise ValueError(f"{prefix} access_team and access_aud must be set together")
     unsafe = (

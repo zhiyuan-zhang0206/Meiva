@@ -210,6 +210,7 @@ def plan_target(ops: Ops, target: FleetHostTarget) -> SingleOriginPlan:
             access_team=config.cloudflared.access_team,
             access_aud=config.cloudflared.access_aud,
             protocol=config.cloudflared.protocol,
+            path_rules=dict(config.cloudflared.path_rules),
         )
         cf_plist = render_cloudflared_plist(
             host_home=home,
