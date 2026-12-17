@@ -11,7 +11,6 @@ base/agents
 base/cluster
 base/config
 base/events/live
-base/telemetry/events/tests
 base/host/db_authority
 base/host/env
 base/host/net
