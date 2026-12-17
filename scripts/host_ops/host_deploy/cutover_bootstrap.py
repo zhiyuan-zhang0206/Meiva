@@ -422,7 +422,7 @@ def plan_target(
     agents = f"{home}/Library/LaunchAgents"
     # Without a fleet `services` block the binary units (LGTM, collector) are not ours to touch:
     # their legacy plists are neither discovered, retired nor re-rendered.
-    skip = frozenset() if services.enabled else BINARY_KINDS
+    skip: frozenset[str] = frozenset() if services.enabled else frozenset(BINARY_KINDS)
     found = _discover(ops, agents, target.node_name or target.name, skip=skip)
     refusal = lgtm_refusal(services, target.name, set(found))
     planned = {k: _plan_sidecar(target, home, k, v) for k, v in found.items()}
