@@ -18,7 +18,6 @@ def prepare_chat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMe
             picked_up_at=ctx.require_clock().now(),
             envelope_inputs=ctx.timestamp_policy(),
             expand_command=ctx.require_commands().expand,
-            gateway=lambda: ctx.gateway,
         )
     ]
 

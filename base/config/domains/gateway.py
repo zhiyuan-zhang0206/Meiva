@@ -35,19 +35,6 @@ class GatewaySettings(EnvSettings):
         },
     )
 
-    gateway_client_http_timeout_seconds: float = Field(
-        title="Gateway request timeout (seconds)",
-        default=20.0,
-        alias="MEIVA_GATEWAY_HTTP_TIMEOUT_SECONDS",
-        description="SDK -> Gateway HTTP connect/read timeout (seconds). Wide margin on purpose: spawn is non-idempotent, so a read timeout on a spawn that DID succeed would let the transport retry re-POST it and orphan a second agent.",
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     gateway_port: int = Field(
         title="Gateway port",
         default=8000,

@@ -54,7 +54,6 @@ def stateless_request() -> dict[str, object]:
                 "agent_id": None,
                 "context": {
                     "identity": {"agent_id": None, "owns_loop": True, "actor": None},
-                    "gateway_url": "http://gateway.invalid:8000",
                 },
                 "timeout_s": 1.0,
             }

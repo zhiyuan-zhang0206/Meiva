@@ -173,7 +173,6 @@ def test_child_surface_upgrade_loads_faces_without_reexecuting_surfaces() -> Non
 
 _NO_AGENT_CONTEXT = {
     "identity": {"agent_id": None, "owns_loop": True, "actor": None},
-    "gateway_url": "http://gateway.invalid:8000",
 }
 
 

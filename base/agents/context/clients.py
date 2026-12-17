@@ -11,8 +11,6 @@ from base.log import guard_default_logging, logger
 __all__ = ["ClientSet"]
 
 if TYPE_CHECKING:
-    import httpx
-
     from base.telemetry.delivery.pipeline import EventPipeline
     from base.telemetry.delivery.receipts import DrainResult
 
@@ -36,40 +34,17 @@ class ClientSet:
     def __init__(
         self,
         *,
-        gateway_url: str | Callable[[], str] | None = None,
-        gateway: Callable[[str], httpx.Client] | None = None,
         factories: Mapping[type[object], Callable[[], object]] | None = None,
         pipeline_factory: Callable[[], EventPipeline] | None = None,
     ) -> None:
         """`factories` maps an SDK client class to its configured zero-argument builder.
         The builder must return an instance of that class."""
         guard_default_logging()
-        self._gateway_url = gateway_url
-        self._gateway_factory = gateway
         self._lock = threading.RLock()
-        self._gateway: httpx.Client | None = None
         self._factories = dict(factories) if factories is not None else {}
         self._made: dict[Callable[..., object], object] = {}
         self._pipeline_factory = pipeline_factory
         self._event_pipeline: EventPipeline | None = None
-
-    # ── the three base clients ───────────────────────────────────────────
-
-    @property
-    def gateway_url(self) -> str | None:
-        """The explicitly supplied endpoint, resolved once on first use; None when absent."""
-        with self._lock:
-            if callable(self._gateway_url):
-                self._gateway_url = self._gateway_url()
-            return self._gateway_url
-
-    @property
-    def gateway(self) -> httpx.Client:
-        """The HTTP client for the gateway API, with this machine's bearer when it has one."""
-        with self._lock:
-            if self._gateway is None:
-                self._gateway = self._build_gateway()
-            return self._gateway
 
     # ── the SDK layer's own clients ──────────────────────────────────────
 
@@ -102,7 +77,7 @@ class ClientSet:
         producer behind the loguru event sink, which runs on whichever thread logs;
         that thread can be the one building the eager config chain (the timezone
         warning is logged from inside it) while the SDK thread holds the set lock in
-        `gateway`, waiting for that same build to finish. Taking the lock here would
+        `get`, waiting for that same build to finish. Taking the lock here would
         make the two wait on each other until the config wait bound expired."""
         pipeline = self._event_pipeline
         if pipeline is not None:
@@ -163,9 +138,6 @@ class ClientSet:
         with self._lock:
             owned: list[object] = list(reversed(self._made.values()))
             self._made.clear()
-            if self._gateway is not None:
-                owned.append(self._gateway)
-            self._gateway = None
         primary: BaseException | None = None
         with self._lock:
             pipeline = self._event_pipeline
@@ -193,13 +165,3 @@ class ClientSet:
 
         if primary is not None:
             raise primary
-
-    # ── builders ─────────────────────────────────────────────────────────
-
-    def _build_gateway(self) -> httpx.Client:
-        url = self.gateway_url
-        if url is None:
-            raise RuntimeError("this context has no gateway endpoint")
-        if self._gateway_factory is None:
-            raise RuntimeError("this context has no gateway client factory")
-        return self._gateway_factory(url)

@@ -16,8 +16,8 @@
 # - **`commands`**: the composer commands the host serves, which the claim node expands a chat
 #   inbound's `/name` through;
 # - **`identity`**: who the run acts as (`AgentIdentity`);
-# - **`clients`**: the lazily-built connections the process holds (SQL, Redis, gateway HTTP, and the
-#   SDK layer's own), closed with `close()`.
+# - **`clients`**: the lazily-built connections the process holds (SQL, Redis and the SDK layer's
+#   own), closed with `close()`.
 # - **`machine`**: the composition root's read-only machine identity, shared with its database,
 #   logger and event pipeline. It can be supplied without an agent or live clients;
 #   `require_machine()` rejects a context that did not receive one.
@@ -31,7 +31,7 @@
 # The exec child holds the same type. The host puts `describe()` of the turn's context in the exec
 # request envelope and the child builds its instance with `from_description()`, so agent code reads
 # the identity the host's turn carries (`meiva.context`). Only what is serializable and not secret
-# crosses (identity, the gateway endpoint); a connection the child needs it builds itself, on first
+# crosses (the identity); a connection the child needs it builds itself, on first
 # use, from its own settings and environment, and releases when the process ends.
 #
 # `frozen=True`: context is read-only during a run. If you need mutable state, split it into a
@@ -82,7 +82,6 @@ __all__ = [
 # The handle types are annotations only: the exec child builds this same type from its request
 # envelope, and its start must not import psycopg / redis / langchain for handles it never holds.
 if TYPE_CHECKING:
-    import httpx
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.runnables import RunnableConfig
 
@@ -417,11 +416,6 @@ class MeivaContext:
             return str(self.operation_ids.next_uid())
         return str(new_uuid(self.require_rng()))
 
-    @property
-    def gateway(self) -> httpx.Client:
-        """The HTTP client for the gateway API."""
-        return self.clients.gateway
-
     # meiva:note
     # The external-harness session this run submits its turn to. A missing engine is a
     # wiring defect — the run says it is on another harness and carries no way to reach
@@ -444,7 +438,6 @@ class MeivaContext:
         """The serializable, non-secret description an exec request envelope carries."""
         return {
             "identity": self.require_identity().describe(),
-            "gateway_url": self.clients.gateway_url,
         }
 
     @classmethod

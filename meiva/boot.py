@@ -25,8 +25,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import assert_never
 
-import httpx
-
 from base.agents.context import MeivaContext, deferred_event_bus
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
@@ -38,7 +36,7 @@ from base.api_contracts.caller_identity import CallerIdentity
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import MachineIdentityReader
-from base.cluster.machine.configured import ConfiguredMachineIdentity
+from base.cluster.machine.configured import ConfiguredMachineIdentity, MachineFields
 from base.config import ConfigBoot
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV
@@ -66,37 +64,6 @@ from meiva.sdk_surface.pure.plans.load_plan import (
 
 
 # meiva:note
-# The gateway endpoint of `config`, resolved when the first client asks for it: a root builds its
-# clients before the configuration has to be readable.
-def gateway_endpoint(config: ConfigBoot) -> Callable[[], str]:
-    def endpoint() -> str:
-        from base.cluster.machine import gateway_api_base
-
-        return gateway_api_base(config.view.gateway.gateway_url)
-
-    return endpoint
-
-
-def _gateway(url: str, *, config: ConfigBoot) -> httpx.Client:
-    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
-
-    from base.cluster.machine import gateway_bearer
-    from base.cluster.machine.boot import gateway_access_from_boot
-    from base.host.net.auth import bearer_header
-    from base.host.net.http_dial import transport_for_url
-
-    bearer = gateway_bearer(gateway_access_from_boot(config))
-    client = httpx.Client(
-        base_url=url,
-        timeout=httpx.Timeout(config.view.gateway.gateway_client_http_timeout_seconds),
-        headers=bearer_header(bearer),
-        transport=transport_for_url(url),
-    )
-    HTTPXClientInstrumentor.instrument_client(client)
-    return client
-
-
-# meiva:note
 # A process without a service lifespan closes sampling at interpreter exit.
 # `uninstall` unregisters that callback.
 def process_sampling_owner(
@@ -108,19 +75,89 @@ def process_sampling_owner(
 
 
 # meiva:note
-# The clients one SDK process owner builds from its prepared configuration. Nothing connects at
-# construction: every connection, the event pipeline and the MCP client set build on first use,
-# reading `config` then. The root names every owner the clients share: the `machine` identity it
-# also gives its logger and event pipeline, the `gateway_url` (a string or a resolver called on
-# first use) and, only when it holds one itself, a `database` factory. The SDK builds no database
-# or Redis client of its own: a set built here without a `database` has no SQL connection and no
-# Redis client to offer, and asking for one raises. `clients_over` derives the endpoint from the
-# configuration.
+# What the clients of one SDK process read, each on its first use: the clock its event pipeline
+# stamps with, the OTLP posture of that pipeline and the MCP request timeout. A root that holds
+# its environment builds them from that mapping (`from_environment`); nothing is read at
+# construction, so a root builds its clients before its configuration has to be readable.
+@dataclass(frozen=True, slots=True)
+class ClientInputs:
+    now: Callable[[], datetime]
+    otlp_enabled: Callable[[], bool]
+    otlp_endpoint: Callable[[], str]
+    mcp_connect_timeout_seconds: Callable[[], float]
+
+    @classmethod
+    def from_environment(cls, environment: Mapping[str, str]) -> ClientInputs:
+        def read[T](domain: str, name: str, kind: type[T]) -> T:
+            from base.config.environment_read import environment_field_reader
+
+            value = environment_field_reader(environment)(domain, name)
+            if not isinstance(value, kind):
+                raise TypeError(f"{domain}.{name} must be {kind.__name__}, got {value!r}")
+            return value
+
+        def now() -> datetime:
+            return environment_clock(environment).now()
+
+        def otlp_enabled() -> bool:
+            return read("observability", "telemetry_otlp_enabled", bool)
+
+        def otlp_endpoint() -> str:
+            return read("observability", "telemetry_otlp_endpoint", str)
+
+        def mcp_timeout() -> float:
+            return read("sandbox", "mcp_connect_timeout_seconds", float)
+
+        return cls(now, otlp_enabled, otlp_endpoint, mcp_timeout)
+
+    # meiva:note
+    # The same readers over a `ConfigBoot` a root that still owns one hands in (the exec child and
+    # the installation's settings surface); its overlays win over the raw environment.
+    @classmethod
+    def from_boot(cls, config: ConfigBoot) -> ClientInputs:
+        return cls(
+            now=lambda: Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS).now(),
+            otlp_enabled=lambda: config.view.observability.telemetry_otlp_enabled,
+            otlp_endpoint=lambda: config.view.observability.telemetry_otlp_endpoint,
+            mcp_connect_timeout_seconds=lambda: config.view.sandbox.mcp_connect_timeout_seconds,
+        )
+
+
+# meiva:note
+# The cluster clock of a root that holds its environment: the configured zone, authoritative only
+# when the environment sets `MEIVA_TIMEZONE`.
+def environment_clock(environment: Mapping[str, str]) -> Clock:
+    from base.clock.configuration import clock_config_from_general
+    from base.config.domains.general import GeneralSettings
+
+    general = GeneralSettings.from_environment(dict(environment))
+    return Clock(
+        clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in environment),
+        timers=SYSTEM_TIMERS,
+    )
+
+
+# meiva:note
+# The machine identity of a root that holds its environment, read from that mapping's
+# `GeneralSettings` at each field's first read.
+def environment_machine(environment: Mapping[str, str]) -> ConfiguredMachineIdentity:
+    def general() -> MachineFields:
+        from base.config.domains.general import GeneralSettings
+
+        return GeneralSettings.from_environment(dict(environment))
+
+    return ConfiguredMachineIdentity(general)
+
+
+# meiva:note
+# The clients one SDK process owner builds from its inputs. Nothing connects at construction: the
+# event pipeline and the MCP client set build on first use, reading `inputs` then. The root names
+# the owners the clients share: the `machine` identity it also gives its logger and event pipeline,
+# the `home` and the generator. The SDK builds no database or Redis client of its own.
 def process_clients(
     *,
-    config: ConfigBoot,
+    inputs: ClientInputs,
     machine: MachineIdentityReader,
-    gateway_url: str | Callable[[], str] | None,
     home: Path | None = None,
     rng: random.SystemRandom | None = None,
 ) -> ClientSet:
@@ -131,9 +168,9 @@ def process_clients(
         return build_pipeline(
             machine=machine,
             home=home if home is not None else resolve_meiva_home(),
-            now=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS).now,
-            otlp_enabled=lambda: config.view.observability.telemetry_otlp_enabled,
-            otlp_endpoint=lambda: config.view.observability.telemetry_otlp_endpoint,
+            now=inputs.now,
+            otlp_enabled=inputs.otlp_enabled,
+            otlp_endpoint=inputs.otlp_endpoint,
             rng=rng if rng is not None else _new_rng(),
         )
 
@@ -144,43 +181,18 @@ def process_clients(
 
         return McpClients.for_home(
             home if home is not None else resolve_meiva_home(),
-            config.view.sandbox.mcp_connect_timeout_seconds,
+            inputs.mcp_connect_timeout_seconds(),
             timers=SYSTEM_TIMERS,
             environ=os.environ,
         )
 
-    return ClientSet(
-        gateway_url=gateway_url,
-        pipeline_factory=pipeline,
-        gateway=lambda url: _gateway(url, config=config),
-        factories={McpClients: mcp_clients},
-    )
+    return ClientSet(pipeline_factory=pipeline, factories={McpClients: mcp_clients})
 
 
 # meiva:note
-# The clients of a root over its configuration and machine identity: the gateway endpoint derives
-# from the configuration. A root that still holds its own database factory hands it over here.
-def clients_over(
-    config: ConfigBoot,
-    machine: MachineIdentityReader,
-    *,
-    home: Path | None = None,
-    rng: random.SystemRandom | None = None,
-) -> ClientSet:
-    return process_clients(
-        config=config,
-        machine=machine,
-        gateway_url=gateway_endpoint(config),
-        home=home,
-        rng=rng,
-    )
-
-
-# meiva:note
-# The clients of a root that owns nothing but its configuration and its machine identity: the
-# gateway endpoint derives from them, and the set carries no database.
+# The clients of a root that holds a `ConfigBoot` and its machine identity.
 def derived_clients(config: ConfigBoot, machine: MachineIdentityReader) -> ClientSet:
-    return clients_over(config, machine)
+    return process_clients(inputs=ClientInputs.from_boot(config), machine=machine)
 
 
 def context_from_description(
@@ -189,18 +201,11 @@ def context_from_description(
     config: ConfigBoot,
     original_incarnation: RuntimeIncarnation | None = None,
 ) -> MeivaContext:
-    gateway_url = description["gateway_url"]
-    if gateway_url is not None and not isinstance(gateway_url, str):
-        raise TypeError(f"context description gateway_url must be a str or None: {gateway_url!r}")
     machine = ConfiguredMachineIdentity(config)
     return MeivaContext.from_description(
         description,
         environ=config.process_environment(),
-        clients=process_clients(
-            config=config,
-            machine=machine,
-            gateway_url=gateway_url,
-        ),
+        clients=derived_clients(config, machine),
         machine=machine,
         original_incarnation=original_incarnation,
     )
@@ -211,17 +216,22 @@ def launch_agent_id(env: Mapping[str, str]) -> int | None:
     return None if raw is None else int(raw)
 
 
-def launched_context(*, env: Mapping[str, str], config: ConfigBoot) -> MeivaContext | None:
+# meiva:note
+# The context of a process the host launched, built from its launch environment `env` alone: its
+# identity, harness, machine, clock and clients all read that mapping. A root that runs the harness
+# dotenv pass does so before it calls this.
+def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
     guard_default_logging()
     agent_id = launch_agent_id(env)
     schedule_id = env.get("MEIVA_SCHEDULE_ID")
     if agent_id is None and schedule_id is None:
         return None
-    if not config.prepared:
-        config.read_process_environment()
     from base.paths.home import resolve_meiva_home
 
-    machine = ConfiguredMachineIdentity(config)
+    # The configuration this process was launched with: later writes to the live environment
+    # (which `environ` still carries for the processes this one starts) do not reconfigure it.
+    launch = dict(env)
+    machine = environment_machine(launch)
     raw_harness = env.get("MEIVA_HARNESS", "").strip()
     harness = Harness(raw_harness) if raw_harness in set(Harness) else Harness.MEIVA
     rng = _new_rng()
@@ -232,9 +242,9 @@ def launched_context(*, env: Mapping[str, str], config: ConfigBoot) -> MeivaCont
             actor=None if schedule_id is None else f"schedule:{int(schedule_id)}",
         ),
         harness=harness,
-        clients=derived_clients(config, machine),
+        clients=process_clients(inputs=ClientInputs.from_environment(launch), machine=machine),
         machine=machine,
-        clock_factory=lambda: Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
+        clock_factory=lambda: environment_clock(launch),
         bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
         user_home=Path.home(),
         meiva_home=resolve_meiva_home(),
@@ -389,7 +399,7 @@ def ensure_plugins_loaded(
         settle_installed(plan.step, context, home=home)
         return
     if plan.prepare_launched:
-        context, config = _prepare_launched_context(env)
+        context = _prepare_launched_context(env)
     disabled = process_disable_entries()
     _apply_disable(disabled)
     _sdk_install.mark_load_attempt()
@@ -513,7 +523,7 @@ def _load_inputs(
         clock = context.require_clock()
     else:
         clock = Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS)
-    catalog = build_sdk_model_catalog(home, config, clients, machine)
+    catalog = build_sdk_model_catalog(home, clients, machine)
     sampling = process_sampling_owner(
         context.rng if context is not None and context.rng is not None else _new_rng(),
         environ=config.process_environment(),
@@ -621,15 +631,14 @@ def _bind_installed_catalog(context: MeivaContext | None) -> None:
             process_context.bind_context(replace(context, catalog=catalog))
 
 
-def _prepare_launched_context(env: Mapping[str, str]) -> tuple[MeivaContext, ConfigBoot]:
-    config = ConfigBoot()
-    context = launched_context(env=env, config=config)
+def _prepare_launched_context(env: Mapping[str, str]) -> MeivaContext:
+    context = launched_context(env=env)
     if context is None:
         raise RuntimeError("launched process identity disappeared during SDK initialization")
 
     atexit.register(context.clients.close)
     process_context.bind_context(context)
-    return context, config
+    return context
 
 
 def is_launched_process() -> bool:
@@ -672,9 +681,7 @@ def maybe_load_plugins_for_missing(name: str) -> bool:
 
 def bind_launched_context() -> MeivaContext | None:
     guard_default_logging()
-    env = os.environ
-    config = ConfigBoot()
-    launched = launched_context(env=env, config=config)
+    launched = launched_context(env=os.environ)
     if launched is None:
         return None
     process_context.bind_context(launched)

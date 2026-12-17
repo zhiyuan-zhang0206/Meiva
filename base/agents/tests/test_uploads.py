@@ -1,4 +1,4 @@
-"""base.agents.upload_delivery.paths — url <-> path mapping + traversal-safe resolution + base64.
+"""base.agents.upload_delivery.paths — url <-> path mapping + traversal-safe resolution.
 
 Pure unit (no DB / no gateway). The traversal guard is security-critical: a
 crafted image reference must never resolve outside the agent's upload dir.
@@ -6,10 +6,8 @@ crafted image reference must never resolve outside the agent's upload dir.
 
 from __future__ import annotations
 
-import base64
 from pathlib import Path
 
-import httpx
 import pytest
 
 from base.agents.messages.inbound_images import image_mime_for, parse_upload_url
@@ -85,51 +83,6 @@ class TestImageMime:
         assert image_mime_for("a.pdf") is None
         assert image_mime_for("a.txt") is None
         assert image_mime_for("noext") is None
-
-
-class TestFetchUploadB64:
-    def test_fetches_and_encodes(self) -> None:
-        raw = b"\x89PNG\r\n\x1a\n" + b"pixels"
-        seen: list[httpx.Request] = []
-
-        def answer(request: httpx.Request) -> httpx.Response:
-            seen.append(request)
-            return httpx.Response(200, content=raw)
-
-        with httpx.Client(
-            base_url="http://gw.test:8000",
-            headers={"Authorization": "Bearer test-value"},
-            transport=httpx.MockTransport(answer),
-        ) as client:
-            mime, b64 = paths.fetch_upload_b64(7, "shot.png", client=lambda: client)
-        assert mime == "image/png"
-        assert base64.standard_b64decode(b64) == raw
-        assert str(seen[0].url) == "http://gw.test:8000/api/agents/7/uploads/shot.png"
-        assert seen[0].headers["Authorization"] == "Bearer test-value"
-        assert seen[0].extensions["timeout"] == dict.fromkeys(
-            ("connect", "read", "write", "pool"), 15.0
-        )
-
-    def test_non_image_raises(self) -> None:
-        def unexpected(request: httpx.Request) -> httpx.Response:
-            raise AssertionError(f"must not fetch {request.url}")
-
-        with (
-            httpx.Client(transport=httpx.MockTransport(unexpected)) as client,
-            pytest.raises(ValueError, match="not a recognized image"),
-        ):
-            paths.fetch_upload_b64(7, "notes.txt", client=lambda: client)
-
-    def test_missing_upload_raises_oserror(self) -> None:
-        with (
-            httpx.Client(
-                base_url="http://gw.test:8000",
-                transport=httpx.MockTransport(lambda _request: httpx.Response(404)),
-            ) as client,
-            pytest.raises(OSError, match="404") as failure,
-        ):
-            paths.fetch_upload_b64(7, "gone.png", client=lambda: client)
-        assert isinstance(failure.value.__cause__, httpx.HTTPStatusError)
 
 
 def test_upload_url_roundtrips() -> None:

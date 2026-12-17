@@ -73,12 +73,13 @@ def test_a_missing_name_on_an_installed_process_loads_nothing() -> None:
         assert boot.maybe_load_plugins_for_missing("memory") is False
 
 
-def test_an_owned_boot_carries_the_roots_of_its_configuration() -> None:
-    config = snapshot_process_config()
-    owned = boot_external.own_external_process(config)
+def test_an_owned_boot_carries_the_roots_of_its_environment() -> None:
+    environ = {"MEIVA_MACHINE_NAME": "attach-box"}
+    owned = boot_external.own_external_process(environ)
     try:
         assert isinstance(owned, boot_external.OwnedBoot)
-        assert owned.config is config
+        assert owned.environ is environ
+        assert owned.machine.name() == "attach-box"
         assert owned.new_context().clients is owned.clients
         assert owned.new_context().require_machine() is owned.machine
         assert owned.new_context().require_clock() is owned.clock
@@ -90,7 +91,7 @@ def test_an_owned_boot_carries_the_roots_of_its_configuration() -> None:
 # An attachment draws its identifiers from the operating system's generator and carries the two
 # homes its boot read once, so nothing it runs reads them again.
 def test_an_attachment_context_carries_the_homes_and_the_system_generator_of_its_boot() -> None:
-    owned = boot_external.own_external_process(snapshot_process_config())
+    owned = boot_external.own_external_process(os.environ)
     try:
         context = owned.new_context()
         assert context.require_user_home() == Path.home()
@@ -104,7 +105,7 @@ def test_an_attachment_context_carries_the_homes_and_the_system_generator_of_its
 # An attachment's bus is built when its context first needs one, over the boot's configuration, and
 # every context of the boot answers that one bus.
 def test_an_attachment_context_builds_the_boots_one_event_bus_on_first_read() -> None:
-    owned = boot_external.own_external_process(snapshot_process_config())
+    owned = boot_external.own_external_process(os.environ)
     try:
         context = owned.new_context()
         assert context.require_environ() is os.environ
@@ -123,8 +124,7 @@ def test_an_attachment_context_builds_the_boots_one_event_bus_on_first_read() ->
 def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_owner_uses(
     unit_home: Path,
 ) -> None:
-    config = snapshot_process_config()
-    context = boot.launched_context(env={"MEIVA_AGENT_ID": "7"}, config=config)
+    context = boot.launched_context(env={"MEIVA_AGENT_ID": "7"})
     assert context is not None
     assert context.require_user_home() == Path.home()
     assert context.require_meiva_home() == unit_home
@@ -137,7 +137,7 @@ def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_own
     try:
         boot.ensure_plugins_loaded(
             surface=False,
-            config=config,
+            config=snapshot_process_config(),
             context=context,
             clients=context.clients,
             validate_state=_accept_state,
@@ -164,8 +164,7 @@ def test_a_borrowed_boot_takes_the_machine_of_the_bound_context(
 def test_an_attachment_is_dated_by_the_clock_of_what_it_boots_from(
     machine_identity: MachineIdentityReader,
 ) -> None:
-    config = snapshot_process_config()
-    owned = boot_external.own_external_process(config)
+    owned = boot_external.own_external_process(os.environ)
     try:
         assert attachment_clock(None, owned) is owned.clock
     finally:

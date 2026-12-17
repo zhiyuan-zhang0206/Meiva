@@ -17,26 +17,11 @@
 
 from __future__ import annotations
 
-import base64
-from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol
 from urllib.parse import quote
 
-from base.agents.messages.inbound_images import image_mime_for
 from base.paths import workspace_path
 from base.paths.private_dir import ensure_private_dir
-
-
-class UploadResponse(Protocol):
-    @property
-    def content(self) -> bytes: ...
-
-    def raise_for_status(self) -> object: ...
-
-
-class UploadClient(Protocol):
-    def get(self, url: str, *, timeout: float) -> UploadResponse: ...
 
 
 def agent_upload_dir(agent_id: int, *, root: Path, create: bool = True) -> Path:
@@ -83,28 +68,6 @@ def resolve_upload_path(directory: Path, name: str) -> Path:
     if target == base or not target.is_relative_to(base):
         raise ValueError(f"upload name {name!r} escapes the upload directory {base}")
     return target
-
-
-# meiva:note
-# Fetch a historical native-image upload from the gateway over HTTP and return
-# (mime_type, base64_ascii). Only an inbound queued with an `image_url` block before
-# uploads unified onto file delivery still names one; nothing writes such a block now.
-# meiva:link base/agents/upload_delivery/docs/storage.md
-def fetch_upload_b64(
-    agent_id: int, name: str, *, client: Callable[[], UploadClient]
-) -> tuple[str, str]:
-    mime = image_mime_for(name)
-    if mime is None:
-        raise ValueError(f"upload {name!r} is not a recognized image type")
-    import httpx
-
-    url = f"/api/agents/{agent_id}/uploads/{name}"
-    try:
-        resp = client().get(url, timeout=15.0)
-        resp.raise_for_status()
-    except httpx.HTTPError as exc:
-        raise OSError(f"fetch upload {url!r} failed: {exc}") from exc
-    return mime, base64.standard_b64encode(resp.content).decode("ascii")
 
 
 # ── upload limits (audit round-2 security P1-2) ─────────────────────────────
