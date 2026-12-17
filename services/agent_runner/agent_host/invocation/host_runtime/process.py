@@ -23,6 +23,7 @@ from services.agent_runner.browser_http.server import (
     BrowserListenerConfig,
     maybe_start_browser_server,
 )
+from services.agent_runner.tailscale_keeper.keeper import health_extra
 
 from ..agent_message_delivery import AgentMessageDelivery
 from ..agent_message_http import unconfigured_exchange
@@ -628,14 +629,12 @@ async def _run_live_services(
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
             extra_routes=extra_routes,
+            extra=partial(health_extra, home, process.clock.now),
         )
         _ = listeners.push_async_callback(stop_health_server, server)
-        browser_cfg = (
-            None
-            if process.browser is None
-            else replace(
-                process.browser, extra_routers=(*process.browser.extra_routers, mcp_router)
-            )
+        browser = process.browser
+        browser_cfg = browser and replace(
+            browser, extra_routers=(*browser.extra_routers, mcp_router)
         )
         await maybe_start_browser_server(
             tasks, listeners, browser_cfg, extra_routes, clock=process.clock
