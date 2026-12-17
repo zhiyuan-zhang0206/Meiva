@@ -426,17 +426,7 @@ def render_cloudflared_config(
     is bypassed.
     """
     rules = dict(path_rules or {})
-    if not hostnames:
-        raise ValueError("cloudflared needs at least one hostname")
-    if not (1 <= origin_port <= 65535):
-        raise ValueError(f"Invalid origin_port: {origin_port}")
-    if (access_team is None) != (not access_aud):
-        raise ValueError("cloudflared access needs both a team name and audience tags")
-    for value in (tunnel, *hostnames, *([access_team] if access_team else []), *access_aud):
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
-            raise ValueError(f"Unsafe cloudflared value: {value!r}")
-    if protocol is not None and protocol not in {"auto", "http2", "quic"}:
-        raise ValueError(f"Invalid cloudflared protocol: {protocol!r}")
+    _check_cloudflared(tunnel, hostnames, origin_port, access_team, access_aud, protocol, rules)
     lines = [f"tunnel: {tunnel}", f"credentials-file: {credentials_file}"]
     if protocol is not None:
         lines.append(f"protocol: {protocol}")
@@ -448,12 +438,43 @@ def render_cloudflared_config(
             f"    teamName: {access_team}",
         ]
         lines += ["    audTag:", *(f"      - {tag}" for tag in access_aud)]
+    lines += _cloudflared_ingress(hostnames, origin_port, rules)
+    return "\n".join(lines) + "\n"
+
+
+def _check_cloudflared(
+    tunnel: str,
+    hostnames: Sequence[str],
+    origin_port: int,
+    access_team: str | None,
+    access_aud: Sequence[str],
+    protocol: str | None,
+    rules: Mapping[str, Sequence[CloudflaredPathRule]],
+) -> None:
+    if not hostnames:
+        raise ValueError("cloudflared needs at least one hostname")
+    if not (1 <= origin_port <= 65535):
+        raise ValueError(f"Invalid origin_port: {origin_port}")
+    if (access_team is None) != (not access_aud):
+        raise ValueError("cloudflared access needs both a team name and audience tags")
+    for value in (tunnel, *hostnames, *([access_team] if access_team else []), *access_aud):
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
+            raise ValueError(f"Unsafe cloudflared value: {value!r}")
+    if protocol is not None and protocol not in {"auto", "http2", "quic"}:
+        raise ValueError(f"Invalid cloudflared protocol: {protocol!r}")
     if unknown := sorted(set(rules) - set(hostnames)):
         raise ValueError(f"cloudflared path rules name unknown hostnames: {', '.join(unknown)}")
     for hostname, host_rules in rules.items():
         for rule in host_rules:
             validate_cloudflared_path_rule(hostname, rule)
-    lines.append("ingress:")
+
+
+def _cloudflared_ingress(
+    hostnames: Sequence[str],
+    origin_port: int,
+    rules: Mapping[str, Sequence[CloudflaredPathRule]],
+) -> list[str]:
+    lines = ["ingress:"]
     for hostname in hostnames:
         if hostname not in rules:
             lines += [f"  - hostname: {hostname}", f"    service: http://127.0.0.1:{origin_port}"]
@@ -465,8 +486,7 @@ def render_cloudflared_config(
                 f"    service: http://127.0.0.1:{rule.port}",
             ]
         lines += [f"  - hostname: {hostname}", "    service: http_status:404"]
-    lines.append("  - service: http_status:404")
-    return "\n".join(lines) + "\n"
+    return [*lines, "  - service: http_status:404"]
 
 
 def render_cloudflared_plist(
