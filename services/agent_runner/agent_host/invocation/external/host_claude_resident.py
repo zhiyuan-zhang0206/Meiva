@@ -25,9 +25,13 @@ from base.lm.harness.base_session import SessionClock
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_TURN_KIND,
+    HARNESS_TURN_PRINCIPAL,
+)
+from services.agent_runner.agent_host.invocation.provider.claude_record import ClaudeHostRecord
 from services.agent_runner.agent_host.invocation.provider.claude_resident import (
     RESIDENT_UNAVAILABLE,
-    BackgroundReport,
     HostClaudeResident,
     claude_resident,
 )
@@ -46,16 +50,6 @@ from services.agent_runner.agent_host.invocation.provider.work_steps import Prov
 from .resident_policy import ResidentPolicy, ResidentState, evictions
 
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
-
-
-def background_input_text(text: str) -> str:
-    said = text or "(That turn produced no text.)"
-    return (
-        "Background work you started in this session has finished. Your session already read the "
-        "report and answered it in a turn of its own that nobody else saw:\n\n"
-        f"{said}\n\n"
-        "If the user should know the outcome, tell them now; otherwise continue the work it unblocks."
-    )
 
 
 def background_stopped_text(items: tuple[BackgroundItem, ...]) -> str:
@@ -214,29 +208,48 @@ class HostClaudeResidents:
         await self.sweep()
         return resident
 
-    async def _report(self, agent: UUID, generation: int, report: BackgroundReport) -> None:
-        content = background_input_text(report.text)
-        digest = sha256(content.encode()).hexdigest()[:16]
-        key = OperationKey(f"claude-background:{report.session_id}:{report.record_end}:{digest}")
-        await self._send(agent, generation, key, content)
+    async def _report(self, agent: UUID, generation: int, record: ClaudeHostRecord) -> None:
+        key = OperationKey(f"claude-harness-turn:{record.session_id}:{record.start}")
+        principal = OriginPrincipal(HARNESS_TURN_PRINCIPAL)
+        await self._send(
+            agent, generation, key, principal, HARNESS_TURN_KIND, record.model_dump_json()
+        )
 
-    async def _send(self, agent: UUID, generation: int, key: OperationKey, content: str) -> None:
+    async def _send(
+        self,
+        agent: UUID,
+        generation: int,
+        key: OperationKey,
+        principal: OriginPrincipal,
+        kind: str,
+        content: str,
+    ) -> None:
         try:
-            await asyncio.to_thread(self._deliver, agent, generation, key, content)
+            await asyncio.to_thread(self._deliver, agent, generation, key, principal, kind, content)
         except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
-            logger.opt(exception=True).warning("Claude background note could not reach the inbox")
+            logger.opt(exception=True).warning("Claude {} could not reach the inbox", kind)
 
-    def _deliver(self, agent: UUID, generation: int, key: OperationKey, content: str) -> None:
+    def _deliver(
+        self,
+        agent: UUID,
+        generation: int,
+        key: OperationKey,
+        principal: OriginPrincipal,
+        kind: str,
+        content: str,
+    ) -> None:
+        harness = kind == HARNESS_TURN_KIND
         with self._writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable or state.placement.generation != generation:
-                raise NotCurrentHostError("Claude background reply needs the current owner")
+                raise NotCurrentHostError("Claude resident input needs the current owner")
             request = InboundRequest(
                 agent=agent,
                 routed_generation=generation,
-                principal=OriginPrincipal("system"),
+                principal=principal,
                 operation_key=key,
-                kind="chat",
-                content=content,
+                kind=kind,
+                content="" if harness else content,
+                payload_json=content if harness else None,
             )
             receipt = sqlite_store.read_receipt(conn, agent, request.principal, key)
             decision = decide_inbound(receipt, request, host_generation=generation)
@@ -275,7 +288,8 @@ class HostClaudeResidents:
                 content = background_stopped_text(stopped)
                 digest = sha256(content.encode()).hexdigest()[:16]
                 key = OperationKey(f"claude-stopped:{resident.session_id}:{digest}")
-                await self._send(agent, resident.generation, key, content)
+                principal = OriginPrincipal("system")
+                await self._send(agent, resident.generation, key, principal, "chat", content)
         finally:
             if self._closing.get(agent) is asyncio.current_task():
                 del self._closing[agent]

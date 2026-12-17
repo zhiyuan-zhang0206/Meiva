@@ -52,6 +52,13 @@ fresh CLI on the same record and the input is delivered there. A timeout,
 interruption, disconnect or provider failure after dispatch requires
 reconciliation, and the resident is closed.
 
+A turn the CLI starts by itself, over a finished background task or a fired
+timer, carries no input of ours. The resident proves it from the record and the
+host admits it as a `harness_turn` inbox row from principal `harness` whose
+payload is the proof; the adapter settles that row from the proof without
+delivering anything, so its answer is published once, as a reply-only turn. See
+[background tasks](../claude/docs/background-tasks.md#outliving-a-host-turn).
+
 The owner adapter also requires Claude's JSONL evidence for the input and closing
 row. Before resuming it checks the previous local proof, when present, and
 captures the known record's byte floor, file identity, and a small boundary

@@ -96,15 +96,19 @@ Every host turn of a Claude agent runs in the agent's one resident CLI (`HostCla
 `HostClaudeResidents` in `external/host_claude_resident.py`). The turn settles and the process stays,
 so the work above keeps running and its reports arrive in the same process:
 
-- **Reports.** The CLI's own turn over a finished task or a fired timer (above) is answered inside the
-  process and nobody else saw it. Its text is written to the agent's inbox as a `system` chat input
-  that says what the session already answered, so the agent's next foreground turn tells the user
-  what matters. A notification the CLI did not answer is not written: only a turn the CLI completed
-  is. The operation key is the session id, the record offset and a digest of the text, so a retried
-  write is a duplicate, not a second input.
+- **Reports.** The CLI's own turn over a finished task or a fired timer (above) is a host turn like
+  any other. Once it closes, the resident proves it from the record (`prove_harness_turn` in
+  `provider/claude_record.py`): the rows after the floor captured when the previous turn settled,
+  up to the first main-chain row that ends a turn, with no input the host delivered among them.
+  The proof is written to the agent's inbox as a `harness_turn` row from principal `harness`, with
+  empty content and the proof as its payload. The row is admitted in order like any input but is
+  never delivered to the model: the adapter settles it from the proof
+  (`harness_turn_result` in `external/host_record.py`), so the answer appears once, as a reply-only
+  turn. A notification the CLI did not answer writes nothing. The operation key is the session id
+  and the record offset, so a retried write is a duplicate, not a second turn.
 - **Inputs.** A foreground input for the same agent generation, session and CLI shape is delivered to
-  the resident, after any turn the CLI is running by itself, and proved from the record floor
-  captured before the delivery, like any other host turn. A resident that cannot take it is closed
+  the resident after any turn the CLI is running by itself, and proved from the record floor
+  captured before the delivery, so an input racing the CLI's own turn has a proof of its own. A resident that cannot take it is closed
   and the input starts a fresh process on the same session.
 - **End.** The policy and causes are in [background work](../../docs/background-work.md#when-a-cli-process-is-closed).
   A CLI that dies ends its resident at once, so its work stops counting as the agent's schedule

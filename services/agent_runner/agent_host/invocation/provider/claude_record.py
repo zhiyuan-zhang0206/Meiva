@@ -42,10 +42,15 @@ from .work_record import project_work_record
 class ClaudeHostRecordError(RuntimeError): ...
 
 
+def _is_input(origin: str) -> bool:
+    return origin == "input"
+
+
 class ClaudeHostRecord(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 
     version: Literal[1] = 1
+    origin: Literal["input", "harness"] = Field(default="input", exclude_if=_is_input)
     session_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     turn_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     input_keys: tuple[str, ...] = Field(default=(), exclude_if=not_)
@@ -101,6 +106,61 @@ def prove_host_turn(
     )
 
 
+def harness_turn_id(session: str, start: int) -> str:
+    """The provider turn identity of a turn the CLI ran by itself from record offset `start`."""
+    return key_uuid(f"meiva.claude-harness-turn.v1:{session}:{start}")
+
+
+# meiva:note
+# A turn the CLI ran by itself has no input row: its span runs from the record floor the resident
+# held before the turn to the first main-chain row that ends a turn. The span must not carry a user
+# row of an input the host delivered (`delivered`), since that turn is proved on its own.
+# meiva:link base/lm/harness/claude/docs/background-tasks.md
+def prove_harness_turn(
+    home: Path,
+    workspace: Path,
+    session: str,
+    *,
+    floor: ClaudeRecordFloor | None,
+    delivered: frozenset[str] = frozenset(),
+) -> ClaudeHostRecord:
+    data = read_claude_record_append(
+        home, workspace, session, floor=floor, max_bytes=MAX_BLOCK_BYTES
+    )
+    if isinstance(data, LocatorMiss):
+        raise ClaudeHostRecordError(f"Claude appended record could not be verified: {data.reason}")
+    rows = jsonl_rows(data)
+    if isinstance(rows, Indeterminate):
+        raise ClaudeHostRecordError("Claude appended record cannot be decoded")
+    for row in rows:
+        fields = row.fields
+        if fields.get("type") == "user" and fields.get("uuid") in delivered:
+            raise ClaudeHostRecordError("Claude turn of its own carries a delivered input")
+        if _ends_turn(row, session):
+            start = floor.offset if floor is not None else 0
+            stop = fields.get("uuid")
+            if not isinstance(stop, str) or not stop:
+                raise ClaudeHostRecordError("Claude closing row has no identity")
+            return ClaudeHostRecord(
+                origin="harness",
+                session_id=session,
+                turn_id=harness_turn_id(session, start),
+                stop_id=stop,
+                start=start,
+                end=start + row.end,
+                digest=sha256(data[: row.end]).hexdigest(),
+            )
+    raise ClaudeHostRecordError("Claude record does not close the turn of its own")
+
+
+def _ends_turn(row: RecordRow, session: str) -> bool:
+    fields = row.fields
+    if fields.get("sessionId") != session or fields.get("isSidechain") is not False:
+        return False
+    _, entries = parse_row(ParseState(), fields, line=row.offset)
+    return any(isinstance(entry, TurnEnd) for entry in entries)
+
+
 def read_host_reply(home: Path, workspace: Path, evidence: ClaudeHostRecord) -> str:
     rows = _sealed_rows(home, workspace, evidence)
     return _reply_text(rows, evidence, _stop_message(rows[-1], evidence))
@@ -116,7 +176,7 @@ def read_claude_input_timestamp(
     home: Path, workspace: Path, evidence: ClaudeHostRecord, input_key: str
 ) -> str | None:
     rows = _sealed_rows(home, workspace, evidence)
-    anchor = _sealed_input(rows, evidence, input_key)
+    anchor = None if evidence.origin == "harness" else _sealed_input(rows, evidence, input_key)
     if anchor is None:
         return None
     row = next(row for row in rows if row.offset == anchor.offset)
@@ -134,7 +194,9 @@ def read_claude_reply_with_work(
 ) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
     rows = _sealed_rows(home, workspace, evidence)
     body = public_text(_reply_text(rows, evidence, _stop_message(rows[-1], evidence)))
-    if evidence.input_keys and input_key != evidence.input_keys[0]:
+    if evidence.origin == "harness" or (
+        evidence.input_keys and input_key != evidence.input_keys[0]
+    ):
         return None
     anchor = _sealed_input(rows, evidence, input_key)
     if anchor is None:
@@ -216,10 +278,10 @@ def _stop_message(stop: RecordRow, evidence: ClaudeHostRecord) -> str:
 
 def _reply_text(rows: Sequence[RecordRow], evidence: ClaudeHostRecord, message_id: str) -> str:
     texts: list[str] = []
-    seen_input = False
+    seen_input = evidence.origin == "harness"
     for row in rows:
         fields = row.fields
-        if fields.get("uuid") == evidence.turn_id:
+        if evidence.origin == "input" and fields.get("uuid") == evidence.turn_id:
             seen_input = (
                 fields.get("type") == "user" and fields.get("sessionId") == evidence.session_id
             )

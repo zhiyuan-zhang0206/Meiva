@@ -507,6 +507,13 @@ _BACKGROUND_FIXTURES = {
         "release-background-fixture",
         "background fixture done",
     ),
+    "fixture held background task": (
+        "held-fixture",
+        "local_agent",
+        "fixture held sub-agent",
+        "release-held-fixture",
+        "held background done",
+    ),
     "fixture background bash": (
         "bash-fixture",
         "local_bash",
@@ -533,6 +540,7 @@ def _own_turn(
     name: str,
     answer: str,
     origin: dict[str, object] | None,
+    hold: Path | None = None,
 ) -> None:
     """A turn the CLI runs by itself: content and a result with no echoed user message."""
     _emit({"type": "system", "subtype": "init", "session_id": session, "cwd": str(Path.cwd())})
@@ -547,6 +555,8 @@ def _own_turn(
     row = dict(common, type="assistant", uuid=name, parentUuid=parent)
     _append(record, dict(row, message=message, timestamp=datetime.now(UTC).isoformat()))
     _emit({"type": "assistant", "message": message, "session_id": session})
+    if hold is not None:
+        _ = _wait_for(hold)
     result: dict[str, object] = {
         "type": "result",
         "subtype": "success",
@@ -596,7 +606,8 @@ def _start_background_task(
             )
         )
         origin: dict[str, object] = {"kind": "task-notification", "producer": "session-task"}
-        _own_turn(record, common, session, f"answer-{task_id}", answer, origin)
+        hold = record.parent / "release-answer-fixture" if task_id == "held-fixture" else None
+        _own_turn(record, common, session, f"answer-{task_id}", answer, origin, hold)
 
     threading.Thread(target=finish, daemon=True).start()
 
