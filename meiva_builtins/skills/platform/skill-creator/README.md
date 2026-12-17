@@ -2,7 +2,7 @@
 
 ## What it is
 An **authoring and evaluation method** for Meiva skills
-(`$MEIVA_HOME/skills/skill-creator/`), informed by Anthropic and OpenAI and adapted
+(`meiva_builtins/skills/platform/skill-creator/`), informed by Anthropic and OpenAI and adapted
 to Meiva's tools. `SKILL.md` carries the concise workflow;
 `../meiva-guide/references/evaluation.md` is the single shared evaluation
 contract, bundled in Guide for complete external publication.

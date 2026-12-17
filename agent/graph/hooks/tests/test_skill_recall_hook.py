@@ -50,11 +50,15 @@ from base.lm.provider_api import (
 )
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
+from base.packages.tests.builtin_skills import builtin_identifiers
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
+# The code tree's built-in skills are candidates in every live catalog; the assertions below name
+# only the skills each test installs.
+BUILTINS = builtin_identifiers()
 
 
 def _inbound(content: str, source: str, inbound_id: int) -> HumanMessage:
@@ -273,8 +277,10 @@ async def test_one_request_one_yes_no_question_per_skill(three_skills: Path) -> 
     ((state_text, questions),) = scorer.calls
     assert state_text.startswith(STATE_PREAMBLE)
     assert "summarize the weekly numbers" in state_text
-    assert set(questions) == {"alpha", "beta", "gamma"}
+    assert set(questions) - BUILTINS == {"alpha", "beta", "gamma"}
     for identifier, question in questions.items():
+        if identifier in BUILTINS:
+            continue
         assert isinstance(question, YesNo)
         assert f"meiva.skills.{identifier}" in question.question
         assert f"{identifier} desc" in question.question
@@ -321,7 +327,7 @@ async def test_a_read_an_offered_and_a_preloaded_skill_are_not_candidates(
 
     await _run(state, scorer, skills_to_expand_at_start=["epsilon"])
 
-    assert set(scorer.calls[0][1]) == {"gamma", "delta"}
+    assert set(scorer.calls[0][1]) - BUILTINS == {"gamma", "delta"}
 
 
 async def test_a_flagged_description_is_not_a_candidate(skills_dir: Path) -> None:
@@ -333,7 +339,7 @@ async def test_a_flagged_description_is_not_a_candidate(skills_dir: Path) -> Non
 
     await _run(_state(_tail("user")), scorer)
 
-    assert set(scorer.calls[0][1]) == {"alpha"}
+    assert set(scorer.calls[0][1]) - BUILTINS == {"alpha"}
 
 
 async def test_sub_skills_are_scored_by_display_identifier_and_offered_by_loadable_path(
@@ -346,13 +352,13 @@ async def test_sub_skills_are_scored_by_display_identifier_and_offered_by_loadab
 
     update = await _run(_state(_tail("user")), scorer)
 
-    assert set(scorer.calls[0][1]) == {"alpha", "grp:beta"}
+    assert set(scorer.calls[0][1]) - BUILTINS == {"alpha", "grp:beta"}
     assert _offered(update) == ["grp.beta"]  # the note spells the path `meiva.help` takes
 
 
 async def test_no_candidates_means_no_call(three_skills: Path) -> None:
     scorer = _Scorer({})
-    state = _state(_tail("user"), skill_reads=["alpha", "beta", "gamma"])
+    state = _state(_tail("user"), skill_reads=["alpha", "beta", "gamma", *BUILTINS])
 
     assert await _run(state, scorer) is None
     assert scorer.calls == []
@@ -420,7 +426,7 @@ async def test_an_offered_skill_is_recorded_and_not_offered_again(three_skills: 
     assert recall_record(first) == SkillRecallState(prompted={"alpha", "beta"}, window=0)
     next_state = _state(_tail("user"), skill_recall=first["skill_recall"])
     second = await _run(next_state, scorer, skill_recall_max=2)
-    assert set(scorer.calls[1][1]) == {"gamma"}
+    assert set(scorer.calls[1][1]) - BUILTINS == {"gamma"}
     assert _offered(second) == ["gamma"]
     assert second is not None
     assert recall_record(second).prompted == {"alpha", "beta", "gamma"}
@@ -440,7 +446,7 @@ async def test_a_compaction_resets_the_record_and_the_skills_come_back(
     update = await _run(state, scorer)
 
     assert update is not None
-    assert set(scorer.calls[0][1]) == {"alpha", "beta", "gamma"}
+    assert set(scorer.calls[0][1]) - BUILTINS == {"alpha", "beta", "gamma"}
     assert overwritten(update, "skill_reads") == []
     assert recall_record(update) == SkillRecallState(prompted={"alpha", "beta", "gamma"}, window=1)
 
@@ -597,7 +603,7 @@ async def test_reads_from_execs_exclude_skills_until_a_compaction_clears_them(
         )
     )
 
-    assert [set(questions) for _state_text, questions in scorer.calls] == [
+    assert [set(questions) - BUILTINS for _state_text, questions in scorer.calls] == [
         {"beta", "gamma"},
         {"alpha", "beta", "gamma"},
     ]
@@ -615,7 +621,7 @@ async def test_a_peer_request_is_scored_when_the_gate_passes(three_skills: Path)
     (gate_state, gate_questions), (_, recall_questions) = scorer.calls
     assert set(gate_questions) == {"work"}
     assert gate_state == PEER_GATE_PREAMBLE + "please review PR 1234 against the docs"
-    assert set(recall_questions) == {"alpha", "beta", "gamma"}
+    assert set(recall_questions) - BUILTINS == {"alpha", "beta", "gamma"}
     assert _offered(update) == ["beta"]
 
 
@@ -652,7 +658,7 @@ async def test_first_turn_peer_dispatch_bypasses_peer_gate_and_subsequent_turns_
     scorer = _Scorer({"work": 0.05, "beta": 0.9})
     first_in: list[AnyMessage] = [_inbound("run these three steps: ...", "agent:402", 1)]
     assert _offered(await _run(_state(first_in), scorer)) == ["beta"]
-    assert [set(q) for _s, q in scorer.calls] == [{"alpha", "beta", "gamma"}]
+    assert [set(q) - BUILTINS for _s, q in scorer.calls] == [{"alpha", "beta", "gamma"}]
 
     for state in (
         _state(_tail("agent:402", "PR merged, status green")),
@@ -692,7 +698,11 @@ async def test_the_gate_reads_only_the_first_four_thousand_characters(three_skil
 async def test_a_person_message_still_skips_the_gate(three_skills: Path) -> None:
     scorer = _Scorer({"beta": 0.9})
     await _run(_state(_tail("user")), scorer)
-    assert len(scorer.calls) == 1 and set(scorer.calls[0][1]) == {"alpha", "beta", "gamma"}
+    assert len(scorer.calls) == 1 and set(scorer.calls[0][1]) - BUILTINS == {
+        "alpha",
+        "beta",
+        "gamma",
+    }
 
 
 async def test_a_peer_turn_uses_the_peer_threshold_not_the_person_cut(three_skills: Path) -> None:

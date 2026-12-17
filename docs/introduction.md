@@ -227,7 +227,7 @@ for the full surface.
 | `meiva logs` | rotate and retain local service and native log files |
 | `meiva agents` | read, message and answer agents (ls / timeline / send / questions / answer / configure) |
 | `meiva schedules` | declarative schedules (single-round timed jobs agents create and own) |
-| `meiva skill update` / `meiva skill scan` | update the built-in skills in the load dir; run the supply-chain scan |
+| `meiva skill scan` | run the supply-chain scan over a skill directory |
 | `meiva mcp` | manage MCP servers |
 | `meiva memory` | shared memory pool operations |
 

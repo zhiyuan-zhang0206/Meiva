@@ -1,3 +1,3 @@
-from base.packages.skills import scan_tree, skills_in
+from base.packages.skills import builtin_skill_dirs, scan_tree, skills_in
 
-__all__ = ["scan_tree", "skills_in"]
+__all__ = ["builtin_skill_dirs", "scan_tree", "skills_in"]

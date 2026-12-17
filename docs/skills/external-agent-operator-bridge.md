@@ -59,6 +59,6 @@ agent's harness still starts. To fix it, delete the named entry, or delete
 
 ## Key dependencies
 
-- [Skill sources — load-directory sync](load-directory-sync.md) — Meiva's own runtime load directory
+- [Skill sources](skill-sources.md) — where Meiva's own runtime loads skills from
 - [Project-local skills](project-local.md) — the repo's `.agents/skills/` family
 - `meiva_builtins/skills/platform/meiva-guide/external-agents/references/supported-clients.md` — the evidence for each skills directory

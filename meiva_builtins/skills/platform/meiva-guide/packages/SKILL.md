@@ -30,22 +30,19 @@ deeper detail.
 
 ## The load dir
 
-`$MEIVA_HOME/skills/` is the one directory the skill scanner reads. **Every
-top-level directory in it loads**; a dot-prefixed directory is a sync's staging
-residue and never loads.
+`$MEIVA_HOME/skills/` holds the skills you add. **Every top-level directory in
+it loads**; a dot-prefixed directory never loads.
 
 - **Add** a skill: copy its directory in. Run `meiva skill scan <dir>` first —
   it prints the supply-chain report and exits 2 on a critical finding (a
   critical finding also keeps the skill out of the tree at scan time).
 - **Disable or remove** a skill: move or delete its directory.
 - **Edit** a skill: edit its `SKILL.md`; the next invocation reads the new body.
-- **Built-in skills** (the ones shipped by the Meiva checkout under
-  `meiva_builtins/skills/`) are landed by the skills converge, which only lands a
-  missing copy and never overwrites an existing one. `meiva skill update
-  [name ...]` replaces the load-dir copy with the checkout's source and reports a
-  differing local copy it replaced (a load-dir copy of a built-in is derived
-  state — edit the source, not the copy). A subtree that carries a `.preserved`
-  marker file survives the replacement.
+- **Built-in skills** (`meiva_builtins/skills/` and the feature skills) load
+  straight from the running release's code tree; nothing is copied into the
+  load dir. Change one in the code tree (L4). A directory in the load dir that
+  takes a built-in's name is refused: every skill scan fails with
+  `SkillNameCollision` naming both folders until you rename or delete the copy.
 
 A skill that lives in a git repo of your own is updated by pulling the repo and
 copying the skill directory over the load-dir copy again.

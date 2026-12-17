@@ -73,7 +73,7 @@ If nothing changed, write a short report noting the dataset grew and stop early.
 ### 3. Mine the bad runs and analyze
 
 ```
-python $MEIVA_HOME/skills/meiva-self-evolution/scripts/mine.py
+python <meiva-self-evolution folder>/scripts/mine.py   # the folder meiva.help(meiva.skills.meiva_self_evolution) prints
 ```
 
 Clusters the active window's `failed`/`fumbled` runs and prints a markdown digest —

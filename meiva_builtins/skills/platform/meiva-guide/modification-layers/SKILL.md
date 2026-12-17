@@ -14,7 +14,7 @@ unreviewed change through a shortcut that does not exist. The design record is
 | Layer | You change | Applies via | Gate-holder |
 |---|---|---|---|
 | **L1 — add** | Add an existing extension: copy a skill directory into `$MEIVA_HOME/skills/` (after `meiva skill scan`), or `meiva mcp add` a server | Next skill scan / next use — no restart | Deployment owner (supply-chain scan) |
-| **L2 — skill edit** | A SKILL.md under `$MEIVA_HOME/skills/` (or a repo source synced there) | Immediately at the next invocation — skill bodies are read fresh (mtime-cached) each time a skill is loaded | The agent / deployment owner |
+| **L2 — skill edit** | A SKILL.md under `$MEIVA_HOME/skills/` (a built-in skill is changed in the code tree, L4) | Immediately at the next invocation — skill bodies are read fresh (mtime-cached) each time a skill is loaded | The agent / deployment owner |
 | **L4 — kernel change** | The Meiva kernel repo itself | PR → CI → human merge → operator deploy (agent-host deployer) | Upstream maintainer + CI |
 
 An operator cluster update belongs to **L4 only** (plus routine version tracking).

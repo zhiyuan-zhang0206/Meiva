@@ -47,6 +47,7 @@ from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.turn_identity import HostedTurnResources
+from base.packages.tests.builtin_skills import builtin_identifiers
 from base.paths import meiva_home, resolve_meiva_home, skills_dir, workspace_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
@@ -385,7 +386,7 @@ async def test_established_head_records_what_the_capability_index_lists() -> Non
 
     prompt = str(cmd.update["messages"][0].content)  # type: ignore[index]
     assert "- `meiva.skills.alpha` — Alpha desc" in prompt
-    assert cmd.update["capabilities"].indexed == {"alpha"}  # type: ignore[index]
+    assert cmd.update["capabilities"].indexed == {"alpha"} | builtin_identifiers()  # type: ignore[index]
 
 
 @pytest.mark.usefixtures("skills_unit")
@@ -440,7 +441,7 @@ async def test_a_skill_installed_after_establishment_reaches_the_next_turn() -> 
     assert "- `meiva.skills.beta` — Beta desc" in note.content
     capabilities = update["capabilities"]
     assert isinstance(capabilities, CapabilitiesState)
-    assert capabilities.indexed == {"alpha", "beta"}
+    assert capabilities.indexed == {"alpha", "beta"} | builtin_identifiers()
 
 
 @pytest.mark.usefixtures("skills_unit")

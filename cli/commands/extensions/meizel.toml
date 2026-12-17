@@ -1,12 +1,10 @@
-exports = ["memory.py", "parsers", "skill.py", "skills_sync.py", "tests"]
+exports = ["memory.py", "parsers", "skill.py", "tests"]
 
 [uses]
 "mcp.py" = ["plans"]
 "memory.py" = ["plans"]
-"parsers" = ["mcp.py", "memory.py", "skill.py", "skills_sync.py"]
-"skill.py" = ["plans", "skill_tree.py", "skills_sync.py"]
-"skills_sync.py" = ["plans", "skill_tree.py"]
-"tests" = ["mcp.py", "plans", "skill.py", "skill_tree.py", "skills_sync.py"]
+"parsers" = ["mcp.py", "memory.py", "skill.py"]
+"tests" = ["mcp.py", "skill.py"]
 
 [external]
 

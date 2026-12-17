@@ -25,7 +25,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.agent_contract import Harness
-from base.packages.skills import SkillFormatError, parse_skill_frontmatter
+from base.packages.skills import SkillFormatError, builtin_skill_dirs, parse_skill_frontmatter
 
 _log = logging.getLogger(__name__)
 
@@ -95,21 +95,10 @@ def tree_digest(root: Path) -> str:
 
 
 def builtin_skills(repo: Path) -> dict[str, BuiltinSkill]:
-    """Every built-in skill the tree ships, by its frontmatter name.
-
-    `meiva_builtins/skills/<group>/<name>/` and `meiva_builtins/features/<f>/skills/` (a feature's
-    skills root is itself a skill, or holds one skill per child directory). Two skills with one
-    name are a source defect and raise.
-    """
-    builtins = repo / "meiva_builtins"
-    dirs = [d.parent for d in sorted((builtins / "skills").glob("*/*/SKILL.md"))]
-    for root in sorted((builtins / "features").glob("*/skills")):
-        if (root / "SKILL.md").is_file():
-            dirs.append(root)
-        else:
-            dirs.extend(d.parent for d in sorted(root.glob("*/SKILL.md")))
+    """Every built-in skill the tree ships (`builtin_skill_dirs`), by its frontmatter name. Two
+    skills with one name are a source defect and raise."""
     skills: dict[str, BuiltinSkill] = {}
-    for skill_dir in dirs:
+    for skill_dir in builtin_skill_dirs(repo):
         name = _skill_name(skill_dir)
         if name in skills:
             raise ValueError(f"built-in skill {name!r} at {skill_dir} and {skills[name].source}")

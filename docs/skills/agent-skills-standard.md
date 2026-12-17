@@ -18,14 +18,14 @@ Two Meiva-side notes for authors:
 - Meiva's own repo-shipped skills are additionally held to an 80-unit `description` ceiling by `scripts/content_lint/lint_skill_descriptions.py`. That is a house prompt-budget rule at merge time, not a load-time constraint on installed skills (the standard's cap is 1024 characters).
 
 ## Install Layouts
-A third-party skill installs by copying its directory (bare skill: `SKILL.md` at the root) into `$MEIVA_HOME/skills/<name>/`; every top-level directory there loads. Run `meiva skill scan <dir>` first: critical supply-chain findings exit non-zero. `meiva skill update` refreshes the built-in copies only.
+A third-party skill installs by copying its directory (bare skill: `SKILL.md` at the root) into `$MEIVA_HOME/skills/<name>/`; every top-level directory there loads. Run `meiva skill scan <dir>` first: critical supply-chain findings exit non-zero. A skill named like a built-in is refused (built-ins load from the code tree; see [Skill sources](skill-sources.md)).
 
 ## Key Dependencies
 - [Skill System](skills.md) — the skill system this compatibility claim is about
 - `base/packages/docs/frontmatter.py` — the `---` parser both the runtime loader and the merge-time lint use
 
 ## Entry Points
-- `cli/commands/extensions/skill.py` — `meiva skill update / scan`
+- `cli/commands/extensions/skill.py` — `meiva skill scan`
 - `meiva/skills/__init__.py` — `_parse_frontmatter` (required-field gate over the shared parser), `_mount` (folder tree → namespace tree)
 
 ## Notes

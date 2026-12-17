@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TypeGuard
 
 from base.packages.skills.tree import Skill, Tree, flatten, identifier
-from base.paths import skills_dir
+from base.paths import repo_root, skills_dir
 from meiva.sdk_surface import process_context, skill_sources
 from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 
@@ -27,21 +27,21 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 
 # Skills load as a **namespace tree mirroring folder structure**: every SKILL.md
 # is a leaf node, and the folders above it (under its mount point) are its
-# namespace path. Mount points:
-#   - ~/.meiva/skills/                          → tree root (install-registry gated)
-#   - provider roots (a plugin's declared skill_sources)  → tree root (runtime, project-local)
+# namespace path. Mount points, in order:
+#   - built-in skills, read straight from the code tree (`base.packages.skills.builtin_skill_dirs`:
+#     `<repo>/meiva_builtins/skills/<group>/<name>/` and `<repo>/meiva_builtins/features/<f>/skills/`).
+#     Each built-in folder mounts at the tree root under its SKILL.md name; nothing is copied.
+#   - `$MEIVA_HOME/skills/` → tree root: user-added skills only. Every top-level directory loads;
+#     dropping one in installs it and deleting it uninstalls it.
+#   - provider roots (a plugin's declared skill_sources) → tree root (runtime, project-local).
 #
-# `~/.meiva/skills/` is THE load dir: repo skills (`<repo>/meiva_builtins/skills/<group>/*`) and the
-# built-in feature skills (`<repo>/meiva_builtins/features/<f>/skills/*`) are synced into it by the
-# skills converge (`cli/commands/extensions/skills_sync.py`, landing missing copies) and
-# `meiva skill update` (replacing differing copies); they are not mounted from their source
-# trees. A feature's skills sync under its name (`~/.meiva/skills/<p>/…`), so the namespace layer
-# survives as plain folder structure. The agent never sees "plugins" — only a skill tree whose
-# shape is the folder shape.
+# Built-ins and user skills are one layer: a user skill that takes a built-in's name raises
+# `SkillNameCollision` (fail fast; rename or delete the user copy). Provider roots are later layers
+# and override.
 #
-# So `~/.meiva/skills/meiva-goal/SKILL.md` → meiva.skills.meiva_goal (bare);
-# `~/.meiva/skills/coding/tdd/SKILL.md` → meiva.skills.coding.tdd;
-# `~/.meiva/skills/superpowers/brainstorming/SKILL.md` →
+# So `<repo>/meiva_builtins/skills/coordination/meiva-goal/SKILL.md` → meiva.skills.meiva_goal;
+# `<repo>/meiva_builtins/features/memory/skills/consolidation/SKILL.md` →
+# meiva.skills.meiva_memory.consolidation; `~/.meiva/skills/superpowers/brainstorming/SKILL.md` →
 # meiva.skills.superpowers.brainstorming.
 #
 # A folder is, like a Python package, both a thing and a container:
@@ -66,10 +66,8 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 # legacy underscore directory and its dash spelling are one name — which is also
 # why two directories that fold together are refused (`SkillNameCollision`).
 #
-# Every top-level directory of `~/.meiva/skills/` loads: dropping a directory in installs it and
-# deleting it uninstalls it. A dot-prefixed directory is a sync's staging residue and never loads.
-# Provider roots are scanned last (override). The scan is the shared,
-# mtime-cached SkillIndex (doorplate ⑤) — see base/packages/skills/index.py.
+# A dot-prefixed (hidden) top-level directory of `~/.meiva/skills/` never loads.
+# The scan is the shared, mtime-cached SkillIndex (doorplate ⑤) — see base/packages/skills/index.py.
 # Frontmatter requires name + description; other files in a skill dir are read
 # by the agent via meiva.files.read.
 
@@ -85,13 +83,13 @@ def _provider_roots() -> list[Path]:
 
 
 # meiva:note
-# The full namespace tree of `home`: its `skills/` plus the provider roots; the scan itself is
-# `skill_index.scan_tree`, which takes both as arguments. The agent
-# host, which holds no process context, scans with the home its turn context carries.
+# The full namespace tree of `home`: the code tree's built-in skills, `home`'s `skills/` and the
+# provider roots; the scan itself is `skill_index.scan_tree`, which takes all three as arguments.
+# The agent host, which holds no process context, scans with the home its turn context carries.
 def scan_under(home: Path, *, environ: Mapping[str, str]) -> Tree:  # noqa: ARG001
-    from meiva.skills.skill_index import scan_tree
+    from meiva.skills.skill_index import builtin_skill_dirs, scan_tree
 
-    return scan_tree(skills_dir(home), _provider_roots())
+    return scan_tree(builtin_skill_dirs(repo_root()), skills_dir(home), _provider_roots())
 
 
 # meiva:note

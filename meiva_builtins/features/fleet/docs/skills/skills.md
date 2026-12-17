@@ -2,7 +2,7 @@
 
 ## What It Is
 
-The `meiva_fleet` feature, besides registering SDK surfaces (notify / tasks / self), **carries skills**: `meiva_builtins/features/fleet/skills/` is synced by converge to `~/.meiva/skills/meiva_fleet/` (feature id = top-level namespace). Agents load them via `meiva.help(meiva.skills.meiva_fleet.<name>)`.
+The `meiva_fleet` feature, besides registering SDK surfaces (notify / tasks / self), **carries skills**: each child of `meiva_builtins/features/fleet/skills/` loads straight from the code tree at the top level under its own name (`meiva.skills.meiva_fleet`, `meiva.skills.reduce_context_switch_for_human`).
 
 - [meiva_fleet](../../skills/meiva-fleet/README.md) — fleet collaboration master outline: orchestrator decomposition / fork worker / aggregation judgment + task↔fleet interaction rules + communication dichotomy
 - [reduce-context-switch-for-human](../../skills/reduce-context-switch-for-human/README.md) — interrupt discipline (added in #620): default queuing via `meiva.ui.ask`, batch by manager subtree, progress rolls up, push only for truly urgent matters

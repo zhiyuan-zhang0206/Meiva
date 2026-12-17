@@ -53,12 +53,6 @@ the cron payload, the display bound, the safe mode.
 
 ## Retained environment inputs
 
-The worktree override deliberately stays environment-only:
-
-- The worktree override in `cli/commands/extensions/skills_sync.py` — the default is
-  the protection (never sync a worktree checkout's sources into a production
-  home); the environment switch is the deliberate escape hatch for a caller
-  that means it.
 
 ## Reading the parsed arguments: typed, once
 

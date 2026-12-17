@@ -3,14 +3,14 @@
 ## What it is
 
 The CLI surface over the two extension boundaries, skills and MCP servers. There is no install
-registry: a skill is a directory under `$MEIVA_HOME/skills/` and every top-level directory loads;
+registry: a user skill is a directory under `$MEIVA_HOME/skills/` and every top-level directory
+loads (built-in skills load from the code tree);
 an MCP server is a definition merged from built-in files, built-in features' `.mcp.json` and the
 machine config. `parsers/` owns settings-free builders and handlers; `cli.parsers` composes them.
 
 ## Verbs
 
 ```bash
-meiva skill update [name ...]                   # replace built-in skill copies in the load dir with this checkout's sources
 meiva skill scan <name-or-path>                 # run the supply-chain scan (exit 2 on criticals)
 meiva mcp add <name> --json '{"command": "npx", "args": ["-y", "server-x"]}'
 meiva mcp add <name> --command <cmd> [--arg=A]... [--env K=V]...
@@ -19,11 +19,6 @@ meiva memory init | refresh | search <query>
 ```
 
 `--arg` values starting with `-` need the `--arg=-y` form, or use `--json`.
-
-`skill update` lands a missing copy and replaces a differing one, naming the files that differed;
-a subtree carrying a `.preserved` marker survives the replacement. Landing only the missing copies
-is the skills converge (`skills_sync.py:converge_skills`); neither touches a skill directory that
-no checkout source names.
 
 `skill scan` is the only supply-chain check the CLI runs: there is no install verb. The skill
 tree builder also refuses to mount a skill with a critical finding.
@@ -55,4 +50,4 @@ a `mcpServers` object pasted from any vendor's README works as-is.
 ## Key Dependencies
 
 - [MCP integration](../../../../docs/mcps/mcps.md) — the MCP domain node
-- [Skill load directory](../../../../docs/skills/load-directory-sync.md) — what lands in `$MEIVA_HOME/skills/`
+- [Skill sources](../../../../docs/skills/skill-sources.md) — built-in skills from the code tree, user skills in `$MEIVA_HOME/skills/`
