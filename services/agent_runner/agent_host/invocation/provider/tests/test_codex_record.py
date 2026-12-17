@@ -314,7 +314,7 @@ def _empty_completion_stop(fault: str | None) -> dict[str, object]:
 
 
 @pytest.mark.parametrize("invalid", [None, "role", "provenance", "turn"])
-def test_codex_linux_resume_proves_only_exact_skills_context(
+def test_codex_linux_resume_ignores_developer_context_but_not_a_user_row(
     tmp_path: Path, invalid: str | None
 ) -> None:
     home = tmp_path.resolve()
@@ -339,7 +339,7 @@ def test_codex_linux_resume_proves_only_exact_skills_context(
     )
     appended = "".join(json.dumps(row) + "\n" for row in (start, context, *response))
     _ = path.write_text(initial + appended, encoding="utf-8")
-    if invalid is not None:
+    if invalid == "role":
         with pytest.raises(CodexHostRecordError, match="submitted input"):
             _ = prove_codex_host_turn(home, _SESSION, _TURN, _KEY, floor=floor)
     else:
@@ -405,7 +405,7 @@ def test_codex_fresh_macos_native_context_and_tool_turn(
     output = _row("response_item", type="custom_tool_call_output", call_id="shell-one")
     rows = (header, start, *records, user_input, tool, output, reply, stop)
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-    if invalid is None:
+    if invalid in (None, "wrong_namespace"):
         accepted = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
         assert read_codex_host_reply(home, accepted) == "answer"
     else:
@@ -417,7 +417,7 @@ def test_codex_fresh_macos_native_context_and_tool_turn(
 @pytest.mark.parametrize(
     "fault", [None, "role", "provenance", "hook", "turn", "grouped", "after_input"]
 )
-def test_codex_proves_native_tool_context_before_the_bound_input(
+def test_codex_ignores_developer_tool_context_but_not_a_user_row(
     tmp_path: Path, kind: str, fault: str | None
 ) -> None:
     home = tmp_path.resolve()
@@ -450,7 +450,7 @@ def test_codex_proves_native_tool_context_before_the_bound_input(
     middle = (user_input, context) if fault == "after_input" else (context, user_input)
     rows = (header, start, *middle, reply, stop)
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    if fault is None:
+    if fault != "role":
         proof = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
         assert read_codex_host_reply(home, proof) == "answer"
     else:
@@ -460,7 +460,7 @@ def test_codex_proves_native_tool_context_before_the_bound_input(
 
 @pytest.mark.parametrize("additional_requirements", [False, True])
 @pytest.mark.parametrize("recommendations", ["absent", "present", "wrong_source", "missing_mode"])
-def test_codex_seal_checks_the_native_chat_developer_context(
+def test_codex_seal_ignores_the_native_chat_developer_context(
     tmp_path: Path, additional_requirements: bool, recommendations: str
 ) -> None:
     home = tmp_path.resolve()
@@ -505,12 +505,8 @@ def test_codex_seal_checks_the_native_chat_developer_context(
         },
     )
     _ = path.write_text("".join(json.dumps(row) + "\n" for row in (header, start, context, *turn)))
-    if additional_requirements or recommendations in ("wrong_source", "missing_mode"):
-        with pytest.raises(CodexHostRecordError, match="submitted input"):
-            _ = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
-    else:
-        proof = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
-        assert read_codex_host_reply(home, proof) == "answer"
+    proof = prove_codex_host_turn(home, _SESSION, _TURN, _KEY)
+    assert read_codex_host_reply(home, proof) == "answer"
 
 
 def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) -> None:

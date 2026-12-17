@@ -135,14 +135,12 @@ Codex app-server on stdio in the workspace. On resume it verifies the thread
 reported by the app-server before submitting a new input. Its turn reference
 uses the native turn ID, the app-server's input key, and a SHA-256 over the
 rollout through the matching `task_complete` row. The rollout must verify that
-the app-server input key belonged to that exact native turn. Codex can write
-its model instructions, skills, permissions, collaboration instructions, tool
-definition updates and removals, and workspace context before the input. These
-records must match observed native row shapes and provenance for the same turn.
-The developer row that includes plugin recommendations must contain, in order,
-developer instructions, host skills, permissions, collaboration mode and
-recommendations. The final three entries must all originate from the harness.
-Tool calls and results remain
+the app-server input key belonged to that exact native turn. Developer-role
+rows (model instructions, skills, permissions, memories, collaboration and tool
+updates, Meiva's handoff note) are model context, never a submitted input or a
+reply, so the proof ignores them whatever their shape or position. User-role
+workspace context before the input must match an observed native row shape and
+provenance for the same turn. Tool calls and results remain
 part of the sealed turn, and the closing row supplies the final reply.
 The host cold-reads the reply from the task completion row when its prefix
 still verifies.

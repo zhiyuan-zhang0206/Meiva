@@ -47,23 +47,9 @@ _CONTEXT_FIELDS: dict[str, tuple[str, Mapping[str, object]]] = {
 }
 _CONTEXT_KINDS = tuple(_CONTEXT_FIELDS)
 # meiva:link base/lm/harness/docs/host-turn.md
+# Developer rows never reach this list: `_observe_response` ignores them. The developer kinds stay
+# in `_CONTEXT_FIELDS` so a user row that carries one is still refused.
 _CONTEXT_SHAPES = (
-    ("model.base_instructions",),
-    ("host_skills.instructions",),
-    ("tools.incremental_update",),
-    ("tools.removed_definition",),
-    ("host_skills.instructions", "permissions.instructions"),
-    ("generic.developer_instructions", "host_skills.instructions", "permissions.instructions"),
-    (
-        "generic.developer_instructions",
-        "host_skills.instructions",
-        "permissions.instructions",
-        "collaboration_mode.instructions",
-        "plugins.recommendations",
-    ),
-    ("host_skills.instructions", "permissions.instructions", "collaboration_mode.instructions"),
-    ("multi_agent.role_instructions",),
-    ("multi_agent.mode_instructions",),
     ("environments.environment_context",),
     ("agents_md.instructions", "environments.environment_context"),
 )
@@ -442,6 +428,10 @@ def _observe_response(
     turn: _Turn, row: RecordRow, payload: Mapping[str, object], native_turn: str
 ) -> bool:
     kind, role = payload.get("type"), payload.get("role")
+    if kind == "message" and role == "developer":
+        # Developer rows are model context the CLI or the host injected, never a submitted input
+        # or a reply, so they neither prove nor break the input and completion match.
+        return True
     context = _provider_context(payload, native_turn) if turn.successor_cut is None else None
     if context is not None:
         return context and not turn.input_seen
