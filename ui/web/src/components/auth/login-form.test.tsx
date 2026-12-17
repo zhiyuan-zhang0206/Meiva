@@ -60,7 +60,7 @@ describe("LoginForm", () => {
     renderForm();
     typePassword("  secret  ");
     submit();
-    await waitFor(() => expect(transport.login).toHaveBeenCalledWith("secret"));
+    await waitFor(() => expect(transport.login.mock.calls).toEqual([["secret"]]));
   });
 
   // meiva:note
@@ -106,6 +106,6 @@ describe("LoginForm", () => {
     typePassword("   ");
     // Button is disabled; submitting the form directly hits the early return.
     fireEvent.submit(screen.getByLabelText("Password").closest("form")!);
-    expect(transport.login).not.toHaveBeenCalled();
+    expect(transport.login.mock.calls).toEqual([]);
   });
 });

@@ -260,7 +260,7 @@ describe("SchedulesPanel", () => {
     expect(screen.getByText(/did the thing/)).toBeTruthy();
     expect(screen.queryByText(/Last reported:/i)).toBeNull();
     expect(screen.queryByText("Script")).toBeNull();
-    expect(transport.nodeSchedules.get).not.toHaveBeenCalled();
+    expect(transport.nodeSchedules.get.mock.calls).toEqual([]);
   });
 
   it("expand: an in-progress run renders as … (ok=null), an interrupted one as ✗", async () => {
@@ -332,7 +332,7 @@ describe("SchedulesPanel", () => {
 
     const cell = await screen.findByText("custom-nightly");
     expect(cell.closest("tr")?.getAttribute("data-highlighted")).toBeNull();
-    expect(transport.nodeSchedules.logs).not.toHaveBeenCalled();
+    expect(transport.nodeSchedules.logs.mock.calls).toEqual([]);
   });
 
   it("expands and highlights the focusedScheduleId passed from the Settings modal", async () => {
