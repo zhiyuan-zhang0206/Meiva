@@ -416,7 +416,7 @@ class LocalRoutes:
             conn,
             _,
         ):
-            view = write_chat_view(conn, generation, self.local_principal, request.command)
+            view = write_chat_view(conn, self.local_principal, request.command)
         return _json(
             200,
             {

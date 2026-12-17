@@ -448,7 +448,7 @@ class OperatorActivity:
             and turn.status is HostTurnStatus.RUNNING
         )
         platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
-        chat_view = read_chat_view(conn, generation) if _reads_chat_view(capabilities) else None
+        chat_view = read_chat_view(conn) if _reads_chat_view(capabilities) else None
         schedules = _read_agent_schedules(conn) if include_schedules and alias is not None else None
         return LiveOperatorAgent(
             agent=agent,

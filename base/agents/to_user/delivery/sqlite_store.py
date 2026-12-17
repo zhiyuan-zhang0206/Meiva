@@ -108,15 +108,6 @@ def import_publications(
     return [replace(row, replayed=not inserted) for row, inserted in zip(batch, plan, strict=True)]
 
 
-def has_present_publication_after(conn: sqlite3.Connection, seen_id: int) -> bool:
-    cursor = conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM agent_publications WHERE id > ? "
-        "AND (content IS NOT NULL OR runtime_source_key IS NOT NULL))",
-        (seen_id,),
-    )
-    return object_of(cursor.fetchone) == (1,)
-
-
 def _plan(conn: sqlite3.Connection, batch: list[StoredPublication]) -> list[bool]:
     seen: dict[int, StoredPublication] = {}
     keys: dict[str, int] = {}

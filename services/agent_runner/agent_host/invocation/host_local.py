@@ -20,17 +20,12 @@ from base.agents.inbox.host_write import (
     Insert,
     NotCurrentHostError,
     OriginPrincipal,
-    PrincipalNotAuthorizedError,
-    StaleHostRouteError,
-    UnprovenFutureHostError,
     decide_inbound,
     require_inbound_authority,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.agents.to_user.delivery.read_state import (
-    PublicationAttention,
     initialize_read_state,
-    read_publication_attention,
 )
 from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
@@ -97,7 +92,6 @@ class HostLocalWrites:
     node: HostLocalNode
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: HostWake
-    admit_attention: Callable[[OriginPrincipal, UUID], bool] | None = None
 
     def ensure_agent_migrated(self, database: Path) -> None:
         self.node.ensure_agent_migrated(database)
@@ -160,37 +154,6 @@ class HostLocalWrites:
                 continue
             if row is not None:
                 yield row
-
-    def read_roster_publication_attention(
-        self, target: UUID, expected_generation: int, *, principal: OriginPrincipal
-    ) -> PublicationAttention:
-        with self.node.commit_gate:
-            with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
-                _ = self._committed_trust(conn)
-            if self.admit_attention is None or not self.admit_attention(principal, target):
-                raise PrincipalNotAuthorizedError(principal.value)
-            with self._publication_snapshot(target, expected_generation) as conn:
-                return read_publication_attention(conn)
-
-    @contextmanager
-    def _publication_snapshot(
-        self, target: UUID, expected_generation: int
-    ) -> Generator[Connection]:
-        if type(expected_generation) is not int or expected_generation < 0:
-            raise ValueError("expected publication generation must be a nonnegative integer")
-        database = self._agent_database(target)
-        if not database.is_file():
-            raise NotCurrentHostError(f"no committed local placement for agent {target}")
-        self.ensure_agent_migrated(database)
-        with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
-            state = self._authority(target).read(conn)
-            self._require_local_head(state)
-            committed = state.placement.generation
-            if expected_generation < committed:
-                raise StaleHostRouteError(expected_generation, committed)
-            if expected_generation > committed:
-                raise UnprovenFutureHostError(expected_generation, committed)
-            yield conn
 
     def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
         with self.node.commit_gate:

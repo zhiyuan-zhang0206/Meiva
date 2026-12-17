@@ -378,7 +378,7 @@ def latest_turn(conn: Connection) -> HostTurnRecord | None:
 
 
 def latest_turn_with_reply(conn: Connection) -> HostTurnRecord | None:
-    return _read(conn, "WHERE publication_id IS NOT NULL ORDER BY inbox_id DESC LIMIT 1")
+    return _read(conn, "WHERE publication_id IS NOT NULL ORDER BY publication_id DESC LIMIT 1")
 
 
 def latest_completed(conn: Connection) -> HostTurnRecord | None:
