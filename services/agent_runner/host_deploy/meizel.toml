@@ -1,4 +1,4 @@
-exports = ["__init__.py", "contracts.py", "fs_ops.py", "git_store.py", "plist.py"]
+exports = ["__init__.py", "contracts.py", "fs_ops.py", "git_store.py", "meiva_entry.py", "plist.py"]
 
 [uses]
 "__init__.py" = ["config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "node_deploy.py", "peer_client.py", "peer_routes.py", "plist.py", "staging.py", "updater.py", "wire.py"]
@@ -7,17 +7,18 @@ exports = ["__init__.py", "contracts.py", "fs_ops.py", "git_store.py", "plist.py
 "deploy_timings.py" = ["contracts.py", "fs_ops.py"]
 "fs_ops.py" = ["contracts.py"]
 "launchd.py" = ["contracts.py", "fs_ops.py", "plist.py"]
+"meiva_entry.py" = ["fs_ops.py"]
 "node_deploy.py" = ["config.py", "contracts.py", "fs_ops.py", "launchd.py", "plist.py"]
 "peer_client.py" = ["contracts.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "wire.py"]
 "peer_routes.py" = ["config.py", "contracts.py", "fs_ops.py", "launchd.py", "node_deploy.py", "plist.py", "staging.py", "updater.py", "wire.py"]
 "plist.py" = ["config.py", "contracts.py"]
-"release_build.py" = ["config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "node_deploy.py", "shared_pools.py", "wire.py"]
+"release_build.py" = ["config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "meiva_entry.py", "node_deploy.py", "shared_pools.py", "wire.py"]
 "staging.py" = ["config.py", "contracts.py", "deploy_timings.py", "fs_ops.py", "release_build.py", "wire.py"]
-"updater.py" = ["config.py", "contracts.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "node_deploy.py", "plist.py"]
+"updater.py" = ["config.py", "contracts.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py"]
 "wire.py" = ["fs_ops.py"]
 "git_store.py" = ["contracts.py"]
 "shared_pools.py" = ["contracts.py", "deploy_inputs.py"]
-"tests" = ["config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "node_deploy.py", "peer_client.py", "peer_routes.py", "plist.py", "shared_pools.py", "staging.py", "updater.py", "wire.py"]
+"tests" = ["config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "git_store.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "peer_client.py", "peer_routes.py", "plist.py", "shared_pools.py", "staging.py", "updater.py", "wire.py"]
 
 [roots]
 "git_store.py" = { kinds = ["environ"], why = "git needs the process environment plus an alternate-object path and a throwaway index to build a release commit without touching the source checkout" }
