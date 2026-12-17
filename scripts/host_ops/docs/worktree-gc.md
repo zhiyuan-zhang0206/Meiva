@@ -8,7 +8,7 @@ what was missing was something that acts on it, at night, without a person.
 
 ```bash
 python -m scripts.host_ops.worktree_gc --dry-run          # say what would go
-python -m scripts.host_ops.worktree_gc --root ~/.meiva/source
+python -m scripts.host_ops.worktree_gc --root ~/Meiva
 python -m scripts.host_ops.worktree_gc --report-hours 24  # the skip-reason tally
 ```
 
@@ -104,8 +104,8 @@ The last two are reported as foreign and never touched.
 
 ## Several roots
 
-`--root` is repeatable: the shared checkout and the runtime `~/.meiva/source`
-are different checkouts on the same volume. Branch refs are never deleted in any
+`--root` is repeatable: several checkouts on the same volume (for example the
+shared development checkout and a separate deploy checkout) are swept in one round. Branch refs are never deleted in any
 root: `worktree remove` deletes no ref, a ref costs a few hundred bytes, and the
 tree can be rebuilt from it in seconds — deleting it was the only irreversible
 half of the operation.

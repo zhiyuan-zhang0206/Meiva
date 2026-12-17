@@ -42,7 +42,7 @@ prod runtime and dev workspace are split at the filesystem level:
 
 | Path | Role | Notes |
 |---|---|---|
-| `$MEIVA_HOME/source/` (default `~/.meiva/source/`) | **prod** — cwd of the long-running service sessions | git working tree; upgrades go through the agent-host deployer ([Updating a networked cluster](#updating-a-networked-cluster)) |
+| `<host_home>/current` (default `~/.meiva/host/current`) | **prod** — the release the host and its sidecars run, a link to `<host_home>/releases/<release_id>` | not a git working tree; upgrades go through the agent-host deployer ([Updating a networked cluster](#updating-a-networked-cluster)) |
 | `<development-checkout>/` | **dev clone** — root of worktree-driven development; dev worktrees live under `.worktrees/<task>/` (made by `scripts/setup-worktree.sh <task>`) or `.claude/worktrees/<task>/` (Claude Code's native worktree tool; complete it with `scripts/setup-worktree.sh` inside it) | freely checkout any branch, decoupled from prod |
 
 ### Worktree uv iron rule (Tasks #1572, #5638)

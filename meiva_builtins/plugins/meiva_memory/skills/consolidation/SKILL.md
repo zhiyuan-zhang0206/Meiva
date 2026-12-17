@@ -76,7 +76,7 @@ See [arbiter workflow](references/arbiter.md#workspace-promotion-closed-loop) fo
    recent pool churn/conflict hotspots among existing pool files;
    then verify claims in existing notes against observable ground truth across
    multiple domains rather than assuming a single codebase:
-   - *Multi-repo codebases & file trees* (e.g. `~/.meiva/source`, project checkouts):
+   - *Multi-repo codebases & file trees* (e.g. the Meiva checkout, project checkouts):
      check `git log`, file path existence, symbol/contract definitions, and deleted
      scripts/queues so notes citing removed paths or retired contracts are caught.
    - *Cluster runtime & database registries* (`agents`, `schedules`, `tasks`,
@@ -100,7 +100,7 @@ See [arbiter workflow](references/arbiter.md#workspace-promotion-closed-loop) fo
   fragmented notes (git history keeps the audit trail; never stack stale disclaimers).
 - **Dream-Time Auto-OKF Maintenance**: Working agents write pure Markdown without
   frontmatter; the Arbiter refreshes canonical OKF fields (`description`, inline body
-  file links mapping `/repos/meiva/` -> `~/.meiva/source` and `/repos/monsora/` ->
+  file links mapping `/repos/meiva/` -> the Meiva checkout and `/repos/monsora/` ->
   `~/MonsoraV2` with Vault `repos/<alias>` fallback, quoted `verified`, optional
   `stale_after`) and strips legacy `type`/`meiva_agent`/`meiva_machine`/`tags` boilerplate.
   Global manifests (`pyproject.toml`, `meizel.toml`, `meizel.policy.toml`,

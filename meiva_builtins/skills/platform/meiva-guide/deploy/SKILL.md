@@ -21,13 +21,13 @@ and the logins that must be signed in per machine.
 
 Use macOS or Linux. The deployer installs hosts as macOS LaunchAgents.
 
-Install Git and uv first. Clone the production source into the canonical home source
-directory:
+Install Git and uv first. Clone a deploy checkout. The host never runs from it:
+`host stage` copies a release out of it into `<host_home>/releases/<release_id>`, and
+the host runs from `<host_home>/current`.
 
 ```bash
-mkdir -p ~/.meiva
-git clone https://github.com/zhiyuan-zhang0206/Meiva.git ~/.meiva/source
-cd ~/.meiva/source
+git clone https://github.com/zhiyuan-zhang0206/Meiva.git ~/Meiva
+cd ~/Meiva
 uv python install
 env -u VIRTUAL_ENV uv run --no-project --python 3.12 python cli/python_install.py \
   --locked --inexact
