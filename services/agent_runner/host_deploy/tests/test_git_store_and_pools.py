@@ -194,3 +194,29 @@ def test_sidecar_plist_and_installed_service_discovery(tmp_path: Path) -> None:
     )
     assert found == {"host": "io.meiva.host.n1", "browser": label}
     assert b"services.desktop.browser.daemon" in data and b"--cdp-port" in data
+
+
+def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    release = _web_release(tmp_path / "rel", "r1", "a")
+    web = release / "ui" / "web"
+    (web / "pnpm-workspace.yaml").write_text("patchedDependencies: {}\n")
+    (web / "scripts" / "patches").mkdir(parents=True)
+    (web / "scripts" / "patches" / "m.patch").write_text("v1")
+    seen: list[bool] = []
+
+    def run(
+        args: Sequence[str], env: dict[str, str] | None, /, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        _ = (args, env)
+        assert cwd is not None
+        seen.append(
+            (cwd / "pnpm-workspace.yaml").is_file() and (cwd / "scripts/patches/m.patch").is_file()
+        )
+        (cwd / "node_modules").mkdir()
+        return 0, ""
+
+    assert shared_pools.ensure_shared_node_modules(host, release, pnpm_bin="pnpm", run=run) is False
+    assert seen == [True]
+    (web / "scripts" / "patches" / "m.patch").write_text("v2")
+    assert shared_pools.ensure_shared_node_modules(host, release, pnpm_bin="pnpm", run=run) is False
