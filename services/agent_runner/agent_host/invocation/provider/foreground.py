@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Literal
 
 from base.lm.harness import (
@@ -191,9 +190,7 @@ class ObservedHostTurn:
                     self.inputs.clear()
                     self.defer = True
                     continue
-                await self._activity(
-                    event, key, expected_session, session.config.cwd, observe_claude_rate_limit
-                )
+                await self._activity(event, key, expected_session, observe_claude_rate_limit)
         raise RuntimeError("Provider closed without a matching result")
 
     async def _activity(
@@ -201,10 +198,9 @@ class ObservedHostTurn:
         event: BridgeEvent,
         key: str,
         expected_session: str,
-        workspace: Path,
         observe_claude_rate_limit: ClaudeRateLimitObserver | None,
     ) -> None:
-        self._observe(event, key, expected_session, workspace)
+        self._observe(event, key, expected_session)
         if key in self.pending and isinstance(event, InputInContext) and event.key == key:
             if self.steering is not None:
                 self.steering.acknowledge(key)
@@ -233,14 +229,9 @@ class ObservedHostTurn:
                 reply_proven=self.drafts is not None and self.drafts.proves_reply(event),
             )
 
-    def _observe(
-        self, event: BridgeEvent, key: str, expected_session: str, workspace: Path
-    ) -> None:
-        if isinstance(event, SessionStarted) and (
-            event.session_id != expected_session
-            or (event.cwd is not None and Path(event.cwd) != workspace)
-        ):
-            raise RuntimeError("Provider reported an unexpected session or workspace")
+    def _observe(self, event: BridgeEvent, key: str, expected_session: str) -> None:
+        if isinstance(event, SessionStarted) and event.session_id != expected_session:
+            raise RuntimeError("Provider reported an unexpected session")
         if isinstance(event, (SessionFailed, TurnFaulted)):
             raise HostHarnessStreamError("Provider event stream reported a failure")
         if isinstance(event, TurnStarted) and key in event.keys:

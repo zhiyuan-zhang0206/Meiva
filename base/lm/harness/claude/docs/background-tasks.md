@@ -31,8 +31,8 @@ mean different things.
   whose command ran longer than the TTL before the CLI answers. A turn ends the wait of the oldest item
   when the CLI opens it with no origin or with the `task-notification` origin; a turn of ours or a timer's
   does not. After `ANSWER_WAIT_SECONDS` (120 s, several times the recorded wait) with no such turn, the
-  kept report goes to the sink with its call identifier in the text when available. The host writes it
-  as a `system:harness` inbound and the wait item is cleared.
+  wait item is dropped. The report stays in the event stream only: it is never handed to a sink or
+  written to the agent as an input, because the CLI reads its own notifications.
 - **A task stopped while idle is neither waited for nor delivered.** Stopped through the SDK's
   `stop_task` with the session idle, the CLI sent `task_updated(killed)` and `task_notification(stopped)`
   and then nothing for 32 s; the next input's turn knew the task had been stopped, so the CLI carries the
@@ -40,17 +40,15 @@ mean different things.
   `stop_idle_*`). The session only records the report: delivering it would repeat what the CLI says
   itself and wake the agent for a task stopped on purpose.
 - **Persistence.** The wait item is written to the session record, without an end time, with the other
-  pending work, and stays there until the CLI answers or the fallback delivers the report. A process
-  lost at any point before that, inside the wait or after it lapsed, leaves it: the next session tells
-  the agent once what was pending (the summary line of the report) and clears the record, and it sets no
-  timer, so the report is not also delivered to the sink. Once answered or delivered the item is removed.
+  pending work, and stays there until the CLI answers or the wait lapses. A process lost before that
+  leaves it: the next session tells the agent once what was pending (the summary line of the report)
+  and clears the record. Once answered or lapsed the item is removed.
 - **Known limits.** A turn the CLI opens by itself usually carries no origin when it opens (the
   origin is only on its `Result`), so the pairing cannot tell the turn that answers a notification
   from another CLI-started parent turn, such as a Monitor's per-line event turn. Such a parent turn
-  also ends the oldest wait in first-in-first-out order. The consequence is that this item no
-  longer takes the fallback, and the real answer, when it comes, ends nothing twice. The agent can read
-  a report twice when the answering turn only starts after the wait lapsed, or when the CLI runs an input
-  of ours inside the wait and carries the notification into it.
+  also ends the oldest wait in first-in-first-out order, and the real answer, when it comes, ends
+  nothing twice. A notification the CLI never answers within the wait reaches the agent only through
+  whatever the CLI carries into its next turn.
 - **Not verified.** The origin a real timer turn carries (`timer_wake` in `background_wake.json` is
   constructed); the status and the turns that follow a Monitor's timeout notice; whether the CLI merges
   an input of ours that races a notification's turn into one turn or runs two.
@@ -102,9 +100,9 @@ open instead (`HostClaudeResident` in
 - **Reports.** The CLI's own turn over a finished task (above) is answered inside the process and
   nobody else saw it. Its text is written to the agent's inbox as a `system` chat input that says
   what the session already answered, so the agent's next foreground turn tells the user what matters.
-  A report the CLI did not answer within `ANSWER_WAIT_SECONDS` reaches the same path through
-  `route_unsolicited`. The operation key is the session id, the record offset and a digest of the
-  text, so a retried write is a duplicate, not a second input.
+  A notification the CLI did not answer is not written: only a turn the CLI completed is. The
+  operation key is the session id, the record offset and a digest of the text, so a retried write is
+  a duplicate, not a second input.
 - **Inputs meanwhile.** A foreground input for the same agent generation and session is delivered to
   the kept process, after any turn the CLI is running by itself, and proved from the record floor
   captured before the delivery, like any other host turn. When the kept process cannot take it, it is

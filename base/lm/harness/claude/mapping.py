@@ -386,8 +386,8 @@ def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list
 # the `SystemMessage` entry above therefore never sees it. The report is content
 # that belongs to no turn of ours: the CLI either folded it into the turn that was
 # running (that turn's model already read it) or answered it in a turn of its own.
-# The CLI normally tells the agent itself, so it maps to `UnsolicitedOutput` to be recorded in the
-# event stream; the session hands it to the sink only if no CLI turn answers it in time.
+# The CLI tells the agent itself, so it maps to `UnsolicitedOutput` to be recorded in the event
+# stream only; no sink receives it.
 # meiva:link base/lm/harness/claude/docs/claude.md
 def _task_notification(message: object, turn_id: str | None) -> list[BridgeEvent]:
     del turn_id
@@ -404,7 +404,6 @@ def _task_notification(message: object, turn_id: str | None) -> list[BridgeEvent
         UnsolicitedOutput(
             source="task-notification",
             text="\n".join(lines),
-            tool_use_id=_text(getattr(message, "tool_use_id", None)),
         )
     ]
 
