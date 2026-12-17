@@ -1,6 +1,7 @@
 exports = ["check_worktree_remove.py", "host_deploy", "metaharness_observability.py", "onboarding", "recover_schedule_occurrence.py", "release"]
 
 [uses]
+"host_deploy" = ["metaharness_observability.py"]
 "tests" = ["admission_run.py", "guard_editable_venv.py", "host_deploy", "host_memory_sample.py", "metaharness_observability.py", "recover_schedule_occurrence.py", "run_with_token.py"]
 
 [external]

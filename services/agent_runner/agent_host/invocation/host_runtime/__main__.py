@@ -275,7 +275,7 @@ def resolve_system_timezone(
     return now.astimezone().tzinfo or UTC
 
 
-def _build_arg_parser() -> argparse.ArgumentParser:
+def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run a MetaHarness Agent Host.")
     _ = parser.add_argument("--home", type=Path, required=True, help="Absolute node home")
     _ = parser.add_argument(
@@ -317,7 +317,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main() -> None:
     guard_default_logging()
     args = _HostArguments()
-    _ = _build_arg_parser().parse_args(namespace=args)
+    _ = build_arg_parser().parse_args(namespace=args)
     logging.basicConfig(level=logging.INFO)
     home = require_directory(args.home)
     clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)

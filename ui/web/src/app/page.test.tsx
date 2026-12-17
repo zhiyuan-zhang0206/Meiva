@@ -806,13 +806,35 @@ it("stacks timeline, steps, pending and composer top to bottom, with steps in fl
 });
 
 it("keeps steps clear of the dock overhang that pending messages and questions float above the composer", () => {
-  const offsetHeight = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
-    return this.dataset.testid === "composer-bottom-dock" ? 150 : this.dataset.testid === "composer-dock-slot" ? 100 : 0;
-  });
+  // meiva:note
+  // jsdom has no layout. Give the two elements this test rendered the heights the home view reads,
+  // on the elements themselves rather than on a prototype shared with the rest of the process, and
+  // deliver the resize notification a browser would send once their boxes change.
+  const defaultResizeObserver = globalThis.ResizeObserver;
+  const callbacks = new Set<() => void>();
+  class ControlledResizeObserver implements ResizeObserver {
+    private readonly deliver = () => this.callback([], this);
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe() {
+      callbacks.add(this.deliver);
+    }
+    unobserve() {
+      callbacks.delete(this.deliver);
+    }
+    disconnect() {
+      callbacks.delete(this.deliver);
+    }
+  }
+  globalThis.ResizeObserver = ControlledResizeObserver;
   try {
     renderStepsHome(true);
+    Object.defineProperty(screen.getByTestId("composer-bottom-dock"), "offsetHeight", { configurable: true, value: 150 });
+    Object.defineProperty(screen.getByTestId("composer-dock-slot"), "offsetHeight", { configurable: true, value: 100 });
+    act(() => {
+      for (const deliver of callbacks) deliver();
+    });
     expect(screen.getByTestId("agent-steps-slot").style.marginBottom).toBe("50px");
   } finally {
-    offsetHeight.mockRestore();
+    globalThis.ResizeObserver = defaultResizeObserver;
   }
 });

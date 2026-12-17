@@ -214,15 +214,21 @@ ShellRunner = Callable[[str, bytes], tuple[int, bytes]]
 
 
 class Ops:
-    """Run shell on the target: locally, or over `ssh -o BatchMode=yes <ssh_target>`."""
+    """Run shell on the target: locally, or over `ssh -o BatchMode=yes <ssh_target>`.
+
+    `runner` replaces the shell transport; `home` states the target user's home when the caller
+    already knows it, instead of asking the account database on the target.
+    """
 
     def __init__(
         self,
         target: FleetHostTarget,
         ssh_config: str | None = None,
         runner: ShellRunner | None = None,
+        home: str | None = None,
     ) -> None:
         self.runner = runner
+        self.home = home
         self.prefix: list[str] = []
         if target.ssh_target is not None:
             cfg = ["-F", ssh_config] if ssh_config else []
@@ -238,6 +244,8 @@ class Ops:
         return done.returncode, done.stdout
 
     def user_home(self) -> str:
+        if self.home is not None:
+            return self.home
         if not self.prefix and self.runner is None:
             return pwd.getpwuid(os.getuid()).pw_dir
         script = "python3 -c 'import os,pwd;print(pwd.getpwuid(os.getuid()).pw_dir,end=\"\")'"

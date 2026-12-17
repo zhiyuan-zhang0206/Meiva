@@ -1,4 +1,4 @@
-exports = ["__init__.py", "cli.py", "contracts.py", "cutover_bootstrap.py", "deploy_report.py", "fleet.py", "fleet_config.py", "launchd.py", "node_deploy.py", "node_entry.py", "plist.py", "retire_root.py", "single_origin.py", "tailscale_keeper.py", "web_entry.py"]
+exports = ["__init__.py", "cli.py", "contracts.py", "cutover_bootstrap.py", "deploy_report.py", "fleet.py", "fleet_config.py", "fleet_services.py", "launchd.py", "node_deploy.py", "node_entry.py", "plist.py", "retire_root.py", "sidecar_units.py", "single_origin.py", "tailscale_keeper.py", "web_entry.py"]
 
 [uses]
 "cutover_bootstrap.py" = ["fleet_config.py", "fleet_services.py", "sidecar_units.py"]

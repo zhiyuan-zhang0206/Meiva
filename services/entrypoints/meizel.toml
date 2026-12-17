@@ -1,4 +1,4 @@
-exports = []
+exports = ["binary_exec.py"]
 
 [roots]
 "binary_exec.py" = { kinds = ["argv"], why = "Process entry that replaces itself with an installed native binary named by its command line; it reads argv once and execs." }
