@@ -146,3 +146,12 @@ def test_resolve_system_timezone_uses_tz_or_localtime_or_fallback(tmp_path: Path
     assert isinstance(fallback, (str, tzinfo))
     if isinstance(fallback, str):
         _ = ZoneInfo(fallback)
+
+
+def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
+    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
+
+    parser = build_arg_parser()
+    given = parser.parse_args(["--home", "/h", "--config", "/c", "--web-upstream-port", "18290"])
+    assert given.web_upstream_port == 18290
+    assert parser.parse_args(["--home", "/h", "--config", "/c"]).web_upstream_port is None

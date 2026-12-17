@@ -5,16 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
-    _build_arg_parser,  # pyright: ignore[reportPrivateUsage]
-)
 from services.agent_runner.host_deploy.plist import (
     cloudflared_plist_label,
     render_cloudflared_config,
     render_cloudflared_plist,
 )
 from services.agent_runner.host_deploy.shared_pools import (
-    _web_env,  # pyright: ignore[reportPrivateUsage]
+    web_env,
 )
 
 
@@ -78,18 +75,11 @@ def test_cloudflared_plist_is_a_keepalive_job_under_the_node_label(tmp_path: Pat
 
 def test_single_origin_web_build_is_same_origin_and_default_build_is_unchanged() -> None:
     base = {"pnpm_bin": "pnpm", "node_bin": None, "extra_path": None, "user_home": None}
-    plain = _web_env(**base, gateway_port=8280)  # pyright: ignore[reportArgumentType]
-    single = _web_env(**base, gateway_port=18280, single_origin=True)  # pyright: ignore[reportArgumentType]
+    plain = web_env(**base, gateway_port=8280)  # pyright: ignore[reportArgumentType]
+    single = web_env(**base, gateway_port=18280, single_origin=True)  # pyright: ignore[reportArgumentType]
     assert "NEXT_PUBLIC_GATEWAY_PORT" not in plain
     assert single["NEXT_PUBLIC_GATEWAY_PORT"] == ""
     assert single["MEIVA_NODE_GATEWAY_URL"] == "http://127.0.0.1:18280"
-
-
-def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
-    parser = _build_arg_parser()
-    given = parser.parse_args(["--home", "/h", "--config", "/c", "--web-upstream-port", "18290"])
-    assert given.web_upstream_port == 18290
-    assert parser.parse_args(["--home", "/h", "--config", "/c"]).web_upstream_port is None
 
 
 def test_cloudflared_config_keeps_access_enforcement_and_protocol() -> None:
