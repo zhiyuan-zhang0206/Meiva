@@ -20,6 +20,8 @@ from pydantic import TypeAdapter
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 
+from .retired_schedule_config import agent_entry_json
+
 type RegistryKind = Literal["configured", "managed", "route"]
 type RegistryStatus = Literal["active", "inactive", "directory", "remote"]
 
@@ -123,7 +125,7 @@ def read_registry(conn: sqlite3.Connection) -> StoredRegistry | None:
     )
     entries: dict[RegistryKind, list[str]] = {kind: [] for kind in REGISTRY_KINDS}
     for _agent, kind, entry_json in rows:
-        entries[_kind(kind)].append(entry_json)
+        entries[_kind(kind)].append(agent_entry_json(entry_json))
     placeholders = ",".join("?" for _ in REGISTRY_DOCUMENTS)
     documents = _DOCUMENTS.validate_python(
         object_of(
@@ -167,7 +169,7 @@ def stored_entries(conn: sqlite3.Connection) -> dict[str, tuple[RegistryKind, st
         ),
         strict=True,
     )
-    return {agent: (_kind(kind), entry_json) for agent, kind, entry_json in rows}
+    return {agent: (_kind(kind), agent_entry_json(entry_json)) for agent, kind, entry_json in rows}
 
 
 def entries_of_kind(conn: sqlite3.Connection, kind: RegistryKind) -> tuple[str, ...]:
@@ -180,7 +182,7 @@ def entries_of_kind(conn: sqlite3.Connection, kind: RegistryKind) -> tuple[str, 
         ),
         strict=True,
     )
-    return tuple(body for (body,) in rows)
+    return tuple(agent_entry_json(body) for (body,) in rows)
 
 
 def stored_entry(conn: sqlite3.Connection, agent: str) -> tuple[RegistryKind, str] | None:
@@ -192,7 +194,7 @@ def stored_entry(conn: sqlite3.Connection, agent: str) -> tuple[RegistryKind, st
     if row is None:
         return None
     kind, entry_json = TypeAdapter(tuple[str, str]).validate_python(row, strict=True)
-    return _kind(kind), entry_json
+    return _kind(kind), agent_entry_json(entry_json)
 
 
 def upsert_rows(conn: sqlite3.Connection, rows: Iterable[RegistryRow], *, recorded_at: str) -> int:

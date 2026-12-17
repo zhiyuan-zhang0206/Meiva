@@ -78,6 +78,7 @@ from .schedules import (
     import_legacy_if_due,
     run_schedule_engine,
     script_launch,
+    strip_retired_schedule_config,
 )
 from .sdk.host_sdk import HostSDKServer
 from .sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
@@ -241,6 +242,11 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         home=home,
         legacy_workspace=process.legacy_schedule_workspace,
         now=process.clock.now(),
+    )
+    await asyncio.to_thread(
+        strip_retired_schedule_config,
+        HostRegistry(home, darwin=process.darwin, now=process.clock.now),
+        process.config_path,
     )
     runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)

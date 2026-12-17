@@ -39,6 +39,8 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
 
 from .peer.listener import PeerRoute
 from .peer.peer_worker import PeerWorker
+from .registry.host_registry import HostRegistry
+from .retired_schedule_config import strip_host_json, strip_registry_entries
 
 _log = logging.getLogger(__name__)
 
@@ -167,6 +169,21 @@ def import_legacy_if_due(
         darwin=node.darwin,
         now=now,
     )
+
+
+# meiva:note
+# The first start after the switch also drops the retired schedule keys from `host.json` and the
+# registry bodies (`retired_schedule_config.py`), after the import above has read them.
+def strip_retired_schedule_config(registry: HostRegistry, config_path: Path | None) -> None:
+    host_json = False if config_path is None else strip_host_json(config_path)
+    with registry.write() as conn:
+        entries = strip_registry_entries(conn, recorded_at=registry.recorded_at())
+    if host_json or entries:
+        _log.info(
+            "Dropped the retired schedule keys: host.json=%s, registry entries=%d",
+            host_json,
+            entries,
+        )
 
 
 # meiva:note

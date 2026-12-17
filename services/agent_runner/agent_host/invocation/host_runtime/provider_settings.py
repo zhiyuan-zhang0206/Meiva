@@ -187,8 +187,6 @@ def linked_file_policy(
         protected.append(config.peer.node_key_file)
     if config.node_key_file is not None:
         protected.append(config.node_key_file)
-    if schedules := config.machine_schedules:
-        protected.extend((schedules.node_key_file, *schedules.secret_env_files.values()))
     for entry in config.agents:
         if entry.external_handoff is not None:
             provider_roots.append(entry.external_handoff.from_provider_home)

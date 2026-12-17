@@ -33,12 +33,20 @@ from services.agent_runner.host_deploy import default_run_subprocess, reap_stale
 
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.host_turn import HOST_HARNESS_ENV_KEYS
-from .config import NodeConfig, read_config, read_local_token, require_directory, validate_http_url
+from .config import (
+    NodeConfig,
+    read_config,
+    read_host_json,
+    read_local_token,
+    require_directory,
+    validate_http_url,
+)
 from .peer.peer_worker import digest_local_token
 from .process import HostProcess, serve_host
 from .provider_settings import linked_file_policy
 from .registry.host_registry import HostRegistry
 from .registry.registry_import import import_legacy_registry
+from .retired_schedule_config import legacy_schedule_workspace
 from .schedules import ScheduleLaunch
 
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
@@ -391,8 +399,8 @@ def main() -> None:
             user_home=user_home,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
-            legacy_schedule_workspace=(
-                None if config.machine_schedules is None else config.machine_schedules.workspace
+            legacy_schedule_workspace=legacy_schedule_workspace(
+                read_host_json(args.config, home=home)
             ),
         )
         asyncio.run(_run(instance, process))

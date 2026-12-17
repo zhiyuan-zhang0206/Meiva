@@ -41,6 +41,7 @@ from ..registry_store import (
     upsert_rows,
     write_reservation,
 )
+from ..retired_schedule_config import node_config_json
 from .host_registry import (
     BirthReservation,
     HostRegistry,
@@ -182,7 +183,7 @@ def read_legacy_sources(home: Path, config_path: Path) -> LegacySources:
 def _managed_children(managed: bytes | None, legacy: NodeConfig | None) -> tuple[AgentConfig, ...]:
     if managed is None:
         return ()
-    stored = NodeConfig.model_validate_json(managed)
+    stored = NodeConfig.model_validate_json(node_config_json(managed))
     if legacy is not None and (
         (stored.cluster, stored.node, stored.genesis_digest)
         != (legacy.cluster, legacy.node, legacy.genesis_digest)
