@@ -4,7 +4,7 @@ exports = ["items.py", "project.py", "record", "sent.py"]
 "__init__.py" = ["identity.py"]
 "items.py" = []
 "project.py" = ["identity.py", "items.py"]
-"record" = ["identity.py", "items.py", "project.py"]
+"record" = ["items.py", "project.py"]
 "sent.py" = ["record"]
 "tests" = ["items.py", "project.py", "record", "sent.py"]
 

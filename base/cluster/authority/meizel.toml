@@ -2,6 +2,3 @@ exports = [ "peer_contract", "tests"]
 
 [uses]
 "__init__.py" = []
-
-[purity]
-"checks.py" = "strict"
