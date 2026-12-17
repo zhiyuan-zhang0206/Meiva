@@ -5,14 +5,13 @@ import os
 import re
 import tempfile
 from collections.abc import Collection
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
 
 from base.host.boundary.fields import int_field, str_field
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.lm.harness.session import BackgroundItem, decode_items, encode_items
 
 _REQUIRED_FIELDS = frozenset(
     {
@@ -24,11 +23,14 @@ _REQUIRED_FIELDS = frozenset(
         "updated_at",
         "harness",
         "generation",
-        "background",
-        "context_digests",
     }
 )
-_FIELDS = _REQUIRED_FIELDS | {"resumes"}
+# meiva:note
+# Keys a record written before their mechanisms were deleted still carries: `background` (the work a
+# restart lost, for a note nothing delivers any more) and `context_digests` (the contributed context
+# the bridge had handed the transcript). They are accepted and ignored on read, and never written.
+_RETIRED_FIELDS = frozenset({"background", "context_digests"})
+_FIELDS = _REQUIRED_FIELDS | {"resumes"} | _RETIRED_FIELDS
 _PRE_FIELD_HARNESS = "meiva"
 _SINGLE_SLOT = re.compile(r"\d+\.json")
 _HARNESS_NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -52,22 +54,6 @@ class SessionRecord:
     # meiva:link base/lm/harness/docs/delivery.md
     generation: int
     resumes: int = 0
-    # meiva:note
-    # The background work the CLI held when this record was last written: what a restart would
-    # lose. The session rewrites it whenever the set changes, so a host that dies without closing
-    # the session still leaves it behind, and the next start reads it back as "lost" and tells the
-    # agent once. It is a small list of one-line descriptions, not a log.
-    # meiva:link base/lm/harness/docs/background-work.md
-    background: tuple[BackgroundItem, ...] = ()
-    # meiva:note
-    # What context this session's conversation has already been given, by contribution key: a key
-    # that is present means its full text is in the transcript, and the value is the digest of that
-    # text as last made known to it. The bridge reads it to tell a first sight (inject the text) from
-    # a change (one line naming the file) from nothing new. It lives on the record because it is a
-    # fact of this transcript: a fresh or forked session gets a new record and starts empty, and a
-    # resumed one reads it back. Required: `backfill_record_fields` completes older records with {}.
-    # meiva:link base/lm/harness/docs/harness.md
-    context_digests: dict[str, str] = field(default_factory=dict)
 
 
 class SessionRegistry(Protocol):
@@ -163,11 +149,7 @@ class FileSessionRegistry:
     def save(self, record: SessionRecord) -> None:
         path = self.path(record.agent_id, record.harness)
         path.parent.mkdir(parents=True, exist_ok=True)
-        document: dict[str, object] = {
-            **asdict(record),
-            "background": encode_items(record.background),
-        }
-        _write_document(path, document)
+        _write_document(path, asdict(record))
 
     def delete_harnesses(self, agent_id: int, harnesses: Collection[str]) -> None:
         for harness in harnesses:
@@ -217,8 +199,6 @@ def migrate_single_slot_records(root: Path) -> list[Path]:
             {
                 "harness": _PRE_FIELD_HARNESS,
                 "generation": 0,
-                "background": [],
-                "context_digests": {},
                 **raw,
             },
             source=str(entry),
@@ -254,15 +234,11 @@ def unreadable_records(root: Path) -> list[str]:
 
 
 # meiva:note
-# Complete the records written before `generation`, `background` or `context_digests` existed: a
-# missing `generation` becomes 0 (the first process that runs under it is generation 1), a missing
-# `background` becomes the empty list (the true value for a process that did not track background
-# work), and missing `context_digests` become {} (nothing recorded as given, so the session is
-# handed the contributed context once), each written atomically in place. All are required on read, so a home that was not converged
-# refuses the record instead of resuming on a guess. Idempotent; returns the files changed. A file
-# that is not a record fails naming it.
+# Complete the records written before `generation` existed: a missing `generation` becomes 0 (the
+# first process that runs under it is generation 1), written atomically in place. It is required on
+# read, so a home that was not converged refuses the record instead of resuming on a guess.
+# Idempotent; returns the files changed. A file that is not a record fails naming it.
 # meiva:link base/lm/harness/docs/harness.md
-# meiva:link base/lm/harness/docs/background-work.md
 def backfill_record_fields(root: Path) -> list[Path]:
     if not root.is_dir():
         return []
@@ -276,14 +252,9 @@ def backfill_record_fields(root: Path) -> list[Path]:
             raise ValueError(f"session record at {entry} is not valid JSON") from exc
         if not is_object_dict(raw):
             raise TypeError(f"session record at {entry} is not an object")
-        if "generation" in raw and "background" in raw and "context_digests" in raw:
+        if "generation" in raw:
             continue
-        completed: dict[str, object] = {
-            "generation": 0,
-            "background": [],
-            "context_digests": {},
-            **raw,
-        }
+        completed: dict[str, object] = {"generation": 0, **raw}
         record = record_from_payload(completed, source=str(entry))
         FileSessionRegistry(root).save(record)
         changed.append(entry)
@@ -310,9 +281,8 @@ def _check_agent(agent_id: int) -> None:
 
 # meiva:note
 # The one place a stored or transferred record becomes a `SessionRecord`: the registry reads
-# its own files through it and the cross-machine transfer rebuilds the record it received. A
-# transferred record from a host older than `context_digests` names none, which is what it means:
-# nothing was recorded as given. A stored file still has to carry the field (see `_REQUIRED_FIELDS`).
+# its own files through it and the cross-machine transfer rebuilds the record it received. Keys it
+# does not name (the retired ones an older host still sends) are ignored.
 def record_from_payload(payload: dict[str, object], *, source: str) -> SessionRecord:
     try:
         return SessionRecord(
@@ -325,17 +295,6 @@ def record_from_payload(payload: dict[str, object], *, source: str) -> SessionRe
             harness=str_field(payload, "harness"),
             resumes=int_field(payload, "resumes") if "resumes" in payload else 0,
             generation=int_field(payload, "generation"),
-            background=decode_items(payload["background"], source=source),
-            context_digests=(
-                _digests_field(payload, "context_digests") if "context_digests" in payload else {}
-            ),
         )
     except (TypeError, ValueError) as exc:
         raise ValueError(f"session record at {source} has invalid values: {exc}") from exc
-
-
-def _digests_field(payload: dict[str, object], name: str) -> dict[str, str]:
-    raw = payload[name]
-    if not is_object_dict(raw) or not all(isinstance(value, str) for value in raw.values()):
-        raise TypeError(f"{name} must be an object of strings")
-    return {key: str(value) for key, value in raw.items()}

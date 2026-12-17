@@ -306,73 +306,23 @@ def test_a_home_with_a_single_slot_record_or_an_unreadable_one_is_reported(tmp_p
 
 
 # meiva:note
-# A record written before the `background` field existed is refused on read, not read as empty: the
-# converge step backfills it, rewriting only the files that lack it, and a second run is a no-op.
-# meiva:link base/lm/harness/docs/background-work.md
-def test_a_record_without_background_is_refused_until_converge_backfills_it(tmp_path: Path) -> None:
-    root = tmp_path / "sessions"
-    registry = FileSessionRegistry(root)
-    registry.save(record(6984))
-    path = registry.path(6984, HARNESS)
-    document = json.loads(path.read_text())
-    del document["background"]
-    path.write_text(json.dumps(document))
-    current = registry.path(6985, HARNESS)
-    registry.save(record(6985))
-
-    with pytest.raises(ValueError, match="misses"):
-        _ = registry.load(6984, harness=HARNESS)
-
-    assert backfill_record_fields(root) == [path]
-    assert backfill_record_fields(root) == []
-    loaded = registry.load(6984, harness=HARNESS)
-    assert loaded is not None and loaded.background == ()
-    assert registry.load(6985, harness=HARNESS) == record(6985)
-    assert current.exists()
-
-
-def test_a_record_missing_background_is_reported_as_unreadable_like_one_missing_generation(
+# A record written while `background` and `context_digests` were still kept reads as it did; the
+# next save writes it without them.
+def test_a_record_still_carrying_retired_fields_loads_and_is_saved_without_them(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "sessions"
     registry = FileSessionRegistry(root)
     registry.save(record(6984))
-    registry.save(record(6985, harness="codex"))
-    for agent_id, harness, field in ((6984, HARNESS, "background"), (6985, "codex", "generation")):
-        path = registry.path(agent_id, harness)
-        document = json.loads(path.read_text())
-        del document[field]
-        path.write_text(json.dumps(document))
-
-    problems = unreadable_records(root)
-
-    assert len(problems) == 2
-    assert any("6984" in line and "background" in line for line in problems)
-    assert any("6985" in line and "generation" in line for line in problems)
-    assert len(backfill_record_fields(root)) == 2
-    assert unreadable_records(root) == []
-
-
-# meiva:note
-# The digests of context a transcript was given live on its record: they survive a roundtrip, and a
-# record from before the field existed is refused until converge completes it with {} (nothing
-# given, so the session is handed the contributed context once).
-# meiva:link base/lm/harness/docs/harness.md
-def test_context_digests_roundtrip_and_an_older_record_is_backfilled_empty(tmp_path: Path) -> None:
-    root = tmp_path / "sessions"
-    registry = FileSessionRegistry(root)
-    given = replace(record(6985), context_digests={"meiva_memory.shared": "abc"})
-    registry.save(given)
-    registry.save(record(6984))
     path = registry.path(6984, HARNESS)
     document = json.loads(path.read_text())
-    del document["context_digests"]
+    document["background"] = [{"kind": "cron", "description": "ping", "until": None}]
+    document["context_digests"] = {"meiva_memory.shared": "abc"}
     path.write_text(json.dumps(document))
 
-    assert registry.load(6985, harness=HARNESS) == given
-    with pytest.raises(ValueError, match="misses"):
-        _ = registry.load(6984, harness=HARNESS)
-    assert backfill_record_fields(root) == [path]
-    assert backfill_record_fields(root) == []
     loaded = registry.load(6984, harness=HARNESS)
-    assert loaded is not None and loaded.context_digests == {}
+    assert loaded == record(6984)
+    assert unreadable_records(root) == []
+    assert backfill_record_fields(root) == []
+    registry.save(record(6984))
+    assert set(json.loads(path.read_text())) & {"background", "context_digests"} == set()

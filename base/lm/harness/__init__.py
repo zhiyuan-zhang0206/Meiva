@@ -9,15 +9,8 @@ from base.lm.harness.delivery import (
     TextBlock,
 )
 from base.lm.harness.engine import (
-    BackgroundWaitReporting,
-    EventSubscription,
-    ForegroundIdleReporting,
     ForegroundStallProof,
-    ForegroundStallReporting,
-    HarnessSession,
     HarnessTurn,
-    SilenceFloorReporting,
-    TurnEngine,
     completed_turn,
 )
 from base.lm.harness.events import (
@@ -60,19 +53,12 @@ from base.lm.harness.faults import (
     format_fatal_reason,
     sanitize_error_text,
 )
-from base.lm.harness.registration import (
-    HANDLE_ENV,
-    HarnessRegistration,
-    RegistrationStore,
-    handle_digest,
-)
+from base.lm.harness.registration import HANDLE_ENV
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord, SessionRegistry
 from base.lm.harness.session import (
     BackgroundItem,
     BackgroundKind,
     BackgroundWork,
-    BackgroundWorkReporting,
-    encode_items,
 )
 from base.lm.harness.session.failure import (
     HarnessClosedError,
@@ -88,22 +74,15 @@ __all__ = [
     "AssistantText",
     "BackgroundItem",
     "BackgroundKind",
-    "BackgroundWaitReporting",
     "BackgroundWork",
-    "BackgroundWorkReporting",
     "BridgeEvent",
     "ContextCompacted",
-    "EventSubscription",
     "FileSessionRegistry",
-    "ForegroundIdleReporting",
     "ForegroundStallProof",
-    "ForegroundStallReporting",
     "HarnessCause",
     "HarnessClosedError",
     "HarnessInput",
     "HarnessNotDeliveredError",
-    "HarnessRegistration",
-    "HarnessSession",
     "HarnessSetupError",
     "HarnessTurn",
     "HarnessTurnFaultedError",
@@ -121,7 +100,6 @@ __all__ = [
     "ReasoningText",
     "Reconciliation",
     "ReconciliationUnavailableError",
-    "RegistrationStore",
     "SessionBound",
     "SessionClosed",
     "SessionFailed",
@@ -129,7 +107,6 @@ __all__ = [
     "SessionRecord",
     "SessionRegistry",
     "SessionStarted",
-    "SilenceFloorReporting",
     "StreamEnd",
     "StreamEndReason",
     "TextBlock",
@@ -138,7 +115,6 @@ __all__ = [
     "ToolResult",
     "ToolUse",
     "TurnCompleted",
-    "TurnEngine",
     "TurnFaulted",
     "TurnOrigin",
     "TurnStarted",
@@ -146,12 +122,10 @@ __all__ = [
     "UnsolicitedSink",
     "Usage",
     "completed_turn",
-    "encode_items",
     "fault_is_quota_exhaustion",
     "fault_is_request_blocked",
     "fault_of_event",
     "format_fatal_reason",
-    "handle_digest",
     "is_droppable",
     "sanitize_error_text",
 ]

@@ -50,9 +50,9 @@ which the host proves from the record and publishes as a host turn
 
 ## Keeping a session that holds work
 
-Each session answers `background_work()` (read-only, structural protocol
-`BackgroundWorkReporting` in `session/background.py`; the bridge forwards it). The host asks it
-through `holds_background_work(runtime)`. That inventory governs settled
+Each session answers `background_work()` (read-only). A resident's eviction policy reads it as
+`holds_work` (`services/agent_runner/agent_host/invocation/external/resident_policy.py`). That
+inventory governs settled
 resident sessions. An open foreground invocation uses its own
 [stall and EOF evidence](../../../../agent/graph/docs/harness-foreground.md#halted-turns).
 
@@ -70,17 +70,6 @@ CLI's memory (the resident set of its process tree) at most every `MEMORY_RECORD
 | Codex | `commandExecution` items (`agent`, `unifiedExecStartup`) started and not completed, only while the app-server has a descendant it did not start with; a `spawnAgent` child thread that is working, for at most `CHILD_SILENCE_SECONDS` (two hours) after its last frame ([Codex bridge](../codex/docs/codex.md#sub-agent-threads)); nothing once the app-server is gone; a turn the server began itself | the process-tree check guards against an item whose `item/completed` never arrives (the app-server does send it when a background command ends); no cron-like tool exists |
 | Antigravity | successful cron-like `schedule` calls, held for one day, and detached timed `schedule` calls through their follow-up answer or the bounded reply deadline | a cron-like job's firing and cancellation are not visible; the timed reply boundary follows ACP tool, text and usage updates |
 
-## Telling the agent what was lost
-
-The session writes its pending list to its `SessionRecord` (`background`, in the
-per-(agent, harness) file) whenever the set changes. After a process is gone — a host
-restart, an update, a same-harness restart, a forced eviction, an Antigravity respawn, a
-switch away and back — the next session reads the list back as lost
-(`take_lost_background`), once. Items already expired when they are discovered are left out.
-Work known to be pending when the adapter retires a process stays reportable past its former
-deadline. `lost_work_note` renders the list as one system note; the agent decides whether to
-recreate anything.
-
 ## Turns the CLI starts itself
 
 A turn the CLI starts while the agent is idle (a fired timer, a finished background task; recorded for a
@@ -89,14 +78,7 @@ inbound message. The host proves it from the record and publishes it as a host t
 ([details](../claude/docs/background-tasks.md#outliving-a-host-turn)). The reply follows the same
 visibility prefix rule as any reply.
 
-## Records, migration and transfer
+## Records
 
-`SessionRecord.background` is a required field. A record written before it existed is refused on
-read (the same way an old single-slot record is). `backfill_record_fields` completes it with an
-empty list, together with `generation`; the retired legacy cluster lifecycle CLI's converge ran it
-before the runner started, and no current command does. `meiva harness verify-sessions` and `unreadable_records` report a record
-missing either field as unconverged. An empty list is the true value for a record written by a process
-that tracked nothing.
-When an agent moves to another machine, the record travels with its pending list as it stood. The
-CLI process stays behind, so on the target the list is lost work: the target's first session reads
-it back and the agent is told once.
+The pending list is not persisted. A `SessionRecord` written while it was (`background`) still
+carries the key; the registry accepts and ignores it on read and never writes it again.

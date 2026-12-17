@@ -75,9 +75,9 @@ and open questions are recorded in
 | `cancel.py` | `CancelReport`, `ProcessObservation`, `describe`, `Sweep`, and the pure functions that cut a report from them |
 | `events.py` | `BridgeEvent` and its members, plus the droppable (text delta) versus control split. A delta's optional `block` is the adapter's stable id of the output block (Claude `<message.id>:<block index>`, Codex the item id, `None` where the CLI gives none): the live overlay's block identity and, when the record carries the same id, the exact key that retires it |
 | `turn.py` | `SessionTotals`, `add_cost` |
-| `engine.py` | `HarnessSession` (the adapter contract), `TurnEngine` (what a graph run needs), and `HarnessTurn` (one turn's reply, usage and boundary) |
+| `engine.py` | `HarnessTurn` (one turn's reply, usage and boundary) plus `CredentialAuthority` and `ForegroundStallProof` |
 | `registry.py` | `SessionRecord` and `FileSessionRegistry`: one JSON document per (agent id, harness), atomic replace; `migrate_single_slot_records` converts the older one-document-per-agent layout; the source of a fork's session to clone ([fork](fork.md)) |
-| `registration.py` | `HANDLE_ENV`, `HarnessRegistration` and `RegistrationStore`: the attachment row shape, always with an expiry, plus the crash sweep |
+| `registration.py` | `HANDLE_ENV`: the variable a session's handle travels in |
 | `process.py` | `ChildProbe`, the psutil implementation, tree snapshots, Linux `oom_score_adj` isolation (`apply_process_oom_score_adj`) and the bounded wait for a pid to disappear |
 
 `process.py` stays provider-neutral on purpose: "is anything still running under

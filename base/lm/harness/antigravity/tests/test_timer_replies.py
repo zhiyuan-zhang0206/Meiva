@@ -63,12 +63,11 @@ def _assert_reopened(
     )
 
 
-async def _wait_for_keepalive_removal(harness: Harness, registry: FileSessionRegistry) -> None:
+async def _wait_for_keepalive_removal(harness: Harness) -> None:
     async with asyncio.timeout(3):
         while True:
             assert [e.error for e in harness.events if isinstance(e, SessionFailed)] == []
-            record = registry.load(1, harness="antigravity")
-            if record is not None and not record.background:
+            if not harness.session.background_work().items:
                 return
             await asyncio.sleep(0.005)
 
@@ -116,12 +115,11 @@ async def test_native_echo_fence_preserves_another_live_timer(
                 assert native.generation == 1
         assert pid is not None
         _assert_reopened(harness, pid, delivery.result())
-        assert harness.session.take_lost_background() == ()
     finally:
         await harness.stop()
 
 
-async def test_timer_expiry_preserves_lost_work_and_reload_projection(tmp_path: Path) -> None:
+async def test_timer_expiry_reopens_the_cli_and_keeps_the_reload_projection(tmp_path: Path) -> None:
     wall = ManualTimers()
     clock = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS, now=wall.now)
     harness = await start(
@@ -147,9 +145,6 @@ async def test_timer_expiry_preserves_lost_work_and_reload_projection(tmp_path: 
             lambda e: isinstance(e, TurnCompleted) and e.generation > generation
         )
         assert harness.session.cli_pid != pid
-        [lost] = harness.session.take_lost_background()
-        assert "keep checking the long-running build" in (lost.description or "")
-        assert not harness.session.take_lost_background()
         assert done.text == "MEIVA_DISPLAY_TO_USER\nFresh reply"
     finally:
         await harness.stop()
@@ -234,7 +229,7 @@ async def test_expired_detached_timer_leaves_steered_foreground_alive(
             await release_timer(harness)
 
         wall.advance(31 if completed_timer else 54)
-        await _wait_for_keepalive_removal(harness, registry)
+        await _wait_for_keepalive_removal(harness)
         assert not harness.session.background_work().items
         assert harness.session.active_turn_id == tool.turn_id
         assert harness.session.cli_pid == pid
@@ -418,7 +413,7 @@ async def test_prompt_rpc_fault_recycles_the_peer_after_timer_expiry(tmp_path: P
             lambda e: isinstance(e, ToolUse) and e.tool_use_id == "tool-1"
         )
         wall.advance(36)
-        await _wait_for_keepalive_removal(harness, registry)
+        await _wait_for_keepalive_removal(harness)
         assert harness.session.cli_pid == old_pid
         harness.release("release-fault")
         fault = await harness.wait_for_type(TurnFaulted)

@@ -7,7 +7,6 @@ from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import Harness, start
 from base.lm.harness.delivery.tests.sent import send
 from base.lm.harness.events import UnsolicitedOutput
-from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session import BackgroundKind
 
 
@@ -140,31 +139,6 @@ async def test_a_turn_that_ended_interrupted_took_its_commands_with_it(tmp_path:
         assert not harness.session.background_work()
     finally:
         await stop(harness)
-
-
-async def test_the_pending_command_is_recorded_for_the_next_process(tmp_path: Path) -> None:
-    registry = FileSessionRegistry(tmp_path / "registry")
-    harness = await start(tmp_path, agent_id=7, registry=registry)
-    try:
-        await run_turn_starting(harness)
-        harness.probe.spawn(5001, "sleep 3917")
-        emit_item(harness, "item/started", command_item("call-2", command="npm run dev"))
-        await asyncio.sleep(0)
-    finally:
-        await stop(harness)
-
-    stored = registry.load(7, harness="codex")
-    assert stored is not None
-    assert [item.description for item in stored.background] == ["sleep 3917", "npm run dev"]
-
-    second = await start(tmp_path, agent_id=7, registry=registry)
-    try:
-        assert [item.description for item in second.session.take_lost_background()] == [
-            "sleep 3917",
-            "npm run dev",
-        ]
-    finally:
-        await stop(second)
 
 
 async def test_a_turn_the_server_starts_itself_is_observed_and_not_reported_as_unsolicited(

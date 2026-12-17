@@ -221,8 +221,7 @@ timers. Cron-like calls retain the existing one-day bound. Timers also
 supply the foreground watchdog's silence floor while a prompt is active.
 
 In addition to schedules, `AgySession.background_work()` collects two other
-process-owned background classes so idle eviction does not kill live work and
-process restarts report what was lost via `lost_work_note`:
+process-owned background classes so idle eviction does not kill live work:
 
 - **Sub-agents (`BackgroundKind.AGENT`)**: tracked from `invoke_subagent`
   results (pairing `conversationId` with `Role` / `TypeName` or the parent's
@@ -260,8 +259,8 @@ process restarts report what was lost via `lost_work_note`:
 
 A foreground turn interrupt (`session/cancel`) cancels in-flight foreground
 tools without clearing already-backgrounded commands or sub-agents. Process
-retirement or restart clears all three collectors and hands their pending items
-to `take_lost_background()`. See [background work](../../docs/background-work.md).
+retirement or restart clears all three collectors. See
+[background work](../../docs/background-work.md).
 
 For an answered turn, the stall watchdog reads the live parent's
 `GetCascadeTrajectory` status. An IDLE parent with no live planner step can

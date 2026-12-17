@@ -34,7 +34,6 @@ lives with the current agent documentation; these rows track its remaining work.
 |------|------|
 | [SDK context roots](infra/engineering/sdk-bus-context-generator.md) | Drop `SamplingPolicyLike.rng` (no non-test reader left), make `require_new_id()` import `new_uuid`, and add the AST test that every context root fills the root values |
 | [Effect shells and the debt ratchet](infra/engineering/effect-shell-representation.md) | Decide how an effect shell is represented so that splitting I/O out of a decision module neither hides the calls under purity `none` nor leaves them as debt no edit can clear |
-| [SecureRandom annotation](infra/engineering/secure-random-annotation.md) | Replace the `SecureRandom` NewType with `random.SystemRandom` annotations once the scanner stops counting type annotations as entropy reads |
 | [Agent-runner as server](infra/lifecycle/agent-runner-as-server.md) | Implemented as the sole runtime; remaining question is host fault isolation |
 | [Vendored data-plane binaries](infra/data/vendored-data-plane-binaries.md) | **Redis leg only** — Postgres vendoring landed (`base/cluster/dataplane/runtime_binaries.py`), redis still comes from brew/apt. Also the single home for slice 3 of the doc below |
 | [Embedded per-cluster data plane](infra/data/embedded-per-cluster-data-plane.md) | Retained design evidence; no independent implementation work. The Redis remainder is tracked only in the vendored-binaries row above |

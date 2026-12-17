@@ -292,10 +292,10 @@ def external_preparation_journal_dir(*, home: Path) -> Path:
 
 
 # meiva:note
-# Where the bridge registers a live external session (`RegistrationStore`): one
-# document per agent, written by the controller, read by the crash sweep and by an
-# operator. Kept apart from the resume registry beside it: this one describes a live
-# attachment, that one describes a transcript.
+# Where a live external session's attachment document lives: one document per agent,
+# read by `meiva.self.harness` when an attached child resolves its handle. Kept apart
+# from the resume registry beside it: this one describes a live attachment, that one
+# describes a transcript.
 # meiva:link base/lm/harness/docs/harness.md
 def harness_registrations_dir(*, home: Path) -> Path:
     return _root(home) / "harness" / "registrations"

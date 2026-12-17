@@ -559,14 +559,12 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         cause = harness_cause(origin)
         if origin in (None, "task-notification") and self._answering:
             self._answering = self._answering[1:]
-            self._persist_pending()
             cause = HarnessCause.BACKGROUND_TASK
         self._baseline = tool_snapshot(self._probe, self._cli_pid)
         if cause is HarnessCause.UNKNOWN:
             self._scheduled, fired = self._scheduled.fired(self._clock.now().timestamp())
             if fired:
                 cause = HarnessCause.SCHEDULED_WAKE
-                self._persist_pending()
         self._open = OpenTurn(turn_id)
         self._observed.add(turn_id)
         self._emit(
@@ -585,7 +583,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
 
     def _handle_task_notification(self, message: object) -> None:
         self._background = self._background.reported(_task_id(message))
-        self._persist_pending()
         # meiva:note
         # An idle notification is recorded in the event stream, never delivered while the CLI can still
         # answer it: the CLI reads it itself in a turn of its own (recorded for a finished, a failed
@@ -613,12 +610,10 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
     # one answers the oldest (a turn of ours or a timer's does not), and the observed-turn item takes
     # over. After `ANSWER_WAIT_SECONDS` with no such turn the item is dropped, so a CLI that does not
     # answer cannot keep the session forever; the report stays in the event stream only and is not
-    # handed to the agent. The item is persisted, without an end time, with the other pending work
-    # until it is answered or dropped: a process lost before that tells the agent on the next session
-    # (what the report said, once, because the record is cleared when read). A notification for a task
-    # that was stopped while the session was idle is not waited for at all: the CLI sent no turn for it and
-    # carried it into the next input's context (`stop_idle_*` in fixtures/background_ends.json), so
-    # delivering it would only repeat it and wake the agent for a task that was stopped on purpose.
+    # handed to the agent. A notification for a task that was stopped while the session was idle is
+    # not waited for at all: the CLI sent no turn for it and carried it into the next input's context
+    # (`stop_idle_*` in fixtures/background_ends.json), so delivering it would only repeat it and
+    # wake the agent for a task that was stopped on purpose.
     # meiva:link base/lm/harness/claude/docs/background-tasks.md
     def _expect_answer(self, task_id: str, report: str) -> None:
         deadline = self._clock.now().timestamp() + ANSWER_WAIT_SECONDS
@@ -628,7 +623,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         )
         awaited = AwaitedAnswer(item, deadline)
         self._answering = (*self._answering, awaited)
-        self._persist_pending()
         _ = self._spawn(self._lapse_answer(awaited))
 
     async def _lapse_answer(self, awaited: AwaitedAnswer) -> None:
@@ -636,7 +630,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         if self._closed or not any(entry is awaited for entry in self._answering):
             return
         self._answering = tuple(entry for entry in self._answering if entry is not awaited)
-        self._persist_pending()
 
     def _track_task_started(self, message: object) -> None:
         claimed = self._claimed_by_background | frozenset(tool_snapshot(self._probe, self._cli_pid))
@@ -647,21 +640,18 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             task_type=str(getattr(message, "task_type", "") or ""),
             started_at=self._clock.now().timestamp(),
         )
-        self._persist_pending()
 
     def _track_task_update(self, message: object) -> None:
         self._background = self._background.updated(_task_id(message), task_update_status(message))
-        self._persist_pending()
 
     # meiva:note
     # Follow the model's own timer tools through the stream: a call is remembered when the model makes
     # it and applied when its result arrives, with the structured result the SDK attaches to the
-    # user message when it has one. The set is persisted whenever it changes.
+    # user message when it has one.
     # meiva:link base/lm/harness/claude/docs/background-tasks.md
     def _track_scheduling(self, message: object, mapped: Sequence[object]) -> None:
         structured: object = getattr(message, "tool_use_result", None)
         now = self._clock.now().timestamp()
-        before = self._scheduled
         for event in mapped:
             if isinstance(event, ToolUse):
                 self._scheduled = self._scheduled.tool_used(
@@ -676,8 +666,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
                     now=now,
                     fire_fallback=self._one_shot_fire(event.tool_use_id),
                 )
-        if self._scheduled != before:
-            self._persist_pending()
 
     # meiva:note
     # The structured result is not always in the stream (a fired one-shot cron was recorded with none),
@@ -712,16 +700,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
                 *self._scheduled.pending_at(now),
                 *(a.item for a in self._answering if now < a.deadline),
                 *self._observed_turn_items(),
-            )
-        )
-
-    def _persist_pending(self) -> None:
-        now = self._clock.now().timestamp()
-        self._persist_background(
-            (
-                *self._background.items,
-                *self._scheduled.pending_at(now),
-                *(a.item for a in self._answering),
             )
         )
 

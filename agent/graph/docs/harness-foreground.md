@@ -238,7 +238,7 @@ as progress. The external foreground driver owns this deadline independently of 
 
 The live adapter can suspend the stall clock when every open turn has delivered
 an `AssistantText` reply and the foreground planner is idle
-(`ForegroundIdleReporting.foreground_idle()`). Antigravity samples the parent
+(the session's `foreground_idle()`). Antigravity samples the parent
 trajectory. An unavailable sample, a running planner or an unanswered input
 keeps the watchdog armed. The driver bounds the probe by the remaining stall
 budget and checks elapsed silence after an inbound wake preempts the probe.
@@ -265,7 +265,7 @@ The turn's Error event and the harness anomaly (`harness_quota_exhausted` /
 `harness_turn_stalled`) carry the failure details. Operator
 recovery and new user input enter through the recovery breaker. An adapter can
 give the stall watchdog a per-turn monotonic silence floor through
-`TurnEngine.silence_floor_monotonic()`. Antigravity exposes this floor when a
+the session's `silence_floor_monotonic()`. Antigravity exposes this floor when a
 verified provider schedule permits a quiet interval.
 
 A handed-back row is handed over again under a new key, `inbound-<id>-handback-<n>`

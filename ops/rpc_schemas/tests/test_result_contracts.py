@@ -1,20 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from ops.rpc_schemas import LaunchAgentRequest, OpResponse, OpStatus
-
-
-@pytest.mark.parametrize("status", list(OpStatus))
-def test_op_envelope_restores_its_owner(status: OpStatus) -> None:
-    response = OpResponse.model_validate({"status": status.value, "result": {"ok": True}})
-    assert response.status is status
-    assert response.model_dump(mode="json") == {"status": status.value, "result": {"ok": True}}
-
-
-@pytest.mark.parametrize("raw", ["pending", None, ""])
-def test_unknown_op_status_fails_at_wire_boundary(raw: object) -> None:
-    with pytest.raises(ValidationError):
-        OpResponse.model_validate({"status": raw, "result": {}})
+from ops.rpc_schemas import LaunchAgentRequest
 
 
 @pytest.mark.parametrize(
