@@ -65,6 +65,7 @@ from .peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
 from .provider_settings import harness_config, harness_configs_for, initial_known_principals
 from .provision import ProvisionedNode, ensure_placement_directory, provision, vault_memory_root
+from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
 from .schedules import (
     ScheduleLaunch,
@@ -120,7 +121,7 @@ def _host_turns(
     sdk: HostSDKServer | None,
     watch: LiveChatWatch | None,
     usage: HostUsageServices,
-) -> tuple[HostTurnExecutor, dict[UUID, Harness]]:
+) -> tuple[HostTurnExecutor, dict[UUID, Harness], QuiesceGate]:
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
     if active != harness.settings.keys() | native.keys():
         raise RuntimeError("An active agent is missing its configured runtime")
@@ -170,6 +171,7 @@ def _host_turns(
         if watch is not None:
             _ = loop.call_soon_threadsafe(watch.publish, agent, generation, TimelineHead())
 
+    quiesce = QuiesceGate(process.clock.now)
     turns = HostTurnExecutor(
         writes,
         execute,
@@ -180,16 +182,12 @@ def _host_turns(
         cooperative_cancel=native.__contains__,
         on_timeline_head=timeline_changed,
         observe_activity=usage.observe_turn,
+        block_new_claims=quiesce.is_quiescing,
+        on_turn_finished=quiesce.notify_turn_finished,
     )
     provider_roster = {agent: entry.harness for agent, entry in harness.settings.items()}
     provider_roster.update(dict.fromkeys(native, Harness.MEIVA))
-    return turns, provider_roster
-
-
-def _start_live_chat(process: HostProcess, active: set[UUID]) -> LiveChatWatch | None:
-    if process.read_nonce is None or not process.config.operator_peer_grants:
-        return None
-    return LiveChatWatch(active, process.read_nonce()[:32])
+    return turns, provider_roster, quiesce
 
 
 async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> None:
@@ -283,7 +281,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             if managed is None
             else AgentMessageDelivery(writes, managed.sign, outbox.wake)
         )
-        watch = _start_live_chat(process, active)
+        nonce, grants = process.read_nonce, process.config.operator_peer_grants
+        watch = LiveChatWatch(active, nonce()[:32]) if nonce is not None and grants else None
         shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
         steps = HostSteps(writes, process.clock.now)
         sdk = await _start_sdk(
@@ -330,7 +329,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             mint_span_id=lambda: str(fresh_agent(process.clock)),
             system_timezone=process.system_timezone,
         )
-        turns, provider_roster = _host_turns(
+        turns, provider_roster, quiesce = _host_turns(
             writes, process, home, active, harness, sdk, watch, usage
         )
         for agent in active:
@@ -356,6 +355,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             harness,
             turns,
             provider_roster,
+            quiesce,
             watch,
             shells,
             usage,
@@ -453,6 +453,7 @@ async def _run_live_services(
     harness: RuntimeHarnesses,
     turns: HostTurnExecutor,
     provider_roster: dict[UUID, Harness],
+    quiesce: QuiesceGate,
     watch: LiveChatWatch | None,
     shells: HostShells,
     usage: HostUsageServices,
@@ -616,6 +617,7 @@ async def _run_live_services(
             ),
             **live_status.routes(),
             **sched_http,
+            ("POST", HOST_QUIESCE_PATH): quiesce_route(quiesce, lambda: turns.running_count),
         }
         server = await start_health_server(
             "agent_host",
@@ -652,6 +654,7 @@ async def _run_live_services(
             tasks, peer, home, process, stop, op_relay, op_workers, mcp_bridge, sched_peer
         )
         _ = await stop.wait()
+        quiesce.shutdown(turns.cancel_for_shutdown)
         await listeners.aclose()
         inbox.stop()
         outbox.stop()

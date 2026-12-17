@@ -1,0 +1,264 @@
+"""Immutable per-host dependency and web-build pools shared by every release tree.
+
+Pools live under `<host_home>/shared/` and are keyed by the hash of their inputs, so releases
+that do not change a lockfile or `ui/web` reuse the previous result instead of rebuilding.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Final
+
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+
+from .contracts import SubprocessRunner
+from .deploy_inputs import tree_digest
+
+_WEB_MARKER: Final[str] = ".meiva-web-build"
+_POOLS: Final[tuple[str, ...]] = ("venvs", "node_modules", "web-builds")
+
+
+def _digest(paths: Sequence[Path]) -> str:
+    sha = hashlib.sha256()
+    for path in paths:
+        sha.update(path.name.encode() + b"\0" + path.read_bytes())
+    return sha.hexdigest()[:16]
+
+
+def _pool(host_home: Path, kind: str) -> Path:
+    path = host_home / "shared" / kind
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _link(link: Path, target: Path) -> None:
+    if link.is_symlink() or link.is_file():
+        link.unlink()
+    elif link.exists():
+        shutil.rmtree(link)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(os.path.relpath(target, link.parent))
+
+
+def _launchd_env(
+    user_home: Path | None, extra_path: str | None, *dirs: Path | None
+) -> dict[str, str]:
+    """A minimal environment that works under launchd, where the login PATH is absent."""
+    parts = [str(d) for d in dirs if d is not None]
+    if extra_path:
+        parts.append(extra_path)
+    env: dict[str, str] = {"PATH": ":".join(parts) if parts else os.environ.get("PATH", "")}
+    if user_home is not None:
+        env["HOME"] = str(user_home)
+    return env
+
+
+def ensure_shared_venv(
+    host_home: Path,
+    release_dir: Path,
+    *,
+    python_bin: Path,
+    run: SubprocessRunner,
+    uv_bin: Path = Path("uv"),
+    extra_path: str | None = None,
+    uv_cache_dir: Path | None = None,
+    user_home: Path | None = None,
+) -> bool:
+    """Link `<release>/.venv` to the pooled venv for this lock; True when it was already built."""
+    key = _digest([release_dir / "pyproject.toml", release_dir / "uv.lock"])
+    venv = _pool(host_home, "venvs") / key
+    hit = (venv / "bin" / "python").exists()
+    if not hit:
+        staging = venv.with_name(f".tmp-{key}-{os.getpid()}")
+        shutil.rmtree(staging, ignore_errors=True)
+        env = _launchd_env(user_home, extra_path, uv_bin.parent if uv_bin.is_absolute() else None)
+        env["UV_PROJECT_ENVIRONMENT"] = str(staging)
+        if uv_cache_dir is not None:
+            env["UV_CACHE_DIR"] = str(uv_cache_dir)
+        rc, output = run(
+            [
+                str(uv_bin),
+                "sync",
+                "--frozen",
+                "--no-install-project",
+                "--no-dev",
+                "--python",
+                str(python_bin),
+            ],
+            env,
+            cwd=release_dir,
+        )
+        if rc != 0:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise RuntimeError(f"uv sync failed (rc={rc}): {output.strip()[-400:]}")
+        shutil.rmtree(venv, ignore_errors=True)
+        staging.replace(venv)
+    _link(release_dir / ".venv", venv)
+    return hit
+
+
+def _web_env(
+    *,
+    pnpm_bin: Path | str,
+    node_bin: Path | None,
+    extra_path: str | None,
+    user_home: Path | None,
+    gateway_port: int,
+) -> dict[str, str]:
+    pnpm_dir = Path(pnpm_bin).parent if Path(pnpm_bin).is_absolute() else None
+    env = _launchd_env(
+        user_home, extra_path, node_bin.parent if node_bin is not None else None, pnpm_dir
+    )
+    env.update(
+        NODE_ENV="production",
+        NEXT_TELEMETRY_DISABLED="1",
+        MEIVA_NODE_CHAT="1",
+        MEIVA_NODE_GATEWAY_URL=f"http://127.0.0.1:{gateway_port}",
+    )
+    return env
+
+
+def ensure_shared_node_modules(
+    host_home: Path,
+    release_dir: Path,
+    *,
+    pnpm_bin: Path | str,
+    run: SubprocessRunner,
+    node_bin: Path | None = None,
+    pnpm_store_path: Path | None = None,
+    extra_path: str | None = None,
+    user_home: Path | None = None,
+    gateway_port: int = 8280,
+) -> bool:
+    web = release_dir / "ui" / "web"
+    key = _digest([web / "package.json", web / "pnpm-lock.yaml"])
+    modules = _pool(host_home, "node_modules") / key
+    hit = modules.is_dir()
+    if not hit:
+        staging = modules.with_name(f".tmp-{key}-{os.getpid()}")
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True)
+        for name in ("package.json", "pnpm-lock.yaml"):
+            _ = shutil.copy2(web / name, staging / name)
+        cmd = [str(pnpm_bin), "install", "--frozen-lockfile", "--prefer-offline"]
+        if pnpm_store_path is not None:
+            cmd.extend(["--store-dir", str(pnpm_store_path)])
+        env = _web_env(
+            pnpm_bin=pnpm_bin,
+            node_bin=node_bin,
+            extra_path=extra_path,
+            user_home=user_home,
+            gateway_port=gateway_port,
+        )
+        rc, output = run(cmd, env, cwd=staging)
+        if rc != 0:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise RuntimeError(f"pnpm install failed (rc={rc}): {output.strip()[-400:]}")
+        (staging / "node_modules").replace(modules)
+        shutil.rmtree(staging, ignore_errors=True)
+    _link(web / "node_modules", modules)
+    return hit
+
+
+def _clone_tree(src: Path, dst: Path, run: SubprocessRunner) -> None:
+    shutil.rmtree(dst, ignore_errors=True)
+    if sys.platform == "darwin":
+        rc, _ = run(["cp", "-Rc", str(src), str(dst)], None)
+        if rc == 0:
+            return
+        shutil.rmtree(dst, ignore_errors=True)
+    _ = shutil.copytree(src, dst, symlinks=True)
+
+
+def _rewrite_server_paths(next_dir: Path, web_root: Path) -> None:
+    """Point the absolute paths Next.js records at this release's `ui/web`."""
+    manifest = next_dir / "required-server-files.json"
+    if not manifest.is_file():
+        return
+    loaded = object_of(json.loads, manifest.read_text(encoding="utf-8"))
+    if not is_object_dict(loaded):
+        return
+    data = loaded
+    root = str(web_root.resolve())
+    if "appDir" in data:
+        data["appDir"] = root
+    if "outputFileTracingRoot" in data:
+        data["outputFileTracingRoot"] = root
+    config = data.get("config")
+    if is_object_dict(config):
+        for key in ("outputFileTracingRoot", "distDirRoot", "repoRoot"):
+            if key in config:
+                config[key] = root
+    _ = manifest.write_text(json.dumps(data), encoding="utf-8")
+
+
+def ensure_web_build(
+    host_home: Path,
+    release_dir: Path,
+    *,
+    pnpm_bin: Path | str,
+    run: SubprocessRunner,
+    force_rebuild: bool = False,
+    node_bin: Path | None = None,
+    pnpm_store_path: Path | None = None,  # noqa: ARG001 - accepted for call-site symmetry
+    extra_path: str | None = None,
+    user_home: Path | None = None,
+    gateway_port: int = 8280,
+) -> bool:
+    """Provide `<release>/ui/web/.next`, from the pool when the web inputs are unchanged."""
+    web = release_dir / "ui" / "web"
+    key = tree_digest(web)[:16]
+    pooled = _pool(host_home, "web-builds") / key / ".next"
+    hit = (pooled / "BUILD_ID").is_file() and not force_rebuild
+    if hit:
+        _clone_tree(pooled, web / ".next", run)
+        _rewrite_server_paths(web / ".next", web)
+    else:
+        env = _web_env(
+            pnpm_bin=pnpm_bin,
+            node_bin=node_bin,
+            extra_path=extra_path,
+            user_home=user_home,
+            gateway_port=gateway_port,
+        )
+        rc, output = run([str(pnpm_bin), "--dir", str(web), "build"], env, cwd=release_dir)
+        if rc != 0 or not (web / ".next" / "BUILD_ID").is_file():
+            raise RuntimeError(f"web build failed (rc={rc}): {output.strip()[-400:]}")
+        shutil.rmtree(web / ".next" / "cache", ignore_errors=True)
+        shutil.rmtree(pooled.parent, ignore_errors=True)
+        pooled.parent.mkdir(parents=True)
+        _clone_tree(web / ".next", pooled, run)
+    _ = (web / _WEB_MARKER).write_text(key, encoding="utf-8")
+    return hit
+
+
+def prune_shared_pools(host_home: Path, protected_releases: Sequence[Path]) -> tuple[str, ...]:
+    """Delete pool entries no protected release uses; returns the removed `kind/name` entries."""
+    used: dict[str, set[str]] = {kind: set() for kind in _POOLS}
+    for release in protected_releases:
+        for kind, link in (
+            ("venvs", release / ".venv"),
+            ("node_modules", release / "ui/web/node_modules"),
+        ):
+            if link.is_symlink():
+                used[kind].add(link.resolve().name)
+        marker = release / "ui" / "web" / _WEB_MARKER
+        if marker.is_file():
+            used["web-builds"].add(marker.read_text(encoding="utf-8").strip())
+    removed: list[str] = []
+    for kind in _POOLS:
+        root = host_home / "shared" / kind
+        if not root.is_dir():
+            continue
+        for entry in sorted(root.iterdir()):
+            if entry.name not in used[kind]:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed.append(f"{kind}/{entry.name}")
+    return tuple(removed)

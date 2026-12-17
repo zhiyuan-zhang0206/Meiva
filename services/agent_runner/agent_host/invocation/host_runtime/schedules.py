@@ -44,12 +44,11 @@ from .config import (
     require_external_directory,
 )
 from .host_sdk import HostSDKServer
-from .machine_schedules import MachineScheduleHost
+from .machine_schedules import MachineScheduleHost, ScheduleWakeDelivery
 from .peer.listener import PeerRoute
 from .peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
 from .peer.machine_peer_wire import MachineScheduleGrant, verify_machine_schedule_grant
 from .peer.peer_worker import PeerWorker
-from .schedule_wakes import ScheduleWakeDelivery
 
 _log = logging.getLogger(__name__)
 

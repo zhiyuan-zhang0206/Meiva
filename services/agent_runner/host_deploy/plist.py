@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import os
 import plistlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
@@ -28,6 +30,36 @@ _DISALLOWED_STAGING_SEGMENTS: frozenset[str] = frozenset(
 
 def host_plist_label(node_name: str) -> str:
     return f"io.meiva.host.{validate_node_name(node_name)}"
+
+
+SIDECAR_MODULES: Final[dict[str, str]] = {
+    "browser": "services.desktop.browser.daemon",
+    "browser-mcp": "services.desktop.browser.mcp_daemon",
+    "computer-mcp": "services.desktop.computer.mcp_daemon",
+    "pty-sessions": "services.agent_runner.pty_sessions.daemon",
+}
+
+
+def sidecar_plist_label(node_name: str, kind: str) -> str:
+    if kind not in SIDECAR_MODULES:
+        raise ValueError(f"Unknown sidecar kind: {kind}")
+    return f"io.meiva.host.{validate_node_name(node_name)}.sidecar.{kind}"
+
+
+def discover_installed_services(
+    agents_dir: Path, node_name: str, *, host_label: str, web_label: str | None
+) -> dict[str, str]:
+    """Installed managed service kinds mapped to their launchd labels."""
+    found: dict[str, str] = {}
+    if (agents_dir / f"{host_label}.plist").is_file():
+        found["host"] = host_label
+    if web_label is not None and (agents_dir / f"{web_label}.plist").is_file():
+        found["web"] = web_label
+    for kind in SIDECAR_MODULES:
+        label = sidecar_plist_label(node_name, kind)
+        if (agents_dir / f"{label}.plist").is_file():
+            found[kind] = label
+    return found
 
 
 def web_plist_label(node_name: str) -> str:
@@ -221,7 +253,7 @@ def render_web_plist(
         "RunAtLoad": True,
         "ThrottleInterval": 5,
         "ExitTimeOut": 30,
-        "WorkingDirectory": str(resolved_home / "web"),
+        "WorkingDirectory": str(resolved_home),
         "StandardOutPath": str(logs_dir / "web.out.log"),
         "StandardErrorPath": str(logs_dir / "web.err.log"),
         "EnvironmentVariables": env_vars,
@@ -270,3 +302,116 @@ def render_deploy_plist(
     rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
     validate_clean_plist(rendered, allowed_roots=(resolved_home,))
     return rendered
+
+
+def render_sidecar_plist(
+    *,
+    host_home: Path,
+    user_home: Path,
+    entry_script: Path,
+    python_bin: Path,
+    node_name: str,
+    kind: str,
+    daemon_args: Sequence[str] = (),
+    extra_path: str = DEFAULT_EXTRA_PATH,
+    extra_env: Mapping[str, str] | None = None,
+) -> bytes:
+    label = sidecar_plist_label(node_name, kind)
+    resolved_home = host_home.resolve()
+    env_vars: dict[str, str] = {
+        "HOME": str(user_home.resolve()),
+        "PATH": extra_path,
+        "MEIVA_HOME": str(resolved_home),
+        "MEIVA_CONFIG_FETCH": "skip",
+    }
+    if extra_env:
+        env_vars.update(extra_env)
+    payload: dict[str, object] = {
+        "Label": label,
+        "ProgramArguments": [
+            str(python_bin.resolve()),
+            str(entry_script.resolve()),
+            "--home",
+            str(resolved_home),
+            "--module",
+            SIDECAR_MODULES[kind],
+            "--",
+            *daemon_args,
+        ],
+        "KeepAlive": True,
+        "RunAtLoad": True,
+        "ThrottleInterval": 5,
+        "ExitTimeOut": 30,
+        "WorkingDirectory": str(resolved_home),
+        "StandardOutPath": str(resolved_home / "logs" / f"sidecar-{kind}.out.log"),
+        "StandardErrorPath": str(resolved_home / "logs" / f"sidecar-{kind}.err.log"),
+        "EnvironmentVariables": env_vars,
+    }
+    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
+    validate_clean_plist(rendered)
+    return rendered
+
+
+# The release marker differs on every commit; counting it would restart everything each time.
+RELEASE_MARKER: Final[str] = ".meiva-release.json"
+
+_SHARED_BACKEND: Final[tuple[str, ...]] = (
+    "base/",
+    "pyproject.toml",
+    "uv.lock",
+    "scripts/host_ops/host_deploy/node_entry.py",
+)
+
+
+@dataclass(frozen=True)
+class ManagedService:
+    """One repo-backed LaunchAgent and the release paths whose change requires its restart."""
+
+    kind: str
+    watch: tuple[str, ...]
+    excluded: tuple[str, ...] = ()
+
+    def affected_by(self, path: str) -> bool:
+        if any(path.startswith(prefix) for prefix in self.excluded):
+            return False
+        return any(
+            path == rule or (rule.endswith("/") and path.startswith(rule)) for rule in self.watch
+        )
+
+
+MANAGED_SERVICES: Final[tuple[ManagedService, ...]] = (
+    ManagedService(
+        "host",
+        (
+            "services/agent_runner/",
+            "meiva/",
+            "meiva_builtins/",
+            *_SHARED_BACKEND,
+        ),
+        excluded=("services/agent_runner/pty_sessions/",),
+    ),
+    ManagedService("web", ("ui/web/", "scripts/host_ops/host_deploy/web_entry.py")),
+    ManagedService("browser", ("services/desktop/browser/", *_SHARED_BACKEND)),
+    ManagedService("browser-mcp", ("services/desktop/browser/", *_SHARED_BACKEND)),
+    ManagedService("computer-mcp", ("services/desktop/computer/", *_SHARED_BACKEND)),
+    ManagedService("pty-sessions", ("services/agent_runner/pty_sessions/", *_SHARED_BACKEND)),
+)
+
+
+def affected_services(
+    changed_paths: Iterable[str] | None,
+    installed: Collection[str],
+    *,
+    force_restart_all: bool = False,
+) -> tuple[str, ...]:
+    """Installed service kinds to restart, in `MANAGED_SERVICES` order.
+
+    `changed_paths=None` means there is no previous release to diff against.
+    """
+    candidates = [service for service in MANAGED_SERVICES if service.kind in installed]
+    if force_restart_all or changed_paths is None:
+        return tuple(service.kind for service in candidates)
+    paths = [path for path in changed_paths if path != RELEASE_MARKER]
+    return tuple(
+        service.kind for service in candidates if any(service.affected_by(path) for path in paths)
+    )

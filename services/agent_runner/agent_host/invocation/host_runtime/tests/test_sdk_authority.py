@@ -1,6 +1,8 @@
 import asyncio
+import json
 import os
 import sys
+import time
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import replace
@@ -40,8 +42,11 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.daemon.http_transport import RouteHandler
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.db.sqlite.write import read_transaction
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
@@ -66,6 +71,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.live_chat imp
     LiveChatWatch,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
+from services.agent_runner.agent_host.invocation.host_runtime.quiesce import (
+    QuiesceGate,
+    quiesce_route,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
@@ -537,3 +546,95 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):
             _ = await processing
+
+
+def test_second_provision_writes_nothing(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    genesis = signed_membership()
+    cut = "a" * 64
+    payload = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
+    config = NodeConfig(
+        node="mini",
+        cluster=CLUSTER,
+        operator_key=public_key(KEYS["operator"]).hex(),
+        genesis_digest=verify_document(genesis).revision.digest,
+        membership=[
+            SignedDocument(
+                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
+            )
+        ],
+        agents=[],
+        port=1,
+        local_token_file=home / "not-used",
+        legacy_aliases=LegacyAliasConfig(
+            source_sha256=cut,
+            document=SignedDocument(
+                payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
+            ),
+        ),
+    )
+    first = provision(writes, config, home=home, user_home=home)
+    database = writes.node.node_database
+
+    def snapshot() -> tuple[int, int, int]:
+        wal = database.with_name(database.name + "-wal")
+        stat = database.stat()
+        return stat.st_mtime_ns, stat.st_size, wal.stat().st_size if wal.exists() else 0
+
+    before = snapshot()
+    started = time.perf_counter()
+    second = provision(writes, config, home=home, user_home=home)
+    elapsed = time.perf_counter() - started
+    assert snapshot() == before
+    assert second.aliases is not None and second.aliases.digest == (
+        first.aliases.digest if first.aliases else None
+    )
+    assert second.trust.revision == first.trust.revision
+    assert elapsed < 1.0
+
+
+def _now() -> datetime:
+    return datetime(2026, 12, 17, tzinfo=UTC)
+
+
+async def _call(route: RouteHandler, body: dict[str, object]) -> dict[str, object]:
+    status, raw, _content_type = await route(json.dumps(body).encode())
+    assert status == 200
+    payload = object_of(json.loads, raw)
+    assert is_object_dict(payload)
+    return payload
+
+
+async def test_status_only_does_not_begin_quiesce() -> None:
+    gate = QuiesceGate(_now)
+    payload = await _call(quiesce_route(gate, lambda: 2), {"status_only": True})
+    assert payload["quiescing"] is False and payload["drained"] is False
+    assert payload["running_turns"] == 2 and payload["quiesce_started_at"] is None
+    assert not gate.is_quiescing()
+
+
+async def test_quiesce_begins_once_and_waits_for_the_running_turn() -> None:
+    gate = QuiesceGate(_now)
+    running = [1]
+    task = asyncio.create_task(_call(quiesce_route(gate, lambda: running[0]), {"timeout_s": 5.0}))
+    await asyncio.sleep(0.05)
+    assert gate.is_quiescing() and not task.done()
+    first = gate.begin()
+    running[0] = 0
+    gate.notify_turn_finished()
+    payload = await asyncio.wait_for(task, 2.0)
+    assert payload["quiescing"] is True and payload["drained"] is True
+    assert payload["quiesce_started_at"] == first.isoformat()
+    assert gate.begin() == first
+
+
+async def test_quiesce_times_out_with_a_running_turn() -> None:
+    gate = QuiesceGate(_now)
+    payload = await _call(quiesce_route(gate, lambda: 1), {"timeout_s": 0.05})
+    assert payload["drained"] is False and payload["running_turns"] == 1
+
+
+async def test_quiesce_rejects_a_malformed_body() -> None:
+    route = quiesce_route(QuiesceGate(_now), lambda: 0)
+    assert (await route(b"[1]"))[0] == 400 and (await route(b"{"))[0] == 400

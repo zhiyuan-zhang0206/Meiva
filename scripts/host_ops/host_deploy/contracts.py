@@ -1,12 +1,6 @@
 from __future__ import annotations
 
 from services.agent_runner.host_deploy import (
-    AdoptionAction as AdoptionAction,
-)
-from services.agent_runner.host_deploy import (
-    AdoptionReport as AdoptionReport,
-)
-from services.agent_runner.host_deploy import (
     Clock as Clock,
 )
 from services.agent_runner.host_deploy import (
@@ -44,8 +38,6 @@ from services.agent_runner.host_deploy import (
 )
 
 __all__ = [
-    "AdoptionAction",
-    "AdoptionReport",
     "Clock",
     "DeployResult",
     "DetachedSpawner",

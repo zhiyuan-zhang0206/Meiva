@@ -1,23 +1,18 @@
 from __future__ import annotations
 
-import gzip
-import io
 import json
 import logging
 import re
-import tarfile
 import threading
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
 import pytest
 from pydantic import TypeAdapter
 
 from base.native_process.loaded_commit import RELEASE_RECORD
 from services.agent_runner.host_deploy import deploy_prune, deploy_timings
-from services.agent_runner.host_deploy.config import LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import ActivateSpec, DeployResult, HostLayout
 from services.agent_runner.host_deploy.deploy_inputs import (
     backend_lock_digest,
@@ -41,15 +36,8 @@ from services.agent_runner.host_deploy.launchd import (
     graceful_restart_launchd_service,
     reap_stale_deploy_plists,
 )
-from services.agent_runner.host_deploy.peer_client import (
-    append_release_record_to_tar_gz,
-    gzip_tar_bytes,
-    stage_release_artifacts,
-)
 from services.agent_runner.host_deploy.plist import deploy_plist_label
-from services.agent_runner.host_deploy.staging import prepare_peer_release
 from services.agent_runner.host_deploy.updater import run_transient_update
-from services.agent_runner.host_deploy.wire import ReleaseAnnouncement
 
 _OBJ = TypeAdapter(dict[str, object])
 _NOW = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
@@ -208,100 +196,6 @@ def test_configure_deploy_logging_uses_utc_iso_timestamps(
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ INFO deploy\.test: hello world", err), err
 
 
-def _raw_tar(entries: dict[str, bytes]) -> bytes:
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tf:
-        for name, content in entries.items():
-            info = tarfile.TarInfo(name=name)
-            info.size = len(content)
-            info.mode = 0o644
-            tf.addfile(info, io.BytesIO(content))
-    return buf.getvalue()
-
-
-def _members(gz_bytes: bytes) -> dict[str, bytes]:
-    out: dict[str, bytes] = {}
-    with tarfile.open(fileobj=io.BytesIO(gz_bytes), mode="r:gz") as tf:
-        for member in tf.getmembers():
-            handle = tf.extractfile(member)
-            out[member.name] = b"" if handle is None else handle.read()
-    return out
-
-
-def test_release_record_append_copies_existing_members_byte_for_byte() -> None:
-    big = bytes(range(256)) * 4096
-    raw = _raw_tar({"a/big.bin": big, "b.txt": b"x" * 700, "pyproject.toml": b"[project]\n"})
-    gz = append_release_record_to_tar_gz(
-        raw, commit_sha=_COMMIT, code_version=7, committed_at="2026-12-16T00:00:00+00:00"
-    )
-    # Members are spliced, not re-encoded: the original headers and bodies survive unchanged.
-    content_end = -(-len(raw.rstrip(b"\0")) // 512) * 512
-    plain = gzip.decompress(gz)
-    assert plain[:content_end] == raw[:content_end]
-    assert plain.endswith(bytes(1024))
-
-    members = _members(gz)
-    assert members["a/big.bin"] == big
-    assert members["b.txt"] == b"x" * 700
-    record = _OBJ.validate_json(members[RELEASE_RECORD])
-    assert record["commit"] == _COMMIT and record["code_version"] == 7
-    again = append_release_record_to_tar_gz(
-        raw, commit_sha=_COMMIT, code_version=7, committed_at="2026-12-16T00:00:00+00:00"
-    )
-    assert again == gz  # mtime=0 keeps the compressed bytes deterministic
-
-
-def test_release_record_append_keeps_existing_record_and_accepts_gzip_input() -> None:
-    existing = b'{"commit":"keep"}'
-    raw = _raw_tar({"./" + RELEASE_RECORD: existing, "x": b"1"})
-    gz = append_release_record_to_tar_gz(
-        raw, commit_sha=_COMMIT, code_version=1, committed_at="2026-12-16T00:00:00+00:00"
-    )
-    with tarfile.open(fileobj=io.BytesIO(gz), mode="r:gz") as tf:
-        names = [m.name for m in tf.getmembers()]
-    assert names.count("./" + RELEASE_RECORD) == 1 and RELEASE_RECORD not in names
-
-    from_gz = append_release_record_to_tar_gz(
-        gzip.compress(_raw_tar({"x": b"1"})),
-        commit_sha=_COMMIT,
-        code_version=1,
-        committed_at="2026-12-16T00:00:00+00:00",
-    )
-    assert set(_members(from_gz)) == {"x", RELEASE_RECORD}
-    assert _members(gzip_tar_bytes(_raw_tar({"y": b"2"}))) == {"y": b"2"}
-    with pytest.raises(ValueError, match="invalid tar header"):
-        _ = append_release_record_to_tar_gz(
-            b"not a tar archive" * 64,
-            commit_sha=_COMMIT,
-            code_version=1,
-            committed_at="2026-12-16T00:00:00+00:00",
-        )
-
-
-def test_stage_release_artifacts_records_archive_stage_and_sizes(tmp_path: Path) -> None:
-    rec = _recorder(tmp_path, leg="controller")
-
-    def builder(_repo: Path, _sha: str, sub: str | None) -> bytes:
-        return _raw_tar({"ui/web/package.json": b"{}"} if sub else {"pyproject.toml": b"x"})
-
-    artifacts = stage_release_artifacts(
-        artifacts_root=tmp_path / "artifacts",
-        release_id="rel-x",
-        commit_sha=_COMMIT,
-        repo_path=tmp_path,
-        components=("backend", "web"),
-        archive_builder=builder,
-        clock=lambda: _NOW,
-        recorder=rec,
-    )
-    (stage,) = rec.stages()
-    assert stage["name"] == "archive_stage"
-    meta = TypeAdapter(dict[str, int]).validate_python(stage["meta"])
-    assert meta["backend_bytes"] == artifacts["backend"].num_bytes
-    assert meta["web_bytes"] == artifacts["web"].num_bytes
-    assert RELEASE_RECORD in _members(artifacts["backend"].path.read_bytes())
-
-
 def test_input_digests_ignore_mtime_and_build_outputs(tmp_path: Path) -> None:
     root = tmp_path / "web"
     (root / "src").mkdir(parents=True)
@@ -326,228 +220,40 @@ def test_input_digests_ignore_mtime_and_build_outputs(tmp_path: Path) -> None:
     assert first is not None and backend_lock_digest(root) != first
 
 
-# --- prepare: parallel legs and unchanged-web reuse ------------------------------------------
-
-
-def _bundles(package_json: bytes = b'{"name":"meiva-frontend"}\n') -> tuple[bytes, bytes]:
-    def targz(entries: dict[str, bytes]) -> bytes:
-        return gzip.compress(_raw_tar(entries), mtime=0)
-
-    backend = targz(
-        {
-            "services/agent_runner/agent_host/invocation/host_runtime/__init__.py": b"",
-            "pyproject.toml": b"[project]\nname='meiva'\n",
-            "uv.lock": b"lock\n",
-        }
-    )
-    web = targz({"ui/web/package.json": package_json, "ui/web/src/page.tsx": b"export {}\n"})
-    return backend, web
-
-
-def _announcement(rel_id: str, backend_tar: bytes, web_tar: bytes) -> ReleaseAnnouncement:
-    import hashlib
-
-    return ReleaseAnnouncement(
-        cluster="c",
-        release_id=rel_id,
-        commit_sha=_COMMIT,
-        backend_tar_sha256=hashlib.sha256(backend_tar).hexdigest(),
-        backend_tar_bytes=len(backend_tar),
-        web_tar_sha256=hashlib.sha256(web_tar).hexdigest(),
-        web_tar_bytes=len(web_tar),
-        components=("backend", "web"),
-        source_node="air",
-        issued_at_ms=int(_NOW.timestamp() * 1000),
-        expires_at_ms=int(_NOW.timestamp() * 1000) + 60_000,
-        nonce="nonce-0123456789",
-    )
-
-
-class _Prepare:
-    def __init__(self, tmp_path: Path) -> None:
-        self.host = tmp_path / "host"
-        self.user = tmp_path / "user"
-        self.host.mkdir()
-        self.user.mkdir()
-        self.cfg_path = self.host / "node.json"
-        _ = self.cfg_path.write_text('{"node":"mini"}', encoding="utf-8")
-        self.layout = HostLayout(self.host)
-        self.cfg = LocalDeployConfig(
-            python_bin=Path("/opt/homebrew/bin/python3.12"),
-            uv_bin=Path("/opt/homebrew/bin/uv"),
-            node_bin=Path("/opt/homebrew/bin/node"),
-            pnpm_bin=Path("/opt/homebrew/bin/pnpm"),
-            host_label="io.meiva.host.mini",
-            web_label="io.meiva.web.mini",
-        )
-        self.commands: list[list[str]] = []
-        self.barrier: threading.Barrier | None = None
-
-    def run(
-        self, args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
-    ) -> tuple[int, str]:
-        del cwd
-        self.commands.append(list(args))
-        is_uv = args[0].endswith("/uv")
-        is_install = args[0].endswith("/pnpm") and "install" in args
-        if self.barrier is not None and (is_uv or is_install):
-            _ = self.barrier.wait(timeout=5.0)  # raises if the two legs are not concurrent
-        if is_uv:
-            py = Path(args[2]) / ".venv" / "bin" / "python"
-            py.parent.mkdir(parents=True, exist_ok=True)
-            _ = py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-            py.chmod(0o755)
-        elif args[0].endswith("/pnpm") and "build" in args:
-            web_dir = Path(args[2])
-            (web_dir / ".next").mkdir(parents=True, exist_ok=True)
-            _ = (web_dir / ".next" / "BUILD_ID").write_text("b1\n", encoding="utf-8")
-            nxt = web_dir / "node_modules" / "next" / "dist" / "bin" / "next"
-            nxt.parent.mkdir(parents=True, exist_ok=True)
-            _ = nxt.write_text("#!/bin/sh\n", encoding="utf-8")
-        return 0, ""
-
-    async def prepare(
-        self, rel_id: str, backend: bytes, web: bytes, *, force_rebuild: bool = False
-    ) -> dict[str, object]:
-        async def fetch(component: str, dest: Path) -> None:
-            _ = dest.write_bytes(backend if component == "backend" else web)
-
-        _ = await prepare_peer_release(
-            layout=self.layout,
-            config_path=self.cfg_path,
-            user_home=self.user,
-            deploy_cfg=self.cfg,
-            announcement=_announcement(rel_id, backend, web),
-            fetch_bundle=fetch,
-            clock=lambda: _NOW,
-            run_subprocess=self.run,
-            disk_free_bytes=lambda _p: 10 * 1024**3,
-            force_rebuild=force_rebuild,
-        )
-        doc = read_deploy_status(self.layout.deploy_runs_dir / f"{rel_id}.json")
-        assert doc is not None
-        return doc
-
-
-async def test_prepare_runs_backend_and_web_legs_concurrently(tmp_path: Path) -> None:
-    env = _Prepare(tmp_path)
-    env.barrier = threading.Barrier(2)  # uv sync and pnpm install must be in flight together
-    backend, web = _bundles()
-    doc = await env.prepare("rel-aaaaaaaaaa", backend, web)
-    assert doc["status"] == "staged"
-    assert (env.layout.releases_dir / "rel-aaaaaaaaaa" / ".venv").is_symlink()
-    assert (env.layout.web_releases_dir / "rel-aaaaaaaaaa" / ".next" / "BUILD_ID").is_file()
-
-
-async def _primed(tmp_path: Path) -> tuple[_Prepare, bytes, bytes]:
-    """A host whose active web release was built from the sample bundle."""
-    env = _Prepare(tmp_path)
-    backend, web = _bundles()
-    first = await env.prepare("rel-1111111111", backend, web)
-    assert first["web_unchanged"] is False
-    atomic_symlink(env.layout.web_current_link, env.layout.web_releases_dir / "rel-1111111111")
-    assert read_input_marker(env.layout.web_releases_dir / "rel-1111111111")["web_build"]
-    env.commands.clear()
-    return env, backend, web
-
-
-async def test_prepare_reuses_active_web_when_inputs_unchanged(tmp_path: Path) -> None:
-    env, backend, web = await _primed(tmp_path)
-    second = await env.prepare("rel-2222222222", backend, web)
-    assert second["web_unchanged"] is True
-    assert second["cache_hits"] == ["web"] and second["skipped_components"] == ["web"]
-    assert not any(c[0].endswith("/pnpm") for c in env.commands)  # no install, no build
-    assert any(c[0].endswith("/uv") for c in env.commands)  # backend is still built
-    assert not (env.layout.web_releases_dir / "rel-2222222222").exists()
-    assert (env.layout.releases_dir / "rel-2222222222" / ".venv").is_symlink()
-    web_validate = next(s for s in _stages_of(second) if s["name"] == "web_validate")
-    assert web_validate["status"] == "skipped"
-    assert TypeAdapter(dict[str, object]).validate_python(web_validate["meta"])["cache_hit"] is True
-
-
-async def test_force_rebuild_ignores_the_web_cache(tmp_path: Path) -> None:
-    env, backend, web = await _primed(tmp_path)
-    forced = await env.prepare("rel-3333333333", backend, web, force_rebuild=True)
-    assert forced["web_unchanged"] is False
-    assert any(c[0].endswith("/pnpm") and "build" in c for c in env.commands)
-
-
-async def test_changed_web_inputs_rebuild(tmp_path: Path) -> None:
-    env, backend, _web = await _primed(tmp_path)
-    _, changed_web = _bundles(b'{"name":"changed"}\n')
-    changed = await env.prepare("rel-4444444444", backend, changed_web)
-    assert changed["web_unchanged"] is False
-    assert any(c[0].endswith("/pnpm") and "install" in c for c in env.commands)
-
-
-async def test_prepare_failure_in_one_leg_waits_for_the_other_and_keeps_timings(
-    tmp_path: Path,
-) -> None:
-    env = _Prepare(tmp_path)
-    backend, web = _bundles()
-    real_run = env.run
-
-    def failing(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
-    ) -> tuple[int, str]:
-        if args[0].endswith("/uv"):
-            return 2, "resolution failed"
-        return real_run(args, _env, cwd=cwd)
-
-    env.run = failing  # type: ignore[method-assign]
-    with pytest.raises(RuntimeError, match="uv sync failed"):
-        _ = await env.prepare("rel-5555555555", backend, web)
-    assert not (env.layout.deploy_staging_dir / "rel-5555555555").exists()
-    doc = read_deploy_status(env.layout.deploy_runs_dir / "rel-5555555555.json")
-    assert doc is not None
-    failed = [s for s in _stages_of(doc) if s["status"] == "failed"]
-    assert [s["name"] for s in failed] == ["uv_sync"]
-
-
 # --- activate: post-active prune, concurrent legs, unchanged web -----------------------------
 
 
-def _seed_release(layout: HostLayout, rel: str, commit: str, *, web: bool = True) -> None:
-    src = layout.releases_dir / rel / "source"
-    (src / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime").mkdir(
-        parents=True
-    )
-    _ = (src / RELEASE_RECORD).write_text(
+def _seed_release(layout: HostLayout, rel: str, commit: str, *, pool: str | None = None) -> None:
+    release = layout.releases_dir / rel
+    release.mkdir(parents=True)
+    _ = (release / RELEASE_RECORD).write_text(
         json.dumps({"commit": commit, "code_version": 1, "committed_at": "2026-12-16T00:00:00Z"}),
         encoding="utf-8",
     )
-    py = src / ".venv" / "bin" / "python"
-    py.parent.mkdir(parents=True)
-    _ = py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    (layout.releases_dir / rel / ".venv").symlink_to(Path("source") / ".venv")
-    if web:
-        wdir = layout.web_releases_dir / rel
-        (wdir / ".next").mkdir(parents=True)
-        _ = (wdir / ".next" / "BUILD_ID").write_text("b\n", encoding="utf-8")
-        nxt = wdir / "node_modules" / "next" / "dist" / "bin" / "next"
-        nxt.parent.mkdir(parents=True)
-        _ = nxt.write_text("#!/bin/sh\n", encoding="utf-8")
+    if pool is not None:
+        venv = layout.host_home / "shared" / "venvs" / pool
+        venv.mkdir(parents=True, exist_ok=True)
+        (release / ".venv").symlink_to(venv)
 
 
-def _spec(
-    tmp_path: Path,
-    *,
-    components: tuple[Literal["backend", "web"], ...],
-    web_unchanged: bool = False,
-) -> ActivateSpec:
+def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
     home = tmp_path / "host"
-    plist = tmp_path / "user" / "Library" / "LaunchAgents" / "deploy.plist"
-    plist.parent.mkdir(parents=True, exist_ok=True)
+    agents = tmp_path / "user" / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True, exist_ok=True)
+    plist = agents / "deploy.plist"
     _ = plist.write_bytes(b"<plist/>")
+    for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
+        _ = (agents / f"{label}.plist").write_text("", encoding="utf-8")
     cfg = home / "node.json"
     _ = cfg.write_text('{"node":"mini"}', encoding="utf-8")
     return ActivateSpec(
         release_id="rel-new",
         commit_sha="n" * 40,
-        components=components,
         host_home=str(home),
         config_path=str(cfg),
         user_home=str(tmp_path / "user"),
+        node_name="mini",
+        launch_agents_dir=str(agents),
         uid=501,
         port=18281,
         browser_port=8280,
@@ -557,20 +263,19 @@ def _spec(
         deploy_label=deploy_plist_label("mini", "rel-new"),
         plist_path=str(plist),
         keep_releases=1,
-        force=True,
+        force=force,
         darwin=False,
-        web_unchanged=web_unchanged,
     )
 
 
 def _activate_env(tmp_path: Path) -> HostLayout:
     layout = HostLayout(tmp_path / "host")
-    for rel in ("rel-old", "rel-prev", "rel-new"):
-        _seed_release(layout, rel, "n" * 40 if rel == "rel-new" else "o" * 40)
+    _seed_release(layout, "rel-old", "o" * 40, pool="old-venv")
+    _seed_release(layout, "rel-prev", "p" * 40, pool="live-venv")
+    _seed_release(layout, "rel-new", "n" * 40, pool="live-venv")
+    (layout.host_home / "shared" / "venvs" / "orphan").mkdir(parents=True)
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-prev")
     atomic_symlink(layout.previous_link, layout.releases_dir / "rel-old")
-    atomic_symlink(layout.web_current_link, layout.web_releases_dir / "rel-prev")
-    atomic_symlink(layout.web_previous_link, layout.web_releases_dir / "rel-old")
     return layout
 
 
@@ -589,7 +294,7 @@ def _not_running_run(calls: list[list[str]]):
 
 def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path: Path) -> None:
     layout = _activate_env(tmp_path)
-    spec = _spec(tmp_path, components=("backend", "web"))
+    spec = _spec(tmp_path)
     status_path = layout.deploy_runs_dir / "rel-new.json"
     observed: dict[str, object] = {}
 
@@ -616,7 +321,7 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
     # The controller-visible terminal status landed before any prune work began.
     assert observed["status_at_prune_start"] == "active"
     assert observed["pending"] is True
-    assert {"backup", "bootstrap", "healthz", "web_activate", "web_bootstrap"} <= set(
+    assert {"backup", "bootstrap", "healthz", "web_ready"} <= set(
         TypeAdapter(set[str]).validate_python(observed["stage_names"])
     )
     _assert_prune_recorded(layout, status_path)
@@ -632,13 +337,15 @@ def _assert_prune_recorded(layout: HostLayout, status_path: Path) -> None:
     assert prune_stage["status"] == "ok"
     assert "prune_s" in TypeAdapter(dict[str, float]).validate_python(doc["timings"])
     assert not (layout.releases_dir / "rel-old").exists()  # old release really pruned
+    pools = {p.name for p in (layout.host_home / "shared" / "venvs").iterdir()}
+    assert pools == {"live-venv"}  # unreferenced pool entries are collected
     events = deploy_timings.events_path_for(status_path).read_text()
     assert '"name": "prune"' in events
 
 
 def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
     layout = _activate_env(tmp_path)
-    spec = _spec(tmp_path, components=("backend", "web"))
+    spec = _spec(tmp_path)
 
     def explode(_s: ActivateSpec, _l: HostLayout) -> dict[str, list[str]]:
         raise OSError("disk gone")
@@ -657,80 +364,6 @@ def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
     doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
     assert doc is not None and doc["status"] == "active"
     assert TypeAdapter(dict[str, object]).validate_python(doc["prune"])["status"] == "failed"
-
-
-def test_backend_and_web_activation_legs_overlap(tmp_path: Path) -> None:
-    layout = _activate_env(tmp_path)
-    spec = _spec(tmp_path, components=("backend", "web"))
-    barrier = threading.Barrier(2)
-
-    def run(
-        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
-    ) -> tuple[int, str]:
-        del cwd
-        if args[:2] == ["launchctl", "print"]:
-            return 0, "\tstate = not running\n"
-        if args[:2] == ["launchctl", "kickstart"]:
-            _ = barrier.wait(timeout=5.0)  # both services restart at the same moment or fail
-        return 0, ""
-
-    res = run_transient_update(
-        spec,
-        clock=lambda: _NOW,
-        monotonic=_Ticker(),
-        sleep=lambda _s: None,
-        run_subprocess=run,
-        probe_health=lambda _u, _t: (True, "n" * 40),
-        probe_url=lambda _u, _t: True,
-    )
-    assert res.status == "active"
-    assert layout.web_current_link.resolve() == (layout.web_releases_dir / "rel-new").resolve()
-
-
-def test_unchanged_web_is_not_bounced_and_links_stay_put(tmp_path: Path) -> None:
-    layout = _activate_env(tmp_path)
-    spec = _spec(tmp_path, components=("backend", "web"), web_unchanged=True)
-    # Unchanged web was never staged under the new release id.
-    import shutil
-
-    shutil.rmtree(layout.web_releases_dir / "rel-new")
-    calls: list[list[str]] = []
-    res = run_transient_update(
-        spec,
-        clock=lambda: _NOW,
-        monotonic=_Ticker(),
-        sleep=lambda _s: None,
-        run_subprocess=_not_running_run(calls),
-        probe_health=lambda _u, _t: (True, "n" * 40),
-        probe_url=lambda _u, _t: True,
-    )
-    assert res.status == "active"
-    assert not any("io.meiva.web.mini" in " ".join(c) for c in calls if c[0] == "launchctl")
-    assert layout.web_current_link.resolve() == (layout.web_releases_dir / "rel-prev").resolve()
-    doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
-    assert doc is not None
-    web_doc = TypeAdapter(dict[str, object]).validate_python(doc["web"])
-    assert web_doc["skipped_unchanged"] is True and web_doc["status"] == "active"
-    web_stage = next(s for s in _stages_of(doc) if s["name"] == "web_activate")
-    assert TypeAdapter(dict[str, object]).validate_python(web_stage["meta"]) == {
-        "skipped_unchanged": True
-    }
-
-    # An unchanged-but-unhealthy web service is restarted in place, links still untouched.
-    calls.clear()
-    health = iter([False, True])
-    unhealthy = run_transient_update(
-        _spec(tmp_path, components=("web",), web_unchanged=True),
-        clock=lambda: _NOW,
-        monotonic=_Ticker(),
-        sleep=lambda _s: None,
-        run_subprocess=_not_running_run(calls),
-        probe_health=lambda _u, _t: (True, "n" * 40),
-        probe_url=lambda _u, _t: next(health),
-    )
-    assert unhealthy.status == "active"
-    assert any(c[:2] == ["launchctl", "kickstart"] for c in calls)
-    assert layout.web_current_link.resolve() == (layout.web_releases_dir / "rel-prev").resolve()
 
 
 def test_graceful_restart_reports_bootout_and_bootstrap_phases() -> None:
@@ -778,3 +411,107 @@ def test_reap_skips_updater_that_is_still_pruning(tmp_path: Path) -> None:
     )
     assert reaped == ()
     assert (agents / f"{label}.plist").exists()
+
+
+def _activate(
+    tmp_path: Path,
+    *,
+    changed: tuple[str, ...] | None,
+    force: bool = False,
+    posts: list[tuple[str, dict[str, object]]] | None = None,
+    post_status: int = 200,
+    probe_url_ok: bool = True,
+    post_body: dict[str, object] | None = None,
+) -> tuple[DeployResult, list[list[str]], dict[str, object], HostLayout]:
+    layout = _activate_env(tmp_path)
+    spec = _spec(tmp_path, force=force)
+    calls: list[list[str]] = []
+    seen = [] if posts is None else posts
+
+    def post(
+        url: str, body: dict[str, object] | object, _t: str | None, _s: float
+    ) -> tuple[int, dict[str, object]]:
+        seen.append((url, dict(TypeAdapter(dict[str, object]).validate_python(body))))
+        return post_status, post_body or {"ready_at": _NOW.timestamp() + 1.5}
+
+    res = run_transient_update(
+        spec,
+        clock=lambda: _NOW,
+        monotonic=_Ticker(),
+        sleep=lambda _s: None,
+        run_subprocess=_not_running_run(calls),
+        probe_health=lambda _u, _t: (True, "n" * 40),
+        probe_url=lambda _u, _t: probe_url_ok,
+        http_post=post,
+        diff_paths=lambda *_a, **_k: changed,
+    )
+    doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
+    assert doc is not None
+    return res, calls, doc, layout
+
+
+def _launchctl_labels(calls: list[list[str]]) -> set[str]:
+    return {arg for c in calls if c[0] == "launchctl" for arg in c if "io.meiva" in arg}
+
+
+def test_web_only_change_restarts_only_web_with_zero_host_downtime(tmp_path: Path) -> None:
+    posts: list[tuple[str, dict[str, object]]] = []
+    res, calls, doc, layout = _activate(tmp_path, changed=("ui/web/app.ts",), posts=posts)
+    assert res.status == "active"
+    assert doc["restarted_services"] == ["web"] and doc["skipped_services"] == ["host"]
+    assert doc["host_downtime_external_s"] == 0.0 and doc["host_downtime_internal_s"] == 0.0
+    assert "gui/501/io.meiva.host.mini" not in _launchctl_labels(calls)
+    assert "gui/501/io.meiva.web.mini" in _launchctl_labels(calls)
+    assert posts == []  # no quiesce for a host that is not restarted
+    names = {s["name"] for s in _stages_of(doc)}
+    assert "backup" not in names and "quiesce" not in names
+    assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
+
+
+def test_host_change_quiesces_backs_up_and_reports_internal_downtime(tmp_path: Path) -> None:
+    posts: list[tuple[str, dict[str, object]]] = []
+    res, calls, doc, layout = _activate(
+        tmp_path, changed=("services/agent_runner/x.py",), posts=posts
+    )
+    assert res.status == "active"
+    assert "gui/501/io.meiva.host.mini" in _launchctl_labels(calls)
+    assert posts[0] == ("http://127.0.0.1:18281/host-local/quiesce", {"timeout_s": 120.0})
+    assert posts[1][1] == {"status_only": True}
+    assert doc["host_downtime_internal_s"] == 1.5
+    assert isinstance(doc["host_downtime_external_s"], float)
+    assert doc["host_downtime_external_s"] > 0.0
+    names = [s["name"] for s in _stages_of(doc)]
+    assert names.index("quiesce") < names.index("backup")
+    assert (layout.backups_dir / "rel-new").is_dir()
+
+
+def test_missing_quiesce_endpoint_falls_back_to_drain_and_has_no_internal_downtime(
+    tmp_path: Path,
+) -> None:
+    res, _calls, doc, _layout = _activate(
+        tmp_path, changed=("services/agent_runner/x.py",), post_status=404
+    )
+    assert res.status == "active"
+    assert doc["host_downtime_internal_s"] is None
+
+
+def test_failed_web_readiness_rolls_back_tree_and_restarts_web(tmp_path: Path) -> None:
+    res, calls, doc, layout = _activate(tmp_path, changed=("ui/web/app.ts",), probe_url_ok=False)
+    assert res.status == "rolled_back"
+    assert doc["ok"] is False
+    assert layout.current_link.resolve() == (layout.releases_dir / "rel-prev").resolve()
+    assert layout.previous_link.resolve() == (layout.releases_dir / "rel-old").resolve()
+    restarts = [c for c in calls if c[:3] == ["launchctl", "kickstart", "-k"] or "bootout" in c]
+    assert restarts  # web was restarted again on the restored tree
+
+
+def test_iso_timestamps_from_quiesce_endpoint_give_internal_downtime(tmp_path: Path) -> None:
+    body: dict[str, object] = {
+        "quiesce_started_at": "2026-12-16T12:00:00Z",
+        "ready_at": "2026-12-16T12:00:02.500000+00:00",
+    }
+    res, _calls, doc, _layout = _activate(
+        tmp_path, changed=("services/agent_runner/x.py",), post_body=body
+    )
+    assert res.status == "active"
+    assert doc["host_downtime_internal_s"] == 2.5

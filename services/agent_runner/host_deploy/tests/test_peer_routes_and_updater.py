@@ -64,28 +64,19 @@ _COMMIT_V2 = "2" * 40
 
 def _seed_staged_release(layout: HostLayout, release_id: str, commit_sha: str) -> None:
     rel_dir = layout.releases_dir / release_id
-    src_dir = rel_dir / "source"
-    (src_dir / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime").mkdir(
+    (rel_dir / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime").mkdir(
         parents=True
     )
-    _ = (src_dir / RELEASE_RECORD).write_text(
+    _ = (rel_dir / RELEASE_RECORD).write_text(
         ReleaseRecord(
             commit=commit_sha, code_version=2, committed_at="2026-12-16T00:00:00+00:00"
         ).to_json(),
         encoding="utf-8",
     )
-    py = src_dir / ".venv" / "bin" / "python"
+    py = rel_dir / ".venv" / "bin" / "python"
     py.parent.mkdir(parents=True)
     _ = py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     py.chmod(0o755)
-    (rel_dir / ".venv").symlink_to(Path("source") / ".venv")
-
-    web_dir = layout.web_releases_dir / release_id
-    (web_dir / ".next").mkdir(parents=True)
-    _ = (web_dir / ".next" / "BUILD_ID").write_text(f"build-{release_id}\n", encoding="utf-8")
-    next_cli = web_dir / "node_modules" / "next" / "dist" / "bin" / "next"
-    next_cli.parent.mkdir(parents=True)
-    _ = next_cli.write_text("#!/bin/sh\n", encoding="utf-8")
 
 
 def _seed_databases(host_home: Path) -> Path:
@@ -156,9 +147,8 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
                 cluster=CLUSTER,
                 release_id="rel-v2",
                 commit_sha=_COMMIT_V2,
-                backend_tar_sha256="a" * 64,
-                backend_tar_bytes=10,
-                components=("backend",),
+                bundle_sha256="a" * 64,
+                bundle_bytes=10,
                 source_node="air",
                 issued_at_ms=int(now.timestamp() * 1000),
                 expires_at_ms=int(now.timestamp() * 1000) + 60_000,
@@ -180,7 +170,6 @@ async def test_peer_deploy_fails_closed_without_deploy_config(
                 target_node="mini",
                 action="activate",
                 release_id="rel-v2",
-                components=("backend",),
                 source_node="air",
                 issued_at_ms=int(now.timestamp() * 1000),
                 nonce="n-22345678",
@@ -264,6 +253,7 @@ def _run_updater_for_v2(
         run_subprocess=updater_run,
         probe_health=lambda _u, _t: (True, _COMMIT_V2),
         probe_url=lambda _u, _t: True,
+        http_post=lambda _u, _b, _t, _s: (404, {}),
         spec_path=spec_path,
     )
     assert final.status == "active"
@@ -297,8 +287,8 @@ def _setup_activate_fixture(
     _seed_staged_release(layout, "rel-v2", _COMMIT_V2)
     atomic_symlink(layout.previous_link, layout.releases_dir / "rel-v0")
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-v1")
-    atomic_symlink(layout.web_previous_link, layout.web_releases_dir / "rel-v0")
-    atomic_symlink(layout.web_current_link, layout.web_releases_dir / "rel-v1")
+    for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
+        _ = (agents_dir / f"{label}.plist").write_text("", encoding="utf-8")
     agent_db = _seed_databases(home)
 
     def fake_launchctl(
@@ -352,7 +342,6 @@ async def _exercise_activate_and_status(
         target_node="mini",
         action="activate",
         release_id="rel-v2",
-        components=("backend", "web"),
         drain_timeout_s=5.0,
         health_timeout_s=2.0,
         web_health_timeout_s=2.0,
@@ -464,17 +453,19 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
     _seed_staged_release(layout, "rel-v1", _COMMIT_V1)
     _seed_staged_release(layout, "rel-v2", _COMMIT_V2)
     atomic_symlink(layout.current_link, layout.releases_dir / "rel-v1")
-    atomic_symlink(layout.web_current_link, layout.web_releases_dir / "rel-v1")
+    for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
+        _ = (agents_dir / f"{label}.plist").write_text("", encoding="utf-8")
 
     plist_path = agents_dir / f"{deploy_plist_label('mini', 'rel-v2')}.plist"
     _ = plist_path.write_bytes(b"<plist/>")
     spec = ActivateSpec(
         release_id="rel-v2",
         commit_sha=_COMMIT_V2,
-        components=("backend", "web"),
         host_home=str(home),
         config_path=str(cfg_path),
         user_home=str(user_home),
+        node_name="mini",
+        launch_agents_dir=str(agents_dir),
         uid=501,
         port=18281,
         browser_port=8280,
@@ -515,12 +506,9 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
     doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-v2.json").read_bytes())
     assert doc["status"] == "rolled_back"
     assert doc["ok"] is False
-    backend_doc = _OBJ.validate_python(doc["backend"])
-    web_doc = _OBJ.validate_python(doc["web"])
-    assert backend_doc["rolled_back"] is True
-    # The web leg runs concurrently with the backend leg, so a backend rollback undoes it too.
-    assert web_doc["status"] == "rolled_back"
-    assert layout.web_current_link.resolve() == (layout.web_releases_dir / "rel-v1").resolve()
+    assert doc["restarted_services"] == ["host", "web"]
+    # Rollback restored the prior tree and restarted the same services.
+    assert any("gui/501/io.meiva.web.mini" in c for c in calls)
 
     # Reap stale deploy plists, preserving an actively running scheduled updater
     stale = agents_dir / f"{deploy_plist_label('mini', 'rel-stale')}.plist"
@@ -723,7 +711,7 @@ async def test_deploy_activate_succeeds_with_toolchain_symlinked_venv(
     toolchain_py.parent.mkdir(parents=True)
     _ = toolchain_py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     toolchain_py.chmod(0o755)
-    venv_py = layout.releases_dir / "rel-v2" / "source" / ".venv" / "bin" / "python"
+    venv_py = layout.releases_dir / "rel-v2" / ".venv" / "bin" / "python"
     venv_py.unlink()
     venv_py.symlink_to(toolchain_py)
 
@@ -743,7 +731,6 @@ async def test_deploy_activate_succeeds_with_toolchain_symlinked_venv(
                 target_node="mini",
                 action="activate",
                 release_id="rel-v2",
-                components=("backend",),
                 source_node="air",
                 issued_at_ms=int(now.timestamp() * 1000),
                 nonce="act-toolchain-0001",

@@ -32,7 +32,6 @@ DEPLOY_STATUS_PATH = "/host-local/deploy-status"
 type HexDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type GitSha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 type SignatureHex = Annotated[str, Field(pattern=r"^[0-9a-f]{128}$")]
-type ComponentName = Literal["backend", "web"]
 type NonceStr = Annotated[str, Field(min_length=8, max_length=128, pattern=r"^[A-Za-z0-9._-]+$")]
 type ReleaseIdStr = Annotated[
     str, Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -57,11 +56,11 @@ class ReleaseAnnouncement(_StrictWire):
     cluster: Annotated[str, Field(min_length=1)]
     release_id: ReleaseIdStr
     commit_sha: GitSha
-    backend_tar_sha256: HexDigest | None = None
-    backend_tar_bytes: Annotated[int, Field(ge=0)] = 0
-    web_tar_sha256: HexDigest | None = None
-    web_tar_bytes: Annotated[int, Field(ge=0)] = 0
-    components: Annotated[tuple[ComponentName, ...], Field(min_length=1)]
+    bundle_sha256: HexDigest
+    bundle_bytes: Annotated[int, Field(gt=0)]
+    delta_bundle_sha256: HexDigest | None = None
+    delta_bundle_bytes: Annotated[int, Field(ge=0)] = 0
+    base_release_id: ReleaseIdStr | None = None
     source_node: Annotated[str, Field(min_length=1)]
     issued_at_ms: Annotated[int, Field(gt=0)]
     expires_at_ms: Annotated[int, Field(gt=0)]
@@ -71,16 +70,12 @@ class ReleaseAnnouncement(_StrictWire):
     def _validate_manifest(self) -> Self:
         if ".." in self.release_id:
             raise ValueError("release_id must not contain '..'")
-        if len(set(self.components)) != len(self.components):
-            raise ValueError("components must not repeat entries")
         if self.expires_at_ms <= self.issued_at_ms:
             raise ValueError("expires_at_ms must exceed issued_at_ms")
-        if "backend" in self.components and (
-            self.backend_tar_sha256 is None or self.backend_tar_bytes <= 0
+        if self.delta_bundle_sha256 is not None and (
+            self.delta_bundle_bytes <= 0 or self.base_release_id is None
         ):
-            raise ValueError("backend component requires backend_tar_sha256 and positive bytes")
-        if "web" in self.components and (self.web_tar_sha256 is None or self.web_tar_bytes <= 0):
-            raise ValueError("web component requires web_tar_sha256 and positive bytes")
+            raise ValueError("delta bundle requires positive bytes and base_release_id")
         return self
 
 
@@ -103,8 +98,7 @@ class DeployActionRequest(_StrictWire):
     target_node: Annotated[str, Field(min_length=1)]
     action: Literal["bundle", "activate", "status"]
     release_id: ReleaseIdStr
-    component: ComponentName | None = None
-    components: tuple[ComponentName, ...] = ()
+    bundle_kind: Literal["full", "delta"] = "full"
     drain_timeout_s: float = 120.0
     health_timeout_s: float = 30.0
     web_health_timeout_s: float = 30.0
@@ -117,19 +111,10 @@ class DeployActionRequest(_StrictWire):
     def _validate_action_fields(self) -> Self:
         if ".." in self.release_id:
             raise ValueError("release_id must not contain '..'")
-        if self.action == "bundle" and self.component is None:
-            raise ValueError("bundle action requires component")
-        if self.action == "activate":
-            if not self.components:
-                raise ValueError("activate action requires components")
-            if len(set(self.components)) != len(self.components):
-                raise ValueError("components must not repeat entries")
-            if (
-                self.drain_timeout_s < 0
-                or self.health_timeout_s <= 0
-                or self.web_health_timeout_s <= 0
-            ):
-                raise ValueError("timeouts must be valid positive numbers")
+        if self.action == "activate" and (
+            self.drain_timeout_s < 0 or self.health_timeout_s <= 0 or self.web_health_timeout_s <= 0
+        ):
+            raise ValueError("timeouts must be valid positive numbers")
         return self
 
 
