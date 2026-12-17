@@ -135,6 +135,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption("--file-shard-group", type=int)
     group.addoption("--file-shard-report", help="Write the collection comparison JSON.")
     group.addoption(
+        "--file-shard-shrink",
+        action="store_true",
+        help="Plan fewer groups when fewer eligible files than --file-shard-count were collected.",
+    )
+    group.addoption(
         "--file-shard-execute",
         action="store_true",
         help="Execute a checked group for runtime proof.",
@@ -332,6 +337,8 @@ def _plan(session: pytest.Session) -> Plan:
     for item in items:
         by_file[item.path].append(item)
     count = _int_option(session.config, "file_shard_count")
+    if by_file and len(by_file) < count and session.config.getoption("file_shard_shrink"):
+        count = len(by_file)
     if len(by_file) < count:
         raise pytest.UsageError("Shadow requires at least one eligible file per group")
     known = [durations[item.nodeid] for item in items if item.nodeid in durations]
