@@ -9,16 +9,13 @@ from __future__ import annotations
 import json
 import threading
 import time
-from pathlib import Path
 
 import pytest
 from pydantic import SecretStr
 
 import meiva
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config import Settings
 from base.config.domains.web import WebSettings
-from base.config.service_read import ConfigAuthority
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.tests.namespaces.web._web_helpers import WAITED_ATTEMPTS, Received, Reply, WebHarness
 from meiva.tests.namespaces.web._web_helpers import loopback as loopback
@@ -168,12 +165,10 @@ def test_search_result_str_format() -> None:
     assert str(r) == "[web] Foo\n  https://example.com\n  A foo page."
 
 
-def test_endpoint_defaults_pin_before_literals(
-    web_harness: WebHarness, config_authority: ConfigAuthority
-) -> None:
-    deps = wiring.search_deps_for(config_authority, rng=seeded_rng())
+def test_endpoint_defaults_pin_before_literals(web_harness: WebHarness) -> None:
+    deps = wiring.search_deps_for({}, rng=seeded_rng())
     fetch = wiring.fetch_deps_for(
-        config_authority,
+        {},
         catalog=web_harness.catalog,
         keys=web_harness.fetch_deps.fetch_model.keys,
         overrides=web_harness.fetch_deps.fetch_model.overrides,
@@ -185,135 +180,23 @@ def test_endpoint_defaults_pin_before_literals(
     assert fetch.jina.reader_base == "https://r.jina.ai/"
 
 
-def test_the_deps_follow_the_configuration_owner_they_are_built_from(tmp_path: Path) -> None:
-    searched: list[tuple[str, str, float, int]] = []
-    for index in (1, 2):
-        complete = Settings(
-            profile=None,
-            web={
-                "brave_api_key": f"key-{index}",
-                "web_brave_search_endpoint": f"https://search-{index}.example/api",
-                "web_search_timeout_seconds": float(index + 10),
-                "web_max_search_results": index,
-            },
-        )
-        authority = ConfigAuthority(complete, complete, tmp_path / f"config-{index}.env")
-        brave = wiring.search_deps_for(authority, rng=seeded_rng()).brave
-        assert brave.api_key is not None
-        searched.append(
-            (brave.api_key.get_secret_value(), brave.endpoint, brave.timeout_s, brave.max_count)
-        )
-
-    assert searched == [
-        ("key-1", "https://search-1.example/api", 11.0, 1),
-        ("key-2", "https://search-2.example/api", 12.0, 2),
-    ]
-
-
-def test_search_deps_reads_only_search_fields(tmp_path: Path) -> None:
-    search_web = {
-        "web_search_provider": "deepseek",
-        "brave_api_key": "brave-key",
-        "web_brave_search_endpoint": "https://brave.example/search",
-        "web_search_timeout_seconds": 14.0,
-        "web_max_search_results": 7,
-        "web_deepseek_search_endpoint": "https://deepseek.example/search",
-        "web_deepseek_max_results": 19,
-        "web_deepseek_qps": 3.5,
+# meiva:note
+# The keys are the providers' own variables in the launch environment; nothing else in the
+# environment, and no `.env`, changes what the deps carry.
+def test_the_deps_take_the_provider_keys_from_the_launch_environment(
+    web_harness: WebHarness,
+) -> None:
+    environ = {
+        "BRAVE_API_KEY": "brave-key",
+        "DEEPSEEK_API_KEY": "ds-key",
+        "JINA_API_KEY": "jina-key",
+        "MEIVA_WEB_BRAVE_SEARCH_ENDPOINT": "https://ignored.example/search",
     }
-    first = Settings(
-        profile=None,
-        lm={"deepseek_api_key": "ds-key", "llm_invoke_timeout_seconds": 30.0},
-        web={
-            **search_web,
-            "web_fetch_reader": "jina",
-            "jina_api_key": "jina-1",
-            "web_jina_reader_base": "https://jina-1.example/",
-            "web_deepseek_fetch_endpoint": "https://ds-1.example/fetch",
-            "web_fetch_timeout_seconds": 20.0,
-            "web_fetch_model": "model-1",
-            "web_fetch_reasoning": "low",
-        },
-    )
-    second = Settings(
-        profile=None,
-        lm={"deepseek_api_key": "ds-key", "llm_invoke_timeout_seconds": 95.0},
-        web={
-            **search_web,
-            "web_fetch_reader": "deepseek",
-            "jina_api_key": "jina-2",
-            "web_jina_reader_base": "https://jina-2.example/",
-            "web_deepseek_fetch_endpoint": "https://ds-2.example/fetch",
-            "web_fetch_timeout_seconds": 80.0,
-            "web_fetch_model": "model-2",
-            "web_fetch_reasoning": "high",
-        },
-    )
-
-    deps_first = wiring.search_deps_for(
-        ConfigAuthority(first, first, tmp_path / "first.env"), rng=seeded_rng()
-    )
-    deps_second = wiring.search_deps_for(
-        ConfigAuthority(second, second, tmp_path / "second.env"), rng=seeded_rng()
-    )
-
-    assert deps_first == deps_second
-    assert deps_first.provider == "deepseek"
-    assert deps_first.brave.api_key is not None
-    assert deps_first.brave.api_key.get_secret_value() == "brave-key"
-    assert deps_first.brave.endpoint == "https://brave.example/search"
-    assert deps_first.brave.timeout_s == 14.0
-    assert deps_first.brave.max_count == 7
-    assert deps_first.deepseek.api_key is not None
-    assert deps_first.deepseek.api_key.get_secret_value() == "ds-key"
-    assert deps_first.deepseek.endpoint == "https://deepseek.example/search"
-    assert deps_first.deepseek.max_count == 19
-    assert deps_first.deepseek.qps == 3.5
-
-
-def test_fetch_deps_read_no_brave_fields(tmp_path: Path, web_harness: WebHarness) -> None:
-    fetch_web = {
-        "jina_api_key": "jina-key",
-        "web_fetch_model": "custom-fetch-model",
-    }
-    first = Settings(
-        profile=None,
-        web={
-            **fetch_web,
-            "web_search_provider": "brave",
-            "brave_api_key": "brave-1",
-            "web_brave_search_endpoint": "https://brave-1.example/search",
-            "web_search_timeout_seconds": 11.0,
-            "web_max_search_results": 3,
-            "web_deepseek_search_endpoint": "https://ds-1.example/search",
-            "web_deepseek_max_results": 10,
-        },
-    )
-    second = Settings(
-        profile=None,
-        web={
-            **fetch_web,
-            "web_search_provider": "deepseek",
-            "brave_api_key": "brave-2",
-            "web_brave_search_endpoint": "https://brave-2.example/search",
-            "web_search_timeout_seconds": 44.0,
-            "web_max_search_results": 18,
-            "web_deepseek_search_endpoint": "https://ds-2.example/search",
-            "web_deepseek_max_results": 40,
-        },
-    )
     model = web_harness.fetch_deps.fetch_model
 
-    deps_first = wiring.fetch_deps_for(
-        ConfigAuthority(first, first, tmp_path / "first.env"),
-        catalog=model.catalog,
-        keys=model.keys,
-        overrides=model.overrides,
-        now=model.now,
-        rng=seeded_rng(),
-    )
-    deps_second = wiring.fetch_deps_for(
-        ConfigAuthority(second, second, tmp_path / "second.env"),
+    search = wiring.search_deps_for(environ, rng=seeded_rng())
+    fetch = wiring.fetch_deps_for(
+        environ,
         catalog=model.catalog,
         keys=model.keys,
         overrides=model.overrides,
@@ -321,17 +204,20 @@ def test_fetch_deps_read_no_brave_fields(tmp_path: Path, web_harness: WebHarness
         rng=seeded_rng(),
     )
 
-    assert deps_first == deps_second
-    assert deps_first.jina.api_key is not None
-    assert deps_first.jina.api_key.get_secret_value() == "jina-key"
-    assert deps_first.fetch_model.model == "custom-fetch-model"
+    assert search.brave.api_key is not None
+    assert search.brave.api_key.get_secret_value() == "brave-key"
+    assert search.brave.endpoint == wiring.BRAVE_SEARCH_ENDPOINT
+    assert search.deepseek.api_key is not None
+    assert search.deepseek.api_key.get_secret_value() == "ds-key"
+    assert fetch.jina.api_key is not None
+    assert fetch.jina.api_key.get_secret_value() == "jina-key"
+    assert fetch.deepseek.api_key == search.deepseek.api_key
 
 
-@pytest.mark.usefixtures("sdk_model_owner")
-def test_search_deps_follow_the_sdk_installation(config_authority: ConfigAuthority) -> None:
-    deps = wiring.search_deps(rng=seeded_rng())
-
-    assert deps.brave == wiring.search_deps_for(config_authority, rng=seeded_rng()).brave
+def test_a_missing_or_blank_key_is_no_key() -> None:
+    deps = wiring.search_deps_for({"BRAVE_API_KEY": "  "}, rng=seeded_rng())
+    assert deps.brave.api_key is None
+    assert deps.deepseek.api_key is None
 
 
 def test_search_requires_list(web_harness: WebHarness) -> None:

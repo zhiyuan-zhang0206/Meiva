@@ -9,7 +9,7 @@ agent reaches for it.
 |---|---|---|
 | `DEEPSEEK_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | the chat model | the agent's selected model uses that provider — `deepseek-*` / `claude-*` / `gpt-*` |
 | `GLM_API_KEY` / `MIMO_API_KEY` / `MOONSHOT_API_KEY` / `XAI_API_KEY` / `DASHSCOPE_API_KEY` | the chat model | the agent's selected model uses that provider — `glm-*` / `mimo-*` / `kimi-*` / `grok-*` / `qwen*` |
-| `GEMINI_API_KEY` | any gemini-* model, including one configured for `meiva.understand` (`MEIVA_UNDERSTAND_{PDF,AUDIO,VIDEO}_MODEL`) | whenever a gemini-* model is configured for an agent or an understand type |
+| `GEMINI_API_KEY` | any gemini-* model, including the one `meiva.understand` uses for PDF, audio and video | whenever a gemini-* model is configured for an agent, or an agent calls `meiva.understand` on media |
 | `BRAVE_API_KEY` | `meiva.web.search` | you want web search |
 | `JINA_API_KEY` | `meiva.web.fetch` (higher rate limit) | optional — empty = anonymous tier |
 | `MEIVA_TRACE_ENABLED` | record OTel spans and send them to the local collector sidecar | optional — on by default (network-free) |

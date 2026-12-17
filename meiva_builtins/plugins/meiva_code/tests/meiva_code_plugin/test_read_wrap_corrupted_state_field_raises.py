@@ -7,7 +7,6 @@ import json
 import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import replace
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -30,8 +29,9 @@ from base.packages.plugins.extensions import PluginContributions, SdkNamespace, 
 from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
 from meiva.tests.fixtures.scripted_chat_model import Script
+from meiva.understand import wiring as understand_wiring
 from meiva_builtins.plugins.meiva_code.tests.surface_support import (
-    authority_with,
+    catalog_answering,
     install_code_surface,
 )
 from meiva_builtins.plugins.meiva_code.tests.test_meiva_code_plugin import (
@@ -395,22 +395,19 @@ def test_understand_wrap_forwards_effort(
     model_catalog: ModelCatalog, config_authority: ConfigAuthority
 ):
     with _responses_endpoint() as (endpoint, received), httpx.Client(trust_env=False) as client:
-        binding = replace(
-            model_catalog.bindings["gpt-"],
-            build=partial(_wire_model, endpoint=endpoint, client=client),
-        )
-        catalog = replace(model_catalog, bindings={**model_catalog.bindings, "gpt-": binding})
-        authority = authority_with(
-            config_authority, understand_text_model="gpt-6-sol", llm_override=""
+        catalog = catalog_answering(
+            model_catalog,
+            understand_wiring.MODELS.text,
+            partial(_wire_model, endpoint=endpoint, client=client),
         )
         install.uninstall()
-        install_code_surface(catalog, authority)
+        install_code_surface(catalog, config_authority)
         targets: list[dict[str, str | list[str]]] = [{"prompt": "p", "text": "t"}]
         assert meiva.understand(targets) == ["ok"]
-        assert meiva.understand(targets, effort="low") == ["ok"]
+        assert meiva.understand(targets, effort="high") == ["ok"]
     assert [request["reasoning"]["effort"] for request in received] == [
         "max",
-        "low",
+        "high",
     ]
     assert inspect.signature(meiva.understand).parameters["effort"].default == "max"
 

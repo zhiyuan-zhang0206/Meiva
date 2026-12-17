@@ -20,8 +20,6 @@
     "meiva/boot.py": 2,
     "meiva/mcps/_daemon.py": 2,
     "meiva/sdk_surface/settings.py": 2,
-    "meiva/understand/wiring.py": 1,
-    "meiva/web/wiring.py": 1,
     "schedules/jobs/attention/attention-report-schedule.py": 1,
     "scripts/ci/helper_smoke/signing_smoke.py": 1,
     "scripts/ci/pull_requests/export_process.py": 2,
