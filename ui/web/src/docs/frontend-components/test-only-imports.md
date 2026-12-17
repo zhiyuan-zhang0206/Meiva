@@ -2,7 +2,7 @@
 
 Three shapes are test-only by the naming convention this tree already uses:
 
-- a `*-test-mock` module (`page-test-mock.tsx`, `inspector-test-mock.tsx`,
+- a `*-test-mock` module (`page-test-mock.tsx`, `sidebar-test-mock.tsx`,
   `timeline-test-mock.tsx`, …);
 - anything under a `test-support/` directory;
 - a `*.test.*` or `*.spec.*` file.
@@ -36,13 +36,7 @@ exempt) or is a near miss that the rule will judge as production code. List the
 near misses in the same change, and rename them rather than widening the
 pattern: exempting `*-mock` or `*-fixtures-mock` would turn "the name contains
 mock" into an opt-out and retire the gate. The 2026-10-29 scan found four near
-misses in `ui/web/src`, and all four now follow the convention:
-`app/insights/run/[agents]/run-timeline-test-mock.tsx`,
-`components/run-timeline/canvas/run-timeline-canvas-test-mock.ts` and
-`lib/state/user-settings-test-mock.ts` were renamed here, and
-`app/control/config/config-test-mock.tsx` in #7548 — that fourth one is the
-double that had already tripped the rule under its old name.
-`test-support/user-settings-mock.ts` is a different file, exempt by its
-directory.
+misses in `ui/web/src`; all four were renamed to follow the convention (the
+files have since been deleted with the code they doubled).
 
 Parent: [Frontend Components](frontend-components.md).

@@ -52,7 +52,7 @@ ever stores the canonical ID, and migration
 birth config, the spawn form's `behavior.spawn_model`, unapplied restart
 commands) written while the selector was still listed. The UI names a model
 through the same rule (`normalizeModelId`, see
-[Model presentation](../../../../ui/web/src/docs/frontend-components/creation-availability/model-presentation.md)).
+[Model presentation](../../../../ui/web/src/docs/frontend-components/model-presentation.md)).
 
 If a signed-in external CLI fails its model probe or returns zero models, its
 probe row degrades to `status="unknown"` with the failure reason and

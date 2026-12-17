@@ -6,17 +6,14 @@ import {
   CalendarClock,
   Cpu,
   Settings2,
-  Sparkles,
   X,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
 
-import ConfigPanel from "./config/config-panel";
 import DisplayPanel from "./display/display-panel";
 import { SchedulesPanel } from "./schedules/schedules-panel";
-import SkillsPanel from "./skills/skills-panel";
 import StatusPanel from "./status/status-panel";
 import { AppSettingsEntry, useAppBridge } from "@/components/app/app-settings";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -31,7 +28,6 @@ const CONTROL_SCROLL_ID = "control-scroll";
 export const SETTINGS_PANELS = [
   { id: "config", icon: Settings2, group: "preferences" },
   { id: "schedules", icon: CalendarClock, group: "manage" },
-  { id: "skills", icon: Sparkles, group: "manage" },
   { id: "status", icon: Activity, group: "system" },
   { id: "app", icon: Cpu, group: "system" },
 ] as const;
@@ -55,9 +51,7 @@ export function panelFor(anchor: string): SettingsPanelId {
 }
 
 export interface SettingsPanelSlots {
-  Config: ComponentType<ComponentProps<typeof ConfigPanel>>;
   Display: ComponentType<ComponentProps<typeof DisplayPanel>>;
-  Skills: ComponentType<ComponentProps<typeof SkillsPanel>>;
   Schedules: ComponentType<ComponentProps<typeof SchedulesPanel>>;
   Status: ComponentType<ComponentProps<typeof StatusPanel>>;
 }
@@ -75,9 +69,7 @@ export function SettingsModal({
   initialAnchor,
   scheduleId,
   onOpenChange,
-  Config,
   Display,
-  Skills,
   Schedules,
   Status,
 }: SettingsModalProps) {
@@ -121,9 +113,7 @@ export function SettingsModal({
               key={`${initialAnchor}:${scheduleId ?? ""}`}
               initialAnchor={initialAnchor}
               scheduleId={scheduleId}
-              Config={Config}
               Display={Display}
-              Skills={Skills}
               Schedules={Schedules}
               Status={Status}
             />
@@ -137,9 +127,7 @@ export function SettingsModal({
 function SettingsModalBody({
   initialAnchor,
   scheduleId,
-  Config,
   Display,
-  Skills,
   Schedules,
   Status,
 }: Omit<SettingsModalProps, "open" | "onOpenChange">) {
@@ -212,13 +200,9 @@ function SettingsModalBody({
         <div className={cn("mx-auto max-w-4xl px-5 py-6 md:px-8", MIN_W_0)}>
           <ControlSection key={active} id={active} label={label(active)} description={description}>
             {active === "config" && (
-              <div className="space-y-8">
-                <Config />
-                <Display />
-              </div>
+              <Display />
             )}
             {active === "schedules" && <Schedules focusedScheduleId={scheduleId} />}
-            {active === "skills" && <Skills />}
             {active === "status" && <Status />}
             {active === "app" && appBridge && <AppSettingsEntry bridge={appBridge} />}
           </ControlSection>
@@ -232,9 +216,7 @@ function SettingsModalBody({
 export function SettingsModalHost() {
   return (
     <SettingsModalHostView
-      Config={ConfigPanel}
       Display={DisplayPanel}
-      Skills={SkillsPanel}
       Schedules={SchedulesPanel}
       Status={StatusPanel}
     />

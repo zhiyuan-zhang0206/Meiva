@@ -37,12 +37,9 @@ showing the old numbers, rendering empty metric skeleton cards, or remounting th
 - Activity refresh: `agent_updated` invalidates the affected agent’s live query.
   Clicking a sidebar activity badge opens the Inspector, refreshes that query,
   and focuses the corresponding section once it is available.
-- 60-second interval (while open) reconciles statistics; compact invalidation is
-  commit-safe; a reconnect repairs the live read immediately
-  (statistics reconcile on their next interval), and repeated reconnect storms
-  never restart or refetch the expensive historical work.
+- 60-second interval (while open) reconciles statistics.
 
-Closing the panel aborts the browser's in-flight reads, but the gateway's
+Closing the panel aborts the browser's in-flight reads, but the host's
 shared aggregate work keeps its own bounded admission and deadline — a cancelled
 HTTP waiter does not shorten it.
 

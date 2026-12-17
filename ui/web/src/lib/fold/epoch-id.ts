@@ -3,7 +3,7 @@ export interface EpochItemId {
   local: string;
 }
 
-export const EPOCH_SWITCH_LOCAL = "sw";
+const EPOCH_SWITCH_LOCAL = "sw";
 
 const EPOCH_ID = /^e(\d+)\.(.+)$/;
 
@@ -12,10 +12,6 @@ export function parseEpochItemId(itemId: string): EpochItemId | null {
   if (m === null) return null;
   const epoch = Number(m[1]);
   return Number.isSafeInteger(epoch) ? { epoch, local: m[2] } : null;
-}
-
-export function isEpochItemId(itemId: string): boolean {
-  return parseEpochItemId(itemId) !== null;
 }
 
 export function isSyntheticEpochItemId(itemId: string): boolean {

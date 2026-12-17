@@ -30,8 +30,7 @@ note whose body reads like machinery still renders. Archived markers with source
 `task` render as ordinary notes.
 
 Non-`NoteTag` markers inside the Work Block follow one card-based dispatch:
-`compact_done` and `compact_request:*` are normally filtered at the SSE layer
-(`applySystemEvent`), so their branches only catch stale rows; `cancelled` and
+`compact_done` and `compact_request:*` are silent (`marker-classify.ts`); `cancelled` and
 `status:Cancellation requested.` (legacy rows) are silent (the stop button has no
 UI noise); `source === "background_task" | "task-notification"` renders a
 `Background task` (`Terminal`) card whose expanded body strips a leading `status:`

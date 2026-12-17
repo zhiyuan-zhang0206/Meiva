@@ -1,6 +1,6 @@
 # Timeline View
 
-`components/timeline/` renders the BackendTimelineItem list (chat / code / output / reasoning / system marker) and is the only item-list surface of a thread. Directory: `index`, `segments` (compact grouping), `use-compact-transition-anchor` (reading position), `use-timeline-window` (bounded DOM), `card`, `item`, `buttons`, `markers`, `timestamp`, `reasoning-clock`, `runs` (turn grouping), `run-block`.
+`components/timeline/` renders the BackendTimelineItem list (chat / code / output / reasoning / system marker) and is the only item-list surface of a thread. Directory: `index`, `model/segments` (compact grouping), `model/reading-position` (reading position), `model/use-timeline-window` (bounded DOM), `card`, `item`, `buttons`, `markers`, `timestamp`, `reasoning-clock`, `runs` (turn grouping), `run-block`.
 
 ## Streaming rows
 
@@ -34,7 +34,7 @@ The wheel and touch gestures for older history are described in
 
 ## Continuous segments
 
-Compact boundaries add no separator, label, gap, or virtual height to the message stream, and original messages remain readable in order across each boundary; during a transition the view renders buffered old groups above the new rank-0 window under provisional ranks until a single store update re-keys them. Prepend materialization, document-space anchor compensation and landing detection — including the no-double-count rule (#1272) and QA #3031 — are in [Timeline continuous segments](continuous-segments.md).
+Compact boundaries add no separator, label, gap, or virtual height to the message stream, and original messages remain readable in order across each boundary. Prepend materialization, document-space anchor compensation and landing detection — including the no-double-count rule (#1272) and QA #3031 — are in [Timeline continuous segments](continuous-segments.md).
 
 ## Cross-compact paging
 
@@ -58,8 +58,7 @@ Secondary items group into unboxed inline `TurnBlock`s whose classifier, expansi
 ## Column geometry
 
 The scroll surface is full-bleed — the scrollbar sits at the pane edge and the
-gutters scroll — while the item column stays capped (`display.timeline_width_px`,
-default 800px) and centered inside it. The column clears the floating HeaderBar
+gutters scroll — while the item column stays capped at 800px and centered inside it. The column clears the floating HeaderBar
 with 52px (44px bar + 8px clearance, derived from `BAR_HEIGHT_PX`; user ruling
 2026-08-06) so a bar-height change cannot slide the first row underneath it. The
 composer dock reserves its resting band below the surface and grows upward as an
@@ -84,7 +83,6 @@ following readers retain the resize-driven tail pin.
 ## Relationship to Other Nodes
 
 - [Frontend Components](../frontend-components.md) — the catalog this node was split out of; the sidebar, composer, and inspector live there.
-- [Per-Thread Timeline Cache](../../frontend-state/timeline-cache.md) — the store that feeds this view, including the compact-replace edge and the retention re-attach.
 - [Card chrome](card-chrome.md) — the hover band in the gap under a block (timestamp and Copy) and its pointer gating.
 - [System markers](markers.md) — system-marker dispatch and the fail-loud unrecognized alarm.
 - [The loading ring](loading-ring.md) — the one ring every loading state draws, the pull scale that rides `scale` instead of `transform`, and the reduced-motion state.

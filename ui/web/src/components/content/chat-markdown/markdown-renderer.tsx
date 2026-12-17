@@ -1,7 +1,7 @@
 // meiva:link ui/web/src/docs/frontend-components/markdown-surfaces.md
 "use client";
 
-import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type UrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -15,16 +15,13 @@ import type { Plugin, PluggableList } from "unified";
 import { CopyButton } from "@/components/content/copy-button";
 import { isFilePath } from "@/components/content/file-path-utils";
 import { encodeFile } from "@/lib/context/reference-url";
-import { markdownImageUrl } from "../markdown-image-url";
 import { mayBeMarkdownMetadata } from "@/lib/markdown/streaming-repair";
-import { API_BASE } from "@/lib/transport/api-base";
 import { MermaidCode, ScrollCodeBlock } from "../mermaid-code";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { PythonCode } from "@/components/content/python-code";
 import { MarkdownZoomableImage } from "../zoomable-image";
 import { useHostFileUrl } from "@/lib/context/host-file-url";
 import type { HostWorkspace } from "@/lib/transport/frozen-chat/live";
-import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { MIN_W_0 } from "@/lib/layout/layout";
 import {
   defaultMarkdownMath,
@@ -37,9 +34,6 @@ import {
   remarkCjkLinkBoundary,
   remarkGfmTablePipes,
 } from "@/lib/markdown/remark-plugins";
-import { PresentedAgentContext } from "@/lib/state/presented-agent";
-import { legacyConversationId } from "@/lib/contracts/types";
-import { useStore } from "@/lib/state/store";
 import { cn } from "@/lib/format/utils";
 
 // meiva:link ui/web/src/docs/frontend-components/markdown-safe-content.md
@@ -191,18 +185,19 @@ function hostResourcePath(operator: OperatorImages, reference: string): string |
   return encodeFile(operator.base.slice(0, slash + 1)) + reference;
 }
 
+const ignoreOpenFile = () => undefined;
+
 const MarkdownRenderEnvContext = createContext<{
   onOpenFile: NonNullable<ChatMarkdownProps["onOpenFile"]>;
-  imageUrl: (src: string) => string;
   operator?: OperatorImages;
-}>({ onOpenFile: () => undefined, imageUrl: (src) => src });
+}>({ onOpenFile: ignoreOpenFile });
 
 const DEFAULT_COMPONENTS: Components = {
   img: function MarkdownImage({ node: _node, src, alt, ...props }) {
-    const { imageUrl, operator } = useContext(MarkdownRenderEnvContext);
+    const { operator } = useContext(MarkdownRenderEnvContext);
     return operator && typeof src === "string"
       ? <OperatorImage src={src} alt={alt} operator={operator} />
-      : <MarkdownZoomableImage {...props} src={typeof src === "string" ? imageUrl(src) : undefined} alt={alt} />;
+      : <MarkdownZoomableImage {...props} src={typeof src === "string" ? src : undefined} alt={alt} />;
   },
   pre: ({ node: _node, children }) => <>{children}</>,
   a: function MarkdownLink({ node: _node, href, children, ...props }) {
@@ -287,7 +282,6 @@ export interface ChatMarkdownProps {
   content: string;
   components?: Components;
   resolveUrl?: UrlTransform;
-  resolveImageUrl?: (src: string) => string;
   operatorImages?: OperatorImages;
   inline?: boolean;
   onOpenFile?: (path: string, lineRange?: string) => void;
@@ -298,30 +292,16 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   content,
   components: overrides,
   resolveUrl,
-  resolveImageUrl,
   operatorImages,
   inline = false,
   onOpenFile,
 }: ChatMarkdownProps) {
   const [math, setMath] = useState<MarkdownMath | null>(null);
   const mathSource = useMarkdownMath();
-  const presentedId = useContext(PresentedAgentContext);
-  const workspaceAgentId = useStore((s) => presentedId === undefined ? legacyConversationId(s.activeId) : presentedId);
-
-  const defaultOpenFile = useCallback(
-    (path: string, lineRange?: string) => {
-      if (workspaceAgentId !== null) {
-        useWorkspaceFileStore.getState().openFile({ agentId: workspaceAgentId, path, lineRange });
-      }
-    },
-    [workspaceAgentId],
-  );
-
   const renderEnv = useMemo(() => ({
-    onOpenFile: onOpenFile ?? defaultOpenFile,
-    imageUrl: (src: string) => resolveImageUrl?.(src) ?? (resolveUrl ? src : markdownImageUrl(src, workspaceAgentId, API_BASE)),
+    onOpenFile: onOpenFile ?? ignoreOpenFile,
     operator: operatorImages,
-  }), [defaultOpenFile, onOpenFile, operatorImages, resolveImageUrl, resolveUrl, workspaceAgentId]);
+  }), [onOpenFile, operatorImages]);
 
   const needsMath = hasMathSyntax(content);
   useEffect(() => {

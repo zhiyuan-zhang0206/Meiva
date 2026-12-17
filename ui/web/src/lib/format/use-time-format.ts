@@ -1,17 +1,14 @@
 "use client";
 
 // meiva:note
-// useTimeFormat binds the viewer's clock preferences to time.ts: `display.clock_format` ("24h" default, or "12h") drives every clock render, and `display.date_format` (absolute by default) picks between the date-context form and a relative span for a future instant through formatFuture. A missing key is the default, not an error — user_settings stores only what the viewer changed, so an old row renders like a fresh one; an unrecognized value falls back the same way because the gateway stores values opaquely and a bad row must not take the console down.
+// useTimeFormat binds the console's clock form to time.ts: the 24-hour clock drives every clock render, and a future instant takes the absolute date form through formatFuture, since a bare span ("in 23h") never says which day it lands on. The host keeps no viewer preferences, so both are the defaults.
 // meiva:link ui/web/src/lib/format/docs/time.md
 
 import { useMemo } from "react";
 
-import { useUserSettings } from "../state/use-user-settings";
-
 import {
   DEFAULT_CLOCK_FORMAT,
   formatAbsolute,
-  formatRelative,
   formatShort,
   formatUpcoming,
   type ClockFormat,
@@ -19,19 +16,9 @@ import {
   type FormatShortOptions,
   type FormatUpcomingOptions,
 } from "./time";
-import { DEFAULT_DATE_FORMAT, type DateFormat } from "../contracts/types";
-
-function isClockFormat(value: unknown): value is ClockFormat {
-  return value === "24h" || value === "12h";
-}
-
-function isDateFormat(value: unknown): value is DateFormat {
-  return value === "relative" || value === "absolute";
-}
 
 export interface TimeFormat {
   clockFormat: ClockFormat;
-  dateFormat: DateFormat;
   formatAbsolute: (
     iso: string,
     opts?: Omit<FormatAbsoluteOptions, "clockFormat">,
@@ -46,23 +33,17 @@ export interface TimeFormat {
 }
 
 export function useTimeFormat(): TimeFormat {
-  const { settings } = useUserSettings();
-  const storedClock = settings["display.clock_format"];
-  const clockFormat = isClockFormat(storedClock) ? storedClock : DEFAULT_CLOCK_FORMAT;
-  const storedDateFormat = settings["display.date_format"];
-  const dateFormat = isDateFormat(storedDateFormat) ? storedDateFormat : DEFAULT_DATE_FORMAT;
+  const clockFormat: ClockFormat = DEFAULT_CLOCK_FORMAT;
 
   return useMemo(
     () => ({
       clockFormat,
-      dateFormat,
       formatAbsolute: (iso, opts = {}) => formatAbsolute(iso, { ...opts, clockFormat }),
       formatShort: (iso, opts = {}) => formatShort(iso, { ...opts, clockFormat }),
       formatUpcoming: (iso, now, opts = {}) =>
         formatUpcoming(iso, now, { ...opts, clockFormat }),
-      formatFuture: (iso, now) =>
-        dateFormat === "relative" ? formatRelative(iso, now) : formatUpcoming(iso, now, { clockFormat }),
+      formatFuture: (iso, now) => formatUpcoming(iso, now, { clockFormat }),
     }),
-    [clockFormat, dateFormat],
+    [clockFormat],
   );
 }

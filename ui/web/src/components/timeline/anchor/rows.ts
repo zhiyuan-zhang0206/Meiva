@@ -1,27 +1,31 @@
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { canonicalBufferCoordinate, type CompactCoordinate, type CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { isDisplayOnlyItemId, parseItemIdParts } from "@/lib/timeline/timeline";
 
 import type { RowRef } from "./dom";
 
+export interface RowCoordinate {
+  rank: number;
+  msg: number;
+  block: number;
+}
+
 // meiva:note
-// A saved row outlives its id: a compact re-keys rows and a reload reads them from another window.
-// The identity a row carries is its id and rank, then its source `reading_locator`, then its content
-// (kind and text, which a re-key keeps; ties go to the nearest canonical coordinate), then the
-// coordinate alone. An id is never matched across ranks: a compact restarts message numbers, so a
-// new row can reuse the id of the one the reader was on.
+// A saved row outlives its id: a reload reads the rows from another window. The identity a row
+// carries is its id and rank, then its source `reading_locator`, then its content (kind and text;
+// ties go to the nearest coordinate), then the coordinate alone. An id is never matched across
+// ranks: each compact segment restarts message numbers, so a row of another rank can share the id.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 export interface RowIdentity {
   row: RowRef;
   locator?: string;
-  coordinate?: CompactCoordinate;
+  coordinate?: RowCoordinate;
   content?: { kind: string; payload: string };
 }
 
 interface Candidate {
   item: BackendTimelineItem;
   rank: number;
-  coordinate: CompactCoordinate | null;
+  coordinate: RowCoordinate | null;
 }
 
 function canonicalCandidate(item: BackendTimelineItem): Candidate {
@@ -29,22 +33,17 @@ function canonicalCandidate(item: BackendTimelineItem): Candidate {
   return { item, rank: parts?.rank ?? 0, coordinate: parts ? { rank: parts.rank, msg: parts.msg, block: parts.block } : null };
 }
 
-function candidates(canonical: readonly BackendTimelineItem[], buffer: CompactTransitionBuffer | null): Candidate[] {
-  const rows: Candidate[] = (buffer?.rows ?? []).map((row) => ({ item: row.item, rank: row.rank, coordinate: canonicalBufferCoordinate(row) }));
-  for (const item of canonical) rows.push(canonicalCandidate(item));
-  return rows;
+function candidates(items: readonly BackendTimelineItem[]): Candidate[] {
+  return items.map(canonicalCandidate);
 }
 
 const real = (candidate: Candidate) => !isDisplayOnlyItemId(candidate.item.item_id);
 
 // meiva:note
-// The loaded row a ref names, in the order `candidates` lists them. Identify runs on every reader
-// scroll that moves the anchor, so it compares ids and parses only the rows that match.
-function find(row: RowRef, canonical: readonly BackendTimelineItem[], buffer: CompactTransitionBuffer | null): Candidate | undefined {
-  for (const held of buffer?.rows ?? []) {
-    if (held.item.item_id === row.itemId && held.rank === row.rank) return { item: held.item, rank: held.rank, coordinate: canonicalBufferCoordinate(held) };
-  }
-  for (const item of canonical) {
+// The loaded row a ref names. Identify runs on every reader scroll that moves the anchor, so it
+// compares ids and parses only the rows that match.
+function find(row: RowRef, items: readonly BackendTimelineItem[]): Candidate | undefined {
+  for (const item of items) {
     if (item.item_id !== row.itemId) continue;
     const candidate = canonicalCandidate(item);
     if (candidate.rank === row.rank) return candidate;
@@ -52,8 +51,8 @@ function find(row: RowRef, canonical: readonly BackendTimelineItem[], buffer: Co
   return undefined;
 }
 
-export function identify(row: RowRef, canonical: readonly BackendTimelineItem[], buffer: CompactTransitionBuffer | null): RowIdentity {
-  const hit = find(row, canonical, buffer);
+export function identify(row: RowRef, items: readonly BackendTimelineItem[]): RowIdentity {
+  const hit = find(row, items);
   const locator = hit?.item.reading_locator;
   return {
     row,
@@ -65,8 +64,8 @@ export function identify(row: RowRef, canonical: readonly BackendTimelineItem[],
 
 // meiva:note
 // The row this identity names in the loaded rows, or null when they do not hold it.
-export function locate(identity: RowIdentity, canonical: readonly BackendTimelineItem[], buffer: CompactTransitionBuffer | null): RowRef | null {
-  const rows = candidates(canonical, buffer).filter(real);
+export function locate(identity: RowIdentity, items: readonly BackendTimelineItem[]): RowRef | null {
+  const rows = candidates(items).filter(real);
   const as = (candidate: Candidate): RowRef => ({ itemId: candidate.item.item_id, rank: candidate.rank, ...(identity.row.turn ? { turn: true as const } : {}) });
   const exact = rows.find((candidate) => candidate.item.item_id === identity.row.itemId && candidate.rank === identity.row.rank);
   if (exact) return identity.row;
@@ -94,20 +93,6 @@ export function locate(identity: RowIdentity, canonical: readonly BackendTimelin
   return null;
 }
 
-// meiva:note
-// A compact moves the reader's rows into the buffer one rank older; the coordinate is where the
-// canonical rows that replace them will be found.
-// meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
-export function shiftForCompact(identity: RowIdentity, rankShift: number): RowIdentity {
-  if (rankShift <= 0) return identity;
-  const coordinate = identity.coordinate;
-  return {
-    ...identity,
-    row: { ...identity.row, rank: identity.row.rank + rankShift },
-    ...(coordinate ? { coordinate: { rank: coordinate.rank + rankShift, msg: coordinate.msg, block: coordinate.block } } : {}),
-  };
-}
-
-export function rankOf(item: BackendTimelineItem, buffer: CompactTransitionBuffer | null): number {
-  return buffer?.rows.find((row) => row.item === item)?.rank ?? parseItemIdParts(item.item_id)?.rank ?? 0;
+export function rankOf(item: BackendTimelineItem): number {
+  return parseItemIdParts(item.item_id)?.rank ?? 0;
 }

@@ -14,12 +14,10 @@
   "clearSearch": "Clear search",
   "statusPanelWindow": "Status time window",
   "statusUsageSection": "Usage",
-  "statusArchiveAsOf": "Usage through {time}",
   "statusLiveUsageUnavailable": "Current Agent Host usage is unavailable.",
   "statusLiveUsageSource": "Observed on {node} since {since}. Provider tokens and costs are unavailable.",
   "statusLiveUsageClusterSource": "Cluster usage since {since}.",
   "statusObservedAgents": "Active Agents",
-  "statusArchivePartialUsage": "Unpriced calls: {unpriced} · Incomplete reports: {incomplete}",
   "statusQuotasUnavailable": "Subscription balances are unavailable.",
   "statusBalancesSection": "Balances",
   "statusCodexBalance": "Codex",
@@ -49,14 +47,9 @@
   "attentionQuietHours": "Quiet-hours looking",
   "noMatch": "No agents match “{query}”",
   "searchAgent": "Search agent",
-  "showSidebar": "Show sidebar",
-  "hideSidebar": "Hide sidebar",
   "showContextPanel": "Show shared context",
   "hideContextPanel": "Hide shared context",
   "emptyAgents": "No agents yet.",
-  "directoryRetry": "Retry loading agents",
-  "directoryMore": "Load more agents",
   "emptyVisibleAgents": "No visible agents.",
-  "emptySearch": "No visible agents. Search by label or ID.",
-  "hiddenAgentsSettings": "Show hidden agents in Settings"
+  "emptySearch": "No visible agents. Search by label or ID."
 }

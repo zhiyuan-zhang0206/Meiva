@@ -41,7 +41,7 @@ reads as a stuck loader, not a busy one.
 The ring is mounted for one reader request and stays that same element until the
 request lands: a re-render reuses the `<svg>`, and a CSS animation restarts only
 when its element is created or its animation name changes, so the spin runs on
-rather than starting over. The store's in-flight flag also covers cold fill and compact-history retention.
+rather than starting over.
 The reader request alone presents the older-page ring. See
 [Timeline history paging](history-paging.md).
 

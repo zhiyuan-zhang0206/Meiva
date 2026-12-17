@@ -1,22 +1,19 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, Gauge, RefreshCw } from "lucide-react";
+import { Activity, RefreshCw } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useCallback, useState, type ComponentProps } from "react";
+import { useCallback, type ComponentProps } from "react";
 
 import { WindowSelect } from "@/components/agents/window-select";
 import { InlineError } from "@/components/ui/inline-error";
-import { ContextButton } from "@/components/inspector/context-breakdown";
 import { Metric, Section } from "@/components/inspector/inspector-section";
-import { INSPECTOR_ACTIVITY_WINDOWS, type AgentInspectStatistics, type FrozenInspectorFacts } from "@/lib/contracts/types";
+import { INSPECTOR_ACTIVITY_WINDOWS, type AgentInspectStatistics } from "@/lib/contracts/types";
 import { formatTokens } from "@/lib/format/format-number";
-import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
 import { useInspectorHours } from "@/lib/inspector/inspector-panel-store";
 import { FLEX } from "@/lib/layout/layout";
 import { INSPECTOR_RETENTION_MS } from "@/lib/layout/switch-budget";
-import { useTokenUsageSnapshot } from "@/lib/inspector/use-token-usage";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 
 // meiva:note
@@ -27,7 +24,7 @@ type InspectorKey = Parameters<ReturnType<typeof useTranslations<"inspector">>>[
 
 const WINDOW_LABELS = ["windowAll", "window5m", "window1h", "window24h", "window7d"] as const satisfies readonly InspectorKey[];
 
-export function InspectReadError({ message, retryLabel, pending, onRetry }: {
+function InspectReadError({ message, retryLabel, pending, onRetry }: {
   message: string;
   retryLabel: string;
   pending: boolean;
@@ -41,51 +38,6 @@ export function InspectReadError({ message, retryLabel, pending, onRetry }: {
     >
       {message}
     </InlineError>
-  );
-}
-
-export function ContextSection({ agentId, hasContextMeter }: { agentId: number; hasContextMeter?: boolean }) {
-  const t = useTranslations("inspector");
-  const [breakdownOpen, setBreakdownOpen] = useState(false);
-  const { contextTokens, maxContextTokens, softCompactTokens, hardCompactTokens } = useTokenUsageSnapshot(agentId);
-  if (!hasContextMeter || contextTokens <= 0) return null;
-  const hasWindow = maxContextTokens > 0;
-  const percent = hasWindow
-    ? `${((contextTokens / maxContextTokens) * 100).toFixed(1)}%`
-    : "—";
-  return (
-    <Section icon={<Gauge className="size-3" />} title={t("sectionContext")} badge={percent}>
-      <div className="space-y-1.5">
-        <div className="relative px-0.5 py-1">
-          <ContextButton
-            agentId={agentId}
-            open={breakdownOpen}
-            onOpenChange={setBreakdownOpen}
-            contextTokens={contextTokens}
-            maxContextTokens={maxContextTokens}
-            softCompactTokens={softCompactTokens}
-            hardCompactTokens={hardCompactTokens}
-            showText={!hasWindow}
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-1">
-          <Metric
-            label={t("metricContextUsed")}
-            value={hasWindow
-              ? `${formatTokens(contextTokens)} / ${formatTokens(maxContextTokens)}`
-              : formatTokens(contextTokens)}
-            valueTestId="inspector-context-used"
-          />
-          {hardCompactTokens > 0 ? (
-            <Metric
-              label={t("metricContextLimits")}
-              value={`${formatTokens(softCompactTokens)} / ${formatTokens(hardCompactTokens)}`}
-              valueTestId="inspector-context-limits"
-            />
-          ) : null}
-        </div>
-      </div>
-    </Section>
   );
 }
 
@@ -131,7 +83,7 @@ function CurrentCostActivityQuery({
     void query.refetch();
   }, [query]);
   return (
-    <CostActivitySection
+    <LiveCostActivitySection
       inspect={query.data}
       failed={query.isError}
       pending={query.isPending}
@@ -147,23 +99,10 @@ interface LiveCostActivity {
   inspect: AgentInspectStatistics | undefined;
   failed: boolean;
   pending: boolean;
-  hideSpinner?: boolean;
   hours: number | null;
   onHoursChange: (hours: number | null) => void;
   fetching: boolean;
   onRefresh: () => void;
-}
-
-interface FrozenCostActivity {
-  frozen: true;
-  activity: FrozenInspectorFacts["activity"];
-  readState: "pending" | "failed" | "ready";
-  hours: number | null;
-  onHoursChange: (hours: number | null) => void;
-}
-
-export function CostActivitySection(props: LiveCostActivity | FrozenCostActivity) {
-  return "frozen" in props ? <FrozenCostActivitySection {...props} /> : <LiveCostActivitySection {...props} />;
 }
 
 function ActivityWindows({ hours, onHoursChange, appliedHours }: {
@@ -190,34 +129,10 @@ function ActivityWindows({ hours, onHoursChange, appliedHours }: {
   );
 }
 
-function FrozenCostActivitySection({ activity, readState, hours, onHoursChange }: FrozenCostActivity) {
-  const t = useTranslations("inspector");
-  const { formatAbsolute } = useTimeFormat();
-  const selected = activity?.windows.find((window) => window.window_hours === hours) ?? activity?.windows[0];
-  if (!activity || !selected) {
-    return (
-      <ActivitySection loading={readState === "pending"} hideSpinner>
-        <p className="text-muted-foreground" role={readState === "failed" ? "status" : undefined}>
-          {t(readState === "failed" ? "windowedUnavailable" : "noData")}
-        </p>
-      </ActivitySection>
-    );
-  }
-  return (
-    <ActivitySection action={<ActivityWindows hours={selected.window_hours ?? null} onHoursChange={onHoursChange} />}>
-      <CostActivityMetrics cost={selected.cost} />
-      <p className="text-[10px] text-muted-foreground">
-        <time dateTime={activity.as_of}>{t("activityAsOf", { instant: formatAbsolute(activity.as_of) })}</time>
-      </p>
-    </ActivitySection>
-  );
-}
-
 function LiveCostActivitySection({
   inspect,
   failed,
   pending,
-  hideSpinner,
   hours,
   onHoursChange,
   fetching,
@@ -227,7 +142,6 @@ function LiveCostActivitySection({
   return (
     <ActivitySection
       loading={!inspect && !failed && pending}
-      hideSpinner={hideSpinner}
       action={
         <span className={cn("shrink-0 items-center gap-1", FLEX)}>
           <button

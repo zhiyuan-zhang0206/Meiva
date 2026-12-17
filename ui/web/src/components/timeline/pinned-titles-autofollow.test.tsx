@@ -1,13 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { render as wallClockRender } from "@/lib/transport/tests/wall-clock-render";
-import { ApiTestProvider } from "@/test-support/fake-api";
+import { ApiTestProvider } from "@/lib/transport/tests/fake-api";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createLazyChunk } from "@/components/content/lazy-chunk";
 import { PythonCodeHighlighterProvider } from "@/components/content/python-code";
-import { USER_SETTING_DEFAULTS, type BackendTimelineItem } from "@/lib/contracts/types";
+import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { CARD_STICKY_TOP_CLASS } from "@/lib/layout/layout";
 
 import { TimelineView } from ".";
@@ -48,8 +48,6 @@ function setupExpandedBlock() {
     importModule: () => new Promise<never>(() => undefined),
   });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  qc.setQueryData(["config", null], { fields: [] });
-  qc.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS });
   const { container } = wallClockRender(
     <QueryClientProvider client={qc}>
       <PythonCodeHighlighterProvider value={highlighter}>

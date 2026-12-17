@@ -65,6 +65,10 @@ Neither is cosmetic, and neither is fixed by choosing colours:
 - timestamps use `text-muted-foreground/80`, not `/60` — at 10px, `/60` measured
   3.3–3.6:1, below the 4.5:1 floor for small text.
 
-## Appearance mode (`display.theme`)
+## Appearance mode
 
-The color mode (`"system"` | `"light"` | `"dark"`) is persisted in `user_settings` under `display.theme` (default `"system"` in `USER_SETTING_DEFAULTS`) and bridged to `next-themes` (`ThemeRuntime.useThemeMode`) in `ThemedSlots` (`ui/web/src/components/shell/providers.tsx`). `ThemedSlots` calls `setTheme` only on initial settings hydration or when this tab's own `display.theme` value changes; if `themeMode.theme` changes externally via cross-tab `localStorage` `storage` sync while this tab holds an older `["user-settings"]` cache, `ThemedSlots` invalidates `SETTINGS_QUERY_KEY` once to converge on the server value instead of writing the stale mode back to `localStorage`. Users can switch between `System`, `Light`, and `Dark` in `Control -> Preferences -> General -> Theme` (`ui/web/src/app/control/display/page.tsx`) or from the sidebar quick settings popover (`ui/web/src/components/agent-sidebar/settings-popover.tsx`).
+The color mode follows the operating system: `next-themes` runs with
+`defaultTheme="system"` (`ui/web/src/lib/layout/system-theme.tsx`), and
+`ThemedSlots` (`ui/web/src/components/shell/providers.tsx`) only syncs the
+browser theme color to the resolved mode. The host keeps no viewer
+preferences, so there is no in-app theme switch.

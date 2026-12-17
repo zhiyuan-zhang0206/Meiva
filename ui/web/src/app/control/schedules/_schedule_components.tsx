@@ -19,23 +19,12 @@ import { useApi } from "@/lib/transport/transport-context";
 
 import { useSectionVisible } from "../visibility";
 
-export function scheduleRowKey(
-  schedule: Pick<ScheduleSummary, "id" | "schedule_key" | "host" | "scope" | "scope_agent">,
-): string {
-  if (schedule.schedule_key !== undefined) return schedule.schedule_key;
-  if (schedule.host !== undefined && schedule.scope !== undefined) {
-    return `${schedule.host}:${schedule.scope}:${schedule.scope_agent ?? ""}:${schedule.id}`;
-  }
-  return String(schedule.id);
-}
-
-export function nodeScheduleTarget(schedule: ScheduleSummary): NodeScheduleTarget | null {
-  if (schedule.host === undefined || schedule.scope === undefined) return null;
+export function nodeScheduleTarget(schedule: ScheduleSummary): NodeScheduleTarget {
   return {
     host: schedule.host,
     scope: schedule.scope,
     id: schedule.id,
-    scope_agent: schedule.scope_agent ?? null,
+    scope_agent: schedule.scope_agent,
   };
 }
 
@@ -131,11 +120,9 @@ export function ScheduleRow({
             <span className="inline-flex whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
               {scopeLabel}
             </span>
-            {schedule.host !== undefined && (
-              <span className="inline-flex whitespace-nowrap rounded border border-border px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
-                {schedule.host}
-              </span>
-            )}
+            <span className="inline-flex whitespace-nowrap rounded border border-border px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
+              {schedule.host}
+            </span>
           </div>
         </TableCell>
         <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
@@ -196,24 +183,18 @@ function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
   const t = useTranslations("schedules");
   const now = useWallDate();
   const visible = useSectionVisible();
-  const rowKey = scheduleRowKey(schedule);
+  const rowKey = schedule.schedule_key;
   const target = nodeScheduleTarget(schedule);
   const logs = useQuery({
     queryKey: ["schedule-logs", rowKey],
-    queryFn: ({ signal }) =>
-      client.nodeSchedules && target !== null
-        ? client.nodeSchedules.logs(target, 200, signal)
-        : client.scheduleLogs(schedule.id),
+    queryFn: ({ signal }) => client.nodeSchedules.logs(target, 200, signal),
     refetchInterval: 15_000,
     enabled: visible,
     staleTime: 0,
   });
   const runs = useQuery({
     queryKey: ["schedule-runs", rowKey],
-    queryFn: ({ signal }) =>
-      client.nodeSchedules && target !== null
-        ? client.nodeSchedules.runs(target, 50, signal)
-        : client.scheduleRuns(schedule.id),
+    queryFn: ({ signal }) => client.nodeSchedules.runs(target, 50, signal),
     enabled: visible,
     staleTime: 0,
   });

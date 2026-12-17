@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards, setUserSettings } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
@@ -431,60 +431,6 @@ describe("formatItemTime: clock format without zone name", () => {
       />,
     );
     expect(screen.getByText("2026-05-15 Fri 12:00:00")).toBeTruthy();
-  });
-  it("renders a 12-hour clock with no zone name when the viewer selects 12h", () => {
-    setUserSettings({ "display.clock_format": "12h" });
-    render(
-      <TimelineView
-        items={[
-          makeItem({
-            kind: "agent_chat",
-            payload: "x",
-            created_at: "2026-05-15T12:00:00Z",
-          }),
-        ]}
-      />,
-    );
-    expect(screen.getByText("2026-05-15 Fri 12:00:00 PM")).toBeTruthy();
-  });
-});
-
-describe("turnActive transition expansion", () => {
-  it("rerender from turnActive=true to false collapses the trailing detail turn while keeping primary items visible", () => {
-    setUserSettings({ "display.expand_working_block": true });
-    const items = [
-      makeItem({ item_id: "1", kind: "agent_chat", payload: "first" }),
-      makeItem({ item_id: "2", kind: "agent_code", payload: "last_code()" }),
-    ];
-    const { rerender } = render(<TimelineView turnActive items={items} />);
-    expect(screen.getByText("first")).toBeTruthy();
-    expect(screen.getByTestId("card-toggle")).toBeTruthy();
-    expect(screen.queryByTestId("python-code")).toBeNull();
-    rerender(<TimelineView items={items} />);
-    expect(screen.getByText("first")).toBeTruthy();
-    expect(screen.queryByTestId("card-toggle")).toBeNull();
-    expect(screen.queryByTestId("python-code")).toBeNull();
-  });
-});
-
-describe("ItemView memo comparator: streaming prop flip is visible", () => {
-  it("streamingCode false → true rerender, last agent_code data-streaming should update to 1", () => {
-    setUserSettings({ "display.expand_working_block": true });
-    const items = [makeItem({ kind: "agent_code", payload: "x" })];
-    const { rerender } = render(<TimelineView turnActive items={items} streamingCode={false} />);
-    revealCollapsedCards();
-    expect(screen.getByTestId("python-code").getAttribute("data-streaming")).toBe("0");
-    rerender(<TimelineView turnActive items={items} streamingCode />);
-    expect(screen.getByTestId("python-code").getAttribute("data-streaming")).toBe("1");
-  });
-  it("streamingCode true → false rerender, last agent_code data-streaming should update to 0", () => {
-    setUserSettings({ "display.expand_working_block": true });
-    const items = [makeItem({ kind: "agent_code", payload: "x" })];
-    const { rerender } = render(<TimelineView turnActive items={items} streamingCode />);
-    revealCollapsedCards();
-    expect(screen.getByTestId("python-code").getAttribute("data-streaming")).toBe("1");
-    rerender(<TimelineView turnActive items={items} streamingCode={false} />);
-    expect(screen.getByTestId("python-code").getAttribute("data-streaming")).toBe("0");
   });
 });
 

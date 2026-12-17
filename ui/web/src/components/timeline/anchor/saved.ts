@@ -1,6 +1,3 @@
-import { isEpochItemId } from "@/lib/fold";
-import { isDisplayOnlyItemId } from "@/lib/timeline/timeline";
-
 import {
   readReloadBookmark,
   removeReloadBookmark,
@@ -21,7 +18,6 @@ import type { RowIdentity } from "./rows";
 export interface SavedPlace {
   identity: RowIdentity;
   offset: number;
-  epoch?: number;
 }
 
 export interface TailDeparture {
@@ -33,16 +29,6 @@ export interface TailDeparture {
 type MemoryPlace = SavedPlace | TailDeparture;
 
 const memory = new Map<string, { contentKey: string; place: MemoryPlace }>();
-
-export function resolvePlaceIdentity(place: SavedPlace, currentEpoch: number | null): RowIdentity {
-  const { identity, epoch } = place;
-  if (epoch === undefined || currentEpoch === null || epoch >= currentEpoch) return identity;
-  if (isEpochItemId(identity.row.itemId) || isDisplayOnlyItemId(identity.row.itemId)) return identity;
-  return {
-    row: { ...identity.row, itemId: `e${epoch}.${identity.row.itemId}`, rank: 0 },
-    ...(identity.content ? { content: identity.content } : {}),
-  };
-}
 
 export function readMemoryPlace(entryKey: string | undefined, contentKey: string | undefined): MemoryPlace | null {
   if (!entryKey || contentKey === undefined) return null;
@@ -65,7 +51,6 @@ export function readSessionPlace(contentKey: string | undefined, config: ReloadR
       ...(bookmark.readingLocator ? { locator: bookmark.readingLocator } : {}),
     },
     offset: bookmark.viewportTop,
-    ...(bookmark.epoch !== undefined ? { epoch: bookmark.epoch } : {}),
   };
 }
 
@@ -81,19 +66,11 @@ export function writeSessionPlace(contentKey: string | undefined, config: Reload
     ...(locator ? { readingLocator: locator } : {}),
     itemId: row.itemId,
     rank: row.rank,
-    ...(place.epoch !== undefined ? { epoch: place.epoch } : {}),
     ...(row.turn ? { turn: true as const } : {}),
     viewportTop: place.offset,
     scrollTop: Math.max(0, scrollTop),
     savedAt: now,
   }, now);
-}
-
-// meiva:note
-// Whether a conversation opens on a saved place rather than its tail or first unseen delivery.
-export function hasSavedPlace(entryKey: string | undefined, contentKey: string | undefined, config: ReloadRestoreConfig): boolean {
-  const memory = readMemoryPlace(entryKey, contentKey);
-  return memory ? "identity" in memory : readSessionPlace(contentKey, config) !== null;
 }
 
 export function rowAnchor(place: SavedPlace, row = place.identity.row): Extract<ViewAnchor, { kind: "row" }> {

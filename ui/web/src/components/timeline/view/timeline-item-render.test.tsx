@@ -1,6 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards, setUserSettings } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
@@ -67,18 +67,6 @@ describe("ItemView: agent_code + agent_reasoning", () => {
     expect(screen.getByTestId("python-code").textContent).toBe("print(1)\nprint(2)");
   });
 
-  it("agent_code streamingCode=true on last item → PythonCode streaming=1", () => {
-    setUserSettings({ "display.expand_working_block": true });
-    render(
-      <TimelineView
-        turnActive
-        items={[makeItem({ kind: "agent_code", payload: "x" })]}
-        streamingCode
-      />,
-    );
-    revealCollapsedCards();
-    expect(screen.getByTestId("python-code").getAttribute("data-streaming")).toBe("1");
-  });
   it("agent_reasoning renders markdown below a 'Thinking' toggle chip", () => {
     render(
       <TimelineView
@@ -140,7 +128,6 @@ describe("toggle chip: summary on expanded items", () => {
     expect(screen.getByText("ponder")).toBeTruthy();
   });
   it("streaming thinking chip shows live 'Thinking for'", () => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
@@ -155,6 +142,7 @@ describe("toggle chip: summary on expanded items", () => {
         ]}
       />,
     );
+    fireEvent.click(screen.getByTestId("turn-toggle"));
     expect(screen.getByText(/Thinking for/)).toBeTruthy();
   });
   it("completed thinking chip shows 'Thought for'", () => {
@@ -255,7 +243,6 @@ describe("toggle chip: summary on expanded items", () => {
     expect(screen.queryByText(/Ran in/)).toBeNull();
   });
   it("streaming code_output chip shows live 'Running for' when started_at is set and ended_at is null", () => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
@@ -270,6 +257,7 @@ describe("toggle chip: summary on expanded items", () => {
         ]}
       />,
     );
+    fireEvent.click(screen.getByTestId("turn-toggle"));
     expect(screen.getByText(/Running for/)).toBeTruthy();
   });
   it("code_output with started_at but interrupted shows no live clock", () => {

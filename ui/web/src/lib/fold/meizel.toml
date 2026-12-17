@@ -1,24 +1,9 @@
-exports = ["agents.ts", "owner.ts"]
-
 [uses]
-"agents.ts" = ["types.ts"]
-"fold.test.ts" = ["agents.ts", "index.ts", "questions.ts"]
+"index.ts" = ["epoch-id.ts", "item-id.ts", "overlay-id.ts"]
 "item-id.test.ts" = ["epoch-id.ts", "item-id.ts"]
-"item-id.ts" = ["epoch-id.ts"]
-"index.ts" = ["agents.ts", "epoch-id.ts", "item-id.ts", "overlay-id.ts", "questions.ts", "reply-visibility.ts", "runtime-drafts.ts", "types.ts"]
-"runtime-drafts.ts" = ["reply-visibility.ts"]
-"overlay-id.ts" = ["epoch-id.ts", "item-id.ts"]
-"questions.ts" = ["types.ts"]
-"owner.ts" = ["index.ts", "repair.ts"]
-"repair.test.ts" = ["repair.ts"]
 
 [purity]
-"agents.ts" = "strict"
 "epoch-id.ts" = "strict"
 "index.ts" = "strict"
 "item-id.ts" = "strict"
 "overlay-id.ts" = "strict"
-"questions.ts" = "strict"
-"reply-visibility.ts" = "strict"
-"runtime-drafts.ts" = "strict"
-"types.ts" = "strict"

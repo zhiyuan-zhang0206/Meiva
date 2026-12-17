@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MessagesProvider } from "./messages-provider";
 
 function Probe() {
-  const t = useTranslations("spawn");
-  return <span>{t("spawnAgent")}</span>;
+  const t = useTranslations("login");
+  return <span>{t("signIn")}</span>;
 }
 
 afterEach(cleanup);
@@ -18,6 +18,6 @@ describe("MessagesProvider", () => {
         <Probe />
       </MessagesProvider>,
     );
-    expect(screen.getByText("Create agent")).toBeTruthy();
+    expect(screen.getByText("Sign in")).toBeTruthy();
   });
 });

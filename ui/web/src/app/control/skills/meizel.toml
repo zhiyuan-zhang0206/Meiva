@@ -1,4 +1,0 @@
-exports = ["skills-panel.tsx"]
-
-[uses]
-"skills-panel.test.tsx" = ["skills-panel.tsx"]

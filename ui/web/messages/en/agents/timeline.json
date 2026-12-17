@@ -1,5 +1,4 @@
 {
-  "historyUnmigrated": "Earlier history for this agent was not migrated to the new timeline.",
   "systemPrompt": "System prompt",
   "thinking": "Thinking",
   "thought": "Thought",
@@ -21,7 +20,6 @@
   "messageNotSubmitted": "Message not delivered",
   "messageNotSubmittedDetail": "This message did not reach the agent. Please send it again.",
   "workedFor": "Worked for {duration}",
-  "ranFor": "Ran for {duration}",
   "compactSummaries": "{count} {unit}",
   "memories": "{count} {unit}",
   "memory": "memory",
@@ -38,17 +36,10 @@
   "loadingEarlier": "Loading earlier messages…",
   "loadEarlier": "Load earlier messages",
   "loadingConversation": "Loading conversation…",
-  "loadFailed": "Could not load this conversation.",
-  "refreshFailed": "Could not refresh this conversation. Previously loaded messages are still shown.",
-  "retryLoad": "Retry",
   "scrollDown": "Scroll down",
   "streamingSuffix": " (streaming…)",
   "compactSummary": "Compact summary",
   "compactRequest": "Compact request",
-  "compacting": "Compacting",
-  "compacted": "Compacted",
-  "compactFailed": "Compaction failed",
-  "compactSuperseded": "Compaction superseded",
   "human": "Human",
   "system": "System",
   "inboundShell": "Shell",
@@ -75,12 +66,8 @@
   "quoteCollapse": "Collapse quote",
   "quoteSource": "Quoted · {author}",
   "quoteUnavailable": "Original message is currently unavailable.",
-  "frozenAttachmentUnavailable": "Attachment unavailable in this archive.",
   "bodyUnavailable": {
     "title": "Content temporarily unavailable",
-    "read_timeout": "Request timed out",
-    "read_failed": "Read failed",
-    "record_pending": "Record pending",
     "unknown": "Reason unknown"
   }
 }

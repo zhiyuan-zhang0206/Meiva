@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
 import { PendingStrip, userPending } from "./pending-strip";
-import type { DeliveredUploadStatus, PendingInbound, Quote } from "@/lib/contracts/types";
+import type { PendingInbound, Quote } from "@/lib/contracts/types";
 
 beforeAll(preloadChatMarkdown);
 afterEach(cleanup);
@@ -25,32 +25,6 @@ function quote(over: Partial<Quote> = {}): Quote {
     source_item_id: "item-1",
     author: "Agent 7",
     text: "a selected passage",
-    ...over,
-  };
-}
-
-function batch(over: Partial<DeliveredUploadStatus> = {}): DeliveredUploadStatus {
-  return {
-    batch_id: "a".repeat(32),
-    state: "pending",
-    reason: null,
-    directory: "/tmp/a",
-    message_text: "analyze this",
-    files: [
-      {
-        ordinal: 0,
-        name: "data.csv",
-        staged_id: "b".repeat(32),
-        size: 128,
-        sha256: "c".repeat(64),
-        content_type: "text/csv",
-      },
-    ],
-    inbound_id: null,
-    source: { machine: "m1", home: "/tmp" },
-    target: { machine: "m1", home: "/tmp" },
-    attempts: 0,
-    next_attempt_at: null,
     ...over,
   };
 }
@@ -129,38 +103,14 @@ describe("PendingStrip", () => {
     expect(screen.getByText("here is the result")).toBeTruthy();
   });
 
-  it("renders a thumbnail per image on a queued multimodal message", () => {
-    render(
-      <PendingStrip
-        items={[
-          item({
-            id: 1,
-            content: "look at this",
-            images: ["/api/agents/7/uploads/a.png", "/api/agents/7/uploads/b.png"],
-          }),
-        ]}
-      />,
-    );
-    const thumbs = screen.getAllByRole("img");
-    expect(thumbs).toHaveLength(2);
-    expect(thumbs[0].getAttribute("src")).toContain("/api/agents/7/uploads/a.png");
-    expect(thumbs[1].getAttribute("src")).toContain("/api/agents/7/uploads/b.png");
-    expect(thumbs[0].getAttribute("alt")).toBe("pending image");
-    expect(screen.getByText("look at this")).toBeTruthy();
-  });
-
   it("renders no thumbnail and keeps the text for a text-only message", () => {
     render(<PendingStrip items={[item({ id: 1, content: "just text" })]} />);
     expect(screen.queryAllByRole("img")).toHaveLength(0);
     expect(screen.getByText("just text")).toBeTruthy();
   });
 
-  it("suppresses the [image] placeholder when thumbnails render", () => {
-    const { rerender } = render(
-      <PendingStrip items={[item({ id: 1, content: "[image]", images: ["/api/agents/7/uploads/a.png"] })]} />,
-    );
-    expect(screen.queryByText("[image]")).toBeNull();
-    rerender(<PendingStrip items={[item({ id: 1, content: "[image]" })]} />);
+  it("keeps the [image] placeholder when no thumbnail renders", () => {
+    render(<PendingStrip items={[item({ id: 1, content: "[image]" })]} />);
     expect(screen.getByText("[image]")).toBeTruthy();
   });
 
@@ -174,64 +124,27 @@ describe("PendingStrip", () => {
     expect(inner.className.split(" ")).toContain("border-t");
   });
 
-  it("renders file chips for system:upload and suppresses the [files] placeholder on the companion user row", () => {
+  it("renders file chips and suppresses the [files] placeholder of a file-only message", () => {
     render(
       <PendingStrip
         items={[
           item({
             id: 10,
-            source: "system:upload",
-            sender: "system",
-            content: "Files uploaded with the next message (saved to /tmp/b):",
+            content: "[files]",
             files: [
               {
                 name: "report.pdf",
                 size: 2048,
                 content_type: "application/pdf",
-                url: "/api/keyed/v1/agents/7/uploads/b/objects/0",
+                url: "host-attachment:agent:0:file-1",
               },
             ],
           }),
-          item({ id: 11, source: "user", sender: "user", content: "[files]" }),
         ]}
       />,
     );
     expect(screen.getByText("report.pdf")).toBeTruthy();
     expect(screen.queryByText("[files]")).toBeNull();
-    expect(screen.queryByText(/Files uploaded with the next message/)).toBeNull();
-  });
-
-  it("renders an in-flight delivering upload batch", () => {
-    render(
-      <PendingStrip
-        items={[]}
-        deliveringBatch={{
-          batch_id: "a".repeat(32),
-          state: "pending",
-          reason: null,
-          directory: "/tmp/a",
-          message_text: "analyze this",
-          files: [
-            {
-              ordinal: 0,
-              name: "data.csv",
-              staged_id: "b".repeat(32),
-              size: 128,
-              sha256: "c".repeat(64),
-              content_type: "text/csv",
-            },
-          ],
-          inbound_id: null,
-          source: { machine: "m1", home: "/tmp" },
-          target: { machine: "m1", home: "/tmp" },
-          attempts: 0,
-          next_attempt_at: null,
-        }}
-      />,
-    );
-    expect(screen.getByTestId("pending-delivering-batch")).toBeTruthy();
-    expect(screen.getByText("analyze this")).toBeTruthy();
-    expect(screen.getByText("data.csv")).toBeTruthy();
   });
 
   it("renders a quote card above a queued message", () => {
@@ -245,17 +158,7 @@ describe("PendingStrip", () => {
     expect(li.firstElementChild).toBe(card);
   });
 
-  it("renders the quote card on an in-flight delivering batch", () => {
-    render(<PendingStrip items={[]} deliveringBatch={batch({ quote: quote({ text: "from the batch" }) })} />);
-    const row = screen.getByTestId("pending-delivering-batch");
-    const card = screen.getByTestId("pending-quote");
-    expect(row.contains(card)).toBe(true);
-    expect(card.textContent).toContain("from the batch");
-    expect(screen.getByText("analyze this")).toBeTruthy();
-    expect(screen.getByText("data.csv")).toBeTruthy();
-  });
-
-  it("keeps the quote card with text, file chips and thumbnails of the same message", () => {
+  it("keeps the quote card with text and file chips of the same message", () => {
     render(
       <PendingStrip
         items={[
@@ -263,8 +166,7 @@ describe("PendingStrip", () => {
             id: 1,
             content: "look at this",
             quote: quote(),
-            images: ["/api/agents/7/uploads/a.png"],
-            files: [{ name: "report.pdf", size: 2048, content_type: "application/pdf", url: "/api/keyed/v1/agents/7/uploads/b/objects/0" }],
+            files: [{ name: "report.pdf", size: 2048, content_type: "application/pdf", url: "host-attachment:agent:0:file-1" }],
           }),
         ]}
       />,
@@ -272,7 +174,6 @@ describe("PendingStrip", () => {
     expect(screen.getAllByTestId("pending-quote")).toHaveLength(1);
     expect(screen.getByText("look at this")).toBeTruthy();
     expect(screen.getByText("report.pdf")).toBeTruthy();
-    expect(screen.getAllByRole("img")).toHaveLength(1);
   });
 
   it("renders formatted pending quotes inside a bounded preview", () => {
@@ -297,7 +198,6 @@ describe("PendingStrip", () => {
     render(
       <PendingStrip
         items={[item({ id: 1, content: "plain", quote: null }), item({ id: 2, content: "plain too" })]}
-        deliveringBatch={batch()}
       />,
     );
     expect(screen.queryByTestId("pending-quote")).toBeNull();

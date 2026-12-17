@@ -8,15 +8,13 @@
   "general": "General",
   "generalDescription": "How your agents work with you, and your everyday preferences.",
   "schedulesDescription": "Manage your automations and see their current status.",
-  "statusDescription": "Live cluster machines and service health.",
+  "statusDescription": "Live node hosts and the services each one answers for.",
   "app": "App",
-  "appDescription": "Settings of the Meiva app on this device: server address and updates.",
   "appOpenSettings": "Open app settings",
   "appOpenSettingsFailed": "The app did not open its settings page.",
   "sections": {
     "config": "Config",
     "schedules": "Schedules",
-    "skills": "Skills",
     "status": "Status",
     "app": "App"
   }

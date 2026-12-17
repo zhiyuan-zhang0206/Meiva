@@ -3,20 +3,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { subscribeBeforeCompactDisplayChange, type CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { isDisplayOnlyItemId } from "@/lib/timeline/timeline";
-import type { OlderLoadOrigin } from "@/lib/timeline/timeline-view";
+import type { OlderLoadOrigin } from "@/lib/timeline/timeline-plan";
 
 import {
   RELOAD_RESTORE_MAX_OLDER_ITEMS,
   RELOAD_RESTORE_MAX_OLDER_PAGES,
   RELOAD_RESTORE_SEARCH_TIMEOUT_MS,
   type ReloadRestoreConfig,
-  runtimeReadingSequence,
 } from "../model/reading-position";
 import { findRowNode, offsetOf, READING_TOP_PX, readRowAnchor, sameRow, type RowRef, type ViewAnchor } from "./dom";
 import { initialGoal, PlacementMachine, type PlacementEffects, type PlacementInputs, type RevealDecision, type SearchBounds } from "./placement";
-import { identify, shiftForCompact, type RowIdentity } from "./rows";
+import { identify, type RowIdentity } from "./rows";
 import { readMemoryPlace, writeMemoryPlace, writeSessionPlace, type SavedPlace } from "./saved";
 import { tailDeparture } from "./unread";
 import type { AnchorChangeCause, ViewportAnchor } from "./use-viewport-anchor";
@@ -34,14 +32,10 @@ interface Args {
   entryKey: string | undefined;
   reloadRestore: ReloadRestoreConfig;
   items: readonly BackendTimelineItem[];
-  compactBuffer: CompactTransitionBuffer | null;
   loading: boolean;
   hasMoreOlder: boolean;
   loadingOlder: boolean;
-  currentEpoch: number | null;
   onLoadOlder?: (origin: OlderLoadOrigin) => void;
-  onLoadAround?: (seq: string) => void;
-  onCancelBackgroundLoadOlder?: () => boolean;
   reveal: RevealDecision;
   isMetadataOnly?: PlacementInputs["isMetadataOnly"];
   openingShown: RefObject<boolean>;
@@ -76,43 +70,29 @@ export interface Placement {
 // bookmark. Leaving saves a reading row or, at the tail, the last conversation row as a watermark.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
 export function usePlacement({
-  threadKey, entryKey, reloadRestore, items, compactBuffer, loading, hasMoreOlder, loadingOlder, currentEpoch,
-  onLoadOlder, onLoadAround, onCancelBackgroundLoadOlder, reveal, isMetadataOnly, openingShown, anchor, filling,
+  threadKey, entryKey, reloadRestore, items, loading, hasMoreOlder, loadingOlder,
+  onLoadOlder, reveal, isMetadataOnly, openingShown, anchor, filling,
 }: Args): Placement {
   const [machine] = useState(() => new PlacementMachine(initialGoal(readMemoryPlace(entryKey, threadKey), threadKey, reloadRestore), BOUNDS));
   const snapshot = useSyncExternalStore(machine.subscribe, machine.snapshot, machine.snapshot);
 
   const inputs: PlacementInputs = {
-    threadKey, reloadRestore, items, compactBuffer, loading, hasMoreOlder, loadingOlder, currentEpoch,
+    threadKey, reloadRestore, items, loading, hasMoreOlder, loadingOlder,
     canLoadOlder: Boolean(onLoadOlder), reveal, isMetadataOnly, now: 0, filling,
   };
-  const live = useRef({ inputs, onLoadOlder, onLoadAround, onCancelBackgroundLoadOlder });
+  const live = useRef({ inputs, onLoadOlder });
   useLayoutEffect(() => {
-    live.current = { inputs, onLoadOlder, onLoadAround, onCancelBackgroundLoadOlder };
+    live.current = { inputs, onLoadOlder };
   });
   const current = useCallback((): PlacementInputs => ({ ...live.current.inputs, now: Date.now() }), []);
 
   const effects = useMemo<PlacementEffects>(() => ({
     place: anchor.place,
     loadOlder: () => live.current.onLoadOlder?.("background"),
-    loadAround: (locator) => {
-      const seq = runtimeReadingSequence(locator, threadKey);
-      if (!seq || !live.current.onLoadAround) return false;
-      live.current.onLoadAround(seq);
-      return true;
-    },
-    cancelOlder: () => { live.current.onCancelBackgroundLoadOlder?.(); },
     dropSessionPlace: () => writeSessionPlace(threadKey, live.current.inputs.reloadRestore, null, 0),
   }), [anchor, threadKey]);
 
-  // meiva:note
-  // The rows a compact announcement saw: once a commit brings others, the re-keyed rows are in view.
-  const rekeyItemsRef = useRef<readonly BackendTimelineItem[] | null>(null);
   useLayoutEffect(() => {
-    if (rekeyItemsRef.current !== null && rekeyItemsRef.current !== items) {
-      rekeyItemsRef.current = null;
-      anchor.rekeySettled();
-    }
     machine.step(current(), effects);
   });
 
@@ -125,28 +105,14 @@ export function usePlacement({
   }, [current, effects, machine, snapshot.searching]);
 
   // meiva:note
-  // The anchor row's identity is captured while the row is loaded: a compact or a snapshot gap can
-  // remove it, and its locator and coordinate are what find it again.
+  // The anchor row's identity is captured while the row is loaded: a snapshot gap can remove it, and
+  // its locator and coordinate are what find it again.
   const identityRef = useRef<RowIdentity | null>(null);
-  // meiva:note
-  // A compact re-ranks the rows before the store publishes the change: the anchor takes its new rank
-  // at once (the new segment restarts message numbers, so the old id at the old rank may name another
-  // row), and its identity is what finds the canonical row that later replaces it.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
-  useLayoutEffect(() => subscribeBeforeCompactDisplayChange((change) => {
-    const now = anchor.current();
-    if (!now || now.kind === "tail") return;
-    const shifted = shiftForCompact(identify(now.row, change.items, change.buffer), change.rankShift);
-    identityRef.current = shifted;
-    rekeyItemsRef.current = live.current.inputs.items;
-    anchor.rekey(shifted.row);
-  }), [anchor]);
 
   const placeOf = useCallback((row: Extract<ViewAnchor, { kind: "row" }>, identity: RowIdentity): SavedPlace => {
     const vp = row.clearTurnHeader ? anchor.viewport() : null;
     const hit = vp ? findRowNode(vp, row.row) : null;
-    const epoch = live.current.inputs.currentEpoch;
-    return { identity, offset: hit && vp ? offsetOf(vp, hit.node) : row.offset, ...(epoch !== null ? { epoch } : {}) };
+    return { identity, offset: hit && vp ? offsetOf(vp, hit.node) : row.offset };
   }, [anchor]);
 
   const bookmarkRow = useCallback((now: ViewAnchor | null, vp: HTMLElement | null) => {
@@ -163,8 +129,8 @@ export function usePlacement({
 
   const saveFrame = useRef(0);
   const onAnchorChange = useCallback((next: ViewAnchor, cause: AnchorChangeCause) => {
-    const { items: rows, compactBuffer: buffer } = live.current.inputs;
-    if (next.kind !== "tail") identityRef.current = identify(next.row, rows, buffer);
+    const rows = live.current.inputs.items;
+    if (next.kind !== "tail") identityRef.current = identify(next.row, rows);
     if (cause === "reader") machine.readerMoved(current(), next.kind !== "tail" ? next.row : null);
     cancelAnimationFrame(saveFrame.current);
     saveFrame.current = requestAnimationFrame(() => {
@@ -179,7 +145,7 @@ export function usePlacement({
       const row = bookmarkRow(now, vp);
       if (!row) return;
       const identity = identityRef.current && sameRow(identityRef.current.row, row.row)
-        ? identityRef.current : identify(row.row, rows, buffer);
+        ? identityRef.current : identify(row.row, rows);
       const place = placeOf(row, identity);
       writeMemoryPlace(entryKey, threadKey, place);
       writeSessionPlace(threadKey, config, place, vp?.scrollTop ?? 0);
@@ -190,8 +156,7 @@ export function usePlacement({
     const now = anchor.current();
     const identity = identityRef.current && sameRow(identityRef.current.row, row) ? identityRef.current : { row };
     const offset = now?.kind === "row" ? now.offset : READING_TOP_PX;
-    const epoch = live.current.inputs.currentEpoch;
-    machine.lost({ identity, offset, ...(epoch !== null ? { epoch } : {}) }, current(), effects, now?.kind === "bounded-tail");
+    machine.lost({ identity, offset }, current(), effects, now?.kind === "bounded-tail");
   }, [anchor, current, effects, machine]);
 
   useLayoutEffect(() => () => {
@@ -199,9 +164,9 @@ export function usePlacement({
     if (!machine.isPlaced() || !openingShown.current) return;
     const vp = anchor.viewport();
     const now = anchor.current();
-    const { items: rows, compactBuffer: buffer, reloadRestore: config } = live.current.inputs;
+    const { items: rows, reloadRestore: config } = live.current.inputs;
     if (isTailLikeAnchor(now)) {
-      writeMemoryPlace(entryKey, threadKey, tailDeparture(rows, buffer, live.current.inputs.isMetadataOnly));
+      writeMemoryPlace(entryKey, threadKey, tailDeparture(rows, live.current.inputs.isMetadataOnly));
       writeSessionPlace(threadKey, config, null, 0);
       return;
     }
@@ -209,7 +174,7 @@ export function usePlacement({
     if (!row) return;
     const identity = identityRef.current && sameRow(identityRef.current.row, row.row)
       ? identityRef.current
-      : identify(row.row, live.current.inputs.items, live.current.inputs.compactBuffer);
+      : identify(row.row, rows);
     const place = placeOf(row, identity);
     writeMemoryPlace(entryKey, threadKey, place);
     writeSessionPlace(threadKey, config, place, vp?.scrollTop ?? 0);

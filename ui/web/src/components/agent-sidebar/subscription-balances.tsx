@@ -66,14 +66,9 @@ export function SubscriptionBalances({
 }: { now: Date; card: ComponentType<{ card: StatusCard; now: Date }> }) {
   const api = useApi();
   const t = useTranslations("sidebar");
-  const supported = api.nodeStatus?.balances !== undefined;
   const query = useQuery({
     queryKey: ["node", "status", "subscription-balances"],
-    queryFn: ({ signal }) => {
-      if (api.nodeStatus?.balances === undefined) throw new Error("Subscription balances are unavailable.");
-      return api.nodeStatus.balances(signal);
-    },
-    enabled: supported,
+    queryFn: ({ signal }) => api.nodeStatus.balances(signal),
     refetchInterval: REFRESH_MS,
     staleTime: REFRESH_MS,
     retry: false,

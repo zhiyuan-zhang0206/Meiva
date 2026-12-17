@@ -1,4 +1,0 @@
-exports = ["use-reply-suggestion.ts"]
-
-[uses]
-"use-reply-suggestion.test.ts" = ["use-reply-suggestion.ts"]

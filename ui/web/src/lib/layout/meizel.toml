@@ -1,4 +1,4 @@
-exports = ["bottom-overlay.ts", "breakpoint.ts", "compact-transition.ts", "layout.ts", "panel-layout-storage.ts", "sticky.ts", "switch-budget.ts", "system-theme.tsx", "theme-runtime.ts", "use-client-ready.ts", "use-document-visible.ts", "use-media-query.ts"]
+exports = ["bottom-overlay.ts", "breakpoint.ts", "layout.ts", "panel-layout-storage.ts", "sticky.ts", "switch-budget.ts", "system-theme.tsx", "theme-runtime.ts", "use-client-ready.ts", "use-document-visible.ts", "use-media-query.ts"]
 
 [uses]
 "bottom-overlay.test.ts" = ["bottom-overlay.ts"]
@@ -12,7 +12,6 @@ exports = ["bottom-overlay.ts", "breakpoint.ts", "compact-transition.ts", "layou
 "use-media-query.test.tsx" = ["use-media-query.ts"]
 
 [purity]
-"compact-transition.ts" = "strict"
 "layout.ts" = "strict"
 "sticky.ts" = "strict"
 "switch-budget.ts" = "strict"

@@ -4,12 +4,12 @@ import { createContext, useContext, type ReactNode } from "react";
 
 import type { AgentInspectStatistics, CommandItem, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
+import type { Api } from "./frozen-chat/api";
 import type { HostAttachmentUpload, HostWorkspace } from "./frozen-chat/live";
-import type { Api } from "./gateway/api-factory";
-import type { StreamHub } from "./stream/stream-hub";
+import type { PagePort } from "./transport";
 
 const ApiContext = createContext<Api | null>(null);
-const StreamHubContext = createContext<StreamHub | null>(null);
+const PageContext = createContext<PagePort | null>(null);
 const WallClockContext = createContext<(() => number) | null>(null);
 
 export function ApiProvider({ api, children }: { api: Api; children?: ReactNode }) {
@@ -17,7 +17,7 @@ export function ApiProvider({ api, children }: { api: Api; children?: ReactNode 
 }
 
 // meiva:note
-// The one way a component or hook reaches the gateway: the transport is a value the page
+// The one way a component or hook reaches the host: the transport is a value the page
 // hands down through <ApiProvider>, so a test renders the same provider with a fake and
 // nothing replaces the transport module. There is no fallback to the app's own client:
 // a missing provider is a composition error, and it says so.
@@ -27,19 +27,19 @@ export function useApi(): Api {
   return api;
 }
 
-export function StreamHubProvider({ hub, children }: { hub: StreamHub; children: ReactNode }) {
-  return <StreamHubContext.Provider value={hub}>{children}</StreamHubContext.Provider>;
+export function PageProvider({ page, children }: { page: PagePort; children: ReactNode }) {
+  return <PageContext.Provider value={page}>{children}</PageContext.Provider>;
 }
 
-export function useStreamHub(): StreamHub {
-  const hub = useContext(StreamHubContext);
-  if (hub === null) throw new Error("useStreamHub must be used inside <StreamHubProvider>");
-  return hub;
+export function usePage(): PagePort {
+  const page = useContext(PageContext);
+  if (page === null) throw new Error("usePage must be used inside <PageProvider>");
+  return page;
 }
 
 // meiva:note
-// The wall clock the page reads, in epoch milliseconds: the root hands in the stream
-// transport's `wallNow`, a test hands in the instant it wants.
+// The wall clock the page reads, in epoch milliseconds: the root hands in the system
+// clock, a test hands in the instant it wants.
 export function WallClockProvider({ wallNow, children }: { wallNow: () => number; children: ReactNode }) {
   return <WallClockContext.Provider value={wallNow}>{children}</WallClockContext.Provider>;
 }

@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { agentSource } from "@/lib/format/inbound-source";
 
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards, setUserSettings, timelineLayout } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards, timelineLayout } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
@@ -257,11 +257,9 @@ describe("detail-block duration display", () => {
 
   const runToggle = () => screen.getByTestId("turn-toggle");
   it("streaming code block inside the active last turn shows a live 'Writing tool call for'", () => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
-        streamingCode
         items={[
           makeItem({ item_id: "1.0", kind: "agent_chat", payload: "on it" }),
           makeItem({
@@ -275,11 +273,11 @@ describe("detail-block duration display", () => {
         ]}
       />,
     );
+    fireEvent.click(runToggle());
     expect(runToggle().getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText(/Writing tool call for/)).toBeTruthy();
   });
   it("active last turn header shows the unified 'Working' header and no inner scrollport", () => {
-    setUserSettings({ "display.expand_working_block": true });
     const { container } = render(
       <TimelineView
         turnActive
@@ -291,13 +289,13 @@ describe("detail-block duration display", () => {
     expect(container.querySelector('[data-live-activity-window="true"]')).not.toBeNull();
     expect(screen.queryByTestId("activity-scroll-viewport")).toBeNull();
     expect(runToggle().textContent).toContain("Working for");
+    fireEvent.click(runToggle());
     expect(runToggle().closest("[data-turn-header]")?.textContent).toContain("1 turn");
   });
   it.each([
     ["model keepalive", { llmWaiting: true, partial: true }],
     ["empty reasoning start", { partial: true, started_at: new Date(Date.now() - 2_000).toISOString(), ended_at: null }],
   ])("shows a %s as an inline status until there are steps to expand", (_label, placeholder) => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
@@ -463,7 +461,6 @@ describe("detail-block duration display", () => {
     expect(runToggle().textContent).toContain("Worked for 80m");
   });
   it("live timer uses first item's started_at even as subsequent blocks start streaming", () => {
-    setUserSettings({ "display.expand_working_block": true });
     const now = Date.now();
     render(
       <TimelineView
@@ -489,7 +486,8 @@ describe("detail-block duration display", () => {
     );
     const toggle = runToggle();
     expect(toggle.textContent).toContain("Working for 13s");
-    expect(toggle.closest("[data-turn-header]")?.textContent).toContain("1 turn");
+    fireEvent.click(toggle);
+    expect(runToggle().closest("[data-turn-header]")?.textContent).toContain("1 turn");
   });
   it("shows plain Working without fabricating a local timer when neither block start nor activeTurnStartedAt is present", () => {
     render(
@@ -619,34 +617,6 @@ describe("detail-block duration display", () => {
       makeItem({ item_id: "4.0", kind: "system_marker", payload: "", show_timestamp: false, runtimeTurnBoundary: "turn_ended", started_at: end, ended_at: end }),
     ]} />);
     expect(screen.getAllByTestId("turn-toggle").map((heading) => heading.textContent)).toEqual(["Worked for 4s"]);
-  });
-
-  it("active last turn stays expanded across streaming commits; collapses when a reply lands below", () => {
-    setUserSettings({ "display.expand_working_block": true });
-    const base = [
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "hi" }),
-      makeItem({ item_id: "2.0", kind: "agent_reasoning", payload: "hmm" }),
-    ];
-    const { rerender } = render(<TimelineView turnActive items={base} />);
-    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
-    rerender(
-      <TimelineView
-        turnActive
-        items={[...base, makeItem({ item_id: "2.1", kind: "agent_code", payload: "x=1" })]}
-      />,
-    );
-    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
-    rerender(
-      <TimelineView
-        turnActive
-        items={[
-          ...base,
-          makeItem({ item_id: "2.1", kind: "agent_code", payload: "x=1" }),
-          makeItem({ item_id: "3.0", kind: "agent_chat", payload: "done" }),
-        ]}
-      />,
-    );
-    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
   });
 });
 
@@ -826,7 +796,6 @@ describe("TimelineView expanded work block height", () => {
   });
 
   it.each([false, true])("keeps manual expansion of a bottom work block at the clicked offset (active: %s)", (turnActive) => {
-    setUserSettings({ "display.expand_working_block": false });
     const layout = timelineLayout({ rowHeight: (row) => row.dataset.itemId === "1.0" ? 1000 : 300 });
     const work = [
       makeItem({ item_id: "1.0", kind: "agent_chat", payload: "Reply" }),

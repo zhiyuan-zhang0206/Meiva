@@ -174,16 +174,15 @@ Use a system schedule when the work must continue independently.
 
 ## Config adjustment (modifying system configuration)
 
-Meiva's config surface has three layers, each with its own adjustment path. Know
+Meiva's config surface has two layers, each with its own adjustment path. Know
 which layer you're touching before picking the tool.
 
-### The three config layers
+### The two config layers
 
 | Layer | What it controls | Where it lives |
 |---|---|---|
 | **Host config** | The host's node configuration. | `~/.meiva/host/host.json` |
 | **Agent per-agent config** | Per-agent overrides: model, skills, reasoning effort — the fields a spawn/restart overlay carries. | Passed at spawn as `config_overlay` fields, snapshotted into the agent's `agent.db` |
-| **User settings** | Frontend display preferences (timeline density, theme, etc.) — per-user, synced across frontends. | The web UI settings panel (TanStack Query + `useUserSettings`) |
 
 ### Adjustment paths by layer
 
@@ -226,9 +225,3 @@ without per-agent overrides continue to follow host configuration.
 To change an agent's model, harness or reasoning effort after spawn, run
 `meiva agents configure <id> --model <model> [--harness <harness>] [--reasoning-effort <effort>]`;
 it applies to subsequent turns.
-
-#### User settings
-
-User settings are frontend-only (display preferences, not host config).
-Managed via the settings panel in the web UI; synced through TanStack Query
-(`useUserSettings` hook). Not accessible from CLI or SDK.

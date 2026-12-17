@@ -1,7 +1,4 @@
-exports = ["harness.ts", "use-harness-availability.ts"]
-
-[uses]
-"use-harness-availability.ts" = ["harness.ts"]
+exports = ["harness.ts"]
 
 [purity]
 "harness.ts" = "strict"

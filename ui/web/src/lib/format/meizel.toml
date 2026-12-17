@@ -1,11 +1,8 @@
-exports = ["config", "display-limits.ts", "format-number.ts", "format-price.ts", "inbound-source.ts", "interaction-timing.ts", "item-summary.ts", "time.ts", "now", "use-time-format.ts", "utils.ts"]
+exports = ["config", "format-number.ts", "inbound-source.ts", "item-summary.ts", "time.ts", "now", "use-time-format.ts", "utils.ts"]
 
 [uses]
-"display-limits.test.ts" = ["display-limits.ts"]
 "format-number.test.ts" = ["format-number.ts"]
-"format-price.test.ts" = ["format-price.ts"]
 "inbound-source.test.ts" = ["inbound-source.ts"]
-"interaction-timing.test.ts" = ["interaction-timing.ts"]
 "item-summary.test.ts" = ["item-summary.ts"]
 "time.test.ts" = ["time.ts"]
 "time.ts" = ["utils.ts"]
@@ -14,7 +11,6 @@ exports = ["config", "display-limits.ts", "format-number.ts", "format-price.ts",
 
 [purity]
 "format-number.ts" = "strict"
-"format-price.ts" = "strict"
 "inbound-source.ts" = "strict"
 "item-summary.ts" = "strict"
 "utils.ts" = "strict"

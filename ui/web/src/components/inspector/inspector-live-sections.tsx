@@ -8,24 +8,17 @@ import { useTranslations } from "next-intl";
 import { Metric, Section } from "@/components/inspector/inspector-section";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { WorkingRing } from "@/components/ui/working-ring";
-import {
-  type AgentInspectLive,
-  type InspectorScheduleInfo,
-} from "@/lib/contracts/types";
-import {
-  formatConfigKeyDisplayName,
-  formatEffortDisplayName,
-  formatHarnessDisplayName,
-} from "@/lib/format/config/config-display";
+import type { InspectorScheduleInfo } from "@/lib/contracts/types";
+import { formatEffortDisplayName, formatHarnessDisplayName } from "@/lib/format/config/config-display";
 import { formatRelative } from "@/lib/format/time";
 import { useNow } from "@/lib/format/now/use-now";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
+import { FLEX } from "@/lib/layout/layout";
 import { harnessLabel } from "@/lib/harness/harness";
-import { useStore } from "@/lib/state/store";
 import { useWallNow } from "@/lib/transport/transport-context";
 
-import { formatInterval, InspectReadError } from "./inspector-cost-section";
+import { formatInterval } from "./inspector-cost-section";
 
 function formatCronFrequency(expr: string | null | undefined): string {
   if (!expr) return "cron";
@@ -84,9 +77,8 @@ function scheduleTriggerLabel(schedule: ScheduleRow): string {
   return schedule.trigger_kind;
 }
 
-export function SchedulesSection({ schedules, currentHost = false }: {
+export function SchedulesSection({ schedules }: {
   schedules: readonly ScheduleRow[] | undefined;
-  currentHost?: boolean;
 }) {
   const now = useNow(1_000, useWallNow());
   const t = useTranslations("inspector");
@@ -107,7 +99,6 @@ export function SchedulesSection({ schedules, currentHost = false }: {
             key={s.source === "harness" ? `harness:${s.external_id ?? index}` : `platform:${s.id ?? index}`}
             schedule={s}
             now={now}
-            currentHost={currentHost}
             formatAbsolute={formatAbsolute}
           />
         ))}
@@ -119,22 +110,14 @@ export function SchedulesSection({ schedules, currentHost = false }: {
 function ScheduleItemRow({
   schedule,
   now,
-  currentHost,
   formatAbsolute,
 }: {
   schedule: ScheduleRow;
   now: Date;
-  currentHost: boolean;
   formatAbsolute: (instant: string) => string;
 }) {
   const t = useTranslations("inspector");
-  const openSettingsModal = useStore((s) => s.openSettingsModal);
   const isHarness = schedule.source === "harness";
-  const scheduleId =
-    !currentHost && !isHarness && schedule.id != null && Number.isFinite(schedule.id) && schedule.id > 0
-      ? schedule.id
-      : null;
-  const isCluster = !currentHost && !isHarness && schedule.host_agent_id == null;
   const running = schedule.status === "running";
   const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");
   const hostOffline = schedule.enabled && schedule.placement_status != null && schedule.placement_status !== "ok";
@@ -151,172 +134,65 @@ function ScheduleItemRow({
   ];
   if (hostOffline && schedule.placement_reason) tooltipParts.push(schedule.placement_reason);
   if (isHarness) tooltipParts.push(t("harnessSessionScope", { harness: harnessName }));
-  else if (isCluster) tooltipParts.push(t("scheduleScopeCluster"));
   const tooltip = tooltipParts.join(" · ");
-
-  const rowClass =
-    "flex items-center gap-2 rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]";
-  const content = (
-    <>
-      <span className="truncate text-foreground dark:text-[#f0ede7]">
-        {schedule.name}
-      </span>
-      {running ? <WorkingRing className="size-3 text-muted-foreground" /> : null}
-      {isHarness ? (
-        <span
-          data-testid="schedule-source-harness"
-          className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-muted-foreground"
-        >
-          {harnessName}
-        </span>
-      ) : isCluster ? (
-        <span
-          data-testid="schedule-scope-cluster"
-          className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-muted-foreground"
-        >
-          {t("scheduleScopeCluster")}
-        </span>
-      ) : null}
-      <span
-        className={cn(
-          "ml-auto shrink-0 tabular-nums",
-          hostOffline ? "text-destructive" : "text-muted-foreground",
-        )}
-      >
-        {rightLabel}
-        {next && <> · <time dateTime={next} title={formatAbsolute(next)}>{formatRelative(next, now)}</time></>}
-      </span>
-    </>
-  );
-
-  if (scheduleId === null) {
-    return (
-      <li>
-        <span className={rowClass} title={tooltip}>
-          {content}
-        </span>
-      </li>
-    );
-  }
 
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => openSettingsModal({ anchor: "schedules", scheduleId })}
+      <span
+        className={cn(FLEX, "items-center gap-2 rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]")}
         title={tooltip}
-        className={`${rowClass} w-full cursor-pointer text-left hover:bg-sidebar-accent`}
       >
-        {content}
-      </button>
+        <span className="truncate text-foreground dark:text-[#f0ede7]">
+          {schedule.name}
+        </span>
+        {running ? <WorkingRing className="size-3 text-muted-foreground" /> : null}
+        {isHarness ? (
+          <span
+            data-testid="schedule-source-harness"
+            className="shrink-0 rounded bg-muted px-1 py-0.5 text-[9.5px] leading-none text-muted-foreground"
+          >
+            {harnessName}
+          </span>
+        ) : null}
+        <span
+          className={cn(
+            "ml-auto shrink-0 tabular-nums",
+            hostOffline ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          {rightLabel}
+          {next && <> · <time dateTime={next} title={formatAbsolute(next)}>{formatRelative(next, now)}</time></>}
+        </span>
+      </span>
     </li>
   );
 }
 
-const SKILL_LIST_KEYS = new Set([
-  "skills_to_inject_into_system_prompt",
-  "skills_to_expand_at_start",
-]);
-
-function displaySkillName(name: string): string {
-  return name === "*" ? name : name.replace(/_/g, "-");
-}
-
-interface ConfigurationSectionProps {
-  frozen?: boolean;
-  machine?: string | null;
-  harness?: string | null;
-  effort?: string | null;
-  inspect?: Pick<AgentInspectLive, "config_overlay">;
-  pending?: boolean;
-  errorMessage?: string;
-  fetching?: boolean;
-  onRetry?: () => void;
-  failure?: { fetching: boolean; retry: () => void };
-}
-
-export function ConfigurationSection({
-  frozen = false,
-  machine,
-  harness,
-  effort,
-  inspect,
-  pending = false,
-  errorMessage,
-  fetching = false,
-  onRetry,
-  failure,
-}: ConfigurationSectionProps) {
+// meiva:note
+// The live node reports the model and reasoning effort it runs with; an unknown value reads "—".
+export function ConfigurationSection({ machine, harness, model, effort }: {
+  machine: string;
+  harness: string;
+  model?: string;
+  effort?: string;
+}) {
   const t = useTranslations("inspector");
-  const loading = frozen ? pending : !inspect && pending;
-  const {
-    llm_model: model,
-    reasoning_effort: overlayEffort,
-    ...overlay
-  } = inspect?.config_overlay ?? {};
-  const entries = Object.entries(overlay);
-  const resolvedMachine = typeof machine === "string" && machine.length > 0 ? machine : null;
-  const resolvedHarness = typeof harness === "string" && harness.length > 0 ? formatHarnessDisplayName(harness) : null;
-  const resolvedModel = typeof model === "string" && model.length > 0 ? modelLabel(model) : null;
-  const rawEffort = typeof overlayEffort === "string" && overlayEffort.length > 0
-    ? overlayEffort
-    : typeof effort === "string" && effort.length > 0
-      ? effort
-      : null;
-  const resolvedEffort = rawEffort ? formatEffortDisplayName(rawEffort) : null;
+  const resolvedMachine = machine.length > 0 ? machine : null;
+  const resolvedHarness = harness.length > 0 ? formatHarnessDisplayName(harness) : null;
+  const resolvedModel = model ? modelLabel(model) : null;
+  const resolvedEffort = effort ? formatEffortDisplayName(effort) : null;
 
   return (
     <Section
       icon={<SlidersHorizontal className="size-3" />}
       title={t("sectionConfigOverlay")}
-      loading={loading}
     >
-      {frozen || inspect ? (
-        <>
-          <div className="grid grid-cols-2 gap-1">
-            <Metric label={t("metricMachine")} value={resolvedMachine ?? "—"} />
-            <Metric label={t("metricHarness")} value={resolvedHarness ?? "—"} />
-            <Metric label={t("metricModel")} value={resolvedModel ?? "—"} />
-            <Metric label={t("metricEffort")} value={resolvedEffort ?? "—"} />
-          </div>
-          {entries.length > 0 && (
-            <dl className="space-y-1">
-              {entries.map(([k, v]) => (
-                <div
-                  key={k}
-                  className="rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]"
-                >
-                  <dt className="break-all text-[10.5px] text-muted-foreground">
-                    {formatConfigKeyDisplayName(k)}
-                  </dt>
-                  <dd className="mt-0.5 break-all text-foreground dark:text-[#f0ede7]">
-                    {formatValue(SKILL_LIST_KEYS.has(k) && Array.isArray(v) ? v.map(displaySkillName) : v)}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </>
-      ) : !pending && onRetry ? (
-        <InspectReadError
-          message={errorMessage ?? t("noData")}
-          retryLabel={t("retryInspector")}
-          pending={fetching}
-          onRetry={onRetry}
-        />
-      ) : null}
-      {frozen && failure && (
-        <InspectReadError
-          message={t("loadFailed")}
-          retryLabel={t("retryInspector")}
-          pending={failure.fetching}
-          onRetry={failure.retry}
-        />
-      )}
+      <div className="grid grid-cols-2 gap-1">
+        <Metric label={t("metricMachine")} value={resolvedMachine ?? "—"} />
+        <Metric label={t("metricHarness")} value={resolvedHarness ?? "—"} />
+        <Metric label={t("metricModel")} value={resolvedModel ?? "—"} />
+        <Metric label={t("metricEffort")} value={resolvedEffort ?? "—"} />
+      </div>
     </Section>
   );
-}
-
-function formatValue(v: unknown): string {
-  return typeof v === "string" ? v : JSON.stringify(v);
 }

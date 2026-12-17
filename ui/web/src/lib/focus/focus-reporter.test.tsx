@@ -6,48 +6,57 @@ import { fakeBrowser, type FakeBrowser } from "../browser/testing";
 import type { AttentionFocusIn } from "../contracts/types";
 import { ATTENTION_HEARTBEAT_MS } from "../contracts/constants-generated";
 import { useStore } from "../state/store";
+import { transport } from "@/lib/transport/tests/fake-api";
+
 import type { Api } from "../transport/api";
-import { StreamHub } from "../transport/stream/stream-hub";
-import { FakeNetwork, FakeTab } from "../transport/stream/tests/fake-stream";
-import { cacheOnlyApi } from "../transport/tests/api/api-provider";
-import { ApiProvider, StreamHubProvider, WallClockProvider } from "../transport/transport-context";
+import { ApiProvider, PageProvider, WallClockProvider } from "../transport/transport-context";
 import { FocusReporter } from "./focus-reporter";
 import { IDLE_AFTER_MS, IDLE_CHECK_MS } from "./focus-plan";
 
 let posts: (number | null)[];
 let keepalivePosts: { agentId: number | null; keepalive?: boolean }[];
 let browser: FakeBrowser;
-let tab: FakeTab;
+let page: FakePage;
+
+// meiva:note
+// A page whose visibility and focus the test flips by hand.
+class FakePage extends EventTarget {
+  visibilityState: DocumentVisibilityState = "visible";
+  readonly defaultView = new EventTarget();
+  private focused = true;
+
+  hasFocus(): boolean { return this.focused; }
+
+  focus(focused: boolean): void {
+    this.focused = focused;
+    this.defaultView.dispatchEvent(new Event(focused ? "focus" : "blur"));
+  }
+
+  show(visible: boolean): void {
+    this.visibilityState = visible ? "visible" : "hidden";
+    this.dispatchEvent(new Event("visibilitychange"));
+  }
+}
 
 function mount() {
   const api: Api = {
-    ...cacheOnlyApi(),
-    newOperationKey: () => "tab-key",
+    ...transport,
     recordAttentionFocus: (body: AttentionFocusIn, options?: { keepalive?: boolean }) => {
       posts.push(body.agent_id);
       keepalivePosts.push({ agentId: body.agent_id, keepalive: options?.keepalive });
       return Promise.resolve();
     },
   };
-  tab = new FakeTab({
-    network: new FakeNetwork(),
-    capability: "legacy",
-    wallNow: () => Date.now(),
-    secureContext: true,
-  });
-  const hub = new StreamHub(
-    tab.transport,
-    { checkAuth: () => Promise.resolve({ authenticated: true }), sessionInvalid: () => undefined },
-    "",
-  );
+  page = new FakePage();
+  const port = { page, diagnostics: { warn: () => undefined, error: () => undefined } };
   const reporter = (agentId: number | null) => (
     <ApiProvider api={api}>
       <BrowserProvider browser={browser}>
-        <StreamHubProvider hub={hub}>
+        <PageProvider page={port}>
           <WallClockProvider wallNow={() => Date.now()}>
             <FocusReporter presentedAgentId={agentId} />
           </WallClockProvider>
-        </StreamHubProvider>
+        </PageProvider>
       </BrowserProvider>
     </ApiProvider>
   );
@@ -85,7 +94,7 @@ it("repeats the look as a heartbeat while it lasts", () => {
   present(3);
   act(() => {
     for (let elapsed = 0; elapsed < ATTENTION_HEARTBEAT_MS; elapsed += 60_000) {
-      tab.page.defaultView.dispatchEvent(new Event("pointerdown"));
+      page.defaultView.dispatchEvent(new Event("pointerdown"));
       vi.advanceTimersByTime(60_000);
     }
   });
@@ -100,7 +109,7 @@ it("ends the look when the reader goes idle and resumes it on input", () => {
   });
   expect(posts.at(-1)).toBeNull();
   act(() => {
-    tab.page.defaultView.dispatchEvent(new Event("keydown"));
+    page.defaultView.dispatchEvent(new Event("keydown"));
   });
   expect(posts.at(-1)).toBe(3);
 });
@@ -108,7 +117,7 @@ it("ends the look when the reader goes idle and resumes it on input", () => {
 it("ends the look on blur at once", () => {
   const { present } = mount();
   present(3);
-  act(() => tab.page.focus(false));
+  act(() => page.focus(false));
   expect(posts).toEqual([3, null]);
 });
 
@@ -134,7 +143,7 @@ it("skips sidebar selections that never become the presented conversation", () =
 it("uses keepalive recordAttentionFocus instead of beacon when the page hides", () => {
   const { present } = mount();
   present(3);
-  act(() => tab.page.show(false));
+  act(() => page.show(false));
   expect(browser.actions.beaconed).toHaveLength(0);
   expect(keepalivePosts).toEqual([
     { agentId: 3, keepalive: undefined },

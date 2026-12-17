@@ -1,7 +1,6 @@
-// UploadButton component test — locks render tri-state (normal /
-// uploading / error) + interaction (click triggers file input ->
+// UploadButton component test — locks rendering + interaction (click triggers file input ->
 // onChange calls onUpload with the selected files) + edge cases
-// (multi-select, multi-file progress counter, agentId=null disables it).
+// (multi-select, enabled=false disables it).
 //
 // happy-dom + RTL — vitest globals=false explicit cleanup, mirrors composer.test.
 
@@ -19,12 +18,8 @@ function makeFile(name = "test.png", type = "image/png", size = 1024): File {
 }
 
 const baseProps = {
-  agentId: 1,
+  enabled: true,
   onUpload: vi.fn(() => Promise.resolve()),
-  uploading: false,
-  progress: 0,
-  count: 0,
-  error: null,
 };
 
 describe("UploadButton rendering", () => {
@@ -46,69 +41,6 @@ describe("UploadButton rendering", () => {
     render(<UploadButton {...baseProps} />);
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
     expect(input.multiple).toBe(true);
-  });
-
-  it("agentId=null → button and input both disabled", () => {
-    render(<UploadButton {...baseProps} agentId={null} />);
-
-    const btn = screen.getByRole("button", { name: "Upload file" });
-    expect((btn as HTMLButtonElement).disabled).toBe(true);
-
-    const input = document.querySelector('input[type="file"]');
-    expect((input as HTMLInputElement).disabled).toBe(true);
-  });
-
-  it("uploading=true → shows spinner and progress percentage", () => {
-    render(<UploadButton {...baseProps} uploading={true} progress={42} />);
-
-    // Progress text
-    expect(screen.getByText("42%")).toBeDefined();
-
-    // Button and input should not exist
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(document.querySelector('input[type="file"]')).toBeNull();
-  });
-
-  it("uploading a multi-file batch → shows file count + percentage (N · pct)", () => {
-    render(<UploadButton {...baseProps} uploading={true} count={3} progress={42} />);
-    expect(screen.getByText("3 · 42%")).toBeDefined();
-  });
-
-  it("uploading a single file → shows percentage only (no count prefix)", () => {
-    render(<UploadButton {...baseProps} uploading={true} count={1} progress={42} />);
-    expect(screen.getByText("42%")).toBeDefined();
-  });
-
-  it("error non-null → shows AlertCircle; button + input remain (clickable to retry)", () => {
-    render(<UploadButton {...baseProps} error="Network error" />);
-
-    // Button still there, red + AlertCircle icon, title says click to retry
-    const btn = screen.getByRole("button");
-    expect(btn.className).toContain("text-destructive");
-    expect(btn.getAttribute("aria-label")).toContain("Network error");
-    expect(btn.getAttribute("aria-label")).toContain("click to retry");
-
-    // input also still present — clicking button → triggers input click → onChange → onUpload
-    // → uploadHandler calls setUploadError(null) to clear the error naturally
-    expect(document.querySelector('input[type="file"]')).not.toBeNull();
-  });
-
-  it("error state click button → triggers file picker (retry path)", () => {
-    render(<UploadButton {...baseProps} error="Network error" />);
-
-    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
-    let opened = 0;
-    input.addEventListener("click", () => {
-      opened += 1;
-    });
-
-    fireEvent.click(screen.getByRole("button"));
-    expect(opened).toBe(1);
-  });
-
-  it("progress=0 still shows 0%", () => {
-    render(<UploadButton {...baseProps} uploading={true} progress={0} />);
-    expect(screen.getByText("0%")).toBeDefined();
   });
 });
 
@@ -173,7 +105,7 @@ describe("UploadButton interaction", () => {
 
 describe("UploadButton disabled states", () => {
   it("when disabled, button and input both have disabled attribute", () => {
-    render(<UploadButton {...baseProps} agentId={null} />);
+    render(<UploadButton {...baseProps} enabled={false} />);
 
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- narrow getByRole result to HTMLButtonElement to access .disabled
     expect((screen.getByRole("button") as HTMLButtonElement).disabled).toBe(true);

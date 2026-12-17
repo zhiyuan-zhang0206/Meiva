@@ -1,9 +1,9 @@
 // meiva:note
 // LoginForm tests — submit wiring + error surfacing. The form reads the real AuthProvider, so the
-// outcome a test wants is the gateway's answer: the fake transport's `login` resolves, or rejects
+// outcome a test wants is the host's answer: the fake transport's `login` resolves, or rejects
 // with the ApiError the real client raises (401/403 credentials, 429 rate limit), or rejects with
 // anything else (backend down). Verifies: the button stays disabled until a password is typed;
-// submit forwards (username defaulting to "admin", trimmed); each failure reads as its own message
+// submit forwards the trimmed password; each failure reads as its own message
 // and a down backend never reads as "Invalid password".
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -13,7 +13,7 @@ import { AuthProvider } from "@/lib/auth/auth-context";
 import { BrowserProvider } from "@/lib/browser/browser-provider";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { ApiError } from "@/lib/transport/api";
-import { ApiTestProvider, resetTransport, transport } from "@/test-support/fake-api";
+import { ApiTestProvider, resetTransport, transport } from "@/lib/transport/tests/fake-api";
 
 import { LoginForm } from "./login-form";
 
@@ -55,26 +55,17 @@ describe("LoginForm", () => {
     expect(button).toHaveProperty("disabled", false);
   });
 
-  it("submits with a trimmed password, defaulting username to admin", async () => {
+  it("submits with a trimmed password", async () => {
     transport.login.mockResolvedValue(undefined);
     renderForm();
     typePassword("  secret  ");
     submit();
-    await waitFor(() => expect(transport.login).toHaveBeenCalledWith("admin", "secret"));
-  });
-
-  it("submits with the typed username when provided", async () => {
-    transport.login.mockResolvedValue(undefined);
-    renderForm();
-    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "  alice  " } });
-    typePassword("pw");
-    submit();
-    await waitFor(() => expect(transport.login).toHaveBeenCalledWith("alice", "pw"));
+    await waitFor(() => expect(transport.login.mock.calls).toEqual([["secret"]]));
   });
 
   // meiva:note
-  // A real 401/403: the gateway is up and rejected the credentials.
-  it("shows 'Invalid password' when the gateway rejects the credentials", async () => {
+  // A real 401/403: the host is up and rejected the credentials.
+  it("shows 'Invalid password' when the host rejects the credentials", async () => {
     transport.login.mockRejectedValue(new ApiError(401, "bad credentials", {}));
     renderForm();
     typePassword("wrong");
@@ -96,10 +87,10 @@ describe("LoginForm", () => {
   });
 
   // meiva:note
-  // A 429 means the gateway's login rate limiter locked this IP; the credential was never
+  // A 429 means the host's login rate limiter locked this IP; the credential was never
   // evaluated, so this reads as "try again later", never as a wrong password or a connection
   // failure.
-  it("shows a rate-limit message, not 'Invalid password', when the gateway is rate limiting", async () => {
+  it("shows a rate-limit message, not 'Invalid password', when the host is rate limiting", async () => {
     transport.login.mockRejectedValue(new ApiError(429, "too many attempts", {}));
     renderForm();
     typePassword("secret");
@@ -115,6 +106,6 @@ describe("LoginForm", () => {
     typePassword("   ");
     // Button is disabled; submitting the form directly hits the early return.
     fireEvent.submit(screen.getByLabelText("Password").closest("form")!);
-    expect(transport.login).not.toHaveBeenCalled();
+    expect(transport.login.mock.calls).toEqual([]);
   });
 });

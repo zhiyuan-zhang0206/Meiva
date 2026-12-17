@@ -1,26 +1,8 @@
 # Timeline continuous segments
 
-Compact boundaries add no separator, label, gap, or virtual height to the message stream, and turn grouping runs in one continuous pass across compact summaries, historical checkpoint ranks, and live transition buffers so adjacent secondary items always fold into a single `TurnBlock` while retaining per-member `(source, rank)` metadata (`data-turn-member-ranks`, `data-turn-member-sources`) for scroll anchors.
+Compact boundaries add no separator, label, gap, or virtual height to the message stream, and turn grouping runs in one continuous pass across compact summaries and historical checkpoint ranks so adjacent secondary items always fold into a single `TurnBlock` while retaining per-member `(source, rank)` metadata (`data-turn-member-ranks`, `data-turn-member-sources`) for scroll anchors.
 Original messages remain readable in order across each boundary. Older pages
 load after a fresh pull at the top ends, as described below.
-
-During a compact transition, the view renders buffered old groups above the
-new rank-0 window with provisional historical ranks and no visible boundary.
-Buffered and canonical React keys occupy separate namespaces; canonical history
-already covered by the buffer stays hidden until a single store update replaces
-the buffer with the re-keyed rows. A pre-commit notification captures the first real
-row whose start is inside the viewport, falling back to a clipped row when necessary.
-This keeps a tall preceding tail from anchoring retired context above the reply
-the reader can see. A layout effect maps the chosen row's message/block
-coordinate to the new rank and adjusts scroll position before paint. Historical
-pages omit the former system prompt, so former current-segment message indexes
-shift down by one; older historical indexes keep their coordinates. Newly keyed
-rows above and inside the viewport are materialized before measuring, avoiding
-`content-visibility` height estimates that would move the reading position. The anchor
-uses the reader's latest position if they scroll during paging; sticky-bottom
-readers continue following the tail. If a finite page budget excludes the
-anchor, the nearest surviving row is used. The ordinary prepend anchor remains
-responsible for non-compact scroll-up pages.
 
 Prepend materialization forces `content-visibility: auto` rows above the reading
 anchor to render until the anchor stops moving: a single pass under-counts rows

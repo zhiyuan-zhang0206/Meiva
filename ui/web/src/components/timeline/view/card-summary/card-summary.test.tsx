@@ -35,13 +35,9 @@ function item(
 
 const noop = vi.fn();
 
-function renderWithQuery(ui: React.ReactElement, overrides: Record<string, unknown> = {}) {
+function renderWithQuery(ui: React.ReactElement) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
-  });
-  qc.setQueryData(["user-settings"], {
-    "display.show_timestamp_weekday": true,
-    ...overrides,
   });
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }

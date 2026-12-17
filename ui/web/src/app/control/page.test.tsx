@@ -3,15 +3,13 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithBrowser } from "@/test-support/render";
-import { resetTransport } from "@/test-support/fake-api";
+import { resetTransport } from "@/lib/transport/tests/fake-api";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { useStore } from "@/lib/state/store";
 import { ControlRedirectView } from "./page";
 import { SettingsModal, SettingsModalHostView, panelFor } from "./settings-modal";
 
-function Config() { return <div>GENERAL_CONFIG</div>; }
 function Display() { return <div>GENERAL_DISPLAY</div>; }
-function Skills() { return <div>SKILLS_BODY</div>; }
 function Schedules({ focusedScheduleId }: { focusedScheduleId?: number | null }) {
   return <div>SCHEDULES_BODY:{focusedScheduleId ?? "none"}</div>;
 }
@@ -38,9 +36,7 @@ function renderModal({
           initialAnchor={initialAnchor}
           scheduleId={scheduleId}
           onOpenChange={onOpenChange}
-          Config={Config}
           Display={Display}
-          Skills={Skills}
           Schedules={Schedules}
           Status={Status}
         />
@@ -62,7 +58,7 @@ describe("SettingsModal", () => {
   it("renders nothing while closed (zero mounted panels or background polling)", () => {
     renderModal({ open: false });
     expect(screen.queryByTestId("settings-modal")).toBeNull();
-    expect(screen.queryByText("GENERAL_CONFIG")).toBeNull();
+    expect(screen.queryByText("GENERAL_DISPLAY")).toBeNull();
     expect(screen.queryByText("STATUS_BODY")).toBeNull();
   });
 
@@ -70,8 +66,7 @@ describe("SettingsModal", () => {
     renderModal();
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
-    expect(await screen.findByText("GENERAL_CONFIG")).toBeTruthy();
-    expect(screen.getByText("GENERAL_DISPLAY")).toBeTruthy();
+    expect(await screen.findByText("GENERAL_DISPLAY")).toBeTruthy();
     expect(screen.queryByText("SCHEDULES_BODY:none")).toBeNull();
     expect(screen.queryByText("STATUS_BODY")).toBeNull();
     expect(screen.queryByText(/Open advanced settings/)).toBeNull();
@@ -81,7 +76,6 @@ describe("SettingsModal", () => {
     expect(labels).toEqual([
       "General",
       "Schedules",
-      "Skills",
       "Status",
     ]);
   });
@@ -92,7 +86,7 @@ describe("SettingsModal", () => {
 
     fireEvent.click(within(nav).getByRole("button", { name: "Status" }));
     expect(await screen.findByText("STATUS_BODY")).toBeTruthy();
-    expect(screen.queryByText("GENERAL_CONFIG")).toBeNull();
+    expect(screen.queryByText("GENERAL_DISPLAY")).toBeNull();
 
     fireEvent.click(within(nav).getByRole("button", { name: "Schedules" }));
     expect(await screen.findByText("SCHEDULES_BODY:none")).toBeTruthy();
@@ -127,9 +121,7 @@ describe("SettingsModalHostView shortcuts", () => {
     renderWithBrowser(
       <QueryClientProvider client={client}>
         <SettingsModalHostView
-          Config={Config}
           Display={Display}
-          Skills={Skills}
           Schedules={Schedules}
           Status={Status}
         />

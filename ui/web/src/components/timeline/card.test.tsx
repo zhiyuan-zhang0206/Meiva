@@ -47,16 +47,9 @@ function item(
 // eslint-disable-next-line @typescript-eslint/no-empty-function
 const noop = () => {};
 
-// CardHeader now reads user settings via useUserSettings, which requires a
-// React Query context. Seed with default settings including the new
-// display.show_timestamp_weekday flag (default true).
-function renderWithQuery(ui: React.ReactElement, overrides: Record<string, unknown> = {}) {
+function renderWithQuery(ui: React.ReactElement) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
-  });
-  qc.setQueryData(["user-settings"], {
-    "display.show_timestamp_weekday": true,
-    ...overrides,
   });
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
@@ -392,7 +385,6 @@ describe("CardHeader", () => {
       <TimelineRow
         item={unknown}
         config={messageCardConfig(unknown)}
-        streaming={false}
         expanded={false}
         copyable={false}
         onToggle={noop}
@@ -491,7 +483,6 @@ describe("CardHeader", () => {
     const cfg = messageCardConfig(workItem)!;
     const onToggle = vi.fn();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    qc.setQueryData(["user-settings"], { "display.show_timestamp_weekday": true });
     const { container, getByTestId, rerender } = render(
       <QueryClientProvider client={qc}>
         <CardHeader item={workItem} config={cfg} expanded={false} onToggle={onToggle} />
