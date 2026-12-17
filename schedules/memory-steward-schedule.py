@@ -42,9 +42,9 @@ CONSOLIDATION_JOB = (
     "nomination`, `candidate hook/lint/CI/runtime check`; see `pool/three-tier-dream-evolution-"
     "loop.md` for exact headers); "
     "5) Phase 4 (Prune & Index): keep `$W/memory/MEMORY.md` zero-conflict and concise under the 16000-ch"
-    "ar cap, then run `MEIVA_HOME=$FH ~/.meiva/source/.venv/bin/python ~/.meiva/source/meiva_b"
-    "uiltins/plugins/meiva_memory/skills/scripts/rebuild_memory_index.py; python3 $W/validate.py`"
-    " (`rebuild_memory_index.py` resolves the pool from MEIVA_HOME and takes no arguments; the"
+    'ar cap, then run `MEIVA_HOME=$FH "$MEIVA_PYTHON" -m meiva_builtins.plugins.meiva_memory'
+    ".skills.scripts.rebuild_memory_index; python3 $W/validate.py`"
+    " (`rebuild_memory_index` resolves the pool from MEIVA_HOME and takes no arguments; the"
     " fake home points it at the worktree), commit + push that branch + open a PR and squash-m"
     "erge it once `validate` is green; finally clean up so the registry does not grow one entr"
     "y per night: `git -C ~/.meiva/vault worktree remove --force $W; git -C ~/.meiva/vault w"

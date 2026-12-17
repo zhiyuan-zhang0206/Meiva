@@ -94,4 +94,4 @@ Never run these without approval; reading needs none of them.
 and indexing, who writes and consolidates, sync between machines, and where each
 piece lives on disk. The plugin owns the contract: see `docs/meiva_memory.md`
 under `meiva_builtins/plugins/meiva_memory/` in the Meiva checkout
-(`$MEIVA_HOME/source` on a deployment).
+(`<host_home>/current` on a deployment).

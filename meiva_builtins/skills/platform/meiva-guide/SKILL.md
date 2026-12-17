@@ -40,7 +40,8 @@ the note to the user instead. See [memory](memory/SKILL.md).
 concepts, task routing, operational judgment, and verification. Repository
 references such as `docs/conventions/runbook.md` are relative to the Meiva source
 checkout, not the installed skill copy. For a deployment, that source is
-`$MEIVA_HOME/source`; an external reader uses the checkout they are operating.
+the running release `<host_home>/current` (default `~/.meiva/host/current`); an
+external reader uses the checkout they are operating.
 
 ## Find the task
 

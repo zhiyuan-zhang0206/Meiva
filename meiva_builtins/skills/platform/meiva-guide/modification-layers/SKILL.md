@@ -42,12 +42,12 @@ rollout is involved.
 
 ## Safety: the production checkout is not a workspace
 
-> `~/.meiva/source` (`$MEIVA_HOME/source`) is the tree the live cluster boots
-> from — it is not your working copy. A stray edit, `git checkout`, or
-> `git branch` there breaks every new agent spawn fleet-wide (agents start
-> from on-disk code, not memory), and the next cluster update
-> force-checks-out the target and discards stray commits. To change kernel
-> code, work in a separate clone/worktree like any other contributor.
+> `<host_home>/current` (default `~/.meiva/host/current`, a link to
+> `<host_home>/releases/<release_id>`) is the tree the live host boots from — it
+> is not your working copy. A stray edit there breaks every new agent spawn on
+> that host (agents start from on-disk code, not memory), and the next deploy
+> replaces the release and discards it. To change kernel code, work in a
+> separate clone/worktree like any other contributor.
 
 Equally: there is **no in-process shortcut** at any layer. Editing source that
 a running process already imported and calling `importlib.reload(...)` does

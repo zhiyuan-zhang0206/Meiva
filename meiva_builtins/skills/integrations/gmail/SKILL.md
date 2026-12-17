@@ -31,54 +31,55 @@ IMAP extension; the full Gmail search syntax is supported.
 ## Usage
 
 > **Environment**: scripts run from the load dir (`$MEIVA_HOME/skills/`) with the
-> checkout's venv (`$MEIVA_HOME/source/.venv/bin/python`; in a dev checkout use
-> `<checkout>/.venv/bin/python` instead). `$MEIVA_HOME` is set in agent processes.
+> release interpreter `"$MEIVA_PYTHON"` (in a dev checkout use
+> `<checkout>/.venv/bin/python` instead). `$MEIVA_HOME` and `$MEIVA_PYTHON` are set in
+> agent processes.
 ```bash
 # ── Reading side ──
 
 # General search (full Gmail syntax), returns metadata:
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py search --query "from:boss newer_than:7d" --limit 20
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py search --query "from:boss newer_than:7d" --limit 20
 
 # Read email body (headers + extracted text):
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py read --message-id "<abc@host>"
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py read --query "subject:invoice newer_than:30d"
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py read --message-id "<abc@host>"
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py read --query "subject:invoice newer_than:30d"
 
 # Fetch a single raw .eml + attachments to ~/Downloads/gmail/:
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py fetch --message-id "<abc@host>"
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py fetch --message-id "<abc@host>"
 
 # ── Newsletter ──
 
 # Discover newsletters that appeared within the time window (grouped by List-Id):
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py discover --since 60d
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py discover --since 60d
 
 # Enumerate recent issues of a newsletter:
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py enum --list-id newsletter.example.com --since 30d
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py enum --list-id newsletter.example.com --since 30d
 
 # All-in-one: enumerate + fetch each:
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py sync --list-id newsletter.example.com --since 30d
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py sync --list-id newsletter.example.com --since 30d
 
 # ── Writing side (has side effects, default to --dry-run) ──
 
 # Send new email:
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py send --to a@b.com --subject "Hi" --body "..." --dry-run
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py send --to a@b.com --subject "Hi" --body "..." --dry-run
 
 # Reply (auto Re: prefix + In-Reply-To/References threading):
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py reply --message-id "<abc@host>" --body "..." --dry-run
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py reply --message-id "<abc@host>" --body "..." --reply-all --dry-run
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py reply --message-id "<abc@host>" --body "..." --dry-run
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py reply --message-id "<abc@host>" --body "..." --reply-all --dry-run
 
 # Forward (auto Fwd: prefix + original message quote + auto-attach original attachments):
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py forward --message-id "<abc@host>" --to a@b.com --dry-run
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py forward --message-id "<abc@host>" --to a@b.com --dry-run
 
 # Send with attachments (--attach can be repeated):
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py send --to a@b.com --subject "Records" --body "see attached" --attach ~/Downloads/x.pdf --dry-run
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py send --to a@b.com --subject "Records" --body "see attached" --attach ~/Downloads/x.pdf --dry-run
 
 # ── Drafts ──
 
 # Save draft (does not send, goes to Drafts folder; can be edited and sent later from web/mobile Gmail):
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py draft --to a@b.com --subject "Hi" --body "..."
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py draft --to a@b.com --subject "Hi" --body "..."
 
 # Delete draft (by message_id returned when saving):
-$MEIVA_HOME/source/.venv/bin/python $MEIVA_HOME/skills/gmail/scripts/feed.py draft-delete --message-id "<abc@host>"
+"$MEIVA_PYTHON" $MEIVA_HOME/skills/gmail/scripts/feed.py draft-delete --message-id "<abc@host>"
 ```
 
 `--since` accepts `30d`, `12h`, or `2026-05-07`; `--limit N` limits number of items. Results are printed as JSON to stdout.

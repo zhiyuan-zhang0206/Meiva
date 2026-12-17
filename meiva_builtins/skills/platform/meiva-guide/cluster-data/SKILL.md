@@ -64,8 +64,8 @@ How to use it:
 - **Bound every query** with a time window and a `LIMIT`.
 - **Do not browse `sqlite_master` to find tables.** The next section lists the useful
   ones; definitions are in `services/agent_runner/agent_host/invocation/`
-  (`host_runtime/host_db/schema.py`, `host_turn_store.py`) of the source checkout
-  (`$MEIVA_HOME/source`).
+  (`host_runtime/host_db/schema.py`, `host_turn_store.py`) of the running release
+  (`<host_home>/current`, default `~/.meiva/host/current`).
 
 ## 3. Tables worth knowing
 

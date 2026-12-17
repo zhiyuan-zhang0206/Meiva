@@ -43,8 +43,12 @@ Kernel-resident skills and plugins (L4 of the four-layer modification model —
 `docs/decisions/extensions/skills/2026-08-19-four-layer-modification-model.md`):
 
 ```
-git -C ~/.meiva/source log --since='1 day ago' --name-only --pretty='%h %cI %s' -- meiva_builtins/skills/ meiva_builtins/plugins/ .agents/skills/
+git -C <meiva-checkout> fetch -q origin
+git -C <meiva-checkout> log origin/main --since='1 day ago' --name-only --pretty='%h %cI %s' -- meiva_builtins/skills/ meiva_builtins/plugins/ .agents/skills/
 ```
+
+`<meiva-checkout>` is any git clone of the kernel repository; the running release
+(`<host_home>/current`) is not a git working tree.
 
 External extensions (L1–L3) never appear in the kernel repo's log — a plugin
 developed in its own repo would otherwise be invisible to this loop exactly

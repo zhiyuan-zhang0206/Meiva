@@ -83,7 +83,7 @@ green, and remove/prune the temporary worktree immediately afterwards.
 3. **Phase 2 — Gather Signal (Four Incremental Sources):**
    - Run the deterministic Phase 2 probe helper first against the worktree:
      ```bash
-     ~/.meiva/source/.venv/bin/python ~/.meiva/source/meiva_builtins/plugins/meiva_memory/skills/consolidation/scripts/dream_gather.py --pool "$W/memory"
+     "$MEIVA_PYTHON" -m meiva_builtins.plugins.meiva_memory.skills.consolidation.scripts.dream_gather --pool "$W/memory"
      ```
      (`dream_gather.py` scans inline file links and optional `verified` / `stale_after` across
      notes, intersects `/repos/<alias>/<path>` file links with repository file trees and
@@ -95,7 +95,7 @@ green, and remove/prune the temporary worktree immediately afterwards.
      timestamp so newer rulings supersede older ones.
    - **World Truth Probes (External Ground-Truth Verification)**: Verify claims in
      existing notes against observable ground truth across multiple domains:
-     - *Multi-repo codebases & file trees* (`~/.meiva/source`, project checkouts):
+     - *Multi-repo codebases & file trees* (the Meiva checkout, project checkouts):
        inspect every `missing_path` and `git_changed` item reported by
        `dream_gather.py`, plus symbol/contract existence and retired scripts.
      - *Cluster runtime & database registries* (`agents`, `schedules`, `tasks`,
@@ -170,7 +170,7 @@ message headers live in shared memory `pool/three-tier-dream-evolution-loop.md`)
      canonical pointers, remove superseded timeline entries).
    - Rebuild the root index and validate inside the worktree:
      ```bash
-     MEIVA_HOME="$FH" ~/.meiva/source/.venv/bin/python ~/.meiva/source/meiva_builtins/plugins/meiva_memory/skills/scripts/rebuild_memory_index.py
+     MEIVA_HOME="$FH" "$MEIVA_PYTHON" -m meiva_builtins.plugins.meiva_memory.skills.scripts.rebuild_memory_index
      python3 validate.py
      ```
    - Commit, push the worktree branch, open a PR targeting `main`, and squash-merge

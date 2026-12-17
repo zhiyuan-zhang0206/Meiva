@@ -23,9 +23,8 @@ operates a host's agents, schedules, extensions, logs and jobs.
 ## Step 1: Clone and install
 
 ```bash
-# Clone to the canonical path
-mkdir -p ~/.meiva && cd ~/.meiva
-git clone https://github.com/zhiyuan-zhang0206/Meiva.git source && cd source
+# Clone a checkout; the host runs from releases staged out of it, never from the checkout
+git clone https://github.com/zhiyuan-zhang0206/Meiva.git ~/Meiva && cd ~/Meiva
 
 # Install dependencies + the `meiva` CLI; nothing is started
 uv sync
@@ -75,7 +74,7 @@ Hosts that run for good are deployed by the agent-host deployer, run from the ch
 ```bash
 .venv/bin/python -m scripts.host_ops.host_deploy --help
 .venv/bin/python -m scripts.host_ops.host_deploy host render-plist   # print the host's LaunchAgent plist
-.venv/bin/python -m scripts.host_ops.host_deploy host stage --source ~/.meiva/source
+.venv/bin/python -m scripts.host_ops.host_deploy host stage --source ~/Meiva
 .venv/bin/python -m scripts.host_ops.host_deploy host activate --release <release_id>
 .venv/bin/python -m scripts.host_ops.host_deploy status
 ```
@@ -96,7 +95,8 @@ current and previous releases and the staged ones. The `web` subcommands (`web r
 │  Agent host   ←──  Runs the node's agents      │
 │  agent.db     ←──  One SQLite store per agent  │
 │                                                │
-│  ~/.meiva/source/  ←──  Code (git repo)        │
+│  ~/Meiva/  ←──  Checkout (git repo)            │
+│  <node-home>/current  ←──  Running release     │
 │  <node-home>/node.json  ←──  Host config       │
 └────────────────────────────────────────────────┘
 ```
@@ -120,7 +120,7 @@ current and previous releases and the staged ones. The `web` subcommands (`web r
 `.venv/bin/meiva` from the checkout, or put that directory on PATH:
 
 ```bash
-export PATH="$HOME/.meiva/source/.venv/bin:$PATH"
+export PATH="$HOME/Meiva/.venv/bin:$PATH"
 # To make it permanent, add the line to ~/.bashrc or ~/.zshrc
 ```
 

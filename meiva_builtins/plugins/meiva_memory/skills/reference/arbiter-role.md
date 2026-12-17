@@ -115,13 +115,13 @@ cd "$W"
    loop so unchanged notes do not recur nightly.
 
 2. **Phase 2 — Gather Signal (Three Incremental Signal Sources)**:
-   - Run `dream_gather.py` first (`~/.meiva/source/.venv/bin/python ~/.meiva/source/meiva_builtins/plugins/meiva_memory/skills/consolidation/scripts/dream_gather.py --pool "$W/memory"`) to intersect note body file links against repository file trees and recent `git log` changes, flag expired `stale_after` and aging `verified` notes, list pure-Markdown or legacy notes needing Dream OKF enrichment, list `## Workspace Memory Candidates` (`workspaces/*/memory/*.md` and `workspaces/*/memory/inherit/*.md` using content-hash review state across all ages), and surface existing-file pool churn/conflict hotspots.
+   - Run `dream_gather.py` first (`"$MEIVA_PYTHON" -m meiva_builtins.plugins.meiva_memory.skills.consolidation.scripts.dream_gather --pool "$W/memory"`) to intersect note body file links against repository file trees and recent `git log` changes, flag expired `stale_after` and aging `verified` notes, list pure-Markdown or legacy notes needing Dream OKF enrichment, list `## Workspace Memory Candidates` (`workspaces/*/memory/*.md` and `workspaces/*/memory/inherit/*.md` using content-hash review state across all ages), and surface existing-file pool churn/conflict hotspots.
    - **Recent Session Transcripts (`USER_INPUT`)**: Scan recent session transcripts
      for user corrections, rulings, reversals, and explicit decisions, ordered by
      timestamp so newer rulings supersede older ones.
    - **World Truth Probes (External Ground-Truth Verification)**: Verify claims in
      existing notes against observable ground truth across multiple domains:
-     - *Multi-repo codebases & file trees* (`~/.meiva/source`, `~/MonsoraV2`, project checkouts):
+     - *Multi-repo codebases & file trees* (the Meiva checkout, `~/MonsoraV2`, project checkouts):
        check `missing_path` and `git_changed` items from `dream_gather.py`, symbol
        existence, and deleted scripts or retired contracts.
      - *Cluster runtime & database registries* (`agents`, `schedules`, `tasks`,
@@ -165,7 +165,7 @@ cd "$W"
      canonical notes, remove superseded timeline entries and broken pointers).
    - Rebuild the root index and validate inside the worktree:
      ```bash
-     MEIVA_HOME="$FH" ~/.meiva/source/.venv/bin/python ~/.meiva/source/meiva_builtins/plugins/meiva_memory/skills/scripts/rebuild_memory_index.py
+     MEIVA_HOME="$FH" "$MEIVA_PYTHON" -m meiva_builtins.plugins.meiva_memory.skills.scripts.rebuild_memory_index
      python3 validate.py
      ```
      (`rebuild_memory_index.py` resolves the pool from `MEIVA_HOME` and takes no
