@@ -63,6 +63,7 @@ def test_invalid_port_is_rejected(tmp_path: Path) -> None:
         _ = parse_explicit_config(["--port", "0"], default_home=tmp_path)
 
 
+@pytest.mark.requires_host("linux")
 def test_explicit_launch_serves_healthz_without_config_boot(tmp_path: Path) -> None:
     port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
     proc = subprocess.Popen(  # noqa: S603
