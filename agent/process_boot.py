@@ -18,14 +18,12 @@ if TYPE_CHECKING:
 import meiva
 from base.api_contracts.agent_contract import Harness
 from base.cluster.machine import MachineIdentityReader
-from base.config import ConfigBoot
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import ModelOverrides, agent_setting
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import ProviderBinding
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.paths import workspace_dir
-from base.telemetry.observability import endpoint_override_is_explicit
 from base.telemetry.otlp.trace_config import TraceConfig
 from base.telemetry.otlp.trace_readiness import TraceReadiness
 from meiva.sdk_surface import sdk_disable
@@ -121,19 +119,6 @@ def apply_per_agent_eval_isolation(
 # element type (`MemoryMatch`), and the agent core does not import a plugin.
 def _isolated_memory_search(_query: str, _k: int = 5) -> list[object]:
     return []
-
-
-# meiva:note
-# The trace configuration of a booted process: its observability settings, and whether its
-# launch environment names the collector endpoint (which opens export on a home that is not
-# the observability station).
-def process_trace_config(config: ConfigBoot) -> TraceConfig:
-    return TraceConfig.of(
-        config.view.observability,
-        endpoint_explicit=endpoint_override_is_explicit(
-            "MEIVA_TELEMETRY_OTLP_ENDPOINT", config.process_environment()
-        ),
-    )
 
 
 def init_process_scope(
