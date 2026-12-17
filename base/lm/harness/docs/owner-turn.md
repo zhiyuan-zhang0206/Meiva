@@ -42,12 +42,15 @@ key's namespace. Input and session UUIDs are distinct. An already existing fresh
 record or a missing resume record requires reconciliation.
 
 The session driver sends inputs through the SDK's stream-JSON transport and
-requires an attributed result. It closes the session and checks
-observed process isolation before returning. A failure before handing the input
-to the transport can be recorded as unsubmitted. A timeout, interruption,
-disconnect, uncertain teardown or provider failure after dispatch requires
-reconciliation. The attempt deadline covers startup, dispatch and result
-observation. Cleanup follows it and has its own provider cancellation bounds.
+requires an attributed result. Every turn of an agent runs in that agent's one
+resident CLI (`HostClaudeResident`), which stays open after the turn settles so
+the CLI's background work and timers keep running; `HostClaudeResidents` closes
+it by the policy in [background work](background-work.md#when-a-cli-process-is-closed).
+A failure before handing the input to the transport can be recorded as
+unsubmitted; a resident that died before the input reached it is replaced by a
+fresh CLI on the same record and the input is delivered there. A timeout,
+interruption, disconnect or provider failure after dispatch requires
+reconciliation, and the resident is closed.
 
 The owner adapter also requires Claude's JSONL evidence for the input and closing
 row. Before resuming it checks the previous local proof, when present, and
