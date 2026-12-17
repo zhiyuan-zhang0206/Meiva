@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from uuid import UUID
 
 import httpx
@@ -39,8 +40,30 @@ def _resolve(_client: httpx.Client, supplied: int | UUID) -> UUID:
     return _AGENT
 
 
-def _client(posted: list[dict[str, object]], *, post_status: int = 200) -> httpx.Client:
+_GENERATION = 3
+_ROSTER = {
+    "agents": [
+        {"agent": str(_AGENT), "generation": _GENERATION, "harness": "codex", "node": "n1"},
+        {
+            "agent": "0190a000-0000-75d1-839a-1e5d7970e0f8",
+            "generation": 0,
+            "harness": "codex",
+            "node": "n2",
+        },
+    ]
+}
+
+
+def _client(
+    posted: list[dict[str, object]],
+    *,
+    post_status: int = 200,
+    roster: Mapping[str, object] = _ROSTER,
+) -> httpx.Client:
     def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET" and request.url.path == "/api/agents":
+            return httpx.Response(200, json=roster)
+        assert request.url.params.get("generation") == str(_GENERATION)
         if request.method == "GET":
             assert request.url.path == f"/api/agents/{_AGENT}/questions"
             return httpx.Response(200, json=_OPEN)
@@ -101,6 +124,19 @@ def test_skip_all_skips_every_open_question() -> None:
         "expected_ids": [3, 5],
         "results": [{"id": 3, "skip": True}, {"id": 5, "skip": True}],
     }
+
+
+# meiva:note
+# A placed agent's questions are served only on its placement-scoped route; without a roster
+# generation the command stops before reading or settling anything.
+def test_an_agent_absent_from_the_roster_reads_nothing() -> None:
+    posted: list[dict[str, object]] = []
+    client = _client(posted, roster={"agents": []})
+    with pytest.raises(ValueError, match="absent from the Node roster"):
+        print_questions(client, _resolve, QuestionsOptions(agent_id=42))
+    with pytest.raises(ValueError, match="absent from the Node roster"):
+        _ = answer_questions(client, _resolve, _answer(skip_all=True))
+    assert posted == []
 
 
 # meiva:note
