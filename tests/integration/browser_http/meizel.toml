@@ -1,6 +1,6 @@
 [uses]
 "node_operator_fixture.py" = ["node_fixture.py"]
-"test_consolidated_agent_host_process.py" = ["node_fixture.py", "node_operator_fixture.py"]
+"test_consolidated_agent_host_process.py" = ["node_fixture.py"]
 "test_node_chat_view_process.py" = ["node_fixture.py", "node_operator_fixture.py"]
 "test_node_gateway_process.py" = ["node_fixture.py"]
 "test_node_history_process.py" = ["node_fixture.py"]

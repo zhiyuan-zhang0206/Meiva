@@ -45,7 +45,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     PeerConfig,
     SignedDocument,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_registry import HostRegistry
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     AgentPeerCalls,
 )
@@ -68,6 +67,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
     provision,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (

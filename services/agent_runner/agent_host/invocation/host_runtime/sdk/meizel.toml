@@ -1,0 +1,9 @@
+exports = ["host_sdk.py", "host_sdk_socket.py", "schedules.py"]
+
+[uses]
+"host_sdk.py" = ["machine_schedules.py"]
+"host_sdk_socket.py" = ["host_sdk.py"]
+"schedules.py" = ["host_sdk.py", "machine_schedules.py"]
+
+[purity]
+"__init__.py" = "strict"

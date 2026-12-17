@@ -33,7 +33,7 @@ from base.lm.harness.session.transcript.record_file import (
 )
 from base.paths.private_dir import foreign_owned
 
-from .config import HexKey
+from ..config import HexKey
 
 type _PositiveID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 type _PgDigest = Annotated[str, Field(pattern=r"^\\x[0-9a-f]{64}$")]

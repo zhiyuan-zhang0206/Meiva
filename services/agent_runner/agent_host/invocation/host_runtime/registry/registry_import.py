@@ -23,21 +23,14 @@ from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_mapping
 
-from .config import (
+from ..config import (
     AgentConfig,
     NodeConfig,
     config_from_host_json,
     read_host_json,
 )
-from .host_json import is_full_host_json
-from .host_registry import (
-    BirthReservation,
-    HostRegistry,
-    agent_row,
-    managed_birth_scope,
-    route_row,
-)
-from .registry_store import (
+from ..host_json import is_full_host_json
+from ..registry_store import (
     REGISTRY_DOCUMENTS,
     RegistryConflictError,
     import_marker,
@@ -47,6 +40,13 @@ from .registry_store import (
     replace_documents,
     upsert_rows,
     write_reservation,
+)
+from .host_registry import (
+    BirthReservation,
+    HostRegistry,
+    agent_row,
+    managed_birth_scope,
+    route_row,
 )
 
 _RECEIPT_CHARS: Final[frozenset[str]] = frozenset("0123456789abcdef")

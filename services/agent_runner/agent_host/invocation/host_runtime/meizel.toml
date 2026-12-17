@@ -1,35 +1,27 @@
-exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "host_json_ops.py", "host_registry.py", "registry_import.py"]
+exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "registry"]
 
 [uses]
-"__main__.py" = ["config.py", "host_registry.py", "native.py", "peer", "process.py", "provider_settings.py", "registry_import.py", "schedules.py"]
-"birth.py" = ["config.py", "host_registry.py", "provider_settings.py", "provision.py", "registry_import.py"]
+"__main__.py" = ["config.py", "native.py", "peer", "process.py", "provider_settings.py", "registry", "sdk"]
+"birth.py" = ["config.py", "provider_settings.py", "provision.py", "registry"]
 "config.py" = ["host_json.py", "registry_store.py"]
-"host_registry.py" = ["config.py", "host_db", "registry_store.py"]
 "host_json.py" = ["registry_store.py"]
-"host_json_ops.py" = ["config.py", "host_json.py", "host_registry.py", "registry_import.py", "registry_store.py"]
-"registry_import.py" = ["config.py", "host_json.py", "host_registry.py", "registry_store.py"]
+"registry" = ["config.py", "host_db", "host_json.py", "registry_store.py"]
 "host_db" = ["peer", "registry_store.py"]
 "capabilities" = ["config.py", "host_db"]
-"native.py" = ["config.py", "interactions", "host_sdk.py"]
-"host_sdk.py" = ["birth.py", "capabilities", "interactions", "machine_schedules.py", "peer"]
-"host_sdk_socket.py" = ["host_sdk.py"]
+"native.py" = ["config.py", "interactions", "sdk"]
+"sdk" = ["birth.py", "capabilities", "config.py", "interactions", "peer"]
 "peer" = ["config.py"]
-"process.py" = ["capabilities", "interactions", "birth.py", "config.py", "host_registry.py", "host_sdk.py", "host_sdk_socket.py", "peer", "provider_settings.py", "provision.py", "quiesce.py", "routes.py", "schedules.py"]
+"process.py" = ["capabilities", "interactions", "birth.py", "config.py", "peer", "provider_settings.py", "provision.py", "quiesce.py", "registry", "routes.py", "sdk"]
 "provider_settings.py" = ["config.py", "peer"]
-"provision.py" = ["config.py", "history.py", "resume.py"]
-"resume.py" = ["config.py", "history.py", "provider_settings.py"]
-"history.py" = ["config.py", "history_references.py"]
+"provision.py" = ["config.py", "history"]
+"history" = ["config.py", "provider_settings.py"]
 "interactions" = ["birth.py", "capabilities", "config.py", "host_db", "peer"]
-"history_references.py" = ["config.py"]
-"routes.py" = ["config.py", "history.py", "interactions", "peer"]
-"schedules.py" = ["config.py", "machine_schedules.py", "host_sdk.py", "peer"]
-"tests" = ["__init__.py", "__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "host_json_ops.py", "host_registry.py", "registry_import.py", "registry_store.py", "interactions", "host_sdk.py", "host_sdk_socket.py", "peer", "provider_settings.py", "provision.py", "quiesce.py", "routes.py"]
+"routes.py" = ["config.py", "history", "interactions", "peer"]
+"tests" = ["__init__.py", "__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "registry", "registry_store.py", "interactions", "peer", "provider_settings.py", "provision.py", "quiesce.py", "routes.py", "sdk"]
 
 [purity]
 "__init__.py" = "strict"
 
 [roots]
 "__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform", "random"], why = "standalone host-local host entry captures launch flags, provider delivery, installed service home, interpreter, host clock and runtime randomness" }
-"native.py" = { kinds = ["settings"], why = "standalone Native composition builds graph and model configuration from the explicit node home and process settings" }
-"host_json_ops.py" = { kinds = ["argv", "clock", "platform"], why = "offline registry import, shrink and export command captures flags, its UTC clock for backup names and the platform for fsync semantics" }
 "birth.py" = { kinds = ["argv", "clock", "pid", "platform", "random"], why = "offline Agent birth command captures flags and its effective user for enrolled key custody, the platform for fsync semantics, and mints the UUID with its UTC clock and cryptographic randomness" }

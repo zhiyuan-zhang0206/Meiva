@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from services.agent_runner.agent_host.invocation.host_runtime import host_json_ops
+from services.agent_runner.agent_host.invocation.host_runtime.registry import host_json_ops
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 from services.agent_runner.host_deploy.node_deploy import (
     finalize_local_token_file,

@@ -16,7 +16,7 @@ from pydantic import Field
 from base.api_contracts.agent_contract import Harness
 from base.db.sqlite.write import write_transaction
 
-from .config import (
+from ..config import (
     AgentConfig,
     HexKey,
     ManagedBirthFacts,
@@ -24,8 +24,8 @@ from .config import (
     SignedDocument,
     StrictJSON,
 )
-from .host_db import ensure_host_db
-from .registry_store import (
+from ..host_db import ensure_host_db
+from ..registry_store import (
     RegistryConflictError,
     RegistryKind,
     RegistryRow,

@@ -40,7 +40,7 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 
 from .config import AgentConfig, LegacyAliasConfig, NodeConfig
 from .history import read_verified_directory_facts
-from .resume import ResumeEvidenceError, verify_startup_session
+from .history.resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
 

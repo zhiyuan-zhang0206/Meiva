@@ -79,12 +79,12 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
 )
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
-from .birth import ManagedBirthService
-from .capabilities import sdk_routes
-from .interactions.external_mcp_bridge import HostExternalMcpBridge
-from .interactions.host_shells import HostShells, ShellExpiredError, ShellNotFoundError
-from .interactions.questions import HostQuestions
-from .interactions.sdk_contracts import (
+from ..birth import ManagedBirthService
+from ..capabilities import sdk_routes
+from ..interactions.external_mcp_bridge import HostExternalMcpBridge
+from ..interactions.host_shells import HostShells, ShellExpiredError, ShellNotFoundError
+from ..interactions.questions import HostQuestions
+from ..interactions.sdk_contracts import (
     LaunchSession,
     ScheduleClusterDirectory,
     ScheduleProcess,
@@ -92,9 +92,9 @@ from .interactions.sdk_contracts import (
     WorkspaceReadPermit,
     sdk_allowed,
 )
-from .interactions.steps import HostSteps
+from ..interactions.steps import HostSteps
+from ..peer.agent_calls import AgentPeerCalls
 from .machine_schedules import MachineScheduleHost
-from .peer.agent_calls import AgentPeerCalls
 
 _REQUEST_TIMEOUT = 3.0
 _SHELL_REQUESTS = (

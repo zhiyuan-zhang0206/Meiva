@@ -22,11 +22,11 @@ from pydantic import TypeAdapter
 
 from base.host.atomic_io import write_text_atomic
 
-from .config import read_config, require_directory
-from .host_json import written_bootstrap
+from ..config import read_config, require_directory
+from ..host_json import written_bootstrap
+from ..registry_store import RegistryConflictError, mark_imported, read_reservations
 from .host_registry import HostRegistry, managed_birth_scope
 from .registry_import import births_dir, import_legacy_registry, read_legacy_sources
-from .registry_store import RegistryConflictError, mark_imported, read_reservations
 
 _DOCUMENT_BODY = TypeAdapter(object)
 
