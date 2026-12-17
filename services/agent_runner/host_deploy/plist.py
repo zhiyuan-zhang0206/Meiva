@@ -376,17 +376,44 @@ def render_sidecar_plist(
 
 
 def render_cloudflared_config(
-    *, tunnel: str, credentials_file: Path, hostnames: Sequence[str], origin_port: int
+    *,
+    tunnel: str,
+    credentials_file: Path,
+    hostnames: Sequence[str],
+    origin_port: int,
+    access_team: str | None = None,
+    access_aud: Sequence[str] = (),
+    protocol: str | None = None,
 ) -> str:
-    """cloudflared `config.yml`: every hostname goes to the single-origin front door."""
+    """cloudflared `config.yml`: every hostname goes to the single-origin front door.
+
+    With an Access team and audience tags the connector itself refuses any request without a valid
+    Cloudflare Access JWT, so the origin never sees an unauthenticated one even if the edge policy
+    is bypassed.
+    """
     if not hostnames:
         raise ValueError("cloudflared needs at least one hostname")
     if not (1 <= origin_port <= 65535):
         raise ValueError(f"Invalid origin_port: {origin_port}")
-    for value in (tunnel, *hostnames):
+    if (access_team is None) != (not access_aud):
+        raise ValueError("cloudflared access needs both a team name and audience tags")
+    for value in (tunnel, *hostnames, *([access_team] if access_team else []), *access_aud):
         if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
             raise ValueError(f"Unsafe cloudflared value: {value!r}")
-    lines = [f"tunnel: {tunnel}", f"credentials-file: {credentials_file}", "ingress:"]
+    if protocol is not None and protocol not in {"auto", "http2", "quic"}:
+        raise ValueError(f"Invalid cloudflared protocol: {protocol!r}")
+    lines = [f"tunnel: {tunnel}", f"credentials-file: {credentials_file}"]
+    if protocol is not None:
+        lines.append(f"protocol: {protocol}")
+    if access_team is not None:
+        lines += [
+            "originRequest:",
+            "  access:",
+            "    required: true",
+            f"    teamName: {access_team}",
+        ]
+        lines += ["    audTag:", *(f"      - {tag}" for tag in access_aud)]
+    lines.append("ingress:")
     for hostname in hostnames:
         lines += [f"  - hostname: {hostname}", f"    service: http://127.0.0.1:{origin_port}"]
     lines.append("  - service: http_status:404")

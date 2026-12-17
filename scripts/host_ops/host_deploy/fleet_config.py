@@ -71,6 +71,10 @@ class CloudflaredTarget:
     tunnel: str
     credentials_file: str
     hostnames: tuple[str, ...]
+    # Cloudflare Access enforced by the connector itself; both or neither.
+    access_team: str | None = None
+    access_aud: tuple[str, ...] = ()
+    protocol: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,10 +197,27 @@ def _require_bool(value: object, *, field: str) -> bool:
     return value
 
 
+def _str_tuple(value: object, *, field: str) -> tuple[str, ...]:
+    if not is_object_list(value):
+        raise TypeError(f"{field} must be a list")
+    return tuple(_require_non_empty_str(v, field=field) for v in value)
+
+
 def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
     if not is_object_dict(cf):
         raise ValueError(f"{prefix} must be a JSON object")
-    if unknown := sorted(set(cf) - {"bin", "tunnel", "credentials_file", "hostnames"}):
+    if unknown := sorted(
+        set(cf)
+        - {
+            "bin",
+            "tunnel",
+            "credentials_file",
+            "hostnames",
+            "access_team",
+            "access_aud",
+            "protocol",
+        }
+    ):
         raise ValueError(f"Unknown keys in {prefix}: {', '.join(unknown)}")
     names = cf.get("hostnames")
     if not is_object_list(names) or not names:
@@ -208,8 +229,19 @@ def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
             cf.get("credentials_file"), field=f"{prefix}.credentials_file"
         ),
         hostnames=tuple(_require_non_empty_str(n, field=f"{prefix}.hostnames") for n in names),
+        access_team=_opt_str(cf.get("access_team"), field=f"{prefix}.access_team"),
+        access_aud=_str_tuple(cf.get("access_aud", []), field=f"{prefix}.access_aud"),
+        protocol=_opt_str(cf.get("protocol"), field=f"{prefix}.protocol"),
     )
-    if bad := [v for v in (parsed.tunnel, *parsed.hostnames) if not _LABEL_RE.fullmatch(v)]:
+    if (parsed.access_team is None) != (not parsed.access_aud):
+        raise ValueError(f"{prefix} access_team and access_aud must be set together")
+    unsafe = (
+        parsed.tunnel,
+        *parsed.hostnames,
+        *parsed.access_aud,
+        *([parsed.access_team] if parsed.access_team else []),
+    )
+    if bad := [v for v in unsafe if not _LABEL_RE.fullmatch(v)]:
         raise ValueError(f"{prefix} has unsafe values: {', '.join(bad)}")
     return parsed
 

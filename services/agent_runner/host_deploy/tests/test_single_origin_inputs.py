@@ -90,3 +90,41 @@ def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
     given = parser.parse_args(["--home", "/h", "--config", "/c", "--web-upstream-port", "18290"])
     assert given.web_upstream_port == 18290
     assert parser.parse_args(["--home", "/h", "--config", "/c"]).web_upstream_port is None
+
+
+def test_cloudflared_config_keeps_access_enforcement_and_protocol() -> None:
+    text = render_cloudflared_config(
+        tunnel="t-1",
+        credentials_file=Path("/h/t-1.json"),
+        hostnames=("a.example.test",),
+        origin_port=18280,
+        access_team="team",
+        access_aud=("aud1", "aud2"),
+        protocol="http2",
+    )
+    assert text.splitlines()[:9] == [
+        "tunnel: t-1",
+        "credentials-file: /h/t-1.json",
+        "protocol: http2",
+        "originRequest:",
+        "  access:",
+        "    required: true",
+        "    teamName: team",
+        "    audTag:",
+        "      - aud1",
+    ]
+    assert text.index("originRequest:") < text.index("ingress:")
+
+
+@pytest.mark.parametrize(
+    "access", [{"access_team": "team"}, {"access_aud": ("aud",)}, {"protocol": "tcp"}]
+)
+def test_cloudflared_access_must_be_complete_and_protocol_known(access: dict[str, object]) -> None:
+    with pytest.raises(ValueError):
+        _ = render_cloudflared_config(
+            tunnel="t",
+            credentials_file=Path("/c.json"),
+            hostnames=("a.test",),
+            origin_port=18280,
+            **access,  # pyright: ignore[reportArgumentType]
+        )
