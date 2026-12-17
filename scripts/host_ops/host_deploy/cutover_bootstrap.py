@@ -46,13 +46,12 @@ _POOLS_PY: Final[str] = """\
 import subprocess, sys
 from pathlib import Path
 from services.agent_runner.host_deploy.shared_pools import (
-    ensure_shared_node_modules, ensure_shared_venv, ensure_web_build)
+    ensure_shared_node_modules, ensure_web_build)
 def run(args, env, /, *, cwd=None):
     p = subprocess.run(args, env=env, cwd=cwd, capture_output=True, text=True, check=False)
     return p.returncode, p.stdout + p.stderr
-home, rel, py, pnpm = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
-uv, node, port = Path(sys.argv[5]), Path(sys.argv[6]), int(sys.argv[7])
-ensure_shared_venv(home, rel, python_bin=py, run=run, uv_bin=uv)
+home, rel, pnpm = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+node, port = Path(sys.argv[4]), int(sys.argv[5])
 ensure_shared_node_modules(home, rel, pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port)
 ensure_web_build(home, rel, pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port)
 """
@@ -187,7 +186,7 @@ class Ops:
             raise RuntimeError(f"write failed: {path}")
 
     def require(self, script: str, what: str) -> None:
-        rc, out = self.sh(script)
+        rc, out = self.sh(f"{{ {script}\n}} 2>&1")
         if rc != 0:
             raise RuntimeError(f"{what} failed (rc={rc}): {out.decode(errors='replace')[-400:]}")
 
@@ -339,14 +338,21 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
     env = f"PATH={q(bins)}:{q(target.extra_path)} PYTHONPATH={q(release)}"
     gateway = f"MEIVA_NODE_GATEWAY_URL=http://127.0.0.1:{target.browser_port}"
     preflight = "import base.config, services.agent_runner.agent_host.invocation.host_runtime"
-    for what, cmd in (
+    venv = f"{release}/.venv"
+    steps = (
         (
-            "shared pools",
-            f"{env} {gateway} {py} -c {q(_POOLS_PY)} {q(h)} {q(release)} {py} {q(target.pnpm_bin)} "
-            f"{q(target.uv_bin)} {q(target.node_bin)} {target.browser_port}",
+            "venv",
+            f"{env} UV_PROJECT_ENVIRONMENT={q(venv)} {q(target.uv_bin)} sync --frozen "
+            f"--no-install-project --no-dev --python {py}",
+        ),
+        (
+            "web pools",
+            f"{env} {gateway} .venv/bin/python -c {q(_POOLS_PY)} {q(h)} {q(release)} "
+            f"{q(target.pnpm_bin)} {q(target.node_bin)} {target.browser_port}",
         ),
         ("backend preflight", f"PYTHONPATH={q(release)} .venv/bin/python -c {q(preflight)}"),
-    ):
+    )
+    for what, cmd in steps:
         ops.require(f"cd {q(release)} && {cmd}", what)
 
 
