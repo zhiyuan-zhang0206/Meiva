@@ -28,6 +28,7 @@ Every mechanism beyond that design must name the failure it prevents: one that h
 Make the simplest path run end to end on the real topology before adding breadth. A path exercised only through stubs has not been built.
 
 Review asks "can this be deleted, and what would handle the case on site?" as well as "is this correct?".
+For a rarely used feature, an extremely rare failure that an operator can fix by hand gets an atomic operation and a documented manual fix, not recovery machinery; the review rule is in [review-contribution](../../.agents/skills/review-contribution/SKILL.md).
 Evidence: [`docs/postmortems/0009`](../postmortems/0009-complexity-must-name-the-failure-it-prevents.md).
 
 ## Release and long-lived processes
