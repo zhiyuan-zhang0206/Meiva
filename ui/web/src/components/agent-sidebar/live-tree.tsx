@@ -7,8 +7,8 @@ import { Eye, EyeOff, Mail } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useMemo } from "react";
 
-import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
-import { activeLiveSubagents, RowActivity, RowWorkingRing } from "@/components/agents/row-activity";
+import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, AgentRowWorkingSlot, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
+import { activeLiveSubagents, RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   liveConversationAddress,
@@ -166,7 +166,12 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
             <ContextMenuTrigger asChild disabled={!updateView || (!mayHide && !mayMark)}>
               <div className="agent-row-item group relative">
                 <AgentRowPill depth={depth} active={selected}>
-                  {address === null ? <span className={AGENT_ROW_SELECTION_CLASS}>{label}</span> : (
+                  {address === null ? (
+                    <span className={AGENT_ROW_SELECTION_CLASS}>
+                      <AgentRowWorkingSlot working={working} />
+                      {label}
+                    </span>
+                  ) : (
                     <button
                       type="button"
                       aria-current={selected ? "true" : undefined}
@@ -181,6 +186,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       onMouseLeave={onMouseLeave}
                       className={cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1")}
                     >
+                      <AgentRowWorkingSlot working={working} />
                       <span className={cn("truncate", MIN_W_0, view?.hidden && "opacity-60")}>
                         {label}
                       </span>
@@ -197,7 +203,6 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       onInspectActivity(address, link.agent, section);
                     }} />
                   )}
-                  {working ? <RowWorkingRing /> : null}
                   {hasUnread && (
                     <span
                       role="img"
