@@ -10,6 +10,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     CodexHostRecord,
     CodexHostRecordError,
     capture_codex_record_floor,
+    find_codex_input_turn,
     prove_codex_host_turn,
     read_codex_host_reply,
     read_codex_input_timestamp,
@@ -740,3 +741,13 @@ def test_codex_seal_requires_each_steered_receipt_in_native_order(tmp_path: Path
     for wrong in ((_KEY, "third", "second"), (_KEY, "second")):
         with pytest.raises(CodexHostRecordError):
             _ = prove_codex_host_turn(tmp_path, _SESSION, _TURN, _KEY, input_keys=wrong)
+
+
+def test_startup_finds_the_native_turn_of_a_submitted_input(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
+    path.parent.mkdir(parents=True)
+    _ = path.write_text("".join(json.dumps(row) + "\n" for row in _messages()))
+    assert find_codex_input_turn(home, _SESSION, _KEY) == _TURN
+    assert find_codex_input_turn(home, _SESSION, "another-input") is None
+    assert find_codex_input_turn(home, str(UUID(int=9)), _KEY) is None

@@ -6,7 +6,6 @@ from dataclasses import replace
 from uuid import UUID
 
 from base.agents.inbox.host_write import AgentFrozenError
-from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnGenerationMismatchError,
@@ -30,8 +29,9 @@ def settle_unresolved(
 ) -> HostTurnRecord:
     """Settle the parked turn FAILED/INTERRUPTED and wake the agent so queued input is claimed.
 
-    Needs no provider proof, so it also covers generation-0 turns the reconcile verifiers cannot
-    prove. This is the operator's unquarantine: the turn's effects stay unknown, the lane is freed.
+    Needs no provider proof, so it also covers generation-0 and Native turns the reconcile
+    verifiers cannot prove. This is the operator's "confirm interrupted and unlock" for a
+    quarantined turn: its effects stay unknown, the lane is freed, the input is never replayed.
     """
     with turns.writes.local_turn_transaction(agent, write=not dry_run) as (conn, state):
         if not state.writable:
@@ -44,8 +44,6 @@ def settle_unresolved(
             raise HostTurnGenerationMismatchError("owner turn belongs to another generation")
         if current.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
             raise LookupError("turn is not awaiting reconciliation")
-        if has_native_admission(conn, inbox_id):
-            raise ValueError("An admitted Native turn requires checkpoint reconciliation")
         terminal = replace(
             current, status=HostTurnStatus.FAILED, failure_reason=HostTurnFailure.INTERRUPTED
         )

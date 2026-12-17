@@ -604,7 +604,7 @@ def finish_steered_group(
     verified = results or {}
     if terminal.result is not None and results is None:
         keys = (root.inbox_operation_id, *(turn.inbox_operation_id for turn in children))
-        verified = _reconciled_outcomes(terminal.result, keys)
+        verified = reconciled_outcomes(terminal.result, keys)
     if (proven := verified.get(root.inbox_operation_id)) is not None:
         terminal = replace(
             root, status=HostTurnStatus.COMPLETED, failure_reason=None, result=proven
@@ -653,9 +653,7 @@ def _steered_outcome(
     return replace(child, status=HostTurnStatus.RECONCILIATION_REQUIRED, failure_reason=reason)
 
 
-def _reconciled_outcomes(
-    result: HostTurnResult, keys: tuple[str, ...]
-) -> dict[str, HostTurnResult]:
+def reconciled_outcomes(result: HostTurnResult, keys: tuple[str, ...]) -> dict[str, HostTurnResult]:
     if result.input_keys != keys:
         raise ValueError("Reconciliation must prove every submitted steering receipt")
     outcomes = dict.fromkeys(keys, result.model_copy(update={"reply_ref": None}))

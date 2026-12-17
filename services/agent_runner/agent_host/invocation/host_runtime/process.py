@@ -179,6 +179,9 @@ def _host_turns(
         resolve_work_steps=harness.read_work_steps,
         resolve_input_timestamp=harness.read_input_timestamp,
         cooperative_cancel=native.__contains__,
+        isolate_writer=harness.isolate_writer,
+        isolate_startup_writer=harness.isolate_startup_writer,
+        prove_completion=harness.prove_startup_completion,
         on_timeline_head=timeline_changed,
         observe_activity=usage.observe_turn,
         block_new_claims=quiesce.is_quiescing,
@@ -332,10 +335,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             writes, process, home, active, harness, sdk, watch, usage
         )
         for agent in active:
-            _ = await asyncio.to_thread(harness.recover_startup, agent)
-            _ = await asyncio.to_thread(
-                turns.recover_startup, agent, prove_completion=harness.prove_startup_completion
-            )
+            _ = await asyncio.to_thread(turns.recover_startup, agent)
         await _run_live_services(
             home,
             process,
@@ -410,12 +410,7 @@ class _BirthWorkers:
         _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
         await asyncio.to_thread(self.writes.activate, entry.agent, entry.chain())
         self.harness.register_birth(entry, settings)
-        _ = await asyncio.to_thread(self.harness.recover_startup, entry.agent)
-        _ = await asyncio.to_thread(
-            self.turns.recover_startup,
-            entry.agent,
-            prove_completion=self.harness.prove_startup_completion,
-        )
+        _ = await asyncio.to_thread(self.turns.recover_startup, entry.agent)
         self.roster[entry.agent] = entry.harness
         self.births[entry.agent] = facts
         worker = managed_worker(facts, settings.model)

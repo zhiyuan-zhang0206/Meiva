@@ -32,6 +32,7 @@ from base.lm.harness.base_session import SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
+from base.lm.harness.engine import CliProcessReporting
 from base.lm.harness.session import BackgroundItem, BackgroundWorkReporting
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
@@ -48,8 +49,10 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HARNESS_TURN_PRINCIPAL,
     ExternalHarnessHandoff,
     HostAgyStopWithoutProjectionError,
+    HostTurnContractError,
     HostTurnInput,
     HostTurnNotSubmittedError,
+    HostTurnOutcomeUnknownError,
     HostTurnRecord,
     HostTurnResult,
 )
@@ -68,6 +71,7 @@ from services.agent_runner.agent_host.invocation.provider.claude_record import (
 )
 from services.agent_runner.agent_host.invocation.provider.codex_record import (
     CodexHostRecord,
+    find_codex_input_turn,
     read_codex_input_timestamp,
     read_codex_reply_with_work,
 )
@@ -102,6 +106,7 @@ from .host_turn_interruption import (
     interrupt_unknown_agy_turn,
     prepare_agy_interruption,
 )
+from .host_writer_fence import WriterFence
 from .reply import public_reply, public_reply_blocks
 
 # meiva:link base/lm/harness/docs/owner-turn.md
@@ -124,6 +129,7 @@ class HostHarnessAdapter:
         register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None = None,
         background: HostAgyBackground | None = None,
         load_skills: SkillLoader | None = None,
+        fence: WriterFence | None = None,
     ) -> None:
         self._configs = dict(configs)
         self._writes = writes
@@ -134,7 +140,8 @@ class HostHarnessAdapter:
         self._residents: dict[UUID, _Resident] = {}
         self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
         self._provider_tasks: asyncio.TaskGroup | None = None
-        self._claude = HostClaudeResidents(writes, clock)
+        self._fence = WriterFence(writes) if fence is None else fence
+        self._claude = HostClaudeResidents(writes, clock, record_writer=self._fence.record)
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:
@@ -224,10 +231,16 @@ class HostHarnessAdapter:
             detail = "Antigravity stopped without a verifiable native projection"
             if resume is not None and result.session_id == resume:
                 raise HostAgyStopWithoutProjectionError(detail)
-            raise RuntimeError(detail)
-        if result.status != "completed" or result.session_id is None:
-            raise RuntimeError(result.detail or "Provider outcome is unknown")
-        return await self._verified_turns(config, result, request)
+            raise HostTurnOutcomeUnknownError(detail)
+        if result.status != "completed":
+            raise HostTurnOutcomeUnknownError(result.detail or "Provider outcome is unknown")
+        if result.session_id is None:
+            raise HostTurnContractError("Provider completed a turn without a session identity")
+        try:
+            return await self._verified_turns(config, result, request)
+        except (OSError, RuntimeError, ValueError) as error:
+            detail = f"{type(error).__name__}: {error}"
+            raise HostTurnContractError(f"Provider completion is unverifiable: {detail}") from error
 
     async def _verified_turns(
         self, config: HostHarnessConfig, result: HostHarnessOutcome, request: HostTurnInput
@@ -422,6 +435,8 @@ class HostHarnessAdapter:
     def _track_session(
         self, agent: UUID, generation: int, session: BackgroundWorkReporting
     ) -> Generator[None]:
+        if isinstance(session, CliProcessReporting):
+            self._fence.record(agent, session.cli_pid)
         self._active_sessions[agent] = (generation, session)
         try:
             yield
@@ -461,6 +476,7 @@ class HostHarnessAdapter:
             process = HostAgyResident(config, resume, self._clock, publish, self._provider_tasks)
             await self._reserve_writer(background, agent, request.generation, writer)
             resident = self._residents[agent] = _Resident(request.generation, writer, process)
+        await asyncio.to_thread(self._fence.record, agent, await resident.process.open())
         if not await asyncio.to_thread(
             background.writable, agent, request.generation, resident.writer
         ):
@@ -518,10 +534,14 @@ class HostHarnessAdapter:
             await self.quiesce_frozen(agent)
 
     async def retire(self, agent: UUID) -> None:
+        _ = await self._retire(agent)
+
+    async def _retire(self, agent: UUID) -> bool:
+        """Close the Agent's resident providers; True when no resident writer may survive."""
         await self._claude.retire(agent)
         resident = self._residents.pop(agent, None)
         if self._background is None or resident is None:
-            return
+            return True
         isolated, unconfirmed = await resident.process.close()
         if isolated:
             await asyncio.to_thread(
@@ -533,6 +553,19 @@ class HostHarnessAdapter:
             )
         else:
             logger.warning("Antigravity provider writer isolation could not be confirmed")
+        return isolated
+
+    async def isolate_writer(self, agent: UUID) -> bool:
+        """Writer isolation before a live recovery: retire residents, reap recorded processes."""
+        retired = await self._retire(agent)
+        return await asyncio.to_thread(self._fence.isolate, agent) and retired
+
+    def isolate_startup_writer(self, agent: UUID) -> bool:
+        """Writer isolation on daemon startup: reap the previous daemon's provider processes."""
+        if not self._fence.isolate(agent):
+            return False
+        _ = self.recover_startup(agent)
+        return True
 
     async def close(self) -> None:
         await self._claude.close()
@@ -598,14 +631,16 @@ class HostHarnessAdapter:
         self, agent: UUID, previous: HostTurnResult | None, input_key: str
     ) -> HostTurnResult | None:
         config = self._configs.get(agent)
-        if config is None or config.harness is not Harness.CLAUDE_CODE:
+        if config is None:
             return None
-        prev = previous if previous and previous.harness == Harness.CLAUDE_CODE.value else None
-        sid = prev.session_id if prev is not None else key_uuid(f"host-session:{input_key}")
-        try:
+        prev = previous if previous and previous.harness == config.harness.value else None
+        if config.harness is Harness.CLAUDE_CODE:
+            sid = prev.session_id if prev is not None else key_uuid(f"host-session:{input_key}")
             return self.prove_reconciliation(agent, sid, None, input_key)
-        except (OSError, RuntimeError, ValueError):
-            return None
+        if config.harness is Harness.CODEX and prev is not None:
+            turn = find_codex_input_turn(config.provider_home, prev.session_id, input_key)
+            return self.prove_reconciliation(agent, prev.session_id, turn, input_key)
+        return None
 
     def prove_reconciliation(
         self, agent: UUID, session_id: str, provider_turn_id: str | None, input_key: str

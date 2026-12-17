@@ -1,0 +1,267 @@
+"""Three-way causal turn recovery: planned stop, unexpected end, and our own contract error."""
+
+from __future__ import annotations
+
+import subprocess
+from asyncio import CancelledError
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Lock
+from uuid import UUID
+
+import psutil
+import pytest
+
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.api_contracts.agent_contract import Harness
+from base.clock.tests.fakes import system_clock
+from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.tests.signing import (
+    AGENT,
+    CLUSTER,
+    KEYS,
+    OTHER_AGENT,
+    public_key,
+    signed_membership,
+    signed_origin,
+    verify_document,
+)
+from base.log import logger
+from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence
+from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.host_turn_settle import settle_unresolved
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnContractError,
+    HostTurnFailure,
+    HostTurnInput,
+    HostTurnOutcomeUnknownError,
+    HostTurnResult,
+    HostTurnStatus,
+)
+from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+
+
+class _Wake:
+    def wake(self, agent: UUID) -> None:
+        assert agent == AGENT
+
+
+def _now() -> datetime:
+    return datetime(2026, 12, 17, tzinfo=UTC)
+
+
+def _owner(path: Path) -> HostLocalWrites:
+    (path / str(AGENT)).mkdir(exist_ok=True)
+    genesis = signed_membership()
+    log = MembershipLog(
+        CLUSTER, public_key(KEYS["operator"]), verify_document(genesis).revision.digest
+    )
+    node = HostLocalNode(path, path / "node.db", log, "mini", False, 2, Lock())
+    writes = HostLocalWrites(node, lambda _, target: target == AGENT, _Wake())
+    writes.append_membership(genesis)
+    writes.activate(AGENT, (signed_origin(),))
+    return writes
+
+
+def _accept(writes: HostLocalWrites, text: str) -> int:
+    request = InboundRequest(
+        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+    )
+    return writes.accept(request).receipt.inbox_id
+
+
+def _result(text: str) -> HostTurnResult:
+    return HostTurnResult(
+        harness="claude_code",
+        session_id="recovery-session",
+        provider_turn_id=text,
+        evidence_ref=f"evidence-{text}",
+    )
+
+
+async def _crash(_turn: HostTurnInput) -> HostTurnResult:
+    raise CancelledError
+
+
+async def _completes(_turn: HostTurnInput) -> HostTurnResult:
+    return _result("next")
+
+
+async def test_unknown_provider_outcome_settles_from_the_record(tmp_path: Path) -> None:
+    writes = _owner(tmp_path.resolve())
+    lost, proved, queued = (_accept(writes, text) for text in ("lost", "proved", "queued"))
+    isolated: list[UUID] = []
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        if turn.inbound.receipt.inbox_id == queued:
+            return _result("queued")
+        raise HostTurnOutcomeUnknownError("provider process isolation unconfirmed")
+
+    async def isolate(agent: UUID) -> bool:
+        isolated.append(agent)
+        return True
+
+    def prove(_agent: UUID, _previous: HostTurnResult | None, key: str) -> HostTurnResult | None:
+        record = turns.read(AGENT, proved)
+        return _result("proved") if record and record.inbox_operation_id == key else None
+
+    turns = HostTurnExecutor(writes, execute, _now, isolate_writer=isolate, prove_completion=prove)
+    first = await turns.run_next(AGENT)
+    assert first is not None and first.inbox_id == lost
+    assert (first.status, first.failure_reason) == (
+        HostTurnStatus.FAILED,
+        HostTurnFailure.INTERRUPTED,
+    )
+    second = await turns.run_next(AGENT)
+    assert second is not None and second.inbox_id == proved
+    assert second.status is HostTurnStatus.COMPLETED and second.result == _result("proved")
+    third = await turns.run_next(AGENT)
+    assert third is not None and third.inbox_id == queued
+    assert third.status is HostTurnStatus.COMPLETED and isolated == [AGENT, AGENT]
+
+
+async def test_contract_error_quarantines_with_an_alert_until_the_operator_settles(
+    tmp_path: Path,
+) -> None:
+    writes = _owner(tmp_path.resolve())
+    broken, queued = _accept(writes, "broken"), _accept(writes, "queued")
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        if turn.inbound.receipt.inbox_id == queued:
+            return _result("queued")
+        raise HostTurnContractError("Provider completion is unverifiable: parser bug")
+
+    turns = HostTurnExecutor(writes, execute, _now)
+    alerts: list[str] = []
+    sink = logger.add(lambda message: alerts.append(str(message)), level="ERROR")
+    try:
+        parked = await turns.run_next(AGENT)
+    finally:
+        logger.remove(sink)
+    assert parked is not None and parked.inbox_id == broken
+    assert parked.status is HostTurnStatus.RECONCILIATION_REQUIRED
+    assert parked.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
+    assert any("ALERT" in alert and "quarantined" in alert for alert in alerts)
+    assert await turns.run_next(AGENT) is None
+
+    settled = settle_unresolved(turns, AGENT, broken, generation=0)
+    assert (settled.status, settled.failure_reason) == (
+        HostTurnStatus.FAILED,
+        HostTurnFailure.INTERRUPTED,
+    )
+    following = await turns.run_next(AGENT)
+    assert following is not None and following.inbox_id == queued
+
+
+def _admit_native(writes: HostLocalWrites, inbox_id: int) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = conn.execute("""
+            CREATE TABLE host_native_admissions (
+                inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),
+                agent_id INTEGER NOT NULL, runtime_generation TEXT NOT NULL,
+                runtime_host TEXT NOT NULL, lease_id TEXT NOT NULL UNIQUE,
+                turn INTEGER NOT NULL, claimed_at TEXT NOT NULL
+            ) STRICT
+            """)
+        _ = conn.execute(
+            "INSERT INTO host_native_admissions VALUES (?, 7, ?, ?, ?, 1, ?)",
+            (inbox_id, "a" * 32, "b" * 32, "c" * 32, _now().isoformat()),
+        )
+
+
+async def test_startup_interrupts_a_native_admission_and_frees_the_inbox(tmp_path: Path) -> None:
+    writes = _owner(tmp_path.resolve())
+    admitted, queued = _accept(writes, "native"), _accept(writes, "queued")
+
+    async def admit_and_crash(turn: HostTurnInput) -> HostTurnResult:
+        _admit_native(writes, turn.inbound.receipt.inbox_id)
+        raise CancelledError
+
+    with pytest.raises(CancelledError):
+        _ = await HostTurnExecutor(writes, admit_and_crash, _now).run_next(AGENT)
+    turns = HostTurnExecutor(writes, _completes, _now, isolate_startup_writer=lambda _: True)
+    settled = turns.recover_startup(AGENT)
+    assert settled is not None and settled.inbox_id == admitted
+    assert (settled.status, settled.failure_reason) == (
+        HostTurnStatus.FAILED,
+        HostTurnFailure.INTERRUPTED,
+    )
+    following = await turns.run_next(AGENT)
+    assert following is not None and following.inbox_id == queued
+
+
+async def test_startup_quarantines_when_the_old_writer_survives(tmp_path: Path) -> None:
+    writes = _owner(tmp_path.resolve())
+    running, _queued = _accept(writes, "running"), _accept(writes, "queued")
+    with pytest.raises(CancelledError):
+        _ = await HostTurnExecutor(writes, _crash, _now).run_next(AGENT)
+    turns = HostTurnExecutor(writes, _completes, _now, isolate_startup_writer=lambda _: False)
+    parked = turns.recover_startup(AGENT)
+    assert parked is not None and parked.inbox_id == running
+    assert parked.status is HostTurnStatus.RECONCILIATION_REQUIRED
+    assert parked.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
+    assert await turns.run_next(AGENT) is None
+
+
+@pytest.mark.parametrize("harness", [Harness.CODEX, Harness.ANTIGRAVITY])
+async def test_startup_settles_codex_and_antigravity_turns_without_a_record(
+    tmp_path: Path, harness: Harness
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    running, queued = _accept(writes, "running"), _accept(writes, "queued")
+    with pytest.raises(CancelledError):
+        _ = await HostTurnExecutor(writes, _crash, _now).run_next(AGENT)
+    provider, workspace = home / "provider", home / "workspace"
+    provider.mkdir()
+    workspace.mkdir()
+    config = HostHarnessConfig(
+        harness, workspace, {"HOME": str(home)}, home / "never-launch", provider
+    )
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
+    turns = HostTurnExecutor(
+        writes,
+        _completes,
+        _now,
+        isolate_startup_writer=adapter.isolate_startup_writer,
+        prove_completion=adapter.prove_startup_completion,
+    )
+    settled = turns.recover_startup(AGENT)
+    assert settled is not None and settled.inbox_id == running
+    assert (settled.status, settled.failure_reason) == (
+        HostTurnStatus.FAILED,
+        HostTurnFailure.INTERRUPTED,
+    )
+    following = await turns.run_next(AGENT)
+    assert following is not None and following.inbox_id == queued
+
+
+def test_writer_fence_reaps_a_surviving_provider_process(tmp_path: Path) -> None:
+    writes = _owner(tmp_path.resolve())
+    fence = WriterFence(writes)
+    survivor = subprocess.Popen(["/bin/sleep", "60"])
+    try:
+        fence.record(AGENT, survivor.pid)
+        assert fence.isolate(AGENT) is True
+        assert survivor.wait(timeout=10) is not None
+        assert not psutil.pid_exists(survivor.pid) or survivor.poll() is not None
+        assert fence.isolate(AGENT) is True
+    finally:
+        survivor.kill()
+        _ = survivor.wait()
+
+
+def test_writer_fence_reports_a_survivor_and_keeps_its_record(tmp_path: Path) -> None:
+    writes = _owner(tmp_path.resolve())
+    survivor = subprocess.Popen(["/bin/sleep", "60"])
+    try:
+        fence = WriterFence(writes, reap=tuple)
+        fence.record(AGENT, survivor.pid)
+        assert fence.isolate(AGENT) is False
+        assert fence.isolate(AGENT) is False
+        assert WriterFence(writes).isolate(AGENT) is True
+    finally:
+        survivor.kill()
+        _ = survivor.wait()
