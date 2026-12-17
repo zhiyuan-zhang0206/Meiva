@@ -9,6 +9,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import FrameType
 
 import psutil
 import pytest
@@ -101,10 +102,12 @@ def _write_transcript_rows(path: Path, count: int) -> None:
     _ = path.write_text("".join(lines), encoding="utf-8")
 
 
-async def test_read_trajectory_and_descendant_snapshot_offload_large_json_from_event_loop() -> None:
-    traj_bytes = _large_trajectory_payload(2500)
-    summaries_bytes = _large_summaries_payload("parent-conv", "child-conv", 200)
-    assert len(traj_bytes) > 8 * 1024 * 1024
+async def test_read_trajectory_and_descendant_snapshot_decode_off_the_event_loop() -> None:
+    # The invariant is where the decode runs, so the test observes the thread of every decode
+    # call (a profile hook, not a stall timer): a lag bound on a shared CI runner measures the
+    # runner, and the decode itself holds the GIL for tens of milliseconds even when offloaded.
+    traj_bytes = _large_trajectory_payload(200)
+    summaries_bytes = _large_summaries_payload("parent-conv", "child-conv", 20)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self) -> None:
@@ -129,32 +132,34 @@ async def test_read_trajectory_and_descendant_snapshot_offload_large_json_from_e
     token = f"tok-{port}"
     server = AntigravityServer(address=f"127.0.0.1:{port}", csrf_token=token)
 
-    stop = asyncio.Event()
-    max_lag_ms = 0.0
+    decode_threads: list[int] = []
 
-    async def probe_loop_lag() -> None:
-        nonlocal max_lag_ms
-        while not stop.is_set():
-            t0 = time.perf_counter()
-            await asyncio.sleep(0.005)
-            lag_ms = (time.perf_counter() - t0 - 0.005) * 1000.0
-            max_lag_ms = max(max_lag_ms, lag_ms)
+    def record_decode_thread(frame: FrameType, event: str, arg: object) -> None:
+        del arg
+        code = frame.f_code
+        if (
+            event == "call"
+            and code.co_name == "_rpc_object"
+            and Path(code.co_filename).name == "rpc.py"
+        ):
+            decode_threads.append(threading.get_ident())
 
-    probe = asyncio.create_task(probe_loop_lag())
+    loop_thread = threading.get_ident()
+    threading.setprofile_all_threads(record_decode_thread)
     try:
         traj = await read_trajectory(server, "parent-conv", timeout=10.0)
         snap = await read_descendant_snapshot(server, "parent-conv", timeout=10.0)
     finally:
-        stop.set()
-        await probe
+        threading.setprofile_all_threads(None)
         httpd.shutdown()
         httpd.server_close()
 
-    assert traj.num_steps == 2500
-    assert len(traj.steps) == 2500
+    assert traj.num_steps == 200
+    assert len(traj.steps) == 200
     assert snap.active_descendants == {"child-conv": 1}
     assert snap.active_direct == frozenset({"child-conv"})
-    assert max_lag_ms < 80.0, f"event loop stalled for {max_lag_ms:.1f}ms during large RPC decode"
+    assert len(decode_threads) == 2, "expected one decode per read; was the decoder renamed?"
+    assert loop_thread not in decode_threads, "a read decoded its JSON on the event-loop thread"
 
 
 def test_incremental_transcript_reader_caches_unchanged_and_appends_tail(tmp_path: Path) -> None:
