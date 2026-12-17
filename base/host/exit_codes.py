@@ -33,9 +33,9 @@ SYSTEM_HALT_EXIT_CODE = 43  # `meiva.self.compact(summary)`: agent altered contr
 RESTART_DECLINED_EXIT_CODE = 3
 
 # `meiva start` / `meiva restart` ran every step successfully and launched this host's
-# services, but at least one of them never passed its liveness probe within
-# `base.toolchain.progress_timeout.SERVICE_READY_TIMEOUT_S`. The status snapshot printed just
-# before the exit names which (`cli.commands.probe`).
+# services, but at least one of them never passed its liveness probe within its
+# readiness bound. The status snapshot printed just before the exit names which
+# (`cli.commands.probe`).
 #
 # Its own code rather than 1, because the two ask a program to do different things.
 # 1 means a start STEP failed — converge, the data plane, migrations, the schema

@@ -33,7 +33,7 @@ _SCAN_DIRS = select_packages(
     "standalone",
     "tooling",
 )
-_TEST_CLOCKS = frozenset({"NO_PROGRESS_TIMEOUT_S"})
+_TEST_CLOCKS = frozenset({"ROLLOUT_NO_PROGRESS_S"})
 _FAMILY = ("base/deploy/timing.py", "base/native_process/stop_timing.py")
 _INDEPENDENT = {
     ("base/host/proc.py", "_TERMINATE_GRACE_S"): "independent: TERM->KILL ladder, no neighbour",
@@ -103,7 +103,7 @@ def test_alias_of_registered_clock_is_allowed(scan_tmp: Path) -> None:
         scan_tmp,
         "ops/controllers/stalled_rollout.py",
         """
-        _ROLLOUT_STALL_TIMEOUT_S: float = NO_PROGRESS_TIMEOUT_S
+        _ROLLOUT_STALL_TIMEOUT_S: float = ROLLOUT_NO_PROGRESS_S
         """,
     )
     assert errs == []
