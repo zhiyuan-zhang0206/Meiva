@@ -105,11 +105,14 @@ def rig(tmp_path: Path) -> _Rig:
     databases = _Databases(tmp_path)
     sink = _Sink()
     clock = _Clock()
+    release = tmp_path / "release.py"
+    _ = release.write_text("print('hello from the release')\n", encoding="utf-8")
     launch = ScriptLaunch(
         interpreter=Path(sys.executable),
         source_root=tmp_path,
         environment={"PATH": "/usr/bin:/bin"},
         work_root=tmp_path / "node-schedules",
+        builtins={"hello": release},
     )
     engine = HostScheduleEngine(databases, sink, launch, clock)
     engine.recover()
@@ -236,21 +239,31 @@ def test_a_failed_run_shows_what_its_script_printed(rig: _Rig) -> None:
     assert rig.engine.read(None, row.id).last_error == run.error
 
 
-def test_a_builtin_reference_without_release_code_is_refused(rig: _Rig) -> None:
-    builtin = NewSchedule(
-        name="c9",
+def _builtin(name: str) -> NewSchedule:
+    return NewSchedule(
+        name=name,
         description=None,
         trigger=_EVERY,
         action="script",
         timeout_seconds=60,
         next_fire_at=_T0,
-        created_by="machine-schedule:mini",
-        script_ref="builtin:c9-daily-report",
+        created_by="release",
+        script_ref=f"builtin:{name}",
     )
-    row = rig.engine.create(None, builtin)
+
+
+def test_a_builtin_runs_the_release_script(rig: _Rig) -> None:
+    row = rig.engine.create(None, _builtin("hello"))
+    assert _settle(rig, row.id) is RunState.SUCCEEDED
+    log = rig.engine.launch.work_root / str(row.id) / LOG_FILE
+    assert "hello from the release" in log.read_text()
+
+
+def test_a_builtin_the_release_does_not_ship_is_refused(rig: _Rig) -> None:
+    row = rig.engine.create(None, _builtin("c9-daily-report"))
     _ = rig.engine.tick()
     after = rig.engine.read(None, row.id)
-    assert after.last_error is not None and "unsupported script reference" in after.last_error
+    assert after.last_error is not None and "not in the running release" in after.last_error
     with rig.databases.node_transaction(write=False) as conn:
         assert recent_runs(conn, row.id, limit=1) == ()
 

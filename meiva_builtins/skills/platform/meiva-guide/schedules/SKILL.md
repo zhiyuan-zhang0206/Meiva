@@ -72,5 +72,8 @@ error carries the end of what the script printed (its traceback), so `runs` show
 key, and `delete` removes a schedule. CLI help owns exact flag syntax. On stderr `ls` names
 each host it could not reach and each agent whose schedules it could not list, with the reason
 (an agent database the first start could not import, or one unreadable now).
+Every host lists the release's built-in schedules (`created_by` `release`) disabled; start one
+with `meiva schedules start <key>` on the host where it should run. A deleted built-in returns,
+disabled, at the host's next start.
 After creation, keep the id and read back its trigger, target and next fire.
 Apply the user's existing authorization; ask only for unsettled decisions.

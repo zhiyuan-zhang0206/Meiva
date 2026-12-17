@@ -39,11 +39,7 @@ def test_manifest_declares_harness_cli_update() -> None:
         item for item in manifest["builtin_schedules"] if item["name"] == "harness-cli-update"
     )
 
-    assert entry["class"] == "product"
-    assert entry["default_enabled"] is True
-    assert entry["placement"] == "per_machine"
     assert entry["script"] == "jobs/harness/harness-cli-update-schedule.py"
-    assert entry["command"] == "python jobs/harness/harness-cli-update-schedule.py"
     assert (_REPO_ROOT / "schedules" / entry["script"]).is_file()
 
 

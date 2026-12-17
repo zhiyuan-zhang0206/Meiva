@@ -1,80 +1,56 @@
 {
-  "version": 1,
-  "policy": "Built-in schedules ship with Meiva as declarative single-round cron/every programs. Product schedules are created enabled by default; cluster-operator schedules are created but disabled. provision_builtin_schedules() (at schedule-manager start) creates missing built-ins keyed by name and resyncs code plus trigger policy from this manifest. Existing enabled state and description remain operator-owned; a daemon-to-declarative upgrade queues the legacy PTY for reaping before the first declarative launch.",
+  "version": 2,
   "builtin_schedules": [
     {
       "name": "c9-daily-report",
-      "class": "product",
-      "default_enabled": true,
       "description": "Daily CI-minute reconciliation at 05:00 cluster time — appends the trailing 24h of CI runs to the attribution ledger (idempotent by run id) and emits the ci_usage_daily event; failures wake the Meiva P0 lead.",
       "script": "c9-daily-report-schedule.py",
-      "command": "python c9-daily-report-schedule.py",
       "trigger_kind": "cron",
       "cron_expr": "0 5 * * *",
       "timeout_seconds": 1800
     },
     {
       "name": "debt-sweep-daily",
-      "class": "product",
-      "default_enabled": true,
       "description": "Daily 06:30 cluster-time mechanical scan plus one debt-clearing pass landing as the sweeper's chore(sweeper) PR; failures wake the P0 lead.",
       "script": "debt-sweep-daily-schedule.py",
-      "command": "python debt-sweep-daily-schedule.py",
       "trigger_kind": "cron",
       "cron_expr": "30 6 * * *",
       "timeout_seconds": 7200
     },
     {
       "name": "model-update-tracker",
-      "class": "product",
-      "default_enabled": true,
       "description": "Daily upstream model detection — pulls each provider's official model list, diffs the registry, and wakes the P0 lead agent on new candidates (06:00 Asia/Shanghai).",
       "script": "model-update-tracker-schedule.py",
-      "command": "python model-update-tracker-schedule.py",
       "trigger_kind": "cron",
       "cron_expr": "0 6 * * *"
     },
     {
       "name": "harness-cli-update",
-      "class": "product",
-      "default_enabled": true,
       "description": "Per-machine daily update of installed external harness CLIs at 04:30 cluster time.",
       "script": "jobs/harness/harness-cli-update-schedule.py",
-      "command": "python jobs/harness/harness-cli-update-schedule.py",
       "trigger_kind": "cron",
       "cron_expr": "30 4 * * *",
-      "timeout_seconds": 1800,
-      "placement": "per_machine"
+      "timeout_seconds": 1800
     },
     {
       "name": "claude-auth-keepalive",
-      "class": "product",
-      "default_enabled": true,
       "description": "Per-machine Claude Code login keepalive every six hours (00:10, 06:10, 12:10 and 18:10 cluster time, outside the 09:00-12:00 and 14:00-18:00 workday peaks): one minimal `claude -p` on the cheapest model so the CLI refreshes its own login. It never calls the OAuth refresh endpoint or touches credentials, and a missing CLI or logged-out machine is recorded as a failed round without retrying.",
       "script": "jobs/harness/claude-auth-keepalive-schedule.py",
-      "command": "python jobs/harness/claude-auth-keepalive-schedule.py",
       "trigger_kind": "cron",
-      "cron_expr": "10 0,6,12,18 * * *",
-      "placement": "per_machine"
+      "cron_expr": "10 0,6,12,18 * * *"
     },
     {
       "name": "log-cred-mask-monthly",
-      "class": "operator",
-      "default_enabled": false,
       "description": "Operator sweep for credentials left in logs: on the 15th at 10:00 cluster time it runs the host-local log-credential scanner (fresh strict scan, same-length masking, strict recount, final dry run) and wakes the cluster operator only when the sweep exits nonzero. The scanner is an operator tool that lives under the runtime home of the machine that owns the schedule manager; on a host without it the run reports rc=2 naming the missing path instead of retrying silently.",
       "script": "log-cred-mask-monthly-schedule.py",
-      "command": "python log-cred-mask-monthly-schedule.py",
       "trigger_kind": "cron",
       "cron_expr": "0 10 15 * *",
       "timeout_seconds": 4200
     },
     {
       "name": "qa-keepalive",
-      "class": "operator",
-      "default_enabled": false,
       "description": "Operator sentinel for one agent's page and inbound watcher on a remote host: the gateway-hosted runner probes an HTTP health URL and a remote process every ten minutes, wakes the owning agent only after two consecutive failed rounds (one bad round is a rollout), then holds a one-hour cool-down and clears the streak on the first healthy round. Ships disabled: the health URL, the probed hosts and the owner are site values in the template.",
       "script": "qa-keepalive-schedule.py",
-      "command": "python qa-keepalive-schedule.py",
       "trigger_kind": "every",
       "interval_seconds": 600
     }

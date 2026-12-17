@@ -362,6 +362,38 @@ def set_schedule_enabled(
     )
 
 
+# meiva:note
+# Rewrite what a release owns of a built-in: its description, trigger and timeout. Enabled state
+# stays the operator's; `next_fire_at` is recomputed by the caller for an enabled row.
+def resync_schedule(
+    conn: sqlite3.Connection,
+    schedule_id: int,
+    *,
+    description: str | None,
+    trigger: ScheduleTrigger,
+    timeout_seconds: int,
+    next_fire_at: datetime | None,
+    now: datetime,
+) -> None:
+    _ = conn.execute(
+        "UPDATE schedules SET description = ?, trigger_kind = ?, run_at = ?, cron_expr = ?, "
+        "interval_seconds = ?, timezone = ?, timeout_seconds = ?, next_fire_at = ?, "
+        "updated_at = ? WHERE id = ?",
+        (
+            description,
+            trigger.kind,
+            None if trigger.run_at is None else format_instant(trigger.run_at),
+            trigger.cron_expr,
+            trigger.interval_seconds,
+            trigger.timezone,
+            timeout_seconds,
+            None if next_fire_at is None else format_instant(next_fire_at),
+            format_instant(now),
+            schedule_id,
+        ),
+    )
+
+
 def delete_schedule(conn: sqlite3.Connection, schedule_id: int) -> bool:
     deleted = conn.execute("DELETE FROM schedules WHERE id = ?", (schedule_id,)).rowcount > 0
     if deleted and _has_runs_table(conn):

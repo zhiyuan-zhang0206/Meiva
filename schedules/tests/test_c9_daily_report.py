@@ -52,9 +52,6 @@ def test_manifest_declares_c9_daily_report_schedule() -> None:
 
     assert (_REPO_ROOT / "schedules" / entry["script"]).is_file()
     assert entry["script"] == "c9-daily-report-schedule.py"
-    assert entry["command"] == "python c9-daily-report-schedule.py"
-    assert entry["class"] == "product"
-    assert entry["default_enabled"] is True
     assert "05:00 cluster time" in entry["description"]
 
 

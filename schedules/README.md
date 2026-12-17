@@ -13,39 +13,36 @@ and [the host runtime guide](../services/agent_runner/agent_host/lifecycle/docs/
 **An entry script sits beside the job it composes, and the manifest addresses it by a relative
 path.** `schedules/` is the registry's facade, not a place for scripts: its direct-entry count is
 capped at 20 like every other directory, and thirteen entry scripts already fill it. A new schedule
-therefore adds `"script": "jobs/watch/thing-schedule.py"` and `"command": "python
-jobs/watch/thing-schedule.py"` — the manifest already carries relative names, and
-`test_every_builtin_command_runs_the_script_the_manifest_names` proves the command still runs the
-file the manifest names. Keeping the entry next to its job also means a reader who opens the entry
+therefore adds `"script": "jobs/watch/thing-schedule.py"`. The manifest carries relative names,
+and loading it refuses a script that is missing or outside `schedules/`. Keeping the entry next to its job also means a reader who opens the entry
 sees the module it composes in the same directory.
 
 ## Built-in schedules
 
 Meiva ships a set of built-in schedules, declared in
 [`manifest.json`](manifest.json) next to their script templates in this
-directory. The manifest is the single expression of the built-in policy
-(user ruling 2026-08-11, pre-open-source):
+directory. Every host creates each built-in **disabled** in its own `host.db`, in its system
+zone; an operator starts it where it should run with `meiva schedules start`. No host runs a
+built-in it was not told to run, so a cluster job such as `c9-daily-report` runs on the one host
+an operator enabled it on.
 
-| Schedule | Trigger | Class | Default |
-|----------|---------|-------|---------|
-| `c9-daily-report` | cron `0 5 * * *` | product | **enabled** |
-| `debt-sweep-daily` | cron `30 6 * * *` | product | **enabled** |
-| `model-update-tracker` | cron `0 6 * * *` | product | **enabled** |
-| `harness-cli-update` | cron `30 4 * * *` per machine | product | **enabled** |
-| `claude-auth-keepalive` | cron `10 0,6,12,18 * * *` per machine | product | **enabled** |
-| `log-cred-mask-monthly` | cron `0 10 15 * *` | operator | disabled |
-| `qa-keepalive` | every 600 s | operator | disabled |
+| Schedule | Trigger |
+|----------|---------|
+| `c9-daily-report` | cron `0 5 * * *` |
+| `debt-sweep-daily` | cron `30 6 * * *` |
+| `model-update-tracker` | cron `0 6 * * *` |
+| `harness-cli-update` | cron `30 4 * * *` |
+| `claude-auth-keepalive` | cron `10 0,6,12,18 * * *` |
+| `log-cred-mask-monthly` | cron `0 10 15 * *` |
+| `qa-keepalive` | every 600 s |
 
-- **product** schedules (self-evolution, model
-  tracking, debt clearing, CI observability, harness CLI convergence) are Meiva's own
-  improvement loops — they ship and start by default.
-- `harness-cli-update` runs at 04:30 cluster time with `placement: "per_machine"`. It provisions
-  a schedule row (`harness-cli-update:<machine>`) on every registered runner host (`role @> '{agent-runner}'`).
-  Each machine independently converges its locally installed external harness CLIs (Claude Code, OpenAI Codex,
-  Antigravity, Droid) to the catalog versions pinned in this checkout, writing non-disruptive update logs to
-  `$MEIVA_HOME/run/harness-cli-update.log` and emitting `harness_cli_update_round` telemetry without waking agents.
-- `claude-auth-keepalive` runs every six hours (`10 0,6,12,18 * * *` cluster time, off the workday peaks) with `placement: "per_machine"` (rows
-  `claude-auth-keepalive:<machine>` on every `agent-runner` host, like `harness-cli-update`). Each
+- `harness-cli-update` and `claude-auth-keepalive` are per-machine work: enable them on every
+  host whose harness CLIs they should keep current. `harness-cli-update` converges the locally
+  installed external harness CLIs (Claude Code, OpenAI Codex, Antigravity, Droid) to the catalog
+  versions pinned in this checkout, writing non-disruptive update logs to
+  `$MEIVA_HOME/run/harness-cli-update.log` and emitting `harness_cli_update_round` telemetry
+  without waking agents.
+- `claude-auth-keepalive` runs every six hours (`10 0,6,12,18 * * *`, off the workday peaks). Each
   machine runs one minimal `claude -p` (model `haiku`, no tools, no session persistence, fixed
   prompt on stdin, 120 s timeout) so the CLI refreshes its own login and writes the rotated
   credentials back; a machine that goes days without a Claude Code run would otherwise let the
@@ -66,9 +63,6 @@ directory. The manifest is the single expression of the built-in policy
   `claude_auth_keepalive_round` with `status="failed"`; the round does not retry, because every
   retry would be another model call for a condition that does not change in minutes. A non-production
   identity skips, as `harness-cli-update` does.
-- **operator** schedules (cluster-operator tooling) ship with the product but
-  start **disabled**: they exist so they are discoverable, and start only when
-  the operator enables them.
 
 The `runtime-invariant-watch` and `agent-watch` schedules were retired: every signal they judged
 lived in PostgreSQL tables (Runtime Protocol turn, effect and stream rows; `agents_meta`, shell
@@ -84,18 +78,26 @@ outside it.
 
 ### How built-ins get created
 
-`base/daemon/schedules/builtin_schedules.py` loads and validates the manifest. The host schedule
-engine runs rows; it does not yet create the built-in rows from the manifest, so a built-in
-exists on a host only as a node schedule an operator created or an earlier release imported.
-Until the release reconciler lands, the manifest and the templates are the source of truth for
-what a built-in should be, and `meiva schedules` shows what a host actually runs. Rationale of
-the earlier resync-from-repo rule:
-[decision](../docs/decisions/agents/scheduling/2026-10-03-builtin-schedules-resync-from-repo.md).
+`base/daemon/schedules/builtin_schedules.py` loads the manifest strictly: an unknown field, a
+repeated name, an invalid trigger or a missing script fails it. At start, before the engine, each
+host reconciles it into `host.db` (`host_schedules/builtins.py`). A built-in is a node script
+schedule whose `script_ref` is `builtin:<name>`, and each run reads its script from the release
+the host loaded.
+
+- A missing built-in is created disabled in the host's system zone. A host whose zone has no IANA
+  name creates none and logs why.
+- An existing one gets the release's description, trigger and timeout. It keeps its enabled state
+  and the zone it was created in, and an enabled one is rescheduled when its trigger changed.
+- A built-in the release no longer ships is deleted.
+
+A built-in whose script the running release does not ship is refused at its slot, with the reason
+in `last_error`. The earlier resync-from-repo rule is recorded in
+[its decision](../docs/decisions/agents/scheduling/2026-10-03-builtin-schedules-resync-from-repo.md).
 
 ### Adding or changing a built-in
 
-Edit the script template and the manifest entry (name, class, default_enabled,
-description, trigger and timeout), PR it, and deploy.
+Edit the script template and the manifest entry (name, description, script, trigger and
+timeout), PR it, and deploy.
 
 Four places change together; each one left out fails a directory-wide gate
 rather than a review:
@@ -108,12 +110,9 @@ rather than a review:
    imports `schedules/jobs` for the entry and agent calls, and
    `schedules/plans` for the decisions) needs its declared edge, or
    `meizel check` fails the locality gate.
-3. **The manifest entry and this table** — name, class, `default_enabled`,
-   description.
+3. **The manifest entry and this table.**
 4. **`base/daemon/schedules/tests/test_builtin_schedules.py`**, whose
-   repo-manifest test names every entry's class and the set of schedules that
-   start by default. A new entry cannot pass by carrying the right class and the
-   wrong default.
+   repo-manifest test names every entry.
 
 A template is thin: its `__main__` block reads the scheduled slot, timezone, and
 operator inputs once, builds the values its job needs, performs one round, and exits.
@@ -131,35 +130,13 @@ A node schedule runs a `.py` template as `python schedule.py` in
 for manual runs). The engine sets `MEIVA_SCHEDULE_ID` and the slot it fires for
 (`MEIVA_SCHEDULED_FOR`).
 
-## Machine placement & Multi-machine operation
-
-Every schedule row records a target `machine`, an optional `owner_plugin`, and an
-optional owner agent. Declarative owner placement defaults to the agent's machine;
-system rows default to the gateway when no machine is explicit.
-
-- **Per-machine schedule manager**: `schedule-manager` runs on all cluster nodes (`capabilities=Capabilities.BOTH`, `requires_db=True`, `db_access="runner"`). Each instance reconciles only rows where `machine = self._machine_name`.
-- **Split-unit tie-breaker**: On hosts with multiple units sharing a machine name (such as preview environments), `is_active_unit()` inspects `machine_units` and activates the instance on the serving gateway unit (or the lowest lexical home path). Inactive units yield reconcile and request loops.
-- **Machine migration**: An idle schedule keeps its durable next-fire state and launches on the newly assigned manager; machine moves and deletion wait until an active run finishes.
-- **Placement status API**: The gateway evaluates placement health via `judge_placement()`:
-  - `healthy`: machine is registered and reachable.
-  - `unplaced`: schedule row has no machine assigned (`NULL`).
-  - `unregistered`: assigned machine does not exist in the `machines` table.
-  - `unreachable`: assigned machine has no active heartbeats or units.
-  - `stalled`: machine is unreachable and the schedule is currently active or enabled.
-- **Cross-machine log capture RPC**: Remote reads dispatch `schedule_capture` to `agent_ops`; schedules read host-local `latest.log`.
-
 ## Deployment notes
 
-- **The DB is authoritative.** The manager materializes each schedule's script
-  from the `schedules` table to its system or host-local schedule directory; editing
-  only the on-disk copy is overwritten at the next launch/restart. Change a
-  schedule through its definition or the SDK, never by editing the
-  materialized file.
-- **Cron expressions are cluster wall clock.** Provisioning resolves an omitted
-  manifest timezone to `MEIVA_TIMEZONE`, so `0 4 * * *` means 04:00 cluster
-  time on every host. The manager persists the resolved timezone and exports
-  the selected UTC slot as `MEIVA_SCHEDULED_FOR`; the host OS timezone never
-  enters the decision.
+- **`host.db` is authoritative.** Each run writes the script of its row (an imported or
+  operator-created script, or the release's built-in) to `state/node-schedules/<id>/` and runs it
+  there; editing that copy changes nothing.
+- **Cron expressions are read in the row's zone.** A built-in takes the host's system zone when it
+  is created, and the engine exports the slot it fires for as `MEIVA_SCHEDULED_FOR`.
 - **Report recipients are operator knobs.** A daily report resolves its
   recipient from its own `MEIVA_*_REPORT_AGENT` variable when set — a numeric
   agent id, and a malformed value stops the schedule at its start instead of falling
@@ -168,25 +145,10 @@ system rows default to the gateway when no machine is explicit.
   `MEIVA_SELF_EVOLUTION_DAILY_REPORT_AGENT` defaults to agent 228, and an
   explicit empty value skips that report. The debt-clearing worker label comes
   from `MEIVA_DEBT_SWEEP_AGENT_LABEL`.
-- **Each built-in slot has one run row and one process.** Admission commits a
-  `schedule_runs` row before launch and refuses another open run for the same
-  schedule. The process has no PTY, reads no stdin, writes `latest.log`, and is
-  killed as a process group at its declared timeout. A failure records
-  `last_error` and one failed run; recurring triggers advance once and do not
-  retry the same historical slot in a storm.
-- **Recovery catches up once, then resumes cadence.** An overdue recurring
-  schedule fires its current `next_launch_at` once after manager recovery.
-  `cron` and `every` then advance from `max(slot, now)`, skipping older history.
-  Stateful watches keep their window in workspace `state.json`, so a process
-  boundary does not reset alert streaks.
-- **A template change reaches a running cluster at the next gateway startup**
-  (see "How built-ins get created"). A resynced declarative schedule uses the new
-  script on its next fire. A
-  disabled row keeps its operator-selected state. `meiva schedules get <key>`
-  shows the row's state. A one-off change to a single schedule that is not in the
-  manifest goes through its definition or the SDK.
-- Deploy a one-off system schedule with the SDK: `meiva.schedules.at(...)` with
-  `owner_agent_id=None` (see the meiva-guide schedules skill).
-
-The materialized copy lives under the schedule's system or agent workspace. The
-database remains authoritative; never edit only the running copy.
+- **Each slot has one run and one process.** A slot due while the previous run is still running
+  is skipped. The process reads no stdin, writes `latest.log`, and is killed as a process group at
+  its timeout. A failure records `last_error` (the exit status and the end of the log) and one
+  failed run; a recurring schedule fires once for the latest missed slot and never replays the
+  others.
+- **A template change reaches a host at its next start**: the reconcile resyncs the row and the
+  next run reads the new script. `meiva schedules ls` shows what a host runs.

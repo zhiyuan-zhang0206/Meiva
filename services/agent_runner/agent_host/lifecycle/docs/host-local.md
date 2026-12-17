@@ -821,6 +821,12 @@ schedule.
   A failed run's error, which is also the schedule's `last_error`, carries the last lines the
   script printed to `latest.log` (bounded), so a traceback names the cause.
   There is no re-adoption and no outcome file.
+- **Built-ins.** At start, before the engine, the host reconciles the release's
+  `schedules/manifest.json` into `host.db`: a missing built-in is created disabled in the host's
+  system zone, an existing one gets the release's description, trigger and timeout and keeps its
+  enabled state, and one the release dropped is deleted. A built-in's run reads its script from
+  the release the host loaded (`script_ref` `builtin:<name>`). See
+  [the schedules README](../../../../../schedules/README.md#how-built-ins-get-created).
 - **The host SDK.** The host SDK Unix socket authenticates a script's process and its descendants
   only while the engine reports that run's slot as running. A script may message any Agent this
   host runs through `meiva.agents.send_message`; each call uses a key derived from the schedule,
