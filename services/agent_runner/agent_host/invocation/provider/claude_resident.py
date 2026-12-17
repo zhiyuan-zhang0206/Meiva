@@ -230,6 +230,10 @@ class HostClaudeResident:
     def schedule_work(self) -> tuple[BackgroundItem, ...]:
         return () if self._ended or self._closing else self._session.background_work().items
 
+    def open_work(self) -> tuple[BackgroundItem, ...]:
+        """What the CLI still runs, read in any state: closing it now would stop this work."""
+        return self._session.background_work().items
+
     @property
     def has_background_work(self) -> bool:
         return not self._ended and bool(self._session.background_work())

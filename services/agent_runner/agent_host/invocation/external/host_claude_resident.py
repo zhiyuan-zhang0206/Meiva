@@ -59,6 +59,18 @@ def background_input_text(text: str) -> str:
     )
 
 
+def background_stopped_text(items: tuple[BackgroundItem, ...]) -> str:
+    listed = "\n".join(f"- {item.description}" for item in items)
+    return (
+        "The host closed the Claude Code process of this session (a host restart or deploy, the "
+        "six-hour limit, a new session taking its place, or the CLI exiting), and that stopped the "
+        "background work it "
+        f"still ran:\n\n{listed}\n\n"
+        "Nothing will report back from that work. Check its state yourself, tell the user if it "
+        "matters, and start again whatever is still needed."
+    )
+
+
 class HostClaudeResidents:
     """Claude sessions this host keeps open between turns because the CLI still runs work."""
 
@@ -138,10 +150,13 @@ class HostClaudeResidents:
         content = background_input_text(report.text)
         digest = sha256(content.encode()).hexdigest()[:16]
         key = OperationKey(f"claude-background:{report.session_id}:{report.record_end}:{digest}")
+        await self._send(agent, generation, key, content)
+
+    async def _send(self, agent: UUID, generation: int, key: OperationKey, content: str) -> None:
         try:
             await asyncio.to_thread(self._deliver, agent, generation, key, content)
         except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
-            logger.opt(exception=True).warning("Claude background reply could not reach the inbox")
+            logger.opt(exception=True).warning("Claude background note could not reach the inbox")
 
     def _deliver(self, agent: UUID, generation: int, key: OperationKey, content: str) -> None:
         with self._writes.local_turn_transaction(agent, write=True) as (conn, state):
@@ -167,13 +182,19 @@ class HostClaudeResidents:
         resident = self._live.pop(agent, None)
         if resident is None:
             return
+        stopped = resident.open_work()
         try:
             isolated = await resident.close()
         except (OSError, RuntimeError, ValueError):
             logger.opt(exception=True).warning("Resident Claude session did not close cleanly")
-            return
+            isolated = True
         if not isolated:
             logger.warning("Resident Claude session {} left processes behind", resident.session_id)
+        if stopped:
+            content = background_stopped_text(stopped)
+            digest = sha256(content.encode()).hexdigest()[:16]
+            key = OperationKey(f"claude-stopped:{resident.session_id}:{digest}")
+            await self._send(agent, resident.generation, key, content)
 
     async def _retire_own(self, agent: UUID, resident: HostClaudeResident) -> None:
         if self._live.get(agent) is resident:
