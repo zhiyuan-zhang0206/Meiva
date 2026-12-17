@@ -307,8 +307,8 @@ when they reach the 64 MiB trigger, so writers keep their open file descriptor;
 zero-byte files are skipped, so a stale log is not re-archived every day.
 Retention prunes the resulting archives using agent 15d, named PTY shell and
 computer-use snapshots 7d, gateway/ops/watchdog 30d, and other/native archives
-3d. With neither age flag, the legacy global threshold remains
-`MEIVA_LOG_RETENTION_DAYS` (14d fallback), and `--older-than` remains its mutually
+3d. With neither age flag, the global threshold is 14 days
+(`LOG_RETENTION_DAYS`), and `--older-than` remains its mutually
 exclusive global override. Rotation stays top-level-only; retention reads the
 top-level roots plus the fixed nested snapshot dir. Neither follows symlinks,
 and retention excludes files held open by a process. Structured agent logs
