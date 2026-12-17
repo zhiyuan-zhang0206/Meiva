@@ -63,7 +63,6 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.harness.engine import TurnEngine
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
 
@@ -333,14 +332,6 @@ class MeivaContext:
     # meiva:link base/agents/docs/harness/harness.md
     harness: Harness = Harness.MEIVA
 
-    # meiva:note
-    # The live session an external harness runs this turn in. The host attaches it to the
-    # runtime it caches, so it lives and dies with that runtime; a run on the built-in loop
-    # carries none and never asks for one. `require_harness_bridge` fails instead of
-    # falling back, because a missing engine is a wiring defect, not a mode.
-    # meiva:link agent/graph/docs/harness-turn.md
-    harness_bridge: TurnEngine | None = None
-
     clients: ClientSet = field(default_factory=ClientSet)
     """The connections this run's process holds. Built on first use; the owner of the context
     (the exec child, a launched script, an attachment, the host) closes them."""
@@ -361,18 +352,6 @@ class MeivaContext:
         if self.operation_ids is not None:
             return str(self.operation_ids.next_uid())
         return str(new_uuid(self.require_rng()))
-
-    # meiva:note
-    # The external-harness session this run submits its turn to. A missing engine is a
-    # wiring defect — the run says it is on another harness and carries no way to reach
-    # it — so it raises rather than falling back to the built-in loop.
-    # meiva:link agent/graph/docs/harness-turn.md
-    def require_harness_bridge(self) -> TurnEngine:
-        if self.harness_bridge is None:
-            raise RuntimeError(
-                "this MeivaContext carries no harness engine (ctx.harness_bridge is None)"
-            )
-        return self.harness_bridge
 
     def require_identity(self) -> AgentIdentity:
         """The identity of this run; a context built without one fails here."""

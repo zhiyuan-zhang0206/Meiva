@@ -1,8 +1,7 @@
-"""Typed RPC envelopes and supported lifecycle/agent result models."""
+"""Typed lifecycle/agent request and result models."""
 
 from datetime import datetime
-from enum import StrEnum
-from typing import Literal, TypeGuard, get_args
+from typing import Literal
 from uuid import UUID
 
 from pydantic import (
@@ -40,7 +39,6 @@ from ops.rpc_schemas.harness_timeline import RecordBodyBatchResult as RecordBody
 from ops.rpc_schemas.harness_timeline import RecordQuoteEvidence as RecordQuoteEvidence
 from ops.rpc_schemas.harness_timeline import RecordUnreadable as RecordUnreadable
 from ops.rpc_schemas.messages import AgentMessageIn as AgentMessageIn
-from ops.rpc_schemas.op_envelope import OpEnvelope as OpEnvelope
 from ops.rpc_schemas.transfer import TransferAgentRequest as TransferAgentRequest
 from ops.rpc_schemas.transfer import TransferAgentResponse as TransferAgentResponse
 from ops.rpc_schemas.transfer import WorkspaceBundleManifest as WorkspaceBundleManifest
@@ -336,64 +334,6 @@ class SessionInfo(BaseModel):
     uptime_seconds: int = 0
 
 
-# ─── ops cluster-RPC wire ────────────────────────────────────────────────────
-# The gateway <-> agent-runner control-op contract. Both ends validate against
-# these instead of hand-indexing dicts: the gateway routers that call
-# `dispatch_to_machine` and the agent-runner ops server's `_dispatch`. The
-# request envelope carries one OpKind + its payload; the response envelope
-# carries the op outcome + the per-kind result (or an error payload on failure).
-
-# The op vocabulary — the discriminator the daemon's `_dispatch` switches on;
-# lives here (not cluster_rpc.py) beside its models; `ops.cluster.rpc` re-exports it.
-OpKind = Literal[
-    "spawn-launch",
-    "launch-reconcile",
-    "lifecycle",
-    "status_probe",
-    "config_read",
-    "config_write",
-    "config_audit_read",
-    "shell_probe",
-    "shell_counts",
-    "shell_kill",
-    "agent_skill_view",
-    "shell_capture",
-    "schedule_capture",
-    "upload-receive-v2",
-    "to_user_read",
-    "ongoing_read",
-    "harness_timeline_read",
-    "workspace_transfer_seal",
-    "harness_fork_locator",
-    "workspace_transfer_prepare",
-    "workspace_transfer_import",
-    "workspace_transfer_promote",
-    "workspace_transfer_ready",
-    "workspace_transfer_launch",
-    "workspace_transfer_finalize",
-    "workspace_transfer_abort",
-]
-
-
-def is_op_kind(kind: str) -> TypeGuard[OpKind]:
-    """Admit the current wire vocabulary before lookup, dedupe or dispatch effects."""
-    return kind in get_args(OpKind)
-
-
-class OpStatus(StrEnum):
-    """Completion of one machine RPC, independent of its per-kind business result."""
-
-    COMPLETED = "completed"
-    FAILED = "failed"
-
-
-class OpResponse(BaseModel):
-    """Machine RPC response with a per-kind result or an error payload."""
-
-    status: OpStatus
-    result: dict[str, object]
-
-
 class ReleaseAgentRequest(BaseModel):
     hide: StrictBool = False
     message: UserContent | None = None
@@ -413,7 +353,7 @@ class ReleaseAgentResponse(BaseModel):
     visibility_supported: bool | None = None
 
 
-# ── per-OpKind result models ──
+# ── per-op result models ──
 
 
 class FieldWriteResult(BaseModel):
