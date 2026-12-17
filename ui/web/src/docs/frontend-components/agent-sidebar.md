@@ -120,10 +120,10 @@ changes never re-sort it. Each row renders as a compact inset Crisp Card pill
 (`.agent-row-item` / `.agent-row-pill`) with softened charcoal active text
 (`#3B3B3B` light / `#E2E4E8` dark at `font-weight: 450`) and readable mid-gray
 idle text (`#525252` light / `#A8ABB0` dark). A running agent's title keeps its normal row color and weight; the working ring
-(`WorkingRing`, `components/ui/working-ring.tsx`) lights in a 12px slot ahead of
-the title. Every row reserves that slot, working or not, so starting or stopping
-work moves neither the title nor the trailing icons, and the rings of all working
-rows share one column; tree guides drop from the center of the parent's slot. The same ring marks every working state: sidebar rows,
+(`WorkingRing`, `components/ui/working-ring.tsx`) lights in a 12px slot at the
+row's right edge, right of the attention bar. Every row reserves that slot,
+working or not, so starting or stopping work moves neither the title, the
+activity icons nor the bar, and the rings of all working rows share one column. The same ring marks every working state: sidebar rows,
 the timeline's Working header, the steps card's in-progress step and the
 Inspector's running rows. Every ring locks its CSS animation `startTime` to `0`,
 so all rings on the page turn in phase, and under reduced motion it breathes in
@@ -133,9 +133,10 @@ worker, and schedule activity renders left-to-right as SquareTerminal, Bot, and
 Clock icons in the row's trailing controls. Every trailing icon sits in the same
 20px cell, so each row's trailing icons line up on one grid whatever mix a row
 shows. Each top-level pill has
-10px of leading padding (plus descendant indent) and a fixed 12px (`pr-3`)
-trailing padding, keeping those cells aligned whether or not the row has an
-attention bar.
+10px of leading padding (plus descendant indent) and 6px (`pr-1.5`) of trailing
+padding after the working slot. The attention bar is absolutely placed in the
+slot's 12px leading margin (`ATTENTION_BAR_CLASS`), between the activity icons
+and the ring, so it shifts nothing whether or not it shows.
 Only Sub-Agents (`Bot`) displays its numeric count, from 1 up, as a corner badge inside its cell (backed by the row's background so it reads over the icon), so the count never widens the cell; Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
 They select the agent, open the Inspector and focus the matching subsection
 after the live snapshot arrives. Current Chat renders the clock only when the

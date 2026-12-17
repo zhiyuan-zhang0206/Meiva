@@ -399,7 +399,7 @@ describe("AgentRow attention indicator", () => {
     expect(screen.queryByTestId("attention-bar")).toBeNull();
     expect(screen.queryByTestId("attention-slot")).toBeNull();
     const pill = container.querySelector(".agent-row-pill")!;
-    expect(pill.classList.contains("pr-3")).toBe(true);
+    expect(pill.classList.contains("pr-1.5")).toBe(true);
     expect(pill.classList.contains("relative")).toBe(false);
     const title = screen.getByText("#1");
     expect(title.classList.contains("text-foreground")).toBe(false);
@@ -414,7 +414,7 @@ describe("AgentRow attention indicator", () => {
     expect(bar.parentElement).toBe(container.querySelector(".agent-row-pill"));
     expect(bar.className).toContain("pointer-events-none");
     expect(bar.className).toContain("absolute");
-    expect(bar.className).toContain("right-[10px]");
+    expect(bar.className).toContain("right-[29px]");
     expect(bar.className).toContain("top-1/2");
     expect(bar.className).toContain("-translate-y-1/2");
     expect(bar.className).toContain("w-[2.5px]");
@@ -422,7 +422,7 @@ describe("AgentRow attention indicator", () => {
     expect(bar.className).toContain("bg-meiva-sunset-orange");
     expect(bar.className).not.toContain("ml-1.5");
     expect(bar.className).not.toContain("shrink-0");
-    expect(container.querySelector(".agent-row-pill")!.classList.contains("pr-3")).toBe(true);
+    expect(container.querySelector(".agent-row-pill")!.classList.contains("pr-1.5")).toBe(true);
     expect(bar.querySelector("svg")).toBeNull();
     expect(bar.childElementCount).toBe(0);
     expect(container.querySelectorAll('[role="img"]')).toHaveLength(1);
@@ -448,7 +448,7 @@ describe("AgentRow attention indicator", () => {
     expect(errorBar.getAttribute("aria-label")).toBe("Offline — machine unreachable");
     expect(errorBar).toHaveProperty("title", "Offline — machine unreachable");
     expect(errorBar.className).toContain("bg-destructive");
-    expect(errorBar.className).toContain("right-[10px]");
+    expect(errorBar.className).toContain("right-[29px]");
     expect(errorBar.className).not.toContain("bg-meiva-sunset-orange");
     if (positionBefore) expect(slotClass(errorBar)).toEqual(positionBefore);
 

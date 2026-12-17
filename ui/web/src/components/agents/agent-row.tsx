@@ -86,9 +86,9 @@ export interface AgentRowProps {
 const INDENT = 14;
 const MAX_VISIBLE_DEPTH = 4;
 // meiva:note
-// The guide drops from the center of its ancestor's working slot (6px item padding, 10px pill
-// padding, half of the 12px slot), so a child's lineage hangs under its parent's ring.
-const BAR_X_BASE = 22;
+// The guide aligns with the center of its ancestor's left marker when visible
+// (16px row padding plus 3px marker radius).
+const BAR_X_BASE = 19;
 
 /** 1px vertical line per depth level spanning the full row height.
  *  Drawn for every ancestor depth — every child at every level gets a
@@ -120,17 +120,24 @@ export const AGENT_ROW_SELECTION_CLASS = cn(
 );
 
 // meiva:note
-// Every sidebar row reserves its leading 12px slot whether or not the agent is working, and the
-// working ring lights inside it. Starting or stopping work therefore moves nothing: the title and
-// the trailing activity icons keep their place, and the rings of all working rows share one column.
+// Every sidebar row ends in a reserved 12px slot whether or not the agent is working, and the
+// working ring lights inside it. Its 12px leading margin is the lane of the attention bar
+// (`ATTENTION_BAR_CLASS`), so the row's right edge reads: activity icons, attention bar, ring.
+// Starting or stopping work moves nothing: titles, activity icons and the bar keep their place,
+// and the rings of all working rows share one column.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function AgentRowWorkingSlot({ working }: { working: boolean }) {
   return (
-    <span aria-hidden data-testid="working-slot" className="grid size-3 shrink-0 place-items-center text-muted-foreground">
+    <span aria-hidden data-testid="working-slot" className="ml-3 grid size-3 shrink-0 place-items-center text-muted-foreground">
       {working ? <WorkingRing className="size-3" /> : null}
     </span>
   );
 }
+
+/** The attention bar, centered in the 12px lane between the activity icons and the working slot
+ *  (offsets count from the row item, whose 6px padding sits outside the pill). */
+export const ATTENTION_BAR_CLASS =
+  "pointer-events-none absolute right-[29px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full";
 
 export function AgentRowPill({ depth, active, children }: { depth: number; active: boolean; children: React.ReactNode }) {
   const visibleDepth = Math.min(depth, MAX_VISIBLE_DEPTH);
@@ -139,7 +146,7 @@ export function AgentRowPill({ depth, active, children }: { depth: number; activ
       <TreeGuides depth={visibleDepth} />
       <div
         className={cn(
-          FLEX, "agent-row-pill w-full items-center pr-3 font-mono text-xs leading-4",
+          FLEX, "agent-row-pill w-full items-center pr-1.5 font-mono text-xs leading-4",
           active && "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground",
         )}
         style={{ paddingLeft: `min(${10 + visibleDepth * INDENT}px, 30%)` }}
@@ -252,7 +259,6 @@ export function AgentRow({
                 !editing && "relative before:absolute before:inset-x-0 before:-inset-y-1",
               )}
             >
-              <AgentRowWorkingSlot working={working} />
               {!visible && <EyeOff role="img" aria-label={t("hidden")} className="size-3 shrink-0 opacity-60" />}
               {agent.availability?.reason.startsWith("launch_") && (
                 <span className="shrink-0 rounded bg-destructive/15 px-1 text-[9px] text-destructive"
@@ -327,6 +333,7 @@ export function AgentRow({
                 </div>
               </>
             )}
+            <AgentRowWorkingSlot working={working} />
             {!editing && barLabel ? (
               <span
                 role="img"
@@ -334,7 +341,7 @@ export function AgentRow({
                 title={barLabel}
                 data-testid="attention-bar"
                 className={cn(
-                  "pointer-events-none absolute right-[10px] top-1/2 -translate-y-1/2 h-3.5 w-[2.5px] rounded-full",
+                  ATTENTION_BAR_CLASS,
                   offline ? "bg-destructive" : "bg-meiva-sunset-orange",
                 )}
               />
