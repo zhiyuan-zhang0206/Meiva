@@ -556,7 +556,8 @@ async def test_a_focused_hidden_worker_is_listed_by_alias_or_uuid(
 @pytest.mark.parametrize("raw", [b'{"focus":"0"}', b'{"focus":"x"}', b'{"other":1}'])
 async def test_the_roster_refuses_anything_but_a_focus(tmp_path: Path, raw: bytes) -> None:
     writes, fleet = _roster_fixture(tmp_path.resolve())
-    status, _, _ = await _hidden_worker_relay(writes, *fleet.mini, []).live_roster(raw)
+    parent, hidden = fleet.mini
+    status, _, _ = await _hidden_worker_relay(writes, parent, hidden, []).live_roster(raw)
     assert status == 400
 
 
