@@ -3,7 +3,7 @@
 The host runs Claude Code, Codex and Antigravity as Meiva agents with their user-level provider
 homes, and each of those CLIs reads skills only from its own directory. The host therefore
 converges Meiva's built-in skills into those directories itself
-(`services/agent_runner/agent_host/invocation/host_runtime/harness_skills.py`):
+(`services/agent_runner/agent_host/invocation/external/harness_skills.py`):
 
 | Harness | Provider home | Skills directory |
 |---|---|---|

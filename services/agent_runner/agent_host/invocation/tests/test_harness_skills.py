@@ -7,7 +7,7 @@ from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.agent_contract import Harness
 from base.paths import repo_root
-from services.agent_runner.agent_host.invocation.host_runtime.harness_skills import (
+from services.agent_runner.agent_host.invocation.external.harness_skills import (
     MANIFEST_NAME,
     builtin_skills,
     converge_harness_skills,

@@ -28,6 +28,7 @@ from services.agent_runner.tailscale_keeper.keeper import health_extra
 
 from ..agent_message_delivery import AgentMessageDelivery
 from ..agent_message_http import unconfigured_exchange
+from ..external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
 from ..host_boot import HostLocalBoot
 from ..host_local import HostLocalWrites
 from ..host_schedules import HostScheduleEngine
@@ -46,7 +47,6 @@ from .capabilities.schedule_engine import (
     strip_retired_schedule_config,
 )
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
-from .harness_skills import HarnessSkills
 from .interactions.activity import (
     HOST_ACTIVITY_PATH,
     HOST_ATTENTION_FOCUS_PATH,
@@ -77,7 +77,12 @@ from .peer.operator_relay import OperatorRelay, configure_operator_peers
 from .peer.operator_roster import OperatorWorkersPeer
 from .peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
-from .provider_settings import harness_config, harness_configs_for, initial_known_principals
+from .provider_settings import (
+    default_provider_home,
+    harness_config,
+    harness_configs_for,
+    initial_known_principals,
+)
 from .provision import ProvisionedNode, ensure_placement_directory, provision, vault_memory_root
 from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 from .registry.host_registry import HostRegistry
@@ -272,7 +277,10 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         for e in config.agents
     ]
     skills = await asyncio.to_thread(HarnessSkills.load, repo_root())
-    await asyncio.to_thread(skills.prepare_all, process.user_home)
+    await asyncio.to_thread(
+        skills.prepare_all,
+        {h: default_provider_home(h, process.user_home) for h in EXTERNAL_HARNESSES},
+    )
     harness_configs = harness_configs_for(
         config.model_copy(update={"agents": effective}),
         home,

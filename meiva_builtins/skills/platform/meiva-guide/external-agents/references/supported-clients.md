@@ -1,7 +1,7 @@
 # Harness skill directories the host converges into
 
 The Agent Host converges Meiva's built-in skills into the user-level skill directory of each
-external harness it runs (`services/agent_runner/agent_host/invocation/host_runtime/harness_skills.py`;
+external harness it runs (`services/agent_runner/agent_host/invocation/external/harness_skills.py`;
 ownership and failure rules in `docs/skills/external-agent-operator-bridge.md`). This page is
 the evidence for those directories. When a CLI changes its layout, change `_SKILLS_SUBPATH` and
 this table together.

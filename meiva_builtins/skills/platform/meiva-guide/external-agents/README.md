@@ -15,7 +15,7 @@
 
 ## Published copies
 
-The Agent Host converges every built-in skill, this guide included, into the skill directory of each external harness it runs (Claude Code, Codex, Antigravity). It does this on startup and whenever it prepares a harness (`services/agent_runner/agent_host/invocation/host_runtime/harness_skills.py`), so a harness session can read the skills without the Meiva checkout. Cloud clients (Claude Duet, ChatGPT) have no skill directory and get no copy. `references/supported-clients.md` lists those directories with their evidence, the duplicate visibility, and the homes left out.
+The Agent Host converges every built-in skill, this guide included, into the skill directory of each external harness it runs (Claude Code, Codex, Antigravity). It does this on startup and whenever it prepares a harness (`services/agent_runner/agent_host/invocation/external/harness_skills.py`), so a harness session can read the skills without the Meiva checkout. Cloud clients (Claude Duet, ChatGPT) have no skill directory and get no copy. `references/supported-clients.md` lists those directories with their evidence, the duplicate visibility, and the homes left out.
 
 ## Key dependencies
 
@@ -25,4 +25,4 @@ The Agent Host converges every built-in skill, this guide included, into the ski
 - `services/agent_runner/external_mcp/` — the `/mcp` protocol, tool schemas, OAuth, and event hub
 - `services/agent_runner/agent_host/invocation/host_runtime/` — the host-local agent host and its SQLite `host_db`
 - `base/agents/birth/harness.py` — harness availability probe and status model
-- `services/agent_runner/agent_host/invocation/host_runtime/harness_skills.py` — the host's built-in skill convergence into harness homes
+- `services/agent_runner/agent_host/invocation/external/harness_skills.py` — the host's built-in skill convergence into harness homes

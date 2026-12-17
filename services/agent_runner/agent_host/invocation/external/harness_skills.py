@@ -27,8 +27,6 @@ from pydantic import BaseModel, ConfigDict
 from base.api_contracts.agent_contract import Harness
 from base.packages.skills import SkillFormatError, parse_skill_frontmatter
 
-from .config import NodeConfig
-
 _log = logging.getLogger(__name__)
 
 MANIFEST_NAME = ".meiva-skills.json"
@@ -250,7 +248,6 @@ class HarnessSkills:
                 list(report.preserved),
             )
 
-    def prepare_all(self, user_home: Path) -> None:
-        for harness in EXTERNAL_HARNESSES:
-            home = NodeConfig.default_external_provider_home(harness.value, user_home)
+    def prepare_all(self, provider_homes: Mapping[Harness, Path]) -> None:
+        for harness, home in provider_homes.items():
             self.prepare(harness, home)
