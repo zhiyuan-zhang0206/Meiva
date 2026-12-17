@@ -494,7 +494,7 @@ def test_drain_snippet_quiesces_a_host_with_the_current_host_json(tmp_path: Path
 def test_drain_snippet_reports_a_stopped_host_and_refuses_a_broken_config(tmp_path: Path) -> None:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
-        closed = int(probe.getsockname()[1])  # pyright: ignore[reportAny]
+        closed = int(probe.getsockname()[1])
     target = dataclasses.replace(_target(tmp_path), drain_timeout_s=5.0)
     home = Path(target.host_home)
     _written_host_json(home, port=closed)
