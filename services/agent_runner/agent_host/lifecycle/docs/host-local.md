@@ -634,8 +634,10 @@ path) through the shell's stdin with mode `0600`, and never prints, logs or repo
 it. The same cutover removes the retired `operator_peer_grants` and
 `machine_schedule_peer_grants` keys from `host.json` and sets `peer.cluster_token_file`, after checking that the file is
 unchanged since the plan and backing it up to
-`state/backups/cutover-<release>/config/`; a failed health check restores that
-backup together with the previous release. Hosts before and after this change
+`state/backups/cutover-<release>/config/`. It installs the new `host.json` and runs
+the staged release's `host registry import` before it activates the release; a failed
+import, or a failed health check afterwards, restores that backup together with the
+previous release. Hosts before and after this change
 cannot relay to each other, so every host is cut over in the same run.
 
 ## Imported legacy Agent numbers

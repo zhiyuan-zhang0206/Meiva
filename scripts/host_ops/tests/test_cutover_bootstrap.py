@@ -250,6 +250,13 @@ def test_unknown_kind_is_rejected_by_label_guard() -> None:
 def _seed_release_tree(home: Path) -> Path:
     for rel in ("rel-old", "rel-prev"):
         (home / "releases" / rel).mkdir(parents=True)
+    staged_python = home / "releases" / "rel-new" / ".venv" / "bin" / "python"
+    staged_python.parent.mkdir(parents=True)
+    log = shlex.quote(str(home / "registry-import.args"))
+    _ = staged_python.write_text(
+        f'#!/bin/sh\necho "$@" >> {log}\n[ -f {log}.fail ] && exit 1\nexit 0\n'
+    )
+    staged_python.chmod(0o755)
     (home / "current").symlink_to("releases/rel-old")
     (home / "previous").symlink_to("releases/rel-prev")
     (home / "bin").mkdir()
