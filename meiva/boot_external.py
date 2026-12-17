@@ -136,12 +136,15 @@ def own_external_process(environ: Mapping[str, str]) -> OwnedBoot:
     guard_default_logging()
     from base.paths.home import resolve_meiva_home
 
-    machine = environment_machine(environ)
+    # Configuration is read from the launch snapshot; `environ` stays the live mapping the
+    # processes this one starts inherit.
+    launch = dict(environ)
+    machine = environment_machine(launch)
     rng = random.SystemRandom()
     return OwnedBoot(
         machine=machine,
-        clients=process_clients(inputs=ClientInputs.from_environment(environ), machine=machine),
-        clock=environment_clock(environ),
+        clients=process_clients(inputs=ClientInputs.from_environment(launch), machine=machine),
+        clock=environment_clock(launch),
         user_home=Path.home(),
         meiva_home=resolve_meiva_home(),
         environ=environ,

@@ -228,7 +228,10 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
         return None
     from base.paths.home import resolve_meiva_home
 
-    machine = environment_machine(env)
+    # The configuration this process was launched with: later writes to the live environment
+    # (which `environ` still carries for the processes this one starts) do not reconfigure it.
+    launch = dict(env)
+    machine = environment_machine(launch)
     raw_harness = env.get("MEIVA_HARNESS", "").strip()
     harness = Harness(raw_harness) if raw_harness in set(Harness) else Harness.MEIVA
     rng = _new_rng()
@@ -239,9 +242,9 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
             actor=None if schedule_id is None else f"schedule:{int(schedule_id)}",
         ),
         harness=harness,
-        clients=process_clients(inputs=ClientInputs.from_environment(env), machine=machine),
+        clients=process_clients(inputs=ClientInputs.from_environment(launch), machine=machine),
         machine=machine,
-        clock_factory=lambda: environment_clock(env),
+        clock_factory=lambda: environment_clock(launch),
         bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
         user_home=Path.home(),
         meiva_home=resolve_meiva_home(),
