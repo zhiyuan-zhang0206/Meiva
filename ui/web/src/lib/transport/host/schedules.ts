@@ -1,5 +1,6 @@
 import type {
   NodeScheduleScope,
+  NodeScheduleScopeIssue,
   NodeSchedulesSnapshot,
   NodeScheduleTarget,
   ScheduleLogsView,
@@ -139,10 +140,29 @@ function readEntry(value: unknown, fallbackObservedAt?: string): ScheduleSummary
   };
 }
 
+function readScopeIssue(value: unknown): NodeScheduleScopeIssue {
+  const row = asObject(value);
+  const reason = asString(row.reason);
+  if (!reason.trim()) return invalid();
+  return {
+    host: asString(row.host),
+    scope: asScope(row.scope),
+    scope_agent: asNullableString(row.scope_agent),
+    agent_id: asNullableInt(row.agent_id),
+    reason,
+  };
+}
+
 export function readNodeSchedulesSnapshot(value: unknown): NodeSchedulesSnapshot {
   const data = asObject(value);
   const observedAt = asInstant(data.observed_at);
-  if (!Array.isArray(data.schedules) || !Array.isArray(data.unavailable_nodes)) return invalid();
+  if (
+    !Array.isArray(data.schedules) ||
+    !Array.isArray(data.unavailable_nodes) ||
+    !Array.isArray(data.unavailable_scopes)
+  ) {
+    return invalid();
+  }
   const schedules = data.schedules.map((entry) => readEntry(entry, observedAt));
   if (new Set(schedules.map((entry) => entry.schedule_key)).size !== schedules.length) return invalid();
   const unavailableNodes = data.unavailable_nodes.map((node: unknown) => {
@@ -151,7 +171,13 @@ export function readNodeSchedulesSnapshot(value: unknown): NodeSchedulesSnapshot
     return text;
   });
   if (new Set(unavailableNodes).size !== unavailableNodes.length) return invalid();
-  return { observed_at: observedAt, schedules, unavailable_nodes: unavailableNodes };
+  const unavailableScopes = data.unavailable_scopes.map(readScopeIssue);
+  return {
+    observed_at: observedAt,
+    schedules,
+    unavailable_nodes: unavailableNodes,
+    unavailable_scopes: unavailableScopes,
+  };
 }
 
 function readRuns(value: unknown): ScheduleRunView[] {

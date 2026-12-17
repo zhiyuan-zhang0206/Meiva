@@ -67,7 +67,10 @@ work succeeded.
 
 Creating a schedule is the SDK's job (`meiva.schedules.at`, `cron` and `every`); the CLI reads
 and controls existing ones. `meiva schedules ls` prints each schedule's
-key (`host:scope:scope_agent:id`); `get`, `start`, `stop`, `run-now`, `runs` and `logs` take that
-key, and `delete` removes a schedule. CLI help owns exact flag syntax.
+key (`host:scope:scope_agent:id`) and the last line of its last error; a failed script run's
+error carries the end of what the script printed (its traceback), so `runs` shows the cause. `get`, `start`, `stop`, `run-now`, `runs` and `logs` take that
+key, and `delete` removes a schedule. CLI help owns exact flag syntax. On stderr `ls` names
+each host it could not reach and each agent whose schedules it could not list, with the reason
+(an agent database the first start could not import, or one unreadable now).
 After creation, keep the id and read back its trigger, target and next fire.
 Apply the user's existing authorization; ask only for unsettled decisions.

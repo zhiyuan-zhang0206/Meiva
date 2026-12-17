@@ -28,6 +28,7 @@ from base.api_contracts.web.schedules import (
 from base.host.boundary.options import options
 from cli.commands.agents.node_client import open_node_gateway
 
+_ERROR_CELL = 160
 _SCHEDULES = "/api/schedules"
 _RUNS = TypeAdapter(tuple[ScheduleRunView, ...])
 _ERROR = TypeAdapter(dict[str, object])
@@ -125,15 +126,31 @@ def print_schedule(entry: HostScheduleEntry) -> None:
     print(f"  placement:   {placement}")
 
 
+# The last line of an error (a traceback's exception line), bounded for one table cell.
+def _error_line(error: str | None) -> str:
+    if not error:
+        return "-"
+    line = error.strip().splitlines()[-1] if error.strip() else error
+    return line if len(line) <= _ERROR_CELL else line[: _ERROR_CELL - 1] + "…"
+
+
 def _ls(client: httpx.Client) -> None:
     snapshot = HostSchedulesSnapshot.model_validate_json(_checked(client.get(_SCHEDULES)).content)
-    print("key\tname\tenabled\tstatus\tnext")
+    print("key\tname\tenabled\tstatus\tnext\tlast_error")
     for entry in snapshot.schedules:
         nxt = "-" if entry.next_launch_at is None else entry.next_launch_at.isoformat()
-        print(entry.schedule_key, entry.name, entry.enabled, entry.status, nxt, sep="\t")
+        error = _error_line(entry.last_error)
+        print(entry.schedule_key, entry.name, entry.enabled, entry.status, nxt, error, sep="\t")
     if snapshot.unavailable_nodes:
         unreachable = ", ".join(snapshot.unavailable_nodes)
         print(f"meiva schedules: not listed, unreachable: {unreachable}", file=sys.stderr)
+    for issue in snapshot.unavailable_scopes:
+        scope = (
+            issue.scope
+            if issue.scope_agent is None
+            else f"agent {issue.agent_id or issue.scope_agent}"
+        )
+        print(f"meiva schedules: {issue.host} {scope} not listed: {issue.reason}", file=sys.stderr)
 
 
 def _get(client: httpx.Client, target: HostScheduleTarget) -> None:

@@ -422,6 +422,13 @@ export interface components {
             placement_reason?: string | null;
         };
         HostScheduleScope: "machine" | "local_agent" | "external";
+        HostScheduleScopeIssue: {
+            host: string;
+            scope: components["schemas"]["HostScheduleScope"];
+            scope_agent?: string | null;
+            agent_id?: number | null;
+            reason: string;
+        };
         HostScheduleTarget: {
             host: string;
             scope: components["schemas"]["HostScheduleScope"];
@@ -432,6 +439,7 @@ export interface components {
             observed_at: string;
             schedules: components["schemas"]["HostScheduleEntry"][];
             unavailable_nodes: string[];
+            unavailable_scopes: components["schemas"]["HostScheduleScopeIssue"][];
         };
         HostTurnActivity: {
             agents: number;

@@ -27,5 +27,6 @@
   "scopeBuiltin": "Built-in",
   "scopePlugin": "Plugin · {plugin}",
   "scopeAgentId": "Agent #{id}",
-  "unavailableHosts": "Some hosts are unreachable: {hosts}"
+  "unavailableHosts": "Some hosts are unreachable: {hosts}",
+  "unavailableScope": "Schedules of {host} {scope} are not listed: {reason}"
 }

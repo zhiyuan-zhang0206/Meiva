@@ -32,6 +32,7 @@ from .store import (
     read_schedules,
     recent_runs,
     running_runs,
+    set_last_error,
     set_schedule_enabled,
     start_run,
 )
@@ -50,6 +51,9 @@ RESCAN: Final[timedelta] = timedelta(minutes=5)
 _IDLE: Final[float] = 30.0
 SCRIPT_FILE: Final[str] = "schedule.py"
 LOG_FILE: Final[str] = "latest.log"
+# How much of a failed run's output (`latest.log`) its error carries.
+_FAILURE_TAIL_LINES: Final[int] = 20
+_FAILURE_TAIL_BYTES: Final[int] = 2000
 
 
 class ScheduleNotFoundError(LookupError): ...
@@ -94,6 +98,18 @@ type RegisterProcess = Callable[[int, int, datetime], None]
 class _Run:
     process: subprocess.Popen[bytes]
     deadline: datetime
+
+
+def _log_tail(path: Path) -> str:
+    try:
+        with path.open("rb") as stream:
+            size = stream.seek(0, os.SEEK_END)
+            _ = stream.seek(max(0, size - _FAILURE_TAIL_BYTES))
+            raw = stream.read()
+    except OSError:
+        return ""
+    lines = raw.decode("utf-8", errors="replace").strip().splitlines()
+    return "\n".join(lines[-_FAILURE_TAIL_LINES:])
 
 
 def operation_key(scope: ScheduleScope, schedule_id: int, nominal: datetime) -> str:
@@ -328,8 +344,22 @@ class HostScheduleEngine:
                 os.killpg(run.process.pid, signal.SIGKILL)
             _ = run.process.wait()
             del self._runs[key]
+            failed = verdict.state is RunState.FAILED
+            error = self._failure(key[0], verdict.error or "failed") if failed else verdict.error
             with self.databases.node_transaction(write=True) as conn:
-                finish_run(conn, key[0], key[1], state=verdict.state, error=verdict.error, now=now)
+                finish_run(conn, key[0], key[1], state=verdict.state, error=error, now=now)
+                if failed and error is not None:
+                    set_last_error(conn, key[0], error=error, now=now)
+
+    # meiva:note
+    # A failed run's error carries the end of what the script printed (its traceback goes to
+    # `latest.log`), bounded, so `meiva schedules get` and `runs` show the real cause and the
+    # host log names it too, not only an exit status.
+    def _failure(self, schedule_id: int, verdict: str) -> str:
+        tail = _log_tail(self.launch.work_root / str(schedule_id) / LOG_FILE)
+        error = verdict if not tail else f"{verdict}: {tail}"
+        _log.warning("Schedule %s run failed: %s", schedule_id, error)
+        return error
 
     def running_slot(self, pid: int) -> tuple[int, datetime] | None:
         with self._lock:

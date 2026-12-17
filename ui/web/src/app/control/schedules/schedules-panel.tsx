@@ -132,6 +132,7 @@ export function SchedulesPanel({
 
   const schedules = snapshot?.schedules;
   const unavailableNodes = snapshot?.unavailable_nodes ?? [];
+  const unavailableScopes = snapshot?.unavailable_scopes ?? [];
   const registered = (schedules ?? []).filter(
     (schedule) => schedule.status !== "completed" && schedule.status !== "cancelled",
   );
@@ -172,6 +173,20 @@ export function SchedulesPanel({
           {t("unavailableHosts", { hosts: unavailableNodes.join(", ") })}
         </p>
       )}
+
+      {unavailableScopes.map((issue) => (
+        <p
+          key={`${issue.host}:${issue.scope}:${issue.scope_agent ?? ""}`}
+          role="status"
+          className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          {t("unavailableScope", {
+            host: issue.host,
+            scope: issue.scope_agent == null ? issue.scope : `#${issue.agent_id ?? issue.scope_agent}`,
+            reason: issue.reason,
+          })}
+        </p>
+      ))}
 
       {shown.length === 0 ? (
         <p className="text-xs text-muted-foreground py-4 text-center">{t("noSchedules")}</p>

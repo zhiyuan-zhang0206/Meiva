@@ -9,8 +9,10 @@ from uuid import UUID
 
 from services.agent_runner.agent_host.invocation.host_schedules.legacy_import import (
     BACKUP_SUFFIX,
-    import_due,
+    PendingImport,
     import_legacy_schedules,
+    pending_import,
+    read_import_failures,
 )
 from services.agent_runner.agent_host.invocation.host_schedules.store import read_schedules
 
@@ -111,7 +113,7 @@ def _import_every_store(tmp_path: Path) -> tuple[Path, Path, Path]:
     workspace.mkdir()
     _ = (workspace / "state.json").write_text("{}")
 
-    assert import_due(host_db)
+    assert pending_import(host_db) == PendingImport(first=True, failed=frozenset())
     import_legacy_schedules(
         host_db,
         "mini",
@@ -121,7 +123,7 @@ def _import_every_store(tmp_path: Path) -> tuple[Path, Path, Path]:
         darwin=False,
         now=_NOW,
     )
-    assert not import_due(host_db)
+    assert pending_import(host_db) is None
     return host_db, agent_db, empty_db
 
 
@@ -162,22 +164,54 @@ def test_each_imported_database_keeps_a_backup_and_loses_its_legacy_tables(
     assert not empty_db.with_name(empty_db.name + BACKUP_SUFFIX).exists()
 
 
-def test_an_agent_database_that_cannot_be_imported_is_left_as_it_was(tmp_path: Path) -> None:
-    host_db = tmp_path / "host.db"
-    _legacy_db(host_db, [])
-    agent_db = tmp_path / "agent.db"
-    _legacy_db(agent_db, [(3, "script", _definition(3, wake=False))])
-
+def _import(host_db: Path, agents: list[tuple[UUID, Path]], tmp_path: Path) -> None:
     import_legacy_schedules(
         host_db,
         "mini",
-        [(_OWNER, agent_db)],
+        agents,
         legacy_workspace=None,
         work_root=tmp_path / "node-schedules",
         darwin=False,
         now=_NOW,
     )
 
+
+def test_an_agent_database_that_cannot_be_imported_is_left_as_it_was_and_recorded(
+    tmp_path: Path,
+) -> None:
+    host_db = tmp_path / "host.db"
+    _legacy_db(host_db, [])
+    agent_db = tmp_path / "agent.db"
+    _legacy_db(agent_db, [(3, "script", _definition(3, wake=False))])
+
+    _import(host_db, [(_OWNER, agent_db)], tmp_path)
+
     assert "host_schedule_definitions" in _tables(agent_db)
     assert "schedules" not in _tables(agent_db)
-    assert not import_due(host_db)
+    assert read_import_failures(host_db) == ((_OWNER, "an agent schedule only delivers a message"),)
+    assert pending_import(host_db) == PendingImport(first=False, failed=frozenset({_OWNER}))
+
+
+def test_a_repaired_agent_database_is_imported_on_the_next_start(tmp_path: Path) -> None:
+    host_db = tmp_path / "host.db"
+    _legacy_db(host_db, [])
+    agent_db = tmp_path / "agent.db"
+    _legacy_db(agent_db, [(3, "script", _definition(3, wake=False))])
+    _import(host_db, [(_OWNER, agent_db)], tmp_path)
+    still_broken = tmp_path / "other.db"
+    _legacy_db(still_broken, [(4, "script", _definition(4, wake=False))])
+    other = UUID(int=9)
+    _import(host_db, [(other, still_broken)], tmp_path)
+
+    # The operator repairs the database: the script row becomes a message.
+    with closing(sqlite3.connect(agent_db)) as conn:
+        _ = conn.execute(
+            "UPDATE host_schedule_definitions SET definition_json = ?",
+            (_definition(3, wake=True),),
+        )
+        conn.commit()
+    _import(host_db, [(_OWNER, agent_db), (other, still_broken)], tmp_path)
+
+    with closing(sqlite3.connect(agent_db)) as conn:
+        assert [row.id for row in read_schedules(conn)] == [3]
+    assert [agent for agent, _ in read_import_failures(host_db)] == [other]
