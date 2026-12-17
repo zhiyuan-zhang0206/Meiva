@@ -36,9 +36,6 @@ rendering and absence of an evidence directory, then synthetic guest records to
 check grant verdicts. They do not build a VM or establish real desktop grants.
 Dry-run still resolves the commit through a read-only Git query.
 
-### Startup / Deployment / Multi-host
-- `entrypoints/agent.py` submits a root-agent spawn request to the configured API.
-
 ## Key Dependencies
 
 - [CLI](../../cli/docs/cli.md) — the `meiva` operator CLI. Hosts are deployed by the agent-host deployer (`python -m scripts.host_ops.host_deploy --help`).

@@ -46,6 +46,7 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.telemetry.delivery.pipeline import EventPipeline
 from base.telemetry.delivery.state import SDK_PROCESS
 from meiva.mcps import McpClients
+from meiva.mcps.config import MCP_CONNECT_TIMEOUT_SECONDS
 from meiva.sdk_surface import meiva_module, process_context
 from meiva.sdk_surface.installation import NO_SURFACE, SdkSurface
 from meiva.sdk_surface.process_context import ContextOutsideProcessError
@@ -109,11 +110,6 @@ class ClientInputs:
             otlp_endpoint=lambda: config.view.observability.telemetry_otlp_endpoint,
             mcp_connect_timeout_seconds=lambda: config.view.sandbox.mcp_connect_timeout_seconds,
         )
-
-
-# meiva:note
-# How long an SDK process waits for an MCP server to connect.
-MCP_CONNECT_TIMEOUT_SECONDS = 60.0
 
 
 # meiva:note
