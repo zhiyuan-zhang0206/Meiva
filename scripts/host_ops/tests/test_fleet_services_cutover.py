@@ -47,6 +47,10 @@ _RAW: dict[str, object] = {
 }
 
 
+def _memory() -> dict[str, object]:
+    return TypeAdapter(dict[str, object]).validate_python(_RAW["memory"])
+
+
 def _services() -> FleetServices:
     return parse_services(_RAW, _HOSTS)
 
@@ -101,14 +105,14 @@ def test_parse_services_is_optional_and_closed() -> None:
     for bad in (
         {"lgtm_host": "nowhere"},
         {"lgtm_host": "air", "extra": 1},
-        {"memory": {**_RAW["memory"], "search_host": "ghost"}},  # pyright: ignore[reportArgumentType]
+        {"memory": {**_memory(), "search_host": "ghost"}},
     ):
         with pytest.raises(ValueError, match=r"fleet host|Unknown keys"):
             _ = parse_services(bad, _HOSTS)
 
 
 def test_remote_indexer_requires_search_address() -> None:
-    memory = {**_RAW["memory"], "indexer_host": "studio"}  # pyright: ignore[reportArgumentType]
+    memory = {**_memory(), "indexer_host": "studio"}
     with pytest.raises(ValueError, match="search_address"):
         _ = parse_services({"memory": memory}, _HOSTS)
 
