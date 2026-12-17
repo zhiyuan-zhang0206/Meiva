@@ -1,15 +1,9 @@
 "use client";
 
-import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
 
-import { useApi } from "../transport/transport-context";
-import { useAgentReconcile } from "../agents/agent-reconcile";
-import { useAgentReadRepair } from "../agents/use-agent-read-repair";
-import { CONVERSATION_RETENTION_MS } from "../layout/switch-budget";
-import type { SystemEvent, TokenUsageResponse } from "../contracts/types";
-import type { ConnectionEvent } from "../transport/useEventStream";
-import { useAgentEventStream } from "../transport/useEventStream";
+import type { TokenUsageResponse } from "../contracts/types";
 
 export interface TokenUsageState {
   contextTokens: number;
@@ -22,91 +16,6 @@ export interface TokenUsageState {
    *  (cold key, no cached value): the composer shows its loading ghost in the
    *  readout slot instead of collapsing it to a blank spacer. */
   contextPending: boolean;
-}
-
-export function useTokenUsage(
-  agentId: number | null,
-  showError: (msg: string) => void,
-): TokenUsageState {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  const { isVisible } = useAgentReadRepair("token-usage", agentId);
-  const { requestReconcile } = useAgentReconcile(agentId);
-  const seenParseErrors = useRef<Set<string>>(new Set());
-
-  // -- React Query: token-usage snapshot, cached by agentId --
-  const tokenQuery = useQuery({
-    queryKey: ["token-usage", agentId] as const,
-    queryFn: ({ signal }) => {
-      if (agentId === null) throw new Error("A token read requires an agent");
-      return api.getTokenUsage(agentId, signal);
-    },
-    enabled: agentId !== null && isVisible,
-    // A retained snapshot is also fresh (an earlier task batch 2): a switch back
-    // seeds from cache (the layout effect below) and fires no read of its
-    // own — RQ auto-reads a key switch only when the target key is stale.
-    // The one refresh is the re-attach reconcile (agent-reconcile.ts).
-    staleTime: CONVERSATION_RETENTION_MS,
-    gcTime: CONVERSATION_RETENTION_MS,
-    refetchOnMount: false,
-    // A transient checkpoint read failure (gateway restart / DB reconnect
-    // window) is served as 0/0 by the backend — the SSE token_usage push
-    // refreshes the UI only while the agent is actually working, so an idle
-    // agent's context bar would stay hidden after a refresh that landed in
-    // the window. Retry with backoff: 1+2+4+8+16s covers a rollout (~30s)
-    // and recovers the bar instead of leaving it at 0.
-    retry: 5,
-    retryDelay: (attempt) => 2 ** attempt * 1000,
-  });
-
-  useEffect(() => { seenParseErrors.current.clear(); }, [agentId]);
-
-  const onEvent = useCallback(
-    (event: SystemEvent) => {
-      if (event.role !== "token_usage" || agentId === null || event.agent_id !== agentId) return;
-      queryClient.setQueryData<TokenUsageResponse>(["token-usage", agentId], (current) => ({
-        input_tokens: event.input_tokens,
-        output_tokens: event.output_tokens,
-        reasoning_tokens: event.reasoning_tokens ?? 0,
-        max_input_tokens: current?.max_input_tokens ?? 0,
-        soft_compact_tokens: current?.soft_compact_tokens ?? 0,
-        hard_compact_tokens: current?.hard_compact_tokens ?? 0,
-      }));
-    },
-    [agentId, queryClient],
-  );
-
-  // The runtime timeline pool owns connection status. Report parse
-  // errors here to surface token_usage schema drift.
-  const onConnectionEvent = useCallback(
-    (ev: ConnectionEvent) => {
-      switch (ev.type) {
-        case "open":
-          // The shared composed reconcile refreshes this snapshot (and the
-          // other two conversation models) with one request on re-attach.
-          requestReconcile();
-          return;
-        case "parse-failed": {
-          const key = String(ev.error);
-          if (seenParseErrors.current.has(key)) return;
-          seenParseErrors.current.add(key);
-          showError(`Token usage SSE parse failed: ${key}`);
-          return;
-        }
-        case "reconnecting":
-        case "closed":
-          return;
-      }
-    },
-    [requestReconcile, showError],
-  );
-
-  useAgentEventStream(onEvent, onConnectionEvent);
-
-  // Cold-key pending: the readout's loading grace — see TokenUsageState.
-  const contextPending = agentId != null && tokenQuery.isPending;
-
-  return tokenUsageState(tokenQuery.data, contextPending);
 }
 
 export function useTokenUsageSnapshot(agentId: number): TokenUsageState {

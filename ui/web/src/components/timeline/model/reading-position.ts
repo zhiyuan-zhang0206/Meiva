@@ -221,10 +221,10 @@ export function rememberTimelineExpansion(key: string | undefined, value: Readin
 
 
 export function timelineReadingKey(
-  agentId: number | null, frozenChat: boolean, ready: boolean, manifestSha256?: string,
+  agentId: number | null, ready: boolean, manifestSha256?: string,
 ): string | undefined {
-  if (agentId === null || (frozenChat && !ready)) return undefined;
-  if (frozenChat && manifestSha256 !== undefined) return `frozen-chat:${manifestSha256}:${agentId}`;
+  if (agentId === null || !ready) return undefined;
+  if (manifestSha256 !== undefined) return `frozen-chat:${manifestSha256}:${agentId}`;
   return String(agentId);
 }
 

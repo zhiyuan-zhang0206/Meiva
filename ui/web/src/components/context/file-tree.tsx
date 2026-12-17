@@ -10,7 +10,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { sameFile, useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { cn } from "@/lib/format/utils";
-import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
+import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { useApi } from "@/lib/transport/transport-context";
 import type { HostWorkspace } from "@/lib/transport/frozen-chat/live";
 
@@ -95,48 +95,6 @@ function TreeFolder({ scope, path, depth }: {
         <li style={indent} className="py-1 text-[10px] text-muted-foreground">{t("filesTruncated", { count: listing.data.entries.length })}</li>
       ) : null}
     </ul>
-  );
-}
-
-// meiva:note
-// The workspace as a tree beside the open file. It starts at this conversation's agent; typing
-// another agent's number browses that agent's workspace, with the same read access as opening a
-// linked file. Files open in this conversation's tabs.
-// meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function FileTree({ agentId, workspaceAgentId, onWorkspaceChange }: {
-  agentId: number;
-  workspaceAgentId: number;
-  onWorkspaceChange: (agentId: number) => void;
-}) {
-  const t = useTranslations("toUser");
-  const [draft, setDraft] = useState(String(workspaceAgentId));
-  return (
-    <nav data-testid="file-tree" aria-label={t("filesWorkspace", { id: workspaceAgentId })} className={cn("w-56 shrink-0 border-r", MIN_H_0, FLEX, FLEX_COL)}>
-      <form
-        className={cn("relative h-8 shrink-0 items-center gap-1 px-2 text-[11px] text-muted-foreground", BAR_DIVIDER_CLASS, FLEX)}
-        onSubmit={(event) => {
-          event.preventDefault();
-          const id = Number(draft.replace(/^#/, ""));
-          if (Number.isInteger(id) && id > 0) onWorkspaceChange(id);
-          else setDraft(String(workspaceAgentId));
-        }}
-      >
-        <span aria-hidden>#</span>
-        <input
-          aria-label={t("filesSwitchWorkspace")}
-          inputMode="numeric"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={() => setDraft(String(workspaceAgentId))}
-          className="w-16 bg-transparent font-mono text-foreground outline-none"
-        />
-      </form>
-      <ScrollArea className={cn(FLEX_1, MIN_H_0)}>
-        <div className="py-1">
-          <TreeFolder key={workspaceAgentId} scope={{ kind: "hosted", agentId, workspaceAgentId }} path={undefined} depth={0} />
-        </div>
-      </ScrollArea>
-    </nav>
   );
 }
 

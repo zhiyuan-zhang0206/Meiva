@@ -4,7 +4,6 @@ import { QueryCache, QueryClient, QueryClientProvider, useQueryClient } from "@t
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { AppUpdateBanner } from "@/components/app/app-settings";
-import { AppConnectionBanner } from "@/components/connection/app-connection-banner";
 import { ThemeColorSync } from "@/components/shell/theme-color-sync";
 import { ToastHost } from "@/components/notifications/toast";
 import { MessagesProvider } from "@/i18n/messages-provider";
@@ -15,7 +14,7 @@ import { browser as systemBrowser } from "@/lib/browser/system-browser";
 import type { AppNavigation } from "@/lib/browser/navigation/navigation";
 import { NavigationProvider } from "@/lib/browser/navigation/navigation-provider";
 import { SystemNavigationProvider } from "@/lib/browser/navigation/system-navigation";
-import { API_BASE, ApiError, api } from "@/lib/transport/api";
+import { API_BASE, ApiError } from "@/lib/transport/api";
 import { normalizeThemeMode, type ThemeMode, type ThemeRuntime } from "@/lib/layout/theme-runtime";
 import type { Api } from "@/lib/transport/api";
 import { useDocumentVisible } from "@/lib/layout/use-document-visible";
@@ -46,9 +45,6 @@ import { SETTINGS_QUERY_KEY, useUserSettings } from "@/lib/state/use-user-settin
 // The fold owner (useFoldOwner inside EventStreamProvider) is the single root
 // writer folding SSE into the query caches. The all-events, high-frequency
 // stream stays scoped to the conversation view (page.tsx).
-//
-// AppConnectionBanner also rides that connection here at the root, so
-// disconnect/recovery chrome protects every page, not just the home view.
 export function createQueryClient(): QueryClient {
   return new QueryClient({
     queryCache: new QueryCache({
@@ -103,19 +99,17 @@ function RootContexts({
   client,
   hub,
   browser,
-  frozenChat,
 }: {
   children: React.ReactNode;
   nonce?: string;
   client: Api;
   hub: StreamHub;
   browser: Browser;
-  frozenChat: boolean;
 }) {
   const wallNow = useCallback(() => hub.transport.wallNow(), [hub]);
   return (
     <BrowserProvider browser={browser}>
-      <ApiProvider api={client} frozenChat={frozenChat}>
+      <ApiProvider api={client}>
         <StreamHubProvider hub={hub}>
           <WallClockProvider wallNow={wallNow}>
             <RuntimeTimelinePoolProvider>
@@ -153,20 +147,18 @@ export function Providers({
   children,
   nonce,
   theme,
-  client = api,
+  client,
   hub,
   browser = systemBrowser,
   navigation,
-  frozenChat = false,
 }: {
   children: React.ReactNode;
   nonce?: string;
   theme: ThemeRuntime;
-  client?: Api;
+  client: Api;
   hub?: StreamHub;
   browser?: Browser;
   navigation?: AppNavigation;
-  frozenChat?: boolean;
 }) {
   const [queryClient] = useState(() => createQueryClient());
   const clearSession = useCallback(() => {
@@ -174,9 +166,9 @@ export function Providers({
     useStore.getState().setActiveId(null);
   }, [queryClient]);
   // meiva:note
-  // Telemetry uses the legacy transport singleton. A frozen Chat session has no legacy connection.
+  // The host serves no frontend telemetry sink, so the pipeline stays disabled.
   // meiva:link ui/web/src/docs/frontend.md
-  useLayoutEffect(() => initTelemetry(frozenChat ? null : systemBrowser), [frozenChat]);
+  useLayoutEffect(() => initTelemetry(null), []);
   // meiva:note
   // What rides at the root, and why each is here rather than on a page: the theme colour sync,
   // the navigation timing report, the connection banner, the toast host (an error must reach the
@@ -192,15 +184,14 @@ export function Providers({
   );
   return (
     <NavigationRoot navigation={navigation}>
-      <RootContexts nonce={nonce} client={client} hub={streamHub} browser={browser} frozenChat={frozenChat}>
+      <RootContexts nonce={nonce} client={client} hub={streamHub} browser={browser}>
         <QueryClientProvider client={queryClient}>
-          <AuthProvider onSessionEnd={frozenChat ? clearSession : undefined}>
-            <RootEventStreams snapshotOnly={frozenChat}>
+          <AuthProvider onSessionEnd={clearSession}>
+            <RootEventStreams>
               <theme.Provider nonce={nonce}>
                 <MessagesProvider>
                   <ThemedSlots theme={theme} />
                   <NavTimingReporter />
-                  {!frozenChat && <AppConnectionBanner />}
                   <AppUpdateBanner />
                   {children}
                   <ToastHost />
@@ -214,7 +205,10 @@ export function Providers({
   );
 }
 
-function RootEventStreams({ children, snapshotOnly }: { children: React.ReactNode; snapshotOnly: boolean }) {
+// meiva:note
+// The host transport has no gateway event stream: conversations read the host's own live
+// stream, so the root SSE runtime stays snapshot-only and never opens a connection.
+function RootEventStreams({ children }: { children: React.ReactNode }) {
   const { status: authStatus } = useAuth();
   const isVisible = useDocumentVisible();
   const activeId = useStore((state) => legacyConversationId(state.activeId));
@@ -223,7 +217,7 @@ function RootEventStreams({ children, snapshotOnly }: { children: React.ReactNod
   const runtime = {
     authStatus,
     isVisible,
-    snapshotOnly,
+    snapshotOnly: true,
     activeId,
     reconnectNonce,
     bumpReconnect,

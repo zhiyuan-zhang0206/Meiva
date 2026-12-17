@@ -7,18 +7,17 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import type { AgentUuid, LiveWorkspaceDocumentKind } from "../contracts/types";
 import { ApiError } from "../transport/api";
 import type { LiveContinuationView } from "../transport/transport-context";
-import { useApi, useFrozenChat } from "../transport/transport-context";
+import { useApi } from "../transport/transport-context";
 
 export function useToUser(agentId: number | null, files: string[] = []) {
   const client = useApi();
-  const frozenChat = useFrozenChat();
   return useQuery({
     queryKey: files.length ? ["to-user", agentId, ...files] : ["to-user", agentId],
     queryFn: ({ signal }) => {
       if (agentId == null) throw new Error("To user requires an agent");
       return client.getToUser(agentId, signal, files);
     },
-    enabled: agentId != null && (!frozenChat || files.length === 0),
+    enabled: agentId != null && files.length === 0,
     staleTime: Infinity,
     retry: false,
     refetchOnMount: "always",

@@ -31,14 +31,13 @@ import {
   TIMELINE_WIDTH_PX_STEP,
 } from "@/lib/timeline/timeline-width";
 import { useStore } from "@/lib/state/store";
-import { useApi, useFrozenChat } from "@/lib/transport/transport-context";
+import { useApi } from "@/lib/transport/transport-context";
 
 import { ModelPickerSection } from "./_model_picker";
 import { RadioRow, SettingsSection, SliderRow, ToggleRow } from "./_rows";
 
 export default function DisplayPanel() {
   const client = useApi();
-  const live = useFrozenChat();
   const showHiddenLiveAgents = useStore((s) => s.showHiddenLiveAgents);
   const setShowHiddenLiveAgents = useStore((s) => s.setShowHiddenLiveAgents);
   const t = useTranslations("displaySettings");
@@ -75,8 +74,8 @@ export default function DisplayPanel() {
           icon={EyeOff}
           label={t("showHiddenAgents")}
           description={t("showHiddenAgentsDesc")}
-          value={live ? showHiddenLiveAgents : settings["display.show_hidden_agents"] === true}
-          onChange={(value) => live ? setShowHiddenLiveAgents(value) : setSetting("display.show_hidden_agents", value)}
+          value={showHiddenLiveAgents}
+          onChange={setShowHiddenLiveAgents}
         />
       </SettingsSection>
 

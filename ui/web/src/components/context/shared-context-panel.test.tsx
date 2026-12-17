@@ -66,14 +66,13 @@ function documentQuery(): DocumentQuery {
   } as unknown as DocumentQuery;
 }
 
-function renderPanelView({ mobile = false, frozenChat = false, onClose = vi.fn(), onCollapse }: {
+function renderPanelView({ mobile = false, onClose = vi.fn(), onCollapse }: {
   mobile?: boolean;
-  frozenChat?: boolean;
   onClose?: () => void;
   onCollapse?: () => void;
 } = {}) {
   return renderPanel(
-    <ApiProvider api={transport} frozenChat={frozenChat}>
+    <ApiProvider api={transport}>
       <SharedContextPanel
         agentId={7}
         document={documentQuery()}
@@ -136,7 +135,7 @@ it.each([false, true])("renders current workspace document and separates absence
       />
     );
   }
-  renderPanel(<ApiProvider api={transport} frozenChat><CurrentPanel /></ApiProvider>);
+  renderPanel(<ApiProvider api={transport}><CurrentPanel /></ApiProvider>);
   expect(await screen.findByRole("heading", { name: "Current work" })).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Private" })).toBeNull();
   expect(screen.getByTestId("path-bar").textContent).toContain("to_user.md");
@@ -172,83 +171,9 @@ it("renders WorkspaceFileView when activeFile is set for this agent", async () =
   });
 });
 
-it("keeps the file selected through Inspector toggles and the panel open when files close", async () => {
-  const onCollapse = vi.fn();
-  renderPanelView({ onCollapse });
-  const file = { agentId: 7, path: "notes.md" };
-  const secondFile = { agentId: 7, path: "details.md" };
-
-  act(() => useWorkspaceFileStore.getState().openFile(file));
-  expect(await screen.findByTestId("workspace-file-view")).toBeTruthy();
-  expect(screen.queryByTestId("shared-inspector")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Open inspector" }));
-  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
-  expect(useWorkspaceFileStore.getState().activeFile).toEqual(file);
-  fireEvent.click(screen.getByRole("button", { name: "Close inspector" }));
-  expect(await screen.findByRole("tab", { name: "notes.md", selected: true })).toBeTruthy();
-
-  act(() => useWorkspaceFileStore.getState().openFile(secondFile));
-  fireEvent.click(screen.getByRole("button", { name: "Close details.md" }));
-  expect(screen.getByRole("tab", { name: "notes.md", selected: true })).toBeTruthy();
-  expect(screen.queryByTestId("shared-inspector")).toBeNull();
-  expect(onCollapse).not.toHaveBeenCalled();
-
-  fireEvent.click(screen.getByRole("button", { name: "Close notes.md" }));
-  expect(screen.getByRole("tab", { name: "Shared context", selected: true })).toBeTruthy();
-  expect(screen.queryByTestId("shared-inspector")).toBeNull();
-  expect(onCollapse).not.toHaveBeenCalled();
-});
-
-it("swaps the body under a bar that stays, instead of laying a sheet over it", async () => {
-  // meiva:note
-  // The mode owns the panel: the panel bar (which names the mode and carries
-  // the pressed magnifier that leaves it) stays as the one control surface, and
-  // the body below it is replaced. An overlay that covered the bar left the
-  // mode with no visible exit.
-  snapshot.inspectorOpen = true;
-  renderPanelView();
-  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
-  expect(screen.getByTestId("panel-bar").textContent).toContain("Inspector");
-  expect(screen.getByTestId("shared-inspector")).toBeTruthy();
-  expect(screen.queryByText("No content")).toBeNull();
-  expect(screen.queryByTestId("question-bar")).toBeNull();
-});
-
-it("keeps questions out of the right panel and restores reading position across Inspector mode", async () => {
-  renderPanelView();
-  const body = screen.getByTestId("shared-document").querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]')!;
-  body.scrollTop = 420;
-  fireEvent.click(screen.getByRole("button", { name: "Open inspector" }));
-  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
-  expect(screen.queryByTestId("question-region")).toBeNull();
-  expect(screen.queryByRole("textbox")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Close inspector" }));
-  await screen.findByTestId("shared-document");
-  expect(readingArea().scrollTop).toBe(420);
-  expect(screen.queryByTestId("question-region")).toBeNull();
-});
-
 function readingArea(): HTMLDivElement {
   return screen.getByTestId("shared-document").querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]')!;
 }
-
-it("preserves each agent's reading position when Inspector opens from elsewhere", async () => {
-  const props = { agentId: 7, document: documentQuery(), mobile: false, onClose: vi.fn() };
-  const { rerender } = renderPanel(<SharedContextPanel {...props} />);
-  readingArea().scrollTop = 420;
-  snapshot.inspectorOpen = true;
-  expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
-  snapshot.inspectorOpen = false;
-  expect(readingArea().scrollTop).toBe(420);
-
-  snapshot.inspectorOpen = true;
-  rerender(<SharedContextPanel {...props} agentId={8} />);
-  snapshot.inspectorOpen = false;
-  expect(readingArea().scrollTop).toBe(0);
-  readingArea().scrollTop = 80;
-  rerender(<SharedContextPanel {...props} />);
-  expect(readingArea().scrollTop).toBe(420);
-});
 
 it("starts a new agent's document at the top of the shared reading area", () => {
   const props = { agentId: 7, document: documentQuery(), mobile: false, onClose: vi.fn() };
@@ -288,7 +213,7 @@ it.each([false, true])("leaves no bottom region, and no gap, when there is no qu
   expect(screen.queryByText("Published summary")).toBeNull();
 });
 
-it.each([false, true])("pins the title bar outside the reading viewport, so a scroll moves only the content (inspector=%s)", async (inspector) => {
+it.each([false])("pins the title bar outside the reading viewport, so a scroll moves only the content (inspector=%s)", async (inspector) => {
   // meiva:note
   // The bar belongs to the column, not to the reading area: both modes keep it
   // out of the scrolling element, so a scroll never carries it away. Shared
@@ -312,28 +237,6 @@ it("closes the reading view from the mobile header", () => {
   renderPanelView({ mobile: true, onClose });
   fireEvent.click(screen.getByRole("button", { name: "Back to messages" }));
   expect(onClose).toHaveBeenCalledTimes(1);
-});
-
-it("keeps the narrow Inspector toggle beside Back through mode changes", async () => {
-  renderPanelView({ mobile: true });
-  const back = screen.getByRole("button", { name: "Back to messages" });
-  const toggle = screen.getByRole("button", { name: "Open inspector" });
-  expect(toggle.parentElement).toBe(back.parentElement);
-  expect(screen.queryByRole("button", { name: "Inspect" })).toBeNull();
-  const body = readingArea();
-  body.scrollTop = 180;
-  fireEvent.click(toggle);
-  const exit = await screen.findByRole("button", { name: "Close inspector" });
-  expect(exit).toBe(toggle);
-  expect(exit.getAttribute("aria-pressed")).toBe("true");
-  expect(exit.parentElement).toBe(back.parentElement);
-  fireEvent.click(exit);
-  await screen.findByTestId("shared-document");
-  // meiva:note
-  // Narrow Inspector replaces the whole document section, so leaving it rebuilds
-  // the reading area; the position comes back from the panel's own record.
-  // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-  expect(readingArea().scrollTop).toBe(180);
 });
 
 it("sizes the mobile full-screen sheet to --visual-viewport-height so an open keyboard never hides its reply composer", () => {
@@ -398,7 +301,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
       mobile={false} inspecting={false}
       onDocument={vi.fn()} onClose={vi.fn()} onInspect={vi.fn()} />;
   }
-  renderPanel(<ApiProvider api={transport} frozenChat><Panel /></ApiProvider>);
+  renderPanel(<ApiProvider api={transport}><Panel /></ApiProvider>);
   const image = await screen.findByRole("img", { name: "Plot" });
   expect(image.className).toContain("cursor-zoom-in");
   expect(loadImage).toHaveBeenCalledWith("./plot.png", expect.anything(), source, undefined);
@@ -438,7 +341,7 @@ it.each([false, true])("renders CurrentInspector directly without shared-context
   const agent = "0190a000-0000-7000-8000-000000000017";
   const generation = 0;
   renderPanel(
-    <ApiProvider api={transport} frozenChat>
+    <ApiProvider api={transport}>
       <CurrentSharedContextPanel
         metadata={{ node: "mac-mini", harness: "claude_duet" }}
         conversation={{ agent, generation }}

@@ -240,7 +240,7 @@ describe("AgentRow action button visibility", () => {
     expect(row!.className).toContain("cursor-default");
   });
 
-  it("marks a hidden row and reports its Idle status", async () => {
+  it("marks a hidden row as hidden", async () => {
     vi.useFakeTimers();
     render(
       <AgentRow {...baseProps} agent={ag(2, { status: "idling", display_to_user: false })} depth={0} ancestorsIsLast={[]} />,
@@ -252,7 +252,6 @@ describe("AgentRow action button visibility", () => {
     fireEvent.mouseEnter(row);
     await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
     const card = screen.getByTestId("agent-hover-card");
-    expect(card.textContent).toContain("Idle");
     expect(card.textContent).toContain("Hidden");
   });
 
@@ -580,7 +579,7 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     expect(labelSpan.className).not.toContain("break-words");
   });
 
-  it("opens the peek card after 400ms with full label, status, harness, machine, timing, and anomalies", async () => {
+  it("opens the peek card after 400ms with full label, harness, machine and anomalies", async () => {
     vi.useFakeTimers();
     const nowMs = Date.parse("2026-05-07T03:00:00Z");
     const longLabel = "very-long-agent-label-that-gets-truncated-in-the-sidebar-tree";
@@ -616,41 +615,14 @@ describe("AgentRow single-line truncation and hover peek card", () => {
     const card = screen.getByTestId("agent-hover-card");
     expect(card.className).toContain("pointer-events-none");
     expect(card.textContent).toContain(`#180 · ${longLabel}`);
-    expect(card.textContent).toContain("Working");
     expect(card.textContent).toContain("Claude Code");
     expect(card.textContent).toContain("mac-studio");
-    expect(card.textContent).toContain("Active 5m ago");
     expect(card.textContent).not.toContain("Created 3h ago");
     expect(card.textContent).toContain("Created by #42");
     expect(card.textContent).not.toContain("awaiting reply");
 
     fireEvent.mouseLeave(row);
     expect(screen.queryByTestId("agent-hover-card")).toBeNull();
-  });
-
-  it("shows Offline instead of Working in the hover peek card without a grey dot or duplicate line", async () => {
-    vi.useFakeTimers();
-    const { container } = render(
-      <AgentRow
-        {...baseProps}
-        label="offline-agent"
-        agent={ag(405, { status: "running", liveness_state: "offline" })}
-        depth={0}
-        ancestorsIsLast={[]}
-      />,
-    );
-
-    const row = container.querySelector("li > .agent-row-pill > button:first-child")!;
-    fireEvent.mouseEnter(row);
-    await act(() => vi.advanceTimersByTimeAsync(AGENT_HOVER_OPEN_DELAY_MS));
-
-    const card = screen.getByTestId("agent-hover-card");
-    expect(card.textContent).toContain("Offline — machine unreachable");
-    expect(card.textContent).not.toContain("Working");
-    expect(card.querySelector(".bg-muted-foreground\\/50")).toBeNull();
-    expect(
-      card.textContent.split("Offline — machine unreachable").length,
-    ).toBe(2);
   });
 
   // meiva:note

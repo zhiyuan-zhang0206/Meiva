@@ -1,8 +1,7 @@
 exports = ["auth-context.tsx", "content-security-policy.ts", "nonce-context.tsx"]
 
 [uses]
-"auth-context.test.tsx" = ["auth-context.tsx", "login-ticket.ts"]
-"auth-context.tsx" = ["login-ticket.ts"]
+"auth-context.test.tsx" = ["auth-context.tsx"]
 "content-security-policy.test.ts" = ["content-security-policy.ts"]
 
 [purity]

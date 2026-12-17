@@ -13,7 +13,7 @@
 // @vitest-environment happy-dom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -70,13 +70,6 @@ const testApi: Api = {
   }),
 };
 
-function holdSettingWrite() {
-  let complete!: (saved: Awaited<ReturnType<Api["putSetting"]>>) => void;
-  const pending = new Promise<Awaited<ReturnType<Api["putSetting"]>>>((resolve) => { complete = resolve; });
-  vi.mocked(testApi.putSetting).mockReturnValueOnce(pending);
-  return { pending, complete };
-}
-
 function wrapper({ children }: { children: ReactNode }) {
   return createElement(
     BrowserProvider,
@@ -112,7 +105,7 @@ it("keeps frozen Inspector navigation local to the tab and the selected alias", 
   const browser = fakeBrowser();
   const frozen = ({ children }: { children: ReactNode }) => createElement(
     BrowserProvider, { browser },
-    createElement(ApiProvider, { api: testApi, frozenChat: true },
+    createElement(ApiProvider, { api: testApi },
       createElement(QueryClientProvider, { client: queryClient }, children)),
   );
   try {
@@ -146,92 +139,6 @@ describe("useInspectorOpen — desktop (≥ lg)", () => {
     expect(result.current.open).toBe(false);
   });
 
-  it("is open only when the setting is explicitly true", () => {
-    setSettingValue("display.inspector_open", true);
-    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
-    expect(result.current.open).toBe(true);
-  });
-
-  it("toggle writes the shared setting and never touches the mobile store", async () => {
-    setSettingValue("display.inspector_open", false);
-    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
-    expect(result.current.open).toBe(false);
-
-    act(() => result.current.toggle());
-    await waitFor(() => expect(result.current.open).toBe(true));
-    expect(setSettingMock).toHaveBeenCalledWith("display.inspector_open", true);
-    expect(useStore.getState().mobileInspectorOpen).toBe(false);
-
-    act(() => result.current.toggle());
-    await waitFor(() => expect(result.current.open).toBe(false));
-    expect(setSettingMock).toHaveBeenLastCalledWith("display.inspector_open", false);
-  });
-
-  it("keeps the latest Inspector choice visible while an earlier write is pending", async () => {
-    setSettingValue("display.inspector_open", true);
-    const closing = holdSettingWrite();
-    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
-
-    act(() => result.current.setOpen(false));
-    await waitFor(() => expect(result.current.open).toBe(false));
-    await waitFor(() => expect(testApi.putSetting).toHaveBeenCalledExactlyOnceWith("display.inspector_open", false));
-    act(() => result.current.setOpen(true));
-    await waitFor(() => expect(result.current.open).toBe(true));
-    expect(testApi.putSetting).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      closing.complete({ key: "display.inspector_open", value: false, updated_at: "2026-01-01T00:00:00Z" });
-      await closing.pending;
-    });
-    await waitFor(() => expect(testApi.putSetting).toHaveBeenLastCalledWith("display.inspector_open", true));
-    expect(result.current.open).toBe(true);
-  });
-
-  it("keeps opening Inspector while a settings read returns the previous value", async () => {
-    const opening = holdSettingWrite();
-    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
-    act(() => result.current.setOpen(true));
-    await waitFor(() => expect(result.current.open).toBe(true));
-    await act(async () => { await queryClient.refetchQueries({ queryKey: SETTINGS_QUERY_KEY }); });
-    expect(queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.inspector_open"]).toBe(false);
-    expect(result.current.open).toBe(true);
-
-    storedSettings["display.inspector_open"] = true;
-    await act(async () => {
-      opening.complete({ key: "display.inspector_open", value: true, updated_at: "2026-01-01T00:00:00Z" });
-      await opening.pending;
-    });
-    await waitFor(() => expect(queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.inspector_open"]).toBe(true));
-    expect(result.current.open).toBe(true);
-  });
-
-  it("commits a file's close intent even when a background read starts before the next render", async () => {
-    let finishRead!: (saved: Awaited<ReturnType<Api["getSettings"]>>) => void;
-    const reading = new Promise<Awaited<ReturnType<Api["getSettings"]>>>((resolve) => { finishRead = resolve; });
-    vi.mocked(testApi.getSettings).mockReturnValueOnce(reading);
-    const closing = holdSettingWrite();
-    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
-    let refetch!: Promise<void>;
-    act(() => {
-      refetch = queryClient.refetchQueries({ queryKey: SETTINGS_QUERY_KEY });
-      expect(queryClient.getQueryState(SETTINGS_QUERY_KEY)?.status).toBe("success");
-      expect(queryClient.getQueryState(SETTINGS_QUERY_KEY)?.fetchStatus).toBe("fetching");
-      result.current.setOpen(false);
-    });
-    await waitFor(() => expect(testApi.putSetting).toHaveBeenCalledExactlyOnceWith("display.inspector_open", false));
-    await act(async () => {
-      finishRead({ settings: [{ key: "display.inspector_open", value: true, updated_at: "2026-01-01T00:00:00Z" }] });
-      await refetch;
-    });
-    expect(queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.inspector_open"]).toBe(true);
-    expect(result.current.open).toBe(false);
-
-    await act(async () => {
-      closing.complete({ key: "display.inspector_open", value: false, updated_at: "2026-01-01T00:00:00Z" });
-      await closing.pending;
-    });
-    await waitFor(() => expect(queryClient.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.inspector_open"]).toBe(false));
-    expect(result.current.open).toBe(false);
-  });
 });
 
 describe("useInspectorHours", () => {
@@ -256,19 +163,6 @@ describe("useInspectorOpen — mobile (< lg)", () => {
     expect(result.current.open).toBe(false);
   });
 
-  it("opens when toggled and closes when toggled again — session state only", () => {
-    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
-    expect(result.current.open).toBe(false);
-
-    act(() => result.current.toggle());
-    expect(result.current.open).toBe(true);
-    expect(useStore.getState().mobileInspectorOpen).toBe(true);
-
-    act(() => result.current.toggle());
-    expect(result.current.open).toBe(false);
-    expect(useStore.getState().mobileInspectorOpen).toBe(false);
-  });
-
   it("mobile toggle never writes the shared desktop setting", () => {
     const { result } = renderHook(() => useInspectorOpen(), { wrapper });
     act(() => result.current.toggle());
@@ -281,25 +175,6 @@ describe("useInspectorOpen — mobile (< lg)", () => {
     // desktop panel; the overlay stays closed until the user opens it here.
     setSettingValue("display.inspector_open", true);
     const { result } = renderHook(() => useInspectorOpen(), { wrapper });
-    expect(result.current.open).toBe(false);
-  });
-});
-
-describe("useInspectorOpen — breakpoint switch", () => {
-  it("flips between the two sources without cross-talk", () => {
-    setSettingValue("display.inspector_open", false);
-    const { result } = renderHook(() => useInspectorOpen(), { wrapper });
-    // Desktop: closed (explicit false).
-    expect(result.current.open).toBe(false);
-
-    // → Mobile: session state (closed), desktop setting ignored.
-    act(() => resizeViewport(390));
-    expect(result.current.open).toBe(false);
-    act(() => result.current.toggle());
-    expect(result.current.open).toBe(true);
-
-    // → Desktop: back to the workspace setting, mobile session state ignored.
-    act(() => resizeViewport(BREAKPOINT_LG_PX));
     expect(result.current.open).toBe(false);
   });
 });

@@ -12,13 +12,10 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BrowserProvider } from "../browser/browser-provider";
-import { fakeBrowser, type FakeBrowser } from "../browser/testing";
 import { ApiError, type Api } from "../transport/api";
 import { cacheOnlyApi } from "../transport/tests/api/api-provider";
 import { ApiProvider } from "../transport/transport-context";
 import { AuthProvider, useAuth } from "./auth-context";
-import { setTicketFetchForTest } from "./login-ticket";
 
 const checkAuth = vi.fn<Api["checkAuth"]>();
 const login = vi.fn<Api["login"]>();
@@ -29,41 +26,21 @@ const testApi: Api = {
   login,
   logout,
 };
-// The one-time-link redemption is a plain POST made by the lazily loaded login-ticket
-// module; its only collaborator is `fetch`.
-const redeemFetch = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>();
-const verdict = (status: number) => new Response("{}", { status });
-const redeemedTicket = (): unknown => {
-  const body = redeemFetch.mock.calls[0][1]?.body;
-  return (JSON.parse(typeof body === "string" ? body : "{}") as { ticket?: unknown }).ticket;
-};
-
-// meiva:note
-// The provider reads the page's address through the browser port, so every test mounts it with a
-// fake page: the ticket tests set that page's address instead of arranging a global.
-let browser: FakeBrowser;
-
 function wrapper({ children }: { children: React.ReactNode }) {
   return (
-    <BrowserProvider browser={browser}>
-      <ApiProvider api={testApi}>
-        <AuthProvider>{children}</AuthProvider>
-      </ApiProvider>
-    </BrowserProvider>
+    <ApiProvider api={testApi}>
+      <AuthProvider>{children}</AuthProvider>
+    </ApiProvider>
   );
 }
 
 beforeEach(() => {
-  browser = fakeBrowser();
   checkAuth.mockReset();
   login.mockReset();
   logout.mockReset();
-  redeemFetch.mockReset();
-  setTicketFetchForTest(redeemFetch);
 });
 
 afterEach(() => {
-  setTicketFetchForTest(undefined);
   cleanup();
 });
 
@@ -85,80 +62,6 @@ describe("AuthProvider mount check", () => {
     checkAuth.mockRejectedValue(new Error("network"));
     const { result } = renderHook(() => useAuth(), { wrapper });
     await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
-  });
-});
-
-describe("one-time login link (#ticket=...)", () => {
-  it("strips the fragment before redeeming, then trusts the session check", async () => {
-    browser = fakeBrowser({ href: "/?tab=1#ticket=abc.def" });
-    let hashWhenRedeemed: string | undefined;
-    redeemFetch.mockImplementation(() => {
-      hashWhenRedeemed = new URL(browser.href()).hash;
-      return Promise.resolve(verdict(200));
-    });
-    checkAuth.mockResolvedValue({ authenticated: true });
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("authenticated"));
-
-    expect(redeemFetch).toHaveBeenCalledTimes(1);
-    expect(redeemFetch.mock.calls[0][0]).toMatch(/\/api\/auth\/login-ticket\/redeem$/);
-    expect(redeemedTicket()).toBe("abc.def");
-    expect(hashWhenRedeemed).toBe("");
-    expect(new URL(browser.href()).hash).toBe("");
-    expect(new URL(browser.href()).search).toBe("?tab=1");
-  });
-
-  it("keeps unrelated fragment parameters", async () => {
-    browser = fakeBrowser({ href: "/#section=x&ticket=t1" });
-    redeemFetch.mockResolvedValue(verdict(200));
-    checkAuth.mockResolvedValue({ authenticated: true });
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("authenticated"));
-
-    expect(new URL(browser.href()).hash).toBe("#section=x");
-    expect(redeemedTicket()).toBe("t1");
-  });
-
-  it("a spent or expired ticket lands on the login page", async () => {
-    browser = fakeBrowser({ href: "/#ticket=old" });
-    redeemFetch.mockResolvedValue(verdict(401));
-    checkAuth.mockResolvedValue({ authenticated: false });
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
-
-    expect(new URL(browser.href()).hash).toBe("");
-  });
-
-  it("a gateway that never answers leaves the browser on the login page", async () => {
-    browser = fakeBrowser({ href: "/#ticket=t" });
-    redeemFetch.mockRejectedValue(new TypeError("Failed to fetch"));
-    checkAuth.mockResolvedValue({ authenticated: false });
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
-  });
-
-  it("a rejected ticket does not sign out a browser that already has a session", async () => {
-    browser = fakeBrowser({ href: "/#ticket=old" });
-    redeemFetch.mockResolvedValue(verdict(401));
-    checkAuth.mockResolvedValue({ authenticated: true });
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("authenticated"));
-  });
-
-  it("without a ticket nothing is redeemed and the check decides as before", async () => {
-    browser = fakeBrowser({ href: "/#other=1" });
-    checkAuth.mockResolvedValue({ authenticated: false });
-
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
-
-    expect(redeemFetch).not.toHaveBeenCalled();
-    expect(browser.href()).toContain("#other=1");
   });
 });
 

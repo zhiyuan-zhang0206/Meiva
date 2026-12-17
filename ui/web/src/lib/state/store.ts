@@ -87,8 +87,7 @@ interface UISlice {
 // Cluster-coordination Slice
 // =============================================================
 //
-// The update-done detector in use-cluster-health bumps reconnectNonce after
-// a gateway bounce. The shared transport asks the leader to replace its
+// A bumped reconnectNonce asks the shared transport's leader to replace its
 // EventSources; the legacy per-page path reopens its own. The SSE heartbeat
 // watchdog also repairs a half-dead socket, directly through the shared
 // transport or through bumpReconnect() on the legacy path.
@@ -102,8 +101,7 @@ interface ClusterSlice {
   bumpReconnect: () => void;
 
   /** Global SSE connection health, tracked here so any component can read it
-   * without subscribing to the EventStream itself. Updated by
-   * AppConnectionBanner (mounted at the root). */
+   * without subscribing to the EventStream itself. */
   connState: ConnectionState;
   setConnState: (s: ConnectionState) => void;
 

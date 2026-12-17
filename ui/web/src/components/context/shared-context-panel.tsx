@@ -8,9 +8,9 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
 import { type CurrentInspectorProps, CurrentInspector, InspectorPanel } from "@/components/inspector/inspector-panel";
-import { FileTree, HostFileTree } from "./file-tree";
+import { HostFileTree } from "./file-tree";
 import { ClosableFileTab, ContextTab, ContextTabs, fileName, PanelBar, PanelBarChrome } from "./panel-bar";
-import { FixedDocumentPath, HostWorkspacePathBar, PathBar } from "./path-bar";
+import { FixedDocumentPath, HostWorkspacePathBar } from "./path-bar";
 import { ToUserDocumentView } from "./to-user-document";
 import { WorkspaceFileView } from "./workspace-file-view";
 import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
@@ -20,7 +20,7 @@ import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import type { LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { ApiError } from "@/lib/transport/api";
-import { useFrozenChat, type LiveContinuationView } from "@/lib/transport/transport-context";
+import type { LiveContinuationView } from "@/lib/transport/transport-context";
 
 // meiva:note
 // The right panel is a file viewer: one bar of tabs and
@@ -36,10 +36,8 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
   onCollapse?: () => void;
   onOpenSidebar?: () => void;
 }) {
-  const frozenChat = useFrozenChat();
   const { open: inspecting, toggle: toggleInspector } = useInspectorOpen();
   const activeFile = useWorkspaceFileStore((s) => s.activeFile);
-  const maximized = useWorkspaceFileStore((s) => s.maximized) && !mobile;
   const isViewingFile = activeFile !== null && activeFile.agentId === agentId;
   const documentKey = String(agentId);
   const readingPositions = useRef(new Map<string, number>());
@@ -49,10 +47,6 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
       readingPositions.current.set(documentKey, viewport.scrollTop);
     };
   }, [documentKey]);
-  // meiva:note
-  // The tree browses another agent's workspace only for the conversation that chose it.
-  const [workspaceChoice, setWorkspaceChoice] = useState<{ conversation: number; workspace: number } | null>(null);
-  const workspaceAgentId = workspaceChoice?.conversation === agentId ? workspaceChoice.workspace : agentId;
   return (
     <ContextFrame mobile={mobile} onClose={onClose} inspecting={inspecting} onInspect={toggleInspector}>
       <PanelBar
@@ -63,27 +57,14 @@ export function SharedContextPanel({ agentId, document, mobile, onClose, onColla
         onCollapse={onCollapse}
         onOpenSidebar={onOpenSidebar}
       />
-      {inspecting || (maximized && !frozenChat) ? null : (
-        <PathBar agentId={agentId} documentModifiedAt={document.data?.modified_at}
-          readOnly={frozenChat} />
+      {inspecting ? null : (
+        <FixedDocumentPath documentModifiedAt={document.data?.modified_at} />
       )}
       <div className={cn(MIN_H_0, FLEX_1, FLEX)}>
-        {maximized && !inspecting && !frozenChat ? (
-          <FileTree
-            agentId={agentId}
-            workspaceAgentId={workspaceAgentId}
-            onWorkspaceChange={(workspace) => setWorkspaceChoice({ conversation: agentId, workspace })}
-          />
-        ) : null}
         <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
           {inspecting ? (
             <div data-testid="shared-inspector" data-agent-id={agentId} className={cn(MIN_H_0, FLEX_1, FLEX)}>
-              <InspectorPanel
-                agentId={agentId}
-                onWorkerNavigate={mobile ? onClose : maximized
-                  ? () => useWorkspaceFileStore.getState().setMaximized(false)
-                  : undefined}
-              />
+              <InspectorPanel agentId={agentId} />
             </div>
           ) : isViewingFile ? (
             <WorkspaceFileView key={`${agentId}:${machineOf(activeFile)}:${activeFile.path}:${activeFile.lineRange ?? ""}`} agentId={agentId} target={activeFile} />

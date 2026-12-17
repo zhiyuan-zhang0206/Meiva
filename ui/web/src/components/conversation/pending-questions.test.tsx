@@ -1,14 +1,17 @@
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import type { QuestionItem } from "@/lib/contracts/types";
 import { QUESTION_REGION_MAX_HEIGHT_CLASS } from "@/lib/layout/layout";
-import { QUESTIONS_QUERY_KEY } from "@/lib/notifications/use-questions";
 import { useStore } from "@/lib/state/store";
 import { resetTransport, transport } from "@/test-support/fake-api";
 import { renderWithProviders } from "@/test-support/render";
-import { PendingQuestions } from "./pending-questions";
+import { QuestionPanel } from "./pending-questions";
+
+function PendingQuestions(props: { agentId: number; questions: QuestionItem[]; failed: boolean; maxWidthCss?: string }) {
+  return <QuestionPanel {...props} answer={() => Promise.resolve({ kind: "settled" as const })} onSettled={() => undefined} onChanged={() => undefined} />;
+}
 
 const questions: QuestionItem[] = [1, 2].map((id) => ({
   id, agent_id: 7, agent_label: null, title: `Question ${id}`, content: null,
@@ -74,38 +77,6 @@ it("opens expanded by default above the composer and retains independent drafts 
   fireEvent.click(screen.getByRole("button", { name: "Previous question" }));
   expect(input().value).toBe("First answer");
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
-});
-
-it("settles every open question in one submission and invalidates the questions query without mutating cache optimistically", async () => {
-  transport.answerQuestions.mockResolvedValue({ kind: "settled" });
-  const { queryClient } = renderQuestions(<PendingQuestions agentId={7} questions={questions} failed={false} />);
-  queryClient.setQueryData(QUESTIONS_QUERY_KEY, { awaiting: questions });
-  const submit = screen.getByRole<HTMLButtonElement>("button", { name: "Submit" });
-  expect(submit.disabled).toBe(true);
-  fireEvent.change(within(screen.getByRole("article", { name: "Question 1" })).getByRole("textbox"), { target: { value: "First answer" } });
-  expect(submit.disabled).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Next question" }));
-  expect(submit.disabled).toBe(false);
-  fireEvent.click(submit);
-  await waitFor(() => expect(transport.answerQuestions).toHaveBeenCalledWith(7, {
-    expected_ids: [1, 2],
-    results: [{ id: 1, answer: { text: "First answer" } }, { id: 2 }],
-  }, expect.any(String)));
-  await waitFor(() => expect(queryClient.getQueryState(QUESTIONS_QUERY_KEY)?.isInvalidated).toBe(true));
-  expect(queryClient.getQueryData<{ awaiting: QuestionItem[] }>(QUESTIONS_QUERY_KEY)?.awaiting).toEqual(questions);
-});
-
-it("retains drafts on a failed submission and retries it under the same operation key", async () => {
-  transport.answerQuestions.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ kind: "settled" });
-  renderQuestions(<PendingQuestions agentId={7} questions={[questions[0]]} failed={false} />);
-  const input = screen.getByRole<HTMLTextAreaElement>("textbox");
-  fireEvent.change(input, { target: { value: "Keep this" } });
-  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
-  expect(await screen.findByRole("alert")).toBeTruthy();
-  expect(input.value).toBe("Keep this");
-  fireEvent.click(screen.getByRole("button", { name: "Submit" }));
-  await waitFor(() => expect(transport.answerQuestions).toHaveBeenCalledTimes(2));
-  expect(transport.answerQuestions.mock.calls[1][2]).toBe(transport.answerQuestions.mock.calls[0][2]);
 });
 
 it("shows a failed queue without losing its stale questions, and renders nothing for a known empty queue", () => {

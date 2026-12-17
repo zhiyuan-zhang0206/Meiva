@@ -64,14 +64,12 @@ def build_web_env(
     base_env: Mapping[str, str],
     *,
     gateway_port: int = 8280,
-    node_chat: bool = True,
 ) -> dict[str, str]:
     if not (1 <= gateway_port <= 65535):
         raise ValueError(f"Invalid gateway port: {gateway_port}")
     env = dict(base_env)
     env["NODE_ENV"] = "production"
     env["NEXT_TELEMETRY_DISABLED"] = "1"
-    env["MEIVA_NODE_CHAT"] = "1" if node_chat else "0"
     env["MEIVA_NODE_GATEWAY_URL"] = f"http://127.0.0.1:{gateway_port}"
     return env
 
@@ -82,7 +80,6 @@ class _WebEntryArgs(argparse.Namespace):
     gateway_port: int
     host: str
     node_bin: Path | None
-    node_chat: bool
 
 
 def main(argv: Sequence[str]) -> None:
@@ -94,12 +91,6 @@ def main(argv: Sequence[str]) -> None:
     _ = parser.add_argument("--gateway-port", type=int, default=8280)
     _ = parser.add_argument("--host", default="127.0.0.1")
     _ = parser.add_argument("--node-bin", type=Path, default=None)
-    _ = parser.add_argument(
-        "--no-node-chat",
-        action="store_false",
-        dest="node_chat",
-        default=True,
-    )
     args = _WebEntryArgs()
     _namespace, remaining = parser.parse_known_args(list(argv), namespace=args)
     if remaining and remaining[0] == "--":
@@ -111,11 +102,7 @@ def main(argv: Sequence[str]) -> None:
         node_bin=args.node_bin,
         extra_args=remaining,
     )
-    env = build_web_env(
-        os.environ,
-        gateway_port=args.gateway_port,
-        node_chat=args.node_chat,
-    )
+    env = build_web_env(os.environ, gateway_port=args.gateway_port)
     os.chdir(web_root)
     os.execve(str(node_executable), cmd, env)  # noqa: S606 - explicit validated node runtime
 

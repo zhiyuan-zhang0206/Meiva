@@ -9,18 +9,11 @@ import type { Api } from "./gateway/api-factory";
 import type { StreamHub } from "./stream/stream-hub";
 
 const ApiContext = createContext<Api | null>(null);
-const FrozenChatContext = createContext(false);
 const StreamHubContext = createContext<StreamHub | null>(null);
 const WallClockContext = createContext<(() => number) | null>(null);
 
-export function ApiProvider({ api, children, frozenChat = false }: { api: Api; children?: ReactNode; frozenChat?: boolean }) {
-  return <ApiContext.Provider value={api}>
-    <FrozenChatContext.Provider value={frozenChat}>{children}</FrozenChatContext.Provider>
-  </ApiContext.Provider>;
-}
-
-export function useFrozenChat(): boolean {
-  return useContext(FrozenChatContext);
+export function ApiProvider({ api, children }: { api: Api; children?: ReactNode }) {
+  return <ApiContext.Provider value={api}>{children}</ApiContext.Provider>;
 }
 
 // meiva:note

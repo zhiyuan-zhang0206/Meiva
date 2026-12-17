@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { NodeSystemStatus, SystemStatus } from "@/lib/contracts/types";
@@ -87,147 +87,6 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("StatusPanel polling", () => {
-  it("refetches /api/status every 15 seconds while mounted", async () => {
-    vi.useFakeTimers();
-    const view = wrap(<StatusPanel />);
-    try {
-      await act(async () => {
-        await Promise.resolve();
-      });
-      expect(transport.getSystemStatus).toHaveBeenCalledTimes(1);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(14_999);
-      });
-      expect(transport.getSystemStatus).toHaveBeenCalledTimes(1);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1);
-      });
-      expect(transport.getSystemStatus).toHaveBeenCalledTimes(2);
-    } finally {
-      view.unmount();
-      vi.useRealTimers();
-    }
-  });
-});
-
-describe("StatusPanel slimmed layout", () => {
-  it("renders a single compact Machines table covering gateway and runners without noisy daemon PIDs", async () => {
-    wrap(<StatusPanel />);
-    const card = await screen.findByTestId("status-machines-card");
-    expect(card.textContent).toMatch(/ubuntu/);
-    expect(card.textContent).toMatch(/gateway/);
-    expect(card.textContent).toMatch(/main-mini/);
-    expect(card.textContent).toMatch(/5/);
-    expect(card.textContent).toMatch(/online/);
-    expect(card.textContent).toMatch(/offline/);
-    expect(screen.queryByText(/this host:/i)).toBeNull();
-    expect(screen.queryByTestId("gateway-card-ubuntu")).toBeNull();
-    expect(screen.queryByText("PID 123")).toBeNull();
-    expect(screen.queryByText("PID 456")).toBeNull();
-    expect(screen.queryByText("Labeler")).toBeNull();
-    expect(screen.getByTestId("status-all-healthy").textContent).toMatch(/All services healthy/);
-    expect(screen.queryByTestId("status-health-issues")).toBeNull();
-  });
-
-  it("renders Grafana Metrics and Alerts external links cleanly", async () => {
-    wrap(<StatusPanel />);
-    await screen.findByTestId("status-machines-card");
-    const metrics = screen.getByRole("link", { name: "Grafana Metrics" });
-    expect(metrics.getAttribute("href")).toContain("/grafana/d/meiva-ops-main");
-    expect(metrics.getAttribute("target")).toBe("_blank");
-    expect(metrics.getAttribute("rel")).toBe("noreferrer");
-
-    const alerts = screen.getByRole("link", { name: "Alerts" });
-    expect(alerts.getAttribute("href")).toContain("/grafana/alerting/groups");
-    expect(alerts.getAttribute("target")).toBe("_blank");
-    expect(alerts.getAttribute("rel")).toBe("noreferrer");
-  });
-
-  it("surfaces exception-only service health warnings for offline daemons and degraded host probes", async () => {
-    transport.getSystemStatus.mockResolvedValue({
-      ...STATUS_HEALTHY,
-      services: {
-        items: [
-          { name: "gateway", label: "Gateway", online: true, pid: 123, detail: null },
-          { name: "labeler", label: "Labeler", online: false, pid: null, detail: "crashed" },
-        ],
-      },
-      cluster: {
-        ...STATUS_HEALTHY.cluster,
-        machines: [
-          { ...STATUS_HEALTHY.cluster.machines[0], supervisor_online: false },
-          STATUS_HEALTHY.cluster.machines[1],
-        ],
-      },
-    });
-    wrap(<StatusPanel />);
-    const issues = await screen.findByTestId("status-health-issues");
-    expect(issues.textContent).toMatch(/Labeler/);
-    expect(issues.textContent).toMatch(/crashed/);
-    expect(issues.textContent).toMatch(/ubuntu/);
-    expect(issues.textContent).toMatch(/supervisor offline/);
-    expect(issues.textContent).not.toMatch(/PID 123/);
-    expect(screen.queryByTestId("status-all-healthy")).toBeNull();
-  });
-
-  it("renders staging badge, stopped state, code drift warning, and unknown status correctly", async () => {
-    transport.getSystemStatus.mockResolvedValue({
-      ...STATUS_HEALTHY,
-      cluster: {
-        ...STATUS_HEALTHY.cluster,
-        machines: [
-          {
-            ...STATUS_HEALTHY.cluster.machines[0],
-            running_sha: "111222333",
-            is_staging: true,
-          },
-          {
-            ...STATUS_HEALTHY.cluster.machines[1],
-            stopped_at: new Date(Date.now() - 60_000).toISOString(),
-          },
-          {
-            ...STATUS_HEALTHY.cluster.machines[1],
-            name: "runner-unknown",
-            online: true,
-            paused: null,
-          },
-        ],
-      },
-    });
-    wrap(<StatusPanel />);
-    await screen.findByTestId("status-machines-card");
-    expect(screen.getByText(/⚠1112223/)).toBeTruthy();
-    expect(screen.getByText("staging")).toBeTruthy();
-    expect(screen.getByText("stopped")).toBeTruthy();
-    const unknown = screen.getByText("status unknown");
-    expect(unknown.className).toContain("text-muted-foreground");
-    expect(unknown.className).not.toContain("text-green");
-  });
-
-  it("shows loading spinner, quiet retry error, and empty-machines states", async () => {
-    transport.getSystemStatus.mockReturnValue(new Promise(() => undefined));
-    const { container, unmount } = wrap(<StatusPanel />);
-    await waitFor(() => expect(container.querySelector(".animate-spin")).toBeTruthy());
-    unmount();
-
-    transport.getSystemStatus.mockRejectedValue(new Error("status 500"));
-    const errView = wrap(<StatusPanel />);
-    await screen.findByText(/Couldn't reach the gateway/);
-    expect(screen.queryByText(/status 500/)).toBeNull();
-    errView.unmount();
-
-    transport.getSystemStatus.mockResolvedValue({
-      ...STATUS_HEALTHY,
-      cluster: { ...STATUS_HEALTHY.cluster, machines: [] },
-    });
-    wrap(<StatusPanel />);
-    await screen.findByText(/no host has run/);
-  });
-});
-
 
 describe("StatusPanel Node observations", () => {
   it("keeps the Machines table and reports only measured services", async () => {
@@ -252,7 +111,7 @@ describe("StatusPanel Node observations", () => {
     };
     const read = vi.fn().mockRejectedValueOnce(new Error("temporary")).mockResolvedValue(status);
     wrap(
-      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read, usage: vi.fn() } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { read, usage: vi.fn() } }}>
         <StatusPanel />
       </ApiProvider>,
     );

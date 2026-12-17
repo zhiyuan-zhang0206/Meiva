@@ -1322,10 +1322,10 @@ describe("virtualized restore", () => {
 it("keeps reading bookmarks and around cursors within the authenticated Chat manifest", () => {
   const { session } = fakeBrowser();
   const now = 100;
-  const v2 = timelineReadingKey(42, true, true);
-  const v3 = timelineReadingKey(42, true, true, "a".repeat(64));
-  const next = timelineReadingKey(42, true, true, "b".repeat(64));
-  expect(timelineReadingKey(42, true, false)).toBeUndefined();
+  const v2 = timelineReadingKey(42, true);
+  const v3 = timelineReadingKey(42, true, "a".repeat(64));
+  const next = timelineReadingKey(42, true, "b".repeat(64));
+  expect(timelineReadingKey(42, false)).toBeUndefined();
   expect(v2).toBe("42");
   const bookmark = { itemId: "row", rank: 0, viewportTop: 10, scrollTop: 20, savedAt: now };
   const oldLocator = "runtime:v2:17";

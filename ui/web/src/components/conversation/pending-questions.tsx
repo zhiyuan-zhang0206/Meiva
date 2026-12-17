@@ -1,37 +1,14 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { ChevronUp } from "lucide-react";
 import { useId } from "react";
 import { useTranslations } from "next-intl";
 
 import { QuestionBatchForm, type QuestionBatchAnswer } from "@/components/notifications/questions-form";
-import type { QuestionDisplay, QuestionItem } from "@/lib/contracts/types";
+import type { QuestionDisplay } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
-import { invalidateOpenQuestions, replaceAgentQuestions } from "@/lib/notifications/use-questions";
 import { useStore } from "@/lib/state/store";
-import { useApi } from "@/lib/transport/transport-context";
-
-// meiva:note
-// The panel reserves a single row above the composer so opening it can
-// reveal the current question without resizing the timeline.
-// meiva:link ui/web/src/docs/frontend-state/shared-context/questions.md
-export function PendingQuestions({ agentId, questions, failed, maxWidthCss }: {
-  agentId: number;
-  questions: readonly QuestionItem[];
-  failed: boolean;
-  maxWidthCss?: string;
-}) {
-  const cache = useQueryClient();
-  const api = useApi();
-  return <QuestionPanel
-    agentId={agentId} questions={questions} failed={failed} maxWidthCss={maxWidthCss}
-    answer={(body, key) => api.answerQuestions(agentId, body, key)}
-    onSettled={() => invalidateOpenQuestions(cache)}
-    onChanged={(open) => replaceAgentQuestions(cache, agentId, open)}
-  />;
-}
 
 export function QuestionPanel<T extends QuestionDisplay>({
   agentId, questions, failed, maxWidthCss, answer, onSettled, onChanged, answerable,

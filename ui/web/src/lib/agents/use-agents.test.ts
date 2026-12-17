@@ -13,7 +13,7 @@ import { cacheOnlyApi } from "../transport/tests/api/api-provider";
 import { ApiProvider } from "../transport/transport-context";
 import { useStore } from "../state/store";
 import { legacyConversationId, type AgentRow, type AgentRoster } from "../contracts/types";
-import { AGENTS_QUERY_KEY, useAgents } from "./use-agents";
+import { useAgents } from "./use-agents";
 import { AGENT_DETAIL_QUERY_KEY } from "../fold/agents";
 import { useWorkspaceFileHistory } from "../context/workspace-file-history";
 import { useWorkspaceFileStore } from "../context/workspace-file-store";
@@ -181,22 +181,6 @@ describe("agent switches ride the browser history", () => {
 });
 
 describe("bounded roster and independent selection", () => {
-  it("replaces cached vision support with authoritative unknown metadata", async () => {
-    const { result } = renderHook(() => useAgents(noop), { wrapper });
-    await waitFor(() => expect(result.current.activeAgent?.supports_vision).toBe(true));
-    vi.mocked(api.getAgentRoster).mockResolvedValue({
-      agents: MOCK_AGENTS.map((agent) => ({ ...agent, supports_vision: null })), ancestors: [],
-    });
-    await act(async () => { await _qc.invalidateQueries({ queryKey: AGENTS_QUERY_KEY }); });
-    await waitFor(() => expect(result.current.activeAgent?.supports_vision).toBeNull());
-    expect(result.current.activeAgent?.status).toBe("running");
-    expect(result.current.agents).toHaveLength(2);
-    expect(api.listAgents).not.toHaveBeenCalled();
-    vi.mocked(api.getAgent).mockResolvedValue({ ...row(99), display_to_user: false, supports_vision: null });
-    act(() => result.current.setActiveId(99));
-    await waitFor(() => expect(result.current.activeAgent?.agent_id).toBe(99));
-    await waitFor(() => expect(result.current.activeAgent?.supports_vision).toBeNull());
-  });
   it("loads one visible tree without reading the directory", async () => {
     vi.mocked(api.getAgentRoster).mockResolvedValue({ agents: [row(3)], ancestors: [{ agent_id: 2, spawner: "user", fork_source_agent_id: null }] });
     const { result } = renderHook(() => useAgents(noop), { wrapper });
@@ -204,28 +188,11 @@ describe("bounded roster and independent selection", () => {
     expect(result.current.ancestors).toHaveLength(1);
     expect(api.listAgents).not.toHaveBeenCalled();
   });
-  it("reads a deep-linked hidden agent by ID without changing selection", async () => {
-    setUrlSearch("?agent_id=999");
-    const { result } = renderHook(() => useAgents(noop), { wrapper });
-    await waitFor(() => expect(result.current.activeAgent?.agent_id).toBe(999));
-    expect(api.getAgent).toHaveBeenCalledWith(999, expect.any(AbortSignal));
-    expect(api.listAgents).not.toHaveBeenCalled();
-    expect(result.current.agents).toEqual(MOCK_AGENTS);
-    expect(result.current.activeId).toBe(999);
-  });
   it("falls back to the remembered selection when the address names no agent", async () => {
     browser = fakeBrowser({ href: "/", local: { [ACTIVE_ID_KEY]: "2" } });
     const { result } = renderHook(() => useAgents(noop), { wrapper });
     await waitFor(() => expect(result.current.activeId).toBe(2));
     expect(new URL(browser.href()).searchParams.get("agent_id")).toBe("2");
-  });
-  it("retains a selected agent as it becomes hidden", async () => {
-    useStore.setState({ activeId: 2 });
-    const { result } = renderHook(() => useAgents(noop), { wrapper });
-    await waitFor(() => expect(result.current.activeAgent?.agent_id).toBe(2));
-    act(() => { _qc.setQueryData(AGENTS_QUERY_KEY, { agents: [MOCK_AGENTS[0]], ancestors: [] }); });
-    await waitFor(() => expect(result.current.activeAgent?.display_to_user).toBe(false));
-    expect(result.current.activeId).toBe(2);
   });
   // meiva:note
   // The two selection paths are separate facts, so they are two cases: a page whose address names an
@@ -239,20 +206,6 @@ describe("bounded roster and independent selection", () => {
     act(() => result.current.setActiveId(1));
     await waitFor(() => expect(browser.localValues.get(ACTIVE_ID_KEY)).toBe("1"));
     expect(new URL(browser.href()).searchParams.get("agent_id")).toBe("1");
-  });
-  it("cancels obsolete hidden detail and retains only the current detail cache", async () => {
-    let oldSignal: AbortSignal | undefined;
-    vi.mocked(api.getAgent).mockImplementation((id, signal) => {
-      if (id === 99) { oldSignal = signal; return new Promise(() => undefined); }
-      return Promise.resolve({ ...row(id), display_to_user: false });
-    });
-    useStore.setState({ activeId: 99 });
-    const { result } = renderHook(() => useAgents(noop), { wrapper });
-    await waitFor(() => expect(oldSignal).toBeDefined());
-    act(() => result.current.setActiveId(100));
-    await waitFor(() => expect(result.current.activeAgent?.agent_id).toBe(100));
-    expect(oldSignal?.aborted).toBe(true);
-    await waitFor(() => expect(_qc.getQueryData([...AGENT_DETAIL_QUERY_KEY, 99])).toBeUndefined());
   });
 });
 

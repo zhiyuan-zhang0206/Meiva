@@ -15,7 +15,6 @@ import { AlertsBadge } from "@/components/notifications/alerts-badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { WindowSelect } from "@/components/agents/window-select";
-import { errMsg as formatErrMsg } from "@/lib/contracts/errors";
 import { formatTokensCompact } from "@/lib/format/format-number";
 import { formatDuration } from "@/lib/format/item-summary";
 import { formatAbsolute, formatResetCountdown } from "@/lib/format/time";
@@ -39,7 +38,7 @@ import { cn } from "@/lib/format/utils";
 
 import { useNow } from "@/lib/format/now/use-now";
 import { useStore } from "@/lib/state/store";
-import { useFrozenChat, useWallNow } from "@/lib/transport/transport-context";
+import { useWallNow } from "@/lib/transport/transport-context";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 
 import { SidebarIconButton } from "./icon-button";
@@ -73,13 +72,12 @@ export function StatusCards({
   const t = useTranslations("sidebar");
   const wallNow = useWallNow();
   const now = useNow(1000, wallNow);
-  const frozen = useFrozenChat();
   const liveUsage = summary && "scope" in summary ? summary : undefined;
   const stats = summary && !("scope" in summary) ? summary : undefined;
-  const errMsg = error ? (frozen ? t("statusLiveUsageUnavailable") : formatErrMsg(error)) : null;
+  const errMsg = error ? t("statusLiveUsageUnavailable") : null;
   const failedWithoutData = errMsg !== null && summary === undefined;
   const firstLoad = summary === undefined && error === null && fetching;
-  const placeholder = failedWithoutData && !frozen ? "!" : "—";
+  const placeholder = "—";
   const windowMismatch = summary !== undefined && summary.window_hours !== windowHours;
   const appliedWindowHours =
     !windowMismatch &&
@@ -222,7 +220,7 @@ export function StatusCards({
           ) : null}
         </div>
       </div>
-      {frozen ? <SubscriptionBalances now={now} card={StatusCard} /> : null}
+      <SubscriptionBalances now={now} card={StatusCard} />
       <div className="border-t border-border">
         <div className={cn("items-center justify-between px-3 pt-1.5 pb-1", FLEX)}>
           <div className={cn("items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground", FLEX)}>
@@ -250,7 +248,7 @@ export function StatusCards({
             className="bg-transparent text-[10px] text-muted-foreground hover:text-foreground rounded px-1 py-0.5 cursor-pointer focus:outline-none"
           />
         </div>
-        {frozen && (
+        {(
           <div className="px-3 pb-1.5 text-[11px] leading-4 text-muted-foreground">
             {liveUsage
               ? liveHasMetrics
@@ -274,7 +272,7 @@ export function StatusCards({
           <div className="pb-1 text-[10px] tracking-wide text-muted-foreground">
             {t("attentionSection")}
           </div>
-          {frozen && !attention
+          {!attention
             ? <p className="text-muted-foreground">{t("statusAttentionUnavailable")}</p>
             : <div className="grid grid-cols-2 gap-1">{attentionCards.map(renderUsageCard)}</div>}
         </div>

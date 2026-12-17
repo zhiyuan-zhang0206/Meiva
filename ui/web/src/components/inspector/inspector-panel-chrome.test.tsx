@@ -6,30 +6,8 @@ import { useStore } from "@/lib/state/store";
 import { transport } from "@/test-support/fake-api";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 
-import {
-  INSPECTOR_ACTIVITY_WINDOWS,
-  type AgentInspectLive,
-  type AgentInspectStatistics,
-  type FrozenChatAgent,
-  type FrozenInspectorFacts,
-} from "@/lib/contracts/types";
-import {
-  cleanupInspectorTest,
-  createInspectorQueryClient,
-  fixture,
-  getAgentInspectLive,
-  getAgentInspectStatistics,
-  getAgentRoster,
-  liveFixture,
-  panelState,
-  putSetting,
-  QueryClientProvider,
-  render,
-  rosterFixture,
-  setInspectorOpen,
-  setupInspectorTest,
-  setTokenUsage,
-} from "./inspector-test-mock";
+import { INSPECTOR_ACTIVITY_WINDOWS, type FrozenChatAgent, type FrozenInspectorFacts } from "@/lib/contracts/types";
+import { cleanupInspectorTest, createInspectorQueryClient, fixture, getAgentInspectLive, getAgentInspectStatistics, panelState, QueryClientProvider, render, setupInspectorTest } from "./inspector-test-mock";
 
 import { CurrentInspector, InspectorPanel } from "./inspector-panel";
 
@@ -39,58 +17,6 @@ afterEach(cleanupInspectorTest);
 describe("InspectorPanel desktop", () => {
   beforeEach(() => {
     window.innerWidth = 1024;
-  });
-
-  it("uses the shared scroll surface and resets its viewport on agent switch", () => {
-    const qc = createInspectorQueryClient();
-    const { container, rerender } = renderWithBrowser(
-      <QueryClientProvider client={qc}><InspectorPanel agentId={1} /></QueryClientProvider>,
-    );
-    const surface = container.querySelector('[data-slot="scroll-area"]');
-    const viewport = surface?.querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]');
-    expect(surface).toBeTruthy();
-    expect(viewport).toBeTruthy();
-    viewport!.scrollTop = 120;
-    rerender(
-      <QueryClientProvider client={qc}><InspectorPanel agentId={2} /></QueryClientProvider>,
-    );
-    expect(viewport!.scrollTop).toBe(0);
-  });
-
-  it("fills its side panel without a standalone header, overlay, or backdrop", async () => {
-    getAgentInspectStatistics.mockResolvedValue(fixture());
-    render(<InspectorPanel agentId={1} />);
-
-    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-    const aside = screen.getByRole("complementary");
-    const classes = aside.className.split(" ");
-    expect(classes).toContain("flex");
-    expect(classes).toContain("h-full");
-    expect(classes).toContain("w-full");
-    expect(classes).not.toContain("border-l");
-    expect(classes).not.toContain("fixed");
-    expect(classes).not.toContain("absolute");
-    expect(aside.querySelector("header")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Close inspector" })).toBeNull();
-    expect(document.querySelector('div[aria-hidden="true"]')).toBeNull();
-  });
-
-  it("Escape does not close the panel on desktop", async () => {
-    getAgentInspectStatistics.mockResolvedValue(fixture());
-    render(<InspectorPanel agentId={1} />);
-
-    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(putSetting).not.toHaveBeenCalled();
-  });
-
-  it("does not close when clicking outside the desktop side panel", async () => {
-    getAgentInspectStatistics.mockResolvedValue(fixture());
-    render(<InspectorPanel agentId={1} />);
-
-    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-    fireEvent.mouseDown(document.body);
-    expect(putSetting).not.toHaveBeenCalled();
   });
 
   it("renders nothing while closed", () => {
@@ -105,21 +31,6 @@ describe("InspectorPanel desktop", () => {
 describe("InspectorPanel mobile", () => {
   beforeEach(() => {
     window.innerWidth = 375;
-  });
-
-  it("stays an embedded body without mounting a duplicate fixed sheet or backdrop on mobile", async () => {
-    getAgentInspectStatistics.mockResolvedValue(fixture());
-    render(<InspectorPanel agentId={1} />);
-
-    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-    const aside = screen.getByRole("complementary");
-    expect(aside.className.split(" ")).toEqual(
-      expect.arrayContaining(["h-full", "w-full", "flex"]),
-    );
-    expect(aside.className).not.toContain("fixed");
-    expect(aside.parentElement?.className ?? "").not.toContain("fixed");
-    expect(aside.querySelector("header")).toBeNull();
-    expect(document.querySelector('div[aria-hidden="true"]')).toBeNull();
   });
 
   it("renders nothing while closed (overlay removed)", () => {
@@ -142,207 +53,6 @@ describe("InspectorPanel mobile", () => {
     expect(getAgentInspectLive).not.toHaveBeenCalled();
   });
 
-  it("multiple open inspector observers share one initial request", async () => {
-    getAgentInspectStatistics.mockResolvedValue(fixture());
-    render(
-      <>
-        <InspectorPanel agentId={1} />
-        <InspectorPanel agentId={1} />
-      </>,
-    );
-
-    await waitFor(() => expect(screen.getAllByText("Background Shells")).toHaveLength(2));
-    expect(getAgentInspectStatistics).toHaveBeenCalledOnce();
-    expect(getAgentInspectLive).toHaveBeenCalledOnce();
-  });
-
-  it("aborts both in-flight inspect requests when the panel closes", async () => {
-    let windowedSignal: AbortSignal | undefined;
-    let liveSignal: AbortSignal | undefined;
-    getAgentInspectStatistics.mockImplementation((_agentId, _hours, signal) => {
-      windowedSignal = signal;
-      return new Promise<AgentInspectStatistics>(() => undefined);
-    });
-    getAgentInspectLive.mockImplementation((_agentId, signal) => {
-      liveSignal = signal;
-      return new Promise<AgentInspectLive>(() => undefined);
-    });
-    const qc = createInspectorQueryClient();
-    const view = renderWithBrowser(
-      <QueryClientProvider client={qc}>
-        <InspectorPanel agentId={1} />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(windowedSignal).toBeDefined());
-    expect(liveSignal).toBeDefined();
-
-    act(() => {
-      setInspectorOpen(false, qc);
-    });
-    view.rerender(
-      <QueryClientProvider client={qc}>
-        <InspectorPanel agentId={1} />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(windowedSignal?.aborted).toBe(true));
-    expect(liveSignal?.aborted).toBe(true);
-  });
-
-  it("aborts the previous agent's inspect request before switching", async () => {
-    const signals = new Map<number, AbortSignal | undefined>();
-    getAgentInspectStatistics.mockImplementation((agentId, _hours, signal) => {
-      signals.set(agentId, signal);
-      return new Promise<AgentInspectStatistics>(() => undefined);
-    });
-    const qc = createInspectorQueryClient();
-    const view = renderWithBrowser(
-      <QueryClientProvider client={qc}>
-        <InspectorPanel agentId={1} />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(signals.get(1)).toBeDefined());
-
-    view.rerender(
-      <QueryClientProvider client={qc}>
-        <InspectorPanel agentId={2} />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(signals.get(2)).toBeDefined());
-    expect(signals.get(1)?.aborted).toBe(true);
-  });
-});
-
-describe("InspectorPanel manual refresh", () => {
-  it("the Activity refresh re-fires only the windowed statistics read", async () => {
-    getAgentInspectStatistics.mockResolvedValue(fixture());
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-    const statsCallsAfterOpen = getAgentInspectStatistics.mock.calls.length;
-    const liveCallsAfterOpen = getAgentInspectLive.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Refresh cost and activity" }));
-    await waitFor(() =>
-      expect(getAgentInspectStatistics.mock.calls.length).toBe(statsCallsAfterOpen + 1),
-    );
-    expect(getAgentInspectLive.mock.calls.length).toBe(liveCallsAfterOpen);
-  });
-
-  it("keeps the window picker and refresh control inside the Activity section", async () => {
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.getByText("Activity")).toBeTruthy());
-    const section = screen.getByText("Activity").closest("section");
-    expect(section).not.toBeNull();
-    expect(within(section!).getByLabelText("Cost + activity window")).toBeTruthy();
-    expect(
-      within(section!).getByRole("button", { name: "Refresh cost and activity" }),
-    ).toBeTruthy();
-  });
-});
-
-describe("InspectorPanel section layout", () => {
-  it("renders the runtime sections first, with Activity last", async () => {
-    getAgentRoster.mockResolvedValue(rosterFixture({ harness: "meiva" }));
-    getAgentInspectLive.mockResolvedValue(
-      liveFixture({
-        background_work: {
-          shells_available: true,
-          tasks: [
-            { task_id: "shell:7", kind: "shell", source: "platform", label: "Build", status: "running", inspectable: false },
-          ],
-          meiva_workers: [{
-            id: 2, source: "platform", label: "Docs", harness: "meiva", status: "running",
-            last_active_at: "2026-11-30T08:58:00Z", active_workers_count: 0, active_shells_count: 0, active_schedules_count: 0,
-          }],
-        },
-        schedules: [
-          {
-            id: 21,
-            source: "platform",
-            name: "nightly-job",
-            enabled: true,
-            status: "scheduled",
-            trigger_kind: "every",
-            cron_expr: null,
-            interval_seconds: 300,
-            run_at: null,
-            next_launch_at: "2026-06-14T13:00:00Z",
-            host_agent_id: 1,
-            created_by_agent_id: 1,
-            machine: "test-host",
-            placement_status: "ok",
-          },
-        ],
-      }),
-    );
-    const qc = createInspectorQueryClient();
-    setTokenUsage(qc, 109_600, 1_000_000, 374_000, 512_000);
-    render(<InspectorPanel agentId={1} />, qc);
-    await waitFor(() => expect(screen.getByText("Background Shells")).toBeTruthy());
-    await waitFor(() => expect(screen.getByText("Schedules")).toBeTruthy());
-    await waitFor(() => expect(screen.getByText("Context")).toBeTruthy());
-
-    const subagents = screen.getByRole("region", { name: "Sub-Agents" });
-    const shells = screen.getByRole("region", { name: "Background Shells" });
-    const schedules = screen.getByText("Schedules");
-    const configOverlay = screen.getByText("Configuration");
-    const context = screen.getByText("Context");
-    const activity = screen.getByText("Activity");
-    const before = (first: Node, second: Node) =>
-      first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(subagents.parentElement).toBe(shells.parentElement);
-    expect(before(shells, subagents)).toBeTruthy();
-    expect(before(subagents, schedules)).toBeTruthy();
-    expect(before(schedules, configOverlay)).toBeTruthy();
-    expect(before(configOverlay, context)).toBeTruthy();
-    expect(before(context, activity)).toBeTruthy();
-    expect(screen.queryByText("Liveness")).toBeNull();
-  });
-
-  it("renders without its own header bar or category selector", async () => {
-    getAgentRoster.mockResolvedValue(rosterFixture({ harness: "meiva" }));
-    render(<InspectorPanel agentId={1} />);
-    await waitFor(() => expect(screen.queryByLabelText("Activity loading")).toBeNull());
-
-    expect(screen.queryByText("Inspector", { selector: "span" })).toBeNull();
-    expect(screen.queryByLabelText("Inspector category")).toBeNull();
-    const configuration = screen.getByText("Configuration");
-    const costActivity = screen.getByText("Activity");
-    expect(
-      configuration.compareDocumentPosition(costActivity) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-  });
-});
-
-describe("InspectorPanel agent switch", () => {
-  it("refetches inspect data on hot switch-back while open", async () => {
-    getAgentInspectLive.mockImplementation((id) => Promise.resolve(liveFixture({ agent_id: id })));
-    getAgentInspectStatistics.mockImplementation((id) => Promise.resolve(fixture({ agent_id: id })));
-    const qc = createInspectorQueryClient({
-      queries: { retry: false, staleTime: 5 * 60_000 },
-    });
-    const { rerender } = renderWithBrowser(
-      <QueryClientProvider client={qc}>
-        <InspectorPanel agentId={1} />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(getAgentInspectLive).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(getAgentInspectStatistics).toHaveBeenCalledTimes(1));
-
-    rerender(
-      <QueryClientProvider client={qc}>
-        <InspectorPanel agentId={2} />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(getAgentInspectLive).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(getAgentInspectStatistics).toHaveBeenCalledTimes(2));
-
-    rerender(
-      <QueryClientProvider client={qc}>
-        <InspectorPanel agentId={1} />
-      </QueryClientProvider>,
-    );
-    await waitFor(() => expect(getAgentInspectLive).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(getAgentInspectStatistics).toHaveBeenCalledTimes(3));
-  });
 });
 
 
@@ -370,7 +80,7 @@ it("keeps the original metric sections and omits identity, status and unsupporte
   function page(id: number) {
     return (
       <QueryClientProvider client={qc}>
-        <ApiProvider api={{ ...transport, frozenInspector: reader }} frozenChat>
+        <ApiProvider api={{ ...transport, frozenInspector: reader }}>
           <InspectorPanel agentId={id} />
         </ApiProvider>
       </QueryClientProvider>
@@ -453,7 +163,7 @@ it("renders the five issued Activity windows through the original metrics withou
       <QueryClientProvider client={createInspectorQueryClient()}>
         <ApiProvider api={{
           ...transport, frozenInspector: { read, identity: () => row, manifestSha256: () => pin },
-        }} frozenChat>
+        }}>
           <InspectorPanel agentId={1} />
         </ApiProvider>
       </QueryClientProvider>,

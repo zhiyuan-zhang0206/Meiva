@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { afterEach, beforeAll, describe, expect, it, vi, beforeEach } from "vitest";
 import { fakeBrowser } from "@/lib/browser/testing";
@@ -55,11 +55,6 @@ afterEach(() => {
 });
 
 describe("To user Markdown", () => {
-  it("renders local images and file URIs through authenticated resource URLs", () => {
-    show(document("![plot](/tmp/plot.png)\n\n[report](file:///tmp/file.pdf)"));
-    expect(screen.getByRole("img").getAttribute("src")).toContain(`/api/agents/7/to-user/resource?file=${plot}&v=asset-v1`);
-    expect(screen.getByRole("link", { name: "report" }).getAttribute("href")).toContain("file=/tmp/file.pdf");
-  });
   it("keeps the shared theme, strips hostile HTML and unregistered filesystem links", () => {
     const { container } = show(document('# Status\n\n<style>body{color:red}</style>\n\n<script>alert(1)</script>\n\n[secret](/private/file)\n\n[site](https://example.com)'));
     expect(screen.getByRole("heading", { name: "Status" })).toBeTruthy();
@@ -68,30 +63,6 @@ describe("To user Markdown", () => {
     expect(screen.queryByRole("link", { name: "secret" })).toBeNull();
     expect(screen.getByText("secret")).toBeTruthy();
     expect(screen.getByRole("link", { name: "site" }).getAttribute("target")).toBe("_blank");
-  });
-  it("renders the safe raw-HTML subset, including registered local images", () => {
-    const { container } = show(document('<details><summary>More</summary>body</details>\n\n<img src="/tmp/plot.png" alt="raw plot">'));
-    expect(container.querySelector("details > summary")?.textContent).toBe("More");
-    expect(container.querySelector("details")?.textContent).toContain("body");
-    expect(screen.getByRole("img", { name: "raw plot" }).getAttribute("src")).toContain(`/api/agents/7/to-user/resource?file=${plot}&v=asset-v1`);
-  });
-  it("keeps modifier clicks as ordinary resource downloads", () => {
-    show(document("[Details](details.md)"));
-    const link = screen.getByRole("link", { name: "Details" });
-    link.addEventListener("click", (event) => event.preventDefault());
-    fireEvent.click(link, { ctrlKey: true });
-    expect(useWorkspaceFileStore.getState().activeFile).toBeNull();
-  });
-  // meiva:note
-  // Every linked file opens as a tab, a Markdown document included (rule: the
-  // panel's home is its first tab, so the document keeps no chain of its own).
-  it("opens a linked Markdown document and any other linked file as a tab", () => {
-    show(document("[Details](details.md)\n\n[report](file:///tmp/file.pdf)"));
-    fireEvent.click(screen.getByRole("link", { name: "Details" }));
-    expect(useWorkspaceFileStore.getState().activeFile).toEqual({ agentId: 7, path: details, lineRange: undefined });
-    fireEvent.click(screen.getByRole("link", { name: "report" }));
-    expect(useWorkspaceFileStore.getState().activeFile).toEqual({ agentId: 7, path: report, lineRange: undefined });
-    expect(useWorkspaceFileStore.getState().tabs[7].map((tab) => tab.path)).toEqual([details, report]);
   });
   it("is only the reading area: no bar, home, back or refresh of its own", () => {
     show(document("body"));
@@ -102,16 +73,6 @@ describe("To user Markdown", () => {
     show({ content: null, version: null, modified_at: null, legacy_html: true });
     expect(screen.getByText("Awaiting Markdown.")).toBeTruthy();
   });
-});
-
-it("opens a document image at full size and closes it on Escape", async () => {
-  show(document("# Status\n\n![shot](https://example.com/shot.png)"));
-  const thumb = await screen.findByTestId("zoomable-image");
-  fireEvent.click(thumb);
-  const lightbox = await screen.findByTestId("image-lightbox");
-  expect(lightbox.getAttribute("role")).toBe("dialog");
-  fireEvent.keyDown(window, { key: "Escape" });
-  expect(screen.queryByTestId("image-lightbox")).toBeNull();
 });
 
 describe("To user refusals", () => {

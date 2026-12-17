@@ -1,8 +1,7 @@
 // The composed conversation reconcile (agent-reconcile.ts): one read per
 // re-attach, ordered so a composed write can never land older data after
 // newer. Drives the coordinator factory directly — the hook wiring and the
-// per-reader integration live in use-timeline.test.ts /
-// use-detail-reconnect.test.ts.
+// per-reader integration lives in use-timeline.test.ts.
 
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
