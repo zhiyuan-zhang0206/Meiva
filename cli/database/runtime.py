@@ -6,17 +6,19 @@ import argparse
 import os
 import random
 import sys
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TextIO
 from zoneinfo import ZoneInfo
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig, Timers
-from base.clock.configuration import clock_config_from_boot
+from base.clock.configuration import clock_config_from_general
 from base.clock.ids import new_uuid
-from base.cluster.machine.configured import ConfiguredMachineIdentity
+from base.cluster.machine.configured import ConfiguredMachineIdentity, MachineFields
 from base.config import ConfigBoot
 from base.host.boundary.options import attribute
+from base.host.env.boot_actions import boot_process_environment
 from base.host.permissions_helper.client import HelperFactory
 from base.host.system.hostport import Host
 from base.paths import repo_root
@@ -24,6 +26,7 @@ from base.paths.scratch import SYSTEM_SCRATCH, ScratchSpace
 from base.sessions.helperproc import helper_for
 
 __all__ = [
+    "BootedEnvironment",
     "CommandRuntime",
     "OsRandom",
     "Terminal",
@@ -108,11 +111,35 @@ def delivered_config(config: ConfigBoot) -> ConfigBoot:
     return config
 
 
+# meiva:note
+# This invocation's environment, booted for its home at the first ask and kept: the home's `.env`
+# loaded under the env-authority pass (`boot_process_environment`). A command that reads no
+# configuration never asks, so `create` stays free of configuration reads; a test hands in a
+# `BootedEnvironment.of(values)` that already holds the mapping it wants.
+@dataclass
+class BootedEnvironment:
+    home: Path
+    values: dict[str, str] | None = field(default=None, repr=False)
+
+    @classmethod
+    def of(cls, values: Mapping[str, str], *, home: Path) -> BootedEnvironment:
+        return cls(home, dict(values))
+
+    def __call__(self) -> Mapping[str, str]:
+        if self.values is None:
+            self.values = boot_process_environment(self.home)
+        return self.values
+
+
 @dataclass(frozen=True)
 class CommandRuntime:
     """Keep one lazy identity through dispatch and embedded lifecycle legs."""
 
+    # meiva:note
+    # The configuration owner the extension commands still read; the other commands read
+    # `environment`. It goes with the extension commands' move.
     config: ConfigBoot
+    environment: BootedEnvironment
     # meiva:note
     # This process's id, read once where the command is composed; the lifecycle lock and journal
     # name their holder by it.
@@ -147,7 +174,7 @@ class CommandRuntime:
     # The wall clock of this invocation, over the same `timers`. A command asks it for the instant it
     # stamps or compares with (`clock.now()`, UTC) and passes that value down; the real one carries
     # the UTC zone because an instant has none to choose, and a command that formats times for a
-    # person builds a clock from its configuration owner (`clock_config_from_boot`).
+    # person asks `zone`.
     clock: Clock
     # meiva:note
     # The checkout whose code runs this invocation (`base.paths.repo_root`), chosen here with the
@@ -163,13 +190,12 @@ class CommandRuntime:
     suppress_local_otlp: bool = False
 
     # meiva:note
-    # The host as it answers once the configuration has been read: its environment is the launch
-    # environment the configuration owner reads now, `.env` included. `host` is built before any
-    # configuration read and keeps the environment the process started with, and a lite verb loads
-    # the home's `.env` only at its first read, so a decision an `.env` entry can change (the
-    # observability collector's explicit endpoint) asks this host, after that read.
+    # The host as it answers once the configuration has been read: its environment is the booted
+    # environment, `.env` included. `host` is built before any configuration read and keeps the
+    # environment the process started with, so a decision an `.env` entry can change (the
+    # observability collector's explicit endpoint) asks this host.
     def host_after_config(self) -> Host:
-        return replace(self.host, environ=self.config.process_environment())
+        return replace(self.host, environ=self.environment())
 
     # meiva:note
     # The OTLP export posture this invocation's event writer exports under. Read when an export is
@@ -182,22 +208,23 @@ class CommandRuntime:
     # command emits after that point are not stored anywhere (the collector is their only path to
     # Loki), and an explicit external `MEIVA_TELEMETRY_OTLP_ENDPOINT` still exports.
     def otlp_enabled(self) -> bool:
-        from base.config import settings
+        from base.config.domains.observability.settings import ObservabilitySettings
 
-        if not settings.observability.telemetry_otlp_enabled:
+        env = self.environment()
+        if not ObservabilitySettings.from_environment(dict(env)).telemetry_otlp_enabled:
             return False
         if not self.suppress_local_otlp:
             return True
         from base.telemetry.observability import endpoint_override_is_explicit
 
-        return endpoint_override_is_explicit(
-            "MEIVA_TELEMETRY_OTLP_ENDPOINT", self.config.process_environment()
-        )
+        return endpoint_override_is_explicit("MEIVA_TELEMETRY_OTLP_ENDPOINT", env)
 
     def otlp_endpoint(self) -> str:
-        from base.config import settings
+        from base.config.domains.observability.settings import ObservabilitySettings
 
-        return settings.observability.telemetry_otlp_endpoint
+        return ObservabilitySettings.from_environment(
+            dict(self.environment())
+        ).telemetry_otlp_endpoint
 
     # meiva:note
     # The zone a report for a person is formatted in: the timezone the configuration names when the
@@ -211,7 +238,12 @@ class CommandRuntime:
     # place the two meet.
     @property
     def zone(self) -> ZoneInfo | None:
-        return Clock(clock_config_from_boot(self.config), timers=self.timers).zone()
+        from base.config.domains.general import GeneralSettings
+
+        env = self.environment()
+        general = GeneralSettings.from_environment(dict(env))
+        config = clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env)
+        return Clock(config, timers=self.timers).zone()
 
     # meiva:note
     # A fresh identifier for one gateway request's idempotency key: the 32 lowercase hexadecimal
@@ -233,12 +265,14 @@ class CommandRuntime:
     @classmethod
     def create(cls, home: Path, *, suppress_local_otlp: bool = False) -> CommandRuntime:
         config = ConfigBoot()
-        host = Host.system(environ=config.process_environment())
+        environment = BootedEnvironment(home)
+        host = Host.system(environ=os.environ)
         return cls(
             config=config,
+            environment=environment,
             pid=os.getpid(),
             home=home,
-            machine=ConfiguredMachineIdentity(config),
+            machine=ConfiguredMachineIdentity(lambda: _general(environment)),
             helper=helper_for(host.platform, home=home),
             host=host,
             session=UserSession.current(),
@@ -253,6 +287,12 @@ class CommandRuntime:
             scratch=SYSTEM_SCRATCH,
             suppress_local_otlp=suppress_local_otlp,
         )
+
+
+def _general(environment: BootedEnvironment) -> MachineFields:
+    from base.config.domains.general import GeneralSettings
+
+    return GeneralSettings.from_environment(dict(environment()))
 
 
 # meiva:note

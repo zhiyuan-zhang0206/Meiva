@@ -7,14 +7,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from base.clock import Clock, Timers
 from base.cluster.machine import MachineIdentityReader, MachineRole, MachineRoles
-from base.config import ConfigBoot
 from base.host.permissions_helper.client import HelperFactory
 from base.host.system.hostport import Host
 from base.host.system.job_values import JobRoots
@@ -35,7 +34,10 @@ class ConvergeCtx:
     repo: Path
     meiva_home: Path
     roles: MachineRoles | None  # None = unit not configured yet (fresh install)
-    config: ConfigBoot
+    # meiva:note
+    # The environment this converge reads its configuration from, booted by the invocation
+    # (`CommandRuntime.environment`) at a step's first ask.
+    environment: Callable[[], Mapping[str, str]]
     machine: MachineIdentityReader
     producer: Callable[[], EventPipeline]
     # The permissions-helper factory, or None on a platform that has no helper (Linux). None
@@ -81,12 +83,6 @@ class ConvergeCtx:
                 "this converge step needs the permissions helper, but this platform has none"
             )
         return self.helper
-
-    def read_config(self) -> ConfigBoot:
-        """Read startup inputs on first use, retaining an explicitly prepared owner."""
-        if not self.config.prepared:
-            self.config.read_process_environment()
-        return self.config
 
 
 @dataclass(frozen=True)

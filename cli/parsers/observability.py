@@ -24,9 +24,10 @@ class _RenderOptions:
 
 
 def _h_observability(args: argparse.Namespace) -> int:
+    from base.config.environment_read import environment_field_reader
     from base.telemetry.lgtm_local import LgtmSettings
     from cli.commands.observability.lgtm import cmd_lgtm_status
-    from cli.database.runtime import delivered_config, runtime_of
+    from cli.database.runtime import runtime_of
 
     verb = options(args, _ObservabilityVerb).observability_cmd
     if verb == "render":
@@ -40,12 +41,13 @@ def _h_observability(args: argparse.Namespace) -> int:
             scratch=renderer.scratch,
         )
     runtime = runtime_of(args)
+    read_field = environment_field_reader(runtime.environment())
     return cmd_lgtm_status(
         home=runtime.home,
         repo=runtime.checkout,
         platform=runtime.host.platform,
         machine=runtime.machine,
-        observability=LgtmSettings.from_fields(delivered_config(runtime.config).get_field),
+        observability=LgtmSettings.from_fields(lambda name: read_field("observability", name)),
     )
 
 

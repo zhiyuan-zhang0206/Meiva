@@ -233,7 +233,7 @@ class CollectorUnit:
             repo=REPO_ROOT,
             meiva_home=self.home,
             roles=roles,
-            config=self.runtime.config,
+            environment=self.runtime.environment,
             machine=self.machine,
             producer=never_produced,
             helper=self.runtime.helper,

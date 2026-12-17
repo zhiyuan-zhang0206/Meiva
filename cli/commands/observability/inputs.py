@@ -1,16 +1,18 @@
 # meiva:note
-# Reads the observability values a command needs from its configuration owner.
+# Reads the observability values a command needs from its booted environment.
 #
-# A command's composition point calls one of these once with its `ConfigBoot`; everything below
-# receives the frozen values. Importing `ConfigBoot` loads only the boot-lite facade, never the
-# eager configuration chain, so a settings-free command that imports this module stays settings
-# free until it reads a field outside the boot index.
+# A command's composition point calls one of these once with the environment it booted
+# (`CommandRuntime.environment()`); everything below receives the frozen values. Each builds only
+# the configuration domains it reads, from that mapping.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
-from base.config import ConfigBoot
+from base.config.domains.gateway import GatewaySettings
+from base.config.domains.observability.alerts import AlertsSettings
+from base.config.domains.observability.settings import ObservabilitySettings
 from base.toolchain.collector import plan as collector_plan
 from cli.commands.observability.plans.lgtm.download_retry import DownloadLimits
 from cli.commands.observability.plans.observability_config import (
@@ -22,9 +24,9 @@ from cli.commands.observability.plans.observability_config import (
 __all__ = [
     "CollectorSettings",
     "LgtmSettings",
-    "collector_settings_from_boot",
-    "lgtm_settings_from_boot",
-    "observability_config_from_boot",
+    "collector_settings_from_environment",
+    "lgtm_settings_from_environment",
+    "observability_config_from_environment",
 ]
 
 
@@ -50,8 +52,8 @@ class CollectorSettings:
 
 # meiva:note
 # The telemetry endpoints, listen hosts, ports and retention of this unit.
-def observability_config_from_boot(boot: ConfigBoot) -> ObservabilityConfig:
-    domain = boot.view.observability
+def observability_config_from_environment(env: Mapping[str, str]) -> ObservabilityConfig:
+    domain = ObservabilitySettings.from_environment(dict(env))
     return ObservabilityConfig(
         observability_url=domain.observability_url,
         observability_otlp_port=domain.observability_otlp_port,
@@ -78,8 +80,7 @@ def observability_config_from_boot(boot: ConfigBoot) -> ObservabilityConfig:
 
 # meiva:note
 # The bounds of one native LGTM archive download.
-def _lgtm_download_limits(boot: ConfigBoot) -> DownloadLimits:
-    domain = boot.view.observability
+def _lgtm_download_limits(domain: ObservabilitySettings) -> DownloadLimits:
     return DownloadLimits(
         total_budget_s=domain.lgtm_native_download_budget_s,
         socket_timeout_s=domain.lgtm_native_download_socket_timeout_s,
@@ -91,8 +92,7 @@ def _lgtm_download_limits(boot: ConfigBoot) -> DownloadLimits:
 
 # meiva:note
 # The bounds of the pinned collector download, in the shape the release owner takes.
-def _collector_download_limits(boot: ConfigBoot) -> collector_plan.DownloadLimits:
-    domain = boot.view.observability
+def _collector_download_limits(domain: ObservabilitySettings) -> collector_plan.DownloadLimits:
     return collector_plan.DownloadLimits(
         total_budget_s=domain.otel_collector_download_budget_s,
         socket_timeout_s=domain.otel_collector_download_socket_timeout_s,
@@ -104,18 +104,16 @@ def _collector_download_limits(boot: ConfigBoot) -> collector_plan.DownloadLimit
 
 # meiva:note
 # The gateway base URL and bind port the Grafana alert webhook dials.
-def _alert_webhook_inputs(boot: ConfigBoot) -> AlertWebhookInputs:
-    domain = boot.view.gateway
+def _alert_webhook_inputs(domain: GatewaySettings) -> AlertWebhookInputs:
     return AlertWebhookInputs(gateway_url=domain.gateway_url, gateway_port=domain.gateway_port)
 
 
 # meiva:note
 # The Grafana admin password (when configured, read out of its secret wrapper here and nowhere
 # else) and its alert webhook token.
-def _grafana_credentials(boot: ConfigBoot) -> GrafanaCredentials:
-    view = boot.view
-    password = view.alerts.grafana_admin_password
-    webhook = view.alerts.webhook_token
+def _grafana_credentials(alerts: AlertsSettings) -> GrafanaCredentials:
+    password = alerts.grafana_admin_password
+    webhook = alerts.webhook_token
     return GrafanaCredentials(
         admin_password=None if password is None else password.get_secret_value(),
         webhook_token="" if webhook is None else webhook.get_secret_value(),
@@ -124,19 +122,21 @@ def _grafana_credentials(boot: ConfigBoot) -> GrafanaCredentials:
 
 # meiva:note
 # The configuration the native LGTM converge reads.
-def lgtm_settings_from_boot(boot: ConfigBoot) -> LgtmSettings:
+def lgtm_settings_from_environment(env: Mapping[str, str]) -> LgtmSettings:
+    values = dict(env)
     return LgtmSettings(
-        observability=observability_config_from_boot(boot),
-        webhook=_alert_webhook_inputs(boot),
-        credentials=_grafana_credentials(boot),
-        download=_lgtm_download_limits(boot),
+        observability=observability_config_from_environment(values),
+        webhook=_alert_webhook_inputs(GatewaySettings.from_environment(values)),
+        credentials=_grafana_credentials(AlertsSettings.from_environment(values)),
+        download=_lgtm_download_limits(ObservabilitySettings.from_environment(values)),
     )
 
 
 # meiva:note
 # The configuration the collector sidecar converge reads.
-def collector_settings_from_boot(boot: ConfigBoot) -> CollectorSettings:
+def collector_settings_from_environment(env: Mapping[str, str]) -> CollectorSettings:
+    values = dict(env)
     return CollectorSettings(
-        observability=observability_config_from_boot(boot),
-        download=_collector_download_limits(boot),
+        observability=observability_config_from_environment(values),
+        download=_collector_download_limits(ObservabilitySettings.from_environment(values)),
     )

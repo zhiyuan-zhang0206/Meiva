@@ -51,7 +51,7 @@ def test_reset_reloads_only_this_invocations_identity(
     command_runtime: CommandRuntime, tmp_path: Path
 ) -> None:
     other = CommandRuntime.create(tmp_path)
-    other.config.set_field("machine_name", "other-root")
+    other.environment.values = {"MEIVA_MACHINE_NAME": "other-root"}
     command_runtime.config.set_field("machine_name", "first-name")
     assert command_runtime.machine.name() == "first-name"
     assert other.machine.name() == "other-root"
@@ -100,3 +100,11 @@ def test_the_runtime_holds_the_session_the_checkout_and_the_terminal_of_the_proc
     assert runtime.session.user_home == Path.home()
     assert runtime.checkout == repo_root()
     assert runtime.terminal.stdout is sys.stdout
+
+
+def test_creating_a_runtime_boots_no_environment(tmp_path: Path) -> None:
+    runtime = CommandRuntime.create(tmp_path)
+    assert runtime.environment.values is None
+    runtime.environment.values = {"MEIVA_TIMEZONE": "Asia/Shanghai"}
+    assert runtime.zone is not None and runtime.zone.key == "Asia/Shanghai"
+    assert runtime.host_after_config().environ == {"MEIVA_TIMEZONE": "Asia/Shanghai"}

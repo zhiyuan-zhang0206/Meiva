@@ -33,6 +33,7 @@ from cli.commands.observability.tests.observability_inputs import REPO_ROOT, lgt
 from cli.commands.observability.tests.scripted_http import serve
 from cli.database.runtime import CommandRuntime, UserSession
 from cli.database.tests.command_inputs import command_runtime as command_runtime
+from cli.database.tests.command_inputs import set_env
 
 __all__ = ["lgtm_unit"]
 
@@ -49,7 +50,7 @@ def context(
         repo=REPO_ROOT,
         meiva_home=unit.home,
         roles=roles,
-        config=runtime.config,
+        environment=runtime.environment,
         machine=unit.machine,
         producer=producer,
         helper=runtime.helper,
@@ -176,7 +177,7 @@ def test_the_storage_root_expands_a_tilde_against_the_home_the_session_read(
     # value the entry carries, so a directory that only the session names must be the one written.
     lgtm_unit.mark_current("darwin", "arm64")
     install_loki_stub(lgtm_unit)
-    command_runtime.config.set_field("lgtm_storage_dir", "~/obs-data")
+    set_env(command_runtime, "MEIVA_LGTM_STORAGE_DIR", "~/obs-data")
     session_home = tmp_path / "operator-home"
     ctx = replace(
         context(
