@@ -24,13 +24,12 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
 from base.cluster.machine import MachineIdentityReader
-from base.config import ConfigBoot
 from base.config.tests.configuration import data_plane_environment
 from base.daemon.schedules.inputs import ScheduleInputs
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from schedules.jobs.entry import cluster_timezone, fresh_schedule_entry, schedule_entry
+from schedules.jobs.entry import fresh_schedule_entry, schedule_entry
 from schedules.plans.schedule_identity import parse_scheduled_for
 
 
@@ -161,10 +160,6 @@ def test_runner_inputs_are_borrowed_without_rebuilding_or_closing(
 
     assert caught.value is primary
     assert not pipeline.stopped
-
-
-def test_cluster_timezone_is_the_cluster_setting(process_config: ConfigBoot) -> None:
-    assert cluster_timezone() == process_config.get_field("timezone")
 
 
 def test_scheduled_slot_requires_an_aware_iso_datetime() -> None:

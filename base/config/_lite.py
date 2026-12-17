@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable, Generator, Mapping, MutableMapping
+from collections.abc import Generator, Mapping, MutableMapping
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from threading import RLock, get_ident
@@ -30,7 +30,6 @@ from base.config.lite_parse import parse_field
 from base.config.profiles import PROCESS_PROFILES, profile_domain_error
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import host_sdk_socket_from
-from base.host.env.boot_actions import apply_process_timezone
 from base.host.env.bootstrap import (
     LaunchFacts,
     config_source_is_local,
@@ -330,10 +329,6 @@ class ConfigBoot:
         home = home_from_env(env, user_home=user_home())
         return launch_facts(env, env_file=read_env_aliases(env_file_path(home)))
 
-    def _apply_cluster_timezone(self) -> None:
-        name = self.view.general.timezone if self.field_explicitly_set("timezone") else None
-        apply_process_timezone(name)
-
     # meiva:note
     # An owner constructed with an explicit environment captures what it was handed: that mapping
     # is a handoff, not this process's launch, so only an owner of the live environment captures
@@ -402,8 +397,7 @@ class ConfigBoot:
         defaulted — the lite equivalent of `model_fields_set` for a boot-built
         singleton: its env alias is present (the `.env` load ran), or an overlay
         pinned it (`set_field`; pydantic records a post-init setattr in
-        `model_fields_set` too, so both modes agree). `cluster_tz_name` is built
-        on this: the field default alone does not make a value authoritative."""
+        `model_fields_set` too, so both modes agree)."""
         self.prepare()
         if self.mode == _FULL:
             domain = object_of(getattr, self._current_settings(), FIELD_DOMAINS[name])
@@ -477,16 +471,14 @@ class ConfigBoot:
            data-plane values (W1 check); everything else gets the never-dialed
            placeholders so a later construction succeeds;
         3. every boot-path field that is present in the environment parses and
-           validates now — the import-time fail-fast for `LITE_FIELDS`;
-        4. the cluster clock is applied (`apply_cluster_timezone`).
+           validates now — the import-time fail-fast for `LITE_FIELDS`.
         """
         if self.prepared:
             return
         with self._lock:
             if self.prepared:
                 return
-            # Latched first: a re-entrant read during step 4 (cluster_tz_name reads
-            # through the view) must not prepare again.
+            # Latched first: a re-entrant read must not prepare again.
             self.prepared = True
             target_env = os.environ if self.environment is None else self.environment
             home = (
@@ -503,7 +495,6 @@ class ConfigBoot:
                 raw = target_env.get(row[1])
                 if raw is not None:
                     parse_field(name, row[1], row[2], row[5], raw)
-            self._apply_cluster_timezone()
 
     def _apply_source_decision(
         self, home: Path, target_env: dict[str, str] | os._Environ[str]
@@ -666,14 +657,13 @@ class _LegacyConfigBoot(ConfigBoot):
     """Temporary adapter for the unmigrated facade, with its existing bindings.
 
     The facade (`base.config`) binds itself once its module body is complete
-    (`bind_facade`): it hands over its namespace and its timezone applier, so this module
-    never imports the package that imports it."""
+    (`bind_facade`): it hands over its namespace, so this module never imports the package
+    that imports it."""
 
-    __slots__ = ("_apply_timezone", "_facade")
+    __slots__ = ("_facade",)
 
-    def bind_facade(self, namespace: dict[str, object], apply_timezone: Callable[[], None]) -> None:
+    def bind_facade(self, namespace: dict[str, object]) -> None:
         self._facade = namespace
-        self._apply_timezone = apply_timezone
 
     def _current_settings(self) -> EagerSettings:
         settings = self._facade["settings"]
@@ -683,9 +673,6 @@ class _LegacyConfigBoot(ConfigBoot):
         if not is_eager_settings(settings):
             raise RuntimeError("config boot: the eager settings are not installed yet")
         return settings
-
-    def _apply_cluster_timezone(self) -> None:
-        self._apply_timezone()
 
     def _install(self, bundle: InstalledBundle, reason: str) -> None:
         self._facade.update(bundle.exports)
@@ -729,9 +716,9 @@ def ensure_eager() -> None:
     _state.ensure_eager()
 
 
-def boot(namespace: dict[str, object], apply_timezone: Callable[[], None]) -> None:
-    """Bind the facade (its namespace and timezone applier), then prepare or go eager."""
-    _state.bind_facade(namespace, apply_timezone)
+def boot(namespace: dict[str, object]) -> None:
+    """Bind the facade namespace, then prepare or go eager."""
+    _state.bind_facade(namespace)
     _state.boot()
 
 

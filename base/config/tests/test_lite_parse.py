@@ -57,9 +57,3 @@ def test_the_port_check_bounds_the_value() -> None:
     assert _parse("int", "4318", check="port") == 4318
     with pytest.raises(ValueError, match="between 1 and 65535"):
         _parse("int", "70000", check="port")
-
-
-def test_the_timezone_check_names_the_zone() -> None:
-    assert _parse("str", "Asia/Shanghai", check="iana") == "Asia/Shanghai"
-    with pytest.raises(ValueError, match="not a valid IANA timezone"):
-        _parse("str", "Not/A_Zone", check="iana")

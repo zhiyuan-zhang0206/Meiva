@@ -303,16 +303,13 @@ and the clock; the endpoint table is indexed by service name, a daemon taking on
   are their own roots; threading the table through them is not done.
 - **Removed, the event bus**: the in-process live-events `EventBus` was deleted with
   `base/events`; there is no bus handle to inject.
-- **Done, the clock** (`base/clock`): `ClockConfig` (the cluster timezone name, the authoritative
-  name when this process holds one, the message-timestamp weekday flag) is read once, by
-  `Clock.from_settings()`; the handle gives `timezone`, `authoritative_timezone`, `zone()` (None =
-  the host-zone fallback signal of a settings-lite process), `explicit_zone()`, the injectable
-  `now()` and the one agent-facing `format_timestamp` / `now_timestamp`. `base.config.cluster_tz`,
-  `format_timestamp` and `now_timestamp` are gone; `apply_cluster_timezone` and `host_tz_name`
-  stay in `base.config` (they act on the process or the host, not on a handle). The `ambient-clock`
-  rule fails `Clock.from_settings()` outside the roots named in `CLOCK_PACKAGES` (the schedules
-  command and the cluster-status probe); libraries build their own clock at the call. The
-  endpoint, bus and clock rules share one shape (`scripts/structure/ambient_state/rootrule.py`).
+- **Done, the clock** (`base/clock`): a process's wall clock is the host's system zone, read once
+  by `Clock.system(environ)` (`TZ`, else `/etc/localtime`) at the root that builds it; the handle
+  gives `timezone`, `authoritative_timezone`, `zone()`, `explicit_zone()`, the injectable `now()`
+  and the one agent-facing `format_timestamp` / `now_timestamp`. The cluster timezone setting
+  (`MEIVA_TIMEZONE`), `Clock.from_settings()`, `apply_cluster_timezone` and `host_tz_name` are
+  gone; a schedule row carries its own zone. The endpoint, bus and clock rules share one shape
+  (`scripts/structure/ambient_state/rootrule.py`).
 - **Done, the cluster secret** (behavior change, `docs/decisions/data/security/2026-10-03-cluster-secret-contraction.md`):
   outside the gateway, the CLI and the root, no component holds the human secret. The daemons
   present their machine API token and accept the write generation's tokens

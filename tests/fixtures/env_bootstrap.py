@@ -188,10 +188,7 @@ os.environ.pop("MEIVA_PROCESS_PROFILE", None)
 # The suite owns its identities. Inheriting a native id would attach SDK reads to the
 # launcher rather than the test's isolated home. A test that needs launch markers supplies its own after this
 # bootstrap.
-# Tests that need a time zone also supply it explicitly. An inherited zone can
-# activate quiet-hour behavior in tests that expect an ordinary chat.
 os.environ.pop("MEIVA_AGENT_ID", None)
-os.environ.pop("MEIVA_TIMEZONE", None)
 
 # meiva:note
 # Credentials the launching process carries do not reach the suite. Two ways one arrives

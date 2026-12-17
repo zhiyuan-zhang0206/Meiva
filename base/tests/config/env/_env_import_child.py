@@ -8,14 +8,6 @@ from __future__ import annotations
 import sys
 
 
-def forwarded_timezone() -> None:
-    from base.config import ConfigBoot
-
-    boot = ConfigBoot()
-    boot.boot()
-    sys.stdout.write(f"{boot.view.general.timezone}\n")
-
-
 def registry_imports_first() -> None:
     import base.host.env.registry
 
@@ -27,7 +19,6 @@ def registry_imports_first() -> None:
 
 
 SCENARIOS = {
-    "forwarded_timezone": forwarded_timezone,
     "registry_imports_first": registry_imports_first,
 }
 

@@ -31,12 +31,7 @@ def main() -> None:
     assert timers.monotonic() >= before
     assert clock.now_timestamp() == "[2026-05-06 14:32:05]"
     assert "base.config" not in sys.modules
-    try:
-        Clock.from_settings()
-    except AssertionError as exc:
-        assert str(exc) == "configuration requested: base.config"
-    else:
-        raise AssertionError("the settings factory did not request configuration")
+    assert Clock.system({"TZ": "Asia/Shanghai"}).timezone == "Asia/Shanghai"
     assert "base.config" not in sys.modules
 
 

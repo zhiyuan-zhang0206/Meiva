@@ -155,12 +155,6 @@ class LiteField(NamedTuple):
 # parity test locks behavior against the eager path, the drift test locks this
 # table against the live registry).
 LITE_MANIFEST: tuple[LiteField, ...] = (
-    LiteField(
-        "timezone",
-        "literal",
-        "iana",
-        "cluster clock: cluster_tz_name/format_timestamp/apply_cluster_timezone",
-    ),
     LiteField("message_timestamp_weekday", "literal", None, "format_timestamp weekday rendering"),
     LiteField("machine_name", "literal", None, "base/cluster/machine.py identity reads"),
     LiteField("machine_serve_gateway", "none", None, "machine_role() capability detection"),
@@ -195,7 +189,7 @@ LITE_MANIFEST: tuple[LiteField, ...] = (
 )
 
 # The named validity rules `_lite.py` implements for the `check` column.
-_ALLOWED_CHECKS = frozenset({"iana", "port"})
+_ALLOWED_CHECKS = frozenset({"port"})
 _ALLOWED_DEFAULT_KINDS = frozenset(
     {"literal", "none", "factory_empty_list", "otel_endpoint_from_port"}
 )
