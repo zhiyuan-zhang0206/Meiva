@@ -489,5 +489,45 @@ async def test_an_idle_resident_outlives_no_ttl_unless_it_holds_background_work(
         residents.bind(None)
 
 
+async def test_a_failed_provider_task_still_closes_every_resident_cli(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    residents = HostClaudeResidents(host.writes, system_clock())
+    work = ProviderWorkSteps(_ignore_step, clock=system_clock().now)
+    pids: list[int | None] = []
+
+    async def fail() -> None:
+        raise RuntimeError("a provider task failed")
+
+    async with asyncio.timeout(30), residents.closing():
+        with pytest.raises(ExceptionGroup) as failed:
+            async with asyncio.TaskGroup() as tasks:
+                residents.bind(tasks)
+                outcome = await residents.run(
+                    AGENT,
+                    0,
+                    host.config,
+                    HarnessInput.of("aborting", "fixture background task"),
+                    None,
+                    draft=None,
+                    work=work,
+                    steering=None,
+                )
+                assert outcome.status == "completed"
+                pids.append(residents.resident_pid(AGENT))
+                _ = tasks.create_task(fail())
+                try:
+                    await asyncio.sleep(30)
+                finally:
+                    # The provider group is shutting down: it takes no task, and the close
+                    # still runs to its end.
+                    await residents.close()
+        assert failed.group_contains(RuntimeError, match="a provider task failed")
+    (pid,) = pids
+    assert pid is not None and not psutil.pid_exists(pid), "the CLI is closed"
+    assert ("system", "chat") in {(who, kind) for who, kind, _ in host.inbounds()}, (
+        "the agent hears which background work stopped"
+    )
+
+
 async def _ignore_step(_step: object) -> None:
     return None
