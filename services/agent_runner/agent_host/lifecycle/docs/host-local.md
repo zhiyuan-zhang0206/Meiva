@@ -598,8 +598,8 @@ host already holds at its configured `peer.cluster_token_file` (refusing when tw
 hosts hold different ones), and mints one with `secrets.token_urlsafe(32)` when none
 does. It writes the token to `<host_home>/cluster-peer.token` (or the configured
 path) through the shell's stdin with mode `0600`, and never prints, logs or reports
-it. The same cutover removes the retired `operator_peer_grants` key from
-`host.json` and sets `peer.cluster_token_file`, after checking that the file is
+it. The same cutover removes the retired `operator_peer_grants` and
+`machine_schedule_peer_grants` keys from `host.json` and sets `peer.cluster_token_file`, after checking that the file is
 unchanged since the plan and backing it up to
 `state/backups/cutover-<release>/config/`; a failed health check restores that
 backup together with the previous release. Hosts before and after this change

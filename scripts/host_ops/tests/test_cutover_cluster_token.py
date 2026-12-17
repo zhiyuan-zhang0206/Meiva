@@ -37,17 +37,23 @@ _CONFIG: dict[str, object] = {
     "node": "mini",
     "port": 18281,
     "operator_peer_grants": [{"payload": "{}", "signature": "00"}],
+    "machine_schedule_peer_grants": [{"payload": "{}", "signature": "01"}],
     "peer": {"port": 18282, "node_key_file": "/h/node-key", "endpoints": {"air": "http://a"}},
 }
 
 
 def test_plan_removes_grants_and_points_the_peer_at_the_token_file() -> None:
     plan = plan_host_config("host.json", json.dumps(_CONFIG).encode(), "/h/")
-    assert plan.changes == ("remove operator_peer_grants", "set peer.cluster_token_file")
+    assert plan.changes == (
+        "remove operator_peer_grants",
+        "remove machine_schedule_peer_grants",
+        "set peer.cluster_token_file",
+    )
     assert plan.token_path == f"/h/{TOKEN_FILE_NAME}"
     assert plan.rendered is not None
     rendered = _OBJ.validate_json(plan.rendered)
     assert "operator_peer_grants" not in rendered
+    assert "machine_schedule_peer_grants" not in rendered
     assert _OBJ.validate_python(rendered["peer"])["cluster_token_file"] == plan.token_path
     assert list(rendered) == ["node", "port", "peer"]
     again = plan_host_config("host.json", plan.rendered, "/h")
@@ -164,6 +170,7 @@ def test_cutover_installs_the_new_config_and_rollback_restores_the_backup(
     assert ok.returncode == 0, ok.stderr
     installed = _OBJ.validate_json((home / "host.json").read_bytes())
     assert "operator_peer_grants" not in installed
+    assert "machine_schedule_peer_grants" not in installed
     peer = _OBJ.validate_python(installed["peer"])
     assert peer["cluster_token_file"] == f"{home}/{TOKEN_FILE_NAME}"
     assert stat.S_IMODE((home / "host.json").stat().st_mode) == 0o600

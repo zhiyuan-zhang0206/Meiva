@@ -20,7 +20,11 @@ from typing import Final, Protocol
 from pydantic import JsonValue, TypeAdapter
 
 TOKEN_FILE_NAME: Final[str] = "cluster-peer.token"  # noqa: S105 -- a file name, not a secret
-RETIRED_CONFIG_KEYS: Final[tuple[str, ...]] = ("operator_peer_grants",)
+# Signed per-Agent / per-schedule grants retired by the cluster-token cutover (#9921, #9925).
+RETIRED_CONFIG_KEYS: Final[tuple[str, ...]] = (
+    "operator_peer_grants",
+    "machine_schedule_peer_grants",
+)
 _OBJECT: Final[TypeAdapter[dict[str, JsonValue]]] = TypeAdapter(dict[str, JsonValue])
 _TOKEN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]{32,256}")
 
