@@ -13,7 +13,7 @@ import logging
 import shutil
 import sqlite3
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -238,21 +238,38 @@ def strip_retired_schedule_config(registry: HostRegistry, config_path: Path | No
 
 # meiva:note
 # The engine's one task: recover once, then tick and sleep as long as the engine says, or until
-# the host stops. A tick that cannot reach a database is logged and retried; a script run never
-# outlives the host, so stopping the engine ends every run it still has.
+# the host stops or a change (create, start, stop, run-now) wakes it. A tick that cannot reach a
+# database is logged and retried; a script run never outlives the host, so stopping the engine
+# ends every run it still has.
 async def run_schedule_engine(engine: HostScheduleEngine, stop: asyncio.Event) -> None:
+    loop = asyncio.get_running_loop()
+    changed = asyncio.Event()
+
+    def wake() -> None:
+        _ = loop.call_soon_threadsafe(changed.set)
+
+    engine.wake = wake
     await asyncio.to_thread(engine.recover)
     try:
         while not stop.is_set():
+            changed.clear()
             try:
                 seconds = await asyncio.to_thread(engine.tick)
             except (OSError, sqlite3.Error) as exc:
                 _log.warning("Schedule tick failed: %s", exc)
                 seconds = _RETRY_S
-            with suppress(TimeoutError):
-                _ = await asyncio.wait_for(stop.wait(), timeout=seconds)
+            await _wait_any(stop, changed, timeout=seconds)
     finally:
         await asyncio.shield(asyncio.to_thread(engine.stop))
+
+
+async def _wait_any(*events: asyncio.Event, timeout: float) -> None:
+    waits = [asyncio.create_task(event.wait()) for event in events]
+    try:
+        _ = await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for wait in waits:
+            _ = wait.cancel()
 
 
 # meiva:note
