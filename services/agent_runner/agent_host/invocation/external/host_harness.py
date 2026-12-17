@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
-from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
@@ -47,7 +46,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     ExternalHarnessHandoff,
     HostAgyStopWithoutProjectionError,
-    HostProviderStatus,
     HostTurnInput,
     HostTurnNotSubmittedError,
     HostTurnRecord,
@@ -58,25 +56,18 @@ from services.agent_runner.agent_host.invocation.provider.agy_background_record 
 )
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyHostRecord,
-    prove_agy_host_turn,
     read_agy_input_timestamp,
-    read_agy_reply_blocks,
     read_agy_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeHostRecord,
-    prove_host_turn,
     read_claude_input_timestamp,
     read_claude_reply_with_work,
-    read_host_reply,
 )
 from services.agent_runner.agent_host.invocation.provider.codex_record import (
     CodexHostRecord,
-    prove_codex_host_turn,
-    read_codex_host_reply,
     read_codex_input_timestamp,
     read_codex_reply_with_work,
-    recover_codex_host_turn,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostAgyResident,
@@ -93,8 +84,10 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 from .host_agy_background import HostAgyBackground
+from .host_claude_resident import HostClaudeResidents
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
+from .host_record import check_identity, read_external_reply_blocks, verified_result
 from .host_turn_interruption import (
     AgyTurnInterruption,
     agy_isolation_digest,
@@ -134,16 +127,19 @@ class HostHarnessAdapter:
         self._residents: dict[UUID, _Resident] = {}
         self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
         self._provider_tasks: asyncio.TaskGroup | None = None
+        self._claude = HostClaudeResidents(writes)
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:
         async with asyncio.TaskGroup() as tasks:
             self._provider_tasks = tasks
+            self._claude.bind(tasks)
             try:
                 yield
             finally:
                 await self.close()
                 self._provider_tasks = None
+                self._claude.bind(None)
 
     def register_birth(self, agent: UUID, config: HostHarnessConfig) -> None:
         if agent in self._configs:
@@ -225,14 +221,14 @@ class HostHarnessAdapter:
         self, config: HostHarnessConfig, result: HostHarnessOutcome, request: HostTurnInput
     ) -> HostTurnResult:
         input_key = request.inbound.receipt.inbox_operation_id
-        verified = await asyncio.to_thread(_verified_result, config, result, input_key)
+        verified = await asyncio.to_thread(verified_result, config, result, input_key)
         if steering := request.steering:
             for outcome in (result, *result.following):
                 keys = outcome.input_keys or (input_key,)
                 proof = (
                     verified
                     if outcome is result
-                    else await asyncio.to_thread(_verified_result, config, outcome, keys[0])
+                    else await asyncio.to_thread(verified_result, config, outcome, keys[0])
                 )
                 for key in keys:
                     steering.results[key] = (
@@ -387,17 +383,30 @@ class HostHarnessAdapter:
             return await self._run_resident(
                 request, config, input, resume, self._background, drafts=drafts, work=work
             )
-        return await run_host_turn(
+        agent, steering = request.inbound.receipt.agent, self._steering(request, config)
+        cold = partial(
+            run_host_turn,
             config,
             input,
             resume=resume,
             clock=self._clock,
             draft=draft,
             work=work,
-            steering=self._steering(request, config),
-            on_session=partial(
-                self._track_session, request.inbound.receipt.agent, request.generation
-            ),
+            steering=steering,
+            on_session=partial(self._track_session, agent, request.generation),
+        )
+        if config.harness is not Harness.CLAUDE_CODE:
+            return await cold()
+        return await self._claude.run(
+            agent,
+            request.generation,
+            config,
+            input,
+            resume,
+            lambda keep: cold(keep_claude=keep),
+            draft=draft,
+            work=work,
+            steering=steering,
         )
 
     @contextmanager
@@ -473,6 +482,8 @@ class HostHarnessAdapter:
                 raise
 
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
+        if claude := self._claude.schedule_work(agent, generation):
+            return claude
         now = self._clock.now().timestamp()
         resident = self._residents.get(agent)
         if resident is not None and resident.generation == generation:
@@ -483,6 +494,7 @@ class HostHarnessAdapter:
         return ()
 
     async def quiesce_frozen(self, agent: UUID) -> None:
+        await self._claude.quiesce(agent)
         resident = self._residents.get(agent)
         if self._background is None or resident is None or resident.process.has_background_work:
             return
@@ -496,6 +508,7 @@ class HostHarnessAdapter:
             await self.quiesce_frozen(agent)
 
     async def retire(self, agent: UUID) -> None:
+        await self._claude.retire(agent)
         resident = self._residents.pop(agent, None)
         if self._background is None or resident is None:
             return
@@ -512,6 +525,7 @@ class HostHarnessAdapter:
             logger.warning("Antigravity provider writer isolation could not be confirmed")
 
     async def close(self) -> None:
+        await self._claude.close()
         for agent in tuple(self._residents):
             try:
                 await self.retire(agent)
@@ -593,7 +607,7 @@ class HostHarnessAdapter:
         outcome = HostHarnessOutcome(
             "completed", session_id, provider_turn_id=provider_turn_id, input_keys=keys
         )
-        result = _verified_result(config, outcome, input_key, recovery=True)
+        result = verified_result(config, outcome, input_key, recovery=True)
         if provider_turn_id is not None and result.provider_turn_id != provider_turn_id:
             raise ValueError("Provider record belongs to a different turn")
         return result
@@ -630,16 +644,16 @@ class HostHarnessAdapter:
             return None
         if result.harness == "antigravity":
             agy = AgyHostRecord.model_validate_json(result.evidence_ref)
-            _check_identity(result, agy.session_id, agy.turn_id)
+            check_identity(result, agy.session_id, agy.turn_id)
             if agy.provider_status != result.provider_status:
                 return None
             return read_agy_input_timestamp(provider_home, agy, key)
         if result.harness == "codex":
             codex = CodexHostRecord.model_validate_json(result.evidence_ref)
-            _check_identity(result, codex.session_id, codex.turn_id)
+            check_identity(result, codex.session_id, codex.turn_id)
             return read_codex_input_timestamp(provider_home, codex, key)
         claude = ClaudeHostRecord.model_validate_json(result.evidence_ref)
-        _check_identity(result, claude.session_id, claude.turn_id)
+        check_identity(result, claude.session_id, claude.turn_id)
         return read_claude_input_timestamp(provider_home, config.workspace, claude, key)
 
     def read_work_steps(
@@ -654,13 +668,13 @@ class HostHarnessAdapter:
         public_text = partial(public_reply, mode=result.reply_mode or "naive")
         if result.harness == "codex":
             codex = CodexHostRecord.model_validate_json(result.evidence_ref)
-            _check_identity(result, codex.session_id, codex.turn_id)
+            check_identity(result, codex.session_id, codex.turn_id)
             return read_codex_reply_with_work(
                 provider_home, codex, inbox_operation_id, public_text=public_text
             )
         if result.harness == "antigravity":
             agy = AgyHostRecord.model_validate_json(result.evidence_ref)
-            _check_identity(result, agy.session_id, agy.turn_id)
+            check_identity(result, agy.session_id, agy.turn_id)
             if agy.provider_status != result.provider_status:
                 return None
             return read_agy_reply_with_work(
@@ -672,7 +686,7 @@ class HostHarnessAdapter:
         if result.harness != "claude_code":
             return None
         claude = ClaudeHostRecord.model_validate_json(result.evidence_ref)
-        _check_identity(result, claude.session_id, claude.turn_id)
+        check_identity(result, claude.session_id, claude.turn_id)
         return read_claude_reply_with_work(
             provider_home,
             config.workspace,
@@ -708,93 +722,6 @@ def _require_managed_subscription(config: HostHarnessConfig) -> None:
         raise HostTurnNotSubmittedError("The authorized Claude subscription is unavailable")
 
 
-def _verified_result(
-    config: HostHarnessConfig,
-    outcome: HostHarnessOutcome,
-    input_key: str,
-    *,
-    recovery: bool = False,
-) -> HostTurnResult:
-    if outcome.status != "completed" or outcome.session_id is None:
-        raise RuntimeError("Provider outcome has no session identity")
-    provider_status: HostProviderStatus | None = None
-    if config.harness is Harness.CODEX:
-        if outcome.provider_turn_id is None:
-            raise RuntimeError("Codex result has no native turn identity")
-        identity = (config.provider_home, outcome.session_id, outcome.provider_turn_id, input_key)
-        codex = (
-            recover_codex_host_turn(*identity, input_keys=outcome.input_keys)
-            if recovery
-            else prove_codex_host_turn(
-                *identity, floor=outcome.codex_floor, input_keys=outcome.input_keys
-            )
-        )
-        blocks = (read_codex_host_reply(config.provider_home, codex),)
-        evidence, harness = codex, "codex"
-    elif config.harness is Harness.ANTIGRAVITY:
-        if outcome.agy_projection is None or outcome.agy_stop_reason is None:
-            raise RuntimeError("Antigravity result has no native planner evidence")
-        agy = prove_agy_host_turn(
-            config.provider_home,
-            outcome.session_id,
-            input_key,
-            outcome.agy_projection,
-            outcome.agy_stop_reason,
-            input_keys=outcome.input_keys,
-        )
-        blocks = read_agy_reply_blocks(config.provider_home, agy)
-        provider_status = agy.provider_status
-        evidence, harness = agy, "antigravity"
-    else:
-        claude = prove_host_turn(
-            config.provider_home,
-            config.workspace,
-            outcome.session_id,
-            input_key,
-            floor=outcome.record_floor,
-            input_keys=outcome.input_keys,
-        )
-        blocks = (read_host_reply(config.provider_home, config.workspace, claude),)
-        evidence, harness = claude, "claude_code"
-    ref = evidence.model_dump_json()
-    body = public_reply_blocks(blocks, config.user_delivery_mode)
-    return HostTurnResult(
-        harness=harness,
-        session_id=evidence.session_id,
-        provider_turn_id=evidence.turn_id,
-        evidence_ref=ref,
-        reply_ref=ref if body is not None else None,
-        reply_mode="prefix" if config.user_delivery_mode == "prefix" else None,
-        provider_status=provider_status,
-        input_keys=outcome.input_keys if len(outcome.input_keys) > 1 else (),
-    )
-
-
-def read_external_reply_blocks(
-    provider_home: Path, workspace: Path, result: HostTurnResult
-) -> tuple[str, ...]:
-    if result.harness == "codex":
-        codex = CodexHostRecord.model_validate_json(result.evidence_ref)
-        _check_identity(result, codex.session_id, codex.turn_id)
-        return (read_codex_host_reply(provider_home, codex),)
-    if result.harness == "antigravity":
-        agy = AgyHostRecord.model_validate_json(result.evidence_ref)
-        _check_identity(result, agy.session_id, agy.turn_id)
-        if agy.provider_status != result.provider_status:
-            raise RuntimeError("Antigravity provider stop disagrees with its native evidence")
-        return read_agy_reply_blocks(provider_home, agy)
-    if result.harness != "claude_code":
-        raise ValueError("The turn does not carry an external provider record")
-    claude = ClaudeHostRecord.model_validate_json(result.evidence_ref)
-    _check_identity(result, claude.session_id, claude.turn_id)
-    return (read_host_reply(provider_home, workspace, claude),)
-
-
 def _external_handoff_context(handoff: ExternalHarnessHandoff) -> str:
     who = "the same Agent" if handoff.alias is None else f"Agent #{handoff.alias}"
     return f"Continue as {who} in a new provider session. Use the existing workspace and memory for any background needed by the new request below. Earlier turns are already recorded. Do not repeat them."
-
-
-def _check_identity(result: HostTurnResult, session_id: str, turn_id: str) -> None:
-    if (session_id, turn_id) != (result.session_id, result.provider_turn_id):
-        raise RuntimeError("The provider reply reference names a different turn")
