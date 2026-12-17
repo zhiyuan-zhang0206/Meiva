@@ -53,8 +53,8 @@ chain from generation zero. Keep the operator private key outside the runner.
 This full file is the initial input of the [host Agent registry](host-registry.md).
 The first host start imports `agents`, `routes`, `membership`, `legacy_aliases` and
 the peer grants into `state/host.db`, which is their source of truth from then on.
-The registry document describes how `host.json` is later shrunk to its node
-bootstrap, and how to export the full file again.
+The registry document describes how the roster keys leave `host.json` and what
+a rollback keeps.
 
 `activate: true` explicitly makes a signed generation-zero local Agent
 eligible to run. An imported generation starts inactive until the operator has
@@ -653,9 +653,10 @@ it. The same cutover removes the retired `operator_peer_grants` and
 `machine_schedule_peer_grants` keys from `host.json` and sets `peer.cluster_token_file`, after checking that the file is
 unchanged since the plan and backing it up to
 `state/backups/cutover-<release>/config/`. It installs the new `host.json` and runs
-the staged release's `host registry import` before it activates the release; a failed
-import, or a failed health check afterwards, restores that backup together with the
-previous release. Hosts before and after this change
+the staged release's `host token-file migrate` before it activates the release; a failed
+migration, or a failed health check afterwards, restores that backup (together with the
+previous release for the health check). The cutover never writes `host.db`: the new host
+imports its registry when it starts. Hosts before and after this change
 cannot relay to each other, so every host is cut over in the same run.
 
 Staging compiles the release's bytecode (`uv sync --compile-bytecode` for the venv and a

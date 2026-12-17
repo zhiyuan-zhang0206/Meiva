@@ -20,4 +20,4 @@ host differs from it.
 
 A new field goes into SQLite unless it meets one of the three bootstrap reasons above. See
 [the host.db Agent registry](../../../services/agent_runner/agent_host/lifecycle/docs/host-registry.md)
-for the import, the shrink and rollback.
+for the startup import, moving the roster out of `host.json` and rollback.

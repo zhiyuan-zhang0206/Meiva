@@ -25,7 +25,7 @@ RETIRED_CONFIG_KEYS: Final[tuple[str, ...]] = (
     "operator_peer_grants",
     "machine_schedule_peer_grants",
 )
-# The managed-births file is a full NodeConfig snapshot that `host registry import` parses.
+# The managed-births file is a full NodeConfig snapshot that the host's startup import parses.
 MANAGED_BIRTHS: Final[str] = "state/managed-chat-births.json"
 _OBJECT: Final[TypeAdapter[dict[str, JsonValue]]] = TypeAdapter(dict[str, JsonValue])
 _TOKEN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]{32,256}")

@@ -10,12 +10,9 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
-from services.agent_runner.agent_host.invocation.host_runtime.registry.host_json_ops import (
-    shrink_host_json,
-)
 
 from .birth_fixture import fixture_registry
-from .registry_fixture import legacy_home
+from .registry_fixture import keep_only_the_bootstrap, legacy_home
 
 _TOKEN = "fixture-only-local-token-bbbbbbbbbbbbbbbb"  # noqa: S105
 _HOST = "services.agent_runner.agent_host.invocation.host_runtime"
@@ -92,10 +89,11 @@ async def test_migrated_home_boots_with_the_same_roster_and_aliases(
     assert len(before) == 21
     assert before[str(legacy.agents[20].agent)] == 1019
 
-    shrunk = shrink_host_json(fixture_registry(home), request.config)
-    assert shrunk.bytes_after < 2048 < shrunk.bytes_before
+    original_size = request.config.stat().st_size
+    bootstrap_size = keep_only_the_bootstrap(fixture_registry(home), request.config)
+    assert bootstrap_size < 2048 < original_size
     assert read_config(request.config, home=home) == config
     async with _host(home, request.config, config.port, "host-migrated.log") as client:
         after = await _roster(client)
     assert after == before
-    assert len(request.config.read_bytes()) == shrunk.bytes_after
+    assert len(request.config.read_bytes()) == bootstrap_size

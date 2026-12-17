@@ -1,8 +1,6 @@
 import asyncio
 import json
 import os
-import shutil
-import stat
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -20,7 +18,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_membership,
 )
 from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
-from base.db.sqlite.write import write_transaction
 from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,
@@ -34,10 +31,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     read_config,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import provision
-from services.agent_runner.agent_host.invocation.host_runtime.registry.host_json_ops import (
-    export_legacy_registry,
-    shrink_host_json,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.registry.registry_import import (
     import_legacy_registry,
 )
@@ -50,7 +43,7 @@ from services.agent_runner.host_deploy import (
 )
 
 from .birth_fixture import birth_writer, fixture_registry
-from .registry_fixture import legacy_home
+from .registry_fixture import keep_only_the_bootstrap, legacy_home
 
 _OBJECT = TypeAdapter(dict[str, object])
 _CHILD = UUID("0190a000-0000-7000-8000-000000000007")
@@ -103,15 +96,15 @@ def test_import_merges_a_changed_legacy_file_and_rejects_a_kind_change(tmp_path:
     assert read_config(request.config, home=request.home) == edited
 
 
-def test_shrink_of_a_thousand_agent_home_keeps_roster_and_aliases(tmp_path: Path) -> None:
+def test_a_thousand_agent_home_keeps_roster_and_aliases_without_the_roster_in_host_json(
+    tmp_path: Path,
+) -> None:
     request, legacy = legacy_home(tmp_path, agents=1000, routes=2000)
     original = request.config.read_bytes()
     assert len(original) > 1_000_000
     registry = fixture_registry(request.home)
 
-    shrunk = shrink_host_json(registry, request.config)
-    assert shrunk.bytes_before == len(original)
-    assert shrunk.bytes_after == len(request.config.read_bytes()) < 2048
+    assert keep_only_the_bootstrap(registry, request.config) < 2048
     assert (
         not {"agents", "routes", "membership", "legacy_aliases"}
         & _OBJECT.validate_json(request.config.read_bytes()).keys()
@@ -119,20 +112,12 @@ def test_shrink_of_a_thousand_agent_home_keeps_roster_and_aliases(tmp_path: Path
     migrated = read_config(request.config, home=request.home)
     assert migrated == legacy
     assert _aliases(migrated) == _aliases(legacy)
-    assert shrunk.backup_dir is not None
-    backup = Path(shrunk.backup_dir) / request.config.name
-    assert backup.read_bytes() == original
-    assert NodeConfig.model_validate_json(backup.read_bytes()) == legacy
-    assert shrink_host_json(registry, request.config).backup_dir is None
-
-    _ = shutil.copy2(backup, request.config)
-    assert read_config(request.config, home=request.home) == legacy
 
 
 def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
     request, legacy = legacy_home(tmp_path, agents=2, routes=1)
     registry = fixture_registry(request.home)
-    _ = shrink_host_json(registry, request.config)
+    _ = keep_only_the_bootstrap(registry, request.config)
     bootstrap = request.config.read_bytes()
     receipt = configure_birth(
         replace(request, operation_key=request.operation_key),
@@ -156,13 +141,13 @@ def test_deployer_reads_the_active_agents_from_the_registry(tmp_path: Path) -> N
     assert len(expected) == 3
     assert read_active_agent_ids(request.home, request.config) == expected
     registry = fixture_registry(request.home)
-    _ = shrink_host_json(registry, request.config)
+    _ = keep_only_the_bootstrap(registry, request.config)
     assert read_active_agent_ids(request.home, request.config) == expected
     _ = configure_birth(request, allocate_agent=lambda: _OFFLINE, registry=registry)
     assert read_active_agent_ids(request.home, request.config) == (*expected, str(_OFFLINE))
 
     (request.home / "state" / "host.db").unlink()
-    with pytest.raises(AgentRegistryMissingError, match="host registry import"):
+    with pytest.raises(AgentRegistryMissingError, match="has no Agent registry"):
         _ = read_active_agent_ids(request.home, request.config)
 
 
@@ -193,13 +178,13 @@ def _managed_state(request: BirthRequest, tmp_path: Path) -> NodeConfig:
     return config
 
 
-async def test_managed_birth_writes_only_host_db_and_export_restores_legacy_files(
+async def test_managed_birth_writes_only_host_db(
     tmp_path: Path,
 ) -> None:
     request, _ = legacy_home(tmp_path, agents=1, routes=0)
     base = _managed_state(request, tmp_path)
     registry = fixture_registry(request.home)
-    _ = shrink_host_json(registry, request.config)
+    _ = keep_only_the_bootstrap(registry, request.config)
     config = read_config(request.config, home=request.home)
     assert config == base
     bootstrap = request.config.read_bytes()
@@ -232,30 +217,8 @@ async def test_managed_birth_writes_only_host_db_and_export_restores_legacy_file
     managed_file = request.home / "state" / "managed-chat-births.json"
     assert not births.exists() and not managed_file.exists()
     assert registry.managed_children() == (child,)
-
-    _ = export_legacy_registry(registry, request.config)
-    assert NodeConfig.model_validate_json(request.config.read_bytes()) == config
-    legacy_children = NodeConfig.model_validate_json(managed_file.read_bytes()).agents
-    assert legacy_children[-1] == child
     facts = child.managed_birth
     assert facts is not None and facts.alias == alias
-    journal = births / f"{facts.receipt}.json"
-    assert stat.S_IMODE(journal.stat().st_mode) == 0o600
-
-    with write_transaction(registry.database, darwin=False, timeout_s=2) as conn:
-        _ = conn.execute("DELETE FROM host_agent_registry WHERE kind = 'managed'")
-        _ = conn.execute("DELETE FROM host_birth_reservations")
-        _ = conn.execute("DELETE FROM host_registry_documents WHERE name = 'registry_import'")
-    reimported = import_legacy_registry(registry, request.config)
-    assert (reimported.managed, reimported.reservations) == (1, 1)
-    reloaded = prepare_managed_birth(
-        read_config(request.config, home=request.home),
-        registry=registry,
-        uid=os.geteuid(),
-        user_home=request.home,
-    )
-    assert reloaded is not None
-    assert reloaded.config.agents[-1] == child
 
 
 def test_bootstrap_without_an_imported_registry_fails_fast(tmp_path: Path) -> None:
