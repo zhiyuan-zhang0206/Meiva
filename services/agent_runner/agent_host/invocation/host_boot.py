@@ -64,7 +64,6 @@ class HostLocalBoot:
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: HostWake
     bind_routes: Callable[[HostLocalWrites], Mapping[tuple[str, str], RouteHandler]]
-    admit_attention: Callable[[OriginPrincipal, UUID], bool] | None = None
 
     def open_writer(
         self, instance: HeldInstanceLock, *, local_node: str, darwin: bool
@@ -88,9 +87,7 @@ class HostLocalBoot:
             timeout_s=self.timeout_s,
             commit_gate=Lock(),
         )
-        return HostLocalWrites(
-            node, self.admit_inbound, self.waker, admit_attention=self.admit_attention
-        )
+        return HostLocalWrites(node, self.admit_inbound, self.waker)
 
     def mount(
         self, instance: HeldInstanceLock, *, local_node: str, darwin: bool

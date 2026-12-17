@@ -7,7 +7,9 @@ it opens no connection and checks no authority.
 - Row classes: reference (`runtime_source_key` bytes(32), no content, mode naive/prefix), inline
   (content; import only), absent (neither; import only, keeps its id). Modes are `naive` and
   `prefix`; nothing writes inline content any more, and a stored `sdk` mode fails the reader.
-- `latest_publication_id` is the real `MAX(id)` over all classes (AdvanceSeen and import bound).
+- `latest_publication_id` is the real `MAX(id)` over all classes: the AdvanceSeen and import bound,
+  and the host chat view's unread mark (a publication past the seen position), whichever turn or
+  background reply wrote it.
 - `import_publications` keeps legacy ids. The whole batch is prechecked (strict runtime types,
   valid UTC offset, `PublishMessage` content and suggestion rules, id range `1..2**63-1`, id and key
   conflicts inside the batch and the database) before any write, so a conflict or data error writes
