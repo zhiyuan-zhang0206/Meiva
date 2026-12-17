@@ -205,16 +205,15 @@ def test_settle_accepts_generation_zero_and_posts_to_the_settle_route(tmp_path: 
             self.end_headers()
             _ = self.wfile.write(b"{}")
 
-    token_file = tmp_path / "host-token"
+    # No `local_token_file`: the CLI reads the home's conventional token file.
+    token_file = tmp_path / "owner-local.token"
     _ = token_file.write_text("c" * 40)
     token_file.chmod(0o600)
     with ThreadingHTTPServer(("127.0.0.1", 0), _Handler) as server:
         runner = Thread(target=server.serve_forever)
         runner.start()
         try:
-            _ = (tmp_path / "node.json").write_text(
-                json.dumps({"port": server.server_port, "local_token_file": str(token_file)})
-            )
+            _ = (tmp_path / "node.json").write_text(json.dumps({"port": server.server_port}))
             _run_agents(tmp_path, "settle", "405", "--inbox-id", "12", "--generation", "0")
         finally:
             server.shutdown()

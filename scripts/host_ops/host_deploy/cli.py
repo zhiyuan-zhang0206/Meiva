@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from services.agent_runner.agent_host.invocation.host_runtime import registry_import
+from services.agent_runner.agent_host.invocation.host_runtime import host_json_ops
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
 from .contracts import DeployResult, HostLayout, PruneResult
@@ -198,7 +198,7 @@ class _CliArgs(argparse.Namespace):
 def _run_registry_command(args: _CliArgs) -> int:
     home = args.home.resolve()
     config = resolve_host_config_path(home) if args.config is None else args.config.resolve()
-    return registry_import.main([args.action, "--home", str(home), "--config", str(config)])
+    return host_json_ops.main([args.action, "--home", str(home), "--config", str(config)])
 
 
 def _run_host_command(args: _CliArgs, user_home: Path) -> int:

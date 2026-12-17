@@ -9,6 +9,7 @@ Current topology and authority have component authorities:
 | Host state: `state/host.db` and one `state/agents/<uuid>/agent.db` per agent (SQLite, WAL) | [Peer-owned runners and per-agent storage](../future/runner-local-authority.md) |
 | Peer reachability and credentials across the four-Mac tailnet | [Reachability and credentials](data/reachability-and-credentials.md) |
 | Backup and recovery of the SQLite databases | [Disaster recovery](data/disaster-recovery.md) |
+| What belongs in `host.json` and what in SQLite | [Where Agent Host data lives](data/host-state-placement.md) |
 | Agent checkpoint persistence and crash replay | [Agent Runtime](../../agent/docs/agent-runtime/agent-runtime.md) |
 
 The legacy cluster lifecycle CLI that initialized and started homes was retired.

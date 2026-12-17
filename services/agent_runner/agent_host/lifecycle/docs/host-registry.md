@@ -1,8 +1,12 @@
 # Host Agent registry in host.db
 
-`host.json` is a node bootstrap: node identity, cluster keys, ports, harness executables, peer
-endpoints and the paths to the token and key files. Machine schedules, subscriptions and the
-peer grants also stay in it for now. The Agent registry lives in
+`host.json` is the static node bootstrap: node identity, cluster keys, harness executables,
+peer endpoints, key files and deploy settings. Machine schedules, subscriptions and the
+machine-schedule peer grants also stay in it for now. Only deploy tooling or the operator CLI writes it; the running
+host only reads it (see [where Agent Host data lives](../../../../../docs/conventions/data/host-state-placement.md)).
+Its keys are the closed set `HOST_BOOTSTRAP_FIELDS`; any other key fails the load with the place
+that data lives now. `port` defaults to 18281 and `local_token_file` to
+`<home>/owner-local.token`, so `shrink` omits them when they match. The Agent registry lives in
 `state/host.db`, and that database is its single source of truth:
 
 | Table | Holds |
@@ -17,8 +21,10 @@ registry can still open `host.db`.
 
 The code lives in `invocation/host_runtime/`: [`registry_store.py`](../../invocation/host_runtime/registry_store.py)
 (tables and SQL), [`host_registry.py`](../../invocation/host_runtime/host_registry.py) (typed
-rows and birth reservations) and [`registry_import.py`](../../invocation/host_runtime/registry_import.py)
-(import, shrink and export).
+rows and birth reservations), [`registry_import.py`](../../invocation/host_runtime/registry_import.py)
+(the startup import, which writes only host.db) and
+[`host_json_ops.py`](../../invocation/host_runtime/host_json_ops.py) (`shrink` and `export`, the
+only `host.json` writers).
 
 ## Reading and writing
 
@@ -83,7 +89,7 @@ python -m scripts.host_ops.host_deploy host registry shrink --home ~/.meiva/host
 ```
 
 Run it with the interpreter of the active release. `host registry import` and
-`host registry export` take the same flags. The module `host_runtime.registry_import` runs the
+`host registry export` take the same flags. The module `host_runtime.host_json_ops` runs the
 same command without the deployer. The host does not need to stop: it never reads
 `host.json` after startup. `shrink` runs the import first. It copies `host.json`, the managed-births file and `state/births/` into
 `state/backups/registry-<time>/`, then writes the bootstrap. It verifies that
