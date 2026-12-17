@@ -13,6 +13,9 @@ mod command_names;
 mod commands;
 #[cfg(desktop)]
 mod desktop;
+// Selection logic lands ahead of its launch-flow wiring; unit-tested on every host.
+#[allow(dead_code)]
+mod endpoint_candidates;
 mod external;
 #[cfg(target_os = "macos")]
 mod macos_notify;

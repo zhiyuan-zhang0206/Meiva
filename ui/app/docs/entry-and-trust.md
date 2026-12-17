@@ -1,23 +1,25 @@
 # App entry and trust boundary
 
 `settings.json` in the platform app-config directory is the persisted
-non-credential configuration. `entryUrl` names the gate; `gatewayUrl` is
-optional and otherwise derives from the same host on port 8000. On desktop, when
-`settings.json` still carries the uncustomized loopback default
-(`localhost:3000` without an explicit `gatewayUrl`), startup inspects
-`$MEIVA_HOME/.env`: a gateway host (`MEIVA_MACHINE_SERVE_GATEWAY=true`) resolves
-to `MEIVA_FRONTEND_HEALTHCHECK_URL` (default `http://localhost:3000/`) and local
-`MEIVA_GATEWAY_PORT` (default `8000`), while an agent runner host
-(`MEIVA_MACHINE_SERVE_GATEWAY=false` with `MEIVA_GATEWAY_URL`) derives the
-console gate on the gateway host's port `3000` and pairs it with
-`MEIVA_GATEWAY_URL`. When no `.env` is present, desktop falls back to
-`localhost:3000`; Android starts on onboarding. Android's primary server
-field normalizes a bare host or a default gateway URL into the console origin
-on 3000, preserves `https`, and removes paths, queries, and fragments. Other
-Android primary-field ports are refused with an advanced-options hint; the
-optional `gatewayUrl` override keeps its existing custom-port capability (and
-maps a bare host or `:3000` to `:8000`). Desktop shares the one-field page but
-preserves its existing arbitrary entry and gateway URLs for worktree clusters.
+non-credential configuration. `entryUrl` names the single origin (default
+`http://127.0.0.1:18280`) that serves both console and gateway; `gatewayUrl` is
+optional and otherwise equals the entry origin. `tailscaleHost` optionally names
+the Tailscale route. `endpoint_candidates.rs` orders the routes to try: local
+loopback (desktop only), then the Tailscale host on `:18280`, then the public
+HTTPS domain; the first candidate whose `/healthz` answers wins.
+
+On desktop, when `settings.json` still carries the uncustomized loopback default
+(`18280`, or the legacy `3000`, without an explicit `gatewayUrl`), startup
+inspects `$MEIVA_HOME/.env`: a gateway host (`MEIVA_MACHINE_SERVE_GATEWAY=true`)
+resolves to `MEIVA_FRONTEND_HEALTHCHECK_URL` (default `http://localhost:18280/`)
+with the same origin as gateway unless `MEIVA_GATEWAY_PORT` pins another port,
+while an agent runner host (`MEIVA_MACHINE_SERVE_GATEWAY=false` with
+`MEIVA_GATEWAY_URL`) uses that origin for both (a legacy `:8000` gateway maps to
+the `:3000` console). Android starts on onboarding. The primary server field
+gives an `http` host without a port the single-origin port, keeps `https`
+default ports and any explicit custom port, and removes paths, queries, and
+fragments. Desktop shares the one-field page but preserves its existing
+arbitrary entry and gateway URLs for worktree clusters.
 
 Tauri merges `src-tauri/Info.plist` into `Meiva.app/Contents/Info.plist`. Its
 `NSAllowsArbitraryLoadsInWebContent` setting permits WKWebView to load the

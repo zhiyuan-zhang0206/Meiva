@@ -35,6 +35,7 @@ class BrowserListenerConfig:
     tls_key_file: Path | None = None
     extra_routers: tuple[APIRouter, ...] = ()
     commit_sha: str | None = None
+    web_upstream_port: int | None = None
 
 
 def build_browser_listener(
@@ -50,9 +51,14 @@ def build_browser_listener(
     tls_key_file: Path | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
     commit_sha: str | None = None,
+    web_upstream_port: int | None = None,
 ) -> BrowserListenerConfig:
     if port < 1 or port > 65535:
         raise ValueError("Browser listener port must be between 1 and 65535")
+    if web_upstream_port is not None and not 1 <= web_upstream_port <= 65535:
+        raise ValueError("Web upstream port must be between 1 and 65535")
+    if web_upstream_port == port:
+        raise ValueError("Web upstream port must differ from the browser listener port")
     tls = tls_cert_file is not None and tls_key_file is not None
     if (tls_cert_file is None) != (tls_key_file is None):
         raise ValueError("Both TLS files are required when configuring TLS")
@@ -70,6 +76,7 @@ def build_browser_listener(
         tls_key_file=tls_key_file,
         extra_routers=extra_routers,
         commit_sha=commit_sha,
+        web_upstream_port=web_upstream_port,
     )
 
 
@@ -135,6 +142,7 @@ async def maybe_start_browser_server(
         session_db_path=browser.session_db_path,
         extra_routers=browser.extra_routers,
         commit_sha=browser.commit_sha,
+        web_upstream_port=browser.web_upstream_port,
     )
     config = uvicorn.Config(
         app,

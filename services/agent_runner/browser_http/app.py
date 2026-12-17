@@ -30,6 +30,7 @@ from .live_labels import LiveChatLabels
 from .schedules import node_schedules_router
 from .session import NodeSessions
 from .status import live_node_status_router
+from .web_proxy import install_web_proxy
 
 type CallHost = Callable[[str, dict[str, object]], Awaitable[Response]]
 type RequestedGeneration = Annotated[int | None, Query(ge=0, le=MAX_SEQ)]
@@ -394,6 +395,7 @@ def create_browser_app(
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
     commit_sha: str | None = None,
+    web_upstream_port: int | None = None,
 ) -> FastAPI:
     sessions = NodeSessions(
         gateway_token_digest,
@@ -452,4 +454,6 @@ def create_browser_app(
         return {"ok": True}
 
     app.add_exception_handler(RequestValidationError, _invalid_request)
+    if web_upstream_port is not None:
+        install_web_proxy(app, web_upstream_port)
     return app
