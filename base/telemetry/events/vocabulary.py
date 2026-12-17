@@ -1,7 +1,7 @@
 """Event vocabulary: categories, tiers, ``EventSpec`` and its builders.
 
-Every domain module under ``base/events/declarations/`` declares its events with
-these; ``base/events/loader.py`` merges the modules and ``base/events/contract.py``
+Every domain module under ``base/telemetry/events/declarations/`` declares its events with
+these; ``base/telemetry/events/loader.py`` merges the modules and ``base/telemetry/events/contract.py``
 re-exports the vocabulary and derives the views.
 """
 

@@ -105,8 +105,8 @@ plugin-mechanism-files = "reasons"
 "meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests/test_minimal_dispatch.py" = ["meiva_builtins/skills"]
 "meiva_builtins/skills/tests/skill_script.py" = ["meiva_builtins/skills"]
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = ["meiva_builtins/skills"]
-"base/events/loader.py" = ["base/events/declarations"]
-"base/events/tests/test_declarations_layout.py" = ["base/events/declarations"]
+"base/telemetry/events/loader.py" = ["base/telemetry/events/declarations"]
+"base/telemetry/events/tests/test_declarations_layout.py" = ["base/telemetry/events/declarations"]
 "schedules/tests/children/run_scripts.py" = ["schedules"]
 "scripts/host_ops/tcc/tests/test_tcc_onboard_helper_grants.py" = ["scripts/host_ops/tcc"]
 "tests/ci/test_path_scopes.py" = ["tests/path_scoped"]
@@ -323,9 +323,9 @@ config-readers = [
 # Repo functions that return a constant derived from literals only. A listed function that no
 # longer exists fails as stale.
 [ambient-state.pure-repo-callees]
-"base.events.contract._sql_keys" = "derives a tuple of key names from the static event registry"
-"base.events.contract.family_events" = "a tuple over the static event registry"
-"base.events.loader.load_events" = "merges the static per-domain event declarations"
+"base.telemetry.events.contract.payload_keys" = "derives a tuple of key names from the static event registry"
+"base.telemetry.events.contract.family_events" = "a tuple over the static event registry"
+"base.telemetry.events.loader.load_events" = "merges the static per-domain event declarations"
 "base.packages.skills.scan._rx" = "compiles a regex from a literal pattern"
 
 # Exact sites let through, `path::rule:name`: a memoized pure function or a namespace built once.
@@ -358,7 +358,7 @@ family-modules = [
 [clock-lattice.independent-clocks]
 "base/lm/providers/anthropic/provider.py::_CLAUDE_EXTENDED_THINKING_DEFAULT_BUDGET" = "LLM thinking-token budget, not a wall-clock constant"
 "base/agents/observation/ended_with.py::BUDGET" = "the turn-end value 'budget', not a clock: the string a turn_end record carries when a budget rail (a truncated stream or an exhausted retry budget) ended the turn"
-"base/events/contract.py::DELIVERY_STALLED_KEYS" = "SQL key set for the delivery_stalled view, not a clock"
+"base/telemetry/events/contract.py::DELIVERY_STALLED_KEYS" = "payload key names of the delivery_stalled event, not a clock"
 "base/host/proc.py::_REAP_TIMEOUT_S" = "independent: single wait_procs bound when reaping a process tree, no lattice neighbour"
 "base/host/proc.py::_TERMINATE_GRACE_S" = "independent: TERM->KILL ladder wait in the terminate step, no lattice neighbour"
 "base/lm/registry.py::claude_thinking_budget_tokens" = "token/character budget, not a time value"

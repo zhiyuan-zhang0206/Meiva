@@ -669,9 +669,6 @@ root = "base/config/tests"
 root = "base/events/live/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/events/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/host/db_authority/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -784,6 +781,9 @@ root = "base/sessions/pty/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/sessions/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/telemetry/events/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/telemetry/machine/tests"
