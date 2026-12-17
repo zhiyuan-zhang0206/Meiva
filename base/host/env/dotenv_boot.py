@@ -24,7 +24,6 @@
 #
 # Callers:
 #     base/config.py            - before importing Settings
-#     scripts/entrypoints/agent.py      - bootstrap root agent
 #
 # `load_meiva_env` is idempotent and does not overwrite already-set keys; repeated
 # calls have no side effects.

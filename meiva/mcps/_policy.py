@@ -17,7 +17,7 @@ class RetryPolicy:
 
 
 # meiva:note
-# The settings and facts the daemon reads once at start. `connect_timeout_seconds` bounds a stdio or static-auth connect; `display_available` is the host fact a server's `requires.display` is checked against; `home` and `browser_cdp_port` locate the per-machine browser and computer services; `project_root` and `home` scope which stale daemons this one reaps; `socket_probe_timeout_seconds` bounds the live-socket probe.
+# The facts the daemon reads once at start. `connect_timeout_seconds` bounds a stdio or static-auth connect; `display_available` is the host fact a server's `requires.display` is checked against; `home` and `browser_cdp_port` locate the per-machine browser and computer services; `project_root` and `home` scope which stale daemons this one reaps; `socket_probe_timeout_seconds` bounds the live-socket probe.
 @dataclass(frozen=True)
 class DaemonConfig:
     connect_timeout_seconds: float

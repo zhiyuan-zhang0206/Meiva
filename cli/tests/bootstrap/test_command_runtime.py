@@ -105,5 +105,4 @@ def test_creating_a_runtime_boots_no_environment(tmp_path: Path) -> None:
     runtime = CommandRuntime.create(tmp_path)
     assert runtime.environment.values is None
     runtime.environment.values = {"MEIVA_TIMEZONE": "Asia/Shanghai"}
-    assert runtime.zone is not None and runtime.zone.key == "Asia/Shanghai"
     assert runtime.host_after_config().environ == {"MEIVA_TIMEZONE": "Asia/Shanghai"}

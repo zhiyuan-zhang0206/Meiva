@@ -9,9 +9,8 @@ from functools import partial
 from pathlib import Path
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.config.domains.services.settings import ServiceSettings
-from base.host.boundary.options import attribute
-from base.host.env.boot_actions import boot_process_environment
+from base.host.boundary.options import attribute, raw
+from base.host.env.port_table import FIXED_PORTS
 from base.host.system.hostport import Host
 from base.paths import meiva_home
 from base.sessions.helperproc import helper_client
@@ -61,8 +60,9 @@ def verify_signature(app: Path) -> None:
 # meiva:note
 # The world this smoke run builds and installs in, read once by the entry: the home the
 # environment names, the account's launchd facts, the real command runner, timers and clock,
-# and the operating system's random generator.
-def install_env() -> lifecycle.InstallEnv:
+# and the operating system's random generator. The helper listens on the fixed port of the port
+# table; a reviewed signed artifact, when there is one, is named on the command line.
+def install_env(artifact_dir: Path | None = None) -> lifecycle.InstallEnv:
     home = meiva_home()
     host = Host.system(environ=os.environ)
     build = lifecycle.BuildEnv(
@@ -75,11 +75,10 @@ def install_env() -> lifecycle.InstallEnv:
         ),
         rng=random.SystemRandom(),
     )
-    services = ServiceSettings.from_environment(boot_process_environment(home))
     return lifecycle.InstallEnv(
         build=build,
-        helper_port=services.permissions_helper_port,
-        artifact_dir=services.permissions_helper_artifact_dir,
+        helper_port=FIXED_PORTS["permissions_helper"],
+        artifact_dir=artifact_dir,
     )
 
 
@@ -109,12 +108,20 @@ def main(argv: list[str]) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("run", help="build, sign, read back, launch and ping")
     commands.add_parser("label", help="print the launchd label of the helper job")
-    commands.add_parser("converge", help="build, sign, install and load the helper")
-    command = attribute(parser.parse_args(argv), "command", str)
+    converge = commands.add_parser("converge", help="build, sign, install and load the helper")
+    _ = converge.add_argument(
+        "--artifact-dir",
+        type=Path,
+        default=None,
+        help="isolated directory of a reviewed signed helper artifact",
+    )
+    args = parser.parse_args(argv)
+    command = attribute(args, "command", str)
     if command == "label":
         print(helper_job_label(meiva_home()))
     elif command == "converge":
-        env = install_env()
+        artifact_dir = raw(args, "artifact_dir")
+        env = install_env(artifact_dir if isinstance(artifact_dir, Path) else None)
         lifecycle.converge(
             helper=partial(helper_client, home=env.build.home, port=env.helper_port), env=env
         )

@@ -10,15 +10,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TextIO
-from zoneinfo import ZoneInfo
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig, Timers
-from base.clock.configuration import clock_config_from_general
 from base.clock.ids import new_uuid
 from base.cluster.machine.configured import ConfiguredMachineIdentity, MachineFields
 from base.config import ConfigBoot
 from base.host.boundary.options import attribute
 from base.host.env.boot_actions import boot_process_environment
+from base.host.env.port_table import FIXED_PORTS
 from base.host.permissions_helper.client import HelperFactory
 from base.host.system.hostport import Host
 from base.paths import repo_root
@@ -173,8 +172,7 @@ class CommandRuntime:
     # meiva:note
     # The wall clock of this invocation, over the same `timers`. A command asks it for the instant it
     # stamps or compares with (`clock.now()`, UTC) and passes that value down; the real one carries
-    # the UTC zone because an instant has none to choose, and a command that formats times for a
-    # person asks `zone`.
+    # the UTC zone because an instant has none to choose.
     clock: Clock
     # meiva:note
     # The checkout whose code runs this invocation (`base.paths.repo_root`), chosen here with the
@@ -227,25 +225,6 @@ class CommandRuntime:
         ).telemetry_otlp_endpoint
 
     # meiva:note
-    # The zone a report for a person is formatted in: the timezone the configuration names when the
-    # invocation names one (`MEIVA_TIMEZONE`), and None when it does not. It is the answer a command
-    # used to get by building its own `Clock` from this same configuration, asked here so no command
-    # names a zone of its own. Lazy on purpose: `create` promises not to read the configuration, and
-    # a command that formats nothing never asks.
-    #
-    # Separate from `clock` on purpose: `clock.now()` is the instant (UTC, a fact), this is how a
-    # person reads it (a configuration choice). Downstream `instant.astimezone(zone)` is the one
-    # place the two meet.
-    @property
-    def zone(self) -> ZoneInfo | None:
-        from base.config.domains.general import GeneralSettings
-
-        env = self.environment()
-        general = GeneralSettings.from_environment(dict(env))
-        config = clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env)
-        return Clock(config, timers=self.timers).zone()
-
-    # meiva:note
     # A fresh identifier for one gateway request's idempotency key: the 32 lowercase hexadecimal
     # characters of a version 4 UUID drawn from `rng`, so the invocation has one entropy source
     # and a test that seeds `rng` fixes every key.
@@ -273,7 +252,9 @@ class CommandRuntime:
             pid=os.getpid(),
             home=home,
             machine=ConfiguredMachineIdentity(lambda: _general(environment)),
-            helper=helper_for(host.platform, home=home, port=lambda: _helper_port(environment)),
+            helper=helper_for(
+                host.platform, home=home, port=lambda: FIXED_PORTS["permissions_helper"]
+            ),
             host=host,
             session=UserSession.current(),
             timers=SYSTEM_TIMERS,
@@ -287,12 +268,6 @@ class CommandRuntime:
             scratch=SYSTEM_SCRATCH,
             suppress_local_otlp=suppress_local_otlp,
         )
-
-
-def _helper_port(environment: BootedEnvironment) -> int:
-    from base.config.domains.services.settings import ServiceSettings
-
-    return ServiceSettings.from_environment(dict(environment())).permissions_helper_port
 
 
 def _general(environment: BootedEnvironment) -> MachineFields:
