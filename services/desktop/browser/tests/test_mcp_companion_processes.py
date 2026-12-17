@@ -1,4 +1,4 @@
-"""Real-process behavior of the in-unit browser-mcp child, proven on the macOS hosts that run the browser."""
+"""Real-process behavior of the in-unit browser-mcp child, proven against real POSIX signals and pids on the Linux lane."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 
 from services.desktop.browser.mcp_companion import McpCompanion
 
-pytestmark = pytest.mark.requires_host("darwin")
+pytestmark = pytest.mark.requires_host("linux")
 
 
 def _sleeper(tmp_path: Path, body: str) -> list[str]:
