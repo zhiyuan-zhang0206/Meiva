@@ -64,7 +64,23 @@ class DanglingPlugin(PluginsConfigError):  # noqa: N818
 # its name here. A name that is not listed stays a failure: an enabled plugin whose directory is
 # gone is how codex_usage and deepseek_balance ran unnoticed on macmini (2026-09-11).
 RETIRED_BUILTIN_PLUGINS: frozenset[str] = frozenset(
-    {"meiva_silent_idle", "meiva_sdk_reminder", "meiva_syntax_fix"}
+    {
+        "lm_alibaba",
+        "lm_anthropic",
+        "lm_deepseek",
+        "lm_google",
+        "lm_moonshot",
+        "lm_openai",
+        "lm_typesafe",
+        "lm_xiaomi",
+        "lm_zhipu",
+        "meiva_cloudflared",
+        "meiva_sdk_reminder",
+        "meiva_silent_idle",
+        "meiva_syntax_fix",
+        "meiva_tailscale",
+        "meiva_usage",
+    }
 )
 
 

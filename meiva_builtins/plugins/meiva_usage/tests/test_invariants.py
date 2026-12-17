@@ -3,14 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from meiva_builtins.plugins.meiva_usage.default_config import UsageConfig
-
 _PACKAGE_ROOT = Path(__file__).resolve().parent.parent
-
-
-def test_default_config_empty() -> None:
-    config = UsageConfig()
-    assert config.collectors == ()
 
 
 def test_zero_raw_cjk_characters() -> None:
