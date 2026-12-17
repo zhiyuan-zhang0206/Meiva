@@ -9,7 +9,7 @@ exports = ["atomic_io.py", "boundary", "converge", "db_authority", "env", "exit_
 "permissions_helper" = ["boundary", "converge", "net"]
 "private_storage.py" = ["atomic_io.py"]
 "remote_hosts" = ["boundary"]
-"system" = ["atomic_io.py", "boundary", "env", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
+"system" = ["atomic_io.py", "proc.py", "runtime_interpreter.py", "tool_pins.py"]
 "tests" = ["atomic_io.py", "env", "private_storage.py", "proc.py", "remote_hosts", "resource"]
 
 [roots]

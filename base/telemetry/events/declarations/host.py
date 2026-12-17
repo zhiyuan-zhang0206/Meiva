@@ -25,10 +25,4 @@ EVENTS: dict[str, EventSpec] = {
         "checkpoint",
         tier="anomaly",
     ),
-    "launchd_retirement": telemetry_event(
-        "launchd_retirement",
-        "launchctl print still lists a job after its bootout; the retired job keeps running "
-        "the code it was loaded with while its plist is already gone",
-        tier="anomaly",
-    ),
 }
