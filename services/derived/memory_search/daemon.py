@@ -3,24 +3,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import random
 import signal
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 import uvicorn
 
-from base.clock import SYSTEM_TIMERS, Clock
-from base.clock.configuration import clock_config_from_boot
-from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
 from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
 from base.host.exit_codes import hard_exit as _hard_exit
-from base.native_process.loaded_commit import LoadedCommit
+from base.log.process import start_process_logging
 from base.paths import meiva_home
-from base.telemetry.delivery.receipts import DrainStatus
-from base.telemetry.pipeline_build import build_pipeline
-from base.telemetry.process_logging import init_gateway_process
 from services.derived.memory_indexer.embeddings.factory import get_descriptor
 from services.derived.memory_search.app import build_app
 from services.derived.memory_search.cli import parse_explicit_config
@@ -29,26 +21,6 @@ from services.derived.memory_search.store import MemoryStore
 from services.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
 
 _log = logging.getLogger("services.derived.memory_search.daemon")
-
-
-# meiva:note
-# The process's random generator, built once at its entry: the event pipeline mints its
-# `service.instance.id` from it, and an identifier is not a secret, so it is a plain
-# `random.Random`.
-def _new_rng() -> random.Random:
-    return random.Random()  # noqa: S311
-
-
-def memory_search_config(*, config: ConfigBoot) -> MemorySearchConfig:
-    """The composition root: the one place this package reads its configuration owner."""
-    return MemorySearchConfig(
-        memory_search_pidfile=config.view.services.memory_search_pidfile,
-        memory_search_data_dir=config.view.services.memory_search_data_dir,
-        memory_search_port=config.view.services.memory_search_port,
-        memory_search_max_batch_rows=config.view.services.memory_search_max_batch_rows,
-        embedding_name=config.view.services.embedding_backend,
-        embedding_revision=config.view.services.embeddinggemma_revision,
-    )
 
 
 def _is_running(config: MemorySearchConfig) -> bool:
@@ -138,59 +110,16 @@ def _claim_pidfile(config: MemorySearchConfig) -> None:
 
 
 def _main_explicit(config: MemorySearchConfig) -> None:
-    """Explicit CLI launch: no `ConfigBoot`, no remote configuration, no event pipeline."""
+    """Explicit CLI launch: open the stderr and file log sinks, claim the pidfile, serve, exit."""
+    _ = start_process_logging("memory_search", attach_events=lambda: None, home=config.home)
     _claim_pidfile(config)
     _hard_exit(_serve(config))
 
 
-def _main_configured(new_boot: Callable[[], ConfigBoot]) -> None:
-    boot = new_boot()
-    boot.boot()
-    machine = ConfiguredMachineIdentity(boot)
-    process_home = meiva_home().resolve()
-    config = memory_search_config(config=boot)
-    _claim_pidfile(config)
-    image = LoadedCommit.capture()
-
-    pipeline = build_pipeline(
-        machine=machine,
-        home=process_home,
-        now=Clock(clock_config_from_boot(boot), timers=SYSTEM_TIMERS).now,
-        otlp_enabled=lambda: boot.view.observability.telemetry_otlp_enabled,
-        otlp_endpoint=lambda: boot.view.observability.telemetry_otlp_endpoint,
-        rng=_new_rng(),
-    )
-    code = 0
-    try:
-        init_gateway_process(
-            name="memory_search",
-            producer=lambda: pipeline,
-            machine_reader=machine.name,
-            image=image,
-            home=process_home,
-        )
-        code = _serve(config)
-    finally:
-        try:
-            drain = pipeline.stop(timeout=2)
-            if drain.status is DrainStatus.UNFINISHED:
-                _log.warning("event pipeline stop unfinished: %s", drain)
-        except Exception:
-            _log.exception("event pipeline stop failed")
-            code = 1
-    _hard_exit(code)
-
-
-def main(
-    argv: Sequence[str] | None = None, *, new_boot: Callable[[], ConfigBoot] = ConfigBoot
-) -> None:
-    """Entry point. Any CLI flag selects the explicit launch (no `ConfigBoot`); no flags boots
-    the configuration owner: pidfile -> log init -> serve -> cleanup."""
+def main(argv: Sequence[str] | None = None) -> None:
+    """Entry point: every value comes from flags (defaults derive from `--home`)."""
     args = sys.argv[1:] if argv is None else list(argv)
-    if args:
-        _main_explicit(parse_explicit_config(args, default_home=meiva_home()))
-    else:
-        _main_configured(new_boot)
+    _main_explicit(parse_explicit_config(args, default_home=meiva_home()))
 
 
 if __name__ == "__main__":

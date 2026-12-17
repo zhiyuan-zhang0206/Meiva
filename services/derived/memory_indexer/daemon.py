@@ -15,22 +15,16 @@ from typing import assert_never
 import httpx
 import numpy as np
 
-from base.clock import SYSTEM_TIMERS, Clock, Timers
-from base.clock.configuration import clock_config_from_boot
-from base.cluster.machine import MachineRoles
-from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
-from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
+from base.clock import SYSTEM_TIMERS, Timers
+from base.daemon.endpoints import ServiceEndpoint
 from base.daemon.health import Liveness, start_health_server, stop_health_server
 from base.daemon.shutdown import run_until_shutdown
 from base.host.exit_codes import hard_exit as _hard_exit
 from base.log import prepare_process_logging
+from base.log.process import start_process_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.packages.plugin_providers import build_model_catalog
-from base.paths import gateway_memory_dir, meiva_home
-from base.telemetry.delivery.receipts import DrainStatus
-from base.telemetry.pipeline_build import build_pipeline
-from base.telemetry.process_logging import init_gateway_process
+from base.paths import meiva_home
 from services.derived.memory_indexer import config as indexer_config
 from services.derived.memory_indexer.backends.base import MemorySearchBackend, content_hash
 from services.derived.memory_indexer.backends.factory import get_backend
@@ -49,16 +43,6 @@ from services.derived.memory_indexer.patrol_status import PatrolStatus, emit_pat
 from services.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
 
 _log = logging.getLogger("services.derived.memory_indexer.daemon")
-
-
-def memory_root(*, roles: MachineRoles, home: Path) -> Path:
-    """The consolidated memory checkout this daemon indexes, resolved on use."""
-    return gateway_memory_dir(roles=roles, home=home)
-
-
-def service_endpoint(config: ConfigBoot, *, runtime: Path) -> ServiceEndpoint:
-    runtime.mkdir(parents=True, exist_ok=True)
-    return ServiceEndpoints.from_boot(config, runtime=runtime).of("memory_indexer")
 
 
 _MD_SUFFIX = ".md"
@@ -96,18 +80,6 @@ def dirty_paths(
     }
     dirty.update(Path(path) for path in set(indexed) - {str(path) for path in disk})
     return dirty
-
-
-def _pidfile(config: ConfigBoot, *, runtime: Path) -> Path:
-    return service_endpoint(config, runtime=runtime).pidfile
-
-
-def _is_running(config: ConfigBoot, *, runtime: Path) -> bool:
-    return _endpoint_running(service_endpoint(config, runtime=runtime))
-
-
-def write_pidfile(config: ConfigBoot, *, runtime: Path) -> None:
-    _claim_pidfile(service_endpoint(config, runtime=runtime))
 
 
 def _claim_pidfile(endpoint: ServiceEndpoint) -> None:
@@ -618,7 +590,8 @@ def _run_to_exit(
 
 
 def _main_explicit(launch: ExplicitLaunch) -> None:
-    """Explicit CLI launch: no `ConfigBoot`, no remote configuration, no event pipeline."""
+    """Explicit CLI launch: open the stderr and file log sinks, run until shutdown, then exit."""
+    _ = start_process_logging("memory_indexer", attach_events=lambda: None, home=launch.home)
     code = _run_to_exit(
         launch_run=lambda: run(
             inputs=launch.inputs,
@@ -635,78 +608,13 @@ def _main_explicit(launch: ExplicitLaunch) -> None:
     _hard_exit(code)
 
 
-def _main_configured(new_boot: Callable[[], ConfigBoot]) -> None:
-    """Log init + install the graceful-stop signal + run asyncio.
-
-    Does not call `assert_schema_current` — memory_indexer does not
-    read the main DB (only via the search backend); there is no main-DB
-    schema-drift surface.
-    """
-    config = new_boot()
-    config.boot()
-    machine = ConfiguredMachineIdentity(config)
-    process_home = meiva_home().resolve()
-    image = LoadedCommit.capture()
-    now = Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS).now
-    # meiva:note
-    # The generator this process draws from: the event pipeline mints its `service.instance.id`
-    # from it and the embedding retry spreads its waits with it. Neither is a secret, so a plain
-    # `random.Random` (the same choice `meiva.boot` makes for general entropy).
-    rng = random.Random()  # noqa: S311
-    pipeline = build_pipeline(
-        machine=machine,
-        home=process_home,
-        now=now,
-        otlp_enabled=lambda: config.view.observability.telemetry_otlp_enabled,
-        otlp_endpoint=lambda: config.view.observability.telemetry_otlp_endpoint,
-        rng=rng,
-    )
-    code = 0
-    try:
-        init_gateway_process(
-            name="memory_indexer",
-            producer=lambda: pipeline,
-            machine_reader=machine.name,
-            image=image,
-            home=process_home,
-        )
-        endpoint = service_endpoint(config, runtime=process_home / "run")
-        code = _run_to_exit(
-            launch_run=lambda: run(
-                inputs=MemoryIndexerInputs.from_boot(config),
-                endpoint=endpoint,
-                home=process_home,
-                image=image,
-                root=memory_root(roles=machine.role(), home=process_home),
-                tuning=MemoryIndexerConfig(),
-                now=now,
-                rng=rng,
-            ),
-            endpoint=endpoint,
-        )
-    finally:
-        try:
-            drain = pipeline.stop(timeout=2)
-            if drain.status is DrainStatus.UNFINISHED:
-                _log.warning("event pipeline stop unfinished: %s", drain)
-        except Exception:
-            _log.exception("event pipeline stop failed")
-            code = 1
-    _hard_exit(code)
-
-
-def main(
-    argv: Sequence[str] | None = None, *, new_boot: Callable[[], ConfigBoot] = ConfigBoot
-) -> None:
-    """Entry point. Any CLI flag selects the explicit launch (no `ConfigBoot`); no flags boots
-    the configuration owner."""
+def main(argv: Sequence[str] | None = None) -> None:
+    """Entry point: every value comes from flags (defaults derive from `--home`); the API keys
+    come from the process environment."""
     args = sys.argv[1:] if argv is None else list(argv)
-    if args:
-        _main_explicit(
-            parse_explicit_launch(args, default_home=meiva_home().resolve(), environ=os.environ)
-        )
-    else:
-        _main_configured(new_boot)
+    _main_explicit(
+        parse_explicit_launch(args, default_home=meiva_home().resolve(), environ=os.environ)
+    )
 
 
 if __name__ == "__main__":

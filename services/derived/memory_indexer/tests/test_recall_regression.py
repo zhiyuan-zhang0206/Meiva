@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from base.config import ConfigBoot
 from services.derived.memory_indexer.recall_regression import (
     CASES_PATH,
     PRECISION,
@@ -20,7 +19,6 @@ from services.derived.memory_indexer.recall_regression import (
     Case,
     evaluate,
     evaluate_precision,
-    injection_policy,
     load_cases,
     main,
     report,
@@ -68,12 +66,12 @@ def test_recall_cases_sit_below_the_old_threshold_and_precision_cases_above_the_
     assert all(case.baseline_score >= THRESHOLD for case in firing)
 
 
-def test_injection_policy_reads_the_agent_config() -> None:
-    boot = ConfigBoot()
-    threshold, cap = injection_policy(boot)
+def test_cli_requires_the_injection_threshold_and_cap(tmp_path: Path) -> None:
+    payload = tmp_path / "results.json"
+    payload.write_text("{}", encoding="utf-8")
 
-    assert threshold == boot.view.agent.memory_recall_inject_threshold
-    assert cap == boot.view.agent.memory_recall_inject_max
+    with pytest.raises(SystemExit):
+        main(["--results", str(payload)])
 
 
 def test_a_recall_case_that_keeps_its_rank_holds() -> None:
@@ -226,10 +224,7 @@ def test_cli_reports_the_baseline_itself(
         encoding="utf-8",
     )
 
-    assert (
-        main(["--results", str(payload), "--threshold", "0.72", "--cap", "3"], config=ConfigBoot())
-        == 0
-    )
+    assert main(["--results", str(payload), "--threshold", "0.72", "--cap", "3"]) == 0
 
     out = capsys.readouterr().out
     assert "55 cases" in out
@@ -242,4 +237,4 @@ def test_cli_refuses_results_that_skip_a_case(tmp_path: Path) -> None:
     payload.write_text("{}", encoding="utf-8")
 
     with pytest.raises(SystemExit, match="missing"):
-        main(["--results", str(payload)], config=ConfigBoot())
+        main(["--results", str(payload), "--threshold", "0.72", "--cap", "3"])
