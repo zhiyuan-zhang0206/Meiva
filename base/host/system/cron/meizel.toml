@@ -1,12 +1,4 @@
-exports = ["health_content.py", "health_job.py", "mechanics.py"]
-
-[uses]
-"health_job.py" = ["health_content.py", "mechanics.py"]
+exports = ["mechanics.py"]
 
 [purity]
 "__init__.py" = "strict"
-"health_content.py" = "strict"
-
-
-# meiva:note
-# Health definitions and scheduler resources have separate explicit owners.

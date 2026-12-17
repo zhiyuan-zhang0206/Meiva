@@ -1,16 +1,11 @@
-exports = ["boot_autostart", "backend.py", "boot_policy.py", "boot_unit.py", "cron", "hostport.py", "job_values.py", "macos_firewall.py", "probes.py", "tests"]
+exports = ["backend.py", "cron", "hostport.py", "macos_firewall.py", "probes.py", "tests"]
 
 [uses]
-"boot_autostart" = ["boot_policy.py", "boot_unit.py", "cron", "hostport.py", "job_readings.py", "job_values.py"]
-"boot_unit.py" = ["boot_policy.py", "hostport.py", "job_values.py"]
-"cron" = ["hostport.py", "job_readings.py", "job_values.py"]
-"job_readings.py" = ["hostport.py"]
 "macos_firewall.py" = ["hostport.py"]
 "probes.py" = ["hostport.py"]
-"tests" = ["boot_autostart", "backend.py", "boot_policy.py", "boot_unit.py", "cron", "hostport.py", "job_readings.py", "job_values.py", "macos_firewall.py", "probes.py"]
+"tests" = ["backend.py", "hostport.py", "macos_firewall.py", "probes.py"]
 
 [purity]
-"job_values.py" = "strict"
 "__init__.py" = "strict"
 
 [roots]

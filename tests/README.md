@@ -219,12 +219,8 @@ vars are set in `os.environ`, not only on the settings singleton, so subprocesse
 (the e2e gateway / ops / restarter) inherit them.
 
 **The OS scheduler is the exception, because it cannot be redirected.** launchd
-reads one `~/Library/LaunchAgents` per user, and `crontab` edits one table per user.
-Nothing in the product registers a job on its own, and a test of a registrar passes it
-`enabled=False` or hands it a fake host. Labels and crontab markers name a job, not a
-home, so only the default home (`~/.meiva`) may register or remove a job
-(`base.host.system.cron.mechanics.owns_os_job_home`, asked of the `JobRoots` the registrar is
-given), and a test of a registrar hands it the `default_home` fixture's account as that home.
+reads one `~/Library/LaunchAgents` per user, and `crontab` edits one table per user. Nothing in the
+product registers a job there on its own, and a test never writes to it.
 
 ## Fixture scope vs. what the fixture mutates
 
