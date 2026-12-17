@@ -190,41 +190,48 @@ def _require_bool(value: object, *, field: str) -> bool:
     return value
 
 
+def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
+    if not is_object_dict(cf):
+        raise ValueError(f"{prefix} must be a JSON object")
+    if unknown := sorted(set(cf) - {"bin", "tunnel", "credentials_file", "hostnames"}):
+        raise ValueError(f"Unknown keys in {prefix}: {', '.join(unknown)}")
+    names = cf.get("hostnames")
+    if not is_object_list(names) or not names:
+        raise ValueError(f"{prefix}.hostnames must be a non-empty list")
+    parsed = CloudflaredTarget(
+        bin=_require_non_empty_str(cf.get("bin"), field=f"{prefix}.bin"),
+        tunnel=_require_non_empty_str(cf.get("tunnel"), field=f"{prefix}.tunnel"),
+        credentials_file=_require_non_empty_str(
+            cf.get("credentials_file"), field=f"{prefix}.credentials_file"
+        ),
+        hostnames=tuple(_require_non_empty_str(n, field=f"{prefix}.hostnames") for n in names),
+    )
+    if bad := [v for v in (parsed.tunnel, *parsed.hostnames) if not _LABEL_RE.fullmatch(v)]:
+        raise ValueError(f"{prefix} has unsafe values: {', '.join(bad)}")
+    return parsed
+
+
+def _parse_retire_labels(labels: object, *, prefix: str) -> tuple[str, ...]:
+    if not is_object_list(labels):
+        raise TypeError(f"{prefix} must be a list")
+    retire = tuple(_require_non_empty_str(v, field=prefix) for v in labels)
+    if bad := [v for v in retire if not _LABEL_RE.fullmatch(v)]:
+        raise ValueError(f"{prefix} has unsafe labels: {', '.join(bad)}")
+    return retire
+
+
 def _parse_single_origin(raw: object, *, prefix: str) -> SingleOriginTarget:
     if not is_object_dict(raw):
         raise ValueError(f"{prefix} must be a JSON object")
     if unknown := sorted(set(raw) - {"cloudflared", "retire_labels"}):
         raise ValueError(f"Unknown keys in {prefix}: {', '.join(unknown)}")
-    cloudflared: CloudflaredTarget | None = None
-    if (cf := raw.get("cloudflared")) is not None:
-        if not is_object_dict(cf):
-            raise ValueError(f"{prefix}.cloudflared must be a JSON object")
-        if unknown := sorted(set(cf) - {"bin", "tunnel", "credentials_file", "hostnames"}):
-            raise ValueError(f"Unknown keys in {prefix}.cloudflared: {', '.join(unknown)}")
-        names = cf.get("hostnames")
-        if not is_object_list(names) or not names:
-            raise ValueError(f"{prefix}.cloudflared.hostnames must be a non-empty list")
-        cloudflared = CloudflaredTarget(
-            bin=_require_non_empty_str(cf.get("bin"), field=f"{prefix}.cloudflared.bin"),
-            tunnel=_require_non_empty_str(cf.get("tunnel"), field=f"{prefix}.cloudflared.tunnel"),
-            credentials_file=_require_non_empty_str(
-                cf.get("credentials_file"), field=f"{prefix}.cloudflared.credentials_file"
-            ),
-            hostnames=tuple(
-                _require_non_empty_str(name, field=f"{prefix}.cloudflared.hostnames")
-                for name in names
-            ),
-        )
-        for value in (cloudflared.tunnel, *cloudflared.hostnames):
-            if not _LABEL_RE.fullmatch(value):
-                raise ValueError(f"{prefix}.cloudflared has an unsafe value: {value!r}")
-    labels = raw.get("retire_labels", [])
-    if not is_object_list(labels):
-        raise TypeError(f"{prefix}.retire_labels must be a list")
-    retire = tuple(_require_non_empty_str(v, field=f"{prefix}.retire_labels") for v in labels)
-    if bad := [v for v in retire if not _LABEL_RE.fullmatch(v)]:
-        raise ValueError(f"{prefix}.retire_labels has unsafe labels: {', '.join(bad)}")
-    return SingleOriginTarget(cloudflared=cloudflared, retire_labels=retire)
+    cf = raw.get("cloudflared")
+    return SingleOriginTarget(
+        cloudflared=None if cf is None else _parse_cloudflared(cf, prefix=f"{prefix}.cloudflared"),
+        retire_labels=_parse_retire_labels(
+            raw.get("retire_labels", []), prefix=f"{prefix}.retire_labels"
+        ),
+    )
 
 
 def _parse_host_target(host_key: str, raw: object) -> FleetHostTarget:
