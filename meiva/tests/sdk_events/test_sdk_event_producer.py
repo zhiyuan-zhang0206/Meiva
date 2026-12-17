@@ -22,7 +22,6 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
 from base.paths import meiva_home
-from base.telemetry import emit
 from base.telemetry.delivery.pipeline import EventPipeline
 from base.telemetry.delivery.receipts import DrainStatus, Event
 from base.telemetry.otlp.telemetry_otlp import bind_exporter
@@ -102,22 +101,6 @@ def test_sampled_out_call_does_not_construct_a_producer(bare_context: None, tmp_
         assert wrapped() == "done"
     finally:
         owner.close()
-
-
-def test_capture_failure_prevents_lazy_producer_construction() -> None:
-    original = ValueError("durable capture failed")
-
-    def capture(event: Event) -> Event:
-        raise original
-
-    def forbidden() -> EventPipeline:
-        pytest.fail("producer was constructed before durable capture")
-
-    with pytest.raises(ValueError) as observed:
-        emit(
-            "telemetry", "sdk_call", attributes={"fn": "probe"}, capture=capture, producer=forbidden
-        )
-    assert observed.value is original
 
 
 def test_context_switch_in_body_does_not_change_the_captured_producer_or_identity(

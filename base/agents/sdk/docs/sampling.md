@@ -88,13 +88,7 @@ while agent code runs. Recorders snapshot that owner alongside caller identity a
 pass it explicitly to low-level metering. Ordinary execution threads share the
 same lock-protected counts; concurrent calls carry independent snapshots.
 `MeivaContext.describe()` omits this runtime owner. Calls without an execution tally
-still emit events. The recorder snapshots `MeivaContext.sdk_capture` at the same
-entry and passes it to low-level metering. Capture admission retains each call's
-original receipt/gate until its final event; attachment closure rejects new public
-entries and seals only after admitted work drains. Calls retain raw gate references
-without a current-participant registry or ContextVar. Ordinary SDK/child contexts
-have no attachment capture owner, while external attachment contexts carry theirs.
-A direct `emit()` can still receive explicit semantic details.
+still emit events. A direct `emit()` can still receive explicit semantic details.
 
 See the accepted public-entry counting decision in
 `docs/decisions/engineering/design/simplification/2026-10-09-explicit-runtime-ownership-boundaries.md`.

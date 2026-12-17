@@ -454,21 +454,6 @@ def test_audit_events_are_shed_like_any_other_event_on_a_full_queue() -> None:
         pipe.stop(timeout=1)
 
 
-def test_explicit_capture_precedes_closed_projection_admission() -> None:
-    pipe = telemetry.EventPipeline(now=system_clock().now, writer=lambda _batch: None)
-    pipe.stop(timeout=1)
-    captured: list[telemetry.Event] = []
-
-    def capture(prepared: telemetry.Event) -> telemetry.Event:
-        captured.append(prepared)
-        return prepared
-
-    prepared = _mk_event("log", "log")
-    emitter.emit_prepared(prepared, capture=capture, producer=lambda: pipe)
-    assert captured == [prepared]
-    assert pipe.dropped == 1
-
-
 def test_an_unreadable_identity_is_unknown_not_a_hostname() -> None:
     from base.cluster.machine import MachineNameMissing
 

@@ -13,9 +13,8 @@ import time
 from collections.abc import Awaitable, Callable, Generator, Mapping
 
 from base.agents.sdk import SamplingPolicy, SamplingPolicyLike
-from base.agents.sdk.capture import SdkCaptureOwner
 from base.agents.sdk.tally import SdkCall, SdkCallTally, sdk_calls_by_tool_call_id
-from base.api_contracts.agent_contract import EventSink, SdkCaptureAdmission
+from base.api_contracts.agent_contract import EventSink
 
 # Event name written to events for each public SDK entry.
 SDK_CALL_EVENT = "sdk_call"
@@ -47,7 +46,6 @@ def emit(
     identity: Mapping[str, object],
     sampling_owner: SamplingPolicyLike,
     sampling_policy: SamplingPolicy | None = None,
-    admission: SdkCaptureAdmission | None = None,
     producer: Callable[[], EventSink] | None = None,
     machine_reader: Callable[[], str] | None = None,
 ) -> None:
@@ -76,21 +74,9 @@ def emit(
         agent_id=agent_id,
         source=source,
         target_agent_id=target_agent_id,
-        capture=None if admission is None else admission.capture,
         producer=producer,
         machine_reader=machine_reader,
     )
-
-
-@contextlib.contextmanager
-def _event_capture_admission(
-    owner: SdkCaptureOwner | None,
-) -> Generator[SdkCaptureAdmission | None, None, None]:
-    """Use the optional gate; invalid capture code rejects the SDK call before its body."""
-    from base.agents.sdk.capture import admitted_local_sdk_call
-
-    with admitted_local_sdk_call(None if owner is None else owner.admit_sdk_call()) as admission:
-        yield admission
 
 
 # meiva:note
@@ -110,52 +96,40 @@ def _measure(
     target_agent_id: int | None,
     identity: Mapping[str, object],
     tally: SdkCallTally | None,
-    capture_owner: SdkCaptureOwner | None,
     sampling_owner: SamplingPolicyLike,
     producer: Callable[[], EventSink] | None,
     machine_reader: Callable[[], str] | None,
 ) -> Generator[None, None, None]:
     snapshot = sampling_owner.read()
     caller_identity = dict(identity)
-    # Retain this call's original gate until its event is captured. Attachment
-    # close can reject new entries but cannot seal this receipt before drain.
-    with _event_capture_admission(capture_owner) as admission:
-        t0 = time.monotonic()
-        primary: BaseException | None = None
+    t0 = time.monotonic()
+    primary: BaseException | None = None
+    try:
+        yield
+    except BaseException as exc:
+        primary = exc
+        raise
+    finally:
+        if tally is not None:
+            tally.add(fn)
         try:
-            yield
-        except BaseException as exc:
-            primary = exc
-            raise
-        finally:
-            if tally is not None:
-                tally.add(fn)
-            try:
-                emit(
-                    fn,
-                    duration=time.monotonic() - t0,
-                    target_agent_id=target_agent_id,
-                    identity=caller_identity,
-                    sampling_owner=sampling_owner,
-                    sampling_policy=snapshot,
-                    producer=producer,
-                    machine_reader=machine_reader,
-                    admission=admission,
-                )
-            except BaseException as secondary:
-                if admission is not None:
-                    try:
-                        admission.capture_failed()
-                    except BaseException as capture_error:
-                        secondary.add_note(
-                            f"Receipt failure recording also failed: {capture_error!r}"
-                        )
-                if primary is None:
-                    raise
-                primary.add_note(f"SDK call {fn!r} event emission also failed: {secondary!r}")
-                if hasattr(secondary, "__notes__"):
-                    for note in secondary.__notes__:
-                        primary.add_note(note)
+            emit(
+                fn,
+                duration=time.monotonic() - t0,
+                target_agent_id=target_agent_id,
+                identity=caller_identity,
+                sampling_owner=sampling_owner,
+                sampling_policy=snapshot,
+                producer=producer,
+                machine_reader=machine_reader,
+            )
+        except BaseException as secondary:
+            if primary is None:
+                raise
+            primary.add_note(f"SDK call {fn!r} event emission also failed: {secondary!r}")
+            if hasattr(secondary, "__notes__"):
+                for note in secondary.__notes__:
+                    primary.add_note(note)
 
 
 def run_metered[ResultT](
@@ -167,15 +141,12 @@ def run_metered[ResultT](
     identity: Mapping[str, object],
     sampling_owner: SamplingPolicyLike,
     tally: SdkCallTally | None = None,
-    capture_owner: SdkCaptureOwner | None = None,
     producer: Callable[[], EventSink] | None = None,
     machine_reader: Callable[[], str] | None = None,
 ) -> ResultT:
     """Validate each public entry before execution and retain its call-local snapshots."""
     target = _target_agent(fn, args, kwargs)
-    with _measure(
-        fn, target, identity, tally, capture_owner, sampling_owner, producer, machine_reader
-    ):
+    with _measure(fn, target, identity, tally, sampling_owner, producer, machine_reader):
         return original(*args, **kwargs)
 
 
@@ -188,15 +159,12 @@ async def run_metered_async[ResultT](
     identity: Mapping[str, object],
     sampling_owner: SamplingPolicyLike,
     tally: SdkCallTally | None = None,
-    capture_owner: SdkCaptureOwner | None = None,
     producer: Callable[[], EventSink] | None = None,
     machine_reader: Callable[[], str] | None = None,
 ) -> ResultT:
-    """Validate when awaited, preserving cancellation and the call's own admission."""
+    """Validate when awaited, preserving cancellation."""
     target = _target_agent(fn, args, kwargs)
-    with _measure(
-        fn, target, identity, tally, capture_owner, sampling_owner, producer, machine_reader
-    ):
+    with _measure(fn, target, identity, tally, sampling_owner, producer, machine_reader):
         return await original(*args, **kwargs)
 
 
