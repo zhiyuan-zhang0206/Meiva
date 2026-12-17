@@ -132,9 +132,9 @@ def test_repo_policy_allowance_counts_are_pinned() -> None:
 # The numbers are published in the checker document in the same change, so a repayment or a new site
 # moves both; a ledger that drops without a line saying why is what this file refuses.
 DOCUMENTED = {
-    "ui/web/src/app/page-test-mock.tsx": 87,
-    "ui/web/src/components/agent-sidebar/sidebar-test-mock.tsx": 88,
-    "ui/web/src/components/inspector/inspector-test-mock.tsx": 4,
+    "ui/web/src/app/page-test-mock.tsx": 69,
+    "ui/web/src/components/agent-sidebar/sidebar-test-mock.tsx": 60,
+    "ui/web/src/components/inspector/inspector-test-mock.tsx": 3,
 }
 PRODUCTION = {
     "ui/web/src/app/page-test-mock.tsx": "ui/web/src/app/page.tsx",
