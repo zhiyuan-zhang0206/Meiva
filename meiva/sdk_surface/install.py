@@ -1,92 +1,65 @@
 # meiva:note
-# The one writer of the `meiva` module: install a registry's SDK surface, undo it, nothing else.
+# The one writer of the `meiva` module: install a process root's SDK surface, undo it, nothing else.
 #
-# A plugin declares its SDK surface in `plugin.py`'s `contribute()`
-# (`PluginContributions.sdk_namespaces`, `sdk_expansions`, `sdk_wraps`,
-# `skill_sources`, `config`, `flags`) and never touches `meiva`. `install(registry)` applies
-# every plugin's declaration, in registry order (plugin name order), through the primitives in
-# `plugins.py` / `wraps.py` / `skill_sources.py` / `config_registration.py` / `flags.py`; each
-# returns the record of what it did, which the installation keeps as its reversal ledger. Why
-# this exists at all: agent code reaches the SDK as attribute access on the singleton `meiva`
-# module, so the module itself is the one thing that cannot be passed around as a value — the
-# write to it is concentrated here, once per process.
+# The framework namespaces (`meiva.files`, `meiva.memory`, ...) are ordinary submodules. What a
+# root adds on top is an `SdkSurface` value (`installation.py`): the wraps and skill-root
+# providers of the built-in features that root runs (the exec child names its own; a process
+# that names none installs the framework surface alone). `install(surface)` applies them through
+# the primitives in `wraps.py` / `skill_sources.py`; each returns the record of what it did,
+# which the installation keeps as its reversal ledger. Why this exists at all: agent code reaches
+# the SDK as attribute access on the singleton `meiva` module, so the module itself is the one
+# thing that cannot be passed around as a value — the write to it is concentrated here, once per
+# process.
 #
 # `install` produces one **`Installation`** (defined in `installation.py`, which also owns the
-# slot and the `installed()` read every lower SDK module uses): the admitted registry, the
-# expansions, the wrap layers, the skill providers, resolved plugin configs, the metering
-# ledger, sampling owner, SDK-disable entries, the faces flag, and the reversal records.
+# slot and the `installed()` read every lower SDK module uses): the wrap layers, the skill
+# providers, the metering ledger, sampling owner, SDK-disable entries and the reversal records.
 # Metadata is frozen; runtime owners retain their own synchronization. The holder is a single
-# slot on the `meiva` module (`__plugin_installation__`); a change (an additive SDK-disable
-# entry, a scoped skill root, the agent-runtime faces loading) builds a new value and swaps the
-# holder. `uninstall` reverses the surface and empties the slot.
+# slot on the `meiva` module (`__sdk_installation__`); a change (an additive SDK-disable entry, a
+# scoped skill root) builds a new value and swaps the holder. `uninstall` reverses the surface and
+# empties the slot.
 #
-# Before any plugin applies, the env's `MEIVA_SDK_DISABLE` entries are applied (so a disabled
-# plugin namespace is refused, exactly as it was when the env was applied at `import meiva`);
-# later additions (per-agent config overlay, the eval-isolation boundary) apply additively on
-# the installed value (`sdk_disable.apply_sdk_disable`). After the last plugin the SDK-usage
-# recorder is installed over the final surface, so it sits outermost of any wrap layer (one
-# count per agent call); `uninstall` removes it first for the same reason.
+# Before any wrap applies, the env's `MEIVA_SDK_DISABLE` entries are applied; later additions
+# (per-agent config overlay, the eval-isolation boundary) apply additively on the installed value
+# (`sdk_disable.apply_sdk_disable`). After the last wrap the SDK-usage recorder is installed over
+# the final surface, so it sits outermost of any wrap layer (one count per agent call);
+# `uninstall` removes it first for the same reason.
 #
-# Per plugin the order is: namespaces, expansions, wraps (a wrap target may be a namespace just
-# added, or another plugin's), skill sources, flags, config. Explicit declaration refusals
-# (`RegisterNamespaceError`, `WrapTargetError`, `PluginFlagError`, `SchemaDriftError`,
-# `InvalidConfigData`) are rolled back whole, reported, and left out of the returned registry
-# only if rollback succeeds. Other errors abort the entire installation and propagate unchanged
-# after every reversal is attempted. Cleanup failures are fatal themselves when there is no
-# primary error; otherwise they are notes on the primary error.
+# A declaration the installer cannot apply (a wrap target that does not exist) is a programming
+# error in a statically wired feature: every reversal is attempted and the error propagates.
 #
 # `install` refuses to run twice: the one installation must be `uninstall`ed before the next,
-# which is what a reload is (a new registry, a new install). Nothing here triggers a reload at
-# runtime; the host loads once per process and a changed plugin set takes effect on the next
-# host start.
+# which is what a reload is. Nothing here triggers a reload at runtime; the host loads once per
+# process.
 
 
 from __future__ import annotations
 
 import atexit
-from contextlib import nullcontext
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Unpack, assert_never
 
-from pydantic import BaseModel
-
-from base.packages.plugin_config_contracts import PluginConfigImages
-from base.packages.plugins.flags import validate_flag_key
-from base.packages.plugins.load_report import Reporter, reporter
-from base.packages.plugins.loading import ExternalPreparationUnavailableError, FaceMode
-from base.packages.plugins.loading.preparation_guard import ExternalImportBoundary
-from base.packages.plugins.plugin_errors import PluginFlagError
-
 from . import meiva_module, wraps
-from . import plugins as _plugins
 from .installation import (
     LOADING,
     SLOT,
-    ConfigBound,
-    ExtensionRegistry,
     Installation,
     InstallOptions,
     Loading,
     MeteringAdded,
-    NamespaceAdded,
-    PluginContributions,
     ProviderAdded,
     Reversal,
     SamplingPolicyOwner,
     SDKDisabled,
+    SdkSurface,
     SkillProvider,
     WrapAdded,
     WrapLayer,
     installed,
     slot,
 )
-from .installation import (
-    expansions as expansions,
-)
 from .pure.plans.installation.lifecycle_plan import rollback_outcome
-from .pure.plans.installation.slot_plan import faces_loaded, overlaid
-from .pure.plans.installation.wrap_plan import is_public_dotted_path
 from .wraps import (
     clear_load_attempt as clear_load_attempt,
 )
@@ -104,63 +77,6 @@ def mark_load_failed(exc: BaseException) -> None:
     setattr(meiva_module(), SLOT, Loading(installed(), exc))
 
 
-def mark_faces_loaded() -> None:
-    """Record that the registry's agent-runtime faces loaded: build a new value, swap the holder."""
-    marked = faces_loaded(installed())
-    if marked is not None:
-        setattr(meiva_module(), SLOT, marked)
-
-
-# meiva:note
-# Refuse a dotted SDK path that cannot be promoted into the expanded SDK reference: the path is
-# empty or has an invalid / underscore segment.
-def _check_expansion(path: str) -> None:
-    if not is_public_dotted_path(path):
-        raise _plugins.InvalidNamespaceNameError(
-            f"sdk expansion path {path!r} is invalid — dotted identifiers "
-            "without underscore prefixes (e.g. 'cwd', 'shell.sessions')."
-        )
-
-
-# meiva:note
-# Apply one plugin's SDK declaration into `build`; each applied piece appends its reversal record.
-# Returns the plugin's expansion paths. Raises on the first piece that cannot be applied.
-def _apply(
-    plugin: str,
-    contributions: PluginContributions,
-    build: Build,
-    namespaces: dict[str, str],
-    config_images: PluginConfigImages,
-) -> list[str]:
-    from base.packages.plugins import config_registration
-
-    promoted: list[str] = []
-    for ns in contributions.sdk_namespaces:
-        build.undo.append(_plugins.install_namespace(plugin, ns.name, ns.module, namespaces))
-        namespaces[ns.name] = plugin
-        if ns.expand:
-            _check_expansion(ns.name)
-            promoted.append(ns.name)
-    for path in contributions.sdk_expansions:
-        _check_expansion(path)
-        promoted.append(path)
-    for wrap in contributions.sdk_wraps:
-        build.undo.append(
-            wraps.apply_wrap(wrap.target, wrap.wrapper, plugin, build.layers, root=meiva_module())
-        )
-    for provider in contributions.skill_sources:
-        build.providers.append(provider)
-        build.undo.append(ProviderAdded(provider))
-    for key in contributions.flags:
-        validate_flag_key(key)
-    if contributions.config is not None:
-        release = config_registration.bind_plugin_config(
-            config_images.owner(plugin, contributions.config), build.configs
-        )
-        build.undo.append(ConfigBound(plugin, release))
-    return promoted
-
-
 # meiva:note
 # Take a layer off a wrap ledger; an emptied target leaves the ledger.
 def _drop_layer(layers: dict[str, list[WrapLayer]], layer: WrapLayer) -> None:
@@ -171,15 +87,12 @@ def _drop_layer(layers: dict[str, list[WrapLayer]], layer: WrapLayer) -> None:
 
 
 # meiva:note
-# The mutable ledger `install` fills while it applies plugins; frozen into the Installation.
+# The mutable ledger `install` fills while it applies the surface; frozen into the Installation.
 @dataclass(frozen=True)
 class Build:
-    namespaces: dict[str, str] = field(default_factory=dict[str, str])
     layers: dict[str, list[WrapLayer]] = field(default_factory=dict[str, list[WrapLayer]])
     providers: list[SkillProvider] = field(default_factory=list[SkillProvider])
-    expansions: list[str] = field(default_factory=list[str])
     undo: list[Reversal] = field(default_factory=list[Reversal])
-    configs: dict[str, BaseModel] = field(default_factory=dict[str, BaseModel])
 
     # meiva:note
     # The ledger of an installed surface, rebuilt from the frozen snapshots the installation kept,
@@ -189,26 +102,20 @@ class Build:
         return cls(
             layers={target: list(layers) for target, layers in installation.wrap_layers.items()},
             providers=list(installation.skill_providers),
-            configs=dict(installation.configs),
         )
 
     # meiva:note
     # Reverse one ledger record and take it out of this build's lists (a wrap layer, a skill
     # provider). A wrap puts the original callable back only when its parent still holds the wrap's
-    # own `chained` function, so a target replaced since is left alone. A bound config is released
-    # by the function its binding returned.
+    # own `chained` function, so a target replaced since is left alone.
     def revert(self, record: Reversal) -> None:
         match record:
-            case NamespaceAdded():
-                _plugins.uninstall(record)
             case WrapAdded():
                 _drop_layer(self.layers, record.layer)
                 if getattr(record.parent, record.attr, None) is record.chained:
                     setattr(record.parent, record.attr, record.original)
             case ProviderAdded():
                 self.providers.remove(record.provider)
-            case ConfigBound():
-                record.release()
             case SDKDisabled():
                 record.restore()
             case MeteringAdded():
@@ -236,76 +143,48 @@ def _run(undo: list[Reversal], build: Build, primary: BaseException | None = Non
 
 
 # meiva:note
-# Install `registry`'s SDK surface into `meiva`; return the registry of the plugins admitted.
-# Raises `RuntimeError` when a previous installation is still in place (`uninstall()` first),
-# or `BaseException` on unexpected application/cleanup failure after undoing applied pieces.
+# Install `surface` into `meiva` over the framework namespaces. `resolve_properties` is False for
+# a process that must not evaluate a dynamic namespace's property surface while metering
+# (an external harness process, the shared host). Raises `RuntimeError` when a
+# previous installation is still in place (`uninstall()` first), or `BaseException` on an
+# application/cleanup failure after undoing the applied pieces.
 def install(
-    registry: ExtensionRegistry,
-    report: Reporter | None = None,
+    surface: SdkSurface,
     *,
-    face_mode: FaceMode = FaceMode.SURFACE,
-    guard_surface: bool = False,
-    config_images: PluginConfigImages,
     sampling: SamplingPolicyOwner,
+    resolve_properties: bool = True,
     **options: Unpack[InstallOptions],
-) -> ExtensionRegistry:
+) -> None:
     if installed() is not None:
         raise RuntimeError(
-            "the SDK surface is already installed; uninstall() it before installing another registry"
+            "the SDK surface is already installed; uninstall() it before installing another surface"
         )
-    from base.packages.plugins import plugin_errors
-
     from . import metering, sdk_disable
 
     clients = options.get("clients")
     prior = slot()
     setattr(meiva_module(), SLOT, LOADING)
     build = Build()
-    admitted: list[tuple[str, PluginContributions]] = []
-    graph_free = face_mode is FaceMode.EXTERNAL or guard_surface
-    external_boundary = ExternalImportBoundary() if graph_free else None
     disabled = list(options.get("disabled_entries", ()))
     try:
         if disabled:
             # meiva:note
-            # Apply the supplied entries before any plugin: a disabled plugin namespace is
-            # refused by install_namespace (same as when the env was applied at import).
+            # Apply the supplied entries before any wrap, so a disabled namespace is disabled
+            # before a wrap on it is applied.
             sdk_disable.apply_entries(disabled, undo=build.undo)
-        for plugin, contributions in registry.plugins:
-            mark = len(build.undo)
-            claimed = dict(build.namespaces)
-            try:
-                boundary = (
-                    external_boundary.for_plugin(plugin)
-                    if external_boundary is not None
-                    else nullcontext()
+        for wrap in surface.wraps:
+            build.undo.append(
+                wraps.apply_wrap(
+                    wrap.target, wrap.wrapper, wrap.feature, build.layers, root=meiva_module()
                 )
-                with boundary:
-                    paths = _apply(plugin, contributions, build, claimed, config_images)
-            except (
-                _plugins.RegisterNamespaceError,
-                wraps.WrapTargetError,
-                PluginFlagError,
-                plugin_errors.SchemaDriftError,
-                plugin_errors.InvalidConfigData,
-                ExternalPreparationUnavailableError,
-            ) as exc:
-                partial = build.undo[mark:]
-                del build.undo[mark:]
-                _run(partial, build)
-                if face_mode is FaceMode.EXTERNAL:
-                    raise ExternalPreparationUnavailableError(
-                        f"{plugin}: SDK installation failed: {exc}"
-                    ) from exc
-                reporter(report)(plugin, exc)
-                continue
-            build.namespaces.update(claimed)
-            build.expansions.extend(paths)
-            admitted.append((plugin, contributions))
+            )
+        for provider in surface.skill_sources:
+            build.providers.append(provider)
+            build.undo.append(ProviderAdded(provider))
         metered = metering.install(
             sampling,
             clients=clients,
-            surface=metering.read_surface(meiva_module(), resolve_properties=not graph_free),
+            surface=metering.read_surface(meiva_module(), resolve_properties=resolve_properties),
         )
         build.undo.append(MeteringAdded(metered))
     except BaseException as exc:
@@ -313,9 +192,6 @@ def install(
         setattr(meiva_module(), SLOT, prior)
         raise
     installation = Installation(
-        registry=ExtensionRegistry(tuple(admitted)),
-        config_images=config_images,
-        expansions=tuple(build.expansions),
         wrap_layers=MappingProxyType(
             {target: tuple(layers) for target, layers in build.layers.items()}
         ),
@@ -324,10 +200,7 @@ def install(
         sampling=sampling,
         disabled=frozenset(disabled),
         disable_batches=(tuple(disabled),),
-        faces=face_mode is FaceMode.EXTERNAL,
-        face_mode=face_mode,
         undo=tuple(build.undo),
-        configs=MappingProxyType(dict(build.configs)),
         catalog=options.get("catalog"),
         provider_keys=options.get("provider_keys"),
         authority=options.get("authority"),
@@ -336,22 +209,6 @@ def install(
         external_caller=options.get("external_caller"),
     )
     setattr(meiva_module(), SLOT, installation)
-    return installation.registry
-
-
-def apply_config_overlay(overlay: dict[str, object]) -> None:
-    """Apply this exec child's plugin overlay to its installed config image."""
-    from base.packages.plugins import config_registration
-
-    current = installed()
-    if current is None:
-        raise RuntimeError("the SDK surface must be installed before applying plugin config")
-    from meiva.sdk_surface import process_context
-
-    configs = config_registration.plan_config_overlay(
-        overlay, current.configs, home=process_context.current_context().require_meiva_home()
-    ).plugin_configs
-    setattr(meiva_module(), SLOT, overlaid(current, configs))
 
 
 # meiva:note

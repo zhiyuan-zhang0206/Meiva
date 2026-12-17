@@ -20,6 +20,7 @@ import meiva
 from agent.graph.hooks.tests.scripted_model import asks_for_summary, closing_chunk
 from agent.graph.interrupt.tests.native_host import as_native_host
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import EMPTY, ExtensionRegistry
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
 from base.clock import SYSTEM_TIMERS
@@ -32,7 +33,6 @@ from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.providers.registry import build_model_catalog
 from base.packages.composer_commands import CommandCatalog
-from base.packages.plugins.extensions import EMPTY, ExtensionRegistry
 from base.paths import meiva_home, resolve_meiva_home
 
 __all__ = [

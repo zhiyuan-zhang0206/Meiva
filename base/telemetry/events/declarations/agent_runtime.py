@@ -17,12 +17,10 @@ class SdkCall(TypedDict):
 
 
 class PluginActivation(TypedDict):
-    """`plugin_activation` payload — base/packages/plugins/activation.py.
+    """`plugin_activation` payload — base/agents/context/extensions/activation.py.
 
-    ``plugin`` / ``surface`` / ``identifier`` are the same triple
-    ``base.packages.plugins.contributions.Contribution`` stores, so the declared
-    contributions and these runtime records join on three strings. ``detail`` is free
-    text about the one firing; ``model`` is the model in force, which is what
+    ``plugin`` (the built-in feature id) / ``surface`` / ``identifier`` name the
+    one firing. ``detail`` is free text about it; ``model`` is the model in force, which is what
     makes philosophy §6's per-model obsolescence gauge answerable."""
 
     plugin: str
@@ -194,40 +192,7 @@ class DeltaMessageSuffix(TypedDict):
     reset_found: bool
 
 
-class PluginLoadFailed(TypedDict):
-    """`plugin_load_failed` payload — base/packages/plugins/load_report.py.
-
-    One row per plugin that could not be loaded at a plugin-code load site
-    reporting through this canonical reporter: `plugin.py` at host boot or
-    graph build, `provider.py`, `services.py`, `setup.py`, a built-in
-    plugin's `metrics.py`, or a
-    dangling config entry. Two contained sites stay off this reporter (not
-    oversights): `default_config.py` images surface as `error` entries on the
-    plugin-update result, and the runtime config readers' dangling warning is
-    a plain log line — only the graph loader reports dangling entries as rows
-    here. The plugin is skipped — fail-soft contract (rule,
-    after the 2026-08-28 meiva_ledger and 2026-09-10 agent-host incidents): a
-    broken plugin must never block `import meiva` / host boot / graph build for
-    the whole cluster. This event is the loud half of that contract; `error`
-    carries the exception type + message so ops sees which plugin broke and
-    why.
-    """
-
-    plugin: str
-    error: str
-
-
 EVENTS: dict[str, EventSpec] = {
-    "plugin_load_failed": telemetry_event(
-        "plugin_load_failed",
-        "enabled plugin skipped because it failed to load (fail-soft)",
-        payload=PluginLoadFailed,
-        tier="anomaly",
-        site=(
-            "base/packages/plugins/load_report.py:report_plugin_load_failure "
-            'telemetry.emit("telemetry", ...)'
-        ),
-    ),
     "heartbeat_nudged": telemetry_event(
         "heartbeat_nudged",
         "heartbeat reminder",
@@ -298,7 +263,7 @@ EVENTS: dict[str, EventSpec] = {
         payload=PluginActivation,
         tier="noise",
         site=(
-            "base/packages/plugins/activation.py:emit binds "
+            "base/agents/context/extensions/activation.py:emit binds "
             "event=PLUGIN_ACTIVATION_EVENT (a module constant, like sdk_call), so "
             "the literal scan cannot see it."
         ),

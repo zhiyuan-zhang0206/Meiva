@@ -23,6 +23,7 @@ from agent.turn.runloop import emit_error_event, graph_config
 from agent.turn.trace_checkpoint import attach_trace_checkpoint_ref
 from base.agents.context import MeivaContext, NativeHostPrompt
 from base.agents.context.clients import ClientSet
+from base.agents.context.extensions import EMPTY
 from base.agents.context.identity import AgentIdentity
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
@@ -42,7 +43,6 @@ from base.native_process.runtime_incarnation import (
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S, INTERRUPT_POLL_S
 from base.native_process.turn_identity import HostedServiceResources
 from base.packages.composer_commands import CommandCatalog
-from base.packages.plugins.extensions import EMPTY
 from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills
 from services.agent_runner.agent_host.invocation.host_native import HostNativeTurn

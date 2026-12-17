@@ -1,6 +1,0 @@
-exports = ["stats_types.py", "ui_contributions.py"]
-
-[purity]
-"stats_types.py" = "strict"
-"__init__.py" = "strict"
-"ui_contributions.py" = "strict"

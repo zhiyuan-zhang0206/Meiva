@@ -11,7 +11,7 @@ from cli.commands.extensions.mcp import cmd_mcp_add, cmd_mcp_disable, cmd_mcp_en
 
 
 def test_enable_then_disable_writes_overlay(unit_home: Path) -> None:
-    from base.packages.plugins.mcp_enabled import read_enabled
+    from base.packages.mcp_enabled import read_enabled
 
     assert cmd_mcp_enable("foo", home=unit_home) == 0
     assert read_enabled(home=unit_home) == {"foo": True}
@@ -51,7 +51,7 @@ def test_disable_hints_when_undefined(unit_home: Path, capsys: pytest.CaptureFix
 
 
 def test_overlay_file_shape(unit_home: Path) -> None:
-    from base.packages.plugins.mcp_enabled import local_config_path
+    from base.packages.mcp_enabled import local_config_path
 
     cmd_mcp_disable("foo", home=unit_home)
     data = json.loads(local_config_path(home=unit_home).read_text())
@@ -62,7 +62,7 @@ def test_overlay_file_shape(unit_home: Path) -> None:
 def test_enable_rejects_invalid_requirements_without_writing(
     unit_home: Path, requires: object, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from base.packages.plugins.mcp_enabled import local_config_path
+    from base.packages.mcp_enabled import local_config_path
 
     spec = json.dumps({"command": "server-foo", "requires": requires})
     assert cmd_mcp_add("foo", spec, None, [], [], home=unit_home) == 0
@@ -78,7 +78,7 @@ def test_enable_rejects_invalid_requirements_without_writing(
 
 
 def test_disable_preserves_invalid_requirements_as_a_close_operation(unit_home: Path) -> None:
-    from base.packages.plugins.mcp_enabled import read_enabled
+    from base.packages.mcp_enabled import read_enabled
 
     spec = {"command": "server-foo", "requires": {"gpu": "invalid"}}
     assert cmd_mcp_add("foo", json.dumps(spec), None, [], [], home=unit_home) == 0
@@ -92,7 +92,7 @@ def test_disable_preserves_invalid_requirements_as_a_close_operation(unit_home: 
 # `display` requirement is checked for its shape here and probed only where a server is started.
 @pytest.mark.parametrize("requires", [None, {}, {"display": True}])
 def test_enable_and_list_accept_valid_declarations(unit_home: Path, requires: object) -> None:
-    from base.packages.plugins.mcp_enabled import read_enabled
+    from base.packages.mcp_enabled import read_enabled
 
     spec = json.dumps({"command": "server-foo", "requires": requires})
     assert cmd_mcp_add("foo", spec, None, [], [], home=unit_home) == 0

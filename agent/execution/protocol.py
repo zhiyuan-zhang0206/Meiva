@@ -56,11 +56,8 @@ def dumps_typed(obj: object) -> tuple[str, bytes]:
     from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
     from agent.state import checkpoint_msgpack_allowlist
-    from base.packages.plugins.loading.registry import loaded_state_classes
 
-    serde = JsonPlusSerializer(
-        allowed_msgpack_modules=checkpoint_msgpack_allowlist(loaded_state_classes())
-    )
+    serde = JsonPlusSerializer(allowed_msgpack_modules=checkpoint_msgpack_allowlist())
     return _TYPED_BLOB.validate_python(object_of(serde.dumps_typed, obj))
 
 
@@ -68,11 +65,8 @@ def loads_typed(data: tuple[str, bytes]) -> object:
     from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
     from agent.state import checkpoint_msgpack_allowlist
-    from base.packages.plugins.loading.registry import loaded_state_classes
 
-    serde = JsonPlusSerializer(
-        allowed_msgpack_modules=checkpoint_msgpack_allowlist(loaded_state_classes())
-    )
+    serde = JsonPlusSerializer(allowed_msgpack_modules=checkpoint_msgpack_allowlist())
     return object_of(serde.loads_typed, data)
 
 

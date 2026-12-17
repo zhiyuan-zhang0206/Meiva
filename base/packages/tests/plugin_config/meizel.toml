@@ -1,5 +1,0 @@
-exports = ["test_plugin_config.py"]
-
-[uses]
-"gateway_profile.py" = ["gateway_profile_child.py"]
-"test_plugin_config.py" = ["gateway_profile.py"]

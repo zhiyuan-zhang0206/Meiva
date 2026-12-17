@@ -5,7 +5,7 @@ import pytest
 from agent.graph.hooks.compact import COMPACTION_INSTRUCTION
 from agent.hooks import Hook
 from agent.state import AgentState
-from base.packages.plugins.extensions import EMPTY
+from base.agents.context.extensions import EMPTY
 
 
 @pytest.fixture

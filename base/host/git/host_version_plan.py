@@ -15,8 +15,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 # meiva:note
-# The three-segment version every gate compares: the host's own and a plugin manifest's
-# (`base.packages.plugins.manifest` builds its ranges on it).
+# The three-segment version every gate compares.
 
 _VERSION_RE = re.compile(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?$")
 _PRE_RE = re.compile(r"^(dev|alpha|a|beta|b|preview|pre|rc|c)(?:[.-]?(\d+))?$", re.I)

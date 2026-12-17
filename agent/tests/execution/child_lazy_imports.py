@@ -119,7 +119,7 @@ def graph_reexports() -> dict[str, object]:
     }
 
 
-_PLUGIN_ROOTS = ("meiva_builtins.plugins.", "plugins.")
+_PLUGIN_ROOTS = ("meiva_builtins.features.",)
 
 
 def _plugin_modules(suffix: str) -> list[str]:
@@ -130,8 +130,10 @@ def _plugin_modules(suffix: str) -> list[str]:
 
 def plugin_surface_load() -> dict[str, object]:
     import meiva
+    from agent.execution.child import builtin_exec_surface
 
-    meiva.ensure_plugins_loaded(surface=True)
+    assert builtin_exec_surface(), "the exec surface declared nothing"
+    meiva.ensure_plugins_loaded()
     agent_side = sorted(
         name
         for name in sys.modules
@@ -141,20 +143,7 @@ def plugin_surface_load() -> dict[str, object]:
         "agent_side": agent_side,
         "heavy": _langchain_modules(),
         "faces": _plugin_modules(".agent_runtime"),
-        "surfaces": _plugin_modules(".plugin"),
-    }
-
-
-def plugin_surface_upgrade() -> dict[str, object]:
-    import meiva
-
-    meiva.ensure_plugins_loaded(surface=True)
-    surface = sys.modules["meiva_builtins.plugins.meiva_memory.plugin"]
-    meiva.ensure_plugins_loaded(surface=False)  # the stateful-request upgrade
-    return {
-        "same_surface_identity": sys.modules["meiva_builtins.plugins.meiva_memory.plugin"]
-        is surface,
-        "faces": _plugin_modules(".agent_runtime"),
+        "surfaces": _plugin_modules(".surface"),
     }
 
 
@@ -208,7 +197,7 @@ def child_state_lazy(req: str, mutate_module_names: str) -> dict[str, object]:
     payload = read_request(Path(req))
     meiva.ensure_plugins_loaded()
     boot = _snapshot("boot")
-    exec_child.build_state_slot(child, payload, home=meiva_home())
+    exec_child.build_state_slot(child, payload)
     if mutate_module_names == "mutate":
         # Force an import-table change during filtering, without timing or retries.
         sys.modules[_ImportingModuleName("lazy_child_snapshot_trigger")] = None  # pyright: ignore[reportArgumentType]
@@ -230,7 +219,7 @@ def child_cwd_set_first_touch(req: str, arg: str) -> dict[str, object]:
     child = exec_child.import_runtime(0.0)  # the child boot's step that binds the SDK
     payload = read_request(Path(req))
     meiva.ensure_plugins_loaded()
-    exec_child.build_state_slot(child, payload, home=meiva_home())
+    exec_child.build_state_slot(child, payload)
 
     out: dict[str, object] = {}
     try:
@@ -252,7 +241,6 @@ PROBES: dict[str, Callable[..., dict[str, object]]] = {
     "provider_plugin_load": provider_plugin_load,
     "graph_reexports": graph_reexports,
     "plugin_surface_load": plugin_surface_load,
-    "plugin_surface_upgrade": plugin_surface_upgrade,
     "stateful_request_raw": stateful_request_raw,
     "child_state_lazy": child_state_lazy,
     "child_cwd_set_first_touch": child_cwd_set_first_touch,

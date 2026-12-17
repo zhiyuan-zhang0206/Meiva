@@ -33,7 +33,6 @@ from base.agents.context.identity import AgentIdentity, ExternalLease
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
-from base.host.env.agent_slices import PluginConfigView
 from base.log import guard_default_logging
 from base.paths.home import resolve_meiva_home
 from meiva.boot import bind_launched_context, harness_failure
@@ -128,7 +127,7 @@ class HarnessAttachment(ExternalAttachment):
         self._registration = inputs.registration
         self._store = inputs.store
         self.agent_id = inputs.registration.agent_id
-        self.config: tuple[Mapping[str, object], PluginConfigView] | None = None
+        self.config: Mapping[str, object] | None = None
         self._boot: ExternalBoot = inputs.boot
         self._machine: MachineIdentityReader = inputs.boot.machine
         self._pid = inputs.pid
@@ -150,7 +149,6 @@ class HarnessAttachment(ExternalAttachment):
         initialize_external(
             process_context.current_context(),
             self._boot,
-            validate_state=None,
         )
         self._resolve_config()
 
@@ -215,16 +213,10 @@ class HarnessAttachment(ExternalAttachment):
                 assert_never(boot)
 
     # meiva:note
-    # A harness agent pins no framework or plugin setting: its per-agent facts are the host
-    # registry's, which the attachment does not read. The view serves the installed plugin
-    # configuration as it is.
+    # A harness agent pins no framework setting: its per-agent facts are the host registry's,
+    # which the attachment does not read.
     def _resolve_config(self) -> None:
-        from meiva.sdk_surface.installation import installed
-
-        installation = installed()
-        if installation is None:
-            raise RuntimeError("the SDK surface was not installed for the attachment")
-        self.config = ({}, PluginConfigView(installation.configs, {}))
+        self.config = {}
 
     def _restore_prior_context(self) -> None:
         if self._bound and self._prior_context is not None:

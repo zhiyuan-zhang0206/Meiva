@@ -175,7 +175,7 @@ assert len(values) == 24
     assert payload.sdk_calls == [{"method": "files.read", "count": 24}]
 
 
-def test_controlled_child_plugin_faces_keep_its_context_writer(tmp_path: Path) -> None:
+def test_controlled_child_sdk_reload_keeps_its_context_writer(tmp_path: Path) -> None:
     code = """
 import meiva
 from meiva.sdk_surface.installation import installed
@@ -183,10 +183,10 @@ context_writer = meiva.context.clients.event_pipeline()
 surface = installed()
 assert surface is not None and surface.clients is not None
 assert surface.clients.event_pipeline() is context_writer
-meiva.ensure_plugins_loaded(surface=False)
-faces = installed()
-assert faces is not None and faces.faces and faces.clients is not None
-assert faces.clients.event_pipeline() is context_writer
+meiva.ensure_plugins_loaded()
+reloaded = installed()
+assert reloaded is not None and reloaded.clients is not None
+assert reloaded.clients.event_pipeline() is context_writer
 print("owned writer preserved")
 """
     process, result = _start(tmp_path, 515, code)

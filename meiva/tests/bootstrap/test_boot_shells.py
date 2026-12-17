@@ -18,7 +18,6 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.machine import MachineIdentityReader
 from base.config.tests.configuration import snapshot_process_config
 from base.events.live.bus import EventBus
-from base.paths import meiva_home
 from base.paths.tests.homes import unit_home as unit_home
 from meiva import boot, boot_external
 from meiva.sdk_surface import install, process_context
@@ -32,29 +31,24 @@ _CLOCK = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS)
 
 
 # meiva:note
-# The state gate of a load that never runs agent code: it admits what plugins declare as it is.
-def _accept_state(declared: object) -> object:
-    return declared
-
-
 @pytest.mark.parametrize("step", [LoadStep.BIND_CATALOG, LoadStep.NOTHING])
 def test_steps_that_change_nothing_leave_the_slot_as_it_was(step: LoadStep) -> None:
     held = Installation.bare(sampling=fixed_sampling_owner())
     with held_installation(held):
-        boot.settle_installed(step, None, home=meiva_home())
+        boot.settle_installed(step, None)
         assert slot() is held
 
 
 def test_the_recorded_failure_step_raises_the_recorded_failure() -> None:
-    failure = RuntimeError("plugin load failed earlier")
+    failure = RuntimeError("SDK load failed earlier")
     with held_installation(Loading(failure=failure)), pytest.raises(RuntimeError) as caught:
-        boot.settle_installed(LoadStep.RAISE_FAILURE, None, home=meiva_home())
+        boot.settle_installed(LoadStep.RAISE_FAILURE, None)
     assert caught.value is failure
 
 
 def test_a_surface_load_is_not_a_step_that_settles_an_installed_state() -> None:
     with pytest.raises(ValueError, match="needs its owners"):
-        boot.settle_installed(LoadStep.LOAD_SURFACE, None, home=meiva_home())
+        boot.settle_installed(LoadStep.LOAD_SURFACE, None)
 
 
 def test_a_private_name_never_loads_plugins() -> None:
@@ -62,7 +56,7 @@ def test_a_private_name_never_loads_plugins() -> None:
 
 
 def test_a_missing_name_after_a_recorded_failure_raises_it() -> None:
-    failure = RuntimeError("plugin load failed earlier")
+    failure = RuntimeError("SDK load failed earlier")
     with held_installation(Loading(failure=failure)), pytest.raises(RuntimeError) as caught:
         boot.maybe_load_plugins_for_missing("memory")
     assert caught.value is failure
@@ -157,11 +151,9 @@ def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_own
     previous = process_context.unbind_context()
     try:
         boot.ensure_plugins_loaded(
-            surface=False,
             config=snapshot_process_config(),
             context=context,
             clients=context.clients,
-            validate_state=_accept_state,
         )
         installation = installed()
         assert installation is not None

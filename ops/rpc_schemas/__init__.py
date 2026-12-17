@@ -154,7 +154,7 @@ class SpawnAgentRequest(BaseModel):
     @model_validator(mode="after")
     def _split_harness(self) -> "SpawnAgentRequest":
         from base.agents.model.overlay_columns import split_overlay_columns
-        from base.packages.plugins.plugin_errors import InvalidConfigOverlay
+        from base.agents.model.overlay_validation import InvalidConfigOverlay
 
         if self.config is None or "harness" not in self.config:
             return self

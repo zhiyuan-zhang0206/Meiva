@@ -107,7 +107,7 @@ class Probe:
         self.build.revert(added)
 
     def stack(self, target: str) -> list[tuple[str, Callable[..., Any]]]:
-        return [(layer.plugin, layer.wrapper) for layer in self.build.layers.get(target, ())]
+        return [(layer.feature, layer.wrapper) for layer in self.build.layers.get(target, ())]
 
     def wrappers(self) -> dict[str, list[tuple[str, Callable[..., Any]]]]:
         return {target: self.stack(target) for target in self.build.layers}
@@ -134,7 +134,7 @@ def test_wrap_installs_and_stack_lists(probe: tuple[Any, Any, Any], apply: Probe
         return inner(*a, **k)
 
     added = apply(w, "myplugin")
-    assert added.layer.plugin == "myplugin"
+    assert added.layer.feature == "myplugin"
     # meiva:note
     # what a reversal puts back
     assert added.original is fn

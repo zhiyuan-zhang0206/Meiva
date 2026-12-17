@@ -25,7 +25,7 @@ def _skill_entries(root: Path) -> list[SkillFile]:
     index = SkillIndex.build(
         [
             root / "meiva_builtins" / "skills",
-            root / "meiva_builtins" / "plugins",
+            root / "meiva_builtins" / "features",
             root / ".agents" / "skills",
         ]
     )
@@ -75,16 +75,16 @@ def main(_argv: list[str] | None = None, *, repo_root: Path | None = None) -> in
             errors += 1
 
         # meiva:note
-        # The frontmatter name must fold (dash and underscore are one name) to the same key as the skill's load-dir leaf — for a plugin's root SKILL.md the leaf is the plugin name, not the skills container — and a mismatch prints one error and exits 1, matching the runtime loader's refusal.
+        # The frontmatter name must fold (dash and underscore are one name) to the same key as the skill's load-dir leaf — for a feature's root SKILL.md the leaf is `meiva_<feature>`, not the skills container — and a mismatch prints one error and exits 1, matching the runtime loader's refusal.
         # meiva:link scripts/content_lint/docs/lint-skill-descriptions.md
         parts = entry.folder.relative_to(root).parts
         if (
             len(parts) == 4
             and parts[0] == "meiva_builtins"
-            and parts[1] == "plugins"
+            and parts[1] == "features"
             and parts[3] == "skills"
         ):
-            dir_name = parts[2]
+            dir_name = f"meiva_{parts[2]}"
         else:
             dir_name = entry.folder.name
         if entry.name is not None and match_key(entry.name) != match_key(dir_name):

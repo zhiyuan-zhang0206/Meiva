@@ -1,5 +1,5 @@
 # meiva:note
-# The default SDK expansion is the measured common module set; rare APIs remain discoverable through meiva.help, and explicit wildcard expansion remains available. Plugin expansions are merged before these defaults. Skill selection and preloading are per-agent settings so a spawner can narrow one worker without changing the cluster catalog.
+# The default SDK expansion is the measured common module set; rare APIs remain discoverable through meiva.help, and explicit wildcard expansion remains available. Skill selection and preloading are per-agent settings so a spawner can narrow one worker without changing the cluster catalog.
 from __future__ import annotations
 
 from typing import Annotated, Literal
@@ -69,8 +69,7 @@ class AgentPromptSettings(EnvSettings):
             "explicitly (`*,skills`) to override. Names in MEIVA_SDK_DISABLE are "
             "excluded; unresolved entries are skipped with a warning. Empty "
             "expands nothing. Default shell,files,agents is the production "
-            "P95 module set; other contracts load on demand through meiva.help. "
-            "Plugin-declared expansions still apply."
+            "P95 module set; other contracts load on demand through meiva.help."
         ),
         json_schema_extra={
             "restart_required": "agent",

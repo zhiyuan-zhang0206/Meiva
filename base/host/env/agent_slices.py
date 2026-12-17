@@ -7,8 +7,6 @@ from dataclasses import Field, dataclass, field, fields
 from types import MappingProxyType
 from typing import Literal, overload
 
-from pydantic import BaseModel
-
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_env import ModelOverrides as ModelOverrides
 from base.host.env.agent_env import built_from_values
@@ -125,38 +123,6 @@ def _slice[S](
     )
 
 
-class PluginConfigView:
-    __slots__ = ("_cache", "_configs", "_overrides")
-
-    def __init__(
-        self, configs: Mapping[str, BaseModel], overrides: Mapping[str, Mapping[str, object]]
-    ) -> None:
-        self._configs = configs
-        self._overrides = {p: dict(fields) for p, fields in overrides.items()}
-        self._cache: dict[str, BaseModel] = {}
-
-    def flat(self) -> dict[str, object]:
-
-        return {key: value for fields in self._overrides.values() for key, value in fields.items()}
-
-    def config_for(self, plugin: str) -> BaseModel:
-
-        base = self._configs[plugin]
-        updates = self._overrides.get(plugin)
-        if not updates:
-            return base
-        cached = self._cache.get(plugin)
-        if cached is not None and type(cached) is type(base):
-            return cached
-        built = type(base)(**{**base.model_dump(), **updates})
-        self._cache[plugin] = built
-        return built
-
-    def configs(self) -> dict[str, BaseModel]:
-
-        return {plugin: self.config_for(plugin) for plugin in self._configs}
-
-
 @dataclass(frozen=True)
 class AgentSlices:
     _brain: AgentBrain | None
@@ -171,23 +137,18 @@ class AgentSlices:
     harness_cli: HarnessCli
 
     pins: Mapping[str, object]
-    plugin_pins: Mapping[str, Mapping[str, object]]
-    _plugin_view: PluginConfigView = field(repr=False, compare=False)
     _default_reader: Callable[[str, str], object] = field(repr=False, compare=False)
 
     @classmethod
     def resolve(
         cls,
         pins: Mapping[str, object] | None = None,
-        plugin_pins: Mapping[str, Mapping[str, object]] | None = None,
         *,
         default_reader: Callable[[str, str], object],
-        plugin_configs: Mapping[str, BaseModel] | None = None,
         brain: AgentBrain | None = None,
     ) -> AgentSlices:
 
         pins = pins or {}
-        plugin_pins = plugin_pins or {}
         model = pins.get("llm_model")
         return cls(
             _brain=brain
@@ -203,8 +164,6 @@ class AgentSlices:
             kernel=_slice(AgentKernel, fields(AgentKernel), pins, default_reader),
             harness_cli=_slice(HarnessCli, fields(HarnessCli), pins, default_reader),
             pins=MappingProxyType(dict(pins)),
-            plugin_pins=MappingProxyType({p: dict(f) for p, f in plugin_pins.items()}),
-            _plugin_view=PluginConfigView(plugin_configs or {}, plugin_pins),
             _default_reader=default_reader,
         )
 
@@ -298,14 +257,6 @@ class AgentSlices:
             return self.pins[field]
         return self._default_reader(domain, field)
 
-    def plugin_config(self, plugin: str) -> BaseModel:
-
-        return self._plugin_view.config_for(plugin)
-
-    def plugin_configs(self) -> dict[str, BaseModel]:
-
-        return self._plugin_view.configs()
-
     def overlay(self) -> dict[str, object]:
 
-        return {**self.pins, **self._plugin_view.flat()}
+        return dict(self.pins)

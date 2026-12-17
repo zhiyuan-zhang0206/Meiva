@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from base.paths.tests.fake_scratch import FakeScratch
 from cli.commands.observability import grafana_render
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
@@ -28,7 +27,6 @@ def _render(home: Path, *, force: bool) -> int:
     return grafana_render.cmd_grafana_render(
         home=home,
         force=force,
-        scratch=FakeScratch(home / "scratch"),
     )
 
 

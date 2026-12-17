@@ -2,7 +2,7 @@
 # The wire contract of asking and answering questions: one ask call carries a non-empty list of
 # questions, one submission settles every open question of one agent. A question is answered or
 # skipped, never left out.
-# meiva:link meiva_builtins/plugins/meiva_fleet/docs/questions.md
+# meiva:link meiva_builtins/features/fleet/docs/questions.md
 
 from typing import Annotated, Self
 

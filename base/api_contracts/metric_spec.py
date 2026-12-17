@@ -1,7 +1,7 @@
 """The plugin metric spec: one declared metric over the Loki event stream or a Prometheus series.
 
 A plugin declares its metrics as `MetricSpec` values (its `metrics.py` exports `contribute()`
-returning a `PluginContributions` with `metrics`). The spec is plain data: fields, their
+returning a `FeatureContributions` with `metrics`). The spec is plain data: fields, their
 patterns and the cross-field checks that need no query dialect. This module imports pydantic and
 nothing first-party, so every layer that only names the type (the plugin contribution value, the
 SDK installation) can import it without loading the telemetry stack. Query safety (LogQL,

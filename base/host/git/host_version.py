@@ -7,9 +7,7 @@ and needs no release process and no bump discipline (an earlier task design §5.
 v3 — the hand-maintained `[project].version` was rejected as the gate source;
 it survives only as the checkout-less fallback).
 
-The gates compare against the bare `YYYY.M.D` string — `engines.meiva` ranges
-via `base.packages.plugins.manifest.range_allows` plus the `requires_commit` ancestor
-check. Prefer the display form only where a human reads it (status output,
+The gates compare against the bare `YYYY.M.D` string. Prefer the display form only where a human reads it (status output,
 log lines).
 
 Fallback chain: git-derived date -> `[project].version` from `pyproject.toml`

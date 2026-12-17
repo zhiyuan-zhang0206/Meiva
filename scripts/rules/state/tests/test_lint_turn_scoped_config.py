@@ -103,9 +103,9 @@ def test_the_policy_a_run_uses_is_the_one_its_caller_names(
     policy_root.mkdir()
     (policy_root / allowances.POLICY).write_text(
         '[sections.turn-scoped-config]\nscan-dirs = "names"\nextra-files = "names"\n'
-        'rule-inputs = "names"\nfiles = "reasons"\nplugin-mechanism-files = "reasons"\n\n'
+        'rule-inputs = "names"\nfiles = "reasons"\n\n'
         '[turn-scoped-config]\nscan-dirs = ["lib"]\nextra-files = []\nrule-inputs = []\n'
-        "\n[turn-scoped-config.files]\n\n[turn-scoped-config.plugin-mechanism-files]\n",
+        "\n[turn-scoped-config.files]\n",
         encoding="utf-8",
     )
     tree = tmp_path / "tree"

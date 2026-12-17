@@ -2,16 +2,14 @@ exports = ["host_snapshot.py"]
 
 [purity]
 "__init__.py" = "strict"
-"default_config.py" = "strict"
 "parsers.py" = "strict"
-"plugin.py" = "strict"
 "types.py" = "strict"
 
 [uses]
 "host_snapshot.py" = ["parsers.py", "probes", "types.py"]
 "parsers.py" = ["types.py"]
 "probes" = ["parsers.py", "types.py"]
-"tests" = ["default_config.py", "host_snapshot.py", "parsers.py", "plugin.py", "probes", "types.py"]
+"tests" = ["host_snapshot.py", "parsers.py", "probes", "types.py"]
 
 [roots]
 "host_snapshot.py" = { kinds = ["argv", "clock", "environ", "pid"], why = "The managed publisher reads the installed runtime path and timestamps an official RPC observation or a supplied capture" }

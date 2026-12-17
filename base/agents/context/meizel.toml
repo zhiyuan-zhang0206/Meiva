@@ -1,8 +1,8 @@
-exports = ["browser_identity.py", "clients.py", "external_attachment", "identity.py"]
+exports = ["browser_identity.py", "clients.py", "extensions", "external_attachment", "identity.py"]
 
 [uses]
-"__init__.py" = ["clients.py", "identity.py"]
-"external_attachment" = ["__init__.py", "clients.py"]
+"__init__.py" = ["clients.py", "extensions", "identity.py"]
+"external_attachment" = ["__init__.py", "clients.py", "extensions"]
 "tests" = ["__init__.py", "identity.py"]
 
 

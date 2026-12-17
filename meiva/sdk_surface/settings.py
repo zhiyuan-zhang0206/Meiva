@@ -10,9 +10,6 @@ URL source: `base.config.settings` is the single source of truth.
 
 import random
 from collections.abc import Mapping
-from typing import Protocol
-
-from pydantic import BaseModel
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import Clock
@@ -112,14 +109,10 @@ def __getattr__(name: str) -> str:
 # live-events stacks into every exec child.
 
 
-class _PluginConfigReader(Protocol):
-    def config_for(self, name: str, /) -> BaseModel: ...
-
-
 # meiva:note
-# The pins and plugin-config view of the agent this process attached to
-# (an external harness attachment: one per process), if any: the lease its context carries.
-def attached_agent_view() -> tuple[Mapping[str, object], _PluginConfigReader] | None:
+# The pins of the agent this process attached to (an external harness attachment: one per
+# process), if any: the lease its context carries.
+def attached_agent_pins() -> Mapping[str, object] | None:
     context = process_context.ambient_context()
     lease = None if context is None or context.identity is None else context.identity.lease
     if lease is None:
@@ -130,9 +123,9 @@ def attached_agent_view() -> tuple[Mapping[str, object], _PluginConfigReader] | 
 def agent_model() -> str:
     """The model bound to this agent run or attached lease."""
     context = process_context.ambient_context()
-    attached = attached_agent_view()
+    attached = attached_agent_pins()
     if attached is not None:
-        model = attached[0].get("llm_model")
+        model = attached.get("llm_model")
     elif context is not None and context.agent is not None:
         return context.agent.brain.llm_model
     else:
@@ -147,10 +140,10 @@ def agent_model() -> str:
 def agent_setting(name: str) -> object:
     from base.host.env.agent_slices import agent_setting
 
-    attached = attached_agent_view()
+    attached = attached_agent_pins()
     return agent_setting(
         name,
-        attached[0] if attached else None,
+        attached,
         default_reader=lambda _domain, field: config_authority().service_field_value(field),
     )
 
@@ -163,49 +156,3 @@ def timestamp_policy() -> TimestampPolicy:
     if not isinstance(enabled, bool):
         raise TypeError("message_timestamps must be a boolean")
     return TimestampPolicy.from_clock(clock(), timestamps_enabled=enabled)
-
-
-# ── Plugin config hierarchical view ──
-#
-# `meiva.sdk_surface.settings.plugins.<plugin_name>` dynamically resolves the frozen Pydantic
-# BaseModel instance for the current turn's agent (bound in by
-# the SDK install from the plugin's declared config; an attached agent's overrides by
-# `base/packages/plugins/config_view.py`).
-#
-# Design:
-# - SDK implementation module → not in `meiva.help()`, for plugin authors not the agent
-# - lazy attribute access → no cache here, so restart / test monkeypatch changes
-#   to the registry are immediately visible
-# - lazy import SDK installation → avoids settings import triggering an agent
-#   module import (test fixture / container mode can still import meiva
-#   without connecting agent)
-
-
-class _PluginsView:
-    """`meiva.sdk_surface.settings.plugins` — attribute access routes to the turn's config
-    for that plugin (`base/packages/plugins/config_view.py`).
-
-    Plugins not registered raise AttributeError listing known plugin names,
-    so typos / "bind hasn't run yet" are immediately visible.
-    """
-
-    def __getattr__(self, name: str) -> BaseModel:
-        if name.startswith("_"):
-            raise AttributeError(name)
-
-        installation = installed()
-        configs: Mapping[str, BaseModel] = {} if installation is None else installation.configs
-        known = tuple(sorted(configs))
-        if name not in known:
-            raise AttributeError(
-                f"meiva.sdk_surface.settings.plugins.{name} does not exist — plugin {name!r} declares no "
-                f"config, or the SDK surface is not installed yet. "
-                f"Known plugins: {known or '<empty>'}"
-            )
-        # The attached agent's overrides over the disk image; otherwise this process's own
-        # instance (the exec child's boot applied its agent's overlay to it).
-        attached = attached_agent_view()
-        return attached[1].config_for(name) if attached else configs[name]
-
-
-plugins = _PluginsView()

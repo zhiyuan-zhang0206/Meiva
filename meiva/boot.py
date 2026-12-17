@@ -1,5 +1,5 @@
 # meiva:note
-# The SDK entry completes its own namespace imports before allowing lazy plugin loading.
+# The SDK entry completes its own namespace imports before allowing the lazy SDK installation.
 # A bare non-agent import leaves context unbound and does not import database, Redis,
 # HTTP or model connection stacks. The SDK boot builds no database or Redis client: the
 # process clients it assembles carry only a database factory a root hands over. Process
@@ -9,9 +9,7 @@
 # slots instead of relabeling or clearing already-running code.
 #
 # Booting an external process is `meiva/boot_external.py`: the same work whoever borrowed the
-# identity, next to the SDK process bootstrap it builds on. The plugin-state codec stays here:
-# the agent layer owns it, both attachments replay through it, and one load site keeps the upward
-# edge counted once.
+# identity, next to the SDK process bootstrap it builds on.
 # meiva:link meiva/docs/boot-contracts.md
 
 from __future__ import annotations
@@ -45,11 +43,11 @@ from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.log import guard_default_logging
 from base.native_process.runtime_incarnation import RuntimeIncarnation
-from base.packages.plugins.loading import FaceMode, StateGate
 from base.telemetry.delivery.pipeline import EventPipeline
 from base.telemetry.delivery.state import SDK_PROCESS
 from meiva.mcps import McpClients
 from meiva.sdk_surface import meiva_module, process_context
+from meiva.sdk_surface.installation import NO_SURFACE, SdkSurface
 from meiva.sdk_surface.process_context import ContextOutsideProcessError
 from meiva.sdk_surface.pure.plans.load_plan import (
     IdentityFacts,
@@ -268,8 +266,6 @@ def _launch_facts(context: MeivaContext | None, env: Mapping[str, str]) -> Launc
 @dataclass(frozen=True, slots=True)
 class _SlotFacts:
     installed: bool
-    faces: bool
-    face_mode: FaceMode | None
     attempted: bool
     failed: bool
 
@@ -281,8 +277,6 @@ def _slot_facts() -> _SlotFacts:
     holder = slot()
     return _SlotFacts(
         installed=current is not None,
-        faces=current is not None and current.faces,
-        face_mode=None if current is None else current.face_mode,
         attempted=isinstance(holder, Loading),
         failed=isinstance(holder, Loading) and holder.failure is not None,
     )
@@ -330,22 +324,22 @@ def bind_sdk_identity(home: Path) -> bool:
 
 
 # meiva:note
-# Idempotently load the plugin surface of this process; the facade `meiva.ensure_plugins_loaded`
+# Idempotently install the SDK surface of this process; the facade `meiva.ensure_plugins_loaded`
 # forwards here. This is the place that reads the process: the installation slot, the bound
 # context and the launch environment become `LoadFacts`, `plan_load` chooses the step, and only a
 # plan that loads a surface resolves the owners it needs (`LoadInputs`) before `load_surface`
 # installs them. Every other step is settled by `settle_installed` from the step and the context
-# alone. A `clients` set the caller supplies is the one the installation meters through; none
+# alone. `sdk` is what the process root adds to the framework surface (the exec child names the
+# wraps and skill roots of its own built-in features). A `clients` set the caller supplies is the one the installation meters through; none
 # supplied means the installation builds its own cold set and closes it at interpreter exit,
 # so an attachment's shorter-lived clients are never borrowed.
 def ensure_plugins_loaded(
     *,
-    surface: bool = True,
     config: ConfigBoot | None = None,
     machine: MachineIdentityReader | None = None,
     context: MeivaContext | None = None,
     clients: ClientSet | None = None,
-    validate_state: StateGate | None = None,
+    sdk: SdkSurface = NO_SURFACE,
 ) -> None:
     from base import paths
     from meiva.sdk_surface import install as _sdk_install
@@ -357,7 +351,6 @@ def ensure_plugins_loaded(
         context = process_context.bound_context()
     env = os.environ
     external = context is not None and context.harness is not Harness.MEIVA
-    surface = surface or process_context.is_host_process()
     home = paths.meiva_home()
     # meiva:note
     # A process that uses the SDK without a boot seam — an operator's ad-hoc script, a one-shot
@@ -370,9 +363,7 @@ def ensure_plugins_loaded(
     state = _slot_facts()
     plan = plan_load(
         LoadFacts(
-            surface=surface,
             installed=state.installed,
-            faces=state.faces and (not external or state.face_mode is FaceMode.EXTERNAL),
             attempted=state.attempted,
             failed=state.failed,
             config_supplied=config is not None,
@@ -380,10 +371,8 @@ def ensure_plugins_loaded(
             launched=launched_process(_launch_facts(context, env)),
         )
     )
-    if plan.step is not LoadStep.LOAD_SURFACE and not (
-        plan.step is LoadStep.UPGRADE_FACES and external
-    ):
-        settle_installed(plan.step, context, home=home)
+    if plan.step is not LoadStep.LOAD_SURFACE:
+        settle_installed(plan.step, context)
         return
     if plan.prepare_launched:
         context = _prepare_launched_context(env)
@@ -392,14 +381,14 @@ def ensure_plugins_loaded(
     _sdk_install.mark_load_attempt()
     try:
         inputs = _load_inputs(
-            surface=surface,
+            sdk=sdk,
+            resolve_properties=not (external or process_context.is_host_process()),
             disabled=disabled,
             config=config,
             machine=machine,
             context=context,
             clients=clients,
             caller=external_caller(env=env),
-            validate_state=validate_state,
             home=home,
         )
     except BaseException as exc:
@@ -421,18 +410,13 @@ def ensure_plugins_loaded(
 # The steps of a load plan that need no new owner: they act on the installation already in the
 # slot and on the context the caller holds. `LOAD_SURFACE` is not one of them: it needs the owners
 # `LoadInputs` carries and goes through `load_surface`, so asking for it here is a caller bug.
-def settle_installed(step: LoadStep, context: MeivaContext | None, *, home: Path) -> None:
-    from meiva.sdk_surface import install as _sdk_install
+def settle_installed(step: LoadStep, context: MeivaContext | None) -> None:
     from meiva.sdk_surface import sdk_disable
 
     match step:
         case LoadStep.RAISE_FAILURE:
             sdk_disable.raise_load_failure()
         case LoadStep.BIND_CATALOG:
-            _bind_installed_catalog(context)
-        case LoadStep.UPGRADE_FACES:
-            _sdk_install.mark_load_attempt()
-            upgrade_faces(home=home)
             _bind_installed_catalog(context)
         case LoadStep.NOTHING:
             return
@@ -443,7 +427,7 @@ def settle_installed(step: LoadStep, context: MeivaContext | None, *, home: Path
 
 
 # meiva:note
-# The SDK-disable entries this process's environment names. A root that loads plugins itself
+# The SDK-disable entries this process's environment names. A root that installs the SDK itself
 # (the agent host) asks here so the surface it installs honors the same `MEIVA_SDK_DISABLE`
 # a launched child does.
 def process_disable_entries() -> tuple[str, ...]:
@@ -454,14 +438,15 @@ def process_disable_entries() -> tuple[str, ...]:
 
 # meiva:note
 # Everything one surface load reads, resolved by its caller. `disabled` are the SDK-disable
-# entries applied before any plugin. `config`, `machine` and `clients` are the owners the
+# entries applied before any wrap. `config`, `machine` and `clients` are the owners the
 # installation retains, `clock` is the root clock it serves timestamped operations with, `home`
 # the MEIVA_HOME its authority reads `.env` from and `catalog` the model facts it hands to
 # model consumers. `sampling` is the owner of SDK-call sampling the installation retains and
 # `caller` the external tool profile the process opted into, parsed once by the facade.
 @dataclass(frozen=True, slots=True)
 class LoadInputs:
-    surface: bool
+    sdk: SdkSurface
+    resolve_properties: bool
     disabled: tuple[str, ...]
     config: ConfigBoot
     machine: MachineIdentityReader
@@ -473,7 +458,6 @@ class LoadInputs:
     catalog: ModelCatalog
     provider_keys: ProviderKeys
     context: MeivaContext | None
-    validate_state: StateGate | None
 
 
 # meiva:note
@@ -485,14 +469,14 @@ def _new_rng() -> random.Random:
 
 def _load_inputs(
     *,
-    surface: bool,
+    sdk: SdkSurface,
+    resolve_properties: bool,
     disabled: tuple[str, ...],
     config: ConfigBoot | None,
     machine: MachineIdentityReader | None,
     context: MeivaContext | None,
     clients: ClientSet | None,
     caller: CallerIdentity | None,
-    validate_state: StateGate | None,
     home: Path,
 ) -> LoadInputs:
     from base.lm.factory import process_provider_keys
@@ -516,7 +500,8 @@ def _load_inputs(
         environ=config.process_environment(),
     )
     return LoadInputs(
-        surface=surface,
+        sdk=sdk,
+        resolve_properties=resolve_properties,
         disabled=disabled,
         config=config,
         machine=machine,
@@ -528,7 +513,6 @@ def _load_inputs(
         catalog=catalog,
         provider_keys=process_provider_keys(catalog, environ=config.process_environment()),
         context=context,
-        validate_state=validate_state,
     )
 
 
@@ -542,18 +526,6 @@ def _apply_disable(entries: tuple[str, ...]) -> None:
     sdk_disable.apply_entries(list(entries))
 
 
-def upgrade_faces(*, home: Path) -> None:
-    from base.packages.plugins.loading.faces import load_agent_faces
-    from meiva.sdk_surface import install as _sdk_install
-
-    try:
-        load_agent_faces(home=home, mode=FaceMode.NATIVE)
-        _sdk_install.mark_faces_loaded()
-    except BaseException as exc:
-        _sdk_install.mark_load_failed(exc)
-        raise
-
-
 def load_surface(inputs: LoadInputs) -> None:
     from base.config.service_read import ConfigAuthority
     from meiva.sdk_surface import install as _sdk_install
@@ -565,12 +537,9 @@ def load_surface(inputs: LoadInputs) -> None:
             build_all_domains=inputs.config.complete_read_model,
             env_path=inputs.home / ".env",
         )
-        external = inputs.context is not None and inputs.context.harness is not Harness.MEIVA
         _ = load_extensions(
-            surface=inputs.surface,
-            mode=FaceMode.EXTERNAL if external and not inputs.surface else None,
-            guard_surface=inputs.surface and (external or process_context.is_host_process()),
-            home=inputs.home,
+            inputs.sdk,
+            resolve_properties=inputs.resolve_properties,
             catalog=inputs.catalog,
             provider_keys=inputs.provider_keys,
             authority=authority,
@@ -579,10 +548,7 @@ def load_surface(inputs: LoadInputs) -> None:
             clock=inputs.clock,
             external_caller=inputs.caller,
             disabled_entries=inputs.disabled,
-            validate_state=inputs.validate_state,
         )
-        if not inputs.surface:
-            _sdk_install.mark_faces_loaded()
     except BaseException as exc:
         _sdk_install.mark_load_failed(exc)
         raise
@@ -591,18 +557,16 @@ def load_surface(inputs: LoadInputs) -> None:
 def initialize_context(
     context: MeivaContext,
     *,
-    surface: bool = True,
     config: ConfigBoot | None,
     clients: ClientSet | None,
-    validate_state: StateGate | None = None,
+    sdk: SdkSurface = NO_SURFACE,
 ) -> None:
     ensure_plugins_loaded(
         context=context,
-        surface=surface,
         config=config,
         machine=context.machine,
         clients=clients,
-        validate_state=validate_state,
+        sdk=sdk,
     )
 
 

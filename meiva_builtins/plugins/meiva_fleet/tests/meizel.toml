@@ -1,8 +1,0 @@
-exports = ["registry_support.py"]
-
-[uses]
-"test_meiva_fleet_plugin.py" = ["registry_support.py"]
-"test_launched_boot.py" = ["child_launched_boot.py"]
-
-[external]
-"child_launched_boot.py" = "resolves the plugin namespace (meiva.memory) the SDK installs at run time; they have no module file to import statically"

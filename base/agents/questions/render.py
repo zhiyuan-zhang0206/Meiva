@@ -4,7 +4,7 @@
 # an external harness after its CLI compacted. The text states the facts and the one entry that acts
 # on them; it does not instruct. Lengths follow the limits the per-call delivery note used for the
 # same fields: a title and a body are cut at their own caps and a list shows at most twenty.
-# meiva:link meiva_builtins/plugins/meiva_fleet/docs/ask.md
+# meiva:link meiva_builtins/features/fleet/docs/ask.md
 
 from __future__ import annotations
 

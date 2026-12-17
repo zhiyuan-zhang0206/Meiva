@@ -111,7 +111,7 @@ def prepare_external_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[Ba
             created_at=now,
             inputs=inputs,
         ),
-        *fork_notes(ctx.plugin_registry(), ctx),
+        *fork_notes(ctx.feature_registry(), ctx),
     ]
     tail_skills = (item.payload or {}).get("tail_skills")
     if is_object_list(tail_skills):

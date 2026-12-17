@@ -9,7 +9,6 @@ import pytest
 from base import config
 from base.config.service_read import ConfigAuthority
 from base.lm.providers.registry import build_model_catalog
-from base.packages.plugins.config_registration import plugin_bootstrap_config
 from base.paths import meiva_home
 
 
@@ -42,7 +41,7 @@ def test_bootstrap_values_use_env_aliases_and_skip_unset(
         provider_key_envs=(
             binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
         ),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+        plugin_cluster_config="{}",
     )
     # values are strings
     assert all(isinstance(v, str) for v in vals.values())
@@ -56,7 +55,7 @@ def test_bootstrap_excludes_machine_local_fields(bootstrap_authority: ConfigAuth
         provider_key_envs=(
             binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
         ),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+        plugin_cluster_config="{}",
     )
     for excluded in (
         "MEIVA_MACHINE_NAME",
@@ -86,7 +85,7 @@ def test_bootstrap_serves_explicit_set_to_empty(
         provider_key_envs=(
             binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
         ),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+        plugin_cluster_config="{}",
     )
     assert vals["MEIVA_SKILLS_TO_INJECT_INTO_SYSTEM_PROMPT"] == ""
 
@@ -107,7 +106,7 @@ def test_bootstrap_still_skips_none(
         provider_key_envs=(
             binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
         ),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+        plugin_cluster_config="{}",
     )
     assert "MEIVA_TRACE_STRIP_CONTENT" not in vals
 
@@ -141,7 +140,7 @@ def test_bootstrap_includes_all_required_fields(bootstrap_authority: ConfigAutho
                 binding.key_env
                 for binding in build_model_catalog(home=meiva_home()).bindings.values()
             ),
-            plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+            plugin_cluster_config="{}",
         )
     )
     missing = required_aliases - bundle
@@ -175,7 +174,7 @@ def test_bootstrap_serves_no_daemon_health_port(bootstrap_authority: ConfigAutho
                     binding.key_env
                     for binding in build_model_catalog(home=meiva_home()).bindings.values()
                 ),
-                plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+                plugin_cluster_config="{}",
             )
         )
     )

@@ -2,7 +2,7 @@
 # The agent's open questions for the context it is building, read through the Native host that
 # hosts the turn. A context without a Native host (the eval container) or without an agent
 # identity has none.
-# meiva:link meiva_builtins/plugins/meiva_fleet/docs/ask.md
+# meiva:link meiva_builtins/features/fleet/docs/ask.md
 
 from __future__ import annotations
 

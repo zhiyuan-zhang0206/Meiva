@@ -19,7 +19,6 @@
     "test_graph_stream.py",
 ]
 "base.log.tests.log_records" = [
-    "test_build_with_extensions.py",
     "test_llm_helpers.py",
 ]
 "meiva.tests.fixtures.sdk" = [

@@ -12,6 +12,7 @@ from agent.graph._init_context import init_context_node
 from agent.graph.hooks.framework import framework_hooks
 from agent.state import AgentState, ContextReset
 from base.agents.context import MeivaContext, NativeHostPrompt
+from base.agents.context.extensions import ContextNote, ExtensionRegistry, FeatureContributions
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.questions.model import OpenQuestion
@@ -20,7 +21,6 @@ from base.api_contracts.question import QuestionType, TextQuestion
 from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
-from base.packages.plugins.extensions import ContextNote, ExtensionRegistry, PluginContributions
 from base.paths import skills_dir
 
 
@@ -40,7 +40,7 @@ async def test_native_host_establishes_and_rebuilds_the_standing_head(tmp_path: 
         )
 
     registry = ExtensionRegistry(
-        (("proof", PluginContributions(context_notes=(ContextNote(plugin_note, rank=0),))),)
+        (("proof", FeatureContributions(context_notes=(ContextNote(plugin_note, rank=0),))),)
     )
     config: RunnableConfig = {"configurable": {"thread_id": "7"}}
     clock = system_clock()

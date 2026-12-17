@@ -44,23 +44,16 @@ scan-dirs = "names"
 extra-files = "names"
 rule-inputs = "names"
 files = "reasons"
-plugin-mechanism-files = "reasons"
 
 [external]
 "agent/execution/child.py" = "executes the agent-authored code of one execute_code call"
 "agent/graph/tests/test_agent_traceback.py" = "executes agent-style code to check how its traceback is rendered"
-"agent/tests/plugins/test_register_namespace.py" = "imports SDK namespaces that plugins install at run time; they have no module file"
 "meiva/tests/namespaces/sdk_surface/test_help_renderer.py" = "executes generated module source to render help for it"
-"meiva_builtins/plugins/meiva_fleet/tests/child_launched_boot.py" = "resolves the plugin namespace (meiva.memory) the SDK installs at run time; they have no module file to import statically"
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = "executes skill reference scripts up to a marker assignment"
 "base/agents/sdk/tests/test_sdk_telemetry.py" = "wraps builtins.__import__ so one import raises"
 "base/lm/factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
-"base/packages/dashboard_supply.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
-"base/packages/plugins/config_face.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
-"base/packages/plugins/loading/plugin_loader.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
 "cli/commands/agents/impersonation.py" = "runs the Python the operator pipes in or names as a file"
 "cli/commands/harness.py" = "runs the Python file or stdin the operator names, inside a harness attachment: the operator-authored program is run content, not a dependency of this repository"
-"cli/commands/extensions/_plugin_scaffold.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
 "scripts/rules/state/ambient_state/tests/test_task_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/rules/state/ambient_state/tests/test_thread_owner.py" = "executes sample source the lint rule is exercised on"
 "scripts/audit/module_moves.py" = "imports the old and new module names the operator passes on the command line"
@@ -82,7 +75,6 @@ plugin-mechanism-files = "reasons"
 "base/config/service_read.py" = "_DeferredReadModel forwards every attribute read to the model it builds on first use, and the reader helpers read domain fields by registry name from whichever model is live"
 "base/db/protocols.py" = "_DynamicView is the structural type of the configuration view, which answers any slice name by forwarding to the live settings (base/config/_lite.py); a declaration with no body"
 "base/lm/factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is operator input"
-"base/packages/plugins/loading/plugin_loader.py" = "binds a plugin submodule as an attribute of its parent package after a by-path load, as the import system does; the names are the plugin's own module names"
 "meiva/__init__.py" = "the meiva package hook serves the settings constants and the names plugins contribute; the plugin names are known only after the plugins load, and a missing name triggers that load"
 "meiva/mcps/__init__.py" = "meiva.mcps.<server> returns a proxy for a configured MCP server; the server names come from the operator's MCP configuration"
 "meiva/mcps/_tools.py" = "ServerProxy exposes <server>.<tool> for the tools the MCP server itself lists; the tool names are the server's"
@@ -101,7 +93,6 @@ plugin-mechanism-files = "reasons"
 
 [loads]
 "scripts/ci/pull_requests/gate/merge_ready.py" = ["scripts/ci/pull_requests/gate"]
-"meiva/boot.py" = ["agent/extensions"]
 "meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests/test_minimal_dispatch.py" = ["meiva_builtins/skills"]
 "meiva_builtins/skills/tests/skill_script.py" = ["meiva_builtins/skills"]
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = ["meiva_builtins/skills"]
@@ -296,7 +287,7 @@ pure-chain-callees = [
     "hashlib.sha256",
 ]
 skill-script-patterns = [
-    "^meiva_builtins/(skills/|plugins/[^/]+/(.*/)?skills/)",
+    "^meiva_builtins/(skills/|(features|plugins)/[^/]+/(.*/)?skills/)",
 ]
 config-modules = [
     "base.config",
@@ -333,7 +324,7 @@ config-readers = [
 [ambient-state.sites]
 "meiva/__init__.py::ambient-instance:extend" = "a namespace of functions built once and never rebound or filled afterwards"
 "meiva/files.py::ambient-instance:cwd" = "a namespace of functions built once and never rebound or filled afterwards"
-"meiva_builtins/plugins/meiva_memory/sdk.py::hidden-cache:_documented_pool" = "wraps one home's pool path in a documented constant"
+"meiva/memory.py::hidden-cache:_documented_pool" = "wraps one home's pool path in a documented constant"
 "base/toolchain/editable_install.py::hidden-cache:_read_editable_install" = "caches the parsed allowlist violation state of an editable install to avoid repeating disk file-stats on every execute_code"
 "base/config/config_registry.py::hidden-singleton:build_registry" = "the static config registry derived from the Settings classes"
 "base/config/config_registry.py::hidden-singleton:field_infos" = "a static view of the config registry"
@@ -420,7 +411,6 @@ scan-dirs = [
     "base/lm",
 ]
 extra-files = [
-    "base/packages/plugins/activation.py",
 ]
 rule-inputs = [
     "base/config/",
@@ -430,9 +420,6 @@ rule-inputs = [
 [turn-scoped-config.files]
 "base/host/env/agent_slices.py" = "The slices resolve a field's live default off the singleton by design."
 
-[turn-scoped-config.plugin-mechanism-files]
-"base/packages/plugins/config_registration.py" = "the plugin-config mechanism itself: the registry owns the process-global map, the view layers an agent's overrides over it"
-"base/packages/plugins/config_view.py" = "the plugin-config mechanism itself: the registry owns the process-global map, the view layers an agent's overrides over it"
 
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]

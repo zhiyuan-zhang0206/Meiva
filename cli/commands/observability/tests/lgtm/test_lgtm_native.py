@@ -27,7 +27,6 @@ from cli.commands.observability import _lgtm_provisioning, lgtm_native
 from cli.commands.observability.inputs import LgtmSettings
 from cli.commands.observability.plans.lgtm.dashboard_plan import (
     FailedDashboardRender,
-    RenderedDashboard,
 )
 from cli.commands.observability.plans.observability_config import GrafanaCredentials
 from cli.commands.observability.tests.lgtm.lgtm_harness import (
@@ -594,24 +593,6 @@ def test_a_failed_render_keeps_the_previous_dashboard_and_reports_it(
     )
     assert event.attributes == {"error": "render exploded", "outcome": "kept"}
     assert "keeping the installed dashboard" in capsys.readouterr().err
-
-
-def test_plugins_that_failed_to_load_are_named_and_their_panels_are_missing_from_the_render(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    repo = provisioning_checkout(tmp_path / "repo")
-
-    _lgtm_provisioning.render_provisioning(
-        repo,
-        tmp_path / "native",
-        dashboard=RenderedDashboard(STUB_DASHBOARD.content, ("broken-plugin", "other")),
-        producer=_never_produced,
-    )
-
-    assert (
-        "plugin load failures (skipped, panels missing from this render): broken-plugin, other"
-        in (capsys.readouterr().err)
-    )
 
 
 def _never_produced() -> EventPipeline:

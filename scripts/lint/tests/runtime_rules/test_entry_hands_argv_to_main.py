@@ -44,7 +44,6 @@ _ENTRIES = [
     ("scripts/codegen/build_android_release.py", None),
     ("scripts/codegen/build_app_update_manifest.py", None),
     ("scripts/codegen/gen_pyright_test_environments.py", None),
-    ("scripts/content_lint/lint_core_content_manifests.py", None),
     ("scripts/content_lint/lint_no_cjk.py", None),
     ("scripts/content_lint/lint_no_domain_owner.py", None),
     ("scripts/content_lint/lint_no_tailnet.py", None),
@@ -221,28 +220,3 @@ def test_the_cli_dispatch_takes_its_argument_list_and_does_not_read_it(name: str
         if isinstance(node, ast.Attribute) and ast.unparse(node) == "sys.argv"
     ]
     assert not reads, f"cli/main.py: `{name}` must not read sys.argv"
-
-
-# meiva:note
-# The core-content manifest gate expands the `~` of its `--audit-dir` against a home it is given:
-# `main` takes `home` as a required keyword and the guard reads `Path.home()` once.
-def test_the_core_content_manifest_gate_is_given_its_home() -> None:
-    relative = "scripts/content_lint/lint_core_content_manifests.py"
-    functions = _functions(relative, "main")
-    assert len(functions) == 1
-    keyword_only = dict(
-        zip(
-            (a.arg for a in functions[0].args.kwonlyargs),
-            functions[0].args.kw_defaults,
-            strict=True,
-        )
-    )
-    assert "home" in keyword_only and keyword_only["home"] is None, "`home` must be required"
-    handed = [
-        call
-        for call in _guard_calls(_tree(relative))
-        if isinstance(call.func, ast.Name)
-        and call.func.id == "main"
-        and any(kw.arg == "home" and ast.unparse(kw.value) == "Path.home()" for kw in call.keywords)
-    ]
-    assert handed, f"{relative}: the guard must call `main(..., home=Path.home())`"

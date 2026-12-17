@@ -697,7 +697,7 @@ def ensure_lgtm_native(
             meiva_home,
             settings=settings,
             storage_dir=storage_dir,
-            dashboard=render_dashboard(scratch=scratch),
+            dashboard=render_dashboard(),
             producer=producer,
             machine=machine,
             render_tempo="tempo" in services,

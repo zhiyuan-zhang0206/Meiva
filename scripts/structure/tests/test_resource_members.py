@@ -132,43 +132,6 @@ def test_filesystem_alias_disables_the_proof(tmp_path: Path, alias: str) -> None
     assert any("filesystem alias" in gap.reason for gap in found.unknown)
 
 
-def test_actual_mcp_reader_has_bounded_repo_and_opaque_external_domains() -> None:
-    root = Path(__file__).resolve().parents[3]
-    path = "base/packages/mcp_config.py"
-    found = facts.collect(
-        ast.parse((root / path).read_text()),
-        path,
-        placement.ModuleIndex(root),
-        tops=("base", "meiva_builtins"),
-    )
-    assert [(fact.target, fact.member) for fact in found.records if fact.member is not None] == [
-        ("meiva_builtins/plugins", ".mcp.json")
-    ]
-    assert not any(
-        fact.target == "meiva_builtins/plugins" and fact.member is None for fact in found.records
-    )
-    assert any(
-        gap.expression == "external_plugin_read_root(home=home)"
-        and gap.reason == facts.UNANCHORED_READ
-        for gap in found.unknown
-    )
-
-
-def test_dashboard_default_helper_discovery_stays_coarse() -> None:
-    root = Path(__file__).resolve().parents[3]
-    path = "base/packages/dashboard_supply.py"
-    found = facts.collect(
-        ast.parse((root / path).read_text()),
-        path,
-        placement.ModuleIndex(root),
-        tops=("base", "meiva_builtins"),
-    )
-    assert any(
-        fact.target == "meiva_builtins/plugins" and fact.member is None for fact in found.records
-    )
-    assert not any(fact.member is not None for fact in found.records)
-
-
 @pytest.mark.parametrize("binding", ["global", "default"])
 def test_global_or_default_root_is_not_a_local_discovery_proof(
     tmp_path: Path, binding: str

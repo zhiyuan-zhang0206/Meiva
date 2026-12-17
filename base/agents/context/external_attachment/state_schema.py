@@ -11,6 +11,11 @@ from langgraph.graph.message import add_messages
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.fields import FieldInfo
 
+from base.agents.context.extensions import (
+    FEATURE_WRITABLE_BASE_FIELDS,
+    SDK_WRITTEN_BASE_FIELDS,
+    ExtensionRegistry,
+)
 from base.agents.context.external_attachment.state_channels import (
     AttachEntry,
     AttachState,
@@ -27,11 +32,6 @@ from base.agents.history.checkpoint_serializer import CheckpointSerializer
 from base.agents.messages.guard import guarded_add_messages, guarded_delta_reducer
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
-from base.packages.plugins.extensions import (
-    PLUGIN_WRITABLE_BASE_FIELDS,
-    SDK_WRITTEN_BASE_FIELDS,
-    ExtensionRegistry,
-)
 
 MESSAGES_DELTA_SNAPSHOT_FREQUENCY = 1000
 MESSAGES_DELTA_CHANNEL: DeltaChannel[list[AnyMessage]] = DeltaChannel(
@@ -108,7 +108,7 @@ class PluginStateSchema:
     classes: frozenset[type[BaseModel]]
 
 
-_PLUGIN_WRITABLE_BASE_FIELDS: frozenset[str] = PLUGIN_WRITABLE_BASE_FIELDS
+_FEATURE_WRITABLE_BASE_FIELDS: frozenset[str] = FEATURE_WRITABLE_BASE_FIELDS
 _BASE_STATE_FIELDS: frozenset[str] = _BASE_FIELDS
 
 
@@ -127,7 +127,7 @@ def validate_plugin_state_keys[V](update: dict[str, V], state_cls: type[BaseMode
         raise ValueError(
             f"plugin wrote undeclared base field to meiva.state_update: {sorted(illegal_base)} — "
             f"framework core keys are managed by the framework every turn; only "
-            f"{sorted(_PLUGIN_WRITABLE_BASE_FIELDS)} is plugin-writable, and only when declared "
+            f"{sorted(_FEATURE_WRITABLE_BASE_FIELDS)} is plugin-writable, and only when declared "
             f"in the plugin's own BaseModel with the exact BaseAgentState annotation. "
             f"Missing prefix typo? Declared: {sorted(base_declared) or '<empty>'}"
         )
@@ -208,7 +208,7 @@ def plugin_state_schema(extensions: ExtensionRegistry) -> PluginStateSchema:
         if not (isinstance(cls, type) and issubclass(cls, BaseModel)):
             raise TypeError(
                 f"plugin {plugin!r} declared state {cls!r}, which is not a BaseModel subclass — "
-                f"write `class FooState(BaseModel): ...` and declare it in `PluginContributions.state`."
+                f"write `class FooState(BaseModel): ...` and declare it in `FeatureContributions.state`."
             )
         classes.add(cls)
         namespace_fields.setdefault(plugin, set())
@@ -219,10 +219,10 @@ def plugin_state_schema(extensions: ExtensionRegistry) -> PluginStateSchema:
                 raw_annotation = model_field.annotation
 
             if name in _BASE_FIELDS:
-                if name not in _PLUGIN_WRITABLE_BASE_FIELDS:
+                if name not in _FEATURE_WRITABLE_BASE_FIELDS:
                     raise ValueError(
                         f"plugin {plugin!r} declared core state field {name!r} — only "
-                        f"{sorted(_PLUGIN_WRITABLE_BASE_FIELDS)} is plugin-writable among the "
+                        f"{sorted(_FEATURE_WRITABLE_BASE_FIELDS)} is plugin-writable among the "
                         f"framework core keys; {name!r} is framework-managed every turn "
                         f"(write a private <plugin>__{name} field or contribute via a hook instead)"
                     )

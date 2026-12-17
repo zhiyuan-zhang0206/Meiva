@@ -71,6 +71,7 @@ from agent.tests.state_slot_views import (
     state_update,
 )
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import ExtensionRegistry, FeatureContributions
 from base.agents.context.identity import AgentIdentity
 from base.agents.tests.langgraph_views import command_update
 from base.clock import SYSTEM_TIMERS
@@ -83,7 +84,6 @@ from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
-from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.sdk_surface import process_context
 from meiva.tests.fixtures.pin_agent import snapshot_clients
@@ -107,7 +107,7 @@ def reset_state_slot():
 def _registry(**plugins: type[BaseModel]) -> ExtensionRegistry:
     """A registry where each keyword plugin declares the one given state class."""
     return ExtensionRegistry(
-        tuple((name, PluginContributions(state=(cls,))) for name, cls in plugins.items())
+        tuple((name, FeatureContributions(state=(cls,))) for name, cls in plugins.items())
     )
 
 

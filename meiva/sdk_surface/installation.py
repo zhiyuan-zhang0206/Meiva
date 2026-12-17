@@ -1,9 +1,8 @@
 """The installed SDK surface as a value, and the one slot on the `meiva` module that holds it.
 
-`Installation` is what `meiva.sdk_surface.install` put into the process: the admitted registry, the
-expansions, the wrap layers, the skill providers, resolved plugin configs, the metering ledger, the
-sampling owner, SDK-disable entries and the faces flag. It is frozen: a change builds a new value
-and swaps the holder. The holder is a single attribute on the `meiva` module (`__plugin_installation__`);
+`Installation` is what `meiva.sdk_surface.install` put into the process: the wrap layers, the skill
+providers, the metering ledger, the sampling owner and the SDK-disable entries. It is frozen: a change builds a new value
+and swaps the holder. The holder is a single attribute on the `meiva` module (`__sdk_installation__`);
 `installed()` reads it.
 
 This module is the read side every SDK piece below the installer shares (`wraps`, `settings`,
@@ -13,12 +12,10 @@ This module is the read side every SDK piece below the installer shares (`wraps`
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import MappingProxyType
 from typing import Protocol, TypedDict
-
-from pydantic import BaseModel
 
 from base.agents.sdk import (
     InertSamplingPolicy,
@@ -31,47 +28,61 @@ from base.api_contracts.caller_identity import CallerIdentity
 from base.clock import Clock
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.packages.plugin_config_contracts import PluginConfigImages, UnboundPluginConfigImages
-from base.packages.plugins.extensions import (
-    EMPTY,
-    ExtensionRegistry,
-    PluginContributions,
-)
-from base.packages.plugins.loading import FaceMode
 
 from . import meiva_module
 
 
 # meiva:note
 # One installed wrap layer, in registration order. `target` is the dotted `meiva` path
-# (`"files.read"`), `plugin` the plugin that declared it, `wrapper` the author's
-# `wrapper(inner, *args, **kwargs)` function: plugin-declared registry data, the
-# introspectable artifact (`wrapper.__module__` and its source say who and what).
+# (`"files.read"`), `feature` the built-in feature that declared it, `wrapper` the author's
+# `wrapper(inner, *args, **kwargs)` function: declared registry data, the introspectable
+# artifact (`wrapper.__module__` and its source say who and what).
 @dataclass(frozen=True)
 class WrapLayer:
     target: str
-    plugin: str
+    feature: str
     wrapper: Callable[..., object]
 
 
 SkillProvider = Callable[[], list[Path]]
-AdmittedPlugin = tuple[str, PluginContributions]
+
+
+# meiva:note
+# A wrapper around one existing `meiva` callable, declared by a built-in feature: `target` is the
+# dotted SDK path (`"files.read"`), `wrapper(inner, *args, **kwargs)` the layer.
+@dataclass(frozen=True)
+class SdkWrap:
+    feature: str
+    target: str
+    wrapper: Callable[..., object]
+
+
+# meiva:note
+# What a process root adds to the SDK surface beyond the framework namespaces: the wraps and
+# the skill-root providers the process's own built-in features declare. A root names its surface
+# explicitly (the exec child names its own); a process that names none installs the framework
+# surface alone.
+@dataclass(frozen=True)
+class SdkSurface:
+    wraps: tuple[SdkWrap, ...] = ()
+    skill_sources: tuple[SkillProvider, ...] = ()
+
+
+NO_SURFACE = SdkSurface()
+
+
+def require_surface(value: object) -> SdkSurface:
+    """The value a composition root hands over by module name, checked to be an `SdkSurface`."""
+    if not isinstance(value, SdkSurface):
+        raise TypeError(f"expected an SdkSurface, got {type(value).__name__}")
+    return value
 
 
 # meiva:note
 # What one applied piece of an SDK installation did to the process, as data: the installer's
-# ledger of reversals. Uninstalling, or rolling back a plugin whose declaration failed halfway,
-# reads the ledger newest-first and reverses each record (`install.Build.revert`); the records name
-# the objects they touched, so reversing one needs nothing from the code that applied it. A
-# bound plugin config keeps the release `bind_plugin_config` returned, the one owner of what
-# undoing that binding means.
-@dataclass(frozen=True)
-class NamespaceAdded:
-    name: str
-    module: ModuleType
-    on_surface: bool
-
-
+# ledger of reversals. Uninstalling reads the ledger newest-first and reverses each record
+# (`install.Build.revert`); the records name the objects they touched, so reversing one needs
+# nothing from the code that applied it.
 @dataclass(frozen=True)
 class WrapAdded:
     layer: WrapLayer
@@ -87,12 +98,6 @@ class ProviderAdded:
 
 
 @dataclass(frozen=True)
-class ConfigBound:
-    plugin: str
-    release: Callable[[], None]
-
-
-@dataclass(frozen=True)
 class SDKDisabled:
     restore: Callable[[], None]
 
@@ -102,9 +107,7 @@ class MeteringAdded:
     targets: tuple[tuple[object, str], ...]
 
 
-type Reversal = (
-    NamespaceAdded | WrapAdded | ProviderAdded | ConfigBound | SDKDisabled | MeteringAdded
-)
+type Reversal = WrapAdded | ProviderAdded | SDKDisabled | MeteringAdded
 
 
 # meiva:note
@@ -132,7 +135,7 @@ class InstallOptions(TypedDict, total=False):
 
 
 # meiva:note
-# What the installed registry put into the process, and how to take it back.
+# What the installed SDK surface put into the process, and how to take it back.
 #
 # Frozen: a change builds a new value and swaps the holder (`SLOT`) — see the module docstring.
 # `wrap_layers` and the provider tuple are snapshots taken when the installation was built;
@@ -140,19 +143,13 @@ class InstallOptions(TypedDict, total=False):
 # out).
 @dataclass(frozen=True)
 class Installation:
-    registry: ExtensionRegistry
-    config_images: PluginConfigImages
-    expansions: tuple[str, ...]
     wrap_layers: Mapping[str, tuple[WrapLayer, ...]]
     skill_providers: tuple[SkillProvider, ...]
     metered: tuple[tuple[object, str], ...]
     disabled: frozenset[str]
-    faces: bool
     undo: tuple[Reversal, ...]
     sampling: SamplingPolicyOwner
-    face_mode: FaceMode = FaceMode.SURFACE
     disable_batches: tuple[tuple[str, ...], ...] = ((),)
-    configs: Mapping[str, BaseModel] = field(default_factory=dict[str, BaseModel])
     catalog: ModelCatalog | None = None
     provider_keys: ProviderKeys | None = None
     authority: object | None = None
@@ -161,7 +158,7 @@ class Installation:
     external_caller: CallerIdentity | None = None
 
     # meiva:note
-    # An installation that holds no plugin surface: only the root values it is given.
+    # An installation that holds no wrap or skill root: only the root values it is given.
     @classmethod
     def bare(
         cls,
@@ -170,29 +167,23 @@ class Installation:
         catalog: ModelCatalog | None = None,
         provider_keys: ProviderKeys | None = None,
         authority: object | None = None,
-        configs: Mapping[str, BaseModel] | None = None,
     ) -> Installation:
         return cls(
-            registry=EMPTY,
-            config_images=UnboundPluginConfigImages(),
-            expansions=(),
             wrap_layers=MappingProxyType({}),
             skill_providers=(),
             metered=(),
             disabled=frozenset(),
-            faces=False,
             undo=(),
             sampling=sampling,
-            configs=MappingProxyType({}) if configs is None else configs,
             catalog=catalog,
             provider_keys=provider_keys,
             authority=authority,
         )
 
     # meiva:note
-    # The installation of a process that mounts a skill root before any plugin load. It meters
-    # nothing, so the sampling owner it carries is never read; a later `install` replaces the
-    # whole value with its own root's owner.
+    # The installation of a process that mounts a skill root before the SDK surface installs. It
+    # meters nothing, so the sampling owner it carries is never read; a later `install` replaces
+    # the whole value with its own root's owner.
     @classmethod
     def bare_provider_mount(cls, provider: SkillProvider) -> Installation:
         return replace(cls.bare(sampling=InertSamplingPolicy()), skill_providers=(provider,))
@@ -212,9 +203,9 @@ class Installation:
 
 
 # The installation is recorded on the `meiva` module object itself — the one process-wide thing it
-# describes — rather than in a module global of its own. A loading value also retains an
-# existing surface during a faces upgrade; a failed value retains the original error.
-SLOT = "__plugin_installation__"
+# describes — rather than in a module global of its own. A loading value
+# retains the original error of a failed load.
+SLOT = "__sdk_installation__"
 
 
 @dataclass(frozen=True)
@@ -254,8 +245,3 @@ def model_catalog() -> ModelCatalog:
     if installation is None or installation.catalog is None:
         raise RuntimeError("the SDK installation carries no ModelCatalog")
     return installation.catalog
-
-
-def expansions() -> tuple[str, ...]:
-    current = installed()
-    return () if current is None else current.expansions

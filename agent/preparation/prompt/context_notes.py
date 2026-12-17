@@ -11,6 +11,7 @@ from langchain_core.messages import HumanMessage
 
 from agent.messages import NoteTag, system_note_message
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import ContextNote, ExtensionRegistry
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user import (
     ToUserLimits,
@@ -19,12 +20,10 @@ from base.agents.to_user import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.log import logger
-from base.packages.plugins.extensions import ContextNote, ExtensionRegistry
 from base.packages.skills.tree import Skill, identifier, target
 
 from .live import (
     effective_sdk_disable,
-    read_plugin_expansions,
     read_skills,
     read_view,
     skipped_expand_entries,
@@ -165,7 +164,6 @@ def sdk_expand_note(ctx: MeivaContext) -> HumanMessage | None:
     skipped = skipped_expand_entries(
         slices.read("agent", "sdk_expand_in_system_prompt"),
         disabled=effective_sdk_disable(slices.prompt.sdk_disable),
-        plugin_expansions=read_plugin_expansions(),
     )
     if not skipped:
         return None

@@ -172,7 +172,7 @@ def test_literal_process_and_resource_boundaries_select_the_consumer(
 
 def test_finite_parametrized_plugin_imports_select_the_registry_consumer(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    _write(root, "meiva_builtins/plugins/meiva_memory/metrics.py")
+    _write(root, "meiva_builtins/features/memory/metrics.py")
     _write(
         root,
         "tests/registry/test_metrics.py",
@@ -185,7 +185,7 @@ def test_metrics(plugin):
 """,
     )
     _assert_selected(
-        root, "meiva_builtins/plugins/meiva_memory/metrics.py", "tests/registry/test_metrics.py"
+        root, "meiva_builtins/features/memory/metrics.py", "tests/registry/test_metrics.py"
     )
 
 

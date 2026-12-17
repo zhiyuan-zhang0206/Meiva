@@ -20,7 +20,7 @@ export function answerFromDraft(question: QuestionSpec, draft: QuestionDraft): Q
   // Choosing nothing is allowed in both kinds: a comment alone is a whole answer
 
   // shared Submit action resolves the batch.
-  // meiva:link meiva_builtins/plugins/meiva_fleet/docs/questions.md
+  // meiva:link meiva_builtins/features/fleet/docs/questions.md
   const count = draft.optionIds.length;
   if (count > 1 && question.type === "single_select") return null;
   if (count === 0 && !comment) return null;

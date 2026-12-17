@@ -3,7 +3,7 @@
 A hook is a subclass of `Hook` (PyTorch `nn.Module` style): override the typed
 `__call__`, and — because the base pins the signature every hook point shares —
 pyright (strict) flags an incompatible override. A plugin declares *instances* in its
-`contribute()` (`PluginContributions.before_llm` / `before_exec` / `after_exec` /
+`contribute()` (`FeatureContributions.before_llm` / `before_exec` / `after_exec` /
 `after_init`); the framework's own are `agent.graph.hooks.framework.framework_hooks()`.
 `make_hook_runner(name, default_next, hooks)` closes over the list the graph build hands it.
 An instance is callable, so the runner invokes each with `hook(state, runtime, config)`.
@@ -59,11 +59,10 @@ from pydantic.fields import FieldInfo
 from agent import state as _state
 from agent.nodes import NodeName, node_name
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import GraphHook, HookPoint, activation
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_sequence
 from base.log import logger
-from base.packages.plugins import activation
-from base.packages.plugins.extensions import GraphHook, HookPoint
 
 HookName = HookPoint
 
@@ -238,7 +237,7 @@ def make_hook_runner(
     - Each hook returning None → skip
     - A **plugin** hook returning a non-empty dict also emits one
       `plugin_activation` event naming the keys it wrote
-      (`base.packages.plugins.activation`) — a pure side channel, and silent for
+      (`base.agents.context.extensions.activation`) — a pure side channel, and silent for
       framework hooks and for `None` returns.
     - Final return Command(update=update_minus_goto, goto=next_node)
     """

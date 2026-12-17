@@ -394,8 +394,8 @@ repos:
         entry: .venv/bin/python scripts/lint/agent_docstrings.py
         language: system
         stages: [manual]
-        # Judges only the agent-visible docstrings of meiva/ and plugin modules (plus AGENTS.md).
-        files: ^(meiva/|meiva_builtins/plugins/|AGENTS\.md$|scripts/lint/agent_docstrings\.py$)
+        # Judges only the agent-visible docstrings of meiva/ and meiva_builtins/ modules (plus AGENTS.md).
+        files: ^(meiva/|meiva_builtins/|AGENTS\.md$|scripts/lint/agent_docstrings\.py$)
         pass_filenames: false
 
       # Structural lints: 20 tracked direct entries in every non-root directory.
@@ -425,20 +425,6 @@ repos:
         language: system
         stages: [manual]
         files: '((\.meiva/)?skills|plugins)/.*/SKILL\.md$'
-        pass_filenames: false
-
-      # Core-content manifest gate (content channel, an earlier task):
-      # every builtin plugin must ship an `meiva-plugin.json`, every one under
-      # meiva_builtins/ must validate and its declared gates (engines.meiva range /
-      # requires_commit ancestry) must hold against the repo's DERIVED host
-      # version (HEAD's commit date). The non-core manifests in the tree are
-      # audited (report-only).
-      - id: lint-core-content-manifests
-        name: lint core-content manifests (ranges + requires_commit vs derived host version)
-        entry: .venv/bin/python scripts/content_lint/lint_core_content_manifests.py
-        language: system
-        stages: [manual]
-        files: '(meiva-plugin\.json$|^meiva_builtins/plugins/[^/]+/plugin\.py$|^scripts/content_lint/lint_core_content_manifests\.py$|^base/packages/plugins/manifest\.py$)'
         pass_filenames: false
 
       # Every CLI flag written as a command invocation, and every relative
@@ -624,7 +610,7 @@ repos:
         # A package's own tests/ directory is never a schema source: the directory
         # sources below exclude it (`(?!(?:.*/)?tests/)`).
         # base/lm/registry.py owns ReferenceTps in the model catalog schema.
-        files: ^(scripts/codegen/(typescript-types\.mjs|codegen-types\.sh|check-types-fresh\.sh|dump_openapi\.py|openapi_schema\.py|web_schemas/[^/]+\.py)$|base/host/env/(agent_slices|boot_policy)\.py$|base/host/db_authority/unit\.py$|base/agents/upload_delivery/models\.py$|base/packages/plugins/surface/stats_types\.py$|base/lm/registry\.py$|base/agents/(model/birth_config|contract)\.py$|base/agents/to_user/.*\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/history/timeline\.py$|base/agents/observation/snapshot\.py$|base/host/resource/reading\.py$|ops/rpc_schemas/(?!(?:.*/)?tests/).*\.py$|ui/web/src/lib/contracts/types-generated\.ts$|ui/web/openapi\.json$|base/agents/observation/roster\.py$|base/agents/observation/evidence\.py$|base/agents/history/timeline_item\.py$|base/agents/history/(context_response|context_breakdown)\.py$|ops/cluster_status/(?:__init__|report)\.py$|base/agents/sdk/(telemetry|tally)\.py$|services/desktop/permissions_helper/onboarding\.py$|base/agents/messages/(image_dimensions|inbound|inbound_images|quote)\.py$)
+        files: ^(scripts/codegen/(typescript-types\.mjs|codegen-types\.sh|check-types-fresh\.sh|dump_openapi\.py|openapi_schema\.py|web_schemas/[^/]+\.py)$|base/host/env/(agent_slices|boot_policy)\.py$|base/host/db_authority/unit\.py$|base/agents/upload_delivery/models\.py$|base/lm/registry\.py$|base/agents/(model/birth_config|contract)\.py$|base/agents/to_user/.*\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/history/timeline\.py$|base/agents/observation/snapshot\.py$|base/host/resource/reading\.py$|ops/rpc_schemas/(?!(?:.*/)?tests/).*\.py$|ui/web/src/lib/contracts/types-generated\.ts$|ui/web/openapi\.json$|base/agents/observation/roster\.py$|base/agents/observation/evidence\.py$|base/agents/history/timeline_item\.py$|base/agents/history/(context_response|context_breakdown)\.py$|ops/cluster_status/(?:__init__|report)\.py$|base/agents/sdk/(telemetry|tally)\.py$|services/desktop/permissions_helper/onboarding\.py$|base/agents/messages/(image_dimensions|inbound|inbound_images|quote)\.py$)
         pass_filenames: false
       - id: constants-codegen-fresh
         name: "constants-generated.ts in sync with its backend owners (drift: run ./scripts/codegen/dump_frontend_constants.py)"
@@ -664,7 +650,7 @@ repos:
         language: system
         stages: [manual]
         # base/config/tests/ is not a config source, so it does not trigger the check.
-        files: ^(base/config/(?!(?:.*/)?tests/).*\.py$|meiva_builtins/plugins/[^/]+/(plugin|default_config)\.py$|scripts/codegen/gen_config_lite_table\.py$|base/host/env/config_lite_table\.json$)
+        files: ^(base/config/(?!(?:.*/)?tests/).*\.py$|scripts/codegen/gen_config_lite_table\.py$|base/host/env/config_lite_table\.json$)
         pass_filenames: false
 
       # The `executionEnvironments` entries that keep a tests/ directory out of its covering

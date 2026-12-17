@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import TypeGuard
 
 from base.host.atomic_io import write_text_atomic
-from base.paths.scratch import ScratchSpace
 from cli.boundary.json_text import loads
 from cli.commands.observability._lgtm_provisioning import record_rendered_hash
 from cli.commands.observability.plans.lgtm.dashboard_plan import RENDERED_DASHBOARD_REL
@@ -104,14 +103,13 @@ def _report_diff(target: Path, current: str, rendered: str) -> None:
 # meiva:note
 # Render the meiva-ops dashboard and diff it (default) or write it (`--force`).
 #
-# The spec set is the checkout's plugins, the same supplier converge uses. Exit code: 0 when the provisioning copy
+# The spec set is the built-in features' metrics, the same supplier converge uses. Exit code: 0 when the provisioning copy
 # already matches (or was written), 1 when it differs (diff preview) or the render cannot run on
 # this host.
 def cmd_grafana_render(
     *,
     home: Path,
     force: bool,
-    scratch: ScratchSpace,
 ) -> int:
     target = provisioning_dashboard(home)
     if not target.parent.is_dir():
@@ -122,14 +120,9 @@ def cmd_grafana_render(
         )
         return 1
 
-    from base.packages.dashboard_supply import render_dashboard_json
+    from cli.commands.observability.dashboard_specs import render_dashboard_json
 
-    rendered, failed = render_dashboard_json(scratch=scratch)
-    if failed:
-        print(
-            f"plugin load failures (skipped, panels missing from this render): {', '.join(failed)}",
-            file=sys.stderr,
-        )
+    rendered = render_dashboard_json()
     current = target.read_text(encoding="utf-8") if target.is_file() else None
 
     if current == rendered:

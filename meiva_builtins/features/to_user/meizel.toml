@@ -1,0 +1,13 @@
+exports = ["agent_runtime.py", "surface.py"]
+
+[uses]
+"preparation.py" = ["_state.py"]
+"agent_runtime.py" = ["_state.py", "panel_io.py", "preparation.py"]
+"surface.py" = ["written.py"]
+"tests" = ["_state.py", "agent_runtime.py", "panel_io.py", "surface.py", "written.py"]
+"written.py" = ["agent_runtime.py"]
+
+[purity]
+"preparation.py" = "strict"
+"__init__.py" = "strict"
+"_state.py" = "strict"

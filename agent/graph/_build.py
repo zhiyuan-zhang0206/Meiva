@@ -6,20 +6,10 @@
 # `graph.ainvoke(..., context=MeivaContext(...))`. Node functions access them via
 # `runtime.context.X`.
 #
-# Plugins reach the graph as a value: the caller loads them (`meiva.sdk_surface.extensions.load_extensions()`),
-# builds the `ExtensionRegistry` of what they declare (`base.packages.plugins.loading.registry.build_registry()`)
-# and passes it in. The graph is a function of that registry: its hooks run in the hook container
-# nodes, its state classes shape the dynamic `AgentState`. The loader lives in `agent.extensions`
-# (an earlier task moved it off this module so surface-only processes never need the graph kernel); the
-# import mechanics and the fail-soft contract live in `base.packages.plugins.loading.plugin_loader`
-# (`load_plugin_module` / `safe_load_plugin_module`): one module name, package context,
-# `sys.modules` identity, and containment however many times a plugin loads.
-# A repeat load re-executes the module already in `sys.modules` rather than
-# binding a new one, so a plugin module's identity is stable for the life of the
-# process. Layer A wrap monkey-patches the process's meiva module; the exec child
-# re-runs the plugin surface load at its own boot, so agent code there sees the
-# wrapped version too. Config decides what is imported; not imported = not
-# declared.
+# The built-in features reach the graph as a value: the caller passes the `ExtensionRegistry` of
+# what they declare (`meiva_builtins.features.registry.builtin_registry()`, or `EMPTY`). The graph
+# is a function of that registry: its hooks run in the hook container nodes, its state classes
+# shape the dynamic `AgentState`.
 # meiva:link agent/graph/docs/graph.md
 
 
@@ -46,7 +36,7 @@ from agent.nodes import (
 )
 from agent.state import BaseAgentState, build_agent_state
 from base.agents.context import MeivaContext
-from base.packages.plugins.extensions import ExtensionRegistry
+from base.agents.context.extensions import ExtensionRegistry
 
 from ._init_context import init_context_node
 from .claim.node import claim_node

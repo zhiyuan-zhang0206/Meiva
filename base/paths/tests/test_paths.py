@@ -29,17 +29,6 @@ def test_meiva_home_repairs_owner_only_mode(unit_home: Path):
     assert unit_home.stat().st_mode & 0o777 == 0o700
 
 
-def test_plugins_dir_under_meiva_home(unit_home: Path):
-    assert paths.plugins_dir(home=unit_home) == unit_home / "plugins"
-
-
-def test_plugins_dir_auto_mkdirs(unit_home: Path):
-    target = unit_home / "plugins"
-    assert not target.exists()
-    paths.plugins_dir(home=unit_home)
-    assert target.is_dir()
-
-
 def test_workspace_paths_derive_from_the_workspaces_root(unit_home: Path):
     root = paths.workspaces_root(home=unit_home)
     assert root == unit_home / "workspaces"
@@ -81,7 +70,6 @@ _RUNNER = frozenset({"agent-runner"})
 _GATEWAY = frozenset({"gateway"})
 
 _DERIVED = [
-    (paths.plugins_dir, "plugins"),
     (paths.logs_dir, "logs"),
     (paths.permissions_helper_app_dir, "helper"),
     (paths.memory_dir, "vault/memory"),
@@ -131,11 +119,9 @@ def test_an_explicit_home_is_created_owner_only_and_the_ambient_home_is_not_read
     unit_home.chmod(0o755)
 
     paths.workspace_dir(7, home=other)
-    paths.plugins_dir(home=other)
     assert paths.workspace_path(other, 8) == other / "workspaces" / "8"
 
     assert other.stat().st_mode & 0o777 == 0o700
-    assert (other / "plugins").is_dir()
     assert (other / "workspaces" / "7").is_dir()
     assert not (other / "workspaces" / "8").exists()
     assert unit_home.stat().st_mode & 0o777 == 0o755

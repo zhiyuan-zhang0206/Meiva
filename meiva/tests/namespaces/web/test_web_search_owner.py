@@ -11,13 +11,10 @@ from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.clock.tests.seeded_rng import seeded_rng
-from base.packages.plugin_config_images import DiskPluginConfigImages
-from base.packages.plugins.extensions import EMPTY
-from base.paths.home import resolve_meiva_home
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from meiva.sdk_surface import install, process_context
-from meiva.sdk_surface.installation import installed
+from meiva.sdk_surface.installation import NO_SURFACE, installed
 from meiva.web import wiring
 
 
@@ -32,10 +29,9 @@ def non_model_installation(emitted_events: EmittedEvents) -> Iterator[None]:
         replace(previous or MeivaContext(), clients=clients, environ={"BRAVE_API_KEY": "owner-key"})
     )
     install.install(
-        EMPTY,
+        NO_SURFACE,
         sampling=sampling,
         clients=clients,
-        config_images=DiskPluginConfigImages(resolve_meiva_home()),
     )
     try:
         yield

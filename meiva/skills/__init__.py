@@ -32,7 +32,7 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 #   - provider roots (a plugin's declared skill_sources)  → tree root (runtime, project-local)
 #
 # `~/.meiva/skills/` is THE load dir: repo skills (`<repo>/meiva_builtins/skills/<group>/*`) and the
-# built-in feature skills (`<repo>/meiva_builtins/plugins/<p>/skills/*`) are synced into it by the
+# built-in feature skills (`<repo>/meiva_builtins/features/<f>/skills/*`) are synced into it by the
 # skills converge (`cli/commands/extensions/skills_sync.py`, landing missing copies) and
 # `meiva skill update` (replacing differing copies); they are not mounted from their source
 # trees. A feature's skills sync under its name (`~/.meiva/skills/<p>/…`), so the namespace layer

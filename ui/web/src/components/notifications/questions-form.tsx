@@ -27,7 +27,7 @@ import { QuestionForm, answerFromDraft } from "./question-form";
 // Empty drafts are sent as ID-only results. If the set changes, the server
 // returns the latest questions and the caller keeps drafts that are still open.
 // A retry of the same batch reuses its operation key.
-// meiva:link meiva_builtins/plugins/meiva_fleet/docs/questions.md
+// meiva:link meiva_builtins/features/fleet/docs/questions.md
 export function QuestionsForm({
   agentId,
   questions,

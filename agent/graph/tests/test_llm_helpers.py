@@ -119,38 +119,23 @@ def test_capture_meiva_overview_is_pure_no_stdout_leak(capsys: pytest.CaptureFix
     )
 
 
-def test_get_meiva_overview_advertises_installed_plugin_namespace() -> None:
-    """A plugin-installed namespace **does** appear in the overview index.
-
-    The namespace itself must be discoverable at the top level even if the
-    plugin adds no declared system prompt section of its own — otherwise a
-    top-level namespace would silently vanish and the agent couldn't find it.
-    The plugin promotes its *members* in a section; the overview lists the
-    *namespace*.
-    """
-    from types import SimpleNamespace
-
-    from meiva.sdk_surface import plugins
+def test_get_meiva_overview_advertises_a_surface_namespace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A namespace on the agent surface **does** appear in the overview index, even when no
+    system prompt section promotes its members."""
+    from meiva.tests.fixtures.probe_namespace import add_probe_namespace
 
     def ping() -> str:
+        """Return pong."""
         return "pong"
 
-    ping.__doc__ = "Return pong."
-    fake_ns = SimpleNamespace(
-        __doc__="Fake plugin namespace just for this test.",
-        __all_for_meiva__=["ping"],
-        ping=ping,
-    )
+    add_probe_namespace(monkeypatch, "fake_late", ping=ping)
 
-    added = plugins.install_namespace("fake-plugin", "fake_late", fake_ns, {})
-    try:
-        overview = get_meiva_overview()
-        assert "fake_late" in overview, (
-            f"overview should advertise the installed plugin namespace (otherwise a namespace "
-            f"without a section would disappear). overview:\n{overview[:600]}"
-        )
-    finally:
-        plugins.uninstall(added)
+    overview = get_meiva_overview()
+    assert "fake_late" in overview, (
+        f"overview should advertise the surface namespace. overview:\n{overview[:600]}"
+    )
 
 
 # meiva:note

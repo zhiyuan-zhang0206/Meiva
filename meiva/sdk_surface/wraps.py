@@ -1,38 +1,35 @@
 # meiva:note
-# The wrap registration primitive — `meiva.extend.wrap` and its introspection.
+# The wrap primitive behind the built-in features' `files.*` layers — `meiva.extend` and its
+# introspection.
 #
 # Agent visibility is governed by the `__all_for_meiva__` whitelist in
 # `meiva/__init__.py`, not by a name's underscore prefix: this module stays out of
-# the agent's `meiva.help()` view because it is absent from `__all_for_meiva__`. A
-# plugin declares a wrap in its `contribute()`:
+# the agent's `meiva.help()` view because it is absent from `__all_for_meiva__`. A process root
+# names a wrap in its `SdkSurface`:
 #
 #     def audit_writes(inner, path, content):
 #         log_audit("write", path, len(content))
 #         return inner(path, content)
 #
-#     def contribute() -> PluginContributions:
-#         return PluginContributions(sdk_wraps=(SdkWrap("files.write", audit_writes),))
+#     SdkSurface(wraps=(SdkWrap("meiva_audit", "files.write", audit_writes),))
 #
-# `meiva.sdk_surface.install` applies it through `apply_wrap(target, wrapper, plugin, layers)`, which
+# `meiva.sdk_surface.install` applies it through `apply_wrap(target, wrapper, feature, layers)`, which
 # installs `wrapper` around the callable at the dotted `meiva` path `target` (`"files.read"`,
 # `"shell.run"`, `"agents.spawn"`, `"understand"`) and returns the `WrapAdded` record. `layers` is the
 # install's build ledger (`{target: [WrapLayer, ...]}`, registration order); it is frozen
 # into the `Installation` at the end of the build, and `stack` / `wrappers` read it back. The curated
 # `meiva.extend` surface keeps the introspection (`stack`, `wrappers`). The wrapper's first parameter receives the current callable
-# (`inner`) — the original, or the previous plugin's wrap when several layers
+# (`inner`) — the original, or the previous feature's wrap when several layers
 # stack — and the wrapper decides whether, when, and how many times to call it.
 # `inner(*args, **kwargs) -> result`; the wrapper is Turing-complete Python and
-# can express before / after / replace / retry with no schema ceremony. That is
-# the point: a schema'd hook registry would cap extensions at anticipated shapes.
+# can express before / after / replace / retry with no schema ceremony.
 #
-# **Why this exists instead of bare `setattr`.** A plugin monkey-patching
+# **Why this exists instead of bare `setattr`.** Monkey-patching
 # `meiva.files.read = my_read` leaves no record of who changed it, in what order, or
-# how to undo it — the old code compensated with a hand-rolled "I am the sole
-# wrapper" assert on every target. The layer table here makes the wrap stack
-# enumerable (`meiva.extend.stack(target)` / `meiva.extend.wrappers()`), deterministic
-# (declaration order = plugin load order, and plugins load in sorted name order),
+# how to undo it. The layer table here makes the wrap stack enumerable
+# (`meiva.extend.stack(target)` / `meiva.extend.wrappers()`), deterministic (declaration order),
 # and reversible (each `apply_wrap` returns a `WrapAdded` record, reversed newest-first by
-# `meiva.sdk_surface.install.uninstall`), so the assert is gone and layering is allowed.
+# `meiva.sdk_surface.install.uninstall`).
 #
 # **Lawfulness contract (enforced at review, not by types).** A wrapper is
 # Turing-complete, so nothing mechanically stops it from misbehaving; three rules
@@ -47,16 +44,12 @@
 #    `inner`. The next author reading the stack must be able to reason about
 #    control flow from the docstring.
 #
-# Rule 3's cases are also the ones worth measuring, so a plugin layer that calls
+# Rule 3's cases are also the ones worth measuring, so a layer that calls
 # `inner` anything other than exactly once emits one `plugin_activation` event
-# (`base/packages/plugins/activation.py`) — the runtime half of the plugin attribution,
+# (`base/agents/activation.py`) — the runtime half of the attribution,
 # and philosophy §6's obsolescence gauge for wrap-shaped shims. A layer that
 # passes straight through records nothing: it always runs once installed, so
 # counting it would measure the installation rather than the shim.
-#
-# The plugin *loader* (by-path import, fail-soft containment, the external
-# `plugins/` directory scan) is a separate concern and lives in
-# `base/packages/plugins/loading/plugin_loader.py`.
 #
 
 from __future__ import annotations
@@ -106,15 +99,15 @@ class WrapError(Exception):
 class WrapTargetError(WrapError):
     """`target` is not a dotted path of plain identifiers under `meiva`, or it does
     not resolve to a callable. Wrapping a missing / non-callable member is a
-    plugin bug — fail fast at registration rather than at first agent call."""
+    programming error in a wrap declaration — fail fast at registration rather than at first agent call."""
 
 
-def _record_activation(target: str, plugin: str, inner_calls: int) -> None:
+def _record_activation(target: str, feature: str, inner_calls: int) -> None:
     """Report one non-transparent firing of this layer — see `chained`. Lazy
     import keeps this leaf free of an `meiva -> shared` load-order dependency; the emit path
     itself swallows its own failures."""
     try:
-        from base.packages.plugins.activation import record as record_activation
+        from base.agents.context.extensions.activation import record as record_activation
         from meiva.sdk_surface import settings as _settings
 
         model = _settings.agent_model()
@@ -122,12 +115,12 @@ def _record_activation(target: str, plugin: str, inner_calls: int) -> None:
         from loguru import logger
 
         logger.opt(exception=True).warning(
-            "wrap activation for {} by plugin {} not recorded: reading the model failed",
+            "wrap activation for {} by feature {} not recorded: reading the model failed",
             target,
-            plugin,
+            feature,
         )
         return
-    record_activation(plugin, "sdkWraps", target, detail=f"inner_calls={inner_calls}", model=model)
+    record_activation(feature, "sdkWraps", target, detail=f"inner_calls={inner_calls}", model=model)
 
 
 # meiva:note
@@ -192,9 +185,9 @@ def _install_metadata(
 # `meiva.sdk_surface.install` passes its build ledger, which the installation then carries.
 # `target` is a path under `meiva` ("files.read", "shell.run", "agents.spawn", "understand").
 # `wrapper(inner, *args, **kwargs)` is called in place of the target; `inner` is the current
-# callable (the original, or the previous layer when plugins stack) and the wrapper decides
-# whether / when / how often to call it. Layers compose in declaration order, with plugins
-# installed in sorted name order, so later plugins wrap outermost; the order is inspectable via
+# callable (the original, or the previous layer when features stack) and the wrapper decides
+# whether / when / how often to call it. Layers compose in declaration order, so later layers wrap
+# outermost; the order is inspectable via
 # `stack` / `wrappers`.
 #
 # See the head of this module for the three-rule lawfulness contract (preserve the inner
@@ -205,7 +198,7 @@ def _install_metadata(
 def apply_wrap(
     target: str,
     wrapper: Callable[..., object],
-    plugin: str,
+    feature: str,
     layers: dict[str, list[WrapLayer]],
     *,
     root: ModuleType,
@@ -229,7 +222,7 @@ def apply_wrap(
             yield counted
         finally:
             if activation_due(calls[0]):
-                _record_activation(target, plugin, calls[0])
+                _record_activation(target, feature, calls[0])
 
     def chained(*args: object, **kwargs: object) -> object:
         with invocation() as inner:
@@ -252,7 +245,7 @@ def apply_wrap(
     _install_metadata(chained, wrapper, current)
     setattr(parent, attr, chained)
 
-    layer = WrapLayer(target=target, plugin=plugin, wrapper=wrapper)
+    layer = WrapLayer(target=target, feature=feature, wrapper=wrapper)
     layers.setdefault(target, []).append(layer)
     return WrapAdded(layer=layer, parent=parent, attr=attr, chained=chained, original=current)
 
@@ -266,17 +259,16 @@ def _installed_layers() -> Mapping[str, tuple[WrapLayer, ...]]:
 def stack(target: str) -> list[tuple[str, Callable[..., object]]]:
     """The wrap layers on `target`, innermost first (= registration / load order).
 
-    Each entry is `(plugin, wrapper)`. Empty list when nothing wrapped `target` (or
+    Each entry is `(feature, wrapper)`. Empty list when nothing wrapped `target` (or
     nothing is installed). Answers "who changed `meiva.<target>` on this machine" as one call.
     """
-    return [(layer.plugin, layer.wrapper) for layer in _installed_layers().get(target, ())]
+    return [(layer.feature, layer.wrapper) for layer in _installed_layers().get(target, ())]
 
 
 def wrappers() -> dict[str, list[tuple[str, Callable[..., object]]]]:
     """Every wrapped target -> its `stack(target)`. The whole-machine wrap map,
-    the runtime answer to "what did plugins inject" that plugin-injection docs
-    are generated from instead of hand-maintained."""
+    the runtime answer to "what did features inject"."""
     return {
-        target: [(layer.plugin, layer.wrapper) for layer in layers]
+        target: [(layer.feature, layer.wrapper) for layer in layers]
         for target, layers in _installed_layers().items()
     }

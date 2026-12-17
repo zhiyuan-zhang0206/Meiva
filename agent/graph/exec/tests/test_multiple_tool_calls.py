@@ -27,6 +27,7 @@ from agent.graph.exec.tests.process_inputs import (
 from agent.graph.tool_calls import normalize_tool_calls
 from agent.state import AgentState, build_agent_state
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import ExtensionRegistry, FeatureContributions
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock import SYSTEM_TIMERS
@@ -41,7 +42,6 @@ from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.tests.fixtures.pin_agent import snapshot_clients
 
@@ -196,7 +196,7 @@ class _MessagesPlugin(BaseModel):
 
 def _messages_state_class() -> type[AgentState]:
     return build_agent_state(
-        ExtensionRegistry((("exec_notes", PluginContributions(state=(_MessagesPlugin,))),))
+        ExtensionRegistry((("exec_notes", FeatureContributions(state=(_MessagesPlugin,))),))
     )
 
 

@@ -3,11 +3,9 @@ import os
 
 from base.agents.sdk.call_policy import SamplingPolicyOwner
 from base.clock.tests.seeded_rng import seeded_rng
-from base.packages.plugin_config_images import DiskPluginConfigImages
-from base.packages.plugins.extensions import ExtensionRegistry
-from base.paths.home import resolve_meiva_home
 from meiva.boot import process_sampling_owner
 from meiva.sdk_surface import install
+from meiva.sdk_surface.installation import NO_SURFACE
 
 owners: list[SamplingPolicyOwner] = []
 
@@ -21,8 +19,7 @@ def report_owner() -> None:
 atexit.register(report_owner)
 owners.append(process_sampling_owner(seeded_rng(), environ=os.environ))
 install.install(
-    ExtensionRegistry(()),
-    config_images=DiskPluginConfigImages(resolve_meiva_home()),
+    NO_SURFACE,
     sampling=owners[0],
 )
 install.uninstall()

@@ -1,5 +1,5 @@
 # meiva:note
-# What a plugin load and its rollback settle on, decided from values their callers collected: the
+# What an SDK load and its rollback settle on, decided from values their callers collected: the
 # sampling owner, the clients and the clock a full load keeps from the installation it replaces
 # (and the refusal of a first load with no owner to retain), and the failure a rollback ends with.
 # The loader (`extensions.py`) and the installer (`install.py`) read the process and run the
@@ -41,7 +41,7 @@ def carry_over(
         if clock is None:
             clock = previous.clock
     if sampling is None:
-        raise ValueError("the first plugin load needs the sampling owner its root retains")
+        raise ValueError("the first SDK load needs the sampling owner its root retains")
     return Carried(sampling=sampling, clients=clients, clock=clock)
 
 

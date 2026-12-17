@@ -38,7 +38,6 @@ def _h_observability(args: argparse.Namespace) -> int:
         return cmd_grafana_render(
             home=renderer.home,
             force=render.force,
-            scratch=renderer.scratch,
         )
     runtime = runtime_of(args)
     read_field = environment_field_reader(runtime.environment())

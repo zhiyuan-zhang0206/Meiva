@@ -5,7 +5,7 @@
 built-in source kinds there:
 
 - repo skills:             `<repo>/meiva_builtins/skills/[<group>/]<name>/` -> `skills/<name>/`
-- built-in feature skills: `<repo>/meiva_builtins/plugins/<p>/skills/`       -> `skills/<p>/`
+- built-in feature skills: `<repo>/meiva_builtins/features/<f>/skills/`      -> `skills/meiva_<f>/`
 
 `<repo>/.agents/skills/` (the kernel-contributor project skills) is NOT a source: it reaches
 agents through the project-local mount instead.
@@ -143,12 +143,12 @@ def iter_sources(repo: Path) -> tuple[list[Source], list[str]]:
         add(d.name, d)
     # The repo's `.agents/skills/` project skills are deliberately NOT a source (an earlier issue /
     # decision 2026-08-20): they reach agents only through the project-local mount.
-    plugins_root = repo / "meiva_builtins" / "plugins"
-    if plugins_root.is_dir():
-        for p in sorted(plugins_root.iterdir()):
+    features_root = repo / "meiva_builtins" / "features"
+    if features_root.is_dir():
+        for p in sorted(features_root.iterdir()):
             skills_sub = p / "skills"
             if not p.name.startswith(".") and skills_sub.is_dir() and contains_skill_md(skills_sub):
-                add(p.name, skills_sub)
+                add(f"meiva_{p.name}", skills_sub)
     return list(sources.values()), conflicts
 
 

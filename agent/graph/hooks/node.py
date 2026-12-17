@@ -16,7 +16,7 @@ from agent.graph.node_log import StallConfig, node_lifecycle
 from agent.hooks import HookName, make_hook_runner
 from agent.nodes import NodeName
 from base.agents.context import MeivaContext, agent_id_from_config
-from base.packages.plugins.extensions import GraphHook
+from base.agents.context.extensions import GraphHook
 
 
 def hook_node(

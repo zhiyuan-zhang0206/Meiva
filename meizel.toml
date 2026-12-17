@@ -3,7 +3,7 @@
 "agent" = ["meiva", "base"]
 "meiva" = ["base"]
 "meiva_builtins" = ["agent", "meiva", "base", "services"]
-"cli" = ["agent", "meiva", "base", "services"]
+"cli" = ["agent", "meiva", "meiva_builtins", "base", "services"]
 "conftest.py" = ["tests"]
 "ops" = ["base"]
 "schedules" = ["base", "meiva", "scripts"]

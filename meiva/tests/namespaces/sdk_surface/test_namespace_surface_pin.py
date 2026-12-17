@@ -50,6 +50,7 @@ _SURFACE: dict[str, list[str]] = {
     "files": ["append", "delete", "edit", "glob", "read", "workspace", "write"],
     "cwd": ["get", "set"],
     "shell": ["run", "run_background", "sessions"],
+    "memory": ["SHARED_PATH", "PERSONAL_PATH", "MemoryMatch", "search"],
 }
 
 _TOP_LEVEL = [
@@ -58,6 +59,7 @@ _TOP_LEVEL = [
     "files",
     "help",
     "mcps",
+    "memory",
     "schedules",
     "self",
     "shell",
@@ -80,6 +82,7 @@ def test_the_agent_visible_names_of_a_core_namespace_are_pinned(namespace: str) 
         "files": meiva.files,
         "cwd": meiva.cwd,
         "shell": meiva.shell,
+        "memory": meiva.memory,
     }[namespace]
     assert agent_visible_names(module) == _SURFACE[namespace]
 
@@ -109,7 +112,7 @@ def test_the_top_level_namespaces_are_pinned() -> None:
 
 
 # meiva:note
-# `meiva.context` stays importable for framework and plugin code, but `meiva.help()` does not
+# `meiva.context` stays importable for framework code, but `meiva.help()` does not
 # list it or the connections it carries.
 def test_the_connection_and_context_names_are_not_shown_to_the_agent() -> None:
     import contextlib

@@ -90,10 +90,10 @@ def test_frontmatter_name_not_folding_to_dir_rejected(tmp_path: Path) -> None:
     assert lint.main(repo_root=tmp_path) == 1
 
 
-def test_plugin_root_skill_folds_against_plugin_name(tmp_path: Path) -> None:
+def test_feature_root_skill_folds_against_the_feature_skill_name(tmp_path: Path) -> None:
     _write(
         tmp_path,
-        "meiva_builtins/plugins/meiva_memory/skills/SKILL.md",
+        "meiva_builtins/features/memory/skills/SKILL.md",
         "---\nname: meiva-memory\ndescription: d\n---\n",
     )
     assert lint.main(repo_root=tmp_path) == 0

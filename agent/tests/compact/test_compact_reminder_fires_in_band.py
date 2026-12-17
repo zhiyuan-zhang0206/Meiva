@@ -33,6 +33,7 @@ from agent.tests.test_compact import (
 )
 from agent.tests.test_compact import meiva_compact_loaded as meiva_compact_loaded
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import EMPTY
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update
 from base.clock import SYSTEM_TIMERS
@@ -45,7 +46,6 @@ from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home, resolve_meiva_home
 
 ENVIRON = dict(os.environ)

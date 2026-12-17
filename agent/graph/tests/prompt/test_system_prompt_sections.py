@@ -28,17 +28,17 @@ from agent.preparation.prompt.system_prompt import (
     ui_delivery_section,
     user_tone_section,
 )
+from base.agents.context.extensions import (
+    EMPTY,
+    ExtensionRegistry,
+    FeatureContributions,
+    PromptSection,
+)
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugins.extensions import (
-    EMPTY,
-    ExtensionRegistry,
-    PluginContributions,
-    PromptSection,
-)
 from base.paths import meiva_home
 
 ENVIRON = dict(os.environ)
@@ -49,7 +49,7 @@ def _slices(*, llm_model: str = "deepseek-flash", **changes: object) -> AgentSli
 
 
 def _inputs(*, llm_model: str = "deepseek-flash", **changes: object) -> SectionInputs:
-    live = LiveSdk(SkillView(("*",), (), (), ()), (), ())
+    live = LiveSdk(SkillView(("*",), (), (), ()), ())
     return SectionInputs(
         _slices(llm_model=llm_model, **changes), build_model_catalog(home=meiva_home()), live
     )
@@ -551,7 +551,7 @@ def test_plugin_prompt_section_records_an_activation(loguru_records: LogRecords)
         (
             (
                 "myplugin",
-                PluginContributions(
+                FeatureContributions(
                     system_prompt_sections=(
                         PromptSection(loud_section),
                         PromptSection(silent_section),
@@ -629,11 +629,13 @@ def test_section_ordering_places_memory_after_keep_it_simple_and_capabilities_la
         (
             (
                 "custom",
-                PluginContributions(system_prompt_sections=(PromptSection(custom_plugin_section),)),
+                FeatureContributions(
+                    system_prompt_sections=(PromptSection(custom_plugin_section),)
+                ),
             ),
             (
                 "z_memory",
-                PluginContributions(
+                FeatureContributions(
                     system_prompt_sections=(
                         PromptSection(promoted_memory_section, rank=RANK_MEMORY_DISCIPLINE),
                     )

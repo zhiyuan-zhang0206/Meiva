@@ -1,7 +1,7 @@
 # meiva:note
 # The reads of the running process that the system prompt and the capability hooks make, in one
 # place. Everything the prompt decides on from the live `meiva` SDK (the skill catalog, the MCP
-# servers, the entries disabled at run time, the plugin-declared expansions, the public
+# servers, the entries disabled at run time, the public
 # namespaces) is read here and handed to the pure decisions in `sdk_scope.py`,
 # `skill_selection.py` and `capabilities.py` as values. The expanded SDK reference is rendered
 # here too because rendering walks the live modules.
@@ -38,7 +38,6 @@ from .skill_selection import SkillView, resolve_prompt_skills
 class LiveSdk:
     view: SkillView
     mcp_servers: tuple[McpServer, ...]
-    plugin_expansions: tuple[str, ...]
 
 
 # meiva:note
@@ -151,15 +150,9 @@ def read_compact_doc() -> str | None:
     return compact.__doc__
 
 
-def read_plugin_expansions() -> tuple[str, ...]:
-    from meiva.sdk_surface import install
-
-    return install.expansions()
-
-
 def read_live_sdk(prompt: Prompt, *, home: Path, environ: Mapping[str, str]) -> LiveSdk:
     view = skill_view(prompt, home=home, environ=environ)
-    return LiveSdk(view, read_mcp_servers(view.disabled, home=home), read_plugin_expansions())
+    return LiveSdk(view, read_mcp_servers(view.disabled, home=home))
 
 
 # meiva:note
@@ -167,7 +160,7 @@ def read_live_sdk(prompt: Prompt, *, home: Path, environ: Mapping[str, str]) -> 
 # render, or the reason there is nothing to render. The renderer and the context note that names
 # the path back to the agent both ask here, so the reference cannot drop an entry the note calls
 # fine (or call one fine that never rendered). A first segment missing from this process is
-# `UNRESOLVED` rather than a typo: the same read fails for a plugin whose namespace this process
+# `UNRESOLVED` rather than a typo: the same read fails for an entry whose namespace this process
 # does not serve.
 def read_expand_entry(path: str) -> tuple[object | None, ExpandSkip | None]:
     import meiva
@@ -189,17 +182,14 @@ def read_expand_entry(path: str) -> tuple[object | None, ExpandSkip | None]:
 
 
 # meiva:note
-# The concrete expansion list one section renders: plugin declarations first, `*` replaced by the
+# The concrete expansion list one section renders: `*` replaced by the
 # namespaces this process serves, then the configured entries, deduplicated, minus the ones
 # MEIVA_SDK_DISABLE removes. It lives here rather than in `system_prompt.py` because the list is a
 # read of the live SDK, and the context note that reports a dropped entry asks the same question —
 # one owner answers both, so the note cannot name an entry the reference rendered.
-def effective_sdk_expand(
-    configured: Sequence[str], *, disabled: Sequence[str], plugin_expansions: Sequence[str]
-) -> list[str]:
+def effective_sdk_expand(configured: Sequence[str], *, disabled: Sequence[str]) -> list[str]:
     plan = expand_plan(
         configured,
-        plugin_expansions=plugin_expansions,
         discovered=discover_all_namespaces(disabled) if "*" in configured else (),
     )
     for path in plan.refused:
@@ -217,17 +207,14 @@ def effective_sdk_expand(
 # The configured entries this window's SDK reference will not carry, asked of the same plan the
 # reference itself is rendered from (`effective_sdk_expand`), so the answer cannot disagree with
 # what rendered. It leaves out `UNRESOLVED` on purpose: an entry this process does not serve looks
-# exactly like a plugin that is not enabled here, and a note that fired for every such plugin would
+# exactly like a namespace that this process does not serve, and a note that fired for every such entry would
 # be noise in every window. Silent either way: the renderer owns the warning, this answers the agent.
 def skipped_expand_entries(
     configured: Sequence[str],
     *,
     disabled: Sequence[str],
-    plugin_expansions: Sequence[str],
 ) -> tuple[SkippedExpand, ...]:
-    wanted = effective_sdk_expand(
-        configured, disabled=disabled, plugin_expansions=plugin_expansions
-    )
+    wanted = effective_sdk_expand(configured, disabled=disabled)
     skipped: list[SkippedExpand] = []
     for path in wanted:
         if disabled_by_sdk_config(path, disabled):

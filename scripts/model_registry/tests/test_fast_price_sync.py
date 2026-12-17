@@ -26,7 +26,7 @@ PROVIDER = ProviderContribution(
     )},
 )
 def contribute():
-    return PluginContributions(providers=(with_fast_variants(PROVIDER, {
+    return FeatureContributions(providers=(with_fast_variants(PROVIDER, {
         "fixture": PriceRates(
             cache_miss=2, cache_hit=0.2, output=6,
             source_url="https://example.com/pricing",

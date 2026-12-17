@@ -35,6 +35,7 @@ from agent.messages import InboundTimes, inbound_message
 from agent.state import AgentState, CompactState, SkillRecallState, build_agent_state
 from base import paths
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import EMPTY
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
@@ -52,7 +53,6 @@ from base.lm.provider_api import (
 )
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugins.extensions import EMPTY
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home

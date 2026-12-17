@@ -14,7 +14,6 @@ from base import telemetry
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.untyped import object_of
 from base.log import logger
-from base.paths.scratch import ScratchSpace
 from base.telemetry import EventPipeline
 from cli.boundary.json_body import loads, response_value
 from cli.commands.host_render.rendered_file import write_rendered_guarded
@@ -45,20 +44,20 @@ from cli.commands.observability.plans.lgtm.dashboard_plan import (
 
 
 # meiva:note
-# Render the `meiva-ops` dashboard from the metric registries and the enabled plugins, or report
-# why it could not.
+# Render the `meiva-ops` dashboard from the core metric registry and the built-in features' specs,
+# or report why it could not.
 #
-# The plugin machinery is imported here, not at module level: the converge step table imports
+# The feature metrics are imported here, not at module level: the converge step table imports
 # this module on every CLI start, and the render is needed only when a station converges. A
 # render that raises is an outcome, not an error: converge installs a fallback instead.
-def render_dashboard(*, scratch: ScratchSpace) -> DashboardOutcome:
-    from base.packages.dashboard_supply import render_dashboard_json
+def render_dashboard() -> DashboardOutcome:
+    from cli.commands.observability.dashboard_specs import render_dashboard_json
 
     try:
-        rendered, failed = render_dashboard_json(scratch=scratch)
+        rendered = render_dashboard_json()
     except Exception as exc:
         return FailedDashboardRender(str(exc))
-    return RenderedDashboard(rendered, tuple(failed))
+    return RenderedDashboard(rendered)
 
 
 def _digest(content: str) -> str:
@@ -89,12 +88,6 @@ def _provision_dashboard(
             pass
         case _:
             assert_never(outcome)
-    if outcome.failed_plugins:
-        print(
-            f"  ! lgtm native: plugin load failures (skipped, panels missing from this render): "
-            f"{', '.join(outcome.failed_plugins)}",
-            file=sys.stderr,
-        )
     digest = _digest(outcome.content)
     current = dest.read_text(encoding="utf-8") if dest.exists() else None
     rendered_plan = plan_rendered_dashboard(

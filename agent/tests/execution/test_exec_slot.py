@@ -12,7 +12,7 @@ from agent.state import (
     build_agent_state,
     compact_version,
 )
-from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
+from base.agents.context.extensions import ExtensionRegistry, FeatureContributions
 from meiva.sdk_surface import process_context
 
 
@@ -86,7 +86,7 @@ def test_handle_read_and_update_outside_a_turn_raise_the_slot_error():
 
 def test_handle_view_and_delta_are_pure_over_the_graph_state():
     state_cls = build_agent_state(
-        ExtensionRegistry((("demo", PluginContributions(state=(_SeenState,))),))
+        ExtensionRegistry((("demo", FeatureContributions(state=(_SeenState,))),))
     )
     fields: dict[str, object] = {"demo__counter": 5, "demo__seen": {"a"}}
     graph_state = state_cls.model_validate({"messages": [], "halted": False, **fields})

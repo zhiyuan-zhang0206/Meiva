@@ -105,7 +105,7 @@ def cmd_mcp_add(
 def cmd_mcp_list(*, home: Path) -> int:
     """`meiva mcp list` — print the merged server set, flagging each server's
     origin (machine / plugin-built-in) and which are disabled."""
-    from base.packages.plugins.mcp_enabled import McpEnabledConfigError, read_enabled
+    from base.packages.mcp_enabled import McpEnabledConfigError, read_enabled
     from meiva.mcps.config import MCPError, load_mcp_config, validate_requirements
 
     try:
@@ -143,7 +143,7 @@ def cmd_mcp_disable(name: str, *, home: Path) -> int:
 
 
 def _set_mcp_enabled(name: str, *, enabled: bool, home: Path) -> int:
-    from base.packages.plugins.mcp_enabled import local_config_path, set_mcp_enabled
+    from base.packages.mcp_enabled import local_config_path, set_mcp_enabled
     from meiva.mcps.config import MCPError, load_mcp_config, validate_requirements
 
     merged = load_mcp_config(include_disabled=True, home=home)

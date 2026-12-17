@@ -14,26 +14,20 @@ from base.cluster.machine import (
 from base.cluster.machine.boot import gateway_access_from_boot
 from base.config import ConfigBoot
 from base.host.net.http_dial import post as dial_post
-from base.packages.plugins.loading.scaffold import ScaffoldFacts
 from base.toolchain.git.memory_repo import MemoryBranchMismatch
 from cli.boundary.json_body import response_object, response_value
-from cli.commands.extensions._plugin_scaffold import (
-    ScaffoldResult as ScaffoldResult,
-)
-from cli.commands.extensions._plugin_scaffold import (
-    run_plugin_scaffolds as run_plugin_scaffolds,
-)
 from cli.commands.extensions.plans.memory_search import render_results, search_body
+from meiva_builtins.features.memory.setup import MemoryInitFacts, scaffold
 
 _TIMEOUT_S = 30.0
 
 
 # meiva:note
-# The values a plugin scaffold provisions from, read once from the command's configuration owner
+# The values the memory scaffold provisions from, read once from the command's configuration owner
 # and its home: the memory provisioning settings and how to reach the gateway.
-def scaffold_facts(config: ConfigBoot, *, home: Path) -> ScaffoldFacts:
+def scaffold_facts(config: ConfigBoot, *, home: Path) -> MemoryInitFacts:
     general = config.view.general
-    return ScaffoldFacts(
+    return MemoryInitFacts(
         home=home,
         memory_keep_local=general.memory_keep_local,
         memory_remote=general.memory_remote,
@@ -42,21 +36,19 @@ def scaffold_facts(config: ConfigBoot, *, home: Path) -> ScaffoldFacts:
 
 
 # meiva:note
-# Explicitly initialize enabled plugin-owned memory resources.
+# Explicitly initialize the memory pool and its template.
 #
 # Memory repository branch validation belongs to this operator-requested provisioning path,
 # never to converge or service startup.
-def cmd_memory_init(*, machine: MachineIdentityReader, facts: ScaffoldFacts) -> int:
+def cmd_memory_init(*, machine: MachineIdentityReader, facts: MemoryInitFacts) -> int:
     print("initializing memory resources...")
+    print("  · meiva_memory")
     try:
-        result = run_plugin_scaffolds(machine=machine, facts=facts)
+        scaffold(machine=machine, facts=facts)
     except MemoryBranchMismatch as exc:
         print(f"  ✗ {exc}", file=sys.stderr)
         return 1
-    if result.ran:
-        print(f"scaffolded: {', '.join(result.ran)}")
-    else:
-        print("no enabled plugin scaffolds")
+    print("scaffolded: meiva_memory")
     return 0
 
 

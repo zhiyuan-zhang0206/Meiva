@@ -2,5 +2,4 @@
 # directory itself, otherwise the test files named here (tests/fixtures/path_scopes.py).
 "meiva.tests.fixtures.sdk" = [
     "test_service_read_lite.py",
-    "test_plugin_config_ownership.py",
 ]

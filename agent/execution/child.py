@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+import importlib
 import io
 import json
 import os
@@ -27,6 +28,7 @@ from agent.execution.delivery_plan import (
 from agent.execution.protocol import RequestPayload, ResultPayload
 from base.agents.context import MeivaContext, deferred_event_bus
 from base.agents.context.clients import ClientSet
+from base.agents.context.extensions import ExtensionRegistry
 from base.agents.sdk.operation_ids import ExecutionIdentity, OperationIds
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -65,14 +67,6 @@ class _Sdk(Protocol):
 
     @state_update.setter
     def state_update(self, value: object) -> None: ...
-
-    # meiva:note
-    # `validate_state` is `base.packages.plugins.loading.StateGate`; naming that alias would import
-    # the plugin stack this module keeps off its import path, so the view accepts any callable and
-    # the SDK's own signature checks the argument.
-    def ensure_plugins_loaded(
-        self, *, surface: bool, validate_state: Callable[..., object] | None
-    ) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -139,20 +133,14 @@ def pop_overlay_env() -> dict[str, object] | None:
     return value
 
 
-def apply_framework_overlay(
-    overlay: dict[str, object] | None,
-    *,
-    config: _FieldSetter,
-    home: Path,
-) -> bool:
+def apply_framework_overlay(overlay: dict[str, object] | None, *, config: _FieldSetter) -> bool:
     if not overlay:
         return False
     from pydantic import ValidationError
 
-    from base.packages.plugins.config_registration import plan_config_overlay
-    from base.packages.plugins.plugin_errors import InvalidConfigOverlay
+    from base.agents.model.overlay_validation import InvalidConfigOverlay, plan_config_overlay
 
-    for field, field_value in plan_config_overlay(overlay, home=home).framework_fields:
+    for field, field_value in plan_config_overlay(overlay):
         try:
             config.set_field(field, field_value)
         except ValidationError as error:
@@ -160,13 +148,6 @@ def apply_framework_overlay(
                 f"overlay field type validation failed (framework): {error}"
             ) from error
     return True
-
-
-def apply_plugin_overlay(overlay: dict[str, object] | None) -> None:
-    if overlay:
-        from meiva.sdk_surface import install
-
-        install.apply_config_overlay(overlay)
 
 
 # meiva:note
@@ -227,6 +208,26 @@ def emit_child_boot_timing(child: ChildContext, *, clients: ClientSet, now: floa
     )
 
 
+# meiva:note
+# The built-in features sit above this package in the layering (they import the agent runtime), so
+# the child reaches them by their module names, as `meiva/__init__.py` reaches the agent-side
+# loader. `exec_surface` (SDK wraps and skill roots, light imports, installed at boot) and
+# `registry` (graph contributions, loaded when the state slot first materializes) are the whole
+# composition.
+_FEATURES = "meiva_builtins.features"
+
+
+def builtin_registry() -> ExtensionRegistry:
+    module = importlib.import_module(f"{_FEATURES}.registry")
+    factory = object_of(getattr, module, "builtin_registry")
+    if not callable(factory):
+        raise TypeError("builtin_registry must be callable")
+    registry: object = factory()
+    if isinstance(registry, ExtensionRegistry):
+        return registry
+    raise TypeError("builtin_registry() must return an ExtensionRegistry")
+
+
 class _LazyStateSlot:
     # meiva:note
     # The proxy's own fields are declared so a method reads them as their real types: `__getattr__`
@@ -234,27 +235,20 @@ class _LazyStateSlot:
     # constructor keeps `object.__setattr__` and only attribute reads use the declared types.
     _payload: RequestPayload
     _meiva: _Sdk
-    _home: Path
     _real: object | None
 
-    def __init__(self, payload: RequestPayload, meiva: _Sdk, home: Path) -> None:
+    def __init__(self, payload: RequestPayload, meiva: _Sdk) -> None:
         object.__setattr__(self, "_payload", payload)
         object.__setattr__(self, "_meiva", meiva)
-        object.__setattr__(self, "_home", home)
         object.__setattr__(self, "_real", None)
 
     def materialize(self) -> None:
         if self._real is not None:
             return
-
         meiva = self._meiva
-        home = self._home
-        from agent.state import build_agent_state, plugin_state_schema
+        from agent.state import build_agent_state
 
-        meiva.ensure_plugins_loaded(surface=False, validate_state=plugin_state_schema)
-        from base.packages.plugins.loading.registry import build_registry
-
-        state_cls = build_agent_state(build_registry(validate_state=plugin_state_schema, home=home))
+        state_cls = build_agent_state(builtin_registry())
         snapshot = self._payload.materialize_state()
         real = state_cls.model_validate(snapshot)
         object.__setattr__(self, "_real", real)
@@ -272,10 +266,10 @@ class _LazyStateSlot:
         setattr(self._real, name, value)
 
 
-def build_state_slot(child: ChildContext, payload: RequestPayload, *, home: Path) -> None:
+def build_state_slot(child: ChildContext, payload: RequestPayload) -> None:
     if payload.state_raw is None:
         return
-    child.meiva.state = _LazyStateSlot(payload, child.meiva, home)
+    child.meiva.state = _LazyStateSlot(payload, child.meiva)
     child.meiva.state_update = {}
 
 
@@ -470,6 +464,14 @@ def _request_context(
     )
 
 
+def builtin_exec_surface() -> object:
+    module = importlib.import_module(f"{_FEATURES}.exec_surface")
+    factory = object_of(getattr, module, "exec_surface")
+    if not callable(factory):
+        raise TypeError("exec_surface must be callable")
+    return factory()
+
+
 def run_child(
     request_path: str,
     result_path: str,
@@ -508,8 +510,10 @@ def run_child(
         _request_context(request, home=home, config=config, context=context, model=model)
     )
 
-    framework_overlay_applied = apply_framework_overlay(overlay, config=config, home=home)
+    framework_overlay_applied = apply_framework_overlay(overlay, config=config)
     import meiva
+    from meiva.boot import initialize_context
+    from meiva.sdk_surface.installation import require_surface
 
     init_logger(
         request.agent_id,
@@ -519,29 +523,27 @@ def run_child(
         home=home,
         deployed_sha=deployed_sha,
     )
-    from meiva.boot import initialize_context
-
-    initialize_context(meiva.context, config=config, clients=meiva.context.clients)
+    initialize_context(
+        meiva.context,
+        config=config,
+        clients=meiva.context.clients,
+        sdk=require_surface(builtin_exec_surface()),
+    )
+    from agent.process_boot import apply_per_agent_eval_isolation, apply_per_agent_sdk_disable
     from meiva.sdk_surface import settings as sdk_settings
-
-    apply_plugin_overlay(overlay)
 
     def read_agent_default(_domain: str, field: str) -> object:
         return sdk_settings.config_authority().service_field_value(field)
 
     if framework_overlay_applied:
-        from agent.process_boot import apply_per_agent_sdk_disable
-
         apply_per_agent_sdk_disable(default_reader=read_agent_default)
-
-    from agent.process_boot import apply_per_agent_eval_isolation
 
     apply_per_agent_eval_isolation(
         agent_id=request.agent_id,
         default_reader=read_agent_default,
         home=home,
     )
-    build_state_slot(child, request, home=home)
+    build_state_slot(child, request)
 
     if request.timeout_s > 0:
         _arm_watchdog(request.timeout_s)

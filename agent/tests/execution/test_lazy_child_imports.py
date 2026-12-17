@@ -20,11 +20,9 @@
 # - the provider-registration surface (`base.lm.provider_api` plus the built-in
 #   provider plugins loaded by `model_catalog`) must stay off
 #   the LM chat-model stack;
-# - the child's plugin autoload surface form (`meiva.ensure_plugins_loaded(surface=True)`)
-#   must load the plugin surfaces only — no agent-runtime faces, no `agent.state`
-#   / `agent.hooks` / `agent.graph.*`, no graph/LM stack — and a later full call
-#   must upgrade by loading faces only, never re-executing a surface (an earlier task,
-#   leg-1 B6);
+# - the child's SDK surface (`meiva_builtins.features.exec_surface`) must load the feature
+#   surfaces only — no agent-runtime faces, no `agent.state` / `agent.hooks` / `agent.graph.*`, no
+#   graph/LM stack (leg-1 B6);
 # - a stateful request reads raw and its child boot arms a lazy state slot —
 #   `read_request` + the surface load stay off the serde / `agent.state` / the
 #   faces; the first state use (materialize) resolves them (leg-2 B3).
@@ -149,7 +147,7 @@ def test_factory_reexports_the_registry_resolution() -> None:
 def test_child_surface_load_stays_off_the_agent_runtime() -> None:
     report = _run_probe("plugin_surface_load")
     surfaces = cast("list[object]", report["surfaces"])
-    assert "meiva_builtins.plugins.meiva_memory.plugin" in surfaces, (
+    assert "meiva_builtins.features.code.surface" in surfaces, (
         f"the surface load did not run — the probe is vacuous: {surfaces}"
     )
     assert report["faces"] == [], f"the surface load pulled agent-runtime faces: {report['faces']}"
@@ -157,15 +155,6 @@ def test_child_surface_load_stays_off_the_agent_runtime() -> None:
         f"the surface load pulled the agent runtime: {report['agent_side']}"
     )
     assert report["heavy"] == [], f"the surface load pulled the graph/LM stack: {report['heavy']}"
-
-
-def test_child_surface_upgrade_loads_faces_without_reexecuting_surfaces() -> None:
-    report = _run_probe("plugin_surface_upgrade")
-    faces = cast("list[object]", report["faces"])
-    assert report["same_surface_identity"] is True, "the upgrade re-executed the surface module"
-    assert "meiva_builtins.plugins.meiva_memory.agent_runtime" in faces, (
-        f"the upgrade loaded no faces — the probe is vacuous: {faces}"
-    )
 
 
 # ── leg-2 (B3): the stateful child's lazy state slot ───────────────────────

@@ -7,11 +7,11 @@ from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 
 from agent.graph.hooks.compact import auto_compact_will_fire, compact_reminder_update
 from agent.state import AgentState, CompactState
+from base.agents.context.extensions import EMPTY
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
-from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home
 
 _MODEL = "deepseek-flash"

@@ -15,6 +15,7 @@ from agent.hooks import Hook, make_hook_runner
 from agent.messages import InboundTimes, inbound_message
 from agent.state import AgentState, CompactState
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
 from base.agents.tests.langgraph_views import command_update
 from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults
@@ -23,7 +24,6 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugins.extensions import EMPTY, ExtensionRegistry, PluginContributions
 from base.paths import meiva_home
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
@@ -69,8 +69,8 @@ async def test_contributors_run_once_in_order_and_rearm_in_the_next_window() -> 
 
     registry = ExtensionRegistry(
         (
-            ("fleet", PluginContributions(compact_reminder_sections=(first, empty))),
-            ("evolution", PluginContributions(compact_reminder_sections=(second,))),
+            ("fleet", FeatureContributions(compact_reminder_sections=(first, empty))),
+            ("evolution", FeatureContributions(compact_reminder_sections=(second,))),
         )
     )
     state = AgentState(messages=[HumanMessage(content="history " * 200)])
@@ -101,11 +101,11 @@ async def test_contributors_do_not_run_below_soft_or_above_hard() -> None:
 
     runtime = _runtime(
         ExtensionRegistry(
-            (("probe", PluginContributions(compact_reminder_sections=(unexpected,))),)
+            (("probe", FeatureContributions(compact_reminder_sections=(unexpected,))),)
         )
     )
     assert await compact_reminder(AgentState(), runtime, {}) is None
-    forced = _runtime(runtime.context.plugin_registry(), hard_ceiling=1)
+    forced = _runtime(runtime.context.feature_registry(), hard_ceiling=1)
     assert (
         await compact_reminder(
             AgentState(messages=[HumanMessage(content="history " * 200)]), forced, {}
@@ -130,7 +130,7 @@ async def test_invalid_contributor_result_does_not_mark_preparation_as_shown() -
         return cast(str, None)
 
     runtime = _runtime(
-        ExtensionRegistry((("broken", PluginContributions(compact_reminder_sections=(invalid,))),))
+        ExtensionRegistry((("broken", FeatureContributions(compact_reminder_sections=(invalid,))),))
     )
     state = AgentState(messages=[HumanMessage(content="history " * 200)])
     with pytest.raises(TypeError, match=r"broken\.invalid must return reminder text"):

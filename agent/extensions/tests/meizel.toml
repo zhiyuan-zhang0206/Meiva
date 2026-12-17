@@ -1,2 +1,0 @@
-[uses]
-"test_lazy_plugin_load.py" = ["child_lazy_load.py"]

@@ -1,8 +1,0 @@
-"agent.tests.agent_tests" = [
-    "test_plugin_catalog.py",
-    "test_plugin_load_containment.py",
-    "test_messages_delta_switch.py",
-]
-"meiva.tests.fixtures.meiva_tests" = [
-    "test_register_namespace.py",
-]

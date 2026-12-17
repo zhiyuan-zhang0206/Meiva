@@ -28,12 +28,12 @@ from agent.graph.llm.node import llm_node
 from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk, sink_publisher
 from agent.state import AgentState
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.untyped import object_mapping
 from base.lm.providers.registry import build_model_catalog
-from base.packages.plugins.extensions import EMPTY, ExtensionRegistry, PluginContributions
 from base.paths import meiva_home, resolve_meiva_home
 
 _EXTERNAL_HARNESSES = (Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY)
@@ -48,7 +48,7 @@ class _Counter(BaseModel):
 
 
 def test_every_node_receives_the_plugins_state_channels() -> None:
-    registry = ExtensionRegistry((("demo", PluginContributions(state=(_Counter,))),))
+    registry = ExtensionRegistry((("demo", FeatureContributions(state=(_Counter,))),))
 
     graph = build_graph(None, registry, parent=live_parent_facts(), rng=_rng())
 

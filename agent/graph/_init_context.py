@@ -92,7 +92,7 @@ async def init_context_node(
 
         # An eval has no admitted inbox or standing context. A host-local
         # inbox still establishes the ordinary native head with its host facts.
-        notes = context_notes(ctx.plugin_registry(), ctx) if standing else []
+        notes = context_notes(ctx.feature_registry(), ctx) if standing else []
         logger.info(
             "[init-context] establishing: {} note(s) + {} tail message(s), resume={}",
             len(notes),
@@ -118,7 +118,7 @@ async def init_context_node(
         head: list[BaseMessage] = [
             SystemMessage(
                 content=build_system_prompt(
-                    runtime.context.plugin_registry(),
+                    runtime.context.feature_registry(),
                     runtime.context.require_agent(),
                     catalog=runtime.context.require_catalog(),
                     agent_id=runtime.context.identity.agent_id

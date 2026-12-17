@@ -35,7 +35,6 @@ OTHER_CI = {
     "ruff",
     "ruff-format",
     "lint-clock-lattice",
-    "lint-core-content-manifests",
 }
 
 

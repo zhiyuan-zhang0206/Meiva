@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-from base.packages.dashboard_supply import load_repo_plugin_specs
 from base.telemetry.metrics.core import catalog
 from base.telemetry.metrics.plugin_metrics import (
     MetricSpec,
@@ -12,14 +11,13 @@ from base.telemetry.metrics.plugin_metrics import (
     render_targets,
     render_title,
 )
+from cli.commands.observability.dashboard_specs import feature_metric_specs
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def registered_metrics() -> list[MetricSpec]:
-    result = load_repo_plugin_specs()
-    assert result.failed == []
-    return result.specs
+    return feature_metric_specs()
 
 
 def _load_core() -> list[MetricSpec]:

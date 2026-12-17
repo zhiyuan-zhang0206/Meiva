@@ -32,18 +32,11 @@ from base.cluster.machine import MachineIdentityReader as _MachineIdentityReader
 from base.config import ConfigBoot
 from base.host.boundary.untyped import object_mapping, object_of
 from base.log import guard_default_logging as _guard_default_logging
-from base.packages.plugins.loading import StateGate
 
 from .sdk_surface import process_context
 from .sdk_surface.discovery import agent_visible_names as agent_visible_names
 from .sdk_surface.help import ModelHelpProfile as _ModelHelpProfile
 from .sdk_surface.help import render as _render_help
-from .sdk_surface.plugins import FrameworkNamespaceConflictError as FrameworkNamespaceConflictError
-from .sdk_surface.plugins import InvalidNamespaceModuleError as InvalidNamespaceModuleError
-from .sdk_surface.plugins import InvalidNamespaceNameError as InvalidNamespaceNameError
-from .sdk_surface.plugins import NamespaceConflictError as NamespaceConflictError
-from .sdk_surface.plugins import PluginNamespaceConflictError as PluginNamespaceConflictError
-from .sdk_surface.plugins import RegisterNamespaceError as RegisterNamespaceError
 
 # ── SDK entry machinery — implementations in `meiva/sdk_surface/` ─────────────
 #
@@ -52,7 +45,7 @@ from .sdk_surface.plugins import RegisterNamespaceError as RegisterNamespaceErro
 # top-level const assignments like `meiva.self.AGENT_ID = meiva.const(...)` work
 # during submodule load), `sdk_disable` (MEIVA_SDK_DISABLE), `discovery`
 # (children discovery + `agent_visible_names`), `help` (the `meiva.help()`
-# renderer), and `plugins` (the plugin registration API). The plugin-author
+# renderer). The
 # entry points are re-exported here; framework controls (the render
 # contextvars, the SDK-disable entries) are imported from their own module.
 from .sdk_surface.pure.render.const import const as const
@@ -186,21 +179,17 @@ _init_complete = False
 # clients instead.
 def ensure_plugins_loaded(
     *,
-    surface: bool = True,
     config: ConfigBoot | None = None,
     machine: _MachineIdentityReader | None = None,
     context: MeivaContext | None = None,
-    validate_state: StateGate | None = None,
 ) -> None:
     from . import boot
 
     boot.ensure_plugins_loaded(
-        surface=surface,
         config=config,
         machine=machine,
         context=context,
         clients=None,
-        validate_state=validate_state,
     )
 
 
@@ -261,6 +250,7 @@ from . import agents as agents
 from . import boot as boot
 from . import files as files
 from . import mcps as mcps
+from . import memory as memory
 from . import schedules as schedules
 from . import self as self
 from . import shell as shell
@@ -298,6 +288,7 @@ __all_for_meiva__ = [
     "files",
     "help",
     "mcps",
+    "memory",
     "schedules",
     "self",
     "shell",

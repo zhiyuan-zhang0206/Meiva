@@ -1,7 +1,7 @@
 # meiva:note
 # `scripts/rules/state/turn_scoped_config_plan.py` unit tests: which files the rule skips, and which lines
-# read a per-agent field through the bare settings singleton, through the model layering by name or
-# through the process-global plugin map. Asserted by value; the rule end to end against a temporary
+# read a per-agent field through the bare settings singleton or through the model layering by name.
+# Asserted by value; the rule end to end against a temporary
 # tree is `test_lint_turn_scoped_config.py`.
 # meiva:link scripts/rules/docs/rules.md
 
@@ -64,21 +64,6 @@ def test_a_singleton_read_of_a_cluster_field_or_a_comment_is_not_a_finding() -> 
     assert plan.settings_reads(text, "base/config/a.py", {"model"}) == []
 
 
-def test_reading_the_plugin_map_by_subscript_is_a_finding() -> None:
-    text = 'config = _PLUGIN_CONFIGS["search"]\n'
-    assert plan.plugin_config_reads(text, "base/config/a.py", frozenset()) == [
-        'base/config/a.py:1: config = _PLUGIN_CONFIGS["search"]'
-    ]
-
-
-def test_the_plugin_mechanism_itself_and_a_registration_probe_are_not_findings() -> None:
-    text = 'config = _PLUGIN_CONFIGS["search"]\n'
-    mechanism = frozenset({"base/config/a.py"})
-    assert plan.plugin_config_reads(text, "base/config/a.py", mechanism) == []
-    assert plan.plugin_config_reads('if "x" in _PLUGIN_CONFIGS:\n', "b/c.py", frozenset()) == []
-
-
 def test_every_heading_says_what_the_read_should_have_been() -> None:
-    assert "get_plugin_config" in plan.PLUGIN_HEADING
     assert "overrides" in plan.LAYERED_HEADING
     assert "agent_setting" in plan.SINGLETON_HEADING

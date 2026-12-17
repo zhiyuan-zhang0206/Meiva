@@ -24,8 +24,8 @@ def _default(name: str) -> Any:
 
 
 # meiva:note
-# The agent's pins and the plugin-config view ride the dataclass beside the slices.
-_NOT_SLICES = {"_brain", "pins", "plugin_pins", "_plugin_view", "_default_reader"}
+# The agent's pins ride the dataclass beside the slices.
+_NOT_SLICES = {"_brain", "pins", "_default_reader"}
 
 
 def _slice_values(slices: AgentSlices) -> dict[str, object]:

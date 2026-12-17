@@ -16,7 +16,7 @@
 #     capabilities     — nested capability-index snapshot (CapabilitiesState, agent/state_channels.py)
 #     context_reset    — nested pending-context-reset bookkeeping (ContextReset, agent/state_channels.py)
 #
-# A plugin declares an entire BaseModel in its `contribute()` (`PluginContributions.state`) and
+# A plugin declares an entire BaseModel in its `contribute()` (`FeatureContributions.state`) and
 # keeps a `PluginStateHandle[Cls]` (built from the class and its plugin name) for typed read/write;
 # framework dispatches by field name:
 #
@@ -42,7 +42,7 @@
 # Usage (in a plugin's agent_runtime.py):
 #
 #     from agent.state import PluginStateHandle
-#     from base.packages.plugins.extensions import PluginContributions
+#     from base.agents.context.extensions import FeatureContributions
 #     from pydantic import BaseModel, Field
 #     from typing import Annotated
 #
@@ -58,8 +58,8 @@
 #     # host side, in a hook(state, runtime, config): state_handle.view(state) -> MyPluginState,
 #     #   return state_handle.delta({"counter": 1})  # -> {"my_plugin__counter": 1}
 #
-#     def contribute() -> PluginContributions:
-#         return PluginContributions(state=(MyPluginState,))
+#     def contribute() -> FeatureContributions:
+#         return FeatureContributions(state=(MyPluginState,))
 
 
 from collections.abc import Callable, Mapping

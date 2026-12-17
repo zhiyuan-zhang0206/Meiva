@@ -3,8 +3,8 @@
 The provisioning file ``deploy/lgtm/config/grafana/provisioning/dashboards/
 meiva-ops-main.json`` is on its way to becoming a render of the metric
 registries instead of a hand-maintained file. This module locks the renderer
-(``base.telemetry.metrics.grafana_dashboard``) and the plugin suppliers
-(``base.packages.dashboard_supply``):
+(``base.telemetry.metrics.grafana_dashboard``) and the feature supplier
+(``cli.commands.observability.dashboard_specs``):
 
 1. **Fidelity vs the as-is board** — for every registered ``grafana`` spec,
    the rendered panel must equal its counterpart in the current provisioning
@@ -17,8 +17,8 @@ registries instead of a hand-maintained file. This module locks the renderer
 3. **Invariants** — unique ids, no overlapping rectangles, the stable
    anchors (uid, timezone, refresh, default range), and byte-determinism
    including a scrubbed-environment re-render.
-4. **The dual supplier** — checkout plugins load under their contexts; an
-   installed plugin row (registry row + blob) loads through unpack + import.
+4. **The supplier** — the built-in features' declared specs are admitted whole
+   or the render fails.
 
 The three normalizations (each applied to both sides before comparison):
 
@@ -51,9 +51,6 @@ from typing import Any, cast
 
 import pytest
 
-from base.packages.dashboard_supply import (
-    load_repo_plugin_specs,
-)
 from base.telemetry.metrics.core import catalog
 from base.telemetry.metrics.grafana_dashboard import (
     CORE_SECTIONS_PREFIX,
@@ -64,6 +61,7 @@ from base.telemetry.metrics.grafana_dashboard import (
     render_to_json,
 )
 from base.telemetry.metrics.plugin_metrics import MetricSpec, render_title
+from cli.commands.observability.dashboard_specs import feature_metric_specs
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DASHBOARD_FILE = (
@@ -79,11 +77,10 @@ _S2_PENDING: set[str] = set()
 
 
 def _load_world() -> tuple[list[MetricSpec], list[MetricSpec], dict[str, Any]]:
-    """Admit the shipped plugin declarations + core metrics and render."""
-    plugins = load_repo_plugin_specs()
-    assert plugins.failed == []
+    """Admit the shipped feature declarations + core metrics and render."""
+    feature_specs = feature_metric_specs()
     core_specs = catalog.collect_core_metrics()
-    return core_specs, plugins.specs, render_dashboard(core_specs, plugins.specs)
+    return core_specs, feature_specs, render_dashboard(core_specs, feature_specs)
 
 
 @pytest.fixture(scope="module")
@@ -465,73 +462,12 @@ def test_render_is_deterministic_and_environment_independent(
     assert scrubbed.stdout.strip() == hashlib.sha256(rendered.encode()).hexdigest()
 
 
-# ── plugin suppliers ──────────────────────────────────────────────────────────
-
-_LOGQL = 'sum(count_over_time({service_name="unknown_service"} | json [$__range]))'
+# ── feature supplier ──────────────────────────────────────────────────────────
 
 
-def _metrics_module_source(name: str, title: str) -> str:
-    """A plugin `metrics.py` declaring one LogQL metric called `name`."""
-    return (
-        "from base.packages.plugins.extensions import PluginContributions\n"
-        "from base.telemetry.metrics.plugin_metrics import MetricSpec\n"
-        f"METRICS = (MetricSpec(name={name!r}, title={title!r}, event_name='x', "
-        f"category='telemetry', query={_LOGQL!r}, query_type='logql', target_names=['a']),)\n"
-        "def contribute():\n"
-        "    return PluginContributions(metrics=METRICS)\n"
-    )
-
-
-def _metrics_manifest(name: str, metric: str) -> str:
-    return json.dumps(
-        {
-            "apiVersion": 2,
-            "name": name,
-            "version": "1.0.0",
-            "engines": {"meiva": ">=2026.10.1"},
-            "contributions": {"metrics": [metric]},
-        }
-    )
-
-
-def test_repo_supplier_loads_the_shipped_plugins() -> None:
-    """The checkout supplier imports each shipped plugin's metrics.py, admits its
-    `contribute()` declaration and reports the grafana spec set."""
-    result = load_repo_plugin_specs()
-    assert result.loaded == list(_PLUGINS)
-    assert result.failed == []
-    grafana = [spec for spec in result.specs if "grafana" in spec.output]
+def test_supplier_admits_the_shipped_features() -> None:
+    """The supplier admits each built-in feature's declared specs and reports the grafana set."""
+    specs = feature_metric_specs()
+    grafana = [spec for spec in specs if "grafana" in spec.output]
     assert len(grafana) == 6
-    assert {spec.plugin for spec in result.specs} == set(_PLUGINS)
-
-
-def test_repo_supplier_reports_a_broken_plugin_loudly(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A metrics.py that raises is skipped with a report; the rest still
-    load — fail-soft, a declaration is admitted whole or not at all."""
-    plugins_dir = tmp_path / "plugins"
-    (plugins_dir / "good_one").mkdir(parents=True)
-    (plugins_dir / "good_one" / "metrics.py").write_text(
-        _metrics_module_source("good_one_calls", "Good")
-    )
-    (plugins_dir / "good_one" / "meiva-plugin.json").write_text(
-        _metrics_manifest("good_one", "good_one_calls")
-    )
-    (plugins_dir / "broken_one").mkdir()
-    (plugins_dir / "broken_one" / "metrics.py").write_text("raise RuntimeError('boom')\n")
-    (plugins_dir / "broken_one" / "meiva-plugin.json").write_text(
-        _metrics_manifest("broken_one", "broken_one_calls")
-    )
-    import base.packages.dashboard_supply as supply
-
-    for name in ("good_one", "broken_one"):
-        sys.modules.pop(f"meiva_repo_plugins.{name}.metrics", None)
-    try:
-        result = supply.load_repo_plugin_specs(plugins_dir)
-    finally:
-        for name in ("good_one", "broken_one"):
-            sys.modules.pop(f"meiva_repo_plugins.{name}.metrics", None)
-    assert result.loaded == ["good_one"]
-    assert result.failed == ["broken_one"]
-    assert [spec.name for spec in result.specs] == ["good_one_calls"]
+    assert {spec.plugin for spec in specs} == set(_PLUGINS)

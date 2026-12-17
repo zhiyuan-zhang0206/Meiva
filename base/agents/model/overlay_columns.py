@@ -1,8 +1,8 @@
 from collections.abc import Mapping
 from typing import NamedTuple
 
+from base.agents.model.overlay_validation import InvalidConfigOverlay
 from base.api_contracts.agent_contract import Harness
-from base.packages.plugins.plugin_errors import InvalidConfigOverlay
 
 __all__ = ["COLUMN_OVERLAY_KEYS", "OverlayColumns", "require_spawn_model", "split_overlay_columns"]
 

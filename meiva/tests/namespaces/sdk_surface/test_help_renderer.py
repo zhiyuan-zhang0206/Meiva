@@ -11,20 +11,21 @@
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import inspect
 import io
 import sys
 import textwrap
 import types
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
 from typing import cast
 
 import pytest
 
 import meiva
 from base.agents.context import MeivaContext
-from base.packages.plugins.loading.plugin_loader import load_plugin_module
 from meiva.sdk_surface.discovery import (
     Constant,
     UndeclaredSurfaceError,
@@ -64,15 +65,26 @@ def _fake_module(source: str, name: str = "fakemod") -> types.ModuleType:
 
 
 # meiva:note
-# The loader registers the package it loads a plugin under in `sys.modules` and leaves it there;
-# a test that loads one names the package and the fixture removes everything under it afterwards.
+# Load a source file as the module `name`, re-executing it in the same module object when it was
+# loaded before (a reload in place); the fixture removes the module afterwards.
 @pytest.fixture
-def plugin_packages() -> Iterator[list[str]]:
-    packages: list[str] = []
-    yield packages
-    for package in packages:
-        for name in [n for n in sys.modules if n == package or n.startswith(f"{package}.")]:
-            del sys.modules[name]
+def load_file_module() -> Iterator[Callable[[Path, str], ModuleType]]:
+    names: list[str] = []
+
+    def load(path: Path, name: str) -> ModuleType:
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = sys.modules.get(name)
+        if module is None:
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module
+            names.append(name)
+        spec.loader.exec_module(module)
+        return module
+
+    yield load
+    for name in names:
+        sys.modules.pop(name, None)
 
 
 def _render(target: object, *, compact_classes: bool = False) -> str:
@@ -93,23 +105,22 @@ def test_public_help_takes_only_targets() -> None:
 
 
 def test_help_reads_updated_source_after_reload_in_place(
-    tmp_path: Path, plugin_packages: list[str]
+    tmp_path: Path, load_file_module: Callable[[Path, str], ModuleType]
 ) -> None:
-    plugin_py = tmp_path / "plugin.py"
-    plugin_packages.append("help_reload_fixture")
-    plugin_py.write_text(
+    source_file = tmp_path / "sample.py"
+    source_file.write_text(
         '__all_for_meiva__ = ["VALUE"]\nVALUE: str = "old"\n"""Original value documentation."""\n'
     )
-    mod = load_plugin_module(plugin_py, name="sample", pkg="help_reload_fixture")
+    mod = load_file_module(source_file, "help_reload_fixture")
     first = _render(mod)
     assert "VALUE: str" in first
     assert "Original value documentation." in first
 
-    plugin_py.write_text(
+    source_file.write_text(
         '__all_for_meiva__ = ["VALUE"]\nVALUE: int = 42\n'
         '"""Updated integer documentation after reload."""\n'
     )
-    reloaded = load_plugin_module(plugin_py, name="sample", pkg="help_reload_fixture")
+    reloaded = load_file_module(source_file, "help_reload_fixture")
     assert reloaded is mod
     assert reloaded.VALUE == 42
     second = _render(reloaded)
@@ -119,21 +130,20 @@ def test_help_reads_updated_source_after_reload_in_place(
 
 
 def test_help_recovers_after_source_becomes_available(
-    tmp_path: Path, plugin_packages: list[str]
+    tmp_path: Path, load_file_module: Callable[[Path, str], ModuleType]
 ) -> None:
-    plugin_py = tmp_path / "plugin.py"
-    plugin_packages.append("help_source_fixture")
+    source_file = tmp_path / "sample.py"
     source = (
         '__all_for_meiva__ = ["VALUE"]\nVALUE: str | None = "ready"\n'
         '"""Recovered source documentation."""\n'
     )
-    plugin_py.write_text(source)
-    mod = load_plugin_module(plugin_py, name="sample", pkg="help_source_fixture")
-    plugin_py.unlink()
+    source_file.write_text(source)
+    mod = load_file_module(source_file, "help_source_fixture")
+    source_file.unlink()
     first = _render(mod)
     assert "Recovered source documentation." not in first
 
-    plugin_py.write_text(source)
+    source_file.write_text(source)
     second = _render(mod)
     assert "VALUE: str | None" in second
     assert "Recovered source documentation." in second
@@ -573,8 +583,7 @@ def test_module_children_uses_all_whitelist_when_present() -> None:
 
 # meiva:note
 # The underscore guard is applied to `__all_for_meiva__` itself, not only to the module's own
-# names: a private helper a plugin appended to the surface list (`install_namespace` never allows
-# it, but a hand-built list could) must not leak into `help()`. This is the one guard, written once
+# names: a private helper appended to the surface list (a hand-built list could) must not leak into `help()`. This is the one guard, written once
 # in `agent_visible_names`.
 def test_module_children_drops_underscore_names_in_surface() -> None:
     mod = _fake_module(
