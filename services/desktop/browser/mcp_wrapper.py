@@ -43,7 +43,6 @@ from base.host.env.agent_env import (
 from base.host.env.boot_actions import boot_process_environment
 from base.host.net.resilience import retry_asleep
 from base.host.system.hostport import Host
-from base.lm.harness.registration import HANDLE_ENV
 from base.paths import chrome_mcp_socket, chrome_mcp_socket_candidates, meiva_home
 from services.desktop.browser.routing.mcp_socket_bridge import (
     ReconnectingLink,
@@ -217,7 +216,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     raw_id = os.environ.get(AGENT_ID_ENV)
     agent_id = int(raw_id) if raw_id else None
-    caller = os.environ.get(BROWSER_CALLER_ENV) or os.environ.get(HANDLE_ENV)
+    caller = os.environ.get(BROWSER_CALLER_ENV)
     direct_sock = direct_socket_path(args)
     if direct_sock is not None:
         timeout_s = _timeout_from_env()

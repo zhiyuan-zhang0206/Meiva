@@ -51,14 +51,14 @@ def test_oauth_hands_the_configured_subscription_token_and_no_billing_key() -> N
 
 
 # meiva:note
-# The bridge hands each session a registration handle; a tool the CLI spawns needs it
-# to attach as the agent it belongs to. A live turn found it dropped here, so its own
-# Bash could not say which agent it was.
+# A tool the CLI spawns reaches the host through the session's SDK socket. A live turn
+# found the session's delivery dropped here, so its own Bash could not say which agent
+# it was.
 # meiva:link base/lm/harness/claude/docs/claude.md
-def test_the_registration_handle_reaches_the_cli() -> None:
+def test_the_session_delivery_reaches_the_cli() -> None:
     env = build_env(
         {
-            "MEIVA_HARNESS_HANDLE": "handle-1",
+            "MEIVA_HOST_SDK_SOCKET": "/run/meiva/sdk.sock",
             "MEIVA_HOME": "/home",
             "MEIVA_PYTHON": "/opt/meiva/base/host/env/harness/meiva_python.sh",
             "MEIVA_PYTHON_EXECUTABLE": "/opt/meiva/.venv/bin/python",
@@ -66,7 +66,7 @@ def test_the_registration_handle_reaches_the_cli() -> None:
         AuthConfig(),
         host={},
     )
-    assert env["MEIVA_HARNESS_HANDLE"] == "handle-1"
+    assert env["MEIVA_HOST_SDK_SOCKET"] == "/run/meiva/sdk.sock"
     assert env["MEIVA_HOME"] == "/home"
     assert env["MEIVA_PYTHON"].endswith("/meiva_python.sh")
     assert env["MEIVA_PYTHON_EXECUTABLE"] == "/opt/meiva/.venv/bin/python"
@@ -112,12 +112,12 @@ def test_a_host_credential_never_reaches_the_session() -> None:
 
 def test_only_allowlisted_keys_carry_a_value() -> None:
     env = build_env(
-        {"HOME": "/home/user", "SOME_UNLISTED_KNOB": "value", "MEIVA_HARNESS_HANDLE": "h-1"},
+        {"HOME": "/home/user", "SOME_UNLISTED_KNOB": "value", "MEIVA_HOST_SDK_SOCKET": "/s"},
         AuthConfig(),
         host={"MEIVA_AGENT_ID": "7007", "SOME_UNLISTED_KNOB": "value"},
     )
     assert env["HOME"] == "/home/user"
-    assert env["MEIVA_HARNESS_HANDLE"] == "h-1"
+    assert env["MEIVA_HOST_SDK_SOCKET"] == "/s"
     assert env["MEIVA_AGENT_ID"] == ""
     assert env["SOME_UNLISTED_KNOB"] == ""
 

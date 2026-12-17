@@ -53,7 +53,6 @@ from base.lm.harness.faults import (
     format_fatal_reason,
     sanitize_error_text,
 )
-from base.lm.harness.registration import HANDLE_ENV
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord, SessionRegistry
 from base.lm.harness.session import (
     BackgroundItem,
@@ -70,7 +69,6 @@ from base.lm.harness.session.failure import (
 )
 
 __all__ = [
-    "HANDLE_ENV",
     "AssistantText",
     "BackgroundItem",
     "BackgroundKind",

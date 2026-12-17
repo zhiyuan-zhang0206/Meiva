@@ -1,6 +1,5 @@
 # meiva:note
-# The startup delivery results a boot-lite owner reads, and the dotenv pass a harness launch needs
-# before anything can capture its environment.
+# The startup delivery results a boot-lite owner reads.
 #
 # A refusal is a fact about one (process, home) pair, and only the owner that ran the delivery can
 # say why it was refused: the credential-free URL a refused delivery leaves behind (`MEIVA_DB_URL`
@@ -13,13 +12,12 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol
 
 from base.host.env.bootstrap import EnvBootResult
-from base.host.env.dotenv_boot import load_meiva_env, read_database_delivery
+from base.host.env.dotenv_boot import read_database_delivery
 
 
 # meiva:note
@@ -35,34 +33,15 @@ class ProcessBoot(Protocol):
 
 
 # meiva:note
-# The dotenv pass a harness-launched process needs before anything captures its environment.
-#
-# A harness handle with no database URL is the one launch that must load the home's `.env` and
-# deliver the operator login here, because nothing has yet. The result is returned rather than
-# dropped: when the delivery is refused, this pass is what knows why.
-def harness_dotenv_pass(*, home: Path) -> EnvBootResult | None:
-    if not os.environ.get("MEIVA_HARNESS_HANDLE"):
-        return None
-    for key in [
-        key for key, value in os.environ.items() if key.startswith("MEIVA_") and value == ""
-    ]:
-        os.environ.pop(key, None)
-    if os.environ.get("MEIVA_DB_URL"):
-        return None
-    return load_meiva_env(os.environ, home=home)
-
-
-# meiva:note
-# The delivery result an owner captures: this process's own for this home, else the dotenv pass's
-# refusal, else what the environment's ledger says about the URL it holds. `process` is the owner
-# the process booted with, or None for an owner that reads a handed environment -- another
-# process's launch says nothing about this one.
+# The delivery result an owner captures: this process's own for this home, else what the
+# environment's ledger says about the URL it holds. `process` is the owner the process booted
+# with, or None for an owner that reads a handed environment -- another process's launch says
+# nothing about this one.
 def captured_env_boot(
     environment: Mapping[str, str],
     *,
     home: Path,
     process: ProcessBoot | None,
-    dotenv_result: EnvBootResult | None,
 ) -> EnvBootResult:
     if process is not None:
         delivered_home, delivered = process.home, process.env_boot
@@ -72,6 +51,4 @@ def captured_env_boot(
             and delivered_home.resolve() == home.resolve()
         ):
             return delivered
-    if dotenv_result is not None and dotenv_result.db_authority_refusal is not None:
-        return dotenv_result
     return read_database_delivery(environment, home=home)

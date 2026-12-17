@@ -6,7 +6,7 @@ from collections.abc import Mapping
 # The variables the codex binary itself reads for key material (verified against the
 # shipped binary's strings: OPENAI_API_KEY, CODEX_API_KEY, CODEX_ACCESS_TOKEN). Anything
 # else in the environment is the caller's business and rides along unchanged — the
-# runner's home allowlist and the session's registration handle reach the child that way.
+# runner's home allowlist and the host SDK socket reach the child that way.
 # meiva:link base/lm/harness/codex/docs/codex.md
 SECRET_ENV_NAMES: tuple[str, ...] = ("OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN")
 

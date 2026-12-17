@@ -526,15 +526,6 @@ def test_load_keeps_one_python_index_across_its_two_aliases(tmp_path: Path) -> N
     assert fresh["UV_DEFAULT_INDEX"] == "https://file.example/simple"
 
 
-def test_load_clears_blank_harness_keys_before_loading(tmp_path: Path) -> None:
-    env = {"MEIVA_HARNESS_HANDLE": "h1", "MEIVA_LLM_OVERRIDE": ""}
-    home = _home(tmp_path, "MEIVA_LLM_OVERRIDE=from-file\n")
-
-    dotenv_boot.load_meiva_env(env, home=home)
-
-    assert env["MEIVA_LLM_OVERRIDE"] == "from-file"
-
-
 def test_load_without_any_file_only_pins_the_home(tmp_path: Path) -> None:
     home = tmp_path / "bare"
     home.mkdir()

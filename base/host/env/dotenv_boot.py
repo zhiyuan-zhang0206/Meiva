@@ -149,9 +149,6 @@ def _load_dotenv_layer(env: MutableMapping[str, str], path: Path) -> None:
 # alias is normalized before a lower-priority layer can supply the other alias.
 # Additional index settings remain separate and are never merged here.
 def load_meiva_env(env: MutableMapping[str, str], *, home: Path) -> EnvBootResult:
-    if env.get("MEIVA_HARNESS_HANDLE"):
-        for key in [k for k, v in env.items() if k.startswith("MEIVA_") and v == ""]:
-            env.pop(key, None)
     env.setdefault("MEIVA_HOME", str(home))
     _load_dotenv_layer(env, home / ".env")
     _load_dotenv_layer(env, home / "mirror.env")

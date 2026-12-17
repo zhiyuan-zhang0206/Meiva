@@ -310,9 +310,7 @@ class StdioAppServer:
             await process.stdin.drain()
 
     async def _drain_stderr(self, stream: asyncio.StreamReader, agent_id: int) -> None:
-        secrets = (
-            self._environ.get(name, "") for name in (*SECRET_ENV_NAMES, "MEIVA_HARNESS_HANDLE")
-        )
+        secrets = (self._environ.get(name, "") for name in SECRET_ENV_NAMES)
         with contextlib.suppress(OSError):
             async for line in stderr_lines(stream, secrets=secrets):
                 logger.info("codex stderr: {}", line, agent_id=agent_id, harness="codex")
