@@ -10,6 +10,19 @@ closure hides which settings a component reads (the locality tools see `view.x.y
 attribute access), makes a test patch the reader instead of naming the setting, and turns "when is
 this read" into a property of the closure's call site.
 
+## A root without a configuration owner
+
+A process entry that owns its process builds its values from its environment directly, and this is
+where every root moves as `ConfigBoot` retires. It calls
+`base.host.env.boot_actions.boot_process_environment(home)` once, which loads the home's `.env`
+under the env-authority pass, applies an explicit `MEIVA_TIMEZONE` and returns the environment. It
+then builds the domain values it needs with `<Domain>Settings.from_environment(env)`
+(`ServiceSettings`, `SandboxSettings`, `GeneralSettings`, ...) and hands components the values.
+The desktop daemons and wrappers (`services/desktop`) start this way. Shared values have
+environment forms: `ConfiguredMachineIdentity(general)`,
+`clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env)` and
+`gateway_access_from_environment(env, home=home)`.
+
 ## Shape of a component config
 
 - A frozen dataclass named for its component, holding exactly the fields the component uses.

@@ -90,3 +90,18 @@ def test_boot_clock_reads_keep_two_owners_and_previous_handles_separate(
         assert old.timezone == "UTC"
         assert other.timezone == "Asia/Shanghai"
     time.tzset()
+
+
+def test_a_general_clock_is_authoritative_only_for_a_set_timezone() -> None:
+    from base.clock.configuration import clock_config_from_general
+    from base.config.domains.general import GeneralSettings
+
+    general = GeneralSettings.from_environment(
+        {"MEIVA_TIMEZONE": "Asia/Shanghai", "MEIVA_MESSAGE_TIMESTAMP_WEEKDAY": "true"}
+    )
+    moment = datetime(2026, 5, 6, 6, 32, 5, tzinfo=UTC)
+    clock = Clock(clock_config_from_general(general, timezone_set=True), timers=SYSTEM_TIMERS)
+    assert clock.authoritative_timezone == "Asia/Shanghai"
+    assert clock.format_timestamp(moment) == "[2026-05-06 Wed 14:32:05]"
+    unset = clock_config_from_general(general, timezone_set=False)
+    assert unset.authoritative_timezone is None

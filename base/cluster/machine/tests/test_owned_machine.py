@@ -61,3 +61,21 @@ def test_owner_reset_observes_repaired_fields_without_resetting_another() -> Non
     assert machine.name() == "after"
     assert machine.description() == "second"
     assert other.name() == "before"
+
+
+def test_a_general_settings_source_answers_every_field() -> None:
+    from base.config.domains.general import GeneralSettings
+
+    general = GeneralSettings.from_environment(
+        {
+            "MEIVA_MACHINE_NAME": "desk",
+            "MEIVA_MACHINE_SERVE_AGENT_RUNNER": "true",
+            "MEIVA_MACHINE_HOST": "desk.vpn",
+            "MEIVA_MACHINE_DESCRIPTION": " ",
+        }
+    )
+    owner = ConfiguredMachineIdentity(general)
+    assert owner.name() == "desk"
+    assert owner.role() == frozenset({"agent-runner"})
+    assert owner.host() == "desk.vpn"
+    assert owner.description() is None

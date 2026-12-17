@@ -32,6 +32,18 @@ class _ConfigBoot(Protocol):
     def field_explicitly_set(self, name: str) -> bool: ...
 
 
+# meiva:note
+# The clock of a root that built its `GeneralSettings` from its environment: the configured zone,
+# authoritative only when the environment set it (`timezone_set`, the root's `MEIVA_TIMEZONE`
+# presence check).
+def clock_config_from_general(general: _GeneralDomain, *, timezone_set: bool) -> ClockConfig:
+    return ClockConfig(
+        timezone=general.timezone,
+        authoritative_timezone=general.timezone if timezone_set else None,
+        message_timestamp_weekday=general.message_timestamp_weekday,
+    )
+
+
 def clock_config_from_boot(boot: _ConfigBoot) -> ClockConfig:
     general = boot.view.general
     return ClockConfig(

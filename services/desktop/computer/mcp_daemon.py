@@ -28,12 +28,16 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from base.clock import SYSTEM_TIMERS, Clock, Timers
-from base.clock.configuration import clock_config_from_boot
+from base.clock.configuration import clock_config_from_general
 from base.cluster.machine import MachineNameMissing
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot, settings
+from base.config import settings
+from base.config.domains.daemon.settings import DaemonSettings
+from base.config.domains.general import GeneralSettings
+from base.config.domains.observability.settings import ObservabilitySettings
+from base.config.domains.services.settings import ServiceSettings
 from base.host.boundary.json_values import is_object_dict
-from base.host.env.agent_env import MEIVA_HOME_ENV
+from base.host.env.boot_actions import boot_process_environment
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.remote_hosts import (
     RemoteHostConfig,
@@ -634,16 +638,9 @@ def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
     )
 
 
-def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path]:
-    if home is not None:
-        resolved = home.expanduser().resolve()
-        env = {**os.environ, MEIVA_HOME_ENV: str(resolved)}
-        config = ConfigBoot(environment=env)
-        config.boot()
-        return config, resolved
-    config = ConfigBoot(environment=dict(os.environ))
-    config.boot()
-    return config, meiva_home().resolve()
+def _boot_environment(home: Path | None) -> tuple[dict[str, str], Path]:
+    resolved = (meiva_home() if home is None else home.expanduser()).resolve()
+    return boot_process_environment(resolved), resolved
 
 
 def _safe_machine_name(machine: ConfiguredMachineIdentity) -> str:
@@ -656,15 +653,20 @@ def _safe_machine_name(machine: ConfiguredMachineIdentity) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
-    machine_config, process_home = _boot_config(args.home)
-    machine = ConfiguredMachineIdentity(machine_config)
-    clock = Clock(clock_config_from_boot(machine_config), timers=SYSTEM_TIMERS)
+    env, process_home = _boot_environment(args.home)
+    general = GeneralSettings.from_environment(env)
+    observability = ObservabilitySettings.from_environment(env)
+    machine = ConfiguredMachineIdentity(general)
+    clock = Clock(
+        clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env),
+        timers=SYSTEM_TIMERS,
+    )
     pipeline = build_pipeline(
         machine=machine,
         home=process_home,
         now=clock.now,
-        otlp_enabled=lambda: machine_config.view.observability.telemetry_otlp_enabled,
-        otlp_endpoint=lambda: machine_config.view.observability.telemetry_otlp_endpoint,
+        otlp_enabled=lambda: observability.telemetry_otlp_enabled,
+        otlp_endpoint=lambda: observability.telemetry_otlp_endpoint,
         rng=random.SystemRandom(),
     )
     init_gateway_process(
@@ -674,10 +676,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         image=image,
         home=process_home,
     )
-    host = Host.system(environ=machine_config.process_environment())
+    host = Host.system(environ=env)
     local_helper: DesktopHelper | None = (
         helper_client(home=process_home)
-        if machine_config.view.services.permissions_helper_enabled
+        if ServiceSettings.from_environment(env).permissions_helper_enabled
         and permissions_helper_incapability(host=host) is None
         else None
     )
@@ -693,7 +695,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             local_machine=_safe_machine_name(machine),
             user_home=Path.home(),
             source_sha=image.sha,
-            config=from_daemon_settings(machine_config.view.daemon),
+            config=from_daemon_settings(DaemonSettings.from_environment(env)),
             darwin_sqlite=host.platform.system == "darwin",
         )
     )

@@ -1,7 +1,7 @@
 # meiva:note
 # Explicitly owned machine identity and cluster capability values.
 #
-# Composition roots construct `ConfiguredMachineIdentity(config)` in
+# Composition roots construct `ConfiguredMachineIdentity(general)` (a `GeneralSettings`) in
 # `base.cluster.machine.configured` without reading any fields at construction.
 # Each owner caches its own name, capabilities, reachable host and optional
 # description; resetting one owner never changes another. Read-only consumers take
