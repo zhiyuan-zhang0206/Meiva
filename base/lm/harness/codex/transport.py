@@ -32,8 +32,6 @@ from base.log import logger
 
 READ_CHUNK_BYTES = 65536
 
-_EXIT_GRACE_SECONDS = 5.0
-
 # meiva:note
 # A full-history response can carry a thread on one newline-delimited stdout
 # line (39.4 MiB observed before resumes excluded turns), which exceeds
@@ -277,7 +275,7 @@ class StdioAppServer:
 
     # meiva:note
     # The graceful stop (decision 2026-12-18, rule 5): end stdin first, then terminate and kill
-    # only if the app-server outlives each grace. Codex app-server 0.166.0 was recorded exiting
+    # only if the app-server outlives each 5 s grace. Codex app-server 0.166.0 was recorded exiting
     # with status 0 at once on stdin EOF, ending its `unified_exec` commands with it.
     # meiva:link base/lm/harness/docs/background-work.md
     @staticmethod
@@ -290,13 +288,13 @@ class StdioAppServer:
             with contextlib.suppress(OSError, RuntimeError):
                 process.stdin.close()
             with contextlib.suppress(TimeoutError):
-                _ = await asyncio.wait_for(exited.wait(), _EXIT_GRACE_SECONDS)
+                _ = await asyncio.wait_for(exited.wait(), 5.0)
             if exited.is_set():
                 return
         with contextlib.suppress(ProcessLookupError):
             process.terminate()
         try:
-            _ = await asyncio.wait_for(exited.wait(), _EXIT_GRACE_SECONDS)
+            _ = await asyncio.wait_for(exited.wait(), 5.0)
         except TimeoutError:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
