@@ -199,7 +199,7 @@ def test_cutover_refuses_a_config_that_changed_since_the_plan(tmp_path: Path) ->
 
 
 @pytest.mark.requires_host("darwin")
-def test_registry_import_runs_before_activation_and_its_failure_activates_nothing(
+def test_registry_import_and_token_file_migrate_run_before_activation(
     tmp_path: Path,
 ) -> None:
     original = json.dumps(_CONFIG).encode()
@@ -209,7 +209,10 @@ def test_registry_import_runs_before_activation_and_its_failure_activates_nothin
     ok = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
     assert ok.returncode == 0, ok.stderr
     args = (home / "registry-import.args").read_text(encoding="utf-8").splitlines()
-    assert args == [f"-m scripts.host_ops.host_deploy host registry import --home {home}"]
+    assert args == [
+        f"-m scripts.host_ops.host_deploy host registry import --home {home}",
+        f"-m scripts.host_ops.host_deploy host token-file migrate --home {home}",
+    ]
 
     (home / "current").unlink()
     (home / "current").symlink_to("releases/rel-old")

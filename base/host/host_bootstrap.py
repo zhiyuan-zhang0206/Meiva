@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Final
 
 DEFAULT_HOST_PORT: Final[int] = 18281
-# domain-owner-ok: the token file name every provisioned host already has on disk
-LOCAL_TOKEN_FILE_NAME: Final[str] = "owner-local.token"  # noqa: S105 - a file name
+LOCAL_TOKEN_FILE_NAME: Final[str] = "host-local.token"  # noqa: S105 - a file name
 
 
 def default_local_token_file(home: Path) -> Path:

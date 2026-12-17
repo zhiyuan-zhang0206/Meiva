@@ -67,6 +67,9 @@ subcommands; each one's `--help` owns its flags.
   rolling back to a release that predates the registry. `host registry import` runs the
   import every host start already runs; the cutover runs it before activation (see "Cutover steps" in
   `services/agent_runner/agent_host/lifecycle/docs/host-registry.md` in the source checkout).
+- `host token-file migrate` copies a pre-rename host-local token file to its current name before
+  activation; `host token-file finalize` removes the old file after the health check, alongside
+  `host registry shrink` (same "Cutover steps").
 - `web render-plist`, `web stage`, `web activate`, `web rollback` and `web prune` do the
   same for the web UI.
 - `adopt --node <name>` adopts a legacy layout and renders the LaunchAgents; it is a

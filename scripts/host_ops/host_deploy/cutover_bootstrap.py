@@ -166,6 +166,11 @@ import --home "$H" ) > "$H/state/deploy-runs/cutover-$R.registry-import.log" 2>&
   [ -n "$CFG" ] && cp -p "$CB/$CFG" "$H/$CFG"
   finish false "registry import failed; nothing was activated"
 fi
+# It copies the host-local token file to its current name; the old file stays for a rollback.
+if ! ( cd "$H/releases/$R" && ./.venv/bin/python -m scripts.host_ops.host_deploy host token-file \
+migrate --home "$H" ) > "$H/state/deploy-runs/cutover-$R.token-file.log" 2>&1; then
+  [ -n "$CFG" ] && cp -p "$CB/$CFG" "$H/$CFG"; finish false "token-file migrate failed; nothing was activated"
+fi
 install -m 755 "$S/node_entry.py" "$S/web_entry.py" "$H/bin/"
 [ -n "$OLD" ] && flip previous "$OLD"
 flip current "releases/$R"

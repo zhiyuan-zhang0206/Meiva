@@ -79,9 +79,30 @@ On each host, with the new release staged:
    this step itself, after it installs the migrated `host.json` and before it flips
    `current`; a failed import restores `host.json` and activates nothing (its output is in
    `state/deploy-runs/cutover-<release>.registry-import.log`).
-2. Activate the release as usual. Its startup import merges any birth the older release
+2. Migrate the host-local token file with the same interpreter:
+
+   ```bash
+   python -m scripts.host_ops.host_deploy host token-file migrate --home ~/.meiva/host
+   ```
+
+   If the home was provisioned before the rename, this copies its token file to the current
+   `LOCAL_TOKEN_FILE_NAME`, mode `0600`. If `host.json` has a `local_token_file` that names the
+   old file, it is pointed at the new one. The step prints paths only, never the token, and
+   running it again changes nothing. The old file stays, so a rollback to an older release
+   still reads a token. The release reads only the current name, so a home that skips this
+   step fails its health check. `cutover_bootstrap --apply` runs this step right after the
+   import. If it fails, `host.json` is restored and nothing is activated (the output is in
+   `state/deploy-runs/cutover-<release>.token-file.log`).
+3. Activate the release as usual. Its startup import merges any birth the older release
    recorded in the legacy files after step 1.
-3. Once the release is healthy, run `host registry shrink` (below).
+4. Once the release is healthy, run `host registry shrink` (below), then remove the old token
+   file:
+
+   ```bash
+   python -m scripts.host_ops.host_deploy host token-file finalize --home ~/.meiva/host
+   ```
+
+   `finalize` refuses while `host.json` still names the old file or the two files differ.
 
 ## Shrinking host.json
 
