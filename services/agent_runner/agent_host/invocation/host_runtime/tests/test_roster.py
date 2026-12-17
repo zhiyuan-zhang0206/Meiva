@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -155,3 +155,22 @@ def test_agent_host_takes_the_web_upstream_port_from_its_command_line() -> None:
     given = parser.parse_args(["--home", "/h", "--config", "/c", "--web-upstream-port", "18290"])
     assert given.web_upstream_port == 18290
     assert parser.parse_args(["--home", "/h", "--config", "/c"]).web_upstream_port is None
+
+
+def test_native_children_carry_the_system_timezone_not_a_fixed_utc() -> None:
+    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
+        child_timezone_name,
+    )
+    from services.agent_runner.agent_host.invocation.host_runtime.native import (
+        native_child_environment,
+    )
+
+    env = native_child_environment(
+        {"PATH": "/usr/bin"}, node="laptop-air", timezone=child_timezone_name("Asia/Shanghai")
+    )
+    assert env == {
+        "PATH": "/usr/bin",
+        "MEIVA_MACHINE_NAME": "laptop-air",
+        "MEIVA_TIMEZONE": "Asia/Shanghai",
+    }
+    assert child_timezone_name(timezone(timedelta(hours=8))) == "UTC"

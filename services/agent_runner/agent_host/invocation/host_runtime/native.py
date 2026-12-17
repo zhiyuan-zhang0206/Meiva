@@ -295,6 +295,17 @@ def _bind_native_model(
         return None
 
 
+# meiva:note
+# The launch facts every native exec child inherits: the host's stripped environment, this node's
+# name and the system timezone, which is the authority. The host resolved the zone once; the child
+# does not guess one.
+# meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
+def native_child_environment(
+    environ: Mapping[str, str], *, node: str, timezone: str
+) -> dict[str, str]:
+    return {**environ, "MEIVA_MACHINE_NAME": node, "MEIVA_TIMEZONE": timezone}
+
+
 def native_graphs(
     config: NodeConfig,
     *,
@@ -303,6 +314,7 @@ def native_graphs(
     environ: Mapping[str, str],
     rng: random.Random,
     runner_provider_environment: Mapping[str, str],
+    timezone: str,
 ) -> dict[UUID, NativeGraph]:
     entries = [
         entry
@@ -311,11 +323,7 @@ def native_graphs(
     ]
     if not entries:
         return {}
-    environment = {
-        **environ,
-        "MEIVA_MACHINE_NAME": config.node,
-        "MEIVA_TIMEZONE": "UTC",
-    }
+    environment = native_child_environment(environ, node=config.node, timezone=timezone)
     # meiva:note
     # The defaults an agent's unpinned settings fall back to: this environment plus the home's
     # `.env` it names, loaded into the same mapping the children are launched with.

@@ -191,6 +191,14 @@ def build_schedule_environment(
     return schedule_environment
 
 
+# meiva:note
+# The zone name a native child's clock carries: the host's system zone when it has an IANA name.
+# A system zone without one (a bare offset) has no name a child can rebuild, so the child keeps
+# UTC instants and says so in its timestamps rather than guessing a region.
+def child_timezone_name(system_timezone: str | tzinfo) -> str:
+    return system_timezone if isinstance(system_timezone, str) else "UTC"
+
+
 def _browser_listener(
     args: _HostArguments,
     *,
@@ -393,6 +401,7 @@ def main() -> None:
                 runner_provider_environment=(
                     projection if managed else _runner_provider_environment(config, os.environ)
                 ),
+                timezone=child_timezone_name(system_timezone),
             )
         # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
         os.environ.clear()
