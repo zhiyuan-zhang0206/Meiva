@@ -293,6 +293,12 @@ class RuntimeHarnesses:
     def recover_startup(self, agent: UUID) -> bool:
         return self._adapter(agent).recover_startup(agent)
 
+    async def isolate_writer(self, agent: UUID) -> bool:
+        return await self._adapter(agent).isolate_writer(agent)
+
+    def isolate_startup_writer(self, agent: UUID) -> bool:
+        return self._adapter(agent).isolate_startup_writer(agent)
+
     async def reconcile_agy_turn(
         self,
         agent: UUID,

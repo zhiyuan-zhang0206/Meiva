@@ -40,6 +40,20 @@ class HostTurnFailure(StrEnum):
 class HostTurnNotSubmittedError(RuntimeError): ...
 
 
+# meiva:note
+# Three causal routes settle a turn that did not complete normally (five-station decision,
+# Station 2). A refusal before submit raises `HostTurnNotSubmittedError`. A provider that ran the
+# input but whose outcome is unknown (a crash, a transport failure, an unconfirmed stop) raises
+# `HostTurnOutcomeUnknownError`: the host reaps the writer and reconciles from the record. Only our
+# own parser or contract rejecting a provider outcome raises `HostTurnContractError` (or any other
+# unexpected error), which quarantines the turn.
+# meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
+class HostTurnOutcomeUnknownError(RuntimeError): ...
+
+
+class HostTurnContractError(RuntimeError): ...
+
+
 class HostAgyStopWithoutProjectionError(RuntimeError): ...
 
 

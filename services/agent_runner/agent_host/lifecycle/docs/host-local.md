@@ -92,8 +92,37 @@ it. A configuration that omitted the key requires no edit.
 A lifecycle signal closes the incoming listeners and lets already claimed
 turns settle. Work queued before shutdown waits for another host start. Use
 Chat Stop while the host is serving to request cancellation of a specific
-claim. A forced process stop can leave an admitted turn in reconciliation
-after restart.
+claim. See [turn recovery](#turn-recovery) for how an interrupted, crashed or
+unverifiable turn settles.
+
+### Turn recovery
+
+A turn that does not complete normally settles by its cause. Every path first
+isolates the writer: the host retires the Agent's resident providers and reaps
+every provider CLI it recorded for that Agent (in `host_provider_processes`,
+written before the input is submitted), descendants included. The per-turn SDK
+registration ends with the turn. The input is never replayed automatically.
+
+- **Planned stop.** An operator stop, quiesce or SIGTERM settles the turn
+  `failed / interrupted` once the writer is isolated, and the next queued input
+  runs. A shutdown interruption also queues one `system` chat note telling the
+  Agent the turn was interrupted, so its next turn can decide how to continue.
+  A refusal before submit settles `failed / not_submitted`.
+- **Unexpected end.** A provider crash, transport failure or unconfirmed stop
+  during the turn, and a running turn found on daemon startup, settle from the
+  provider record by operation id: `completed` with the backfilled reply when
+  the record holds the terminal result (Claude Code, and Codex when resuming a
+  known session), `failed / interrupted` otherwise. A Native admission settles
+  from a final checkpoint seal, else `failed / interrupted`.
+- **Contract error.** When our own parser or contract rejects a provider
+  outcome (a completed turn whose record cannot be verified, or any unexpected
+  host error), the turn is quarantined as `reconciliation_required /
+  execution_uncertain` with an `ALERT` error log. Only that Agent's new turns
+  wait. A writer that survives the reap quarantines the turn the same way.
+
+Resolve a quarantined turn with `/host-local/reconcile` ("retry parse and adopt
+the reply") or `/host-local/settle` (`meiva agents settle`, "confirm interrupted
+and unlock"), which also covers Native and generation-0 turns.
 
 ### Per-Agent runtime policy
 
@@ -333,12 +362,10 @@ turn returns 404. A mismatched generation returns 409. A transferred or frozen
 host refuses the request.
 
 A repeated stop request reports the same durable flag and the current status.
-A verified completed result wins a race with the stop. Otherwise the recorded
-turn requires reconciliation when execution may have started. The host retains
-its committed inbox receipt and waits for reconciliation before launching the
-next turn. A daemon restart preserves the stop request and applies the
-ordinary cold recovery fence. Provider timeout and graceful shutdown follow
-their existing paths.
+A verified completed result wins a race with the stop. Otherwise the turn
+settles `failed / interrupted` once its writer is isolated, and the next input
+runs; see [turn recovery](#turn-recovery). A daemon restart preserves the stop
+request and applies startup recovery.
 
 The loopback host API lets an operator check a fenced Codex or Claude turn
 against the native record retained on that host. Preview with `dry_run: true`
