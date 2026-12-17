@@ -493,7 +493,7 @@ async def _run_schedules[Owner: UUID | str](
         except (AgentFrozenError, NotCurrentHostError, HostScheduleConfigurationError) as exc:
             issue = str(exc)
             if issue != last_error:
-                _log.warning("Owner-local schedules paused for %s: %s", owner, issue)
+                _log.warning("Local schedules paused for owner %s: %s", owner, issue)
                 last_error = issue
         with suppress(TimeoutError):
             _ = await asyncio.wait_for(stop.wait(), timeout=poll_s)

@@ -115,7 +115,7 @@ def _now() -> datetime:
     return datetime(2026, 12, 14, tzinfo=UTC)
 
 
-def _owner(path: Path) -> HostLocalWrites:
+def _host(path: Path) -> HostLocalWrites:
     (path / str(AGENT)).mkdir(exist_ok=True)
     genesis = signed_membership()
     log = MembershipLog(
@@ -207,7 +207,7 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
     tmp_path: Path, side: str
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     receipt = writes.accept(_inbound("Recover this public reply")).receipt
@@ -237,7 +237,7 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
         provider,
         user_delivery_mode="prefix",
     )
-    reopened = _owner(home)
+    reopened = _host(home)
     adapter = HostHarnessAdapter({AGENT: config}, reopened, clock=system_clock())
 
     async def execute_next(turn: HostTurnInput) -> HostTurnResult:
@@ -278,7 +278,7 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
 async def _seed(
     path: Path, *, legacy: bool = True
 ) -> tuple[HostLocalWrites, AgyTurnInterruption, DeliveryReceipt]:
-    writes = _owner(path)
+    writes = _host(path)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     if legacy:
@@ -367,7 +367,7 @@ async def test_offline_interruption_preserves_receipt_and_resumes_only_new_input
     with pytest.raises(ValueError, match="latest unresolved"):
         _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
 
-    reopened = _owner(tmp_path)
+    reopened = _host(tmp_path)
     _assert_reopened_journal(reopened)
     assert (
         reopened.accept(_inbound("submission whose outcome is unknown")).receipt == previous_receipt
@@ -384,7 +384,7 @@ async def test_offline_interruption_preserves_receipt_and_resumes_only_new_input
 async def test_automatic_interruption_preserves_legacy_work_and_timing(
     tmp_path: Path, upgrade_blocked: bool
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
@@ -456,7 +456,7 @@ def _assert_reopened_journal(writes: HostLocalWrites) -> None:
 @pytest.mark.parametrize(
     ("update", "error"),
     [
-        ({"generation": 1}, "writable Owner generation"),
+        ({"generation": 1}, "writable Host generation"),
         ({"writer": OTHER_AGENT}, "writer and confirmed session"),
         ({"writer_inbox_id": 2}, "writer and confirmed session"),
         ({"session_id": "different-session"}, "writer and confirmed session"),
@@ -538,10 +538,10 @@ async def test_concurrent_maintenance_settles_once(tmp_path: Path) -> None:
     writes, request, _ = await _seed(tmp_path)
     other = replace(writes, node=replace(writes.node, commit_gate=Lock()))
 
-    def interrupt(owner: HostLocalWrites) -> HostTurnStatus | None:
+    def interrupt(host: HostLocalWrites) -> HostTurnStatus | None:
         try:
             return interrupt_unknown_agy_turn(
-                owner, request, verify_isolation=_verify_isolation
+                host, request, verify_isolation=_verify_isolation
             ).status
         except ValueError as error:
             assert "latest unresolved" in str(error)
@@ -650,7 +650,7 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
     tmp_path: Path, retired_on_restart: bool
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     first = writes.accept(_inbound("first turn crash before completing")).receipt

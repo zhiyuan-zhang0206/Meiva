@@ -63,7 +63,7 @@ class _Directory:
         del agent
 
 
-def _owner(home: Path, machine: str) -> HostLocalWrites:
+def _host(home: Path, machine: str) -> HostLocalWrites:
     directory = home / "agents"
     directory.mkdir(parents=True)
     genesis = signed_membership()
@@ -86,8 +86,8 @@ def _owner(home: Path, machine: str) -> HostLocalWrites:
 
 
 def _peers(tmp_path: Path) -> tuple[MachineSchedulePeer, MachineSchedulePeer]:
-    source = _owner(tmp_path / "source", "mini")
-    target = _owner(tmp_path / "target", "air")
+    source = _host(tmp_path / "source", "mini")
+    target = _host(tmp_path / "target", "air")
     (target.node.agent_state_dir / str(AGENT)).mkdir()
     target.activate(AGENT, (signed_origin("air"),))
     definition = HostScheduleDefinition(

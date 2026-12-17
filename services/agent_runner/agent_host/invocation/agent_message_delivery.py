@@ -264,7 +264,7 @@ class AgentMessageDelivery:
                 ):
                     raise AgentFrozenError(f"agent {source} is frozen for transfer")
                 if not state.writable:
-                    raise NotCurrentHostError(f"agent {source} has no active local owner")
+                    raise NotCurrentHostError(f"agent {source} has no active local host")
                 if write:
                     install_outbox(conn)
                 yield conn, trust, state.placement.generation

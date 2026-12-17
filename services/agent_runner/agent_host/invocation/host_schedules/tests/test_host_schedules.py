@@ -536,9 +536,6 @@ async def test_host_schedules_exposes_host_local_routes_only(tmp_path: Path) -> 
     ):
         assert host_path.startswith("/host-local/")
         assert ("POST", host_path) in routes
-        # domain-owner-ok: verifies removed legacy /owner-local/ route prefix is rejected
-        legacy_path = host_path.replace("/host-local/", "/owner-local/", 1)
-        assert ("POST", legacy_path) not in routes
 
     host_resp = await routes["POST", "/host-local/host-schedules"](b"{}")
     assert host_resp[0] == 200

@@ -32,7 +32,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 
-def test_owner_work_steps_are_scoped_ordered_and_durable(tmp_path: Path) -> None:
+def test_host_work_steps_are_scoped_ordered_and_durable(tmp_path: Path) -> None:
     database = tmp_path / "agent.db"
     first = TimelineItem(item_id="call", kind="agent_code", payload="query", activity_pending=True)
     finished = first.model_copy(update={"activity_pending": None})
@@ -56,7 +56,7 @@ def test_owner_work_steps_are_scoped_ordered_and_durable(tmp_path: Path) -> None
         assert read_work_steps(conn, 5, [21]) == {}
 
 
-def test_owner_work_steps_sort_by_ordinal_and_migrate_legacy_table(tmp_path: Path) -> None:
+def test_host_work_steps_sort_by_ordinal_and_migrate_legacy_table(tmp_path: Path) -> None:
     database = tmp_path / "legacy.db"
     thought = TimelineItem(item_id="thought", kind="agent_reasoning", payload="Plan")
     tool = TimelineItem(item_id="tool", kind="agent_code", payload="ls", activity_pending=True)

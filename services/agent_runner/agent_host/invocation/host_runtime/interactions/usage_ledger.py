@@ -222,7 +222,7 @@ def _decode_turn(row: object) -> HostTurnRecord:
                 None if raw_failure is None else HostTurnFailure(raw_failure),
             )
         case _:
-            raise ValueError("malformed owner turn journal row")
+            raise ValueError("malformed host turn journal row")
 
 
 def earliest_activity_time(conn: Connection) -> datetime | None:

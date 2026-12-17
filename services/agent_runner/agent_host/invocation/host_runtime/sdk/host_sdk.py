@@ -317,7 +317,7 @@ class HostSDKServer:
             parent.pid == self._owner.pid and self._owner.birth_matches(parent)
             for parent in process.parents()
         ):
-            raise UnverifiedCallerError("SDK process is outside this owner")
+            raise UnverifiedCallerError("SDK process is outside this host")
         return owned
 
     @contextmanager
@@ -364,7 +364,7 @@ class HostSDKServer:
         if not sdk_allowed(launch.disabled, "agents.send_message"):
             return HostSDKRefusal(reason="unauthorized")
         if self._delivery is None:
-            raise NotCurrentHostError("This owner has no agent delivery configured")
+            raise NotCurrentHostError("This host has no agent delivery configured")
         target = request.target
         if isinstance(target, int):
             resolved = self._resolve_agent_number(target)
@@ -698,7 +698,7 @@ class HostSDKServer:
     def _require_active(self, launch: LaunchSession) -> None:
         with self._writes.local_turn_transaction(launch.agent, write=False) as (conn, state):
             if not state.writable:
-                raise NotCurrentHostError("Provider tools require the active local owner")
+                raise NotCurrentHostError("Provider tools require the active local host")
             self._require_registered(launch, conn, state.placement.generation)
 
     def _require_registered(
@@ -708,7 +708,7 @@ class HostSDKServer:
         if self._launched.get(launch.process.pid) is not launch:
             raise UnverifiedCallerError("Provider process no longer has a live SDK registration")
         if generation != launch.generation:
-            raise NotCurrentHostError("Provider tool belongs to a superseded owner")
+            raise NotCurrentHostError("Provider tool belongs to a superseded host")
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:

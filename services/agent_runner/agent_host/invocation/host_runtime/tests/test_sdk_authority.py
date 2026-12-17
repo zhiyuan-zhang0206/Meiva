@@ -94,7 +94,7 @@ class _Wake:
         assert agent == AGENT
 
 
-def _owner(home: Path, *, pending: bool = True) -> HostLocalWrites:
+def _host(home: Path, *, pending: bool = True) -> HostLocalWrites:
     (home / str(AGENT)).mkdir()
     (home / "run").mkdir()
     genesis = signed_membership()
@@ -119,8 +119,8 @@ def _owner(home: Path, *, pending: bool = True) -> HostLocalWrites:
     return writes
 
 
-async def test_empty_owner_turn_scan_leaves_journal_uninitialized(tmp_path: Path) -> None:
-    writes = _owner(tmp_path.resolve(), pending=False)
+async def test_empty_host_turn_scan_leaves_journal_uninitialized(tmp_path: Path) -> None:
+    writes = _host(tmp_path.resolve(), pending=False)
 
     async def unexpected(_turn: HostTurnInput) -> HostTurnResult:
         pytest.fail("an empty inbox cannot launch work")
@@ -136,7 +136,7 @@ async def test_empty_owner_turn_scan_leaves_journal_uninitialized(tmp_path: Path
 
 def test_cold_provision_preserves_committed_legacy_aliases(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     genesis = signed_membership()
     config = NodeConfig(
         node="mini",
@@ -178,7 +178,7 @@ def test_native_original_identity_requires_its_alias_and_local_checkpoint_custod
     tmp_path: Path, state: str
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     genesis = signed_membership()
     origin = signed_origin()
     cut = "a" * 64
@@ -273,7 +273,7 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
 
     async def execute(request: HostTurnInput) -> HostTurnResult:
@@ -322,7 +322,7 @@ async def test_workspace_reads_require_a_current_claim_and_consume_individual_pe
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     content, supplement = b"pinned primary text", b"pinned supplement"
     _ = (home / "primary.txt").write_bytes(content)
     _ = (home / "supplement.txt").write_bytes(supplement)
@@ -434,7 +434,7 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
 
     async def execute(request: HostTurnInput) -> HostTurnResult:
@@ -493,7 +493,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     entered: asyncio.Queue[HostTurnInput] = asyncio.Queue()
 
     async def execute(request: HostTurnInput) -> HostTurnResult:
@@ -552,7 +552,7 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
 
 def test_second_provision_writes_nothing(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     genesis = signed_membership()
     cut = "a" * 64
     payload = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])

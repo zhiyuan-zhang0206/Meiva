@@ -266,7 +266,7 @@ async def _timeline_reply(
         return await turns.read_reply(agent, turn.inbox_id, authorize=authorize), False
     except (LookupError, ValueError, OSError, RuntimeError) as error:
         _log.warning(
-            "Owner reply evidence unavailable for agent %s: %s", agent, type(error).__name__
+            "Host reply evidence unavailable for agent %s: %s", agent, type(error).__name__
         )
         return None, True
 
@@ -410,7 +410,7 @@ async def _lookup_sender_by_origin(
     try:
         return await asyncio.to_thread(lookup, sender)
     except (OSError, SQLiteError) as error:
-        _log.warning("Owner timeline sender metadata unavailable: %s", type(error).__name__)
+        _log.warning("Host timeline sender metadata unavailable: %s", type(error).__name__)
         return None, None
 
 

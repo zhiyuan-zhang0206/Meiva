@@ -54,7 +54,7 @@ class _Wake:
         assert agent == AGENT
 
 
-def _owner(home: Path) -> HostLocalWrites:
+def _host(home: Path) -> HostLocalWrites:
     (home / str(AGENT)).mkdir()
     (home / "run").mkdir()
     genesis = signed_membership()
@@ -162,7 +162,7 @@ async def _settled_turn(
 
 async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         steps = HostSteps(writes, lambda: _NOW)
@@ -185,7 +185,7 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
 
 async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         steps = HostSteps(writes, lambda: _NOW)
@@ -212,7 +212,7 @@ async def test_each_input_to_a_registered_process_gets_its_own_workspace_reads(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     content = b"pinned primary text"
     _ = (home / "primary.txt").write_bytes(content)
     config = replace(

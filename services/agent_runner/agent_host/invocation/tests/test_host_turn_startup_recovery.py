@@ -54,7 +54,7 @@ def _now() -> datetime:
     return datetime(2026, 12, 14, tzinfo=UTC)
 
 
-def _owner(path: Path) -> HostLocalWrites:
+def _host(path: Path) -> HostLocalWrites:
     (path / str(AGENT)).mkdir(exist_ok=True)
     genesis = signed_membership()
     log = MembershipLog(
@@ -123,7 +123,7 @@ def _append_claude_closed_turn(
 
 async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     first = writes.accept(_inbound("Interrupted before completion")).receipt
@@ -150,7 +150,7 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
         user_delivery_mode="prefix",
     )
     observed: list[HostTurnStatus] = []
-    reopened = _owner(home)
+    reopened = _host(home)
     adapter = HostHarnessAdapter({AGENT: config}, reopened, clock=system_clock())
 
     async def complete_turn(turn: HostTurnInput) -> HostTurnResult:
@@ -208,7 +208,7 @@ async def test_startup_recovery_ignores_execution_uncertain_and_clears_legacy_da
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
-    writes = _owner(home)
+    writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     legacy = writes.accept(_inbound("Legacy daemon restart")).receipt

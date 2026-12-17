@@ -93,7 +93,7 @@ def _text_column(row: object) -> str:
         case (str() as value,):
             return value
         case _:
-            raise ValueError("Invalid persisted Owner question")
+            raise ValueError("Invalid persisted Host question")
 
 
 def _receipt(
@@ -160,7 +160,7 @@ class HostQuestions:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             generation = state.placement.generation
             if not state.writable:
-                raise NotCurrentHostError("Questions require the current writable Owner")
+                raise NotCurrentHostError("Questions require the current writable Host")
             authorize(conn, generation)
             _ = migrate_agent_db(conn)
             _ = conn.execute(_SCHEMA)
@@ -178,7 +178,7 @@ class HostQuestions:
                 )
                 identifier = insert.lastrowid
                 if identifier is None:
-                    raise RuntimeError("Owner question did not receive an id")
+                    raise RuntimeError("Host question did not receive an id")
                 question = PendingQuestion(
                     id=identifier,
                     created_at=created_at,
@@ -198,7 +198,7 @@ class HostQuestions:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             generation = state.placement.generation
             if not state.writable:
-                raise NotCurrentHostError("Questions require the current writable Owner")
+                raise NotCurrentHostError("Questions require the current writable Host")
             authorize(conn, generation)
             if not any(item.id == question_id for item in _open(conn, generation)):
                 row = (
@@ -243,7 +243,7 @@ class HostQuestions:
         ):
             generation = state.placement.generation
             if not state.writable:
-                raise NotCurrentHostError("Question answers require the current writable Owner")
+                raise NotCurrentHostError("Question answers require the current writable Host")
             _ = migrate_agent_db(conn)
             _ = conn.execute(_OPERATIONS)
             previous = _receipt(conn, generation, "answer", key, digest)

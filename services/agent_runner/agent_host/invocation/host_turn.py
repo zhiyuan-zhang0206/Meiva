@@ -51,7 +51,7 @@ from services.agent_runner.agent_host.invocation.host_turn_recovery import (
     stage_restart_note,
 )
 from services.agent_runner.agent_host.invocation.host_turn_replay import (
-    OwnerWorkOutput,
+    HostWorkOutput,
     Replay,
     SettledReplayCache,
     replay_key,
@@ -136,8 +136,8 @@ class HostTurnExecutor:
     execute: Callable[[HostTurnInput], Awaitable[HostTurnResult]]
     now: Callable[[], datetime]
     resolve_reply: Callable[[UUID, HostTurnResult], Awaitable[str]] | None = None
-    resolve_work_steps: Callable[[UUID, HostTurnResult, str], OwnerWorkOutput | None] | None = (
-        field(default=None, kw_only=True)
+    resolve_work_steps: Callable[[UUID, HostTurnResult, str], HostWorkOutput | None] | None = field(
+        default=None, kw_only=True
     )
     resolve_input_timestamp: Callable[[UUID, HostTurnResult, str], str | None] | None = field(
         default=None, kw_only=True
@@ -226,7 +226,7 @@ class HostTurnExecutor:
             failure = HostTurnFailure.NOT_SUBMITTED
             return replace(running, status=HostTurnStatus.FAILED, failure_reason=failure), False
         except HostAgyStopWithoutProjectionError as error:
-            logger.warning("Owner-local turn {}: {}", running.inbox_operation_id, error)
+            logger.warning("Host-local turn {}: {}", running.inbox_operation_id, error)
             return interrupted(running), False
         except HostTurnOutcomeUnknownError as error:
             logger.warning("Turn {} outcome is unknown: {}", running.inbox_operation_id, error)
@@ -288,10 +288,10 @@ class HostTurnExecutor:
                 raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
             record = read_turn(conn, inbox_id) if has_turn_schema(conn) else None
             if record is None:
-                raise HostTurnNotFoundError("owner turn has no matching claim")
+                raise HostTurnNotFoundError("host turn has no matching claim")
             _validate_claim(conn, agent, record, current_generation=state.placement.generation)
             if generation != record.generation or generation != state.placement.generation:
-                raise HostTurnGenerationMismatchError("owner turn belongs to another generation")
+                raise HostTurnGenerationMismatchError("host turn belongs to another generation")
             foreground = _foreground_claim(conn, record)
             already_requested = foreground.cancel_requested
             foreground = record_cancel_request(conn, foreground)
@@ -360,7 +360,7 @@ class HostTurnExecutor:
                     case (int() as stopped_inbox_id,):
                         result, stopped = True, read_turn(conn, stopped_inbox_id)
                     case _:
-                        raise ValueError("owner interrupt receipt has no original outcome")
+                        raise ValueError("host interrupt receipt has no original outcome")
         if accepted.inserted:
             self._notify_timeline(request.agent, accepted.receipt.generation)
         self.writes.waker.wake(request.agent)
@@ -446,7 +446,7 @@ class HostTurnExecutor:
                 or current.inbox_id != inbox_id
                 or current.status is not HostTurnStatus.RECONCILIATION_REQUIRED
             ):
-                raise LookupError("no unresolved owner turn matches the inbox cursor")
+                raise LookupError("no unresolved host turn matches the inbox cursor")
             _validate_claim(conn, agent, current, current_generation=state.placement.generation)
             if has_native_admission(conn, inbox_id):
                 raise ValueError("An admitted Native turn requires checkpoint reconciliation")
@@ -533,7 +533,7 @@ class HostTurnExecutor:
             or type(limit) is not int
             or not 0 < limit <= _INBOX_PAGE_SIZE
         ):
-            raise ValueError("invalid owner turn page")
+            raise ValueError("invalid host turn page")
         with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
             state,
@@ -574,7 +574,7 @@ class HostTurnExecutor:
                 self._replay_cache.put(key, Replay(timestamp=(timestamp,)))
             return timestamp
         except (LookupError, OSError, RuntimeError, ValueError) as error:
-            logger.debug("Owner input timestamp evidence is unavailable: {}", type(error).__name__)
+            logger.debug("Host input timestamp evidence is unavailable: {}", type(error).__name__)
             return None
 
     def _recheck_timeline_input(
@@ -590,7 +590,7 @@ class HostTurnExecutor:
 
     async def replay_timeline_work(
         self, agent: UUID, turn: HostTurnRecord, *, authorize: HostScopeCheck
-    ) -> OwnerWorkOutput | None:
+    ) -> HostWorkOutput | None:
         resolve, result = self.resolve_work_steps, turn.result
         if resolve is None or result is None:
             return None
@@ -603,7 +603,7 @@ class HostTurnExecutor:
                 else await asyncio.to_thread(resolve, agent, result, turn.inbox_operation_id)
             )
         except (LookupError, OSError, RuntimeError, ValueError) as error:
-            logger.debug("Owner work evidence is unavailable: {}", type(error).__name__)
+            logger.debug("Host work evidence is unavailable: {}", type(error).__name__)
             return None
         if output is not None:
             await asyncio.to_thread(self._recheck_timeline_work, agent, turn, authorize)
@@ -670,7 +670,7 @@ class HostTurnExecutor:
     ) -> HostTurnRecord:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if state.placement.generation != running.generation:
-                raise NotCurrentHostError("turn claim belongs to a superseded owner generation")
+                raise NotCurrentHostError("turn claim belongs to a superseded host generation")
             _require_claim_receipt(conn, agent, running)
             committed = read_turn(conn, running.inbox_id)
             if (
@@ -736,7 +736,7 @@ class HostTurnExecutor:
     ) -> None:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if state.placement.generation != foreground.generation or not state.writable:
-                raise NotCurrentHostError("Steered input belongs to another owner generation")
+                raise NotCurrentHostError("Steered input belongs to another host generation")
             root = read_turn(conn, foreground.inbox_id)
             if root is None or root.status is not HostTurnStatus.RUNNING:
                 raise NotCurrentHostError("Steered input no longer has a running foreground")

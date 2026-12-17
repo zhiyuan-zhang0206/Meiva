@@ -126,7 +126,7 @@ def insert_inbound(
         case (int() as inbox_id,):
             pass
         case _:
-            raise RuntimeError("owner inbox insert did not return an id")
+            raise RuntimeError("host inbox insert did not return an id")
     receipt = DeliveryReceipt(
         request.agent, generation, request.principal, request.operation_key, digest, inbox_id
     )

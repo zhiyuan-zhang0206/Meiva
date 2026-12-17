@@ -70,7 +70,7 @@ def _tool_options(config: BridgeConfig, option_fields: Collection[str]) -> dict[
 # binary. `thinking` rides only when the option class has the field at all — Python's own
 # Claude Code SDK takes it, while a test double that models the older option set would reject
 # it. Everything else is the boundary this adapter promises the CLI: the model's full id, the
-# workspace as the CLI's cwd, the capability list, optional Owner-approved MCP tools,
+# workspace as the CLI's cwd, the capability list, optional host-approved MCP tools,
 # partial messages on, `replay-user-messages` so every input is echoed with its uuid (the
 # acknowledgement the adapter rests on; an SDK that cannot pass it is refused), and the allowlisted
 # child environment.

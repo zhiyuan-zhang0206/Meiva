@@ -188,7 +188,7 @@ class HistoryReferences:
             or placement.machine != node
             or len(entries) != len(manifest.entries)
         ):
-            raise ValueError("the approved references do not match this agent and owner")
+            raise ValueError("the approved references do not match this agent and host")
         return cls(manifest, placement, euid, entries)
 
     def reply(self, conn: Connection, publication_id: int, key: bytes, mode: str) -> str | None:

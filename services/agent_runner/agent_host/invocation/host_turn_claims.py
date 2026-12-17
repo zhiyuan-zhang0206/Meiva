@@ -45,7 +45,7 @@ def require_running_claim(conn: Connection, request: HostTurnInput) -> HostTurnR
         or not claim.matches(request.inbound.receipt)
         or read_inbound_fact(conn, receipt.agent, receipt.inbox_id) != request.inbound
     ):
-        raise NotCurrentHostError("No matching owner turn claim")
+        raise NotCurrentHostError("No matching host turn claim")
     return claim
 
 
@@ -88,7 +88,7 @@ def require_claim_receipt(conn: Connection, agent: UUID, claim: HostTurnRecord) 
     """Verify the claim still matches its authoritative inbox receipt."""
     fact = read_inbound_fact(conn, agent, claim.inbox_id)
     if fact is None or not claim.matches(fact.receipt):
-        raise ValueError("owner turn no longer matches its accepted inbox receipt")
+        raise ValueError("host turn no longer matches its accepted inbox receipt")
 
 
 def validate_claim(
@@ -96,7 +96,7 @@ def validate_claim(
 ) -> None:
     """Verify a claim's host generation and inbox receipt match local authority."""
     if claim.generation > current_generation:
-        raise ValueError("owner turn was claimed by an uncommitted generation")
+        raise ValueError("host turn was claimed by an uncommitted generation")
     require_claim_receipt(conn, agent, claim)
 
 
@@ -121,7 +121,7 @@ def claim_input(conn: Connection, agent: UUID, generation: int) -> HostTurnInput
     if fact is None:
         return None
     if fact.receipt.generation > generation:
-        raise ValueError("inbox receipt belongs to a future owner generation")
+        raise ValueError("inbox receipt belongs to a future host generation")
     previous = current if current is not None and current.result else None
     if previous is None and existing:
         previous = latest_completed(conn)

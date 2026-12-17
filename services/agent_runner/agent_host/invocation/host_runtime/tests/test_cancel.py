@@ -66,7 +66,7 @@ class _Wake:
         assert agent == AGENT
 
 
-def _owner(directory: Path) -> HostLocalWrites:
+def _host(directory: Path) -> HostLocalWrites:
     (directory / str(AGENT)).mkdir()
     genesis = signed_membership()
     log = MembershipLog(
@@ -107,8 +107,8 @@ def _reply(text: str) -> HostTurnResult:
     )
 
 
-async def test_user_cancel_matches_only_the_explicit_claim_and_owner(tmp_path: Path) -> None:
-    writes = _owner(tmp_path)
+async def test_user_cancel_matches_only_the_explicit_claim_and_host(tmp_path: Path) -> None:
+    writes = _host(tmp_path)
     first, queued = _submit(writes, "running"), _submit(writes, "queued")
     launched = Event()
     clean_exit = Event()
@@ -159,7 +159,7 @@ async def test_user_cancel_matches_only_the_explicit_claim_and_owner(tmp_path: P
 
 
 async def test_operator_stop_quarantines_when_the_writer_survives(tmp_path: Path) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     first, queued = _submit(writes, "running"), _submit(writes, "queued")
     launched = Event()
 
@@ -184,7 +184,7 @@ async def test_operator_stop_quarantines_when_the_writer_survives(tmp_path: Path
 async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_alone(
     tmp_path: Path,
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     first, second = _submit(writes, "first"), _submit(writes, "second")
     first_launched, second_launched, finish_second = Event(), Event(), Event()
 
@@ -226,7 +226,7 @@ async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_al
 async def test_cold_recovery_preserves_the_request_after_lost_stop_confirmation(
     tmp_path: Path,
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     first, second = _submit(writes, "interrupted"), _submit(writes, "next")
     launched, interrupted = Event(), Event()
 
@@ -260,7 +260,7 @@ async def test_cold_recovery_preserves_the_request_after_lost_stop_confirmation(
 
 
 async def test_local_reconciliation_previews_then_settles_without_replay(tmp_path: Path) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     first, queued = _submit(writes, "uncertain"), _submit(writes, "queued")
     attempts: list[int] = []
 
@@ -326,7 +326,7 @@ async def test_local_reconciliation_previews_then_settles_without_replay(tmp_pat
 async def test_operator_enqueue_wakes_chat_watch_behind_existing_turn(
     tmp_path: Path, fenced: bool
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     first = _submit(writes, "first")
     launched, finish = Event(), Event()
     watch = LiveChatWatch([AGENT], "a" * 32)
@@ -399,7 +399,7 @@ def publish_timeline_head(watch: LiveChatWatch, agent: UUID, generation: int) ->
 async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
     tmp_path: Path, native_start: bool
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     _ = _submit(writes, "legacy completed work")
     publication = _now() + timedelta(seconds=10)
     start = (_now() + timedelta(seconds=3)).isoformat()
@@ -459,7 +459,7 @@ async def test_legacy_completed_turn_uses_replayed_work_and_publication_time(
 async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns(
     tmp_path: Path,
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
 
     async def execute(_turn: HostTurnInput) -> HostTurnResult:
         return _reply("completed")
@@ -536,7 +536,7 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
 async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settlement(
     tmp_path: Path,
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     inbox = _submit(writes, "Start")
     recorded = Event()
     finish = Event()
@@ -614,7 +614,7 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
 async def test_timeline_wire_resolves_queued_agent_sender(
     tmp_path: Path, label: str | None
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     sender = OriginPrincipal(f"agent:{AGENT}")
 
     async def execute(_turn: HostTurnInput) -> HostTurnResult:
@@ -658,13 +658,13 @@ async def _take_steered(turn: HostTurnInput) -> HostTurnInput:
 
 
 @pytest.mark.parametrize("end", ["complete", "cancel", "restart"])
-async def test_owner_offers_peer_chat_while_the_first_provider_turn_is_held(
+async def test_host_offers_peer_chat_while_the_first_provider_turn_is_held(
     tmp_path: Path, end: str
 ) -> None:
     wakes = QueueWake(asyncio.get_running_loop())
     wake, stop = wakes.register(AGENT), Event()
-    owner = replace(_owner(tmp_path), waker=wakes)
-    first = _submit(owner, "hold the running turn")
+    host = replace(_host(tmp_path), waker=wakes)
+    first = _submit(host, "hold the running turn")
     started, delivered, release = Event(), Event(), Event()
     attempts: list[int] = []
 
@@ -684,14 +684,14 @@ async def test_owner_offers_peer_chat_while_the_first_provider_turn_is_held(
         turn.steering.results.update({keys[0]: silent, keys[1]: silent, keys[2]: answer})
         return silent
 
-    turns = HostTurnExecutor(owner, execute, _now)
-    harness = HostHarnessAdapter({}, owner, clock=system_clock())
+    turns = HostTurnExecutor(host, execute, _now)
+    harness = HostHarnessAdapter({}, host, clock=system_clock())
     worker = create_task(run_inbox(turns, harness, AGENT, wake, stop))
     try:
         async with asyncio.timeout(5):
             _ = await started.wait()
-            second = _peer_chat(owner, "add a second request")
-            third = _peer_chat(owner, "and one more request")
+            second = _peer_chat(host, "add a second request")
+            third = _peer_chat(host, "and one more request")
             _ = await delivered.wait()
             assert attempts == [first]
             assert await turns.run_next(AGENT) is None
@@ -736,10 +736,10 @@ async def _end_steering_fixture(
     return turns
 
 
-async def test_boundary_refusal_releases_the_original_receipt_for_the_next_owner_turn(
+async def test_boundary_refusal_releases_the_original_receipt_for_the_next_host_turn(
     tmp_path: Path,
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     first, second = _submit(writes, "running"), _peer_chat(writes, "arrived at the boundary")
     wake = Event()
     refused: list[str] = []
@@ -770,7 +770,7 @@ async def test_boundary_refusal_releases_the_original_receipt_for_the_next_owner
 async def test_quiesce_fences_new_claims_and_shutdown_settles_the_running_turn(
     tmp_path: Path,
 ) -> None:
-    writes = _owner(tmp_path)
+    writes = _host(tmp_path)
     first, queued = _submit(writes, "running"), _submit(writes, "queued")
     launched = Event()
     attempts: list[int] = []

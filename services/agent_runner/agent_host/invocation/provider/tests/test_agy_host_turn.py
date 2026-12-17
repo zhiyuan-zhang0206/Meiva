@@ -308,7 +308,7 @@ async def _run(
 
 
 @pytest.mark.parametrize("allows_images", [True, False])
-async def test_antigravity_owner_pins_reply_bytes_across_a_new_process(
+async def test_antigravity_host_pins_reply_bytes_across_a_new_process(
     tmp_path: Path, allows_images: bool
 ) -> None:
     root = tmp_path.resolve()
@@ -346,7 +346,7 @@ async def test_antigravity_owner_pins_reply_bytes_across_a_new_process(
 
 
 @pytest.mark.parametrize("call_count", [1, 129])
-async def test_antigravity_owner_requires_current_projection_and_seals_multi_step_turn(
+async def test_antigravity_host_requires_current_projection_and_seals_multi_step_turn(
     tmp_path: Path,
     call_count: int,
 ) -> None:
@@ -413,7 +413,7 @@ def _assert_recovered_work(root: Path, verified: AgyHostRecord, call_count: int)
     ("scenario", "status", "text"),
     [("blank", None, ""), ("reject-tool", "permission_denied", "reply 1: fixture text")],
 )
-async def test_antigravity_owner_settles_proven_non_reply_or_tool_denial(
+async def test_antigravity_host_settles_proven_non_reply_or_tool_denial(
     tmp_path: Path, scenario: str, status: str | None, text: str
 ) -> None:
     root = tmp_path.resolve()

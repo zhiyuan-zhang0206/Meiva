@@ -131,7 +131,7 @@ async def serve_workspace_reads(client: HostSDKClient, names: tuple[str, ...]) -
             )
         return CallToolResult(content=[TextContent(type="text", text=content)])
 
-    server: Server[None] = Server("owner-workspace", on_list_tools=list_tools, on_call_tool=call)
+    server: Server[None] = Server("host-workspace", on_list_tools=list_tools, on_call_tool=call)
     async with stdio_server() as (read, write):
         await server.run(read, write, server.create_initialization_options())
 

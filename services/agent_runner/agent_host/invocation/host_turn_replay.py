@@ -12,13 +12,13 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 
-type OwnerWorkOutput = tuple[str | None, tuple[TimelineItem, ...]]
+type HostWorkOutput = tuple[str | None, tuple[TimelineItem, ...]]
 type ReplayKey = tuple[UUID, int, int, str, HostTurnResult]
 
 
 @dataclass(frozen=True, slots=True)
 class Replay:
-    work: OwnerWorkOutput | None = None
+    work: HostWorkOutput | None = None
     reply: str | None = None
     timestamp: tuple[str | None] | None = None
 

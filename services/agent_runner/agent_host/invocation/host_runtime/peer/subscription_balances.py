@@ -514,7 +514,7 @@ def _query_codex_rate_limits(
                     "jsonrpc": "2.0",
                     "id": 1,
                     "method": "initialize",
-                    "params": {"clientInfo": {"name": "meiva-owner-status", "version": "1.0"}},
+                    "params": {"clientInfo": {"name": "meiva-host-status", "version": "1.0"}},
                 }
             )
             _ = proc.stdin.write((init_req + "\n").encode("utf-8"))

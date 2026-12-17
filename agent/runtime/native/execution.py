@@ -14,7 +14,7 @@ no host state.
 
 When a graph-level no-progress timeout is configured, it measures silence.
 LangGraph node entry, completed LLM steps and streamed LLM chunks update the
-progress clock. Owner-local Native leaves this timeout disabled. Explicit
+progress clock. Host-local Native leaves this timeout disabled. Explicit
 stop delivery and bounded cancellation unwind are shared by both policies.
 """
 

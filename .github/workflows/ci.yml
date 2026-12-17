@@ -2662,7 +2662,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/uv-sync
-      - name: Exercise the Node gateway with its owner process fixtures
+      - name: Exercise the Node gateway with its host process fixtures
         id: pytest-node
         run: .venv/bin/python -m pytest -q tests/integration/browser_http/test_node*.py services/agent_runner/browser_http/tests/test_node*.py -p no:tests.fixtures.clock_shift --junit-xml=tmp/junit-node-gateway.xml
       - name: Verify Node gateway test execution

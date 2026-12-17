@@ -87,7 +87,7 @@ class _WakeRecorder:
         self.woken.append(agent)
 
 
-def _setup_owner(
+def _setup_host(
     directory: Path, *, node_name: str = "mini", revoked: frozenset[str] = frozenset()
 ) -> tuple[HostLocalWrites, _WakeRecorder]:
     (directory / str(AGENT)).mkdir(parents=True, exist_ok=True)
@@ -179,7 +179,7 @@ async def _probe_peer_auth(port: int) -> None:
 
 
 async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
-    writes, waker = _setup_owner(tmp_path)
+    writes, waker = _setup_host(tmp_path)
     route = host_deliver_peer_route(writes, local_node="mini")
 
     async def resolve(url: httpx.URL) -> httpx.URL:
@@ -246,7 +246,7 @@ async def test_host_deliver_round_trip_and_idempotency(tmp_path: Path) -> None:
 async def test_host_deliver_admits_only_members_for_agents_this_node_hosts(
     tmp_path: Path,
 ) -> None:
-    writes, _ = _setup_owner(tmp_path, revoked=frozenset({"laptop-air"}))
+    writes, _ = _setup_host(tmp_path, revoked=frozenset({"laptop-air"}))
     route = host_deliver_peer_route(writes, local_node="mini")
 
     status, _, _ = await route.handler(b"not-json")
@@ -286,8 +286,8 @@ async def test_peer_worker_serves_host_deliver_over_http(
     air_home = tmp_path / "air-home"
     for path in (mini_home, air_home):
         path.mkdir(parents=True, mode=0o700)
-    mini_writes, mini_waker = _setup_owner(mini_dir, node_name="mini")
-    air_writes, _ = _setup_owner(air_dir, node_name="air")
+    mini_writes, mini_waker = _setup_host(mini_dir, node_name="mini")
+    air_writes, _ = _setup_host(air_dir, node_name="air")
     mini_trust = mini_writes.read_membership_snapshot()
     air_trust = air_writes.read_membership_snapshot()
 
@@ -376,7 +376,7 @@ async def test_peer_worker_serves_host_deliver_over_http(
 async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
     tmp_path: Path,
 ) -> None:
-    writes, _ = _setup_owner(tmp_path)
+    writes, _ = _setup_host(tmp_path)
     ext_uuid = UUID("0190a000-0000-7000-8000-000000000901")
     ext_other = UUID("0190a000-0000-7000-8000-000000000902")
 
@@ -436,7 +436,7 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
 
 
 async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_path: Path) -> None:
-    writes, _ = _setup_owner(tmp_path)
+    writes, _ = _setup_host(tmp_path)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(910, 920))
     remote_uuid = UUID("0190a000-0000-7000-8000-000000000999")
@@ -526,7 +526,7 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
 
 
 async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: Path) -> None:
-    writes, _ = _setup_owner(tmp_path)
+    writes, _ = _setup_host(tmp_path)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     origin = signed_origin("mini")
     placement_doc = SignedDocument(
@@ -632,7 +632,7 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
 
 
 async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Path) -> None:
-    writes, _ = _setup_owner(tmp_path)
+    writes, _ = _setup_host(tmp_path)
     now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
     uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(950, 960))
 

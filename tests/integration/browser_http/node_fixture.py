@@ -42,7 +42,7 @@ from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
 from base.db.sqlite.write import write_transaction
 from base.host.env.port_lease import lease_ports
 
-OWNER_TOKEN = "fixture-owner-token-owner-fixture-token"  # noqa: S105
+HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 GATEWAY_TOKEN = "fixture-gateway-token-gateway-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
 _ALIAS_CUT = "1" * 64
@@ -89,7 +89,7 @@ def configure_node(
     provider_home = home / ".claude"
     for directory in (workspace, provider_home):
         directory.mkdir()
-    for name, token in (("owner-token", OWNER_TOKEN), ("gateway-token", GATEWAY_TOKEN)):
+    for name, token in (("host-token", HOST_TOKEN), ("gateway-token", GATEWAY_TOKEN)):
         file = home / name
         _ = file.write_text(token, encoding="ascii")
         file.chmod(0o600)
@@ -99,7 +99,7 @@ def configure_node(
         if birth
         else signed_origin()
     )
-    config = home / "owner.json"
+    config = home / "host-config.json"
     sdk_scope, sdk_agents = _sdk_config(home, sdk_peer_port)
     if legacy_aliases:
         sdk_scope["legacy_aliases"] = signed_aliases(((42, AGENT), (43, OTHER_AGENT)))
@@ -138,7 +138,7 @@ def configure_node(
                 ],
                 **sdk_scope,
                 "claude": str(_claude_executable(home)),
-                "local_token_file": str(home / "owner-token"),
+                "local_token_file": str(home / "host-token"),
                 "port": port,
                 "poll_s": 0.05,
             }

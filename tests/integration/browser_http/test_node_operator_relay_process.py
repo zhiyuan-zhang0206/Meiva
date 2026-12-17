@@ -68,10 +68,10 @@ def timeline_rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
 
 
 class _FaultProxy:
-    def __init__(self, owner_peer: int) -> None:
+    def __init__(self, host_peer: int) -> None:
         self.lost_attempts = 0
         self.downstream = httpx.AsyncClient(
-            base_url=f"http://127.0.0.1:{owner_peer}", trust_env=False
+            base_url=f"http://127.0.0.1:{host_peer}", trust_env=False
         )
 
     async def receive(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -230,15 +230,15 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
     source.mkdir()
     target.mkdir()
-    origin_port, owner_port, origin_peer, owner_peer, proxy_port, gateway_port = tuple(
+    origin_port, host_port, origin_peer, host_peer, proxy_port, gateway_port = tuple(
         unused_tcp_port_factory() for _ in range(6)
     )
-    origin, owner = configure_operator_relay(
-        source, target, origin_port, owner_port, origin_peer, owner_peer, proxy_port
+    origin, host = configure_operator_relay(
+        source, target, origin_port, host_port, origin_peer, host_peer, proxy_port
     )
-    proxy = _FaultProxy(owner_peer)
+    proxy = _FaultProxy(host_peer)
     relay = await asyncio.start_server(proxy.receive, "127.0.0.1", proxy_port)
-    receiver = partial(start_host, target, owner)
+    receiver = partial(start_host, target, host)
     ingress = partial(start_host, source, origin, browser_port=gateway_port)
     timeline = f"{_AGENT_ROUTE}/timeline"
     async with (
@@ -261,12 +261,12 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
             }
 
         async with (
-            serve_fixture(target, "owner.log", receiver),
+            serve_fixture(target, "host.log", receiver),
             serve_fixture(source, "ingress.log", ingress),
         ):
             await _assert_lost_ack(client, timeline, proxy)
 
-        async with serve_fixture(target, "owner.log", receiver):
+        async with serve_fixture(target, "host.log", receiver):
             assert proxy.lost_attempts == 1
             async with serve_fixture(source, "ingress.log", ingress):
                 await _assert_explicit_replay(client, timeline, proxy)
@@ -289,7 +289,7 @@ async def test_operator_live_agents_reports_the_full_capabilities_without_grants
     )
     async with (
         serve_fixture(
-            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+            home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}", trust_env=False, timeout=10
@@ -352,11 +352,11 @@ async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
     source, target = (tmp_path / "source").resolve(), (tmp_path / "target").resolve()
     source.mkdir()
     target.mkdir()
-    origin_port, owner_port, origin_peer, owner_peer, source_gateway, target_gateway = (
+    origin_port, host_port, origin_peer, host_peer, source_gateway, target_gateway = (
         unused_tcp_port_factory() for _ in range(6)
     )
-    origin, owner = configure_operator_relay(
-        source, target, origin_port, owner_port, origin_peer, owner_peer, owner_peer
+    origin, host = configure_operator_relay(
+        source, target, origin_port, host_port, origin_peer, host_peer, host_peer
     )
     async with (
         serve_fixture(
@@ -367,7 +367,7 @@ async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
         serve_fixture(
             target,
             "target-runner.log",
-            partial(start_host, target, owner, browser_port=target_gateway),
+            partial(start_host, target, host, browser_port=target_gateway),
         ),
         httpx.AsyncClient(trust_env=False, timeout=10) as client,
     ):
@@ -378,7 +378,7 @@ async def _exercise_live_chat(
     client: httpx.AsyncClient, source_gateway: int, target_gateway: int, target: Path
 ) -> None:
     ingress = f"http://127.0.0.1:{source_gateway}"
-    owner = f"http://127.0.0.1:{target_gateway}"
+    host = f"http://127.0.0.1:{target_gateway}"
     watch = f"{_AGENT_ROUTE}/stream?generation=0"
     await _authorize_live_chat(client, ingress, watch)
     async with client.stream("GET", f"{ingress}{watch}") as remote:
@@ -387,7 +387,7 @@ async def _exercise_live_chat(
         assert remote.headers["x-accel-buffering"] == "no"
         remote_lines = remote.aiter_lines()
         assert (await _next_event(remote_lines))[0] == "reset"
-        async with client.stream("GET", f"{owner}{watch}") as local:
+        async with client.stream("GET", f"{host}{watch}") as local:
             local_lines = local.aiter_lines()
             assert (await _next_event(local_lines))[0] == "reset"
             reply = await client.post(
@@ -406,8 +406,8 @@ async def _exercise_live_chat(
             assert before[0]["reply"] is None and before[0]["status"] == "running"
             private_work = str(before[0]["work_items"])
             assert "private plan" in private_work and "private child" not in private_work
-            await _assert_queued_live_head(client, ingress, owner, local_lines, remote_lines)
-        await _release_reconnected_stream(client, owner, watch, target, remote_lines)
+            await _assert_queued_live_head(client, ingress, host, local_lines, remote_lines)
+        await _release_reconnected_stream(client, host, watch, target, remote_lines)
     settled = await get_when(
         client,
         f"{ingress}{_AGENT_ROUTE}/timeline?generation=0",
@@ -422,12 +422,12 @@ async def _exercise_live_chat(
 
 async def _release_reconnected_stream(
     client: httpx.AsyncClient,
-    owner: str,
+    host: str,
     watch: str,
     target: Path,
     remote_lines: AsyncIterator[str],
 ) -> None:
-    async with client.stream("GET", f"{owner}{watch}") as reconnected:
+    async with client.stream("GET", f"{host}{watch}") as reconnected:
         local_lines = reconnected.aiter_lines()
         assert (await _next_event(local_lines))[0] == "reset"
         (workspace_dir,) = (target / ".claude" / "projects").iterdir()
@@ -439,13 +439,13 @@ async def _release_reconnected_stream(
 async def _assert_queued_live_head(
     client: httpx.AsyncClient,
     ingress: str,
-    owner: str,
+    host: str,
     local_lines: AsyncIterator[str],
     remote_lines: AsyncIterator[str],
 ) -> None:
     queued_key = operator_key("enqueue behind active provider")
     queued = await client.post(
-        f"{owner}{_AGENT_ROUTE}/inbox?generation=0",
+        f"{host}{_AGENT_ROUTE}/inbox?generation=0",
         json={"operation_key": queued_key, "content": "second tab message"},
     )
     assert queued.status_code == 200, queued.text
@@ -503,26 +503,26 @@ async def _assert_workspace_read(client: httpx.AsyncClient, workspace: Path) -> 
     assert (await client.get(to_user)).status_code == 503
 
 
-async def test_workspace_documents_follow_the_owner_without_grants(
+async def test_workspace_documents_follow_the_host_without_grants(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
     source.mkdir()
     target.mkdir()
-    origin_port, owner_port, origin_peer, owner_peer, gateway_port = (
+    origin_port, host_port, origin_peer, host_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    origin, owner = configure_operator_relay(
+    origin, host = configure_operator_relay(
         source,
         target,
         origin_port,
-        owner_port,
+        host_port,
         origin_peer,
-        owner_peer,
-        owner_peer,
+        host_peer,
+        host_peer,
     )
     ingress = partial(start_host, source, origin, browser_port=gateway_port)
-    receiver = partial(start_host, target, owner)
+    receiver = partial(start_host, target, host)
     document = f"{_AGENT_ROUTE}/workspace/to-user?generation=0"
     async with (
         httpx.AsyncClient(
@@ -536,7 +536,7 @@ async def test_workspace_documents_follow_the_owner_without_grants(
             assert (await client.get(document)).status_code == 503
         async with (
             serve_fixture(source, "ingress.log", ingress),
-            serve_fixture(target, "owner.log", receiver),
+            serve_fixture(target, "host.log", receiver),
         ):
             _ = await get_when(client, document, lambda r: r.status_code == 200)
             await _assert_workspace_read(client, target / "workspace")
@@ -546,13 +546,13 @@ async def test_workspace_documents_allow_local_reads_without_a_peer(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, owner_port)
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, host_port)
     _ = (home / "workspace" / "to_user.md").write_text("local working document")
     document = f"{_AGENT_ROUTE}/workspace/to-user?generation=0"
     async with (
         serve_fixture(
-            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+            home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -694,17 +694,17 @@ async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
     source.mkdir()
     target.mkdir()
-    origin_port, owner_port, origin_peer, owner_peer, gateway_port = (
+    origin_port, host_port, origin_peer, host_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    origin, owner = configure_operator_relay(
+    origin, host = configure_operator_relay(
         source,
         target,
         origin_port,
-        owner_port,
+        host_port,
         origin_peer,
-        owner_peer,
-        owner_peer,
+        host_peer,
+        host_peer,
     )
     database = target / "state" / "agents" / str(AGENT) / "agent.db"
     first = datetime(2026, 12, 13, tzinfo=UTC)
@@ -721,7 +721,7 @@ async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline
         serve_fixture(
             source, "ingress.log", partial(start_host, source, origin, browser_port=gateway_port)
         ),
-        serve_fixture(target, "receiver.log", partial(start_host, target, owner)),
+        serve_fixture(target, "receiver.log", partial(start_host, target, host)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             trust_env=False,

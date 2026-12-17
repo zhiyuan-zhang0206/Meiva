@@ -139,7 +139,7 @@ class LocalHostActivity:
         try:
             self._initialize()
         except (OSError, SQLiteError, WriteConnectionRejectedError):
-            logger.warning("Owner activity index is unavailable")
+            logger.warning("Host activity index is unavailable")
         else:
             self._available = True
 
@@ -229,7 +229,7 @@ class LocalHostActivity:
                 )
         except (OSError, SQLiteError, WriteConnectionRejectedError):
             self._available = False
-            logger.warning("Unable to record observed Owner turn activity")
+            logger.warning("Unable to record observed Host turn activity")
             return
         if self.host_db is not None and self.host_db.is_file():
             self._sync_hour_to_host_db(now)
@@ -246,7 +246,7 @@ class LocalHostActivity:
             with host_db_connection(self.host_db, darwin=self.darwin) as host_conn:
                 _ = upsert_local_turn_activity_hour(host_conn, item)
         except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError):
-            logger.warning("Unable to sync Owner turn activity to host_db")
+            logger.warning("Unable to sync Host turn activity to host_db")
 
     def record_user_send(
         self, agent_id: int, at: datetime | None = None, *, operation_key: str | None = None
@@ -320,7 +320,7 @@ class LocalHostActivity:
 
     def snapshot(self, hours: HostUsageWindow, running: int) -> LiveHostUsage:
         if not self._available:
-            raise ValueError("Owner activity index is unavailable")
+            raise ValueError("Host activity index is unavailable")
         now = self.clock()
         duration = timedelta(minutes=5) if hours == 0 else timedelta(hours=hours)
         start_s, end_s = _utc(now - duration), _utc(now)
@@ -337,7 +337,7 @@ class LocalHostActivity:
             case (str() as recorded_since,):
                 pass
             case _:
-                raise ValueError("Owner activity coverage is unavailable")
+                raise ValueError("Host activity coverage is unavailable")
         match row:
             case (
                 int() as agents,
@@ -348,7 +348,7 @@ class LocalHostActivity:
             ):
                 pass
             case _:
-                raise ValueError("Owner activity window is unavailable")
+                raise ValueError("Host activity window is unavailable")
 
         local_agents = {
             r[0] for r in local_agent_rows if isinstance(r, tuple) and r and isinstance(r[0], str)
@@ -395,11 +395,11 @@ class LocalHostActivity:
         try:
             request = HostUsageRequest.model_validate_json(raw)
         except ValueError:
-            return 400, b'{"error":"invalid Owner usage window"}', "application/json"
+            return 400, b'{"error":"invalid Host usage window"}', "application/json"
         try:
             snapshot = await asyncio.to_thread(self.snapshot, request.hours, running)
         except (OSError, SQLiteError, ValueError, WriteConnectionRejectedError):
-            return 503, b'{"error":"Owner usage is unavailable"}', "application/json"
+            return 503, b'{"error":"Host usage is unavailable"}', "application/json"
         return 200, snapshot.model_dump_json().encode(), "application/json"
 
 

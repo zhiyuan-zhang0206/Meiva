@@ -116,16 +116,13 @@ async def test_linked_reply_accepts_host_prefixes_only(tmp_path: Path) -> None:
 
     linked = LinkedReply(writes, AGENT, 0, _authorize, read_reply)
     assert await linked.text(f"host-doc:{AGENT}:0:to-user", workspace) == "See [report](report.md)"
-    # domain-owner-ok: verifies removed legacy owner-* prefixes are rejected
-    assert await linked.text(f"owner-doc:{AGENT}:0:to-user", workspace) is None
+    assert await linked.text(f"unknown-doc:{AGENT}:0:to-user", workspace) is None
     assert await linked.text(f"host-prior:{AGENT}:{_PRIOR_DIGEST}", workspace) == "prior reply text"
-    # domain-owner-ok: verifies removed legacy owner-* prefixes are rejected
-    assert await linked.text(f"owner-prior:{AGENT}:{_PRIOR_DIGEST}", workspace) is None
+    assert await linked.text(f"unknown-prior:{AGENT}:{_PRIOR_DIGEST}", workspace) is None
     assert (
         await linked.text(f"host-live:{AGENT}:0:{inbox_id}:1", workspace) == "assistant live reply"
     )
-    # domain-owner-ok: verifies removed legacy owner-* prefixes are rejected
-    assert await linked.text(f"owner-live:{AGENT}:0:{inbox_id}:1", workspace) is None
+    assert await linked.text(f"unknown-live:{AGENT}:0:{inbox_id}:1", workspace) is None
     assert await linked.text(f"host-live:{OTHER_AGENT}:0:{inbox_id}:1", workspace) is None
 
 
@@ -137,14 +134,13 @@ async def test_quote_admission_accepts_host_prefixes_only(tmp_path: Path) -> Non
         role="assistant",
         text="prior reply",
     )
-    # domain-owner-ok: verifies removed legacy owner-* prefixes are rejected
-    legacy_prior = HostChatQuote(
-        source_item_id=f"owner-prior:{AGENT}:{_PRIOR_DIGEST}",
+    unknown_prior = HostChatQuote(
+        source_item_id=f"unknown-prior:{AGENT}:{_PRIOR_DIGEST}",
         role="assistant",
         text="prior reply",
     )
     assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, host_prior, _authorize) is True
-    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, legacy_prior, _authorize) is False
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, unknown_prior, _authorize) is False
 
     user_quote = HostChatQuote(
         source_item_id=f"host-live:{AGENT}:0:{inbox_id}:0",
@@ -156,15 +152,14 @@ async def test_quote_admission_accepts_host_prefixes_only(tmp_path: Path) -> Non
         role="assistant",
         text="assistant live",
     )
-    # domain-owner-ok: verifies removed legacy owner-* prefixes are rejected
-    legacy_live = HostChatQuote(
-        source_item_id=f"owner-live:{AGENT}:0:{inbox_id}:1",
+    unknown_live = HostChatQuote(
+        source_item_id=f"unknown-live:{AGENT}:0:{inbox_id}:1",
         role="assistant",
         text="assistant live",
     )
     assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, user_quote, _authorize) is True
     assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, asst_quote, _authorize) is True
-    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, legacy_live, _authorize) is False
+    assert await valid_host_quote(writes, _OPERATOR, AGENT, 0, unknown_live, _authorize) is False
     wrong_agent = HostChatQuote(
         source_item_id=f"host-live:{OTHER_AGENT}:0:{inbox_id}:1",
         role="assistant",

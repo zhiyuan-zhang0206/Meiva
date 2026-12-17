@@ -15,7 +15,7 @@ by the batch-claim / kind-dispatch / lifecycle-routing axes, behavior preserved)
 - `_decide.py`    — decision: post-dispatch short-circuit rules → single Command
 - `_present.py`   — display: SSE publishing for the frontend timeline
 
-Pipeline (see claim_node_impl): container early-return → owner claim →
+Pipeline (see claim_node_impl): container early-return → host claim →
 idle wait (if halted / no conversation) → routing → dispatch → decide → END
 snapshot. The full dispatch-by-kind behavior spec and the routing winner
 semantics are preserved in the submodule docstrings above.
@@ -104,7 +104,7 @@ async def claim_node_impl(
     require_native_harness(ctx.harness)
 
     claim = ctx.claim_native_inbox
-    # Eval runs directly from supplied state; only a hosted admission supplies an owner claim.
+    # Eval runs directly from supplied state; only a hosted admission supplies a host claim.
     if claim is None:
         if state.halted:
             return Command[ClaimGoto](goto=END)

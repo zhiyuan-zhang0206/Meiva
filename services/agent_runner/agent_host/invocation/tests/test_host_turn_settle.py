@@ -48,7 +48,7 @@ def _now() -> datetime:
     return datetime(2026, 12, 14, tzinfo=UTC)
 
 
-def _owner(path: Path) -> HostLocalWrites:
+def _host(path: Path) -> HostLocalWrites:
     (path / str(AGENT)).mkdir(exist_ok=True)
     genesis = signed_membership()
     log = MembershipLog(
@@ -79,7 +79,7 @@ async def _uncertain_turn(writes: HostLocalWrites) -> tuple[HostTurnExecutor, Ho
 
 
 async def test_settle_unresolved_frees_a_generation_zero_agent(tmp_path: Path) -> None:
-    writes = _owner(tmp_path.resolve())
+    writes = _host(tmp_path.resolve())
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     turns, stuck = await _uncertain_turn(writes)
@@ -110,7 +110,7 @@ async def test_settle_unresolved_frees_a_generation_zero_agent(tmp_path: Path) -
 async def test_settle_unresolved_rejects_wrong_generation_and_unknown_turn(
     tmp_path: Path,
 ) -> None:
-    writes = _owner(tmp_path.resolve())
+    writes = _host(tmp_path.resolve())
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     turns, stuck = await _uncertain_turn(writes)

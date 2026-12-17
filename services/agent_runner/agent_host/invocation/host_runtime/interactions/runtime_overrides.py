@@ -156,7 +156,7 @@ class RuntimeStore:
         node = self.writes.node
         database = node.agent_state_dir / str(entry.agent) / "agent.db"
         if database.resolve() != database:
-            raise ValueError("Agent runtime database must belong to the locked Owner home")
+            raise ValueError("Agent runtime database must belong to the locked Host home")
         if not database.is_file():
             return entry
         with node.commit_gate:
@@ -440,7 +440,7 @@ class RuntimeHarnesses:
             if isinstance(agent, int):
                 agent = await asyncio.to_thread(resolve, agent)
             if agent is None or agent not in roster:
-                return json_response(404, {"error": "Agent is not active on this Owner"})
+                return json_response(404, {"error": "Agent is not active on this Host"})
             if agent not in self.settings:
                 return json_response(
                     400, {"error": "Runtime overrides require an external harness"}

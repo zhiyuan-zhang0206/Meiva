@@ -109,9 +109,9 @@ def _runner_provider_environment(
 
 
 def _managed_provider_projection(
-    config: NodeConfig, *, config_home: Path, owner_home: Path, user_home: Path
+    config: NodeConfig, *, config_home: Path, host_home: Path, user_home: Path
 ) -> tuple[str, Mapping[str, str]]:
-    if config_home == owner_home or not is_default_home_of(config_home, user_home=user_home):
+    if config_home == host_home or not is_default_home_of(config_home, user_home=user_home):
         raise ValueError("managed provider credentials require the installed configuration home")
     local = {"MEIVA_PROCESS_PROFILE": "agent"}
     try:
@@ -120,18 +120,18 @@ def _managed_provider_projection(
         raise ValueError("the installed local configuration is unavailable") from None
     host = local.get("MEIVA_MACHINE_HOST")
     if not host or local.get("MEIVA_MACHINE_NAME") != config.node:
-        raise ValueError("the installed configuration does not identify this Owner node")
+        raise ValueError("the installed configuration does not identify this Host node")
     if not serve_flag("MEIVA_MACHINE_SERVE_AGENT_RUNNER", local, {}):
         raise ValueError("the installed configuration does not authorize an agent runner")
     return "local", local
 
 
 def _managed_projection_summary(
-    config: NodeConfig, owner_home: Path, source: str, values: Mapping[str, str]
+    config: NodeConfig, host_home: Path, source: str, values: Mapping[str, str]
 ) -> tuple[dict[str, object], bool]:
     models = {
         model: bool(alias and values.get(alias))
-        for model, alias in _native_model_keys(config, owner_home).items()
+        for model, alias in _native_model_keys(config, host_home).items()
     }
     claude_ready = bool(values.get(OAUTH_TOKEN_ENV))
     valid = all(models.values()) and (claude_ready or not _has_active_claude(config))
@@ -336,7 +336,7 @@ def main() -> None:
         _managed_provider_projection(
             config,
             config_home=home_from_env(os.environ, user_home=user_home).resolve(),
-            owner_home=home,
+            host_home=home,
             user_home=user_home,
         )
         if managed

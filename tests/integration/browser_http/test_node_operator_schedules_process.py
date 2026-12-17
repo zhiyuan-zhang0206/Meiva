@@ -132,26 +132,26 @@ async def test_signed_live_roster_shows_current_agent_schedule_metadata(
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
     source.mkdir()
     target.mkdir()
-    ingress_port, owner_port, ingress_peer, owner_peer, gateway_port = (
+    ingress_port, host_port, ingress_peer, host_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    ingress, owner = configure_operator_relay(
+    ingress, host = configure_operator_relay(
         source,
         target,
         ingress_port,
-        owner_port,
+        host_port,
         ingress_peer,
-        owner_peer,
-        owner_peer,
+        host_peer,
+        host_peer,
     )
-    _add_migrated_worker({"mini": owner, "air": ingress}[worker_node], node=worker_node)
+    _add_migrated_worker({"mini": host, "air": ingress}[worker_node], node=worker_node)
     if worker_node == "mini":
         _add_migrated_worker(ingress, node="air", agent=_GRANDCHILD, parent_alias=43)
     async with (
         serve_fixture(
             source, "ingress.log", partial(start_host, source, ingress, browser_port=gateway_port)
         ),
-        serve_fixture(target, "owner.log", partial(start_host, target, owner)),
+        serve_fixture(target, "host.log", partial(start_host, target, host)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},

@@ -31,7 +31,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
 
 from .reply import public_reply_blocks
 
-# meiva:link base/lm/harness/docs/owner-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 
 
 def verified_result(

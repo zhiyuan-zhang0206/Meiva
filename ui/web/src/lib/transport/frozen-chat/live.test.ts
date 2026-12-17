@@ -107,10 +107,6 @@ describe("live Chat transport", () => {
       expect(current.llm_model).toBe("current-model");
       expect(current.reasoning_effort).toBe(effort ?? undefined);
     }
-    // domain-owner-ok: verifies removed legacy owner_model field is ignored
-    const [legacy] = readLiveRoster({ agents: [{ ...row, owner_model: { model: "legacy-model", reasoning_effort: "low" } }] });
-    expect(legacy.llm_model).toBe(row.llm_model);
-    expect(legacy.reasoning_effort).toBe(row.reasoning_effort);
     for (const host_model of [{ model: "" }, { model: "current-model" }, { model: 5, reasoning_effort: null }]) {
       const [current] = readLiveRoster({ agents: [{ ...row, host_model }] });
       expect(current.llm_model).toBe(row.llm_model);

@@ -712,6 +712,6 @@ class HostShells:
             try:
                 _ = await asyncio.to_thread(self.sweep_once)
             except Exception:
-                _log.warning("Owner shell sweep failed", exc_info=True)
+                _log.warning("Host shell sweep failed", exc_info=True)
             with suppress(TimeoutError):
                 _ = await asyncio.wait_for(stop.wait(), timeout=interval_s)

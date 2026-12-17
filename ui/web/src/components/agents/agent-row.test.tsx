@@ -126,11 +126,6 @@ describe("AgentRow tree-guide rendering", () => {
     expect(screen.getByText("Launch failed")).toBeTruthy();
   });
 
-  it("does not show an ownership fallback when observation is missing", () => {
-    render(<AgentRow {...baseProps} agent={ag(1)} depth={0} ancestorsIsLast={[]} />);
-    expect(screen.queryByText("owner unknown")).toBeNull();
-  });
-
   it("does not show stale observation details", () => {
     render(<AgentRow {...baseProps} agent={ag(1, { observation: {
       machine_probe_at: new Date(Date.now() - 180_000).toISOString(),

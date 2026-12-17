@@ -120,7 +120,7 @@ class HostClaudeResidents:
     ) -> HostHarnessOutcome:
         validate_directories(config)
         if resume is not None and str(UUID(resume)) != resume:
-            raise ValueError("Owner harness requires a canonical provider session UUID")
+            raise ValueError("Host harness requires a canonical provider session UUID")
         outcome = HostHarnessOutcome("not_submitted", resume, RESIDENT_UNAVAILABLE)
         self._turning.add(agent)
         try:
@@ -245,7 +245,7 @@ class HostClaudeResidents:
         harness = kind == HARNESS_TURN_KIND
         with self._writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable or state.placement.generation != generation:
-                raise NotCurrentHostError("Claude resident input needs the current owner")
+                raise NotCurrentHostError("Claude resident input needs the current host")
             request = InboundRequest(
                 agent=agent,
                 routed_generation=generation,

@@ -131,9 +131,9 @@ class _Cluster:
     """Host B (`mini`) owns Agents; host A (`air`) serves the frontend and knows none of them."""
 
     home: Path
-    owner: HostLocalWrites
-    owner_routes: LocalRoutes
-    owner_relay: OperatorRelay
+    host: HostLocalWrites
+    host_routes: LocalRoutes
+    host_relay: OperatorRelay
     hosted: list[UUID]
     harnesses: dict[UUID, Harness]
     gateway: httpx.AsyncClient
@@ -144,24 +144,24 @@ class _Cluster:
             index=0, host="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=agent
         )
         (self.home / str(agent)).mkdir()
-        self.owner.activate(agent, (origin,))
+        self.host.activate(agent, (origin,))
         self.harnesses[agent] = Harness.CLAUDE_CODE
-        with self.owner.local_turn_transaction(agent, write=True) as (conn, _):
+        with self.host.local_turn_transaction(agent, write=True) as (conn, _):
             _ = write_agent_steps(conn, [StepItemIn(title="Spawned", status="done")], now=_NOW)
         self.hosted.append(agent)
 
 
 @asynccontextmanager
 async def _cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
-    owner = _node(tmp_path / "mini", "mini")
+    host = _node(tmp_path / "mini", "mini")
     harnesses: dict[UUID, Harness] = {}
-    owner_routes = _routes(owner, harnesses)
+    host_routes = _routes(host, harnesses)
     hosted: list[UUID] = []
-    owner_relay = _relay(owner, owner_routes, hosted, None)
+    host_relay = _relay(host, host_routes, hosted, None)
     handlers = {
-        OPERATOR_PEER_PATH: owner_relay.receive,
-        OPERATOR_DIRECTORY_PATH: owner_relay.receive_directory,
-        OPERATOR_ROSTER_PATH: owner_relay.receive_roster,
+        OPERATOR_PEER_PATH: host_relay.receive,
+        OPERATOR_DIRECTORY_PATH: host_relay.receive_directory,
+        OPERATOR_ROSTER_PATH: host_relay.receive_roster,
     }
     offline: set[str] = set()
 
@@ -196,7 +196,7 @@ async def _cluster(tmp_path: Path) -> AsyncGenerator[_Cluster]:
             )
         )
         yield _Cluster(
-            tmp_path / "mini", owner, owner_routes, owner_relay, hosted, harnesses, gateway, offline
+            tmp_path / "mini", host, host_routes, host_relay, hosted, harnesses, gateway, offline
         )
 
 
@@ -232,7 +232,7 @@ async def test_unknown_agent_is_404_only_when_every_peer_answered(tmp_path: Path
         assert (await cluster.gateway.get(unknown)).status_code == 503
 
 
-async def test_owner_refuses_non_members_and_answers_only_for_its_own_agents(
+async def test_host_refuses_non_members_and_answers_only_for_its_own_agents(
     tmp_path: Path,
 ) -> None:
     async with _cluster(tmp_path) as cluster:
@@ -249,7 +249,7 @@ async def test_owner_refuses_non_members_and_answers_only_for_its_own_agents(
                 }
             )
 
-        relay = cluster.owner_relay
+        relay = cluster.host_relay
         assert (await relay.receive(call("stranger", _SPAWNED)))[0] == 403
         assert (await relay.receive(call("mini", _SPAWNED)))[0] == 403
         directory = canonical_json({"ingress": "stranger"})

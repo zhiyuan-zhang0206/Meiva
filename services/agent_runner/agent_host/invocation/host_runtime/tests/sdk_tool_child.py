@@ -64,7 +64,7 @@ def main() -> None:
                 _, name, session = action.split()
                 reply = client.read_workspace(name, UUID(session))
             else:
-                client.send(target, "stale owner write", operation_key="stale-owner")
+                client.send(target, "stale host write", operation_key="stale-host")
                 reply = "accepted"
         except (HostSDKError, ValueError) as exc:
             reply = str(exc)

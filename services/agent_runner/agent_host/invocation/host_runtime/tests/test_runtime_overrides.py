@@ -21,8 +21,8 @@ _HOST = "services.agent_runner.agent_host.invocation.host_runtime"
 
 
 @asynccontextmanager
-async def _owner(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.AsyncClient]:
-    with (home / "owner.log").open("wb") as log:
+async def _host(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.AsyncClient]:
+    with (home / "host.log").open("wb") as log:
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-m",
@@ -49,10 +49,10 @@ async def _owner(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.As
                     assert reply.status_code == 200
                     break
                 else:
-                    pytest.fail("Owner listener is unavailable")
+                    pytest.fail("Host listener is unavailable")
                 yield client
         except BaseException as error:
-            error.add_note((home / "owner.log").read_text(errors="replace")[-8000:])
+            error.add_note((home / "host.log").read_text(errors="replace")[-8000:])
             raise
         finally:
             if process.returncode is None:
@@ -96,7 +96,7 @@ async def test_host_runtime_changes_live_and_survives_restart(
     _ = request.config.write_text(original)
     agent = str(entry.agent)
 
-    async with _owner(request.home, request.config, config.port) as client:
+    async with _host(request.home, request.config, config.port) as client:
         reply = await client.post(_RUNTIME, json={"agent": agent, "override": None})
         assert reply.status_code == 401
         client.headers["Authorization"] = f"Bearer {_TOKEN}"
@@ -134,7 +134,7 @@ async def test_host_runtime_changes_live_and_survives_restart(
 
     database = request.home / "state" / "runtime-overrides.sqlite3"
     assert stat.S_IMODE(database.stat().st_mode) == 0o600
-    async with _owner(request.home, request.config, config.port) as client:
+    async with _host(request.home, request.config, config.port) as client:
         client.headers["Authorization"] = f"Bearer {_TOKEN}"
         await _assert_roster(client, Harness.CODEX, "gpt-6.2-sol", "low")
         reply = await client.post(_RUNTIME, json={"agent": agent, "override": None})
@@ -151,7 +151,7 @@ async def _wait_for_launch(marker: Path) -> str:
     pytest.fail("Provider did not launch")
 
 
-async def test_owner_conflicts_with_runtime_change_during_an_actual_turn(
+async def test_host_conflicts_with_runtime_change_during_an_actual_turn(
     tmp_path: Path,
     unused_tcp_port: int,
 ) -> None:
@@ -178,7 +178,7 @@ async def test_owner_conflicts_with_runtime_change_during_an_actual_turn(
     _ = request.config.write_text(config.model_dump_json())
     agent = str(entry.agent)
 
-    async with _owner(request.home, request.config, config.port) as client:
+    async with _host(request.home, request.config, config.port) as client:
         client.headers["Authorization"] = f"Bearer {_TOKEN}"
         pin = {"harness": "claude_code", "model": "claude-hot-override", "reasoning_effort": "high"}
         reply = await client.post(_RUNTIME, json={"agent": agent, "override": pin})

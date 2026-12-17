@@ -109,7 +109,7 @@ from .host_turn_interruption import (
 from .host_writer_fence import WriterFence
 from .reply import public_reply, public_reply_blocks
 
-# meiva:link base/lm/harness/docs/owner-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,7 +281,7 @@ class HostHarnessAdapter:
         raw_content = await _expand_slash(inbound.content, inbound.kind, config, self._load_skills)
         content = with_attachment_note(raw_content, inbound.payload_json)
         if inbound.kind != "chat" or not content.strip():
-            raise HostTurnNotSubmittedError("Owner harness accepts text chat input")
+            raise HostTurnNotSubmittedError("Host harness accepts text chat input")
         files = inbound_attachments(inbound.payload_json)
         images = await self._inline_images(request, config.harness, files)
         steps_context: str | None = None
@@ -337,7 +337,7 @@ class HostHarnessAdapter:
                 changed = await asyncio.to_thread(self._write_work, request, step, ordinal)
             except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
                 unavailable = True
-                logger.warning("Owner could not record a Chat work step")
+                logger.warning("Host could not record a Chat work step")
                 return
             if changed and on_work_step is not None:
                 on_work_step()
@@ -351,7 +351,7 @@ class HostHarnessAdapter:
         receipt = request.inbound.receipt
         with self._writes.local_turn_transaction(receipt.agent, write=True) as (conn, state):
             if not state.writable or state.placement.generation != request.generation:
-                raise NotCurrentHostError("Chat work step requires the current owner claim")
+                raise NotCurrentHostError("Chat work step requires the current host claim")
             _ = require_running_claim(conn, request)
             return write_work_step(
                 conn, request.generation, receipt.inbox_id, step, ordinal=ordinal

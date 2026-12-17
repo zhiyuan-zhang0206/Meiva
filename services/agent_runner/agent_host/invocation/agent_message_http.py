@@ -167,6 +167,6 @@ def agent_message_peer_route(
             UnprovenFutureHostError,
             ConnectionError,
         ):
-            return 503, b'{"error":"agent message owner unavailable"}', _JSON
+            return 503, b'{"error":"agent message host unavailable"}', _JSON
 
     return handler

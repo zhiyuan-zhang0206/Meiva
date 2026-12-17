@@ -216,7 +216,7 @@ def _ready(port: int, process: subprocess.Popen[bytes], home: Path) -> None:
                     return
             sleep(0.05)
     log_text = log_path.read_text() if log_path.exists() else ""
-    raise AssertionError(f"machine schedule owner never became ready\n{log_text}")
+    raise AssertionError(f"machine schedule host never became ready\n{log_text}")
 
 
 def _check_slots(db: Path, keys: tuple[OccurrenceKey, ...], *, completed: bool) -> bool:
@@ -315,8 +315,8 @@ def test_machine_allowlist_holds_other_old_slots_and_read_metadata(tmp_path: Pat
 
     before = held_rows()
     for _ in range(2):
-        with _start(home) as owner:
-            _ready(port, owner, home)
+        with _start(home) as host:
+            _ready(port, host, home)
             for _ in range(160):
                 if _check_slots(db, (run,), completed=True):
                     break

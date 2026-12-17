@@ -37,7 +37,7 @@ class HostSteps:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             generation = state.placement.generation
             if not state.writable:
-                raise NotCurrentHostError("Steps require the current writable Owner")
+                raise NotCurrentHostError("Steps require the current writable Host")
             authorize(conn, generation)
             return write_agent_steps(conn, items, now=self.now())
 

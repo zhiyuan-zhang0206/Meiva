@@ -123,8 +123,8 @@ def desktop_mcp_scopes(
     chrome_sock = _resolve_chrome_socket(run_dir, environ)
     computer_sock = _resolve_computer_socket(run_dir, environ)
     shared_env: list[tuple[str, str]] = []
-    if owner_sock := host_sdk_socket_from(environ):
-        shared_env.append((HOST_SDK_SOCKET_ENV, owner_sock))
+    if host_sock := host_sdk_socket_from(environ):
+        shared_env.append((HOST_SDK_SOCKET_ENV, host_sock))
     scopes: list[StdioMcpToolScope] = []
     if is_active_socket(chrome_sock) and chrome_sock is not None:
         scopes.append(

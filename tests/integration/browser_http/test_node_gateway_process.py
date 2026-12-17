@@ -31,7 +31,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.db.sqlite.write import read_transaction, write_transaction
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
-    OWNER_TOKEN,
+    HOST_TOKEN,
     configure_node,
     get_when,
     serve_fixture,
@@ -104,9 +104,9 @@ async def test_node_operator_keyspace_preserves_receipts_and_refuses_old_keys(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, owner_port)
-    owner = partial(start_host, home, config, browser_port=gateway_port)
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, host_port)
+    host = partial(start_host, home, config, browser_port=gateway_port)
     _ = (home / "operator.json").write_text(
         json.dumps(
             {
@@ -125,15 +125,15 @@ async def test_node_operator_keyspace_preserves_receipts_and_refuses_old_keys(
         ) as web,
     ):
         roster_path = "/api/agents"
-        async with serve_fixture(home, "owner.log", owner):
+        async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
         _seed_existing_operator_receipt(home)
-        async with serve_fixture(home, "owner.log", owner):
+        async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             _ = await _completed(web, 1, "reply 1: already committed")
 
         old = "node-send-v1:0190a000-0000-43ac-859d-b4a6bbb9b994"
-        async with serve_fixture(home, "owner.log", owner):
+        async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             for key in ("opaque-old-retry", old):
                 blocked = await web.post(
@@ -205,13 +205,13 @@ def _assert_utc(entry: _Entry, key: Literal["input_created_at", "reply_created_a
     assert datetime.fromisoformat(stamp).tzinfo == UTC
 
 
-async def test_prefix_replies_keep_only_explicit_public_text_across_owner_restart(
+async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, owner_port, user_delivery_mode="prefix")
-    owner = partial(start_host, home, config, browser_port=gateway_port)
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, host_port, user_delivery_mode="prefix")
+    host = partial(start_host, home, config, browser_port=gateway_port)
     async with (
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -220,7 +220,7 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_owner_restar
             timeout=10,
         ) as web,
     ):
-        async with serve_fixture(home, "owner-first.log", owner):
+        async with serve_fixture(home, "host-first.log", host):
             _ = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
             shown = await _submit(web, "prefix-public", "render public fixture")
             withheld = await _submit(web, "prefix-hidden", "render private fixture")
@@ -234,7 +234,7 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_owner_restar
                 assert "publication_id" in entry and entry["publication_id"] is None
                 _assert_utc(entry, "input_created_at")
                 assert "reply_created_at" not in entry
-        async with serve_fixture(home, "owner-cold.log", owner):
+        async with serve_fixture(home, "host-cold.log", host):
             _ = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
             assert await _completed(web, shown["inbox_id"], "public fixture reply") == public
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
@@ -321,7 +321,7 @@ async def _assert_empty_usage(web: httpx.AsyncClient) -> None:
     assert (await web.get(_USAGE + "&hours=1")).status_code == 400
     assert (await web.get("/api/status/usage?hours=2")).status_code == 400
     assert (
-        await web.get(_USAGE, headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
+        await web.get(_USAGE, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
     ).status_code == 401
 
 
@@ -334,9 +334,9 @@ async def test_node_gateway_cold_boot_resume_and_replay(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, owner_port)
-    owner = partial(start_host, home, config, browser_port=gateway_port)
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, host_port)
+    host = partial(start_host, home, config, browser_port=gateway_port)
     async with (
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -346,9 +346,9 @@ async def test_node_gateway_cold_boot_resume_and_replay(
         ) as web,
     ):
         roster_path = "/api/agents"
-        async with serve_fixture(home, "owner.log", owner) as first_owner:
+        async with serve_fixture(home, "host.log", host) as first_host:
             roster = await get_when(web, roster_path, lambda response: response.status_code == 200)
-            denied = await web.get(roster_path, headers={"Authorization": f"Bearer {OWNER_TOKEN}"})
+            denied = await web.get(roster_path, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
             assert denied.status_code == 401
             assert _RECEIPT.validate_json(roster.content) == {
                 "agents": [
@@ -362,12 +362,12 @@ async def test_node_gateway_cold_boot_resume_and_replay(
             assert first_turn["input"] == "first message"
             one = await _observed_usage(web, completed=1)
             assert one.activity is not None and one.activity.started == 1
-            first_owner.kill()
-            assert await first_owner.wait() != 0
+            first_host.kill()
+            assert await first_host.wait() != 0
 
         with pytest.raises(httpx.ConnectError):
             _ = await web.get(roster_path)
-        async with serve_fixture(home, "owner.log", owner):
+        async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             second_turn = await _replay_and_continue(web, first, first_turn)
             two = await _observed_usage(web, completed=2)
@@ -437,8 +437,8 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, owner_port, legacy_aliases=True)
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, host_port, legacy_aliases=True)
     gateway_url = f"http://127.0.0.1:{gateway_port}"
     operator_file = home / "operator.json"
     operator: dict[str, object] = {
@@ -449,14 +449,14 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
     _ = operator_file.write_text(json.dumps(operator), encoding="utf-8")
     code, out, error = await _operator_cli(home, "ls")
     assert (code, out, error) == (1, "", "meiva agents: Node gateway is unreachable\n")
-    owner = partial(start_host, home, config, browser_port=gateway_port)
+    host = partial(start_host, home, config, browser_port=gateway_port)
     async with httpx.AsyncClient(
         base_url=gateway_url,
         headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
         trust_env=False,
     ) as web:
         roster_path = "/api/agents"
-        async with serve_fixture(home, "owner.log", owner):
+        async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             code, out, error = await _operator_cli(home, "ls", "--query", "42")
             assert (code, error) == (0, "")
@@ -493,8 +493,8 @@ async def test_node_gateway_works_with_peer_interface_absent(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
-    config = configure_node(home, owner_port)
+    host_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
+    config = configure_node(home, host_port)
     node = _RECEIPT.validate_json(config.read_bytes())
     key_path = home / "peer-key"
     _ = key_path.write_text(KEYS["mini"].private_bytes_raw().hex(), encoding="ascii")
@@ -510,7 +510,7 @@ async def test_node_gateway_works_with_peer_interface_absent(
     _ = config.write_text(json.dumps(node), encoding="utf-8")
     async with (
         serve_fixture(
-            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+            home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -523,22 +523,22 @@ async def test_node_gateway_works_with_peer_interface_absent(
         accepted = await _submit(web, "local-without-peer", "local without peer")
         _ = await _completed(web, accepted["inbox_id"], "reply 1: local without peer")
 
-    assert "Peer listener is waiting for its configured interface" in (
-        home / "owner.log"
-    ).read_text(encoding="utf-8")
+    assert "Peer listener is waiting for its configured interface" in (home / "host.log").read_text(
+        encoding="utf-8"
+    )
 
 
-async def test_owner_shutdown_interrupts_active_turn_and_its_steered_input(
+async def test_host_shutdown_interrupts_active_turn_and_its_steered_input(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, owner_port)
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, host_port)
     provider = home / ".claude"
     async with (
         serve_fixture(
-            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
-        ) as owner,
+            home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
+        ) as host,
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
@@ -564,11 +564,11 @@ async def test_owner_shutdown_interrupts_active_turn_and_its_steered_input(
             (queued["inbox_id"], "received"),
         ]
         (project,) = (provider / "projects").iterdir()
-        owner.terminate()
+        host.terminate()
         await _until_browser_listener_stops(web, roster)
-        assert owner.returncode is None
+        assert host.returncode is None
         (project / "release-stream-fixture").touch()
-        assert await asyncio.wait_for(owner.wait(), timeout=10) == 0
+        assert await asyncio.wait_for(host.wait(), timeout=10) == 0
 
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with read_transaction(database, timeout_s=2) as conn:
@@ -611,8 +611,8 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home, provider = tmp_path.resolve(), tmp_path.resolve() / ".claude"
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    owner = partial(start_host, home, configure_node(home, owner_port), browser_port=gateway_port)
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    host = partial(start_host, home, configure_node(home, host_port), browser_port=gateway_port)
     timeline, roster = f"{_AGENT_ROUTE}/timeline", "/api/agents"
     headers = {"Authorization": f"Bearer {GATEWAY_TOKEN}"}
     async with (
@@ -623,7 +623,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
             timeout=10,
         ) as web,
     ):
-        async with serve_fixture(home, "owner.log", owner):
+        async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
             first = await _submit(web, "active-for-cancel", "wait")
             stop = f"{_AGENT_ROUTE}/turns/{first['inbox_id']}/cancel"
@@ -647,7 +647,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
             assert (await web.post(stop, json={"generation": 1})).status_code == 409
             assert (
                 await web.post(
-                    stop, json={"generation": 0}, headers={"Authorization": f"Bearer {OWNER_TOKEN}"}
+                    stop, json={"generation": 0}, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
                 )
             ).status_code == 401
             requested = await web.post(stop, json={"generation": 0})
@@ -662,7 +662,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
             _ = await _submit(web, "queued-after-cancel", "next")
             _ = await get_when(web, timeline, _turn_interrupted)
 
-        async with serve_fixture(home, "owner.log", owner):
+        async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
             result = _RECEIPT.validate_json((await web.post(stop, json={"generation": 0})).content)
             # An operator stop settles the turn interrupted; it never fences the inbox.
@@ -680,11 +680,11 @@ async def test_harness_tool_sdk_uses_the_local_agent_authority(
 
 
 async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], int]) -> None:
-    owner_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
-    config = configure_node(home, owner_port, sdk_peer_port=peer_port, legacy_aliases=True)
+    host_port, gateway_port, peer_port = (unused_tcp_port_factory() for _ in range(3))
+    config = configure_node(home, host_port, sdk_peer_port=peer_port, legacy_aliases=True)
     async with (
         serve_fixture(
-            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
+            home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
         ),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
@@ -694,7 +694,7 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
         ) as web,
     ):
         _ = await get_when(web, "/api/agents", lambda reply: reply.status_code == 200)
-        unmanaged = HostSDKClient(home / "run" / "owner-sdk.sock")
+        unmanaged = HostSDKClient(home / "run" / "host-sdk.sock")
         with pytest.raises(HostSDKError, match="unauthorized"):
             _ = await asyncio.to_thread(unmanaged.identity)
 
@@ -732,21 +732,21 @@ async def _probe_harness_sdk(home: Path, unused_tcp_port_factory: Callable[[], i
 async def test_browser_session_survives_host_restart_and_logout_is_durable(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    gateway_port, owner_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    gateway_port, host_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     origin = f"http://127.0.0.1:{gateway_port}"
-    config = configure_node(tmp_path, owner_port)
+    config = configure_node(tmp_path, host_port)
     start = partial(start_host, tmp_path, config, browser_port=gateway_port, browser_origin=origin)
     headers = {"X-Meiva-Browser-Origin": origin, "Origin": origin}
     auth = "/api/auth"
     async with httpx.AsyncClient(base_url=origin, headers=headers) as browser:
-        async with serve_fixture(tmp_path, "owner.log", start):
+        async with serve_fixture(tmp_path, "host.log", start):
             _ = await get_when(browser, f"{auth}/check", lambda r: r.status_code == 200)
             login = await browser.post(
                 f"{auth}/login", headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"}
             )
             assert login.status_code == 200
             cookie = login.headers["set-cookie"].split(";", 1)[0]
-        async with serve_fixture(tmp_path, "owner.log", start):
+        async with serve_fixture(tmp_path, "host.log", start):
             assert (
                 await get_when(browser, f"{auth}/check", lambda r: r.status_code == 200)
             ).json() == {"authenticated": True}
@@ -755,7 +755,7 @@ async def test_browser_session_survives_host_restart_and_logout_is_durable(
             ).status_code == 403
             assert (await browser.get(f"{auth}/check")).json() == {"authenticated": True}
             assert (await browser.post(f"{auth}/logout")).status_code == 200
-        async with serve_fixture(tmp_path, "owner.log", start):
+        async with serve_fixture(tmp_path, "host.log", start):
             browser.headers["Cookie"] = cookie
             assert (
                 await get_when(browser, f"{auth}/check", lambda r: r.status_code == 200)

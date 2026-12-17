@@ -99,7 +99,7 @@ async def test_native_tool_evidence_releases_only_its_own_call_and_result() -> N
     assert [item.payload for item in recorded.values()] == ["Read", "bound", "Bash", "unbound"]
 
 
-async def test_owner_work_items_record_start_and_settlement() -> None:
+async def test_host_work_items_record_start_and_settlement() -> None:
     recorded: dict[str, TimelineItem] = {}
     now = datetime(2026, 12, 14, tzinfo=UTC)
 
