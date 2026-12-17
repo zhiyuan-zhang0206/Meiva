@@ -56,7 +56,8 @@ def quarantine(agent: UUID, running: HostTurnRecord, cause: str) -> HostTurnReco
     """The Path C terminal: park only this Agent's new turns and raise a loud alert."""
     logger.error(
         "[{label}] {body}",
-        label="turn_quarantined",
+        label="turn",
+        event="turn_quarantined",
         body=(
             f"ALERT: Agent {agent} turn inbox #{running.inbox_id} is quarantined ({cause}); "
             "its new turns wait until an operator reconciles or settles it"
