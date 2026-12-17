@@ -110,7 +110,7 @@ fn attach_entry(app: &AppHandle, window: WebviewWindow, endpoints: Endpoints) {
             }
         });
     }
-    watch_entry(window, endpoints.entry);
+    watch_entry(app.clone(), window, endpoints.entry);
 }
 
 /// Brand Moonlight White (`#F0F2F4`) for light mode, Brand Coal Black (`#292824`)
@@ -329,7 +329,7 @@ impl EntryFailure {
 /// the gate answers, nothing happens at all and the user never sees an app
 /// screen. Only a failure escalates to "Connecting…"; the 30-second budget
 /// then ends at a classified recovery screen.
-fn watch_entry(window: WebviewWindow, entry: Url) {
+fn watch_entry(app: AppHandle, window: WebviewWindow, entry: Url) {
     let client = match Client::builder()
         .timeout(PROBE_TIMEOUT)
         .redirect(Policy::none())
@@ -357,6 +357,9 @@ fn watch_entry(window: WebviewWindow, entry: Url) {
                 }
                 Err(next) => failure = failure.combine(next),
             }
+            if fail_over(&app, &window, &entry) {
+                return;
+            }
             if attempt == 0 {
                 navigate_to_page(&window, CONNECTING_PAGE);
             }
@@ -373,6 +376,37 @@ fn watch_entry(window: WebviewWindow, entry: Url) {
             attempt += 1;
         }
     });
+}
+
+/// The primary entry stopped answering: probe the fallback routes in order
+/// (loopback, configured Tailscale host, public HTTPS) and move the window to
+/// the first that is healthy. The adopted endpoints live in `AppState` only, so
+/// navigation is allowed there and the next launch tries the configured entry
+/// first again. Returns whether the window was moved.
+fn fail_over(app: &AppHandle, window: &WebviewWindow, primary: &Url) -> bool {
+    let state = app.state::<AppState>();
+    let Some(adopted) = crate::endpoint_candidates::failover_endpoints(
+        &state.settings(),
+        primary,
+        cfg!(desktop),
+        cfg!(target_os = "android"),
+        crate::endpoint_candidates::probe_healthz,
+    ) else {
+        return false;
+    };
+    log::warn!("{primary} is down; failing over to {}", adopted.entry);
+    state.adopt_failover(adopted.clone());
+    grant_remote_ipc(app, &adopted.entry);
+    if window.navigate(adopted.entry.clone()).is_err() {
+        return false;
+    }
+    #[cfg(desktop)]
+    if state.settings().auto_login {
+        if let Some(secret) = crate::autologin::cluster_secret() {
+            crate::autologin::start(window.clone(), adopted, secret);
+        }
+    }
+    true
 }
 
 /// HTTP GET probe for the console root. A listening TCP socket is insufficient:

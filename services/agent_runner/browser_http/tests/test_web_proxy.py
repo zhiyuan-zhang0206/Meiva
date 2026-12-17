@@ -2,6 +2,7 @@ import asyncio
 import socket
 from collections.abc import AsyncIterator
 from hashlib import sha256
+from typing import cast
 
 import httpx
 import pytest
@@ -18,7 +19,8 @@ from services.agent_runner.browser_http.web_proxy import install_web_proxy, is_l
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+        port: int = cast("tuple[str, int]", sock.getsockname())[1]
+        return port
 
 
 def _upstream() -> FastAPI:
@@ -140,3 +142,49 @@ def test_listener_config_validates_the_optional_web_upstream_port() -> None:
     for bad in (0, 70000, 18280):
         with pytest.raises(ValueError):
             _ = build(bad)
+
+
+def _asset_upstream(client_ports: set[int]) -> FastAPI:
+    app = FastAPI()
+
+    @app.get("/_next/static/{name}")
+    async def asset(name: str, request: Request) -> Response:
+        client_ports.add(request.client.port if request.client else 0)
+        await asyncio.sleep(0.02)
+        return Response(name.encode() * 50_000, media_type="application/javascript")
+
+    return app
+
+
+async def test_pooled_proxy_streams_concurrent_assets_over_real_sockets() -> None:
+    upstream_port, front_port = _free_port(), _free_port()
+    ports: set[int] = set()
+    async for _ in _serve(_asset_upstream(ports), upstream_port):
+        async for _ in _serve(_front(upstream_port), front_port):
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{front_port}") as client:
+                for _round in range(3):
+                    replies = await asyncio.gather(
+                        *(client.get(f"/_next/static/c{i}.js") for i in range(40))
+                    )
+                    assert [len(r.content) for r in replies] == [
+                        len(f"c{i}.js") * 50_000 for i in range(40)
+                    ]
+                assert (await client.get("/api/ping")).json() == {"ok": True}
+    # Three rounds of 40 requests share the pool instead of opening a socket per request.
+    assert len(ports) <= 64
+
+
+async def test_proxy_answers_503_while_upstream_is_down_and_recovers_after_restart() -> None:
+    upstream_port, front_port = _free_port(), _free_port()
+    async for _ in _serve(_front(upstream_port), front_port):
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{front_port}") as client:
+            assert (await client.get("/_next/static/a.js")).status_code == 503
+            assert (await client.get("/api/ping")).status_code == 200
+            async for _ in _serve(_asset_upstream(set()), upstream_port):
+                assert (await client.get("/_next/static/a.js")).status_code == 200
+                assert (await client.get("/_next/static/b.js")).status_code == 200
+            # The upstream restarted: the pooled keep-alive socket is dead, the next call must heal.
+            assert (await client.get("/_next/static/a.js")).status_code == 503
+            assert (await client.get("/healthz")).status_code == 200
+            async for _ in _serve(_asset_upstream(set()), upstream_port):
+                assert (await client.get("/_next/static/a.js")).status_code == 200

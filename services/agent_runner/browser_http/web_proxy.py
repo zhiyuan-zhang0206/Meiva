@@ -6,7 +6,8 @@ proxied); every other path is streamed to the web server on loopback. An unreach
 upstream yields a clean 503 and never touches the local backend routes.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, Request, Response
@@ -43,8 +44,25 @@ def _unavailable() -> Response:
 
 def install_web_proxy(app: FastAPI, upstream_port: int) -> None:
     """Register the catch-all proxy; call after every local route is included."""
-    base_url = f"http://127.0.0.1:{upstream_port}"
-    timeout = httpx.Timeout(None, connect=_CONNECT_TIMEOUT_S)
+    # One pooled client for every request: a page load fans out into dozens of asset fetches.
+    client = httpx.AsyncClient(
+        base_url=f"http://127.0.0.1:{upstream_port}",
+        timeout=httpx.Timeout(None, connect=_CONNECT_TIMEOUT_S),
+        limits=httpx.Limits(max_connections=128, max_keepalive_connections=32),
+        follow_redirects=False,
+        trust_env=False,
+    )
+    app_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(scope: FastAPI) -> AsyncGenerator[None]:
+        try:
+            async with app_lifespan(scope):
+                yield
+        finally:
+            await client.aclose()
+
+    app.router.lifespan_context = lifespan
 
     async def _body(request: Request) -> AsyncIterator[bytes]:
         async for chunk in request.stream():
@@ -60,29 +78,13 @@ def install_web_proxy(app: FastAPI, upstream_port: int) -> None:
         target = request.url.path
         if request.url.query:
             target = f"{target}?{request.url.query}"
-        client = httpx.AsyncClient(
-            base_url=base_url, timeout=timeout, follow_redirects=False, trust_env=False
-        )
-        try:
-            upstream = await client.send(
-                client.build_request(
-                    request.method,
-                    target,
-                    headers=headers,
-                    content=_body(request) if request.method == "POST" else None,
-                ),
-                stream=True,
-            )
-        except httpx.HTTPError:
-            await client.aclose()
+        upstream = await _send(client, request, headers, target, _body)
+        if upstream is None:
             return _unavailable()
-
-        async def close() -> None:
-            await upstream.aclose()
-            await client.aclose()
-
         response = StreamingResponse(
-            _raw(upstream), status_code=upstream.status_code, background=BackgroundTask(close)
+            _raw(upstream),
+            status_code=upstream.status_code,
+            background=BackgroundTask(upstream.aclose),
         )
         response.raw_headers = [
             (name.encode("latin-1"), value.encode("latin-1"))
@@ -90,6 +92,37 @@ def install_web_proxy(app: FastAPI, upstream_port: int) -> None:
             if name.lower() not in _HOP_BY_HOP
         ]
         return response
+
+
+# A pooled keep-alive connection can be dead after an upstream restart; for requests that are safe
+# to repeat the first such failure is retried once on a fresh connection.
+_STALE_CONNECTION = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
+
+
+async def _send(
+    client: httpx.AsyncClient,
+    request: Request,
+    headers: list[tuple[str, str]],
+    target: str,
+    body: Callable[[Request], AsyncIterator[bytes]],
+) -> httpx.Response | None:
+    repeatable = request.method in {"GET", "HEAD"}
+    for attempt in range(2 if repeatable else 1):
+        upstream_request = client.build_request(
+            request.method,
+            target,
+            headers=headers,
+            content=None if repeatable else body(request),
+        )
+        try:
+            return await client.send(upstream_request, stream=True)
+        except _STALE_CONNECTION:
+            if attempt == 0 and repeatable:
+                continue
+            return None
+        except httpx.HTTPError:
+            return None
+    return None
 
 
 async def _raw(upstream: httpx.Response) -> AsyncIterator[bytes]:

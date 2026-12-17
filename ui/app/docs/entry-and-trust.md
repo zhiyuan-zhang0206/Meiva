@@ -6,7 +6,11 @@ non-credential configuration. `entryUrl` names the single origin (default
 optional and otherwise equals the entry origin. `tailscaleHost` optionally names
 the Tailscale route. `endpoint_candidates.rs` orders the routes to try: local
 loopback (desktop only), then the Tailscale host on `:18280`, then the public
-HTTPS domain; the first candidate whose `/healthz` answers wins.
+HTTPS domain; the first candidate whose `/healthz` answers wins. The reachability watchdog applies
+this: when the configured entry stops answering it probes the other candidates in
+order and moves the window to the first healthy one. That choice is held in memory
+only (the navigation allow list follows it) and is dropped when settings change, so
+the next launch tries the configured entry first.
 
 On desktop, when `settings.json` still carries the uncustomized loopback default
 (`18280`, or the legacy `3000`, without an explicit `gatewayUrl`), startup
