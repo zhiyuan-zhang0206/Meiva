@@ -22,7 +22,7 @@ from base.lm.factory import (
     validate_model_config,
     validate_model_launch,
 )
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.tests.model_catalog import inert_keys
 from base.paths.home import resolve_meiva_home
 

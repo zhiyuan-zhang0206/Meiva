@@ -1,4 +1,4 @@
-exports = ["lm_process.py", "provider_plugin_support.py"]
+exports = ["lm_process.py", "fake_provider.py"]
 
 [uses]
 "_billing_child.py" = ["billing_sensors.py", "invoke_billing.py"]

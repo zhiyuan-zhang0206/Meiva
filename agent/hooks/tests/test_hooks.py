@@ -24,8 +24,8 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
+from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.activation import PLUGIN_ACTIVATION_EVENT
 from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
 from base.paths import meiva_home

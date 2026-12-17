@@ -49,7 +49,7 @@ Critical state still needs saving when it changes. Automatic summarization
 has no ordinary file-writing turn, so reminders are not appended there.
 
 ### Automatic Compact Thresholds (per-model, #617)
-- Hard = `min(auto_compact_fraction × ModelSpec.context_window, auto_compact_ceiling_tokens)`; soft = `compact_reminder_fraction × window` (under the ceiling the same ratio compresses, preserving headroom). Per-model layering via `resolve_setting` (base 0.3/0.4, ceiling 0 = no cap), resolved by `base/lm/context_budget.py:resolve_context_budget` from the agent's model and its `overrides` slice, so a new registry model derives its thresholds automatically.
+- Hard = `min(auto_compact_fraction × ModelSpec.context_window, auto_compact_ceiling_tokens)`; soft = `compact_reminder_fraction × window` (under the ceiling the same ratio compresses, preserving headroom). Per-model layering via `resolve_setting` (base 0.3/0.4, ceiling 0 = no cap), resolved by `base/lm/attach/context_budget.py:resolve_context_budget` from the agent's model and its `overrides` slice, so a new registry model derives its thresholds automatically.
 - **Default rule**: soft 30% / hard 40% of each model's own window (e.g. 60K/80K on a 200K model, 300K/400K on a 1M one). Provider tuning and agent overrides may change these values; DeepSeek Flash currently declares soft 374K / hard 512K on its 1M window. Decision: `docs/decisions/agents/context/2026-07-31-flat-compact-thresholds.md`; the superseded per-model evidence tiers: `docs/decisions/engineering/design/simplification/2026-07-25-per-model-tuning-values.md`.
 - **Why a ceiling knob at all**: windows grew ~8× (128K→1M) while effective context didn't, so one fraction means a different absolute budget per model; the ceiling is the escape hatch for pinning an absolute trigger (per-model in the registry, or cluster-wide via `MEIVA_AUTO_COMPACT_CEILING_TOKENS`). Currently unused — 0 everywhere.
 - Unregistered models fail fast with `UnknownModelWindowError`; gateway display endpoints catch it and degrade to 0/0/0
@@ -67,7 +67,7 @@ has no ordinary file-writing turn, so reminders are not appended there.
 ## Entry Points
 - `meiva/self/__init__.py:compact(summary)` — active compaction entry
 - `agent/graph/hooks/compact.py` — auto-compact trigger hook (Option Y occupancy determination)
-- `base/lm/context_budget.py:resolve_context_budget()` — per-model soft/hard threshold resolution
+- `base/lm/attach/context_budget.py:resolve_context_budget()` — per-model soft/hard threshold resolution
 
 
 ## Bound contracts

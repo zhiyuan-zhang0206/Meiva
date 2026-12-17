@@ -29,9 +29,9 @@ from base.lm.catalog.decide.types import (
 )
 from base.lm.catalog.provider_contract import DecisionProviderContribution, PriceRates
 from base.lm.pricing.archive import load_archive
+from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
 from services.derived.memory_indexer import rerank

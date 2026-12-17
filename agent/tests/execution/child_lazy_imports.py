@@ -99,7 +99,7 @@ def provider_registration_surface() -> dict[str, object]:
 
 
 def provider_plugin_load() -> dict[str, object]:
-    from base.packages.plugin_providers import build_model_catalog
+    from base.lm.providers.registry import build_model_catalog
 
     catalog = build_model_catalog(home=meiva_home())
     return {"bindings": len(catalog.bindings), "heavy": _langchain_modules()}

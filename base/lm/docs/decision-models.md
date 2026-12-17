@@ -12,13 +12,13 @@ primitive from chat models, not a kind of chat model.
   dropdown entry, `validate_model_config` success or `build_chat_model` dispatch exists
   for them. `validate_model_config` and `build_chat_model` reject a decision id with an
   explicit error; `decide()` rejects a chat id the same way.
-- A plugin declares them in `PluginContributions.decision_providers`, a tuple of
+- A provider declares them in its module-level `DECISION_PROVIDERS` tuple of
   `DecisionProviderContribution(prefix, display_name, key_env, build, models, pricing, requires_key=True)`,
-  beside (not inside) `providers`. The same `CatalogBuilder` installs both
-  (`install` for chat, `install_decision` for decision). A plugin may contribute both,
-  as `lm_openai` does.
+  beside (not inside) `PROVIDERS`. The same `CatalogBuilder` installs both
+  (`install` for chat, `install_decision` for decision). A provider may contribute both,
+  as `openai` does.
 - Prefixes are checked across both kinds: a decision prefix that duplicates or nests with
-  another plugin's chat or decision prefix is a registration error. One plugin may hold a
+  another provider's chat or decision prefix is a registration error. One provider may hold a
   chat prefix and a decision prefix of the same vendor (`gpt-`). Decision and chat model ids
   must be disjoint, which is why OpenAI's decision id is `gpt-6-luna-decisions` while the
   wire model is `gpt-6-luna`: the same wire model is priced differently (input only).
@@ -101,18 +101,18 @@ Failures before the provider answers write nothing.
 ## Providers
 
 Optional registered local HTTP services and their capacity/identity boundaries:
-[SystemOne Decision Services](../../../meiva_builtins/plugins/lm_typesafe/docs/systemone/systemone.md).
+[SystemOne Decision Services](../providers/typesafe/docs/systemone/systemone.md).
 
-| Plugin | Decision id | Wire model | Endpoint | Key | Window | Price (per 1M input) |
+| Provider package | Decision id | Wire model | Endpoint | Key | Window | Price (per 1M input) |
 |---|---|---|---|---|---|---|
-| `lm_google` | `gemini-decision-2`, `gemini-decision-1` | `gemini-decision-2`, `gemini-decision-1` | `POST https://generativelanguage.googleapis.com/v1beta/decisions` | `GEMINI_API_KEY` | 256K conservative text request ceiling, max 1000 questions | $0.10 |
-| `lm_typesafe` | `jev-1.13.0` | `jev-1.13.0` (pinned, no alias) | `POST https://api.typesafe.ai/v1/systemone` | `TYPESAFE_API_KEY` | 32K state + longest question, 64K total, text only | $0.042 |
-| `lm_typesafe` (`liquid.py`) | `liquid-d1.2-ultra`, `liquid-d1.2` | `d1.2-ultra`, `d1.2` (pinned) | `POST https://api.liquid.ai/decisions/v1/systemone` | `LIQUID_API_KEY` | 65,536 tokens, max 128 questions, text (images/audio unused) | $0.042 / $0.02 |
-| `lm_typesafe` (`baseten.py`) | `baseten-bison-1` | `decision-models/baseten-bison-latest` | `POST https://inference.baseten.co/v1/systemone` | `BASETEN_API_KEY` | 131,072 tokens, max 512 total options, text (images unused) | $0.10 |
-| `lm_typesafe` (`nace.py`) | `drex-max-v1.2` | `drex-max-v1.2` (pinned, no alias) | `POST https://console.nace.ai/v1/systemone` | `NACE_API_KEY` | 262,144 whole-request tokens, max 512 questions, text (images unused) | $0.03 |
-| `lm_openai` | `gpt-6-luna-decisions` | `gpt-6-luna` | `POST https://api.openai.com/v1/decisions` | `OPENAI_API_KEY` | 272K, text (images unused) | $0.10 |
+| `google` | `gemini-decision-2`, `gemini-decision-1` | `gemini-decision-2`, `gemini-decision-1` | `POST https://generativelanguage.googleapis.com/v1beta/decisions` | `GEMINI_API_KEY` | 256K conservative text request ceiling, max 1000 questions | $0.10 |
+| `typesafe` | `jev-1.13.0` | `jev-1.13.0` (pinned, no alias) | `POST https://api.typesafe.ai/v1/systemone` | `TYPESAFE_API_KEY` | 32K state + longest question, 64K total, text only | $0.042 |
+| `typesafe` (`liquid.py`) | `liquid-d1.2-ultra`, `liquid-d1.2` | `d1.2-ultra`, `d1.2` (pinned) | `POST https://api.liquid.ai/decisions/v1/systemone` | `LIQUID_API_KEY` | 65,536 tokens, max 128 questions, text (images/audio unused) | $0.042 / $0.02 |
+| `typesafe` (`baseten.py`) | `baseten-bison-1` | `decision-models/baseten-bison-latest` | `POST https://inference.baseten.co/v1/systemone` | `BASETEN_API_KEY` | 131,072 tokens, max 512 total options, text (images unused) | $0.10 |
+| `typesafe` (`nace.py`) | `drex-max-v1.2` | `drex-max-v1.2` (pinned, no alias) | `POST https://console.nace.ai/v1/systemone` | `NACE_API_KEY` | 262,144 whole-request tokens, max 512 questions, text (images unused) | $0.03 |
+| `openai` | `gpt-6-luna-decisions` | `gpt-6-luna` | `POST https://api.openai.com/v1/decisions` | `OPENAI_API_KEY` | 272K, text (images unused) | $0.10 |
 
-All SystemOne providers inside `lm_typesafe` (TypeSafe Jev, Liquid AI, Baseten, Nace.AI, and optional local SystemOne services) share the pure SystemOne wire codec in `base/lm/catalog/decide/systemone.py` (re-exported through `base/lm/provider_api.py`). SystemOne providers take all questions keyed by id; `noul` returns the probability of true (`YesNo.true_if`/`false_if` map to `criteria`), `Choice` maps option descriptions to `criteria`, and `Score` formats `"label: description"` criteria. Billed input comes from `usage.input_tokens` (output tokens are unbilled even when a provider reports non-zero `usage.output_tokens` such as Baseten's 1 per question or Nace's diagnostic count). The OpenAI Decisions API takes a `questions` array with unique names (the question id), answers in an array echoing each name; its `predicate` answer is the probability of true, and a `refusal` answer is an error. All providers carry every question in one request. For OpenAI, which has no `YesNo` criteria field, `true_if`/`false_if` are appended to the instructions, and `Score` labels and rubric become `levels`.
+All SystemOne providers inside `typesafe` (TypeSafe Jev, Liquid AI, Baseten, Nace.AI, and optional local SystemOne services) share the pure SystemOne wire codec in `base/lm/catalog/decide/systemone.py` (re-exported through `base/lm/provider_api.py`). SystemOne providers take all questions keyed by id; `noul` returns the probability of true (`YesNo.true_if`/`false_if` map to `criteria`), `Choice` maps option descriptions to `criteria`, and `Score` formats `"label: description"` criteria. Billed input comes from `usage.input_tokens` (output tokens are unbilled even when a provider reports non-zero `usage.output_tokens` such as Baseten's 1 per question or Nace's diagnostic count). The OpenAI Decisions API takes a `questions` array with unique names (the question id), answers in an array echoing each name; its `predicate` answer is the probability of true, and a `refusal` answer is an error. All providers carry every question in one request. For OpenAI, which has no `YesNo` criteria field, `true_if`/`false_if` are appended to the instructions, and `Score` labels and rubric become `levels`.
 
 The default skill recall, memory rerank and reply-suggestion gate now use Google `gemini-decision-2` (switched from `liquid-d1.2-ultra` on 2026-12-16; `gemini-decision-1` and `liquid-d1.2-ultra` remain registered for explicit pins and historical billing). Explicit per-agent or environment model overrides remain authoritative. This changes decision calls only; chat models and harness selections are separate. Production activation follows the normal rollout boundary; changing source defaults does not migrate stored pins or running processes.
 

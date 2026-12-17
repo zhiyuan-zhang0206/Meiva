@@ -55,7 +55,7 @@ lives with the current agent documentation; these rows track its remaining work.
 | [Living tech-debt ledger](tech-debt/ledger.md) | Single "what debt is open now" register maintained through debt reconciliation |
 | [Checkpoint storage rebuild](infra/data/checkpoint-storage-rebuild.md) | **Observation-window calibrations (Section 7)** — delta-channel storage, keep-everything retention (R1–R4), read-time fold, and the reader-first write switch are all landed and deployed (write switch 2026-09-14, task #3180) |
 | [Heartbeat design](infra/lifecycle/heartbeat-design.md) | Original research evidence for the rejected two-tier proposal; the opt-out decision and current heartbeat implementation own behavior, with no remaining work assigned to this source |
-| [Model providers as plugins](../base/lm/docs/model-providers-as-plugins.md) | **Mechanics + Grok pilot landed** — registry, dispatch, vocabularies, key channel, and lazy load are built. Left: plugin dependency installation and deciding which remaining core providers should extract |
+| [Model providers](../base/lm/docs/model-providers.md) | **Mechanics + Grok pilot landed** — registry, dispatch, vocabularies, key channel, and lazy load are built. Left: plugin dependency installation and deciding which remaining core providers should extract |
 
 ## Top level
 
