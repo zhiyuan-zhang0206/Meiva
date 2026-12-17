@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from typing import Final
 
 from base.daemon.http_transport import RouteHandler
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 
 HOST_QUIESCE_PATH: Final[str] = "/host-local/quiesce"
 _MAX_WAIT_S: Final[float] = 300.0
@@ -50,7 +52,7 @@ class QuiesceGate:
             if running_count() == 0:
                 break
             try:
-                await asyncio.wait_for(self._changed.wait(), remaining)
+                _ = await asyncio.wait_for(self._changed.wait(), remaining)
             except TimeoutError:
                 return running_count() == 0
         return True
@@ -62,10 +64,18 @@ def _iso(value: datetime | None) -> str | None:
 
 def quiesce_route(gate: QuiesceGate, running_count: Callable[[], int]) -> RouteHandler:
     async def handle(body: bytes) -> tuple[int, bytes, str]:
-        request = json.loads(body) if body.strip() else {}
+        request: object
+        try:
+            request = object_of(json.loads, body) if body.strip() else {}
+        except ValueError:
+            request = None
+        if not is_object_dict(request):
+            return 400, b'{"error":"invalid quiesce request"}', "application/json"
         status_only = request.get("status_only") is True
         timeout = request.get("timeout_s", 0.0)
-        seconds = float(timeout) if isinstance(timeout, int | float) else 0.0
+        seconds = 0.0
+        if not isinstance(timeout, bool) and isinstance(timeout, int | float):
+            seconds = float(timeout)
         wait_s = max(0.0, min(seconds, _MAX_WAIT_S))
         if not status_only:
             _ = gate.begin()
