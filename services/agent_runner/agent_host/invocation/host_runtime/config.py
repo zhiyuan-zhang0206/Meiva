@@ -315,7 +315,7 @@ class PeerConfig(StrictJSON):
     port: Port
     node_key_file: Path
     node_key_home: Path | None = None
-    cluster_token_file: Path | None = None
+    cluster_token_file: Path
     endpoints: dict[str, str]
     protected_peer_network: IPv4Network | IPv6Network | None = None
 
@@ -379,7 +379,6 @@ class NodeConfig(StrictJSON):
     peer: PeerConfig | None = None
     machine_schedules: MachineSchedulesConfig | None = None
     machine_schedule_peer_grants: list[SignedDocument] = Field(default_factory=list)
-    operator_peer_grants: list[SignedDocument] = Field(default_factory=list)
     legacy_aliases: LegacyAliasConfig | None = None
     cluster_read: object | None = Field(default=None, exclude=True)
     subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()

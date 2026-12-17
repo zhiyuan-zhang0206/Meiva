@@ -18,6 +18,7 @@ def _peer(**overrides: str) -> PeerConfig:
             {
                 "port": 6102,
                 "node_key_file": "/node/peer-key",
+                "cluster_token_file": "/node/cluster-token",
                 "endpoints": {},
                 **overrides,
             }

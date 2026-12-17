@@ -551,31 +551,28 @@ report cluster unavailability.
 
 ### Live operator relay between host nodes
 
-An existing Node gateway operator can use the same inbox, timeline and turn
-cancellation paths from an enrolled ingress Node. Install the same reviewed
-`operator_peer_grants` signed document on the ingress and destination, and configure
-the destination's endpoint on the ingress. The operator-signed payload domain is
-`meiva.operator-peer-grant.v1`. Each grant identifies the cluster, ingress,
-audience, Agent UUID, placement generation and the permitted actions. Enable
-`timeline`, `send` and `cancel` independently. A grant with the same ingress
-and audience needs no network listener and restricts the added Chat capability
-to that Node. An empty grant list leaves local endpoints and their authorization
-unchanged.
+An operator on any enrolled Node can use the inbox, timeline and turn cancellation
+paths of an Agent hosted on another Node. There is no per-Agent authorization: a peer
+request is accepted when it carries the cluster token (`peer.cluster_token_file`, the
+same random value on every Node, checked in constant time by the peer listener) and
+names an ingress Node that the signed membership lists as active. The peer listener
+binds only the Tailscale (protected peer network) address.
 
-The existing gateway operator can read `GET /api/chat/live/agents`. An
-Agent enters that view only with a signed timeline grant and current runnable
-host authority. A remote Node returns a fresh signed capability reply for
-its own Agent. Roster reads use committed membership and placement snapshots,
-so an active turn writer can keep writing while Chat refreshes. The host gives
-each peer its own concurrency allowance and returns the verified rows within a
-3.5-second budget. It lists unreachable peers in the optional `incomplete_nodes`
-field so Chat can keep their previously verified rows during an outage. Changed
-placement and definitive refusals withhold the entry. The write path still
-validates the grant and local Agent authority when handling each request.
+The ingress finds the host of an Agent that is not local by asking every peer for the
+Agents it hosts (`/host-local/operator-peer-directory`), remembers the answer, and
+forwards the call to that Node with the placement generation the frontend saw. The
+destination answers only for an Agent it currently hosts at that generation and
+reports `404` or `409` otherwise, so a moved Agent is looked up again.
 
-Each request carries the committed membership revision, signed placement head,
-request time and nonce. The destination checks the grant and current placement
-in the host database transaction. A relayed send uses the same
+`GET /api/chat/live/agents` lists the local runnable Agents and, from each peer, the
+rows that peer reports for its own Agents (`/host-local/operator-peer-roster`). The
+host returns the rows within a 3.5-second budget and lists unreachable peers in the
+optional `incomplete_nodes` field so Chat can keep their previously listed rows
+during an outage. Roster reads use committed membership and placement snapshots, so
+an active turn writer can keep writing while Chat refreshes.
+
+The destination checks the ingress Node against the committed membership and the
+current placement in the host database transaction. A relayed send uses the same
 `operator:<cluster>` principal and operation key as a local operator send. The
 destination signs the exact receipt, bound to the specific attempt. A remote
 failure returns an unconfirmed outcome. The ingress issues at most one attempt,
