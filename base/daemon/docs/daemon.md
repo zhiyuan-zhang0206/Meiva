@@ -3,13 +3,12 @@
 `base/daemon/` owns shared daemon HTTP transport, health, shutdown contracts and schedule vocabulary.
 Its component nodes describe the current contracts and implementation.
 
-`ServiceEndpoints.from_boot(config, runtime=...)` constructs a daemon endpoint
-table from a required configuration owner and runtime directory. Port fields
-remain live until each table is built; an existing table retains its captured
+`ServiceEndpoints.from_fields(read_field, runtime=...)` constructs a daemon
+endpoint table from a required field reader and runtime directory. The reader
+is called while the table is built; an existing table retains its captured
 values. The registered health-port resolver owns default ports and unknown-name
-failures for both this factory and the remaining legacy `from_settings` roots.
-The factory does not create a boot or infer a home. Process roots own runtime
-directory creation at their existing pidfile/health resource decision.
+failures for this factory. The factory reads no configuration of its own and
+infers no home. Process roots own runtime directory creation at their existing pidfile/health resource decision.
 
 When a daemon health response matches the requested name and home but its
 pidfile is missing, the existing DOWN verdict includes the local port's
@@ -43,8 +42,7 @@ import time. A completed unit refreshes progress, while a permanent wedge stays
 failed even after another beat. Wall-clock success/error timestamps retain their
 existing owner and are separate from monotonic staleness.
 
-Endpoint tests use real `ConfigBoot` values and a clean child environment for
-legacy settings roots. Health-probe tests serve real loopback HTTP, malformed
+Endpoint tests read real `ServiceSettings` built from an explicit environment. Health-probe tests serve real loopback HTTP, malformed
 status lines and actual pidfile errors, so the public fail-closed wrapper and
 its narrow inner parser are exercised together. A temporary Git repository
 advances after the loaded image is captured to prove health responses retain the
