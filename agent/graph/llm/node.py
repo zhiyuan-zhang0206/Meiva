@@ -36,7 +36,6 @@ from agent.llm.errors import (
 from agent.llm.usage import log_llm_usage
 from agent.messages.reply_visibility import has_invalid_reply_visibility, reply_visibility_note
 from agent.nodes import BEFORE_TURN, CLAIM, EXEC
-from agent.state_channels import CircuitState
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
@@ -279,13 +278,6 @@ async def llm_attempt(
                     agent_id=agent_id,
                     duration_seconds=time.monotonic() - turn_start,
                     ok=True,
-                )
-            if state.circuit.open and is_object_dict(update) and "messages" in update:
-                update["circuit"] = CircuitState()
-                logger.info(
-                    "heartbeat circuit breaker CLOSED — LLM call accepted again",
-                    event="circuit_breaker_closed",
-                    agent_id=agent_id_from_config(config),
                 )
             return result
 

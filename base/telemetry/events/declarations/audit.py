@@ -194,11 +194,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=AgentTransfer,
     ),
     "compact": audit_event("compact", "agent context compacted"),
-    "circuit_breaker": audit_event(
-        "circuit_breaker",
-        "heartbeat circuit breaker opened — a permanent provider rejection stopped "
-        "background model re-fires until the cause is corrected",
-    ),
     "record_binding_rebound": audit_event(
         "record_binding_rebound",
         "operator redirected an active record binding to a verified local transcript",

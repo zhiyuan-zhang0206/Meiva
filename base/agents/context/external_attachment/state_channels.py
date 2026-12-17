@@ -98,30 +98,6 @@ class ContextReset(BaseModel):
     resume: NodeName = CLAIM
 
 
-CIRCUIT_REASON_CONTEXT_OVERFLOW = "context_overflow"
-CIRCUIT_REASON_AUTH = "auth"
-CIRCUIT_REASON_BILLING = "billing"
-CIRCUIT_REASON_FORBIDDEN = "forbidden"
-CIRCUIT_REASON_MODEL_NOT_FOUND = "model_not_found"
-CIRCUIT_REASON_SCHEMA = "schema"
-CIRCUIT_REASON_BAD_REQUEST = "bad_request"
-CIRCUIT_REASON_PERMANENT = "permanent"
-
-
-# meiva:note
-# Suppresses background model calls after a permanent provider rejection while
-# allowing fresh chats and explicit controls through normal claim routing.
-# meiva:link agent/docs/state.md
-class CircuitState(BaseModel):
-    open: bool = False
-    reason: str | None = None
-    opened_at: str | None = None
-
-    @property
-    def parks_idle(self) -> bool:
-        return self.open
-
-
 # meiva:note
 # Preserves `("agent.state_channels", "<Name>")` msgpack ext identities across
 # existing checkpoints and `STATIC_CHECKPOINT_MSGPACK_TYPES`.
@@ -130,7 +106,6 @@ for _cls in (
     AttachEntry,
     AttachState,
     CapabilitiesState,
-    CircuitState,
     CompactState,
     ContextReset,
     MemoryState,
@@ -140,18 +115,9 @@ for _cls in (
 
 
 __all__ = [
-    "CIRCUIT_REASON_AUTH",
-    "CIRCUIT_REASON_BAD_REQUEST",
-    "CIRCUIT_REASON_BILLING",
-    "CIRCUIT_REASON_CONTEXT_OVERFLOW",
-    "CIRCUIT_REASON_FORBIDDEN",
-    "CIRCUIT_REASON_MODEL_NOT_FOUND",
-    "CIRCUIT_REASON_PERMANENT",
-    "CIRCUIT_REASON_SCHEMA",
     "AttachEntry",
     "AttachState",
     "CapabilitiesState",
-    "CircuitState",
     "CompactState",
     "ContextReset",
     "MemoryState",

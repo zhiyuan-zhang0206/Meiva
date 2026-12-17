@@ -248,7 +248,7 @@ class ErrorClassification(NamedTuple):
         is N tokens..."`` / ``context_length_exceeded``), the failure shape of
         the 3962 incident.
 
-        Drives the heartbeat circuit breaker: an overflow is the one permanent
+        Rides the provider-error event: an overflow is the one permanent
         rejection an agent can self-rescue from (compaction shrinks the
         context), unlike auth / billing / schema — so it must be
         distinguishable without scraping the message. A 400 whose body

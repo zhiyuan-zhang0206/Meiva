@@ -46,7 +46,6 @@ STATIC_CHECKPOINT_MSGPACK_TYPES: frozenset[tuple[str, str]] = frozenset(
         ("agent.state_channels", "MemoryState"),
         ("agent.state_channels", "ContextReset"),
         ("agent.state_channels", "CapabilitiesState"),
-        ("agent.state_channels", "CircuitState"),
         ("agent.state_channels", "SkillRecallState"),
     }
 )
@@ -119,6 +118,16 @@ RETIRED_CHECKPOINT_MSGPACK_TYPES: tuple[RetiredCheckpointType, ...] = (
         note=(
             "The cancellation marker of the same retired lifecycle; nine `native_cancel` rows "
             "name it (2026-10-30)."
+        ),
+    ),
+    RetiredCheckpointType(
+        module="agent.state_channels",
+        name="CircuitState",
+        retired_in="an earlier PR (squash)",
+        retired_at=datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC),
+        note=(
+            "The `circuit` channel of the heartbeat circuit breaker. Deleted once nothing opened "
+            "the breaker; every checkpoint written before the deletion holds one at its root."
         ),
     ),
 )
