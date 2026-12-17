@@ -1159,11 +1159,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "scripts/entrypoints"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "scripts/hooks"
 reportAny = "error"
 reportExplicitAny = "error"

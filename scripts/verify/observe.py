@@ -298,14 +298,12 @@ def check_helper_chain(home: Path, _source: Path) -> Detail:
     """The signed helper holds both desktop grants and owns the tree: launchd -> helper
     -> meiva-root -> every unit. Reads the helper, the root and the system TCC database;
     changes nothing."""
-    from base.config.domains.services.settings import ServiceSettings
-    from base.host.env.boot_actions import boot_process_environment
+    from base.host.env.port_table import FIXED_PORTS
     from base.native_process.root_control.client import RootClient
     from base.paths import root_run_dir
     from base.sessions.helperproc import helper_client
 
-    services = ServiceSettings.from_environment(boot_process_environment(home))
-    helper = helper_client(home=home, port=services.permissions_helper_port)
+    helper = helper_client(home=home, port=FIXED_PORTS["permissions_helper"])
 
     ping: Detail = dict(helper.ping())
     seen = {key: ping[key] for key in HELPER_PING}

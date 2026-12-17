@@ -40,8 +40,6 @@ from loguru import logger
 from mcp import ClientSession
 from mcp.types import CallToolResult, ListToolsResult
 
-from base.config.domains.sandbox import SandboxSettings
-from base.config.domains.services.settings import ServiceSettings
 from base.host.boundary.fields import (
     typed_optional_int_field,
     typed_optional_object_field,
@@ -49,7 +47,7 @@ from base.host.boundary.fields import (
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.boot_actions import boot_process_environment
+from base.host.env.port_table import FIXED_PORTS
 from base.host.remote_hosts import has_remote_hosts
 from base.host.system.hostport import Host
 from base.host.system.probes import display_available
@@ -72,6 +70,7 @@ from meiva.mcps._wire import (
     tools_response,
 )
 from meiva.mcps.config import (
+    MCP_CONNECT_TIMEOUT_SECONDS,
     MCPCallError,
     MCPError,
     is_transport_error,
@@ -583,21 +582,14 @@ async def run_daemon(
 
 
 # meiva:note
-# The daemon's composition root: the settings and host facts it reads once, as the value every later function takes. They come from the environment the daemon booted for `home` (the home's `.env` under the env-authority pass), never from process-global settings. A setting changed while the daemon runs takes effect at the next daemon start.
+# The daemon's composition root: the host facts it reads once, as the value every later function takes. The home is the one this process runs for, the project root is the checkout this code runs from, the browser listens on the fixed port of the port table and the connect timeout is the module constant; no `.env` is read.
 def daemon_config_from_process() -> DaemonConfig:
-    home = meiva_home()
-    env = boot_process_environment(home)
-    services = ServiceSettings.from_environment(env)
-    sandbox = SandboxSettings.from_environment(env)
-    project_root = services.project_root
     return DaemonConfig(
-        connect_timeout_seconds=sandbox.mcp_connect_timeout_seconds,
+        connect_timeout_seconds=MCP_CONNECT_TIMEOUT_SECONDS,
         display_available=display_available(host=Host.system(environ=os.environ)),
-        home=home,
-        project_root=project_root
-        if project_root is not None
-        else Path(__file__).resolve().parents[2],
-        browser_cdp_port=services.browser_cdp_port,
+        home=meiva_home(),
+        project_root=Path(__file__).resolve().parents[2],
+        browser_cdp_port=FIXED_PORTS["browser"],
         pid=os.getpid(),
     )
 
