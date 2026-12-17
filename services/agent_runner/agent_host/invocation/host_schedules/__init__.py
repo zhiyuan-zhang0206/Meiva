@@ -17,7 +17,6 @@ from .contracts import (
     HostScheduleScope,
     HostSchedulesSnapshot,
     HostScheduleTarget,
-    format_schedule_key,
 )
 from .engine import (
     HostScheduleEngine,
@@ -68,7 +67,6 @@ __all__ = [
     "ScheduleRow",
     "ScheduleScope",
     "ScriptLaunch",
-    "format_schedule_key",
     "import_legacy_schedules",
     "pending_import",
     "read_import_failures",

@@ -28,7 +28,7 @@ from base.api_contracts.web.schedules import (
 from base.api_contracts.web.schedules import (
     HostScheduleTarget as HostScheduleTarget,
 )
-from base.api_contracts.web.schedules import ScheduleRunView
+from base.api_contracts.web.schedules import ScheduleRunView, schedule_key
 
 from .plan import RunState
 from .store import RunRow, ScheduleRow
@@ -54,12 +54,6 @@ type RouteAnswer = tuple[int, bytes, str]
 
 
 class ScheduleConflictError(RuntimeError): ...
-
-
-def format_schedule_key(
-    host: str, scope: HostScheduleScope, schedule_id: int, scope_agent: str | None = None
-) -> str:
-    return f"{host}:{scope}:{scope_agent or ''}:{schedule_id}"
 
 
 class HostScheduleRunsQuery(HostScheduleTarget):
@@ -130,7 +124,7 @@ def entry_of(
     )
     trigger = row.trigger
     return HostScheduleEntry(
-        schedule_key=format_schedule_key(host, scope, row.id, scope_agent),
+        schedule_key=schedule_key(host, scope, row.id, scope_agent),
         host=host,
         scope=scope,
         scope_agent=scope_agent,

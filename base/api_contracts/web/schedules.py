@@ -10,6 +10,15 @@ type TriggerKind = Literal["at", "cron", "every"]
 type HostScheduleScope = Literal["machine", "local_agent"]
 
 
+# meiva:note
+# The schedule key a listing prints and every verb takes back: `host:scope:scope_agent:id`. This
+# contract owns its format and its parse, so a client passes the key through without knowing it.
+def schedule_key(
+    host: str, scope: HostScheduleScope, schedule_id: int, scope_agent: str | None = None
+) -> str:
+    return f"{host}:{scope}:{scope_agent or ''}:{schedule_id}"
+
+
 class ScheduleRunView(BaseModel):
     id: int
     ran_at: datetime
@@ -90,3 +99,22 @@ class HostScheduleTarget(BaseModel):
         if self.scope != "local_agent" and self.scope_agent is not None:
             raise ValueError("only local_agent schedules accept scope_agent")
         return self
+
+    @classmethod
+    def from_key(cls, key: str) -> Self:
+        """The schedule a `schedule_key` names; the host is split off last, never cut."""
+        parts = key.rsplit(":", 3)
+        if len(parts) != 4 or not parts[3].isdecimal():
+            raise ValueError(f"schedule key {key!r} is not host:scope:scope_agent:id")
+        host, scope, agent, schedule_id = parts
+        if scope not in {"machine", "local_agent"}:
+            raise ValueError(f"schedule key {key!r} names an unknown scope {scope!r}")
+        return cls.model_validate(
+            {"host": host, "scope": scope, "id": int(schedule_id), "scope_agent": agent or None},
+            strict=False,
+        )
+
+    @property
+    def key(self) -> str:
+        agent = None if self.scope_agent is None else str(self.scope_agent)
+        return schedule_key(self.host, self.scope, self.id, agent)
