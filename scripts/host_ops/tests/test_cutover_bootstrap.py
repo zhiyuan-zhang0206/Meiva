@@ -147,12 +147,15 @@ def test_match_sidecar_is_exact() -> None:
         False,
     )
     for name in (
-        "io.meiva.metaharness.sidecar.otel-collector.plist",
-        "io.meiva.metaharness.sidecar.lgtm-grafana.plist",
+        "io.meiva.metaharness.sidecar.unknown-kind.plist",
         "io.meiva.bridge.antigravity.18.plist",
         "io.meiva.host.other.sidecar.browser.plist",
     ):
         assert match_sidecar(name, "mini") is None
+    assert match_sidecar("io.meiva.metaharness.sidecar.otel-collector.plist", "mini") == (
+        "otel-collector",
+        True,
+    )
 
 
 def test_legacy_sidecar_is_migrated_with_env_preserved(tmp_path: Path) -> None:
@@ -241,7 +244,7 @@ def test_dry_run_reports_full_plan_without_mutation(tmp_path: Path) -> None:
 
 def test_unknown_kind_is_rejected_by_label_guard() -> None:
     with pytest.raises(ValueError, match="Unknown sidecar kind"):
-        _ = sidecar_plist_label("mini", "otel-collector")
+        _ = sidecar_plist_label("mini", "bogus-kind")
 
 
 def _seed_release_tree(home: Path) -> Path:

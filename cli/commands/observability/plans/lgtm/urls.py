@@ -50,9 +50,9 @@ class AlertWebhook:
 # The Grafana alert webhook target: the gateway's own reachable address.
 #
 # Deliberately not derived from the observatory URL: the alert ingest endpoint lives on this
-# cluster's gateway, wherever the observatory is. With no observatory the webhook is loopback on
-# the gateway bind port; self-dialing a tailnet address from the gateway host can hit VPN hairpin
-# filtering. A remote observatory uses the configured gateway base URL (scheme, port and optional
+# cluster's gateway, wherever the observatory is. With no observatory there is no receiver to
+# dial, so the target is empty and the renderer substitutes the explicit "not configured" target
+# (see `FALLBACK_ALERTS_WEBHOOK_URL`); no address is guessed from the gateway bind port. A remote observatory uses the configured gateway base URL (scheme, port and optional
 # proxy path included), or `machine_host` and the bind port when none is configured. A base URL
 # that carries credentials, a query or a fragment is refused without echoing it.
 def alerts_webhook(
@@ -64,7 +64,7 @@ def alerts_webhook(
     machine_host: str,
 ) -> AlertWebhook:
     if not remote_observatory:
-        return AlertWebhook(f"http://127.0.0.1:{gateway_port}/api/alerts", None)
+        return AlertWebhook("", None)
     base = gateway_base
     if base:
         if (
@@ -79,7 +79,7 @@ def alerts_webhook(
     elif machine_host.strip():
         base = f"http://{host_port(machine_host, gateway_port)}"
     else:
-        return AlertWebhook(f"http://127.0.0.1:{gateway_port}/api/alerts", None)
+        return AlertWebhook("", None)
     notice = (
         "lgtm native: alert webhook will point at the gateway's reachable "
         f"address {base} — this presumes a REMOTE observatory "

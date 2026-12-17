@@ -16,6 +16,7 @@ import tarfile
 import time
 import zipfile
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TypeGuard, assert_never
 
@@ -90,6 +91,7 @@ from cli.commands.observability.plans.lgtm.install import (
 )
 from cli.commands.observability.plans.lgtm.render import (
     CONFIG_TEMPLATES,
+    FALLBACK_ALERTS_WEBHOOK_URL,
     NativeRenderValues,
     ReadSurface,
     env_divergences,
@@ -445,13 +447,15 @@ def _grafana_endpoints(
 
 def _grafana_webhook(settings: LgtmSettings, machine: MachineIdentityReader) -> AlertWebhook:
     gateway_base = normalize_gateway_base(settings.webhook.gateway_url)
-    return alerts_webhook(
+    derived = alerts_webhook(
         remote_observatory=bool(settings.observability.observability_url),
         gateway_base=gateway_base,
         gateway=split_url(gateway_base),
         gateway_port=settings.webhook.gateway_port,
         machine_host=machine.host(),
     )
+    # No receiver: Grafana still needs a non-empty url, so it gets the explicit not-configured target.
+    return derived if derived.url else replace(derived, url=FALLBACK_ALERTS_WEBHOOK_URL)
 
 
 def _station_alert_contact(

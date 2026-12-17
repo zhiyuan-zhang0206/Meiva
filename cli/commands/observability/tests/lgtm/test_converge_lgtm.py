@@ -21,6 +21,7 @@ import yaml
 
 from cli.commands.observability import lgtm_native
 from cli.commands.observability.inputs import LgtmSettings
+from cli.commands.observability.plans.lgtm.render import FALLBACK_ALERTS_WEBHOOK_URL
 from cli.commands.observability.plans.observability_config import AlertWebhookInputs
 from cli.commands.observability.tests.lgtm.lgtm_harness import (
     STUB_DASHBOARD,
@@ -155,7 +156,7 @@ def test_the_retired_cluster_datasource_is_deleted_from_a_provisioned_grafana(
     assert "postgres" not in {entry["type"] for entry in rendered["datasources"]}
 
 
-def test_without_an_observatory_the_webhook_is_loopback_even_for_a_routable_machine(
+def test_without_an_observatory_the_webhook_is_explicitly_not_configured_even_for_a_routable_machine(
     lgtm_unit: LgtmUnit,
 ) -> None:
     lgtm_unit.machine.set(host="10.0.0.10")
@@ -163,7 +164,7 @@ def test_without_an_observatory_the_webhook_is_loopback_even_for_a_routable_mach
     lgtm_unit.render()
 
     env = lgtm_unit.runtime_env()
-    assert env["MEIVA_ALERTS_WEBHOOK_URL"] == "http://127.0.0.1:8000/api/alerts"
+    assert env["MEIVA_ALERTS_WEBHOOK_URL"] == FALLBACK_ALERTS_WEBHOOK_URL
     assert "10.0.0.10" not in (lgtm_unit.native / "config/runtime.env").read_text(encoding="utf-8")
     contact = (lgtm_unit.native / "config/provisioning/alerting/contact.yml").read_text(
         encoding="utf-8"

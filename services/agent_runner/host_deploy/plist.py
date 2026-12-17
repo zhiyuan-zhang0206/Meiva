@@ -33,10 +33,22 @@ def host_plist_label(node_name: str) -> str:
     return f"io.meiva.host.{validate_node_name(node_name)}"
 
 
+# Vendored native binaries (the LGTM backends and the OpenTelemetry collector) run through one
+# launcher module; their kinds differ only in the argv a unit carries.
+BINARY_MODULE: Final[str] = "services.entrypoints.binary_exec"
+BINARY_KINDS: Final[frozenset[str]] = frozenset(
+    {"lgtm-grafana", "lgtm-loki", "lgtm-prometheus", "lgtm-tempo", "otel-collector"}
+)
+
 SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "services.desktop.browser.daemon",
     "browser-mcp": "services.desktop.browser.mcp_daemon",
     "computer-mcp": "services.desktop.computer.mcp_daemon",
+    "lgtm-grafana": BINARY_MODULE,
+    "lgtm-loki": BINARY_MODULE,
+    "lgtm-prometheus": BINARY_MODULE,
+    "lgtm-tempo": BINARY_MODULE,
+    "otel-collector": BINARY_MODULE,
     "embeddinggemma": "services.derived.embeddinggemma.daemon",
     "memory-indexer": "services.derived.memory_indexer.daemon",
     "memory-search": "services.derived.memory_search.daemon",
@@ -325,6 +337,7 @@ def render_sidecar_plist(
     daemon_args: Sequence[str] = (),
     extra_path: str = DEFAULT_EXTRA_PATH,
     extra_env: Mapping[str, str] | None = None,
+    working_directory: Path | None = None,
 ) -> bytes:
     label = sidecar_plist_label(node_name, kind)
     resolved_home = host_home.resolve()
@@ -352,7 +365,7 @@ def render_sidecar_plist(
         "RunAtLoad": True,
         "ThrottleInterval": 5,
         "ExitTimeOut": 30,
-        "WorkingDirectory": str(resolved_home),
+        "WorkingDirectory": str(resolved_home if working_directory is None else working_directory),
         "StandardOutPath": str(resolved_home / "logs" / f"sidecar-{kind}.out.log"),
         "StandardErrorPath": str(resolved_home / "logs" / f"sidecar-{kind}.err.log"),
         "EnvironmentVariables": env_vars,
@@ -472,6 +485,10 @@ MANAGED_SERVICES: Final[tuple[ManagedService, ...]] = (
             "services/derived/embeddinggemma/",
             *_SHARED_BACKEND,
         ),
+    ),
+    *(
+        ManagedService(kind, ("services/entrypoints/binary_exec.py", *_SHARED_BACKEND))
+        for kind in sorted(BINARY_KINDS)
     ),
     ManagedService("pty-sessions", ("services/agent_runner/pty_sessions/", *_SHARED_BACKEND)),
 )

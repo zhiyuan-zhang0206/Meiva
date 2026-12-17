@@ -21,6 +21,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
 from services.agent_runner.host_deploy import PeerControllerConfig
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
+from .fleet_services import FleetServices, parse_services
+
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/@-]+$")
 _DEFAULT_EXTRA_PATH: Final[str] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 _REQUIRED_STR_KEYS: Final[tuple[str, ...]] = (
@@ -112,6 +114,7 @@ class FleetHostTarget:
 class FleetConfig:
     hosts: dict[str, FleetHostTarget]
     controller_home: str | None = None
+    services: FleetServices = field(default_factory=FleetServices)
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,7 +310,7 @@ def load_fleet_config(path: Path) -> FleetConfig:
     doc = object_of(json.loads, path.read_text(encoding="utf-8"))
     if not is_object_dict(doc):
         raise ValueError("Fleet config must be a JSON object")
-    if unknown_top := sorted(set(doc) - {"hosts", "controller_home"}):
+    if unknown_top := sorted(set(doc) - {"hosts", "controller_home", "services"}):
         raise ValueError(f"Unknown top-level fleet config keys: {', '.join(unknown_top)}")
     raw_hosts = doc.get("hosts")
     if not is_object_dict(raw_hosts) or not raw_hosts:
@@ -320,7 +323,11 @@ def load_fleet_config(path: Path) -> FleetConfig:
             raise ValueError(f"Host key must not contain whitespace: {host_key!r}")
         hosts[host_key] = _parse_host_target(host_key, raw_entry)
     controller_home = _opt_str(doc.get("controller_home"), field="controller_home")
-    return FleetConfig(hosts=hosts, controller_home=controller_home)
+    return FleetConfig(
+        hosts=hosts,
+        controller_home=controller_home,
+        services=parse_services(doc.get("services"), set(hosts)),
+    )
 
 
 def load_peer_controller(controller_home: Path, *, owner_uid: int) -> PeerControllerConfig:
