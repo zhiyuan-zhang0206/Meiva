@@ -130,7 +130,7 @@ def run_sweep(*, home: Path, notify: bool = True) -> tuple[int, list[str]]:
             logs_dir(home=home) / LOG_NAME,
         )
         try:
-            meiva.ensure_plugins_loaded()
+            meiva.ensure_sdk_surface_installed()
             _notify(message)
         except Exception as exc:
             print("sdk notify failed: %s: %s" % (type(exc).__name__, exc), file=sys.stderr)

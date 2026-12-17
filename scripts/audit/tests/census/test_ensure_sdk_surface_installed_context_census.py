@@ -1,7 +1,7 @@
 # meiva:note
 # The census of load sites without a context judges call sites, not lines.
 #
-# `ensure_plugins_loaded` loads the plugin surface for a process that may have bound no context.
+# `ensure_sdk_surface_installed` loads the plugin surface for a process that may have bound no context.
 # The host-version gate takes the environment its `git` runs under from the caller, so
 # a load site without one raises on the first name listing, and `install.mark_load_failed()` keeps
 # that process failing afterwards. The census separates "names a context", "inherits one this
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from scripts.audit import ensure_plugins_loaded_context_census as census
+from scripts.audit import ensure_sdk_surface_installed_context_census as census
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 
@@ -30,7 +30,7 @@ def _states(root: Path) -> list[tuple[str, str]]:
 def test_a_call_under_a_file_that_names_no_context_and_binds_none_is_unbound(
     tmp_path: Path,
 ) -> None:
-    _write(tmp_path, "app/boot.py", "def go(meiva):\n    meiva.ensure_plugins_loaded()\n")
+    _write(tmp_path, "app/boot.py", "def go(meiva):\n    meiva.ensure_sdk_surface_installed()\n")
 
     assert _states(tmp_path) == [("app/boot.py", "UNBOUND")]
     assert census.main([str(tmp_path)]) == 1
@@ -40,7 +40,7 @@ def test_a_context_built_without_its_environment_is_unbound(tmp_path: Path) -> N
     _write(
         tmp_path,
         "app/child.py",
-        "def go(meiva):\n    meiva.ensure_plugins_loaded(context=MeivaContext(meiva_home=home))\n",
+        "def go(meiva):\n    meiva.ensure_sdk_surface_installed(context=MeivaContext(meiva_home=home))\n",
     )
 
     assert _states(tmp_path) == [("app/child.py", "UNBOUND")]
@@ -52,7 +52,7 @@ def test_a_context_that_names_its_environment_is_explicit(tmp_path: Path) -> Non
         tmp_path,
         "app/child.py",
         "def go(meiva):\n"
-        "    meiva.ensure_plugins_loaded(\n"
+        "    meiva.ensure_sdk_surface_installed(\n"
         "        context=MeivaContext(meiva_home=home, environ=os.environ)\n"
         "    )\n",
     )
@@ -65,7 +65,7 @@ def test_a_context_handed_in_by_the_caller_is_explicit(tmp_path: Path) -> None:
     _write(
         tmp_path,
         "app/boot.py",
-        "def go(meiva, context):\n    meiva.ensure_plugins_loaded(context=context)\n",
+        "def go(meiva, context):\n    meiva.ensure_sdk_surface_installed(context=context)\n",
     )
 
     assert _states(tmp_path) == [("app/boot.py", "EXPLICIT")]
@@ -76,9 +76,9 @@ def test_comments_and_script_strings_are_not_call_sites(tmp_path: Path) -> None:
     _write(
         tmp_path,
         "app/doc.py",
-        '"""Call `meiva.ensure_plugins_loaded()` yourself."""\n'
-        "# meiva.ensure_plugins_loaded()\n"
-        'CHILD = "meiva.ensure_plugins_loaded()"\n',
+        '"""Call `meiva.ensure_sdk_surface_installed()` yourself."""\n'
+        "# meiva.ensure_sdk_surface_installed()\n"
+        'CHILD = "meiva.ensure_sdk_surface_installed()"\n',
     )
 
     assert census.census(tmp_path) == []

@@ -13,7 +13,7 @@ from typing import cast
 
 import meiva
 
-meiva.ensure_plugins_loaded()
+meiva.ensure_sdk_surface_installed()
 
 
 def full_surface() -> None:

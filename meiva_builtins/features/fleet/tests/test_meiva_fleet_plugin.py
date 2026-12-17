@@ -23,7 +23,6 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 from meiva.tests.fixtures.host_sdk import bound_host
-from meiva_builtins.features.fleet.preparation import FLEET_HANDOFF
 from meiva_builtins.features.fleet.tests.registry_support import (
     fleet_registry,
     installed_fleet_surface,
@@ -249,13 +248,3 @@ def test_fleet_declares_compact_preparation() -> None:
     assert [fn.__name__ for fn in contribution.compact_reminder_sections] == [
         "fleet_compact_reminder"
     ]
-
-
-def test_an_external_harness_is_told_to_prefer_meiva_questions_over_its_own() -> None:
-    from base.api_contracts.agent_contract import Harness
-
-    contribution = FLEET_HANDOFF
-    assert Harness.CODEX in contribution.harnesses
-    (rule,) = contribution.overlaps
-    assert "`meiva.ui.ask`" in rule
-    assert "ask-user" in rule

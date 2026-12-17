@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from base.packages.text_budget import Unit, measure
 
 _FRONTMATTER_OPEN = "---\n"
-DEFAULT_INHERIT_MAX_BLOCK_CHARS = 4000
 
 _FRAMING = (
     "Memory your ancestors chose to share with descendants (depth {depth}, "

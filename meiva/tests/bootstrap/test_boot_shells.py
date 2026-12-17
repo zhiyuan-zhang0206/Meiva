@@ -131,7 +131,7 @@ def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_own
 
     previous = process_context.unbind_context()
     try:
-        boot.ensure_plugins_loaded(
+        boot.ensure_sdk_surface_installed(
             config=snapshot_process_config(),
             context=context,
             clients=context.clients,

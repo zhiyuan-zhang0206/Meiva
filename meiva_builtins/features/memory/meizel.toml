@@ -2,10 +2,9 @@ exports = ["agent_runtime.py", "metrics.py", "setup.py"]
 
 [uses]
 "notes.py" = ["preparation"]
-"preparation" = ["inheritance"]
 "agent_runtime.py" = ["inheritance", "notes.py", "preparation"]
 "skills" = ["pool_ops.py", "template"]
-"tests" = ["agent_runtime.py", "inheritance", "notes.py", "pool_ops.py", "preparation", "setup.py", "skills", "template"]
+"tests" = ["agent_runtime.py", "inheritance", "notes.py", "pool_ops.py", "setup.py", "skills", "template"]
 
 [purity]
 "__init__.py" = "strict"

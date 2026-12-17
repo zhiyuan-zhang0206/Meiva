@@ -133,7 +133,7 @@ def plugin_surface_load() -> dict[str, object]:
     from agent.execution.child import builtin_exec_surface
 
     assert builtin_exec_surface(), "the exec surface declared nothing"
-    meiva.ensure_plugins_loaded()
+    meiva.ensure_sdk_surface_installed()
     agent_side = sorted(
         name
         for name in sys.modules
@@ -195,7 +195,7 @@ def child_state_lazy(req: str, mutate_module_names: str) -> dict[str, object]:
 
     child = exec_child.import_runtime(0.0)  # the child boot's step that binds the SDK
     payload = read_request(Path(req))
-    meiva.ensure_plugins_loaded()
+    meiva.ensure_sdk_surface_installed()
     boot = _snapshot("boot")
     exec_child.build_state_slot(child, payload)
     if mutate_module_names == "mutate":
@@ -218,7 +218,7 @@ def child_cwd_set_first_touch(req: str, arg: str) -> dict[str, object]:
 
     child = exec_child.import_runtime(0.0)  # the child boot's step that binds the SDK
     payload = read_request(Path(req))
-    meiva.ensure_plugins_loaded()
+    meiva.ensure_sdk_surface_installed()
     exec_child.build_state_slot(child, payload)
 
     out: dict[str, object] = {}

@@ -1,4 +1,4 @@
-exports = ["analysis", "branch_protection.py", "ensure_plugins_loaded_context_census.py"]
+exports = ["analysis", "branch_protection.py", "ensure_sdk_surface_installed_context_census.py"]
 
 [uses]
 "branch_protection.py" = ["analysis"]
@@ -7,7 +7,7 @@ exports = ["analysis", "branch_protection.py", "ensure_plugins_loaded_context_ce
 "module_moves.py" = ["analysis"]
 "tests/test_input_closures.py" = ["input_closures.py"]
 "tests" = ["analysis", "branch_protection.py", "call_sites.py", "impact_census.py", "module_moves.py", "where_used.py"]
-"tests/census" = ["ensure_plugins_loaded_context_census.py"]
+"tests/census" = ["ensure_sdk_surface_installed_context_census.py"]
 "where_used.py" = ["analysis"]
 
 [external]
@@ -20,7 +20,7 @@ exports = ["analysis", "branch_protection.py", "ensure_plugins_loaded_context_ce
 "input_closures.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "branch_protection.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "call_sites.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
-"ensure_plugins_loaded_context_census.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
+"ensure_sdk_surface_installed_context_census.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "impact_census.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "module_moves.py" = { kinds = ["argv"], why = "Audit script entry: its __main__ block exits with main(sys.argv[1:])" }
 "where_used.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
@@ -28,7 +28,7 @@ exports = ["analysis", "branch_protection.py", "ensure_plugins_loaded_context_ce
 [purity]
 "." = "strict"
 "branch_protection.py" = { mode = "off", why = "the command line shell: it runs the read-only gh API calls the audit needs (naming the branch as a URL segment), then prints the verdict; which checks the gate must carry and how a GitHub payload differs from it are in analysis/protection.py" }
-"ensure_plugins_loaded_context_census.py" = { mode = "off", why = "the command line shell: it walks and parses the Python sources of the checkout the operator names and prints how each `ensure_plugins_loaded` call site gets its context; which sites are unbound is the whole of its decision, and its `BOUND_REASONS` table is data the reviewer reads" }
+"ensure_sdk_surface_installed_context_census.py" = { mode = "off", why = "the command line shell: it walks and parses the Python sources of the checkout the operator names and prints how each `ensure_sdk_surface_installed` call site gets its context; which sites are unbound is the whole of its decision, and its `BOUND_REASONS` table is data the reviewer reads" }
 "call_sites.py" = { mode = "off", why = "the command line shell: it walks and reads the Python sources of the checkout the operator names and prints the findings; what a spec means, which argument supplies a parameter and how a report reads are in analysis/calls.py" }
 "impact_census.py" = { mode = "off", why = "the command line shell: it builds the impact graph and the timing model of the checkout the operator names through the CI test-selection loaders, and prints the numbers; which source files every test reaches, which inputs nothing bounds and which tests pull them in are in analysis/reach.py" }
 "input_closures.py" = { mode = "off", why = "the command line shell: it lists the files of the checkout the operator names, runs the selector's read of that tree, and writes the closures or the file durations to the path it is given" }

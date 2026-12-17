@@ -319,7 +319,7 @@ def bind_sdk_identity(home: Path) -> bool:
 
 
 # meiva:note
-# Idempotently install the SDK surface of this process; the facade `meiva.ensure_plugins_loaded`
+# Idempotently install the SDK surface of this process; the facade `meiva.ensure_sdk_surface_installed`
 # forwards here. This is the place that reads the process: the installation slot, the bound
 # context and the launch environment become `LoadFacts`, `plan_load` chooses the step, and only a
 # plan that loads a surface resolves the owners it needs (`LoadInputs`) before `load_surface`
@@ -328,7 +328,7 @@ def bind_sdk_identity(home: Path) -> bool:
 # wraps and skill roots of its own built-in features). A `clients` set the caller supplies is the one the installation meters through; none
 # supplied means the installation builds its own cold set and closes it at interpreter exit,
 # so an attachment's shorter-lived clients are never borrowed.
-def ensure_plugins_loaded(
+def ensure_sdk_surface_installed(
     *,
     config: ConfigBoot | None = None,
     machine: MachineIdentityReader | None = None,
@@ -556,7 +556,7 @@ def initialize_context(
     clients: ClientSet | None,
     sdk: SdkSurface = NO_SURFACE,
 ) -> None:
-    ensure_plugins_loaded(
+    ensure_sdk_surface_installed(
         context=context,
         config=config,
         machine=context.machine,
@@ -613,7 +613,7 @@ def maybe_load_plugins_for_missing(name: str) -> bool:
             sdk_disable.raise_load_failure()
             return False
         case MissingNameStep.LOAD:
-            ensure_plugins_loaded()
+            ensure_sdk_surface_installed()
             return _slot_facts().installed
         case MissingNameStep.LOADED:
             return True

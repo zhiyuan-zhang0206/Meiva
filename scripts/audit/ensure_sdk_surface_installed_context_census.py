@@ -1,5 +1,5 @@
 # meiva:note
-# Census of every `ensure_plugins_loaded(...)` call site and how its context is established.
+# Census of every `ensure_sdk_surface_installed(...)` call site and how its context is established.
 #
 # The host-version gate takes the environment its `git` runs under from the caller
 # (`MeivaContext.require_environ()`, no fallback). A load site that runs under no context — or
@@ -19,12 +19,12 @@
 #
 # Baselines (main `5a63c8014`): the parser sees 30 call expressions; the runtime
 # denominator is 31, because `agent/tests/execution/test_context_binding.py` keeps one child
-# script in a string and that script calls `meiva.ensure_plugins_loaded(surface=False)` when it
+# script in a string and that script calls `meiva.ensure_sdk_surface_installed()` when it
 # runs. A text search sees 38 lines on the same tree — 7 of them are comments or assertions on
 # generated script text — so a grep count is never the number of call sites, which is why this
 # census parses with `ast`.
 #
-# Usage: python scripts/audit/ensure_plugins_loaded_context_census.py [repo root]
+# Usage: python scripts/audit/ensure_sdk_surface_installed_context_census.py [repo root]
 # Exit code: 1 while any call site is UNBOUND.
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ __all__ = ["CallSite", "census", "main"]
 SKIP = frozenset({".venv", "node_modules", "__pycache__", ".git", ".worktrees", "dist", "build"})
 
 # meiva:note
-# Why a file that calls `ensure_plugins_loaded()` without naming a context still runs under one.
+# Why a file that calls `ensure_sdk_surface_installed()` without naming a context still runs under one.
 # A production entry binds before the call; the SDK's launcher paths prepare their context first;
 # a bare child that binds nothing is deliberate, because with no bound context the SDK answers an
 # empty name list instead of inventing a home, and those children need plugin namespaces only.
@@ -113,7 +113,7 @@ def _call_state(call: ast.Call, path: str) -> str:
 def _is_load_call(call: ast.Call) -> bool:
     func = call.func
     name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
-    return name == "ensure_plugins_loaded"
+    return name == "ensure_sdk_surface_installed"
 
 
 def _file_sites(path: Path, relative: str) -> list[CallSite]:
