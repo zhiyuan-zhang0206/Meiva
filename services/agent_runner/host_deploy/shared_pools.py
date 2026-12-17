@@ -130,7 +130,6 @@ def web_env(
     env.update(
         NODE_ENV="production",
         NEXT_TELEMETRY_DISABLED="1",
-        MEIVA_NODE_CHAT="1",
         MEIVA_NODE_GATEWAY_URL=f"http://127.0.0.1:{gateway_port}",
     )
     if single_origin:

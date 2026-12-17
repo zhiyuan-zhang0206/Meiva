@@ -13,9 +13,9 @@ full-width Inspector slot, ticks at the soft and hard thresholds) with the
 header badge showing occupancy as a percentage, then one row of two
 side-by-side cells — used / window, and soft / hard limit in tokens (user ruling
 2026-10-18: one row, not two stacked blocks). Clicking the gauge opens the
-shared floating breakdown above it. It reads the timeline store's token slice,
-the values `useTokenUsage` keeps for the selected agent, so the panel never
-disagrees with the timeline about whose window it is showing. The section
+shared floating breakdown above it. It reads the timeline store's token slice
+for the selected agent, so the panel never disagrees with the timeline about
+whose window it is showing. The section
 renders nothing before the first LLM call (all zeros). Context occupancy lives
 exclusively in the Inspector — the composer
 carries no context meter (user ruling 2026-11-01).

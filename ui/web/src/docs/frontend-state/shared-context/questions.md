@@ -1,6 +1,6 @@
 # Questions above the composer
 
-`PendingQuestions` owns the selected agent's entire awaiting-response queue,
+`QuestionPanel` owns the selected conversation's entire awaiting-response queue,
 including legacy unstructured questions. When questions are waiting, the queue
 opens expanded on the first visit and shows one question at a time, ordered by
 question id. The frontend remembers each agent's expanded or collapsed state
@@ -23,7 +23,7 @@ from. If the set changes, the latest questions replace that agent's cached rows,
 the panel reports the change, and drafts for still-open questions stay intact.
 Drafts live in memory per agent and question and survive navigation, collapse,
 and switching agents. Resolved and closed questions leave no drafts behind.
-Successful submission removes the resolved batch from the shared cache. A
+Successful submission refreshes the conversation's open questions. A
 failed feed visibly reports the failure and preserves stale questions.
 
 Pending forms appear here once. The right panel remains a document/Inspector

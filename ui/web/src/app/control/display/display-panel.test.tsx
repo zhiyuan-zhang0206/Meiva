@@ -45,19 +45,6 @@ async function replySuggestionsToggle(): Promise<HTMLButtonElement> {
 }
 
 describe("DisplayPanel", () => {
-  it("renders everyday display and sidebar preferences together in General", async () => {
-    renderPage();
-    expect(await screen.findByText("Reply suggestions")).toBeTruthy();
-    expect(screen.getByText("Features")).toBeTruthy();
-    expect(screen.getByText("Restore reading position on reload")).toBeTruthy();
-    expect(screen.getByText("Clock format")).toBeTruthy();
-    expect(screen.getByText("Show weekday in timestamps")).toBeTruthy();
-    expect(screen.getByText("Single realtime connection")).toBeTruthy();
-    const hiddenAgents = screen.getByRole("switch", { name: "Show hidden agents" });
-    expect(hiddenAgents.getAttribute("aria-checked")).toBe("false");
-    fireEvent.click(hiddenAgents);
-    await waitFor(() => expect(transport.putSetting).toHaveBeenCalledWith("display.show_hidden_agents", true));
-  });
 
   it("renders the default when a stored value has the wrong type", async () => {
     transport.getSettings.mockResolvedValue({

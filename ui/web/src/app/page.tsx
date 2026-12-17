@@ -11,7 +11,7 @@ import { Composer } from "@/components/conversation/composer";
 import { UploadButton } from "@/components/conversation/upload-button";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { FocusReporter } from "@/lib/focus/focus-reporter";
-import { useFrozenChat, useLiveChatView } from "@/lib/transport/transport-context";
+import { useLiveChatView } from "@/lib/transport/transport-context";
 import { AgentEventStreamProvider } from "@/lib/transport/useEventStream";
 import { TimelineView } from "@/components/timeline";
 import { useAgent, useAgents, useArchivedConversationId } from "@/lib/agents/use-agents";
@@ -19,7 +19,6 @@ import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useContextPanelOpen } from "@/lib/context/context-panel-open";
 import { legacyConversationId, type AgentRow, type ConversationAddress } from "@/lib/contracts/types";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
-import { useTokenUsage } from "@/lib/inspector/use-token-usage";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
 import { alertsSignal, useFiringAlerts } from "@/lib/notifications/use-firing-alerts";
 import { PresentedAgentContext } from "@/lib/state/presented-agent";
@@ -47,7 +46,6 @@ export default function HomePage() {
 }
 
 export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
-  const frozenChat = useFrozenChat();
   const live = useLiveChatView();
   const selectedId = useStore((state) => state.activeId);
   const pool = useRuntimeTimelinePool();
@@ -55,16 +53,15 @@ export function HomePageRoot({ bfcacheId }: { bfcacheId: string }) {
   const agentId = useConversationAgent(archiveId, pool);
   const agent = useAgent(agentId).data;
   const pinnedHiddenId = agent?.display_to_user === false ? agentId : null;
-  const frozenAgentId = useMemo(() => {
-    if (!frozenChat || selectedId === null) return null;
+  const presentedAgentId = useMemo(() => {
+    if (selectedId === null) return null;
     const numeric = legacyConversationId(selectedId);
     if (numeric !== null) return numeric;
     const matched = live?.agents.find((row) => row.agent === selectedId);
     if (matched?.alias == null) return null;
     const parsed = Number(matched.alias);
     return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
-  }, [frozenChat, selectedId, live?.agents]);
-  const presentedAgentId = frozenChat ? frozenAgentId : agentId;
+  }, [selectedId, live?.agents]);
   return (
     <AgentEventStreamProvider timeline visible pinnedAgentId={pinnedHiddenId} presentedAgentId={agentId}>
       <ViewportAnomalyDiagnostic />
@@ -94,7 +91,6 @@ function HomePageWiring({ bfcacheId, agentId, agent, selectedAddress, switchingC
   selectedAddress: ConversationAddress | null;
   switchingConversation: boolean;
 }) {
-  const frozenChat = useFrozenChat();
   const showToast = useStore((state) => state.showToast);
   const focusComposer = useStore((state) => state.focusComposer);
   const composerFocusToken = useStore((state) => state.composerFocusToken);
@@ -120,7 +116,6 @@ function HomePageWiring({ bfcacheId, agentId, agent, selectedAddress, switchingC
     roster: agents.agents,
     requireLiveSse: true,
   });
-  useTokenUsage(frozenChat ? null : agentId, showError);
   const store = useMemo(
     () => ({ focusComposer, composerFocusToken, setMobileSidebarOpen }),
     [focusComposer, composerFocusToken, setMobileSidebarOpen],

@@ -13,7 +13,7 @@ import { errMsg } from "../contracts/errors";
 import type { AgentRoster, AgentRow } from "../contracts/types";
 import { AGENT_DETAIL_QUERY_KEY, AGENTS_QUERY_KEY } from "../fold/agents";
 import { useStore } from "../state/store";
-import { useApi, useFrozenChat } from "../transport/transport-context";
+import { useApi } from "../transport/transport-context";
 import { useAgentActions } from "./use-agent-actions";
 
 export { AGENTS_QUERY_KEY, isAgentRunning } from "../fold/agents";
@@ -49,8 +49,7 @@ export function useAgentRoster() {
 export function useArchivedConversationId(address: ConversationAddress | null): number | null {
   const id = legacyConversationId(address);
   const roster = useAgentRoster();
-  const nodeChat = useFrozenChat();
-  if (!nodeChat || id === null) return id;
+  if (id === null) return id;
   return roster.data?.agents.some((agent) => agent.agent_id === id) ? id : null;
 }
 
