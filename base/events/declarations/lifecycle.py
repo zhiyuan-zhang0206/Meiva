@@ -173,6 +173,12 @@ EVENTS: dict[str, EventSpec] = {
         "an Antigravity input association lacked row proof or its committed state blocked export",
         tier="anomaly",
     ),
+    "claude_ledger_shadow_mismatch": telemetry_event(
+        "claude_ledger_shadow_mismatch",
+        "the turn ledger folded from a proved Claude record span shows no completed turn that "
+        "consumed exactly the proved inputs; shadow check only, the proof still settles the turn",
+        tier="anomaly",
+    ),
     "harness_record_row_unread": telemetry_event(
         "harness_record_row_unread",
         "a row of a harness CLI's record has a kind the reader does not know and is skipped; "
