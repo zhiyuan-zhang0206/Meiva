@@ -207,11 +207,6 @@ def _timeline(client: httpx.Client, opts: _TimelineOptions) -> None:
         params={key: val for key, val in params.items() if val is not None},
     ).raise_for_status()
     page = _TIMELINE.validate_json(response.content, strict=True)
-    # The placement generation is the host's internal fact; the operator's page shows none.
-    page["entries"] = [
-        {key: value for key, value in entry.items() if key != "generation"}
-        for entry in page["entries"]
-    ]
     print(_TIMELINE.dump_json(page).decode())
 
 
@@ -238,7 +233,7 @@ def _send(client: httpx.Client, opts: _SendOptions) -> None:
     receipt = _RECEIPT.validate_json(response.content, strict=True)
     if receipt["operation_key"] != key:
         raise ValueError("Node gateway returned a receipt for another operation")
-    print(_RECEIPT.dump_json(receipt).decode())
+    print(response.text)
 
 
 def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Path) -> list[str]:

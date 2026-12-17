@@ -19,6 +19,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     KEYS,
     OTHER_AGENT,
     public_key,
+    signed_handoff,
     signed_membership,
     signed_origin,
     verify_document,
@@ -116,6 +117,26 @@ async def test_settle_unresolved_rejects_an_unknown_turn(
     with pytest.raises(HostTurnNotFoundError):
         _ = settle_unresolved(turns, AGENT, stuck.inbox_id + 50)
     assert turns.read(AGENT, stuck.inbox_id) == stuck
+
+
+# meiva:note
+# A quarantined turn keeps its exit after the agent's placement moves on (here: away to air and
+# back): settle names the turn by inbox id alone and never compares placement generations.
+async def test_settle_frees_a_turn_claimed_under_an_earlier_placement(tmp_path: Path) -> None:
+    writes = _host(tmp_path.resolve())
+    writes.append_membership(signed_membership())
+    origin = signed_origin()
+    writes.activate(AGENT, (origin,))
+    turns, stuck = await _uncertain_turn(writes)
+    away = signed_handoff(origin, "air")
+    writes.activate(AGENT, (origin, away, signed_handoff(away, "mini")))
+    with writes.local_turn_transaction(AGENT, write=False) as (_, state):
+        assert (stuck.generation, state.placement.generation) == (0, 2)
+    settled = settle_unresolved(turns, AGENT, stuck.inbox_id)
+    assert (settled.status, settled.failure_reason) == (
+        HostTurnStatus.FAILED,
+        HostTurnFailure.INTERRUPTED,
+    )
 
 
 async def _writer_survives(_agent: UUID) -> bool:

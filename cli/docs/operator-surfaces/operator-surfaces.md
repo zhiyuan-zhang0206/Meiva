@@ -13,12 +13,13 @@
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
   local Agent Host runtime for subsequent turns (`--clear` restores the birth configuration), and
   `meiva agents reconcile` / `meiva agents settle` resolve a quarantined turn on the local Agent
-  Host. Both select the turn by agent and `--inbox-id` alone; the host uses the agent's current
-  placement and refuses a turn from a superseded one. No CLI verb takes a placement generation,
-  and `ls`, `timeline` and the `send` receipt print none.
-- `meiva agents questions ID` / `meiva agents answer ID`: both send only the agent's UUID. The
-  host finds where the agent lives (this node, another node through its operator relay, or the
-  External MCP bridge) and its current placement generation; the CLI reads no roster. An agent
+  Host. Both select the turn by agent and `--inbox-id` alone and work on the agent's quarantined
+  turn whatever placement claimed it. No CLI verb takes a placement generation; `timeline` and
+  `send` print the host's JSON as it is.
+- `meiva agents questions ID` / `meiva agents answer ID`: `ID` is the agent's number or UUID,
+  sent as typed. The host resolves a number, finds where the agent lives (this node, another
+  node through its operator relay, or the External MCP bridge) and serves it there; the CLI
+  reads no roster. An agent
   no node hosts is the gateway's `404`; `503` means a peer that may host it did not answer. The
   gateway settles all of an agent's open questions in one submission, so `answer` takes one
   `--answer ID=TEXT` (a numbered reply) or `--skip ID` for every open question of that agent, or `--skip-all`, and posts them with the open

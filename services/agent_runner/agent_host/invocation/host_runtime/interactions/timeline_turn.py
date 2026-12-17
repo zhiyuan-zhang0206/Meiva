@@ -488,7 +488,7 @@ async def reconcile_operator_turn(
     if query.session_id is None:
         return operator_json(400, {"error": "session_id is required for this harness"})
     return await asyncio.to_thread(
-        _reconcile_external, turns, harness, agent, query, generation, query.session_id, prove
+        _reconcile_external, turns, harness, agent, query, query.session_id, prove
     )
 
 
@@ -541,15 +541,12 @@ def _reconcile_external(
     harness: Harness,
     agent: UUID,
     query: OperatorReconcileTurn,
-    generation: int,
     session_id: str,
     prove: Callable[[UUID, str, str | None, str], HostTurnResult],
 ) -> JSONAnswer:
     turn = turns.read(agent, query.inbox_id)
     if turn is None:
         raise HostTurnNotFoundError("turn has not been claimed")
-    if turn.generation != generation:
-        raise HostTurnGenerationMismatchError("turn belongs to a superseded placement")
     if turn.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
         return operator_json(409, {"error": "turn is not awaiting reconciliation"})
     try:

@@ -135,7 +135,7 @@ meiva schedules ls
 meiva schedules stop <schedule_key>
 ```
 
-`ls` reports each agent's node, harness and generation. The startup identity header
+`ls` reports each agent's node and harness. The startup identity header
 carries the current harness, model and non-empty reasoning effort. Use `schedules ls`
 to inspect pending attempts; keep the returned schedule key so you can stop an
 attempt before it fires.

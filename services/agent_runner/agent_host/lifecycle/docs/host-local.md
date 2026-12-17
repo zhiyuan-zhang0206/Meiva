@@ -128,9 +128,11 @@ registration ends with the turn. The input is never replayed automatically.
 Resolve a quarantined turn with `/host-local/reconcile` ("retry parse and adopt
 the reply") or `/host-local/settle` (`meiva agents settle`, "confirm interrupted
 and unlock"), which also covers Native and generation-0 turns. Both name the turn by
-Agent and inbox id only: the host reads the current committed placement generation
-and refuses (`409`, "turn belongs to a superseded placement") a turn claimed under an
-earlier one. `cancel` does the same when the caller pins no generation; an open Chat
+Agent and inbox id only and act on the Agent's quarantined turn whatever placement
+claimed it, so a quarantined turn always has an exit (an Antigravity proof is the one
+exception, its interruption ledger being signed for the current placement; settle
+covers it). `cancel` takes no generation either and refuses (`409`, "turn belongs to
+a superseded placement") a turn that is not the current placement's; an open Chat
 view still pins the generation it shows.
 
 ### Per-Agent runtime policy

@@ -69,9 +69,10 @@ async def reconcile_route(
 
 
 # meiva:note
-# The operator names a turn by agent and inbox id only. The host reads the agent's current
-# committed placement generation itself; a turn claimed under a superseded placement is refused
-# here (409) rather than asking the operator for a generation.
+# The operator names a turn by agent and inbox id only, and a quarantined turn always has an exit:
+# settle and the Codex / Claude Code proof accept the agent's quarantined turn whatever placement
+# claimed it. Only the Antigravity interruption ledger is signed for a placement, so the host
+# reads the current one for it here instead of asking the operator.
 def _current_generation(turns: HostTurnExecutor, agent: UUID) -> int:
     with turns.writes.local_turn_transaction(agent, write=False) as (_, state):
         return state.placement.generation

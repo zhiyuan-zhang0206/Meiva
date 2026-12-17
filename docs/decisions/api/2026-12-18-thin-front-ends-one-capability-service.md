@@ -58,8 +58,9 @@ rather than duplicate.
 
 - Questions, answers and steps use the same agent-addressed route as timeline and send
   (`interactions/current_placement.py`), so the CLI lookup is gone. `reconcile`, `settle` and
-  `cancel` take the turn's inbox id without a generation; the host uses the current committed
-  placement and refuses a turn claimed under a superseded one. Whether the host needs
+  `cancel` take the turn's inbox id without a generation. Reconcile and settle act on the
+  agent's quarantined turn whatever placement claimed it, so the operator always has an exit;
+  cancel refuses a turn that is not the current placement's. Whether the host needs
   placement generations internally at all is a separate topology question, not decided here.
 - Operator routes take an agent by UUID or number, and the host resolves the number
   (`interactions/agent_ref.py`). The CLI's alias lookup (`/api/agents/aliases/{n}`) and the

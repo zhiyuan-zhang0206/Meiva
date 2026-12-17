@@ -747,8 +747,8 @@ def local_operator_routes(
         if relay is None
         else routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster)
     )
-    built = with_agent_refs(built, routes.agent_by_alias)
-    return {**built, ("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
+    scoped = {("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
+    return with_agent_refs({**built, **scoped}, routes.agent_by_alias)
 
 
 def operator_worker_identities(

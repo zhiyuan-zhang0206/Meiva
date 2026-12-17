@@ -751,6 +751,11 @@ async def test_bridge_node_http_routes(tmp_path: Path) -> None:
         )
     async with _browser_client(bridge) as ui:
         pub_id = await _assert_ui_roster_and_inbox(ui, ext_uuid, ext_alias)
+        # The agent's number works wherever its UUID does, scoped or not: the host resolves it.
+        by_uuid = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions")
+        for query in ("", "?generation=0"):
+            path = f"/api/agents/{ext_alias}/questions{query}"
+            assert await _ui_req(ui, "GET", path) == by_uuid
         await _assert_ui_questions_and_displays(ui, ext_uuid, pub_id)
 
 
