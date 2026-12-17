@@ -113,7 +113,7 @@ python -m scripts.host_ops.host_deploy host registry shrink --home ~/.meiva/host
 ```
 
 Run it with the interpreter of the active release. `host registry import` and
-`host registry export` take the same flags. The module `host_runtime.host_json_ops` runs the
+`host registry export` take the same flags. The module `host_runtime.registry.host_json_ops` runs the
 same command without the deployer. The host does not need to stop: it never reads
 `host.json` after startup. `shrink` runs the import first. It copies `host.json`, the managed-births file and `state/births/` into
 `state/backups/registry-<time>/`, then writes the bootstrap. It verifies that
