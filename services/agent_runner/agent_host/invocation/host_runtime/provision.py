@@ -29,7 +29,11 @@ from base.cluster.authority.peer_contract.trust import (
 )
 from base.cluster.authority.peer_contract.wire import decode_membership_document
 from base.daemon.schedules.host_definition import read_host_schedules
-from base.db.sqlite.agent_migration import ensure_agent_db_migrated, migrate_agent_db
+from base.db.sqlite.agent_migration import (
+    agent_db_needs_host_migration,
+    ensure_agent_db_migrated,
+    migrate_agent_db,
+)
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -39,6 +43,16 @@ from .history import read_verified_directory_facts
 from .resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
+
+# Schema objects a previous activate/observe created; a missing one forces the write path.
+_OBSERVED_TABLES = ("host_authority", "placement_link")
+_ACTIVE_TABLES = (
+    *_OBSERVED_TABLES,
+    "host_inbox",
+    "schedule_occurrences",
+    "agent_publications",
+    "publication_read_state",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,12 +104,12 @@ def provision(
             )
             continue
         if not placement.activate:
-            writes.observe(placement.agent, placement.chain)
+            _observe_if_changed(writes, trust, placement)
             continue
         blocked = entries[placement.agent].unavailable_policy()
         if blocked is not None:
             _log.warning("Agent %s stays inactive: %s", placement.agent, blocked)
-            writes.observe(placement.agent, placement.chain)
+            _observe_if_changed(writes, trust, placement)
             continue
         if _open_local_placement(
             writes,
@@ -138,10 +152,72 @@ def _seal_directory_only(
         raise PeerContractError("directory-only Agent requires verified alias, receipt, and source")
     node = writes.node
     authority = AgentAuthorityStore(trust.cluster_id, entry.agent, node.local_node)
-    with (
-        node.commit_gate,
-        write_transaction(database, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
-    ):
+    with node.commit_gate:
+        with read_transaction(database, timeout_s=node.timeout_s) as snapshot:
+            if _already_sealed(snapshot, authority, entry, directory, alias, receipt, source, euid):
+                return
+        _seal_in_write_transaction(
+            writes, trust, entry, authority, directory, database, alias, receipt, source, euid
+        )
+
+
+def _already_sealed(
+    conn: Connection,
+    authority: AgentAuthorityStore,
+    entry: AgentConfig,
+    directory: Path,
+    alias: int,
+    receipt: str,
+    source: str,
+    euid: int,
+) -> bool:
+    """Read-only proof that a previous boot already sealed this directory-only Agent."""
+    if agent_db_needs_host_migration(conn):
+        return False
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_authority'"
+    )
+    if table.fetchone() is None:
+        return False
+    try:
+        current, chain = authority.read_placement_evidence(conn)
+        if (
+            current.status is not AuthorityStatus.DIRECTORY_ONLY
+            or not chain
+            or current.placement.host_node != authority.local_node
+            or tuple(entry.chain()) != chain
+        ):
+            return False
+        _ = read_verified_directory_facts(
+            conn,
+            directory,
+            entry.agent,
+            chain,
+            receipt,
+            source,
+            alias=alias,
+            euid=euid,
+            directory_only=True,
+        )
+    except PeerContractError:
+        return False
+    return not _pending_directory_work(conn)
+
+
+def _seal_in_write_transaction(
+    writes: HostLocalWrites,
+    trust: ClusterTrust,
+    entry: AgentConfig,
+    authority: AgentAuthorityStore,
+    directory: Path,
+    database: Path,
+    alias: int,
+    receipt: str,
+    source: str,
+    euid: int,
+) -> None:
+    node = writes.node
+    with write_transaction(database, darwin=node.darwin, timeout_s=node.timeout_s) as conn:
         _ = migrate_agent_db(conn)
         current, chain = authority.read_placement_evidence(conn)
         if (
@@ -164,6 +240,16 @@ def _seal_directory_only(
         if _pending_directory_work(conn):
             raise PeerContractError("directory-only Agent has unresolved executable work")
         authority.seal_directory_only(conn, trust=trust)
+
+
+def _has_tables(conn: Connection, *names: str) -> bool:
+    return all(
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
+        ).fetchone()
+        is not None
+        for name in names
+    )
 
 
 def _pending_directory_work(conn: Connection) -> bool:
@@ -204,6 +290,15 @@ def _install_legacy_aliases(
         )
     )
     node = writes.node
+    if aliases is not None and node.node_database.is_file():
+        with (
+            node.commit_gate,
+            read_transaction(node.node_database, timeout_s=node.timeout_s) as probe,
+        ):
+            if _has_tables(probe, "legacy_agent_alias_head") and probe.execute(
+                "SELECT digest FROM legacy_agent_alias_head WHERE singleton = 1"
+            ).fetchone() == (aliases.digest,):
+                return aliases
     with (
         node.commit_gate,
         write_transaction(
@@ -249,6 +344,11 @@ def _open_local_placement(
         current = _stored_authority(writes, placement.agent, conn)
         if not _allows_start(trust, placement, current):
             return False
+        already_active = (
+            conn is not None
+            and _has_tables(conn, *_ACTIVE_TABLES)
+            and _is_current(trust, placement, current, active=True)
+        )
         try:
             _verify_local_alias(entry, placement.chain[0], aliases)
             verify_startup_session(
@@ -271,9 +371,45 @@ def _open_local_placement(
         if native_import and (current is None or current.placement.generation < 0):
             _log.error("Agent %s cannot resume an import without committed placement", entry.agent)
             return False
-    if placement.chain[-1].generation == 0:
+    if placement.chain[-1].generation == 0 and not already_active:
         writes.activate(placement.agent, placement.chain)
     return True
+
+
+def _is_current(
+    trust: ClusterTrust,
+    placement: _ConfiguredPlacement,
+    current: AuthorityState | None,
+    *,
+    active: bool,
+) -> bool:
+    """Whether the stored authority already equals the configured placement.
+
+    Read-only: a mismatch or an invalid chain returns False so the write path decides and raises.
+    """
+    if current is None:
+        return False
+    try:
+        offered = verify_placement_chain(trust, held=current.placement, chain=placement.chain)
+    except PeerContractError:
+        return False
+    if offered != current.placement:
+        return False
+    return current.status is AuthorityStatus.ACTIVE if active else True
+
+
+def _observe_if_changed(
+    writes: HostLocalWrites, trust: ClusterTrust, placement: _ConfiguredPlacement
+) -> None:
+    with _agent_snapshot(writes, placement.agent) as conn:
+        current = _stored_authority(writes, placement.agent, conn)
+        if (
+            conn is not None
+            and _has_tables(conn, *_OBSERVED_TABLES)
+            and _is_current(trust, placement, current, active=False)
+        ):
+            return
+    writes.observe(placement.agent, placement.chain)
 
 
 def _verify_local_alias(
@@ -377,6 +513,18 @@ def _install_membership(
     node = writes.node
     log = node.membership
     offered = verify_configured_membership(log, documents)
+    if node.node_database.is_file():
+        with (
+            node.commit_gate,
+            read_transaction(node.node_database, timeout_s=node.timeout_s) as probe,
+        ):
+            if _has_tables(probe, "membership_log", "membership_head"):
+                held = log.read(probe)
+                if held is not None and require_membership_prefix(held, documents) == len(
+                    documents
+                ):
+                    _ = offered.require_active(node.local_node)
+                    return offered
     with (
         node.commit_gate,
         write_transaction(

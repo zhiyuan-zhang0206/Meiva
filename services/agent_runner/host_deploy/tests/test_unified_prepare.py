@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+import shutil
+import subprocess
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+
+from base.native_process.loaded_commit import ReleaseRecord
+from services.agent_runner.host_deploy.config import LocalDeployConfig
+from services.agent_runner.host_deploy.contracts import HostLayout
+from services.agent_runner.host_deploy.fs_ops import atomic_symlink, read_deploy_status
+from services.agent_runner.host_deploy.git_store import StagedBundles
+from services.agent_runner.host_deploy.node_deploy import PREFLIGHT_SCRIPT
+from services.agent_runner.host_deploy.peer_client import stage_release_artifacts
+from services.agent_runner.host_deploy.staging import BundleKind, prepare_peer_release
+from services.agent_runner.host_deploy.wire import ReleaseAnnouncement
+
+_NOW = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = {
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t.invalid",
+        "PATH": "/usr/bin:/bin:/opt/homebrew/bin",
+        "HOME": str(repo),
+    }
+    done = subprocess.run(  # noqa: S603
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True, env=env
+    )
+    return done.stdout.strip()
+
+
+def _commit(repo: Path, files: dict[str, str]) -> str:
+    for rel, text in files.items():
+        _ = (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        _ = (repo / rel).write_text(text, encoding="utf-8")
+    _ = _git(repo, "add", "-A")
+    _ = _git(repo, "commit", "-q", "-m", "c")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+class Recorder:
+    """Real git, fake toolchain: counts uv / pnpm invocations."""
+
+    def __init__(self) -> None:
+        self.uv = 0
+        self.install = 0
+        self.build = 0
+
+    def __call__(
+        self, args: Sequence[str], env: dict[str, str] | None, /, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        if args[0].endswith("/uv"):
+            self.uv += 1
+            assert env is not None and env["PATH"].startswith("/fake/bin")
+            py = Path(env["UV_PROJECT_ENVIRONMENT"]) / "bin" / "python"
+            py.parent.mkdir(parents=True)
+            _ = py.write_text("#!/bin/sh\n", encoding="utf-8")
+            return 0, ""
+        if args[0].endswith("/pnpm"):
+            assert env is not None and env["NODE_ENV"] == "production"
+            assert env["MEIVA_NODE_GATEWAY_URL"] == "http://127.0.0.1:8280"
+            assert "/fake/node" in env["PATH"]
+            if "install" in args:
+                self.install += 1
+                assert cwd is not None
+                (cwd / "node_modules").mkdir()
+            else:
+                self.build += 1
+                web = Path(args[args.index("--dir") + 1])
+                (web / ".next").mkdir()
+                _ = (web / ".next" / "BUILD_ID").write_text("b", encoding="utf-8")
+            return 0, ""
+        if PREFLIGHT_SCRIPT in args:
+            return 0, ""
+        if args[0] == "cp":
+            done = subprocess.run(list(args), capture_output=True, text=True, check=False)  # noqa: S603
+            return done.returncode, done.stdout
+        done = subprocess.run(  # noqa: S603
+            list(args),
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=cwd,
+            env=env if env is not None else {"PATH": "/usr/bin:/bin", "HOME": str(Path.home())},
+        )
+        return done.returncode, done.stdout + done.stderr
+
+
+def _announce(sha: str, rel: str, bundles: StagedBundles, base: str | None) -> ReleaseAnnouncement:
+    delta = bundles.delta
+    ms = int(_NOW.timestamp() * 1000)
+    return ReleaseAnnouncement(
+        cluster="c",
+        release_id=rel,
+        commit_sha=sha,
+        bundle_sha256=bundles.full.sha256,
+        bundle_bytes=bundles.full.size_bytes,
+        delta_bundle_sha256=None if delta is None else delta.sha256,
+        delta_bundle_bytes=0 if delta is None else delta.size_bytes,
+        base_release_id=base if delta is not None else None,
+        source_node="air",
+        issued_at_ms=ms,
+        expires_at_ms=ms + 60_000,
+        nonce=f"nonce-{rel}",
+    )
+
+
+async def test_prepare_full_then_delta_reuses_pools_and_reports_diff(tmp_path: Path) -> None:
+    repo = tmp_path / "src"
+    repo.mkdir()
+    _ = _git(repo, "init", "-q")
+    v1 = _commit(
+        repo,
+        {
+            "pyproject.toml": "[project]\nname='x'\n",
+            "uv.lock": "lock\n",
+            "services/x.py": "a = 1\n",
+            "ui/web/package.json": "{}\n",
+            "ui/web/pnpm-lock.yaml": "lock\n",
+            "ui/web/app.ts": "export {}\n",
+        },
+    )
+    ctrl = tmp_path / "ctrl"
+    artifacts = ctrl / "artifacts"
+    rec = Recorder()
+
+    def stage(sha: str, rel: str, base: str | None) -> StagedBundles:
+        return stage_release_artifacts(
+            artifacts_root=artifacts,
+            controller_home=ctrl,
+            release_id=rel,
+            commit_sha=sha,
+            repo_path=repo,
+            release_record=ReleaseRecord(
+                commit=sha, code_version=1, committed_at="2026-12-16T00:00:00+00:00"
+            ),
+            base_release_id=base,
+            run=rec,
+        )
+
+    host = tmp_path / "host"
+    layout = HostLayout(host)
+    cfg = LocalDeployConfig(
+        python_bin=Path("/fake/python"),
+        uv_bin=Path("/fake/bin/uv"),
+        node_bin=Path("/fake/node/node"),
+        pnpm_bin=Path("/fake/bin/pnpm"),
+        host_label="h",
+        web_label="w",
+    )
+    kinds: list[BundleKind] = []
+
+    def fetcher(rel: str):
+        async def fetch(kind: BundleKind, dest: Path) -> None:
+            kinds.append(kind)
+            _ = shutil.copy2(artifacts / rel / f"{kind}.bundle", dest)
+
+        return fetch
+
+    async def prepare(ann: ReleaseAnnouncement) -> None:
+        _ = await prepare_peer_release(
+            layout=layout,
+            config_path=host / "host.json",
+            user_home=tmp_path,
+            deploy_cfg=cfg,
+            announcement=ann,
+            fetch_bundle=fetcher(ann.release_id),
+            clock=lambda: _NOW,
+            run_subprocess=rec,
+            disk_free_bytes=lambda _p: 10**12,
+        )
+
+    b1 = stage(v1, "rel-v1", None)
+    await prepare(_announce(v1, "rel-v1", b1, None))
+    assert kinds == ["full"]
+    assert (layout.releases_dir / "rel-v1" / "services" / "x.py").is_file()
+    assert (rec.uv, rec.install, rec.build) == (1, 1, 1)
+    doc1 = read_deploy_status(layout.deploy_runs_dir / "rel-v1.json")
+    assert doc1 is not None and doc1["bundle_kind"] == "full" and doc1["cache_hits"] == []
+
+    atomic_symlink(layout.current_link, layout.releases_dir / "rel-v1")
+    v2 = _commit(repo, {"services/x.py": "a = 2\n"})
+    b2 = stage(v2, "rel-v2", "rel-v1")
+    assert b2.delta is not None
+    await prepare(_announce(v2, "rel-v2", b2, "rel-v1"))
+    assert kinds == ["full", "delta"]
+    assert (rec.uv, rec.install, rec.build) == (1, 1, 1)
+    doc2 = read_deploy_status(layout.deploy_runs_dir / "rel-v2.json")
+    assert doc2 is not None
+    assert doc2["bundle_kind"] == "delta"
+    assert doc2["cache_hits"] == ["venv", "node_modules", "web_build"]
+    assert doc2["changed_paths_count"] == 2
+    venv = (layout.releases_dir / "rel-v2" / ".venv").resolve()
+    assert venv == (layout.releases_dir / "rel-v1" / ".venv").resolve()

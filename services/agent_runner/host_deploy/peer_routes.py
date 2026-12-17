@@ -32,6 +32,7 @@ from .fs_ops import (
     write_deploy_status,
 )
 from .launchd import bootstrap_launchd_agent
+from .node_deploy import read_configured_token_file
 from .plist import deploy_plist_label, render_deploy_plist
 from .staging import prepare_peer_release, stream_bundle_to_disk
 from .updater import write_activate_spec
@@ -40,7 +41,6 @@ from .wire import (
     DEPLOY_BUNDLE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
-    ComponentName,
     DeployActionRequest,
     DeployPrepareRequest,
     DeployWireError,
@@ -121,20 +121,18 @@ class PeerDeployService:
         except DeployWireError as exc:
             return exc.status, json_error(str(exc)), _JSON
 
-        if req.component is None:
-            return 400, json_error("deploy-bundle requires component"), _JSON
         layout = HostLayout(self.host_home.resolve())
-        bundle_path = layout.deploy_artifacts_dir / req.release_id / f"{req.component}.tar.gz"
+        bundle_path = layout.deploy_artifacts_dir / req.release_id / f"{req.bundle_kind}.bundle"
         if not bundle_path.is_file():
             return 404, json_error(f"bundle artifact not found for {req.release_id}"), _JSON
         handle = bundle_path.open("rb")
         length = bundle_path.stat().st_size
-        return 200, FileBody(handle=handle, length=length), "application/gzip"
+        return 200, FileBody(handle=handle, length=length), "application/octet-stream"
 
     async def _fetch_from_peer(
         self,
         announcement: ReleaseAnnouncement,
-        component: ComponentName,
+        bundle_kind: Literal["full", "delta"],
         dest_tar: Path,
     ) -> None:
         if self.http_client is None or self.sign is None:
@@ -153,22 +151,20 @@ class PeerDeployService:
             target_node=announcement.source_node,
             action="bundle",
             release_id=announcement.release_id,
-            component=component,
+            bundle_kind=bundle_kind,
             source_node=self.local_node,
             issued_at_ms=int(self.clock().timestamp() * 1000),
             nonce=self.mint_nonce(),
         )
         signed = sign_deploy_action(req, self.sign, signer_kind="node", signer_node=self.local_node)
-        expected_sha = (
-            announcement.backend_tar_sha256
-            if component == "backend"
-            else announcement.web_tar_sha256
-        )
-        expected_bytes = (
-            announcement.backend_tar_bytes if component == "backend" else announcement.web_tar_bytes
-        )
+        if bundle_kind == "delta":
+            expected_sha = announcement.delta_bundle_sha256
+            expected_bytes = announcement.delta_bundle_bytes
+        else:
+            expected_sha = announcement.bundle_sha256
+            expected_bytes = announcement.bundle_bytes
         if expected_sha is None:
-            raise ValueError(f"Announcement missing sha256 for {component}")
+            raise ValueError(f"Announcement missing sha256 for {bundle_kind} bundle")
         await stream_bundle_to_disk(
             self.http_client,
             url,
@@ -215,7 +211,7 @@ class PeerDeployService:
                 user_home=self.user_home,
                 deploy_cfg=cfg,
                 announcement=announcement,
-                fetch_bundle=lambda comp, dest: self._fetch_from_peer(announcement, comp, dest),
+                fetch_bundle=lambda kind, dest: self._fetch_from_peer(announcement, kind, dest),
                 clock=self.clock,
                 run_subprocess=self.run_subprocess,
                 disk_free_bytes=self.disk_free_bytes,
@@ -238,7 +234,6 @@ class PeerDeployService:
                 now=self.clock(),
                 extra={
                     "commit_sha": announcement.commit_sha,
-                    "components": list(announcement.components),
                     "ok": False,
                 },
             )
@@ -249,7 +244,6 @@ class PeerDeployService:
                 "release_id": res.release_id,
                 "status": res.status,
                 "commit_sha": announcement.commit_sha,
-                "components": list(announcement.components),
                 "message": res.message,
                 **_timing_summary(staged_doc),
             }
@@ -266,28 +260,14 @@ class PeerDeployService:
         return None
 
     def _resolve_updater_runtime(
-        self,
-        layout: HostLayout,
-        release_id: str,
-        components: tuple[ComponentName, ...],
-        *,
-        default_python: Path,
+        self, layout: HostLayout, release_id: str
     ) -> tuple[Path, Path, str | None]:
-        if "backend" in components:
-            release_dir = layout.releases_dir / release_id
-            source_dir = release_dir / "source"
-            venv_python = release_dir / ".venv" / "bin" / "python"
-            if not source_dir.is_dir() or not venv_python.exists():
-                raise DeployWireError(f"staged backend release not found: {release_id}", status=409)
-            record = read_release_record(source_dir)
-            return venv_python, source_dir, None if record is None else record.commit
-        current = read_symlink_target(layout.current_link)
-        if current is not None:
-            cur_py = current / ".venv" / "bin" / "python"
-            cur_src = current / "source"
-            if cur_py.exists() and cur_src.is_dir():
-                return cur_py, cur_src, None
-        return self.fallback_python or default_python, self.fallback_source_root, None
+        release_dir = layout.releases_dir / release_id
+        venv_python = release_dir / ".venv" / "bin" / "python"
+        if not (release_dir / "services").is_dir() or not venv_python.exists():
+            raise DeployWireError(f"staged release not found: {release_id}", status=409)
+        record = read_release_record(release_dir)
+        return venv_python, release_dir, None if record is None else record.commit
 
     async def handle_activate(self, raw: bytes) -> RouteAnswer:
         try:
@@ -312,13 +292,9 @@ class PeerDeployService:
         if active_id := self._has_active_deployment(layout):
             return 409, json_error(f"deployment {active_id} is already in progress"), _JSON
 
-        web_unchanged, web_error = _check_staged_web(layout, req)
-        if web_error is not None:
-            return web_error
-
         try:
             updater_python, updater_source, record_sha = self._resolve_updater_runtime(
-                layout, req.release_id, req.components, default_python=cfg.python_bin
+                layout, req.release_id
             )
         except DeployWireError as exc:
             return exc.status, json_error(str(exc)), _JSON
@@ -337,10 +313,12 @@ class PeerDeployService:
         spec = ActivateSpec(
             release_id=req.release_id,
             commit_sha=commit_sha,
-            components=req.components,
             host_home=str(layout.host_home),
             config_path=str(self.config_path.resolve()),
             user_home=str(self.user_home.resolve()),
+            node_name=self.local_node,
+            launch_agents_dir=str(self._agents_dir()),
+            local_token_file=read_configured_token_file(self.config_path),
             uid=self.uid,
             port=self.port,
             browser_port=cfg.browser_port,
@@ -356,7 +334,6 @@ class PeerDeployService:
             backup_host_db=cfg.backup_host_db,
             force=req.force,
             darwin=self.darwin,
-            web_unchanged=web_unchanged,
         )
         write_activate_spec(spec_path, spec)
         plist_bytes = render_deploy_plist(
@@ -387,7 +364,6 @@ class PeerDeployService:
             now=self.clock(),
             extra={
                 "commit_sha": commit_sha,
-                "components": list(req.components),
                 "deploy_label": deploy_label,
             },
         )
@@ -414,7 +390,7 @@ class PeerDeployService:
                 layout.deploy_runs_dir / f"{req.release_id}.json",
                 failed,
                 now=self.clock(),
-                extra={"commit_sha": commit_sha, "components": list(req.components), "ok": False},
+                extra={"commit_sha": commit_sha, "ok": False},
             )
             return 500, json_error(failed.message), _JSON
 
@@ -454,26 +430,14 @@ class PeerDeployService:
         return _json_ok(doc)
 
 
-def _check_staged_web(
-    layout: HostLayout, req: DeployActionRequest
-) -> tuple[bool, RouteAnswer | None]:
-    """Whether prepare found the active web build reusable, or a 409 when web is not staged."""
-    if "web" not in req.components:
-        return False, None
-    prepared = read_deploy_status(layout.deploy_runs_dir / f"{req.release_id}.json")
-    if prepared is not None and prepared.get("web_unchanged") is True:
-        return True, None
-    if not (layout.web_releases_dir / req.release_id / ".next" / "BUILD_ID").is_file():
-        return False, (409, json_error(f"staged web release not found: {req.release_id}"), _JSON)
-    return False, None
-
-
 def _timing_summary(doc: dict[str, object] | None) -> dict[str, object]:
     """Stage breakdown keys of a status document, empty when none were recorded."""
     if doc is None:
         return {}
     return {
-        key: doc[key] for key in ("stages", "timings", "cache_hits", "web_unchanged") if key in doc
+        key: doc[key]
+        for key in ("stages", "timings", "cache_hits", "bundle_kind", "changed_paths_count")
+        if key in doc
     }
 
 

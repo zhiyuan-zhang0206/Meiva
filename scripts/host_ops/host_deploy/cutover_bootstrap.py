@@ -1,0 +1,503 @@
+"""One-shot fleet bootstrap: sidecar plist migration plus the unified `deploy.git` cutover.
+
+Default is a dry run that only reads the targets and prints the full JSON plan. `--apply` stages
+`<host_home>/releases/<release_id>` from a git bundle, fills the shared pools, then runs one
+self-contained shell script that backs up plists, flips `current`, reloads services and verifies
+health. With `--detached-local` that script runs in its own session on the local host so an agent
+living inside the restarted services is not killed mid-cutover.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import pwd
+import shlex
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Final
+
+from base.native_process.code_version import first_parent_count
+from base.native_process.loaded_commit import ReleaseRecord
+from services.agent_runner.host_deploy.git_store import (
+    release_ref,
+    stage_controller_git_bundles,
+)
+from services.agent_runner.host_deploy.plist import (
+    SIDECAR_MODULES,
+    render_sidecar_plist,
+    validate_clean_plist,
+)
+
+from .fleet_config import FleetHostTarget, load_fleet_config
+
+SIDECAR_HEALTH_PORT: Final[int] = 18281
+_HERE: Final[Path] = Path(__file__).resolve().parent
+
+_POOLS_PY: Final[str] = """\
+import subprocess, sys
+from pathlib import Path
+from services.agent_runner.host_deploy.shared_pools import (
+    ensure_shared_node_modules, ensure_shared_venv, ensure_web_build)
+def run(args, env, /, *, cwd=None):
+    p = subprocess.run(args, env=env, cwd=cwd, capture_output=True, text=True, check=False)
+    return p.returncode, p.stdout + p.stderr
+home, rel, py, pnpm = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
+uv, node, port = Path(sys.argv[5]), Path(sys.argv[6]), int(sys.argv[7])
+ensure_shared_venv(home, rel, python_bin=py, run=run, uv_bin=uv)
+ensure_shared_node_modules(home, rel, pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port)
+ensure_web_build(home, rel, pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port)
+"""
+
+_MATERIALIZE_SH: Final[str] = """\
+set -eu
+H={home}; R={rid}; REF={ref}; G="$H/deploy.git"
+mkdir -p "$H/releases"
+[ -f "$G/HEAD" ] || git init --bare --quiet "$G"
+git --git-dir="$G" fetch --quiet {stage}/{rid}.full.bundle "$REF:$REF"
+[ -e "$H/releases/$R" ] || git --git-dir="$G" worktree add --detach --quiet "$H/releases/$R" "$REF"
+"""
+
+_CUTOVER_SH: Final[str] = """\
+set -u
+H={home}; R={rid}; S={stage}; A={agents}; U=$(id -u); B="$H/state/backups/cutover-$R/plists"
+OUT="$H/state/deploy-runs/cutover-$R.json"; mkdir -p "$H/state/deploy-runs" "$B" "$H/bin"
+finish() {{ printf '{{"ok":%s,"release_id":"%s","detail":"%s"}}\\n' "$1" "$R" "$2" > "$OUT"; \
+[ "$1" = true ]; exit $?; }}
+reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true
+  launchctl bootstrap "gui/$U" "$A/$1.plist" && launchctl kickstart -k "gui/$U/$1"; }}
+for f in {backup_files}; do [ -f "$A/$f" ] && cp -p "$A/$f" "$B/$f"; done
+[ -d "$H/current" ] && [ ! -L "$H/current" ] && finish false "current is a real directory"
+OLD=$(readlink "$H/current" 2>/dev/null || true)
+install -m 755 "$S/node_entry.py" "$S/web_entry.py" "$H/bin/"
+[ -n "$OLD" ] && ln -sfn "$OLD" "$H/previous"
+ln -sfn "releases/$R" "$H/current.new" && mv -f -h "$H/current.new" "$H/current"
+for f in {retired_files}; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; \
+rm -f "$A/$f"; done
+for f in {install_files}; do cp "$S/plists/$f" "$A/$f"; done
+for l in {reload_labels}; do reload "$l"; done
+launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
+ok=false
+for _ in $(seq 1 {tries}); do
+  curl -fsS "http://127.0.0.1:{sidecar_port}/healthz" >/dev/null 2>&1 \
+  && curl -fsS "http://127.0.0.1:{browser_port}/healthz" 2>/dev/null | grep -q {sha} \
+{web_check}  && ok=true && break
+  sleep 2
+done
+if [ "$ok" != true ]; then
+  [ -n "$OLD" ] && ln -sfn "$OLD" "$H/current.new" && mv -f -h "$H/current.new" "$H/current"
+  launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
+  finish false "healthz failed; reverted current"
+fi
+rm -rf "$H/web/current" "$H/web/previous" "$H/web/releases"
+finish true ok
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class SidecarPlan:
+    kind: str
+    new_label: str
+    daemon_args: tuple[str, ...]
+    retire: tuple[str, ...]
+    changed: bool
+    rendered: bytes = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class TargetPlan:
+    name: str
+    sidecars: tuple[SidecarPlan, ...]
+    web_label: str | None
+    web_rendered: bytes | None
+    host_clean: bool | None
+    host_error: str | None
+
+    def report(self) -> dict[str, object]:
+        sidecars = [
+            {
+                "kind": c.kind,
+                "new_label": c.new_label,
+                "daemon_args": list(c.daemon_args),
+                "retire": list(c.retire),
+                "changed": c.changed,
+            }
+            for c in self.sidecars
+        ]
+        return {
+            "name": self.name,
+            "sidecars": sidecars,
+            "web": {"label": self.web_label, "changed": self.web_rendered is not None},
+            "host_plist": {"clean": self.host_clean, "error": self.host_error},
+        }
+
+
+ShellRunner = Callable[[str, bytes], tuple[int, bytes]]
+
+
+class Ops:
+    """Run shell on the target: locally, or over `ssh -o BatchMode=yes <ssh_target>`."""
+
+    def __init__(
+        self,
+        target: FleetHostTarget,
+        ssh_config: str | None = None,
+        runner: ShellRunner | None = None,
+    ) -> None:
+        self.runner = runner
+        self.prefix: list[str] = []
+        if target.ssh_target is not None:
+            cfg = ["-F", ssh_config] if ssh_config else []
+            self.prefix = ["ssh", *cfg, "-o", "BatchMode=yes", target.ssh_target]
+
+    def sh(self, script: str, stdin: bytes = b"") -> tuple[int, bytes]:
+        if self.runner is not None:
+            return self.runner(script, stdin)
+        argv = (
+            [*self.prefix, f"sh -c {shlex.quote(script)}"] if self.prefix else ["sh", "-c", script]
+        )
+        done = subprocess.run(argv, input=stdin, capture_output=True, check=False)  # noqa: S603
+        return done.returncode, done.stdout
+
+    def user_home(self) -> str:
+        if not self.prefix and self.runner is None:
+            return pwd.getpwuid(os.getuid()).pw_dir
+        script = "python3 -c 'import os,pwd;print(pwd.getpwuid(os.getuid()).pw_dir,end=\"\")'"
+        return self.sh(script)[1].decode()
+
+    def read(self, path: str) -> bytes | None:
+        rc, out = self.sh(f"cat {shlex.quote(path)}")
+        return out if rc == 0 else None
+
+    def ls(self, directory: str) -> list[str]:
+        return self.sh(f"ls -1 {shlex.quote(directory)}")[1].decode().split()
+
+    def write(self, path: str, data: bytes) -> None:
+        q = shlex.quote(path)
+        rc, _ = self.sh(f'mkdir -p "$(dirname {q})" && cat > {q}', data)
+        if rc != 0:
+            raise RuntimeError(f"write failed: {path}")
+
+    def require(self, script: str, what: str) -> None:
+        rc, out = self.sh(script)
+        if rc != 0:
+            raise RuntimeError(f"{what} failed (rc={rc}): {out.decode(errors='replace')[-400:]}")
+
+
+def extract_daemon_args(prog: Sequence[str]) -> list[str]:
+    """Daemon arguments from a legacy `-c` bootstrap, a `node_entry` `--` form or `-m <mod>`."""
+    if "-c" in prog:
+        return list(prog[prog.index("-c") + 3 :])
+    if "--" in prog:
+        return list(prog[prog.index("--") + 1 :])
+    if "-m" in prog:
+        return list(prog[prog.index("-m") + 2 :])
+    return []
+
+
+def match_sidecar(filename: str, node: str) -> tuple[str, bool] | None:
+    """`(kind, is_legacy)` for exactly the managed sidecar plists; anything else is untouchable."""
+    for kind in SIDECAR_MODULES:
+        if filename == f"io.meiva.host.{node}.sidecar.{kind}.plist":
+            return kind, False
+        if filename == f"io.meiva.metaharness.sidecar.{kind}.plist":
+            return kind, True
+    return None
+
+
+def _load(raw: bytes) -> dict[str, object]:
+    loaded: object = plistlib.loads(raw)  # pyright: ignore[reportAny]
+    if not isinstance(loaded, dict):
+        raise TypeError("plist root is not a dict")
+    return {str(k): v for k, v in loaded.items()}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+
+
+def _strs(value: object) -> list[str]:
+    return [str(v) for v in value] if isinstance(value, list) else []  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+
+
+def _env_of(plist: dict[str, object]) -> dict[str, str]:
+    env = plist.get("EnvironmentVariables")
+    return {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+
+
+_STRIPPED_ENV: Final[frozenset[str]] = frozenset({"HOME", "PATH", "MEIVA_CONFIG_FETCH"})
+
+
+def _discover(ops: Ops, agents: str, node: str) -> dict[str, dict[str, dict[str, object]]]:
+    found: dict[str, dict[str, dict[str, object]]] = {}
+    for filename in ops.ls(agents):
+        hit = match_sidecar(filename, node)
+        raw = ops.read(f"{agents}/{filename}") if hit else None
+        if hit is not None and raw is not None:
+            found.setdefault(hit[0], {})["legacy" if hit[1] else "canonical"] = _load(raw)
+    return found
+
+
+def _plan_sidecar(
+    target: FleetHostTarget, home: Path, kind: str, variants: dict[str, dict[str, object]]
+) -> SidecarPlan:
+    node, host_home = target.node_name or target.name, Path(target.host_home)
+    old = variants.get("canonical") or variants["legacy"]
+    env = {k: v for k, v in _env_of(old).items() if k not in _STRIPPED_ENV}
+    env["PYTHONPATH"] = str(host_home / "current")
+    args = extract_daemon_args(_strs(old.get("ProgramArguments")))
+    rendered = render_sidecar_plist(
+        host_home=host_home,
+        user_home=home,
+        entry_script=host_home / "bin" / "node_entry.py",
+        python_bin=Path(target.python_bin),
+        node_name=node,
+        kind=kind,
+        daemon_args=args,
+        extra_path=target.extra_path,
+        extra_env=env,
+    )
+    retire = (f"io.meiva.metaharness.sidecar.{kind}.plist",) if "legacy" in variants else ()
+    label = f"io.meiva.host.{node}.sidecar.{kind}"
+    changed = bool(retire) or _load(rendered) != old
+    return SidecarPlan(kind, label, tuple(args), retire, changed, rendered)
+
+
+def _plan_web(ops: Ops, target: FleetHostTarget, agents: str) -> bytes | None:
+    raw = ops.read(f"{agents}/{target.web_label}.plist") if target.web_label else None
+    if raw is None:
+        return None
+    web = _load(raw)
+    if web.get("WorkingDirectory") == target.host_home:
+        return None
+    web["WorkingDirectory"] = target.host_home
+    return plistlib.dumps(web, fmt=plistlib.FMT_XML, sort_keys=False)
+
+
+def _check_host(ops: Ops, target: FleetHostTarget, agents: str) -> tuple[bool | None, str | None]:
+    raw = ops.read(f"{agents}/{target.host_label}.plist")
+    if raw is None:
+        return None, None
+    try:
+        validate_clean_plist(raw)
+    except ValueError as exc:
+        return False, str(exc)
+    return True, None
+
+
+def plan_target(ops: Ops, target: FleetHostTarget) -> TargetPlan:
+    home = Path(ops.user_home())
+    agents = f"{home}/Library/LaunchAgents"
+    found = _discover(ops, agents, target.node_name or target.name)
+    sidecars = tuple(_plan_sidecar(target, home, k, v) for k, v in sorted(found.items()))
+    clean, error = _check_host(ops, target, agents)
+    web = _plan_web(ops, target, agents)
+    return TargetPlan(target.name, sidecars, target.web_label, web, clean, error)
+
+
+def _local_run(
+    args: Sequence[str], env: dict[str, str] | None, /, *, cwd: Path | None = None
+) -> tuple[int, str]:
+    done = subprocess.run(list(args), env=env, cwd=cwd, capture_output=True, text=True, check=False)  # noqa: S603
+    return done.returncode, done.stdout + done.stderr
+
+
+def resolve_release(repo: Path, ref: str) -> tuple[str, str, ReleaseRecord]:
+    sha = _local_run(["git", "-C", str(repo), "rev-parse", ref], None)[1].strip()
+    stamp = _local_run(["git", "-C", str(repo), "show", "-s", "--format=%cI", sha], None)[1].strip()
+    committed = datetime.fromisoformat(stamp).astimezone(UTC).isoformat()
+    record = ReleaseRecord(
+        commit=sha, code_version=first_parent_count(repo, sha), committed_at=committed
+    )
+    return sha, f"rel-{sha[:10]}", record
+
+
+def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, bytes]:
+    ops.write(f"{stage}/{bundle.name}", bundle.read_bytes())
+    for entry in ("node_entry.py", "web_entry.py"):
+        ops.write(f"{stage}/{entry}", (_HERE / entry).read_bytes())
+    installs = {f"{c.new_label}.plist": c.rendered for c in plan.sidecars if c.changed}
+    if plan.web_label and plan.web_rendered is not None:
+        installs[f"{plan.web_label}.plist"] = plan.web_rendered
+    for name, data in installs.items():
+        ops.write(f"{stage}/plists/{name}", data)
+    return installs
+
+
+def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> None:
+    q, h = shlex.quote, target.host_home
+    release, py = f"{h}/releases/{rid}", shlex.quote(target.python_bin)
+    ops.require(
+        _MATERIALIZE_SH.format(home=q(h), rid=q(rid), ref=q(release_ref(rid)), stage=q(stage)),
+        "materialize",
+    )
+    bins = ":".join(str(Path(b).parent) for b in (target.node_bin, target.uv_bin, target.pnpm_bin))
+    env = f"PATH={q(bins)}:{q(target.extra_path)} PYTHONPATH={q(release)}"
+    gateway = f"MEIVA_NODE_GATEWAY_URL=http://127.0.0.1:{target.browser_port}"
+    preflight = "import base.config, services.agent_runner.agent_host.invocation.host_runtime"
+    for what, cmd in (
+        (
+            "shared pools",
+            f"{env} {gateway} {py} -c {q(_POOLS_PY)} {q(h)} {q(release)} {py} {q(target.pnpm_bin)} "
+            f"{q(target.uv_bin)} {q(target.node_bin)} {target.browser_port}",
+        ),
+        ("backend preflight", f"PYTHONPATH={q(release)} .venv/bin/python -c {q(preflight)}"),
+    ):
+        ops.require(f"cd {q(release)} && {cmd}", what)
+
+
+def _cutover_script(
+    target: FleetHostTarget,
+    plan: TargetPlan,
+    installs: Sequence[str],
+    agents: str,
+    sha: str,
+    rid: str,
+) -> str:
+    q, h = shlex.quote, target.host_home
+    retired = [name for c in plan.sidecars for name in c.retire]
+    reloads = [c.new_label for c in plan.sidecars] + ([plan.web_label] if plan.web_label else [])
+    return _CUTOVER_SH.format(
+        home=q(h),
+        rid=q(rid),
+        stage=q(f"{h}/state/deploy-staging/cutover-{rid}"),
+        agents=q(agents),
+        backup_files=" ".join(q(n) for n in [*installs, *retired]),
+        retired_files=" ".join(q(n) for n in retired),
+        install_files=" ".join(q(n) for n in installs),
+        reload_labels=" ".join(q(n) for n in reloads),
+        host_label=q(target.host_label),
+        tries=max(1, int(target.health_timeout_s / 2)),
+        sidecar_port=SIDECAR_HEALTH_PORT,
+        browser_port=target.browser_port,
+        web_check=(
+            ""
+            if target.web_label is None
+            else "  && [ \"$(curl -s -o /dev/null -w '%{{http_code}}' "
+            f'http://127.0.0.1:{target.web_port}/login)" = 200 ] \\\n'
+        ),
+        sha=q(sha),
+    )
+
+
+def apply_target(
+    ops: Ops,
+    target: FleetHostTarget,
+    plan: TargetPlan,
+    *,
+    sha: str,
+    rid: str,
+    bundle: Path,
+    detached_local: bool,
+) -> dict[str, object]:
+    h, stage = target.host_home, f"{target.host_home}/state/deploy-staging/cutover-{rid}"
+    installs = _stage(ops, plan, stage, bundle)
+    _build_release(ops, target, stage, rid)
+    agents = f"{ops.user_home()}/Library/LaunchAgents"
+    script_path = f"{stage}/cutover.sh"
+    ops.write(script_path, _cutover_script(target, plan, list(installs), agents, sha, rid).encode())
+    outcome = f"{h}/state/deploy-runs/cutover-{rid}.json"
+    if detached_local and target.ssh_target is None:
+        _ = subprocess.Popen(  # noqa: S603
+            ["sh", script_path],
+            start_new_session=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return {"detached": True, "outcome_path": outcome}
+    rc, _out = ops.sh(f"sh {shlex.quote(script_path)}")
+    raw = ops.read(outcome)
+    return {"detached": False, "ok": rc == 0, "outcome": raw.decode() if raw else None}
+
+
+def run_cutover(
+    targets: Sequence[FleetHostTarget],
+    repo: Path,
+    ref: str,
+    *,
+    apply: bool,
+    ssh_config: str | None = None,
+    detached_local: bool = False,
+    ops_factory: Callable[[FleetHostTarget, str | None], Ops] = Ops,
+) -> dict[str, object]:
+    sha, rid, record = resolve_release(repo, ref)
+    bundle: Path | None = None
+    if apply:
+        out_dir = Path(tempfile.mkdtemp(prefix="cutover-"))
+        staged = stage_controller_git_bundles(
+            repo,
+            out_dir,
+            release_id=rid,
+            commit_sha=sha,
+            release_record=record,
+            base_release_id=None,
+            out_dir=out_dir,
+            run=_local_run,
+        )
+        bundle = staged.full.path
+
+    def one(target: FleetHostTarget) -> dict[str, object]:
+        ops = ops_factory(target, ssh_config)
+        plan = plan_target(ops, target)
+        row = plan.report()
+        if apply and bundle is not None:
+            row["apply"] = apply_target(
+                ops, target, plan, sha=sha, rid=rid, bundle=bundle, detached_local=detached_local
+            )
+        return row
+
+    done: dict[str, dict[str, object]] = {}
+    remote = [t for t in targets if t.ssh_target is not None]
+    if apply and len(targets) > 1 and remote:
+        with ThreadPoolExecutor(max_workers=len(remote)) as pool:
+            futures = {t.name: pool.submit(one, t) for t in remote}
+            done = {name: fut.result() for name, fut in futures.items()}
+    rows = [done[t.name] if t.name in done else one(t) for t in targets]
+    return {"mode": "apply" if apply else "dry-run", "sha": sha, "release_id": rid, "targets": rows}
+
+
+class _Args(argparse.Namespace):
+    config: Path
+    repo: Path
+    ref: str
+    targets: str | None
+    ssh_config: str | None
+    apply: bool
+    detached_local: bool
+
+
+def main(argv: Sequence[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    _ = parser.add_argument("--config", type=Path, required=True)
+    _ = parser.add_argument("--repo", type=Path, required=True)
+    _ = parser.add_argument("--ref", default="HEAD")
+    _ = parser.add_argument("--targets")
+    _ = parser.add_argument("--ssh-config")
+    mode = parser.add_mutually_exclusive_group()
+    _ = mode.add_argument("--apply", action="store_true")
+    _ = mode.add_argument("--dry-run", dest="apply", action="store_false")
+    _ = parser.add_argument("--detached-local", action="store_true")
+    args = parser.parse_args(list(argv), namespace=_Args())
+    hosts = load_fleet_config(args.config.expanduser()).hosts
+    names = args.targets.split(",") if args.targets else list(hosts)
+    if unknown := [n for n in names if n not in hosts]:
+        parser.error(f"unknown targets: {', '.join(unknown)}")
+    report = run_cutover(
+        [hosts[n] for n in names],
+        args.repo,
+        args.ref,
+        apply=args.apply,
+        ssh_config=args.ssh_config,
+        detached_local=args.detached_local,
+    )
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

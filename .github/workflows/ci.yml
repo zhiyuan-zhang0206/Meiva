@@ -1647,6 +1647,16 @@ jobs:
           set -e
           set -o pipefail
           mkdir -p tmp/file-shards
+          if [[ -s tmp/selected/tests.txt ]] && compgen -G 'tmp/selected/static-*.txt' > /dev/null; then
+            cat tmp/selected/static-*.txt | sort -u > tmp/file-shards/static-all.txt
+            grep -vxFf tmp/file-shards/static-all.txt tmp/selected/tests.txt > tmp/file-shards/non-static.txt || true
+            if [[ ! -s tmp/file-shards/non-static.txt ]]; then
+              echo "Selected subset is static-only; the static lane covers it."
+              echo "empty=true" >> "$GITHUB_OUTPUT"
+              printf '<testsuites><testsuite name="pytest" tests="0" errors="0" failures="0" skipped="0"/></testsuites>\n' > "tmp/junit-backend-selected-${{ matrix.group }}.xml"
+              exit 0
+            fi
+          fi
           timeout --kill-after=15s 4m uv run python -u -m scripts.ci.pull_requests.plan_file_shards \
             --count ${{ needs.classify.outputs.shards }} --files-from tmp/selected/tests.txt \
             --plan tmp/file-shards/plan.json --stacks tmp/file-shards/plan-stacks.log \
@@ -1665,7 +1675,7 @@ jobs:
 
       - name: Rerun the selected subset under the shifted clock (baseline ratchet)
         id: clock-subset
-        if: ${{ success() }}
+        if: ${{ success() && steps.run-subset.outputs.empty != 'true' }}
         run: >
           uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e
           -m "not flaky" -n 4 --dist=loadfile
@@ -1685,6 +1695,7 @@ jobs:
         with:
           test-outcome: ${{ steps.run-subset.outcome }}
           junit-patterns: '["tmp/junit-backend-selected-${{ matrix.group }}.xml"]'
+          min-tests: ${{ steps.run-subset.outputs.empty == 'true' && '0' || '1' }}
 
       - name: Upload native test reports
         if: ${{ !cancelled() }}

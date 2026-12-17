@@ -20,7 +20,8 @@ def resolve_web_target(
     if not (1 <= port <= 65535):
         raise ValueError(f"Invalid web port: {port}")
     resolved_home = home.resolve()
-    current_dir = resolved_home / "web" / "current"
+    unified = resolved_home / "current" / "ui" / "web"
+    current_dir = unified if unified.is_dir() else resolved_home / "web" / "current"
     if not current_dir.exists():
         raise FileNotFoundError(f"Current web release link does not exist: {current_dir}")
     web_root = current_dir.resolve()
