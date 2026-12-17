@@ -49,7 +49,13 @@ from .cluster_token import (
 )
 from .fleet_config import FleetHostTarget, load_fleet_config
 from .fleet_services import FleetServices, wanted_kinds
-from .sidecar_units import LGTM_KINDS, lgtm_refusal, recipe_for, shell_probe
+from .sidecar_units import (
+    LGTM_KINDS,
+    desktop_launch_args,
+    lgtm_refusal,
+    recipe_for,
+    shell_probe,
+)
 
 SIDECAR_HEALTH_PORT: Final[int] = 18281
 _HERE: Final[Path] = Path(__file__).resolve().parent
@@ -383,7 +389,7 @@ def _plan_sidecar(
     old = variants.get("canonical") or variants["legacy"]
     env = {k: v for k, v in _env_of(old).items() if k not in _STRIPPED_ENV}
     env["PYTHONPATH"] = str(host_home / "current")
-    args = unit_args(kind, _strs(old.get("ProgramArguments")))
+    args = desktop_launch_args(kind, node, unit_args(kind, _strs(old.get("ProgramArguments"))), env)
     kept_cwd = old.get("WorkingDirectory") if kind in BINARY_KINDS else None
     rendered = render_sidecar_plist(
         host_home=host_home,

@@ -30,8 +30,8 @@ class ConfigFieldView(BaseModel):
     back by name.
 
     `can_enable` / `reason` are a host-side read-time capability hint, only
-    populated for host-scope fields with a static precondition (today
-    `browser_enabled`: can the host actually run a headed browser). Both stay
+    populated for host-scope fields with a static precondition (no field has
+    one today). Both stay
     None for non-host fields and for host fields with no pre-grey gate (free
     text / numbers validated only at write time).
     """

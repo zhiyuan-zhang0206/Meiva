@@ -70,8 +70,8 @@ class TestEnvRoundtrip:
         assert "ops_concurrency" not in names
 
     def test_bool_stringified_lowercase(self, home: Path) -> None:
-        _write(home, {"browser_enabled": True}, set())
-        assert _aliases(home)["MEIVA_BROWSER_ENABLED"] == "true"
+        _write(home, {"permissions_helper_enabled": True}, set())
+        assert _aliases(home)["MEIVA_PERMISSIONS_HELPER_ENABLED"] == "true"
 
     def test_removal_unsets_only_that_key(self, home: Path) -> None:
         _write(home, {"labeler_model": "m1", "deepseek_api_key": "sk-x"}, set())

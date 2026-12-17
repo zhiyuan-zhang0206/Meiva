@@ -24,7 +24,7 @@ See [Browser Service Gating](gating.md). Per-agent tab groups: [tab-groups](tab-
 - Root deployment wiring — keeps alive via `healthchecks/browser.py` (identity-verified CDP **and** meiva-browser session liveness — CDP alone can tell neither a supervised Chrome from an orphan holding the port, nor ours from another unit's) and `healthchecks/browser_mcp.py` (Unix socket ping)
 
 ## Entry Points
-- `services/desktop/browser/daemon.py` — Chrome launch (`MEIVA_BROWSER_ENABLED` **defaults to True**; `browser_incapability()` auto-gates machines lacking display/Chrome/npx)
+- `services/desktop/browser/daemon.py` — Chrome launch, configured by its unit's flags ([launch flags](../../../../desktop/browser/docs/operations.md#launch-flags)); `browser_incapability()` refuses machines lacking display/Chrome/npx
 - `services/desktop/browser/mcp_daemon.py` — shared MCP upstream
 - `services/desktop/browser/mcp_wrapper.py` — per-agent MCP bridge
 - `services/desktop/browser/routing/mcp_socket_bridge.py` — socket client shared by browser and computer wrappers
@@ -37,7 +37,7 @@ See [Browser Service Gating](gating.md). Per-agent tab groups: [tab-groups](tab-
 - **An unsupervised Chrome requires operator cleanup**: the healthcheck reports a missing supervised session or an unhealthy CDP endpoint without sweeping or respawning Chrome. Root supervision retains its bounded process restart policy. The browser daemon calls `orphan.reap_cluster_chrome` when it launches over a Chrome on this cluster's profile (`reap_and_launch`); the stop that also swept the profile belonged to the retired cluster lifecycle CLI.
 - **The healthcheck's ERROR lines are episode-gated**: one line per failure episode + a 6h reminder; quiet rounds log DEBUG (Readiness verdicts and recovery authority).
 - **A teardown reaches Chrome by profile, not by process tree**: killing the `meiva-browser` session cannot reach a Chrome that left the tree on a `SingletonLock` handoff, so the retired cluster lifecycle CLI's stop and destroy additionally named Chrome by this cluster's own `--user-data-dir` and killed it; the browser daemon's launch still reaps it by that profile. Identification, the argument it cannot select the operator's browser, scope and ordering: [Browser teardown custody](../browser-teardown.md)
-- `MEIVA_BROWSER_ENABLED` **defaults to True** (not opt-in) — auto-detects host capability (display + Chrome + npx); if unavailable, `browser_incapability()` automatically skips (`base/host/system/probes.py:123`; applied as a service gate in `services/supervision/roster/composition.py`)
+- The browser runs wherever its launchd unit is installed; `browser_incapability()` (`base/host/system/probes.py`) refuses a host without display, Chrome or npx
 - Chrome profile is persistent, retaining login state
 - **No business database dependency**: CDP and Unix requests retain `requires_db=False`; optional logging dials lazily without adding a startup admission gate. See the process composition owner above.
 

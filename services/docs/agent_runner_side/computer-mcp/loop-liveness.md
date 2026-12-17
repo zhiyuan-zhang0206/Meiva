@@ -11,7 +11,7 @@ shutdown line left behind
 
 The loop-liveness watchdog bounds the blocked-loop half. The loop re-beats the
 watchdog each tick and a background thread that sees no beat for
-`MEIVA_COMPUTER_LOOP_STALL_S` (default 180s) dumps every thread's stack to
+`computer_use_loop_stall_s` (180s, `COMPUTER_USE_CONFIG` in `services/desktop/computer/config.py`) dumps every thread's stack to
 stderr — captured by the root supervisor into the unit's
 `run/meiva-root/logs/computer-mcp/output.log` — and exits(1), so the wedge
 degrades to a death the supervisor restarts on its normal path. The re-beat
@@ -20,7 +20,7 @@ tiny window is floored, so a tuned window cannot trip a healthy daemon.
 
 The shutdown half is bounded by `_bounded_cleanup`: on stop the daemon closes
 the listener, cancels its tracked client handlers, and waits at most
-`MEIVA_COMPUTER_SHUTDOWN_DRAIN_S` (default 5s, below the root's 10s stop
+`computer_use_shutdown_drain_s` (5s, below the root's 10s stop
 window) for them, then for the listener, before dumping every thread's stack
 and exiting for a restart. One subtlety is load-bearing: the handler wait uses
 `asyncio.wait`, not `gather` — `gather`'s cancellation only forwards into its

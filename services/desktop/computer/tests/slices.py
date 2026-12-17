@@ -11,12 +11,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from base.config.domains.daemon.settings import DaemonSettings
 from base.db.sqlite.write import write_transaction
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.paths import meiva_home
 from services.desktop.computer import ocr as ocr_mod
-from services.desktop.computer.config import ComputerUseConfig, from_daemon_settings
+from services.desktop.computer.config import COMPUTER_USE_CONFIG, ComputerUseConfig
 from services.desktop.computer.sqlite_audit import SqliteAuditStore, audit_db_path
 
 
@@ -33,7 +32,7 @@ def text_block(result: dict[str, object]) -> str:
 
 
 def computer_use_config(**overrides: Any) -> ComputerUseConfig:
-    return replace(from_daemon_settings(DaemonSettings.from_environment({})), **overrides)
+    return replace(COMPUTER_USE_CONFIG, **overrides)
 
 
 def short_sock_dir() -> tuple[Path, Path, Any]:

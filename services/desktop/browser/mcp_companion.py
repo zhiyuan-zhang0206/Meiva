@@ -9,6 +9,7 @@ loop and signal handlers stay untouched); the standalone `browser-mcp` entry kee
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 from loguru import logger
@@ -18,7 +19,11 @@ from .shutdown_budget import SHUTDOWN_CEILING_S
 MCP_MODULE = "services.desktop.browser.mcp_daemon"
 
 
-def companion_argv(*, python: str, home: Path, cdp_port: int, socket: Path) -> list[str]:
+def companion_argv(
+    *, python: str, home: Path, cdp_port: int, socket: Path, launch: Sequence[str] = ()
+) -> list[str]:
+    """The child's command line; `launch` is the launch flags the browser unit was itself given
+    (`sidecar_launch.launch_argv`), handed on unchanged."""
     return [
         python,
         "-m",
@@ -29,6 +34,7 @@ def companion_argv(*, python: str, home: Path, cdp_port: int, socket: Path) -> l
         str(cdp_port),
         "--socket",
         str(socket),
+        *launch,
     ]
 
 

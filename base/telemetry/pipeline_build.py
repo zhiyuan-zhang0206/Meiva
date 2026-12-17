@@ -31,6 +31,10 @@ from base.telemetry.delivery.state import process_state
 # event whose producer passed none. It is the process clock the root already builds, read once
 # there and handed down: the stream has exactly one time source, and a module below this one never
 # reaches for the host clock.
+#
+# `otlp_endpoint_explicit` says whether the launcher named the endpoint, which lets the exporter
+# run off the observability station. A root whose launcher passes the endpoint as a flag says so
+# here; None asks whether the process environment names `MEIVA_TELEMETRY_OTLP_ENDPOINT`.
 def build_pipeline(
     *,
     machine: MachineIdentityReader,
@@ -40,6 +44,7 @@ def build_pipeline(
     otlp_endpoint: Callable[[], str],
     flush_interval_s: float = 0.5,
     rng: random.Random,
+    otlp_endpoint_explicit: bool | None = None,
 ) -> EventPipeline:
     if not home.is_absolute():
         raise ValueError(f"the event pipeline needs an absolute home, got {str(home)!r}")
@@ -59,7 +64,11 @@ def build_pipeline(
     # meiva:note
     # The process environment is read once, here: every daemon builds its pipeline at its
     # composition root, after its boot loaded the `.env` it will run with.
-    explicit = endpoint_override_is_explicit("MEIVA_TELEMETRY_OTLP_ENDPOINT", process_environment())
+    explicit = (
+        endpoint_override_is_explicit("MEIVA_TELEMETRY_OTLP_ENDPOINT", process_environment())
+        if otlp_endpoint_explicit is None
+        else otlp_endpoint_explicit
+    )
     exporter = default_exporter(
         export_allowed=lambda: observability_export_allowed(
             machine, home=home, endpoint_explicit=explicit

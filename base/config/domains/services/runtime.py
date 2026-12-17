@@ -15,21 +15,6 @@ __all__ = [
 
 
 class ServiceRuntimeSettings(EnvSettings):
-    browser_enabled: bool = Field(
-        title="Enable shared browser",
-        default=True,
-        alias="MEIVA_BROWSER_ENABLED",
-        description="Run the shared headed Chrome on this agent-runner. Auto-skips when the host lacks display/Chrome.",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "",
-            "writable": False,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": True,
-        },
-    )
-
     chrome_binary: str | None = Field(
         title="Chrome executable path",
         default=None,

@@ -2,8 +2,8 @@
 
 ## Browser
 
-`browser` requires `MEIVA_BROWSER_ENABLED` plus `browser_incapability()` (display,
-Chrome, and npx). The converge browser step calls the same `browser_incapability()`
+`browser` runs where its launchd unit is installed and requires `browser_incapability()`
+(display, Chrome, and npx) to pass. The converge browser step calls the same `browser_incapability()`
 with the configured `MEIVA_CHROME_BINARY` from its read config.
 
 On macOS, these static prongs are necessary but not sufficient at daemon launch.
