@@ -44,6 +44,8 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     write_work_step,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_TURN_KIND,
+    HARNESS_TURN_PRINCIPAL,
     ExternalHarnessHandoff,
     HostAgyStopWithoutProjectionError,
     HostTurnInput,
@@ -87,7 +89,12 @@ from .host_agy_background import HostAgyBackground
 from .host_claude_resident import HostClaudeResidents
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
-from .host_record import check_identity, read_external_reply_blocks, verified_result
+from .host_record import (
+    check_identity,
+    harness_turn_result,
+    read_external_reply_blocks,
+    verified_result,
+)
 from .host_turn_interruption import (
     AgyTurnInterruption,
     agy_isolation_digest,
@@ -196,6 +203,11 @@ class HostHarnessAdapter:
         _require_managed_subscription(config)
         if config.harness is Harness.MEIVA:
             raise HostTurnNotSubmittedError("No host-local record verifier for this harness")
+        if inbound.kind == HARNESS_TURN_KIND:
+            if inbound.receipt.principal.value != HARNESS_TURN_PRINCIPAL:
+                raise HostTurnNotSubmittedError("Only the host records a turn of the CLI's own")
+            evidence = inbound.payload_json or ""
+            return await asyncio.to_thread(harness_turn_result, config, evidence)
         resume, handoff_context = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))

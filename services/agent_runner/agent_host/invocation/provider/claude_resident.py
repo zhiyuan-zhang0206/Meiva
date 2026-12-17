@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
 from base.lm.harness import (
@@ -25,6 +25,7 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 
+from .claude_record import ClaudeHostRecord, ClaudeHostRecordError, prove_harness_turn
 from .foreground import (
     ClaudeRateLimitObserver,
     HostHarnessOutcome,
@@ -47,16 +48,9 @@ from .work_steps import ProviderWorkSteps
 RESIDENT_UNAVAILABLE = "Claude resident session is unavailable"
 
 
-@dataclass(frozen=True, slots=True)
-class BackgroundReport:
-    """What a turn the CLI ran by itself said, to hand back to the agent as a new input."""
-
-    session_id: str
-    record_end: int
-    text: str
-
-
-type ReportBackground = Callable[[BackgroundReport], Awaitable[None]]
+# meiva:note
+# Handed each turn the CLI ran by itself, proved from the record, to settle it as a host turn.
+type ReportHarnessTurn = Callable[[ClaudeHostRecord], Awaitable[None]]
 
 
 # meiva:note
@@ -65,8 +59,9 @@ type ReportBackground = Callable[[BackgroundReport], Awaitable[None]]
 # (ScheduleWakeup, CronCreate) live inside this process, so a process per turn would stop them.
 # Every foreground input is delivered to it, behind any turn the CLI is running by itself, and proved
 # from the record floor captured before the delivery. The CLI answers finished work and fired timers
-# in turns of its own that no input started; nothing outside this process saw them, so their text
-# goes back to the agent as a new system input. The process ends only when the host closes it
+# in turns of its own that no input started; each is proved from the record span after the floor the
+# resident held before it and settled as a host turn of the agent's timeline, never handed back to
+# the agent as an input. The process ends only when the host closes it
 # (`HostClaudeResidents` holds that policy) or when the CLI dies: a dead CLI ends the resident at
 # once, so its work stops counting and the next input starts a fresh CLI on the same record.
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
@@ -81,7 +76,7 @@ class HostClaudeResident:
         identity: object,
         provider_home: Path,
         workspace: Path,
-        report: ReportBackground,
+        report: ReportHarnessTurn,
         ended: Callable[[HostClaudeResident], None],
     ) -> None:
         self._session, self.session_id, self.generation = session, session_id, generation
@@ -90,7 +85,9 @@ class HostClaudeResident:
         self._home, self._workspace = provider_home, workspace
         self._report, self._on_end = report, ended
         self._wanted: asyncio.Queue[BridgeEvent] | None = None
-        self._own_turns: dict[str, TurnStarted] = {}
+        self._own_turns: dict[str, ClaudeRecordFloor | None] = {}
+        self._idle_floor: ClaudeRecordFloor | None = None
+        self._delivered: frozenset[str] = frozenset()
         self._changed = asyncio.Event()
         self._registration = ProcessSDKRegistration()
         self._ended = False
@@ -101,6 +98,7 @@ class HostClaudeResident:
         try:
             await self._session.start(resume=None if self._fresh else self.session_id)
             _ = opened_identity(self._session, self.session_id)
+            await self._settle_floor()
         except Exception as error:
             logger.opt(exception=error).warning("Claude resident CLI did not start")
             self._ended = True
@@ -146,25 +144,41 @@ class HostClaudeResident:
 
     async def _route(self, event: BridgeEvent) -> None:
         if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS and not event.keys:
-            self._own_turns[event.turn_id] = event
+            self._own_turns[event.turn_id] = self._idle_floor
             return
-        own = getattr(event, "turn_id", None) in self._own_turns
+        turn_id = getattr(event, "turn_id", None)
+        own = turn_id in self._own_turns
         if isinstance(event, TurnCompleted) and own:
-            del self._own_turns[event.turn_id]
-            await self._hand_back(event.text, completed=event)
+            floor = self._own_turns.pop(event.turn_id)
+            await self._settle_own(floor, event)
         elif self._wanted is not None and not own:
             self._wanted.put_nowait(event)
+        if isinstance(event, TurnCompleted):
+            await self._settle_floor()
 
-    async def _hand_back(self, text: str, *, completed: TurnCompleted) -> None:
-        if completed.is_error or completed.interrupted:
-            text = text or "The turn ended with an error before it replied."
+    async def _settle_floor(self) -> None:
+        """Hold the record end between turns: the floor of a turn the CLI starts next by itself."""
         floor = await asyncio.to_thread(
             capture_claude_record_floor, self._home, self._workspace, self.session_id
         )
-        if isinstance(floor, LocatorMiss):
-            logger.warning("Claude background reply has no readable record: {}", floor.reason)
+        self._idle_floor = floor if isinstance(floor, ClaudeRecordFloor) else None
+
+    async def _settle_own(self, floor: ClaudeRecordFloor | None, completed: TurnCompleted) -> None:
+        if completed.is_error or completed.interrupted:
+            logger.warning("Claude turn of its own in session {} did not complete", self.session_id)
+        try:
+            record = await asyncio.to_thread(
+                prove_harness_turn,
+                self._home,
+                self._workspace,
+                self.session_id,
+                floor=floor,
+                delivered=self._delivered,
+            )
+        except ClaudeHostRecordError as error:
+            logger.warning("Claude turn of its own has no proved record: {}", error)
             return
-        await self._report(BackgroundReport(self.session_id, floor.offset, text.strip()))
+        await self._report(record)
 
     async def turn(
         self,
@@ -224,6 +238,7 @@ class HostClaudeResident:
         def prepare(entry: HarnessInput) -> HarnessInput:
             nonlocal submitted
             self._registration.follow(tools, self._session.cli_pid)
+            self._delivered = frozenset({key_uuid(entry.key)})
             submitted = True
             return entry
 
@@ -272,7 +287,7 @@ def claude_resident(
     generation: int,
     identity: object,
     live_reply: bool,
-    report: ReportBackground,
+    report: ReportHarnessTurn,
     ended: Callable[[HostClaudeResident], None],
 ) -> HostClaudeResident | HostHarnessOutcome:
     """A CLI for `resume`, or for the fresh session `input_key` names; an outcome refuses it."""

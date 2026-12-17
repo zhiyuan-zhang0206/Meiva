@@ -86,6 +86,16 @@ class ExternalHarnessHandoff(BaseModel):
         ) and sha256(result.model_dump_json().encode()).hexdigest() == self.result_sha256
 
 
+# meiva:note
+# A turn the provider CLI ran by itself (its answer to finished background work or a fired timer).
+# The host writes it to the inbox under its own principal with the record proof as payload; the
+# executor admits it in order and settles it from that proof without delivering anything to the
+# provider, so it shows on the timeline as a turn with no input.
+# meiva:link base/lm/harness/claude/docs/background-tasks.md
+HARNESS_TURN_KIND = "harness_turn"
+HARNESS_TURN_PRINCIPAL = "harness"
+
+
 @dataclass(frozen=True, slots=True)
 class HostTurnInput:
     inbound: HostInboundFact

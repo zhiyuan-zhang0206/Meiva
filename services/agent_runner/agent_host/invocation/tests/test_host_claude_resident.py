@@ -31,7 +31,6 @@ from base.lm.harness import HarnessInput
 from base.lm.harness.session import BackgroundKind
 from services.agent_runner.agent_host.invocation.external.host_claude_resident import (
     HostClaudeResidents,
-    background_input_text,
 )
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
@@ -88,6 +87,10 @@ class _Host:
 
     def pids(self) -> list[int]:
         return [int(line.split()[2]) for line in self.launches()]
+
+    def inbounds(self) -> list[tuple[str, str, str]]:
+        page = self.executor.read_page(AGENT, limit=64)
+        return [(e.fact.receipt.principal.value, e.fact.kind, e.fact.content) for e in page]
 
     def release(self, name: str) -> None:
         (_record_dir(self.config) / name).touch()
@@ -175,7 +178,9 @@ async def test_turns_share_one_cli_and_background_work_finishes_after_its_turn(
         host.release(release)
         report = await host.next()
         assert report.result is not None and report.result.session_id == session
-        assert background_input_text(answer) in await host.reply(report)
+        assert await host.reply(report) == answer, "the CLI's own answer is a turn of its own"
+        assert host.inbounds()[-1] == ("harness", "harness_turn", "")
+        assert all(principal != "system" for principal, _, _ in host.inbounds())
         while host.adapter.schedule_work(AGENT, first.generation):
             await asyncio.sleep(0.05)
 
@@ -197,7 +202,32 @@ async def test_a_scheduled_wakeup_fires_after_its_turn_settled(tmp_path: Path) -
         assert kinds == [BackgroundKind.WAKEUP]
         host.release("release-wakeup-fixture")
         fired = await host.next()
-        assert background_input_text("wakeup fired") in await host.reply(fired)
+        assert await host.reply(fired) == "wakeup fired"
+        assert [kind for _, kind, _ in host.inbounds()] == ["chat", "harness_turn"]
+        assert len(host.pids()) == 1
+
+
+async def test_an_input_racing_the_cli_s_own_turn_is_proved_on_its_own(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept("fixture held background task")
+        first = await host.next()
+        host.release("release-held-fixture")
+        kinds = {BackgroundKind.TURN}
+        while not kinds & {item.kind for item in host.adapter.schedule_work(AGENT, 0)}:
+            await asyncio.sleep(0.02)
+
+        host.accept("racing input")
+        racing = asyncio.create_task(host.next())
+        await asyncio.sleep(0.3)
+        assert not racing.done(), "the input waits behind the CLI's own turn"
+        host.release("release-answer-fixture")
+        raced = await racing
+        assert (await host.reply(raced)).endswith(": racing input")
+        own = await host.next()
+        assert await host.reply(own) == "held background done"
+        assert own.inbox_id > raced.inbox_id > first.inbox_id
+        assert [kind for _, kind, _ in host.inbounds()] == ["chat", "chat", "harness_turn"]
         assert len(host.pids()) == 1
 
 

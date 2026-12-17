@@ -14,6 +14,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
 )
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeHostRecord,
+    harness_turn_id,
     prove_host_turn,
     read_host_reply,
 )
@@ -92,6 +93,30 @@ def verified_result(
         reply_mode="prefix" if config.user_delivery_mode == "prefix" else None,
         provider_status=provider_status,
         input_keys=outcome.input_keys if len(outcome.input_keys) > 1 else (),
+    )
+
+
+def harness_turn_result(config: HostHarnessConfig, evidence_json: str) -> HostTurnResult:
+    """Settle a turn the Claude CLI ran by itself from the record proof the resident wrote."""
+    if config.harness is not Harness.CLAUDE_CODE:
+        raise ValueError("A turn of the CLI's own requires a Claude Code agent")
+    claude = ClaudeHostRecord.model_validate_json(evidence_json)
+    if claude.origin != "harness" or claude.turn_id != harness_turn_id(
+        claude.session_id, claude.start
+    ):
+        raise ValueError("The record does not describe a turn of the CLI's own")
+    body = public_reply_blocks(
+        (read_host_reply(config.provider_home, config.workspace, claude),),
+        config.user_delivery_mode,
+    )
+    ref = claude.model_dump_json()
+    return HostTurnResult(
+        harness="claude_code",
+        session_id=claude.session_id,
+        provider_turn_id=claude.turn_id,
+        evidence_ref=ref,
+        reply_ref=ref if body is not None else None,
+        reply_mode="prefix" if config.user_delivery_mode == "prefix" else None,
     )
 
 
