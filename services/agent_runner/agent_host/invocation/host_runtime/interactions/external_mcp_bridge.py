@@ -18,7 +18,6 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import parse_ask_items
 from base.api_contracts.user_delivery import parse_steps_items
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
-from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules import HostScheduleEngine
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
@@ -94,7 +93,6 @@ class HostExternalMcpBridge(
     default_timezone: str | None
     birth_service: ManagedBirthService | None = None
     loop: asyncio.AbstractEventLoop | None = None
-    delivery: AgentMessageDelivery | None = None
     host_deliver: HostDeliverFn | None = None
     agent_calls: AgentPeerCalls | None = None
     peer_status: HostStatusPeer | None = None
@@ -583,7 +581,6 @@ class HostExternalMcpBridge(
             alias=self._cluster_alias_for(resolved),
             read_running=self._read_cluster_running_inbox,
             agent_calls=self.agent_calls,
-            local_anchor=next(iter(self.provider_roster), None),
             open_db=lambda: self.open_db(read_only=True),
         )
 
@@ -612,7 +609,6 @@ class HostExternalMcpBridge(
             alias=self._cluster_alias_for(resolved),
             turns=self.turns,
             agent_calls=self.agent_calls,
-            local_anchor=next(iter(self.provider_roster), None),
         )
 
     async def send_message(
@@ -650,8 +646,6 @@ class HostExternalMcpBridge(
         return await cluster_send_message(
             writes=self.writes,
             host_deliver=self.host_deliver,
-            delivery=self.delivery,
-            local_anchor=next(iter(self.provider_roster), None),
             local_node=self.local_node,
             cluster_uuid=resolved,
             host_node=host_node,
@@ -680,7 +674,6 @@ class HostExternalMcpBridge(
             local_node=self.local_node,
             provider_roster=self.provider_roster,
             agent_calls=self.agent_calls,
-            cluster_alias_for=self._cluster_alias_for,
             resolve_fork_parent=self._resolve_fork_parent,
         )
 
@@ -700,7 +693,6 @@ class HostExternalMcpBridge(
                 read_running=self._read_cluster_running_inbox,
                 allocate_op_key=lambda: spawn_op_key(self.allocate_uuid, "ext-int"),
                 agent_calls=self.agent_calls,
-                local_anchor=next(iter(self.provider_roster), None),
                 message=message,
                 operation_key=operation_key,
             )
@@ -741,7 +733,6 @@ def build_external_mcp_router(
     loop: asyncio.AbstractEventLoop | None = None,
     issuer_url: str | None = None,
     allow_fake_ip_webhooks: bool = False,
-    delivery: AgentMessageDelivery | None = None,
     host_deliver: HostDeliverFn | None = None,
     agent_calls: AgentPeerCalls | None = None,
     peer_status: HostStatusPeer | None = None,
@@ -771,7 +762,6 @@ def build_external_mcp_router(
         default_timezone=default_timezone,
         birth_service=birth_service,
         loop=loop,
-        delivery=delivery,
         host_deliver=host_deliver,
         agent_calls=agent_calls,
         peer_status=peer_status,

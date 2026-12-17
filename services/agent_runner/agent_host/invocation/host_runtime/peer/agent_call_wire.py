@@ -7,8 +7,12 @@ from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 AGENT_CALL = "agent.sdk.call"
+# A call or spawn of the sending node itself, for a caller that is no Agent (an external MCP
+# client). A node call names its target as the packet's `agent`, a node spawn its external spawner.
+AGENT_CALL_NODE = "agent.sdk.call-node"
 AGENT_CALL_REPLY = "agent.sdk.reply"
 AGENT_SPAWN = "agent.sdk.spawn"
+AGENT_SPAWN_NODE = "agent.sdk.spawn-node"
 AGENT_SPAWN_REPLY = "agent.sdk.spawn.reply"
 
 type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]

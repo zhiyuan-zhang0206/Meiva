@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sqlite3
 import sys
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -15,6 +16,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import (
+    EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
     OperationKey,
     OperationKeyConflictError,
@@ -67,6 +69,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_call_wi
     Interrupt,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
+    NODE_CALLER,
     AgentPeerCalls,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
@@ -390,6 +393,53 @@ async def test_cross_machine_spawn_idempotency_and_conflict(tmp_path: Path) -> N
             facts = read_inbound_facts(conn, _CHILD_ONE, after_id=0, limit=10)
         assert [f.content for f in facts] == ["Run remote checks"]
         assert facts[0].receipt.principal.value == f"agent:{AGENT}"
+
+
+_EXTERNAL_SPAWNER = UUID("0190a000-0000-7000-8000-000000000998")
+
+
+def _has_interrupt_intents(database: Path) -> bool:
+    with sqlite3.connect(f"file:{database}?mode=ro", uri=True) as conn:
+        found = object_of(
+            conn.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name = 'host_interrupt_intents'"
+            ).fetchone
+        )
+    return found is not None
+
+
+async def test_a_node_call_reaches_a_remote_agent_without_borrowing_a_local_one(
+    tmp_path: Path,
+) -> None:
+    async with _two_node_cluster(tmp_path) as (mini, air):
+        air.known.add(EXTERNAL_MCP_PRINCIPAL)
+        request = SpawnAgent(
+            prompt="External task", operation_key="node-spawn-1", model="child-model", machine="air"
+        )
+        alias = await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request)
+        assert air.birth.lookup(alias) == _CHILD_ONE
+        assert await mini.calls.spawn_remote_external(_EXTERNAL_SPAWNER, "air", request) == alias
+        with air.writes.local_turn_transaction(_CHILD_ONE, write=False) as (conn, _state):
+            facts = read_inbound_facts(conn, _CHILD_ONE, after_id=0, limit=10)
+        assert [(f.content, f.receipt.principal) for f in facts] == [
+            ("External task", EXTERNAL_MCP_PRINCIPAL)
+        ]
+        status = ReadAgentStatus(target=alias)
+        assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, status) == AgentStatusRead(
+            status="idling"
+        )
+        assert await air.turns.run_next(_CHILD_ONE) is not None
+        assert await mini.calls.call(
+            NODE_CALLER, _CHILD_ONE, ReadAgentLastMessage(target=alias)
+        ) == AgentLastMessageRead(text="reply:External task")
+        interrupt = InterruptAgent(target=alias, message="stop", operation_key="node-int-1")
+        assert await mini.calls.call(NODE_CALLER, _CHILD_ONE, interrupt) == AgentInterruptResult(
+            interrupted=False
+        )
+        # The interruption intent is the node's own: it lives in host.db, in no Agent's agent.db.
+        node = mini.writes.node
+        assert _has_interrupt_intents(node.node_database)
+        assert not _has_interrupt_intents(node.agent_state_dir / str(AGENT) / "agent.db")
 
 
 async def test_cross_machine_spawn_bidirectional_messaging(tmp_path: Path) -> None:

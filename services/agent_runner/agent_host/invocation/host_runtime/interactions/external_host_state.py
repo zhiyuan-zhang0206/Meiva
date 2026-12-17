@@ -13,7 +13,7 @@ from uuid import UUID
 
 import httpx
 
-from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, NotCurrentHostError
 from base.agents.incarnation.host_sdk import AgentDirectoryRow
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -58,7 +58,7 @@ def external_sender_context(
         return f"external:{from_alias}", json.dumps(
             {"external_sender": {"alias": from_alias}}, separators=(",", ":")
         )
-    return "external:mcp", None
+    return EXTERNAL_MCP_PRINCIPAL.value, None
 
 
 def external_directory_rows(

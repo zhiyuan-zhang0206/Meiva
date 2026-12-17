@@ -52,7 +52,13 @@ listener at `AGENT_MESSAGE_PEER_PATH`, using
 configured peer endpoints and a bounded HTTP timeout. The deployment supplies
 transport privacy through its private encrypted network (the Tailscale overlay).
 The same route carries SDK Agent calls, cross-host spawn and node schedule
-messages, with the same admission.
+messages, with the same admission. A call or spawn by the node itself, for an
+external MCP client rather than one of its Agents, uses `agent.sdk.call-node`
+(the packet's Agent is the target) or `agent.sdk.spawn-node` (the packet's Agent
+is the external spawner). The receiver serves it as `external:mcp`, the
+principal the same call has when the target is local, and the caller keeps its
+interruption intent in its own `host.db`. No Agent of the calling node is borrowed
+as a source.
 
 A missing host, an interrupted connection, a refusal, a malformed response, or a
 frozen host leaves the entry pending, and the sender forgets the directory

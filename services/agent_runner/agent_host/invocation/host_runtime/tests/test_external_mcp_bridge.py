@@ -9,7 +9,6 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from types import SimpleNamespace
 from typing import cast
 from uuid import UUID
 
@@ -38,7 +37,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
-from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
     apply_external_runtime_overrides,
@@ -66,6 +64,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
     build_external_mcp_router,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.external_mcp_ops import (
+    HostDeliverFn,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     AgentPeerCalls,
@@ -594,25 +595,21 @@ async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
         "ReadAgentLastMessage": AgentLastMessageRead(text="Remote reply"),
     }
 
-    class _FakeDelivery:
-        def enqueue(
-            self, source: UUID, target: UUID, op_key: object, content: str, *, kind: str = "chat"
-        ) -> object:
-            calls.append(("enqueue", (source, target, content, kind)))
-            return SimpleNamespace(source=source, target=target, operation_key=op_key, receipt=None)
+    async def host_deliver(**fields: object) -> dict[str, object]:
+        calls.append(("host_deliver", (fields["target_node"], fields["sender_principal"])))
+        return {"inbox_id": 7}
 
     class _FakePeerCalls:
-        async def call(
-            self, _caller: UUID, target: UUID, request: object, _authorize: object
-        ) -> object:
+        async def call(self, caller: UUID | None, target: UUID, request: object) -> object:
             name = type(request).__name__
-            calls.append(("peer_call", (target, name)))
+            # Every call of the MCP bridge is a call of this node, never of one of its Agents.
+            calls.append(("peer_call", (caller, target, name)))
             return replies.get(name, AgentInterruptResult(interrupted=True))
 
-        async def spawn_remote(
-            self, _c: UUID, _ca: int | None, target_machine: str, request: object, _auth: object
+        async def spawn_remote_external(
+            self, spawner: UUID, target_machine: str, request: object
         ) -> int:
-            calls.append(("spawn_remote", (target_machine, getattr(request, "model", None))))
+            calls.append(("spawn", (spawner, target_machine, getattr(request, "model", None))))
             return 501
 
     with host_db_connection(bridge.host_db_path, darwin=False) as conn:
@@ -628,7 +625,7 @@ async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
                 status="running",
             ),
         )
-    bridge.delivery = cast(AgentMessageDelivery, _FakeDelivery())
+    bridge.host_deliver = cast(HostDeliverFn, host_deliver)
     bridge.agent_calls = cast(AgentPeerCalls, _FakePeerCalls())
 
     assert (await bridge.get_status(499))["host"] == "air"
@@ -638,18 +635,18 @@ async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
         await bridge.send_message(
             499, "Ping remote", from_agent_uuid=None, operation_key="fixture-k1"
         )
-    )["queued"] is True
+    )["inbox_id"] == 7
     spawner = await bridge.claim_identity("remote-spawner", "Remote Spawner", "antigravity")
     work = {"machine": "air", "model": "sonnet", "prompt": "Work", "operation_key": "fixture-sp1"}
     with pytest.raises(LookupError, match="Unknown spawning external agent"):
         _ = await bridge.spawn_agent(work, spawner="0190a000-0000-7000-8000-000000000998")
     assert (await bridge.spawn_agent(work, spawner=str(spawner["uuid"])))["machine"] == "air"
-    assert [tag for tag, _ in calls] == [
-        "peer_call",
-        "peer_call",
-        "peer_call",
-        "enqueue",
-        "spawn_remote",
+    assert calls == [
+        ("peer_call", (None, remote_uuid, "ReadAgentStatus")),
+        ("peer_call", (None, remote_uuid, "ReadAgentLastMessage")),
+        ("peer_call", (None, remote_uuid, "InterruptAgent")),
+        ("host_deliver", ("air", "external:mcp")),
+        ("spawn", (UUID(str(spawner["uuid"])), "air", "sonnet")),
     ]
 
 
