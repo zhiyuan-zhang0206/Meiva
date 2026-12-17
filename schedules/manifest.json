@@ -25,16 +25,6 @@
       "timeout_seconds": 7200
     },
     {
-      "name": "memory-arbiter",
-      "class": "product",
-      "default_enabled": true,
-      "description": "Memory pool daily maintenance — 4AM consolidation (commit + push + PR merge) and 7AM health check (OKF, size, dedup, stale).",
-      "script": "memory-steward-schedule.py",
-      "command": "python memory-steward-schedule.py",
-      "trigger_kind": "cron",
-      "cron_expr": "0 4,7 * * *"
-    },
-    {
       "name": "model-update-tracker",
       "class": "product",
       "default_enabled": true,

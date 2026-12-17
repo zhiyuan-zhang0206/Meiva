@@ -28,8 +28,8 @@
   the memory feature's templates. Branch validation runs here, never during converge or
   start.
   Memory search is the agent SDK's `meiva.memory.search(...)` (through the host SDK socket), not
-  a CLI verb. Pool consolidation runs through `schedules/memory-steward-schedule.py`
-  and `meiva_builtins/features/memory/skills/scripts/{steward,arbiter_merge}.py`.
+  a CLI verb. Pool consolidation runs when the host's `memory-arbiter` node schedule wakes the
+  arbiter agent, which uses `meiva_builtins/features/memory/skills/scripts/{steward,arbiter_merge}.py`.
 
 ## Node gateway operator commands
 

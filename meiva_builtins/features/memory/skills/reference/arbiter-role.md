@@ -41,7 +41,7 @@ The consolidation pipeline fires on **any** of these triggers — the principle 
 **fire early and often: a missed trigger leaves notes unsearchable; an extra
 trigger only costs a cheap commit**.
 
-1. **Scheduled** (daily `04:00` via built-in schedule `memory-arbiter`, `schedules/memory-steward-schedule.py`):
+1. **Scheduled** (daily `04:00` via the host's `memory-arbiter` node schedule):
    the Arbiter runs the full four-phase **Meiva Dream** consolidation inside an isolated git worktree, opens and squash-merges the PR once `validate` is green, merges qualifying review PRs.
 2. **High-frequency watch** (per-machine Steward, resident or polled every
    1–5 minutes): if
@@ -188,7 +188,7 @@ For the single-box, local-only, and multi-machine procedures, see
 
 ### 2. Health Check
 
-Trigger: built-in `memory-arbiter` schedule (`schedules/memory-steward-schedule.py`), daily at `07:00`.
+Trigger: the host's `memory-arbiter` node schedule, daily at `07:00`.
 
 Check items:
 - **Lint**: Run `python3 <pool>/validate.py` (UTF-8, optional YAML frontmatter syntax and truncation checks, pointer integrity, character caps, directory Locality caps, fact-checks). Fix every finding via a worktree PR.
@@ -314,7 +314,7 @@ Memory Arbiter accepts messages in the following command formats:
 
 As a long-running agent:
 - **Standing role** — finish each turn and resume on the next duty event
-- **Rely on the built-in `memory-arbiter` schedule** (`04:00` Dream consolidation and `07:00` health check) rather than ad-hoc polling loops
+- **Rely on the `memory-arbiter` node schedule** (`04:00` Dream consolidation and `07:00` health check) rather than ad-hoc polling loops
 - **Persist state before compaction** — write current progress to workspace files
 
 ## First-Time Startup
@@ -324,7 +324,7 @@ When starting as Memory Arbiter for the first time:
 1. Read `~/.meiva/vault/memory/MEMORY.md` to understand current state
 2. Check git and worktree status: `git -C ~/.meiva/vault status` and `git -C ~/.meiva/vault worktree list`
 3. Run `python3 ~/.meiva/vault/validate.py`
-4. Verify the built-in `memory-arbiter` schedule (`04:00` consolidation, `07:00` health check) is enabled
+4. Verify the `memory-arbiter` node schedule (`04:00` consolidation, `07:00` health check) is enabled
 5. If uncommitted drift or stale fragments exist, run a four-phase Meiva Dream consolidation pass in a temporary worktree and land it via PR
 6. Notify AI Infra PoC and CEO that Memory Arbiter is online
 

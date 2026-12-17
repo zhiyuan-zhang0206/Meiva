@@ -7,7 +7,7 @@ another working directory.
 ## Arbiter (multi-host only)
 
 You orchestrate the daily **Meiva Dream** consolidation and cross-machine PR merges.
-The built-in `memory-arbiter` schedule (`schedules/memory-steward-schedule.py`) wakes
+The host's `memory-arbiter` node schedule (see `meiva schedules`) wakes
 you daily at `04:00` for full Dream consolidation and at `07:00` for the health check.
 You are also woken immediately whenever the user or an agent asks you to consolidate.
 

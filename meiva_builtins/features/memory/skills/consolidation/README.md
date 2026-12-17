@@ -12,7 +12,7 @@
 
 ## Triggers — fire early and often
 
-1. **Daily 04:00** scheduled full Meiva Dream consolidation (Arbiter, `schedules/memory-steward-schedule.py`) and **07:00** health check.
+1. **Daily 04:00** scheduled full Meiva Dream consolidation (Arbiter, woken by the host's `memory-arbiter` node schedule) and **07:00** health check.
 2. **Per-machine watch, every 1–5 minutes** (resident Steward or polled):
    >10 memory files changed, or pending diff >200 lines, or uncommitted changes
    older than ~30 min → publish a branch PR from an isolated worktree immediately, notify Arbiter.

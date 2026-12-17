@@ -71,7 +71,7 @@ reads the pool directly (`rg` over `$MEIVA_HOME/vault/memory`).
   signal (session transcripts, probes that check notes against code and host
   state, workspace-note candidates), consolidation into canonical one-topic
   notes with frontmatter added and stale notes removed, and pruning plus index
-  rebuild. The built-in `memory-arbiter` schedule runs it daily at 04:00 and a
+  rebuild. The `memory-arbiter` node schedule runs it daily at 04:00 and a
   health check at 07:00; the Memory Arbiter agent leads it.
 - Dream's workspace promotion loop uses `dream_gather.py` to gather candidates
   across hosts and `sources/dream/workspace-memory-ledger.json` to track content
