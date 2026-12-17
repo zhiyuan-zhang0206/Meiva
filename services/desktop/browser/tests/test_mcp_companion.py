@@ -1,0 +1,63 @@
+"""The optional in-unit browser-mcp child of the browser daemon (`--mcp-socket`)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import services.desktop.browser.daemon as bd
+from base.clock.tests.fakes import system_clock
+from services.desktop.browser.mcp_companion import McpCompanion, companion_argv
+from services.desktop.browser.mcp_daemon import parse_args as parse_mcp_args
+
+
+def _sleeper(tmp_path: Path, body: str) -> list[str]:
+    script = tmp_path / "child.py"
+    _ = script.write_text(body, encoding="utf-8")
+    return [sys.executable, str(script)]
+
+
+def test_companion_argv_targets_the_standalone_entry_with_the_explicit_socket(
+    tmp_path: Path,
+) -> None:
+    argv = companion_argv(home=tmp_path, cdp_port=9333, socket=tmp_path / "m.sock")
+    assert argv[1:3] == ["-m", "services.desktop.browser.mcp_daemon"]
+    parsed = parse_mcp_args(argv[3:])
+    assert (parsed.home, parsed.cdp_port, parsed.socket) == (tmp_path, 9333, tmp_path / "m.sock")
+
+
+def test_mcp_entry_keeps_its_default_socket_without_the_flag() -> None:
+    assert parse_mcp_args([]).socket is None
+
+
+def test_browser_daemon_accepts_the_optional_mcp_socket(tmp_path: Path) -> None:
+    assert bd.parse_args([]).mcp_socket is None
+    assert (
+        bd.parse_args(["--mcp-socket", str(tmp_path / "x.sock")]).mcp_socket == tmp_path / "x.sock"
+    )
+
+
+def test_a_dead_companion_never_reports_a_clean_exit(tmp_path: Path) -> None:
+    companion = McpCompanion(_sleeper(tmp_path, "raise SystemExit(0)\n"))
+    companion.start()
+    assert companion._proc is not None
+    _ = companion._proc.wait(timeout=10)
+    assert companion.exit_code() == 1
+
+
+def test_watch_chrome_exits_nonzero_and_cleans_up_when_the_companion_dies(tmp_path: Path) -> None:
+    browser = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    companion = McpCompanion(_sleeper(tmp_path, "raise SystemExit(0)\n"))
+    try:
+        with pytest.raises(SystemExit) as exc:
+            bd.watch_chrome(
+                tmp_path, browser, timers=system_clock(), poll_interval_s=0.01, companion=companion
+            )
+        assert exc.value.code == 1
+        assert browser.poll() is None
+    finally:
+        browser.terminate()
+        _ = browser.wait(timeout=5)

@@ -1,0 +1,126 @@
+"""Semantic recall for the host `memory_search` tool: embed, ask the vector service, restore passages."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import httpx
+
+from services.agent_runner.agent_host.invocation.host_memory_search import (
+    DEFAULT_MEMORY_SEARCH_URI,
+    SemanticMemory,
+    search_memory,
+    semantic_memory,
+)
+from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER
+from services.derived.memory_indexer.embeddings.embeddinggemma import (
+    DIM,
+    EmbeddingGemmaConfig,
+    fingerprint_for_revision,
+)
+
+_REVISION = "a" * 40
+_MODEL = "gemma"
+_ENDPOINT = "http://127.0.0.1:9/v1/embeddings"
+
+
+def _env(**extra: str) -> dict[str, str]:
+    return {
+        "MEIVA_EMBEDDINGGEMMA_ENDPOINT": _ENDPOINT,
+        "MEIVA_EMBEDDINGGEMMA_MODEL": _MODEL,
+        "MEIVA_EMBEDDINGGEMMA_REVISION": _REVISION,
+        **extra,
+    }
+
+
+def _notes(tmp_path: Path) -> Path:
+    root = tmp_path / "memory"
+    (root / "notes").mkdir(parents=True)
+    _ = (root / "notes" / "alpha.md").write_text(
+        "---\ntitle: Alpha Note\ndescription: About vector recall\ntags: [recall, vectors]\n---\n"
+        "Body paragraph about embeddings.\n",
+        encoding="utf-8",
+    )
+    return root
+
+
+def _service(root: Path, seen: list[httpx.Request], *, status: int = 200) -> httpx.MockTransport:
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/v1/embeddings":
+            body = json.loads(request.content)
+            vector = [1.0] + [0.0] * (DIM - 1)
+            data = [{"index": i, "embedding": vector} for i in range(len(body["input"]))]
+            return httpx.Response(200, json={"model": _MODEL, "data": data})
+        hits = [
+            {
+                "path": str(root / "notes" / "alpha.md"),
+                "kind": "desc",
+                "chunk_idx": 0,
+                "score": 0.83,
+            },
+            {"path": "/etc/passwd", "kind": "body", "chunk_idx": 0, "score": 0.5},
+        ]
+        return httpx.Response(status, json={"hits": hits})
+
+    return httpx.MockTransport(handle)
+
+
+def _semantic(transport: httpx.MockTransport) -> SemanticMemory:
+    config = EmbeddingGemmaConfig(_ENDPOINT, _MODEL, _REVISION)
+    return SemanticMemory("http://127.0.0.1:19531", config, transport=transport)
+
+
+def test_no_embedding_configuration_disables_semantic_recall() -> None:
+    assert semantic_memory({}, None) is None
+    assert semantic_memory({"MEIVA_EMBEDDINGGEMMA_ENDPOINT": _ENDPOINT}, None) is None
+    assert semantic_memory(_env(MEIVA_EMBEDDINGGEMMA_REVISION="short"), None) is None
+
+
+def test_service_address_prefers_config_then_environment_then_the_local_default() -> None:
+    assert semantic_memory(_env(), "http://h:1") == semantic_memory(_env(), "http://h:1")
+    configured = semantic_memory(_env(MEIVA_MEMORY_SEARCH_URI="http://env:2/"), "http://h:1")
+    assert configured is not None and configured.uri == "http://h:1"
+    from_env = semantic_memory(_env(MEIVA_MEMORY_SEARCH_URI="http://env:2/"), None)
+    assert from_env is not None and from_env.uri == "http://env:2"
+    default = semantic_memory(_env(), None)
+    assert default is not None and default.uri == DEFAULT_MEMORY_SEARCH_URI
+
+
+async def test_semantic_hits_carry_passage_tags_and_score_inside_the_vault(tmp_path: Path) -> None:
+    root = _notes(tmp_path)
+    seen: list[httpx.Request] = []
+    rows = await search_memory(
+        root, None, "vector recall", k=3, semantic=_semantic(_service(root, seen))
+    )
+    assert len(rows) == 1
+    assert rows[0]["path"] == "notes/alpha.md"
+    assert rows[0]["title"] == "Alpha Note"
+    assert rows[0]["score"] == 0.83
+    assert rows[0]["tags"] == ["recall", "vectors"]
+    assert rows[0]["snippet"] == "About vector recall"
+    search = seen[-1]
+    assert search.url.path == "/v1/search"
+    assert search.headers[EMBEDDING_SPACE_HEADER] == fingerprint_for_revision(_REVISION)
+
+
+async def test_a_refusing_service_falls_back_to_the_local_markdown_scan(tmp_path: Path) -> None:
+    root = _notes(tmp_path)
+    rows = await search_memory(
+        root, None, "embeddings", k=3, semantic=_semantic(_service(root, [], status=409))
+    )
+    assert [row["path"] for row in rows] == ["notes/alpha.md"]
+    assert "tags" not in rows[0]
+
+
+async def test_an_unreachable_service_falls_back_to_the_local_scan(tmp_path: Path) -> None:
+    root = _notes(tmp_path)
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    rows = await search_memory(
+        root, None, "embeddings", k=3, semantic=_semantic(httpx.MockTransport(refuse))
+    )
+    assert [row["path"] for row in rows] == ["notes/alpha.md"]

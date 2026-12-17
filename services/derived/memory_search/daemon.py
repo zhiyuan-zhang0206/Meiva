@@ -6,6 +6,7 @@ import os
 import random
 import signal
 import sys
+from collections.abc import Sequence
 
 import uvicorn
 
@@ -22,6 +23,7 @@ from base.telemetry.pipeline_build import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
 from services.derived.memory_indexer.embeddings.factory import get_descriptor
 from services.derived.memory_search.app import build_app
+from services.derived.memory_search.cli import parse_explicit_config
 from services.derived.memory_search.config import MemorySearchConfig
 from services.derived.memory_search.store import MemoryStore
 from services.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
@@ -90,19 +92,64 @@ async def run(config: MemorySearchConfig) -> None:
     await server.serve()
 
 
-def main() -> None:
-    """Entry point: pidfile -> log init -> serve -> cleanup."""
+def _serve(config: MemorySearchConfig) -> int:
+    """Serve until a stop signal, own the pidfile, return the exit code."""
+    # `asyncio.Runner`, not `asyncio.run`: `run` closes in a `finally` that
+    # awaits `shutdown_default_executor`, joining the default executor's
+    # workers — the store load among them — and a stop signal must never wait
+    # on those (see `_hard_exit`). The runner is therefore never closed: after
+    # the explicit drain below, teardown is skipped by the hard exit. During
+    # serving, SIGTERM first drives uvicorn's own graceful stop; on the way
+    # out `capture_signals` restores this daemon's handler and re-raises the
+    # signal (uvicorn/server.py, 0.52.4), so it still lands in this
+    # KeyboardInterrupt branch — not a normal return from `run()`.
+    code = 0
+    install_graceful_shutdown("memory_search")
+    runner = asyncio.Runner()
+    try:
+        runner.run(run(config))
+    except KeyboardInterrupt:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a retry must not abort the bounded exit
+        _log.info("[memory-search] interrupted, shutting down")
+        # The signal path skips Runner's own cancellation, so drain the loop's
+        # tasks explicitly: uvicorn's serve coroutine unwinds through the
+        # re-raised signal; the pidfile is removed by the finally below either
+        # way. The executor is deliberately NOT drained.
+        failures = cancel_and_drain(runner)
+        if failures:
+            _log.error("[memory-search] async shutdown failed: %r", failures)
+            code = 1
+    except Exception:
+        _log.exception("[memory-search] daemon crashed — uncaught exception escaped run()")
+        code = 1
+    finally:
+        remove_pidfile(config.memory_search_pidfile)
+    return code
+
+
+def _claim_pidfile(config: MemorySearchConfig) -> None:
+    if _is_running(config):
+        sys.exit(1)
+    config.memory_search_pidfile.parent.mkdir(parents=True, exist_ok=True)
+    if not acquire_pidfile(
+        config.memory_search_pidfile, "services.derived.memory_search.daemon", pid=os.getpid()
+    ):
+        sys.exit(1)
+
+
+def _main_explicit(config: MemorySearchConfig) -> None:
+    """Explicit CLI launch: no `ConfigBoot`, no remote configuration, no event pipeline."""
+    _claim_pidfile(config)
+    _hard_exit(_serve(config))
+
+
+def _main_configured() -> None:
     boot = ConfigBoot()
     boot.boot()
     machine = ConfiguredMachineIdentity(boot)
     process_home = meiva_home().resolve()
     config = memory_search_config(config=boot)
-    if _is_running(config):
-        sys.exit(1)
-    if not acquire_pidfile(
-        config.memory_search_pidfile, "services.derived.memory_search.daemon", pid=os.getpid()
-    ):
-        sys.exit(1)
+    _claim_pidfile(config)
     image = LoadedCommit.capture()
 
     pipeline = build_pipeline(
@@ -122,35 +169,7 @@ def main() -> None:
             image=image,
             home=process_home,
         )
-        install_graceful_shutdown("memory_search")
-        # `asyncio.Runner`, not `asyncio.run`: `run` closes in a `finally` that
-        # awaits `shutdown_default_executor`, joining the default executor's
-        # workers — the store load among them — and a stop signal must never wait
-        # on those (see `_hard_exit`). The runner is therefore never closed: after
-        # the explicit drain below, teardown is skipped by the hard exit. During
-        # serving, SIGTERM first drives uvicorn's own graceful stop; on the way
-        # out `capture_signals` restores this daemon's handler and re-raises the
-        # signal (uvicorn/server.py, 0.52.4), so it still lands in this
-        # KeyboardInterrupt branch — not a normal return from `run()`.
-        runner = asyncio.Runner()
-        try:
-            runner.run(run(config))
-        except KeyboardInterrupt:
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)  # a retry must not abort the bounded exit
-            _log.info("[memory-search] interrupted, shutting down")
-            # The signal path skips Runner's own cancellation, so drain the loop's
-            # tasks explicitly: uvicorn's serve coroutine unwinds through the
-            # re-raised signal; the pidfile is removed by the finally below either
-            # way. The executor is deliberately NOT drained.
-            failures = cancel_and_drain(runner)
-            if failures:
-                _log.error("[memory-search] async shutdown failed: %r", failures)
-                code = 1
-        except Exception:
-            _log.exception("[memory-search] daemon crashed — uncaught exception escaped run()")
-            code = 1
-        finally:
-            remove_pidfile(config.memory_search_pidfile)
+        code = _serve(config)
     finally:
         try:
             drain = pipeline.stop(timeout=2)
@@ -160,6 +179,16 @@ def main() -> None:
             _log.exception("event pipeline stop failed")
             code = 1
     _hard_exit(code)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Entry point. Any CLI flag selects the explicit launch (no `ConfigBoot`); no flags boots
+    the configuration owner: pidfile -> log init -> serve -> cleanup."""
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args:
+        _main_explicit(parse_explicit_config(args, default_home=meiva_home()))
+    else:
+        _main_configured()
 
 
 if __name__ == "__main__":

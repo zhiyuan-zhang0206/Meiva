@@ -20,6 +20,10 @@ from base.api_contracts.user_delivery import parse_steps_items
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_memory_search import (
+    SemanticMemory,
+    search_memory,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.external_mcp import (
     AuthConfig,
@@ -68,16 +72,10 @@ from .external_mcp_ops import (
     collect_agents_page,
     list_machines_snapshot,
     memory_read_safe,
-)
-from .external_mcp_ops import (
-    memory_search as ops_memory_search,
+    spawn_op_key,
 )
 from .external_oauth import HostOAuthMixin, assert_oauth_principal_claim
 from .quote_admission import format_external_inbox_content
-
-
-def _spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
-    return f"{prefix}:{allocate_uuid()}"
 
 
 @dataclass(slots=True)
@@ -108,6 +106,7 @@ class HostExternalMcpBridge(
     memory_root: Path | None = None
     memory_search_uri: str | None = None
     memory_http_client: httpx.AsyncClient | None = None
+    memory_semantic: SemanticMemory | None = None
     store: ExternalAgentStore = field(default_factory=ExternalAgentStore)
     schedule_store: ExternalScheduleStore = field(default_factory=ExternalScheduleStore)
     external_watch: ExternalWatch = field(default_factory=lambda: ExternalWatch("ext-mcp-watch"))
@@ -380,7 +379,7 @@ class HostExternalMcpBridge(
         operation_key: str | None = None,
     ) -> dict[str, object]:
         def run() -> dict[str, object]:
-            reply_key = operation_key or _spawn_op_key(self.allocate_uuid, "ext-display")
+            reply_key = operation_key or spawn_op_key(self.allocate_uuid, "ext-display")
             with self.open_db() as conn:
                 ext = self._get_ext(conn, agent_uuid)
                 now_iso = self.now_iso()
@@ -424,7 +423,7 @@ class HostExternalMcpBridge(
         batch = parse_ask_items(list(questions))
 
         def run() -> tuple[ExternalAgentRecord, list[int], str]:
-            op_key = operation_key or _spawn_op_key(self.allocate_uuid, "ext-ask")
+            op_key = operation_key or spawn_op_key(self.allocate_uuid, "ext-ask")
             with self.open_db() as conn:
                 ext = self._get_ext(conn, agent_uuid)
                 res = self.store.ask_questions(
@@ -628,7 +627,7 @@ class HostExternalMcpBridge(
         from_agent_uuid: str | None = None,
         operation_key: str | None = None,
     ) -> dict[str, object]:
-        op_key = operation_key or _spawn_op_key(self.allocate_uuid, "ext-mcp")
+        op_key = operation_key or spawn_op_key(self.allocate_uuid, "ext-mcp")
         sender_ext = (
             await asyncio.to_thread(self.resolve_external, from_agent_uuid)
             if from_agent_uuid is not None
@@ -703,7 +702,7 @@ class HostExternalMcpBridge(
                 local_node=self.local_node,
                 alias=self._cluster_alias_for(resolved),
                 read_running=self._read_cluster_running_inbox,
-                allocate_op_key=lambda: _spawn_op_key(self.allocate_uuid, "ext-int"),
+                allocate_op_key=lambda: spawn_op_key(self.allocate_uuid, "ext-int"),
                 agent_calls=self.agent_calls,
                 local_anchor=next(iter(self.provider_roster), None),
                 message=message,
@@ -721,12 +720,13 @@ class HostExternalMcpBridge(
         )
 
     async def memory_search(self, query: str, *, k: int = 5) -> list[dict[str, object]]:
-        return await ops_memory_search(
+        return await search_memory(
             self.memory_root,
             self.memory_search_uri,
             query,
             k=k,
             http_client=self.memory_http_client,
+            semantic=self.memory_semantic,
         )
 
     async def memory_read(self, path: str) -> dict[str, object]:

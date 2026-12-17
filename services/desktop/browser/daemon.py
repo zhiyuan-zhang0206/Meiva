@@ -46,6 +46,7 @@ from base.paths import logs_dir, meiva_home
 
 from . import macos_readiness, session_restore
 from . import profile as browser_profile
+from .mcp_companion import McpCompanion, companion_argv
 from .orphan import find_cluster_chrome, reap_cluster_chrome
 from .probe import cdp_unreachable, cdp_url, fetch_cdp, our_chrome_holds_port
 from .profile import profile_dir as profile_dir
@@ -172,6 +173,7 @@ def watch_chrome(
     *,
     timers: Timers,
     poll_interval_s: float = _WATCH_POLL_S,
+    companion: McpCompanion | None = None,
 ) -> None:
     stopping = False
 
@@ -181,8 +183,14 @@ def watch_chrome(
 
     prev_term = signal.signal(signal.SIGTERM, _handle_stop)
     prev_int = signal.signal(signal.SIGINT, _handle_stop)
+    if companion is not None:
+        companion.start()
     try:
         while True:
+            companion_rc = companion.exit_code() if companion is not None and not stopping else None
+            if companion_rc is not None:
+                logger.error("meiva-browser: in-unit browser-mcp exited ({})", companion_rc)
+                sys.exit(companion_rc)
             proc_running = proc is not None and proc.poll() is None
             proc_rc = proc.returncode if proc is not None else None
             decision = watch_step(
@@ -202,6 +210,8 @@ def watch_chrome(
                 return
             sys.exit(decision)
     finally:
+        if companion is not None:
+            companion.stop()
         signal.signal(signal.SIGTERM, prev_term)
         signal.signal(signal.SIGINT, prev_int)
 
@@ -219,7 +229,13 @@ def run_browser_daemon(
     clock: Clock,
     readiness_sequence: Iterable[macos_readiness.StartupReadiness] = (),
     poll_interval_s: float = _WATCH_POLL_S,
+    mcp_socket: Path | None = None,
 ) -> None:
+    companion = (
+        McpCompanion(companion_argv(home=home, cdp_port=cdp_port, socket=mcp_socket))
+        if mcp_socket is not None
+        else None
+    )
     # meiva:note
     # Fail loud BEFORE the log redirect so the reason is visible in the
     # session log — this also guards healthcheck-triggered respawns, not just the first
@@ -239,7 +255,9 @@ def run_browser_daemon(
             holder,
             cdp_port,
         )
-        watch_chrome(profile, None, timers=clock, poll_interval_s=poll_interval_s)
+        watch_chrome(
+            profile, None, timers=clock, poll_interval_s=poll_interval_s, companion=companion
+        )
         return
     if occupancy == "refuse":
         # meiva:note
@@ -285,7 +303,7 @@ def run_browser_daemon(
         chrome_args(binary, cdp_port, profile, restore_last_session=should_restore),
         log_path=logs / "browser.log",
     )
-    watch_chrome(profile, proc, timers=clock, poll_interval_s=poll_interval_s)
+    watch_chrome(profile, proc, timers=clock, poll_interval_s=poll_interval_s, companion=companion)
 
 
 @dataclass(frozen=True)
@@ -294,6 +312,7 @@ class BrowserDaemonArgs:
     cdp_port: int | None = None
     chrome_profile: Path | None = None
     chrome_binary: str | None = None
+    mcp_socket: Path | None = None
 
 
 def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
@@ -306,12 +325,19 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
     _ = parser.add_argument(
         "--chrome-binary", type=str, default=None, help="Override Chrome binary"
     )
+    _ = parser.add_argument(
+        "--mcp-socket",
+        type=Path,
+        default=None,
+        help="Also host the Chrome MCP Unix socket service at this path inside this unit",
+    )
     ns = vars(parser.parse_args(argv))
     return BrowserDaemonArgs(
         home=ns["home"] if isinstance(ns["home"], Path) else None,
         cdp_port=ns["cdp_port"] if isinstance(ns["cdp_port"], int) else None,
         chrome_profile=ns["chrome_profile"] if isinstance(ns["chrome_profile"], Path) else None,
         chrome_binary=ns["chrome_binary"] if isinstance(ns["chrome_binary"], str) else None,
+        mcp_socket=ns["mcp_socket"] if isinstance(ns["mcp_socket"], Path) else None,
     )
 
 
@@ -352,6 +378,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         profile=profile,
         logs=logs_dir(home=home),
         clock=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
+        mcp_socket=args.mcp_socket.expanduser().resolve() if args.mcp_socket is not None else None,
     )
 
 

@@ -6,9 +6,9 @@ import os
 import random
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import assert_never
 
@@ -36,6 +36,7 @@ from services.derived.memory_indexer.backends.base import MemorySearchBackend, c
 from services.derived.memory_indexer.backends.factory import get_backend
 from services.derived.memory_indexer.backends.probe import probe_backend
 from services.derived.memory_indexer.chunking import chunk_rows
+from services.derived.memory_indexer.cli import ExplicitLaunch, parse_explicit_launch
 from services.derived.memory_indexer.config import MemoryIndexerConfig, MemoryIndexerInputs
 from services.derived.memory_indexer.embeddings.base import (
     EmbeddingAPIError,
@@ -58,10 +59,6 @@ def memory_root(*, roles: MachineRoles, home: Path) -> Path:
 def _endpoint(config: ConfigBoot, *, runtime: Path) -> ServiceEndpoint:
     runtime.mkdir(parents=True, exist_ok=True)
     return ServiceEndpoints.from_boot(config, runtime=runtime).of("memory_indexer")
-
-
-def _pidfile(config: ConfigBoot, *, runtime: Path) -> Path:
-    return _endpoint(config, runtime=runtime).pidfile
 
 
 _MD_SUFFIX = ".md"
@@ -101,29 +98,35 @@ def dirty_paths(
     return dirty
 
 
+def _pidfile(config: ConfigBoot, *, runtime: Path) -> Path:
+    return _endpoint(config, runtime=runtime).pidfile
+
+
+def _is_running(config: ConfigBoot, *, runtime: Path) -> bool:
+    return _endpoint_running(_endpoint(config, runtime=runtime))
+
+
 def write_pidfile(config: ConfigBoot, *, runtime: Path) -> None:
+    _claim_pidfile(_endpoint(config, runtime=runtime))
+
+
+def _claim_pidfile(endpoint: ServiceEndpoint) -> None:
     if not acquire_pidfile(
-        _pidfile(config, runtime=runtime), "services.derived.memory_indexer.daemon", pid=os.getpid()
+        endpoint.pidfile, "services.derived.memory_indexer.daemon", pid=os.getpid()
     ):
         _log.info(
             "[memory_indexer] daemon already running (pidfile=%s), exiting",
-            _pidfile(config, runtime=runtime),
+            endpoint.pidfile,
         )
         sys.exit(1)
 
 
-def _remove_pidfile(config: ConfigBoot, *, runtime: Path) -> None:
-    remove_pidfile(_pidfile(config, runtime=runtime))
-
-
-def _is_running(config: ConfigBoot, *, runtime: Path) -> bool:
+def _endpoint_running(endpoint: ServiceEndpoint) -> bool:
     """Whether a daemon is already running (via its pidfile).
 
     Pid-reuse-safe: a live pid whose argv does not name this daemon's module
     is a recycled pid, not a running instance (audit round 2, P1)."""
-    return pidfile_holds_daemon(
-        _pidfile(config, runtime=runtime), "services.derived.memory_indexer.daemon"
-    )
+    return pidfile_holds_daemon(endpoint.pidfile, "services.derived.memory_indexer.daemon")
 
 
 @dataclass
@@ -491,8 +494,8 @@ def _close_backend(backend: MemorySearchBackend) -> None:
 
 async def run(
     *,
-    config: ConfigBoot,
-    runtime: Path,
+    inputs: MemoryIndexerInputs,
+    endpoint: ServiceEndpoint,
     home: Path,
     image: LoadedCommit,
     root: Path,
@@ -500,16 +503,13 @@ async def run(
     now: Callable[[], datetime],
     rng: random.Random,
 ) -> None:
-    inputs = MemoryIndexerInputs.from_boot(config)
-    if _is_running(config, runtime=runtime):
-        _log.info(
-            "[indexer] daemon already running (pidfile=%s), exiting",
-            _pidfile(config, runtime=runtime),
-        )
+    endpoint.pidfile.parent.mkdir(parents=True, exist_ok=True)
+    if _endpoint_running(endpoint):
+        _log.info("[indexer] daemon already running (pidfile=%s), exiting", endpoint.pidfile)
         sys.exit(1)
 
-    write_pidfile(config, runtime=runtime)
-    _log.info("[indexer] pidfile written: %s", _pidfile(config, runtime=runtime))
+    _claim_pidfile(endpoint)
+    _log.info("[indexer] pidfile written: %s", endpoint.pidfile)
 
     # Fail fast before deriving liveness or binding healthz: an unknown
     # MEIVA_EMBEDDING_BACKEND must produce the clean configuration FATAL.
@@ -535,11 +535,10 @@ async def run(
         )
     )
     status = PatrolStatus(retry_limit=tuning.retry_limit)
-    endpoint = _endpoint(config, runtime=runtime)
     health = await start_health_server(
         "memory_indexer",
         endpoint.health_port,
-        home=meiva_home(),
+        home=home,
         liveness=liveness,
         extra=status.health_fields,
         image=image,
@@ -591,12 +590,53 @@ async def run(
     finally:
         _close_backend(backend)
         await stop_health_server(health)
-        _remove_pidfile(config, runtime=runtime)
+        remove_pidfile(endpoint.pidfile)
         _log.info("[indexer] daemon stopped")
 
 
-def main() -> None:
-    """Entry point: log init + install the graceful-stop signal + run asyncio.
+def _run_to_exit(
+    *,
+    launch_run: Callable[[], Coroutine[object, object, None]],
+    endpoint: ServiceEndpoint,
+) -> int:
+    code = 0
+    try:
+        failures = run_until_shutdown(
+            "memory_indexer",
+            launch_run(),
+            on_interrupt=lambda: _log.info("[indexer] received interrupt, shutting down"),
+        )
+        if failures:
+            _log.error("[indexer] async shutdown failed: %r", failures)
+            code = 1
+    except Exception:
+        _log.exception("[indexer] daemon crashed — uncaught exception escaped run()")
+        code = 1
+    finally:
+        remove_pidfile(endpoint.pidfile)
+    return code
+
+
+def _main_explicit(launch: ExplicitLaunch) -> None:
+    """Explicit CLI launch: no `ConfigBoot`, no remote configuration, no event pipeline."""
+    code = _run_to_exit(
+        launch_run=lambda: run(
+            inputs=launch.inputs,
+            endpoint=launch.endpoint,
+            home=launch.home,
+            image=LoadedCommit.capture(),
+            root=launch.memory_dir,
+            tuning=MemoryIndexerConfig(),
+            now=lambda: datetime.now(UTC),
+            rng=random.Random(),  # noqa: S311
+        ),
+        endpoint=launch.endpoint,
+    )
+    _hard_exit(code)
+
+
+def _main_configured() -> None:
+    """Log init + install the graceful-stop signal + run asyncio.
 
     Does not call `assert_schema_current` — memory_indexer does not
     read the main DB (only via the search backend); there is no main-DB
@@ -630,29 +670,20 @@ def main() -> None:
             image=image,
             home=process_home,
         )
-        try:
-            failures = run_until_shutdown(
-                "memory_indexer",
-                run(
-                    config=config,
-                    runtime=process_home / "run",
-                    home=process_home,
-                    image=image,
-                    root=memory_root(roles=machine.role(), home=process_home),
-                    tuning=MemoryIndexerConfig(),
-                    now=now,
-                    rng=rng,
-                ),
-                on_interrupt=lambda: _log.info("[indexer] received interrupt, shutting down"),
-            )
-            if failures:
-                _log.error("[indexer] async shutdown failed: %r", failures)
-                code = 1
-        except Exception:
-            _log.exception("[indexer] daemon crashed — uncaught exception escaped run()")
-            code = 1
-        finally:
-            _remove_pidfile(config, runtime=process_home / "run")
+        endpoint = _endpoint(config, runtime=process_home / "run")
+        code = _run_to_exit(
+            launch_run=lambda: run(
+                inputs=MemoryIndexerInputs.from_boot(config),
+                endpoint=endpoint,
+                home=process_home,
+                image=image,
+                root=memory_root(roles=machine.role(), home=process_home),
+                tuning=MemoryIndexerConfig(),
+                now=now,
+                rng=rng,
+            ),
+            endpoint=endpoint,
+        )
     finally:
         try:
             drain = pipeline.stop(timeout=2)
@@ -662,6 +693,18 @@ def main() -> None:
             _log.exception("event pipeline stop failed")
             code = 1
     _hard_exit(code)
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Entry point. Any CLI flag selects the explicit launch (no `ConfigBoot`); no flags boots
+    the configuration owner."""
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args:
+        _main_explicit(
+            parse_explicit_launch(args, default_home=meiva_home().resolve(), environ=os.environ)
+        )
+    else:
+        _main_configured()
 
 
 if __name__ == "__main__":

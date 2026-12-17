@@ -96,6 +96,15 @@ def test_the_webhook_url_is_shell_quoted_so_its_path_stays_literal_data() -> Non
     assert rendered == "W='https://gateway.test/tenant/$(touch${IFS}ran)/api/alerts'\n"
 
 
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_webhook_url_renders_the_loopback_receiver_never_an_empty_value(blank: str) -> None:
+    rendered = render_config(
+        "runtime.env", "W={{ALERTS_WEBHOOK_URL}}\n", values(alerts_webhook_url=blank)
+    )
+
+    assert rendered == "W=http://127.0.0.1:8000/api/alerts\n"
+
+
 def test_prometheus_scrapes_the_host_port_form_of_the_telemetry_read_urls() -> None:
     template = (
         'prom: "{{MEIVA_PROMETHEUS_SCRAPE_TARGET}}"\ntempo: "{{MEIVA_TEMPO_QUERY_URL}}"\n'
@@ -198,6 +207,13 @@ def test_a_machine_host_in_ipv6_form_is_bracketed_in_the_fallback_webhook() -> N
     assert (
         webhook(gateway_url="", port=8000, remote=True, host="fd7a:115c::10").url
         == "http://[fd7a:115c::10]:8000/api/alerts"
+    )
+
+
+def test_a_blank_machine_host_falls_back_to_the_loopback_receiver() -> None:
+    assert (
+        webhook(gateway_url="", port=8000, remote=True, host=" ").url
+        == "http://127.0.0.1:8000/api/alerts"
     )
 
 

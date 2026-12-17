@@ -1,15 +1,16 @@
-exports = ["app.py", "daemon.py"]
+exports = ["app.py", "cli.py", "daemon.py"]
 
 [uses]
 "app.py" = ["store.py"]
 "store.py" = ["cache.py", "snapshot.py"]
 "cache.py" = ["snapshot.py"]
-"daemon.py" = ["app.py", "config.py", "store.py"]
-"tests" = ["app.py", "config.py", "daemon.py", "store.py"]
+"cli.py" = ["config.py"]
+"daemon.py" = ["app.py", "cli.py", "config.py", "store.py"]
+"tests" = ["app.py", "cli.py", "config.py", "daemon.py", "store.py"]
 
 [purity]
 "__init__.py" = "strict"
 "config.py" = "strict"
 
 [roots]
-"daemon.py" = { kinds = ["clock", "home", "pid", "random", "settings"], why = "process entry point of the memory-search daemon: builds ConfigBoot from the process environment and reads the home it runs under; builds the process clock from SYSTEM_TIMERS for the event stream it composes; it reads its own pid once to claim its pidfile; builds the random generator its event pipeline mints the process's `service.instance.id` from" }
+"daemon.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "random", "settings"], why = "process entry point of the memory-search daemon: builds ConfigBoot from the process environment (unless explicit CLI flags are given, which need none) and reads the home it runs under; builds the process clock from SYSTEM_TIMERS for the event stream it composes; it reads its own pid once to claim its pidfile; builds the random generator its event pipeline mints the process's `service.instance.id` from" }

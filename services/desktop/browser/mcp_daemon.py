@@ -420,9 +420,10 @@ async def _open_daemon_socket(
     browser_cdp_port: int,
     daemon_ref: list[ChromeMcpDaemon | None],
     clients: set[asyncio.Task[None]],
+    socket_path: Path | None = None,
 ) -> tuple[Path, asyncio.Server]:
     browser_url = f"http://127.0.0.1:{browser_cdp_port}"
-    sock = chrome_mcp_socket(home, browser_cdp_port)
+    sock = socket_path if socket_path is not None else chrome_mcp_socket(home, browser_cdp_port)
     ensure_mcp_socket_parent(sock)
     # meiva:note
     # Single-instance guard: probe before unlinking so a live daemon's socket is never stolen.
@@ -483,10 +484,13 @@ async def _serve_daemon_loop(
     default_ttl_seconds: float,
     open_upstream: Callable[[], Awaitable[tuple[ClientSession, AsyncExitStack | None]]],
     reapply_session: bool,
+    socket_path: Path | None = None,
 ) -> None:
     daemon_ref: list[ChromeMcpDaemon | None] = [None]
     clients: set[asyncio.Task[None]] = set()
-    sock, server = await _open_daemon_socket(home, browser_cdp_port, daemon_ref, clients)
+    sock, server = await _open_daemon_socket(
+        home, browser_cdp_port, daemon_ref, clients, socket_path
+    )
     pages = PageRegistry(
         default_ttl_seconds=default_ttl_seconds,
         clock=clock,
@@ -597,6 +601,7 @@ async def run(
     clock: Clock,
     gateway_access: GatewayAccess,
     default_ttl_seconds: float = page_lifecycle.DEFAULT_PAGE_TTL_SECONDS,
+    socket_path: Path | None = None,
 ) -> None:
     browser_url = f"http://127.0.0.1:{browser_cdp_port}"
     stop = stop_on_signals()
@@ -611,6 +616,7 @@ async def run(
             browser_url, stop, connect_timeout_reader=connect_timeout_reader, explicit_pages=True
         ),
         reapply_session=True,
+        socket_path=socket_path,
     )
 
 
@@ -707,6 +713,7 @@ class BrowserMcpArgs:
     home: Path | None = None
     cdp_port: int | None = None
     chrome_profile: Path | None = None
+    socket: Path | None = None
 
 
 def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
@@ -714,11 +721,15 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
     _ = parser.add_argument("--home", type=Path, default=None)
     _ = parser.add_argument("--cdp-port", type=int, default=None)
     _ = parser.add_argument("--chrome-profile", type=Path, default=None)
+    _ = parser.add_argument(
+        "--socket", type=Path, default=None, help="Listen on this Unix socket path"
+    )
     ns = vars(parser.parse_args(argv))
     return BrowserMcpArgs(
         home=ns["home"] if isinstance(ns["home"], Path) else None,
         cdp_port=ns["cdp_port"] if isinstance(ns["cdp_port"], int) else None,
         chrome_profile=ns["chrome_profile"] if isinstance(ns["chrome_profile"], Path) else None,
+        socket=ns["socket"] if isinstance(ns["socket"], Path) else None,
     )
 
 
@@ -777,6 +788,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             clock=wiring.clock,
             gateway_access=wiring.gateway_access,
             default_ttl_seconds=wiring.default_ttl_seconds,
+            socket_path=args.socket,
         )
     )
 

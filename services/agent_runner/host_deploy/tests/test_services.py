@@ -1,6 +1,16 @@
 from services.agent_runner.host_deploy.plist import RELEASE_MARKER, affected_services
 
-_ALL = {"host", "web", "browser", "browser-mcp", "computer-mcp", "pty-sessions"}
+_ALL = {
+    "host",
+    "web",
+    "browser",
+    "browser-mcp",
+    "computer-mcp",
+    "embeddinggemma",
+    "memory-indexer",
+    "memory-search",
+    "pty-sessions",
+}
 
 
 def test_a_web_only_commit_restarts_only_web_and_ignores_the_release_marker() -> None:
@@ -28,6 +38,9 @@ def test_a_base_change_restarts_every_python_service_but_not_web() -> None:
         "browser",
         "browser-mcp",
         "computer-mcp",
+        "embeddinggemma",
+        "memory-indexer",
+        "memory-search",
         "pty-sessions",
     )
 
@@ -45,3 +58,26 @@ def test_the_node_entry_script_restarts_every_python_service() -> None:
     changed = ["scripts/host_ops/host_deploy/node_entry.py"]
     assert "web" not in affected_services(changed, _ALL)
     assert "host" in affected_services(changed, _ALL)
+
+
+def test_a_memory_search_change_restarts_only_the_search_sidecar() -> None:
+    assert affected_services(["services/derived/memory_search/app.py"], _ALL) == ("memory-search",)
+
+
+def test_a_memory_indexer_change_restarts_only_the_indexer_sidecar() -> None:
+    assert affected_services(["services/derived/memory_indexer/chunking.py"], _ALL) == (
+        "memory-indexer",
+    )
+
+
+def test_an_embeddinggemma_change_restarts_the_server_and_its_importers() -> None:
+    assert affected_services(["services/derived/embeddinggemma/contract.py"], _ALL) == (
+        "embeddinggemma",
+        "memory-indexer",
+        "memory-search",
+    )
+
+
+def test_the_embedding_provider_modules_restart_the_search_service_too() -> None:
+    changed = ["services/derived/memory_indexer/embeddings/factory.py"]
+    assert affected_services(changed, _ALL) == ("memory-indexer", "memory-search")
