@@ -62,6 +62,10 @@ subcommands; each one's `--help` owns its flags.
   prior release.
 - `host rollback` returns `current` to the previous release; `host prune` lists old
   releases to remove and removes them only with `--apply`.
+- `host registry shrink` rewrites `host.json` to its node bootstrap once the Agent registry
+  lives in `state/host.db`; `host registry export` writes the full legacy files back before
+  rolling back to a release that predates the registry. `host registry import` runs the
+  import every host start already runs.
 - `web render-plist`, `web stage`, `web activate`, `web rollback` and `web prune` do the
   same for the web UI.
 - `adopt --node <name>` adopts a legacy layout and renders the LaunchAgents; it is a

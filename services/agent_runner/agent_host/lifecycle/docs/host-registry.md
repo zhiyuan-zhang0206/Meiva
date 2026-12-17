@@ -63,11 +63,12 @@ rollback (see below).
 Once the new release runs healthy on a host, shrink `host.json` from the host home:
 
 ```bash
-python -m services.agent_runner.agent_host.invocation.host_runtime.registry_import \
-  shrink --home ~/.meiva/host
+python -m scripts.host_ops.host_deploy host registry shrink --home ~/.meiva/host
 ```
 
-The host does not need to stop: it never reads `host.json` after startup. `shrink` runs the
+Run it with the interpreter of the active release. `host registry import` and
+`host registry export` take the same flags. The module `host_runtime.registry_import` runs the
+same command without the deployer. The host does not need to stop: it never reads `host.json` after startup. `shrink` runs the
 import first. It copies `host.json`, the managed-births file and `state/births/` into
 `state/backups/registry-<time>/`, then writes the bootstrap. It verifies that
 `read_config` returns the same configuration, restoring the backup if it does not. Only then
@@ -82,7 +83,7 @@ edit the full `host.json`, run `import`, then restart the host so it serves the 
 - **To a release that predates the registry, before the shrink:** activate it as usual. It
   reads the legacy files, which still hold every Agent from before the import. To keep births
   made since the import, stop the host first and run
-  `python -m services.agent_runner.agent_host.invocation.host_runtime.registry_import export --home ~/.meiva/host`. `export`
+  `python -m scripts.host_ops.host_deploy host registry export --home ~/.meiva/host`. `export`
   writes the full `host.json`, the managed-births file and one `state/births/<receipt>.json`
   (mode `0600`) per reservation from host.db. It backs up the replaced `host.json` first.
 - **After the shrink:** stop the host, then run `export` as above. Alternatively, copy
