@@ -16,6 +16,7 @@ from base.agents.context.clients import ClientSet
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.machine import MachineIdentityReader
+from base.config.tests.configuration import snapshot_process_config
 from base.events.live.bus import EventBus
 from base.paths.tests.homes import unit_home as unit_home
 from meiva import boot, boot_external
