@@ -168,12 +168,19 @@ it only as a `queued_command` attachment.
   1. a shadow projector with a fixture corpus;
   2. the projection tables and a record follower;
   3. admission-free delivery for Claude;
-  4. removal of `harness_turn`;
-  5. recovery by projection, together with the graceful stop and System Note protocol;
+  4. recovery by projection, together with the graceful stop and System Note protocol;
+  5. removal of `harness_turn`, together with the timeline read from the record projection;
   6. the EOF lifecycle, after a probe of `ScheduleWakeup`, `CronCreate` and `Monitor` under EOF;
   7. a resident Codex;
   8. Antigravity;
   9. deletion of the old turn, steering and proof code.
+- `harness_turn` admission stays until the timeline reads the projection (decided 2026-12-18,
+  after step 3 landed). The host's admission cursor is the inbox id of the latest host turn
+  (`latest_turn`, then the next chat after it). A CLI-started turn settled directly, without its
+  inbox row passing admission, can carry a higher inbox id than a chat that was written but not
+  yet claimed; the cursor would then pass that chat and it would never run. Admission through the
+  inbox keeps that order correct. Re-plumbing the cursor first would build a mechanism that the
+  projected timeline then deletes, so `harness_turn` goes in the same change as the timeline.
 - Existing quarantined external turns settle from the record, so `meiva agents settle` stops being
   needed for them.
 - The record format is an internal, unpublished CLI interface. The defence is version pinning plus
