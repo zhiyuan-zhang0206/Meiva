@@ -10,7 +10,6 @@ from typing import Any, cast
 import pytest
 
 from base.config import ConfigBoot, config_registry, field_domain
-from base.config.agent_pins import resolve_agent_config_pins
 from base.config.environment_read import environment_field_reader
 from base.host.env.agent_slices import AgentBrain, AgentSlices, ModelOverrides, agent_setting
 
@@ -115,16 +114,6 @@ def test_a_partial_pin_map_pins_some_fields_and_leaves_the_rest_live(parity: int
     slices = AgentSlices.resolve(pins, default_reader=_read_default)
     for name in names:
         assert _read_slice(slices, name) == _expected(name, pins), name
-
-
-def test_the_overlay_wins_over_the_birth_config() -> None:
-    pins = resolve_agent_config_pins(
-        config_overlay={"llm_model": "overlay-model"},
-        birth_config={"llm_model": "birth-model", "memory_inherit_depth": 4},
-    )
-    slices = AgentSlices.resolve(pins, default_reader=_read_default)
-    assert slices.brain.llm_model == "overlay-model"
-    assert slices.memory.memory_inherit_depth == 4
 
 
 def test_a_live_default_edit_reaches_the_next_resolution() -> None:

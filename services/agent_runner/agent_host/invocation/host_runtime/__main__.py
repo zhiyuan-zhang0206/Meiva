@@ -9,12 +9,13 @@ import signal
 import sqlite3
 import sys
 from collections.abc import Mapping
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC
 from pathlib import Path
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.clock.system_zone import system_timezone as system_timezone_of
+from base.clock.system_zone import zone_name
 from base.db.sqlite.write import verify_sqlite_version
 from base.host.db_authority.unit import UnitCapabilityError
 from base.host.env.boot_policy import serve_flag
@@ -191,14 +192,6 @@ def build_schedule_environment(
     return schedule_environment
 
 
-# meiva:note
-# The zone name a native child's clock carries: the host's system zone when it has an IANA name.
-# A system zone without one (a bare offset) has no name a child can rebuild, so the child keeps
-# UTC instants and says so in its timestamps rather than guessing a region.
-def child_timezone_name(system_timezone: str | tzinfo) -> str:
-    return system_timezone if isinstance(system_timezone, str) else "UTC"
-
-
 def _browser_listener(
     args: _HostArguments,
     *,
@@ -256,35 +249,6 @@ def _reap_stale_deploys(*, home: Path, user_home: Path, node: str, uid: int) -> 
         )
 
 
-def resolve_system_timezone(
-    environ: Mapping[str, str],
-    now: datetime,
-    *,
-    localtime_path: str = "/etc/localtime",
-) -> str | tzinfo:
-    """Resolve the host OS's own time zone for local attention quiet-hours calculations."""
-    raw_tz = environ.get("TZ", "").strip()
-    if raw_tz:
-        try:
-            _ = ZoneInfo(raw_tz)
-        except (ZoneInfoNotFoundError, ValueError):
-            return now.astimezone().tzinfo or UTC
-        return raw_tz
-    try:
-        target = os.path.realpath(localtime_path)
-    except OSError:
-        target = ""
-    marker = "/zoneinfo/"
-    if marker in target:
-        candidate = target.split(marker, 1)[1]
-        try:
-            _ = ZoneInfo(candidate)
-            return candidate
-        except (ZoneInfoNotFoundError, ValueError):
-            logging.getLogger(__name__).debug("Ignoring non-IANA localtime target %r", candidate)
-    return now.astimezone().tzinfo or UTC
-
-
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run a MetaHarness Agent Host.")
     _ = parser.add_argument("--home", type=Path, required=True, help="Absolute node home")
@@ -331,7 +295,9 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     home = require_directory(args.home)
     clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
-    system_timezone = resolve_system_timezone(os.environ, clock.now())
+    system_timezone = system_timezone_of(
+        os.environ, local_zone=clock.now().astimezone().tzinfo or UTC
+    )
     config = apply_external_runtime_overrides(
         read_config(args.config, home=home),
         issuer_url=args.external_mcp_issuer_url,
@@ -401,7 +367,7 @@ def main() -> None:
                 runner_provider_environment=(
                     projection if managed else _runner_provider_environment(config, os.environ)
                 ),
-                timezone=child_timezone_name(system_timezone),
+                timezone=zone_name(system_timezone),
             )
         # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
         os.environ.clear()
