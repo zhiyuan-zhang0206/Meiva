@@ -70,6 +70,7 @@ from .interactions.operator_contracts import (
     OperatorAnswerQuestions,
     OperatorCancelTurn,
     OperatorHistory,
+    OperatorLabel,
     OperatorReadTurn,
     OperatorScopedWatch,
     OperatorSubmit,
@@ -80,6 +81,7 @@ from .interactions.operator_contracts import (
 )
 from .interactions.operator_routing.agent_ref import with_agent_refs
 from .interactions.operator_routing.current_placement import CurrentPlacement
+from .interactions.operator_routing.label_route import write_operator_label
 from .interactions.operator_routing.settle_route import reconcile_route, settle_route
 from .interactions.prior_timeline import (
     prior_timeline_fields,
@@ -97,6 +99,7 @@ from .interactions.timeline_turn import (
     with_cli_turns,
 )
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
+from .peer.agent_label import labelled_placement
 from .peer.chat_view import ChatViewSubmission, write_chat_view
 from .peer.live_chat import LiveChatWatch
 from .peer.operator_activity import WorkerIdentity, directory_worker, managed_worker
@@ -188,6 +191,7 @@ class LocalRoutes:
     external_bridge: ExternalHttpBridge | None = None
     on_user_send: UserSendObserver | None = None
     commands: HostCommands | None = None
+    birth_labels: Callable[[UUID], str | None] = lambda _agent: None
 
     def build(
         self,
@@ -221,6 +225,7 @@ class LocalRoutes:
                 current("answer_questions", OperatorAnswerQuestions)
             ),
             ("POST", "/host-local/steps"): _errors(current("steps", OperatorAgentTarget)),
+            ("POST", "/host-local/label"): _errors(current("label", OperatorLabel)),
             ("POST", "/host-local/commands"): _errors(
                 partial(
                     read_host_commands,
@@ -336,6 +341,10 @@ class LocalRoutes:
                     self.commands, self.agents, self.require_agent, agent=agent, body=raw
                 )
             )(body)
+
+        if action == "label":
+            args = (self.writes, self.require_agent, self.birth_labels, agent, authorize)
+            return await _errors(partial(write_operator_label, *args))(body)
 
         if action == "steps":
             return await _errors(
@@ -574,7 +583,9 @@ class LocalRoutes:
             agents: list[dict[str, object]] = []
             archived: list[str] = []
             candidates = sorted(self.agents.keys() | self.history_receipts.keys())
-            for placement in self.writes.read_roster_placements(candidates):
+            for placement, label in self.writes.read_roster_snapshots(
+                candidates, labelled_placement(self.birth_labels)
+            ):
                 agent = placement.agent
                 harness = self.agents.get(agent)
                 if harness is None:
@@ -592,6 +603,7 @@ class LocalRoutes:
                             "harness": harness.value,
                             "node": placement.host_node,
                             "display_to_user": birth is None or birth.display_to_user,
+                            "label": label,
                             **({"host_model": model.model_dump()} if model else {}),
                             **({"alias": alias} if alias is not None else {}),
                         }

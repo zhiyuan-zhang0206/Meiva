@@ -322,13 +322,14 @@ The Node gateway uses this token on its internal requests.
 
 | Route | Fields | Committed result |
 | --- | --- | --- |
-| `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number and visibility, plus any configured local archive UUIDs |
+| `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number, visibility and label, plus any configured local archive UUIDs |
 | `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
 | `/host-local/cancel` | `agent`, decimal string `inbox_id`, optional `generation` pin | The target turn's status and durable `cancel_requested` flag |
 | `/host-local/reconcile` | `agent`, numeric `inbox_id`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
 | `/host-local/settle` | `agent`, numeric `inbox_id`, explicit `dry_run` boolean | The turn settled `failed / interrupted`; queued input is released |
 | `/host-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
+| `/host-local/label` | `agent`, `label` (`""` clears it) | The label the Agent now shows, stored by the host that runs it |
 
 The roster is a best-effort discovery view. Agents without a readable local
 placement are omitted. Each returned placement reflects the committed state of
@@ -610,6 +611,16 @@ such a call because the directory's generation is stale, nothing was applied the
 the ingress refreshes the directory and asks once more instead of returning a conflict
 the caller cannot resolve. A pinned generation (an open Chat view) is never retried
 against a newer placement.
+
+An operator label (`meiva agents label`, `POST /api/agents/{ref}/label`) follows the same
+routing: the host that runs the Agent is the only writer and stores it in the Agent's
+`agent.db` (`peer/agent_label.py`), where it overrides the birth label and moves with the
+database. That host projects it into its `/host-local/roster` rows and the live rows peers read
+through `/host-local/operator-peer-roster`, so no separate replication carries it. An External
+MCP Agent's label stays in `external_agents`, where its own `set_label` and `claim_identity`
+also write; the last write wins. A peer still on an older build rejects a roster reply whose
+rows carry `label` and lists that host as incomplete until it is upgraded. The agent-facing
+`list_agents` and the Agent's own ID note keep the birth label.
 
 `GET /api/chat/live/agents` lists the local runnable Agents and, from each peer, the
 rows that peer reports for its own Agents (`/host-local/operator-peer-roster`). The

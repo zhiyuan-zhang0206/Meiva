@@ -4,7 +4,7 @@
 
 - `meiva agents ls/timeline/send`: `ls [--query Q] [--limit N]` prints every agent the host
   serves, whatever its harness and including agents hidden from the user's chat list, as
-  `alias / uuid / node / harness / visible` columns, filtered by a case-insensitive substring of
+  `alias / uuid / node / harness / visible / label` columns (`-` for no label), filtered by a case-insensitive substring of
   those columns. It prints every match unless `--limit N` is given; a truncated listing says on
   stderr how many agents it left out. `timeline ID [--limit N] [--after-id ID]` reads
   the agent's recent conversation as JSON; `--after-id` is the exclusive inbox cursor from a prior
@@ -12,6 +12,12 @@
   takes) and wakes an idle agent. A new send needs `--new-operation`, which prints its retry key
   before submission; after a lost response, repeat the send with `--client-message-id KEY` to
   recover the original delivery instead of sending twice.
+- `meiva agents label ID TEXT` sets the label an agent shows in `ls` and the web roster; `""`
+  clears it. The host that runs the agent is the only writer: the gateway routes the call there
+  (this node, a peer through its operator relay, or the External MCP bridge), so another node's
+  roster shows the new label from the next read. An external agent's own MCP `set_label` and
+  its `claim_identity` on reconnect write the same field, and the last write wins. The label is
+  at most 256 printable characters; the command prints `uuid / label` as the host stored it.
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
   local Agent Host runtime for subsequent turns (`--clear` restores the birth configuration), and
   `meiva agents reconcile` / `meiva agents settle` resolve a quarantined turn on the local Agent

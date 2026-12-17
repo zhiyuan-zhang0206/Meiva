@@ -3544,6 +3544,17 @@
             ],
             "title": "Alias"
           },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
           "status": {
             "anyOf": [
               {

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import timedelta, timezone
 from pathlib import Path
 from uuid import UUID
@@ -200,6 +201,7 @@ async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path
         "harness": "codex",
         "node": "mini",
         "display_to_user": False,
+        "label": None,
         "alias": 9759,
     }
 
@@ -215,3 +217,30 @@ async def test_a_hidden_codex_worker_number_reads_its_timeline(tmp_path: Path) -
     assert by_number[0] == 200, by_number
     assert by_number[:2] == by_uuid[:2]
     assert _OBJECT.validate_json(by_number[1])["entries"]
+
+
+async def test_operator_label_overrides_the_birth_label_in_the_roster(tmp_path: Path) -> None:
+    routes, _ = _hidden_codex_routes(tmp_path)
+    routes = replace(routes, birth_labels={AGENT: "Born"}.get)
+    route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
+
+    async def roster_label() -> JsonValue:
+        status, body = (await route_map["POST", "/host-local/roster"](b"{}"))[:2]
+        assert status == 200
+        (row,) = _ROWS.validate_json(body)["agents"]
+        return row["label"]
+
+    async def label(agent: JsonValue, text: str) -> tuple[int, dict[str, JsonValue]]:
+        body = json.dumps({"agent": agent, "label": text}).encode()
+        status, raw = (await route_map["POST", "/host-local/label"](body))[:2]
+        return status, _OBJECT.validate_json(raw)
+
+    assert await roster_label() == "Born"
+    assert await label(9759, "  Reviewer  ") == (200, {"agent": str(AGENT), "label": "Reviewer"})
+    assert await roster_label() == "Reviewer"
+    assert await label(str(AGENT), "Second") == (200, {"agent": str(AGENT), "label": "Second"})
+    assert await label(9759, "") == (200, {"agent": str(AGENT), "label": None})
+    assert await roster_label() is None
+    status, refused = await label(9759, "two\nlines")
+    assert status == 400, refused
+    assert await roster_label() is None

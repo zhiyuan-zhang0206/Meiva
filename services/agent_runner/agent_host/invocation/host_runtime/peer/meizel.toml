@@ -1,11 +1,11 @@
-exports = ["agent_call_wire.py", "agent_calls.py", "chat_view.py", "directory.py", "endpoint.py", "host_deliver.py", "listener.py", "live_chat.py", "operator_activity.py", "operator_attachments.py", "operator_relay.py", "operator_roster.py", "operator_wire.py", "host_status.py", "peer_worker.py", "queue_workers.py", "subscription_balances.py"]
+exports = ["agent_call_wire.py", "agent_calls.py", "agent_label.py", "chat_view.py", "directory.py", "endpoint.py", "host_deliver.py", "listener.py", "live_chat.py", "operator_activity.py", "operator_attachments.py", "operator_relay.py", "operator_roster.py", "operator_wire.py", "host_status.py", "peer_worker.py", "queue_workers.py", "subscription_balances.py"]
 
 [uses]
 "agent_calls.py" = ["agent_call_wire.py", "agent_interrupt.py"]
 "agent_interrupt.py" = ["agent_call_wire.py"]
 "directory.py" = ["operator_wire.py"]
 "host_deliver.py" = ["listener.py"]
-"operator_activity.py" = ["chat_view.py", "operator_wire.py"]
+"operator_activity.py" = ["agent_label.py", "chat_view.py", "operator_wire.py"]
 "operator_relay.py" = ["directory.py", "operator_activity.py", "operator_roster.py", "operator_wire.py"]
 "operator_roster.py" = ["listener.py", "operator_activity.py", "operator_wire.py"]
 "host_status.py" = ["listener.py", "subscription_balances.py"]

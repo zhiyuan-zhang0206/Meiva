@@ -2,7 +2,7 @@
 # `meiva agents` — reading and messaging agents through the Node gateway, and the local Agent
 # Host's runtime verbs.
 #
-# `ls`, `timeline`, `send`, `questions` and `answer` are clients of the Node gateway's /api/agents
+# `ls`, `timeline`, `send`, `label`, `questions` and `answer` are clients of the Node gateway's /api/agents
 # surface: the connection comes from `--node-config`, `MEIVA_NODE_CLIENT_CONFIG` or a local Node
 # home's token (`node_connection`). `configure` and `reconcile` talk to the local Agent Host
 # (`host_parsers`). Handlers lazy-import their implementation so parser building never loads
@@ -32,7 +32,7 @@ def _integer_or_uuid(value: str) -> int | UUID:
     return agent
 
 
-_NODE_COMMANDS = {"ls", "send", "timeline", "questions", "answer"}
+_NODE_COMMANDS = {"ls", "send", "label", "timeline", "questions", "answer"}
 
 
 # meiva:note
@@ -136,6 +136,16 @@ def _add_send_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     parser.set_defaults(func=_h_node)
 
 
+def _add_label_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    parser = sub.add_parser(
+        "label",
+        help="set the label an agent shows in `ls` and the web roster; the last write wins",
+    )
+    parser.add_argument("agent_id", type=_integer_or_uuid, help="agent alias or UUID")
+    parser.add_argument("text", help='the new label; "" clears it')
+    parser.set_defaults(func=_h_node)
+
+
 def _add_questions_parsers(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     listing = sub.add_parser("questions", help="one agent's open questions (meiva.ui.ask)")
     listing.add_argument("agent_id", type=_integer_or_uuid, help="agent alias or UUID")
@@ -173,8 +183,8 @@ def _add_questions_parsers(sub: argparse._SubParsersAction[argparse.ArgumentPars
 def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     agents_p = sub.add_parser(
         "agents",
-        help="read and message agents: ls / timeline / send / questions / answer / configure / "
-        "reconcile",
+        help="read and message agents: ls / timeline / send / label / questions / answer / "
+        "configure / reconcile",
         allow_abbrev=False,
     )
     agents_p.add_argument(
@@ -188,6 +198,7 @@ def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) 
     _add_list_parser(agents_sub)
     _add_timeline_parser(agents_sub)
     _add_send_parser(agents_sub)
+    _add_label_parser(agents_sub)
     _add_questions_parsers(agents_sub)
 
     from cli.commands.agents.host_parsers import add_host_parsers

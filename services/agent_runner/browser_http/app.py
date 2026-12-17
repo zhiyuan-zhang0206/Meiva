@@ -54,6 +54,7 @@ type InvokeAction = Literal[
     "workspace_files",
     "attachment",
     "commands",
+    "label",
 ]
 type _InvokeFn = Callable[
     [InvokeAction, AgentRef, int | None, dict[str, object]], Awaitable[Response]
@@ -91,6 +92,13 @@ class QuestionSubmission(BaseModel):
 
     operation_key: Annotated[str, Field(min_length=1)]
     answers: AnswerQuestions
+
+
+class LabelSubmission(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    # The operator's label for the Agent; the empty text clears it. The Agent's host validates it.
+    label: str
 
 
 class CancelSubmission(BaseModel):
@@ -354,6 +362,10 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
         return await invoke(
             "cancel", agent, generation, _cancel_values(inbox_id, submission, generation)
         )
+
+    @router.post("/{agent}/label")
+    async def label(agent: AgentRef, submission: LabelSubmission) -> Response:
+        return await invoke("label", agent, None, submission.model_dump(mode="json"))
 
     @router.post("/{agent}/inbox", name="agent_inbox")
     async def inbox(
