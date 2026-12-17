@@ -1,5 +1,5 @@
 # meiva:note
-# Probe for OpenAI Codex rate limit metrics.
+# Codex app-server JSON-RPC runner that reads rate limit windows.
 # meiva:link meiva_builtins/plugins/meiva_usage/README.md
 
 from __future__ import annotations
@@ -11,28 +11,12 @@ import selectors
 import subprocess
 import time
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import TypeGuard
 
 from base.host.boundary.untyped import object_of
-from meiva_builtins.plugins.meiva_usage.default_config import CollectorConfig
-from meiva_builtins.plugins.meiva_usage.formatters import format_codex_window_card
-from meiva_builtins.plugins.meiva_usage.parsers import (
-    parse_codex_primary_window,
-    sanitize_codex_rpc_error,
-)
-from meiva_builtins.plugins.meiva_usage.types import (
-    CardReading,
-    UsageProbeError,
-    email_from_jwt,
-    parse_timestamp_opt,
-    resolve_user_path,
-)
-
-
-def _epoch_utc() -> datetime:
-    return datetime(1970, 1, 1, tzinfo=UTC)
+from meiva_builtins.plugins.meiva_usage.parsers import sanitize_codex_rpc_error
+from meiva_builtins.plugins.meiva_usage.types import UsageProbeError
 
 
 def _is_mapping(val: object) -> TypeGuard[Mapping[str, object]]:
@@ -72,14 +56,6 @@ def _parse_json_object(line: str) -> Mapping[str, object] | None:
     try:
         raw = object_of(json.loads, line)
     except (json.JSONDecodeError, ValueError):
-        return None
-    return raw if _is_mapping(raw) else None
-
-
-def _read_json_file(path: Path) -> Mapping[str, object] | None:
-    try:
-        raw = object_of(json.loads, path.read_text("utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
         return None
     return raw if _is_mapping(raw) else None
 
@@ -230,108 +206,3 @@ def default_codex_rpc_runner(
             with contextlib.suppress(OSError, subprocess.SubprocessError):
                 proc.kill()
                 _ = proc.wait(timeout=2.0)
-
-
-def _collect_matching_homes(
-    possible_dirs: list[Path],
-    target_email: str | None,
-) -> list[tuple[Path, datetime]]:
-    homes_with_meta: list[tuple[Path, datetime]] = []
-    for dir_path in possible_dirs:
-        auth_file = dir_path / "auth.json"
-        if not auth_file.is_file():
-            continue
-        raw_auth = _read_json_file(auth_file)
-        if raw_auth is None:
-            continue
-        tokens_raw = raw_auth.get("tokens")
-        tokens = tokens_raw if _is_mapping(tokens_raw) else None
-
-        if target_email is not None:
-            id_token = tokens.get("id_token") if tokens is not None else None
-            email = email_from_jwt(str(id_token)) if id_token is not None else None
-            if not email or email.strip().lower() != target_email:
-                continue
-
-        last_refresh_raw = (
-            tokens.get("last_refresh") if tokens is not None else None
-        ) or raw_auth.get("last_refresh")
-        dt = parse_timestamp_opt(last_refresh_raw) or _epoch_utc()
-        homes_with_meta.append((dir_path, dt))
-    return homes_with_meta
-
-
-def _resolve_candidate_homes(
-    collector: CollectorConfig,
-    *,
-    user_home: Path,
-) -> list[Path]:
-    if collector.credentials_path is not None:
-        path = resolve_user_path(collector.credentials_path, user_home=user_home)
-        if path.is_dir() or path.is_file():
-            return [path if path.is_dir() else path.parent]
-        raise UsageProbeError(f"Codex home not found: {path}")
-
-    possible_dirs = [user_home / ".codex"]
-    if user_home.is_dir():
-        for entry in user_home.iterdir():
-            if entry.is_dir() and entry.name.startswith(".codex-"):
-                possible_dirs.append(entry)
-
-    if collector.account_email is not None:
-        target_email = collector.account_email.strip().lower()
-        homes = _collect_matching_homes(possible_dirs, target_email)
-    else:
-        default_home = user_home / ".codex"
-        if (default_home / "auth.json").is_file():
-            return [default_home]
-        homes = _collect_matching_homes(possible_dirs, None)
-
-    homes.sort(
-        key=lambda item: (item[1], item[0].name == ".codex"),
-        reverse=True,
-    )
-    return [item[0] for item in homes]
-
-
-def probe_codex(
-    collector: CollectorConfig,
-    *,
-    user_home: Path,
-    environ: Mapping[str, str],
-    now: datetime,
-    platform: str,
-    codex_rpc_runner: CodexRpcRunner | None = None,
-    display_tz: tzinfo = UTC,
-    timeout_s: float = 10.0,
-) -> CardReading:
-    del now, platform
-    candidate_homes = _resolve_candidate_homes(collector, user_home=user_home)
-
-    if not candidate_homes:
-        if collector.credentials_path is not None:
-            raise UsageProbeError(f"Codex home not found: {collector.credentials_path}")
-        if collector.account_email is not None:
-            raise UsageProbeError(f"No Codex home found for account '{collector.account_email}'")
-        raise UsageProbeError("No Codex home found on this machine")
-
-    payload: Mapping[str, object] | None = None
-    last_error: Exception | None = None
-
-    for home in candidate_homes[:3]:
-        try:
-            if codex_rpc_runner is None:
-                payload = default_codex_rpc_runner(home, environ, timeout_s, user_home=user_home)
-            else:
-                payload = codex_rpc_runner(home, environ, timeout_s)
-            break
-        except Exception as exc:
-            last_error = exc
-
-    if payload is None:
-        if isinstance(last_error, UsageProbeError):
-            raise last_error
-        raise UsageProbeError(f"Codex probe failed: {last_error}") from last_error
-
-    window = parse_codex_primary_window(payload)
-    return format_codex_window_card(window, display_tz=display_tz)

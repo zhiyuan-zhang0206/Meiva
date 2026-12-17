@@ -1,14 +1,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta, tzinfo
-from pathlib import Path
+from datetime import datetime, timedelta
 
-from meiva_builtins.plugins.meiva_usage.default_config import CollectorConfig, antigravity_card_ids
-from meiva_builtins.plugins.meiva_usage.formatters import format_antigravity_group_card
-from meiva_builtins.plugins.meiva_usage.probes.terminal import capture_usage_panel
-from meiva_builtins.plugins.meiva_usage.types import CardReading, RateWindow, WindowPair
+from meiva_builtins.plugins.meiva_usage.types import RateWindow, WindowPair
 
 _GROUP = re.compile(r"^\s*(GEMINI MODELS|CLAUDE AND GPT MODELS)[ \t]*$", re.MULTILINE)
 _WINDOW = re.compile(r"^\s*(Weekly|Five Hour) Limit Remaining[ \t]*$", re.MULTILINE)
@@ -52,34 +47,3 @@ def parse_usage_panel(visible: str, now: datetime) -> dict[str, WindowPair] | No
         name: _parse_group(block, now) for name, block in zip(parts[1::2], parts[2::2], strict=True)
     }
     return groups if any(pair.session or pair.weekly for pair in groups.values()) else None
-
-
-def _reading(pair: WindowPair | None, name: str, display_tz: tzinfo) -> CardReading:
-    if pair is None or (pair.session is None and pair.weekly is None):
-        return CardReading(
-            value="—", detail=f"{name} quota missing from the CLI panel", status="error"
-        )
-    return format_antigravity_group_card(pair, display_tz=display_tz)
-
-
-def probe_antigravity(
-    collector: CollectorConfig,
-    *,
-    user_home: Path,
-    environ: Mapping[str, str],
-    now: datetime,
-    display_tz: tzinfo = UTC,
-) -> dict[str, CardReading]:
-    groups = capture_usage_panel(
-        ("agy", "--mode", "plan"),
-        user_home=user_home,
-        environ=environ,
-        parse=lambda text: parse_usage_panel(text, now),
-    )
-    gemini_id, claude_gpt_id = antigravity_card_ids(collector.id)
-    return {
-        gemini_id: _reading(groups.get("GEMINI MODELS"), "Gemini Models", display_tz),
-        claude_gpt_id: _reading(
-            groups.get("CLAUDE AND GPT MODELS"), "Claude and GPT models", display_tz
-        ),
-    }

@@ -55,21 +55,22 @@ def test_claude_oauth_probe_reads_weekly_only_panel(short_tmp: Path) -> None:
     )
     binary.chmod(0o700)
 
-    reading = claude.probe_claude(
+    now = datetime(2026, 12, 12, 7, tzinfo=UTC)
+    windows = terminal.capture_usage_panel(
+        ("claude", "--no-chrome", "--strict-mcp-config", "--setting-sources", "", "--tools", ""),
         user_home=short_tmp,
         environ={
             "PATH": str(short_tmp),
             "CLAUDE_CODE_OAUTH_TOKEN": "fixture",
             "ANTHROPIC_API_KEY": "must-not-be-forwarded",
         },
-        now=datetime(2026, 12, 12, 7, tzinfo=UTC),
+        parse=lambda text: claude.parse_usage_panel(text, now),
     )
 
-    assert reading.status == "warn"
-    assert reading.detail == "7d 5% left"
-    [reset] = reading.resets
-    assert reset.label == "7d"
-    assert reset.resets_at == datetime(2026, 12, 14, 14, tzinfo=UTC)
+    assert windows.session is None
+    assert windows.weekly is not None
+    assert windows.weekly.used_percent == 95
+    assert windows.weekly.resets_at == datetime(2026, 12, 14, 14, tzinfo=UTC)
 
 
 def test_claude_weekly_only_panel_waits_for_reset_without_close_hint() -> None:

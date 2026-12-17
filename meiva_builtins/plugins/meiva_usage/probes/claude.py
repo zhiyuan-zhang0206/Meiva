@@ -7,14 +7,10 @@ marks the complete reading.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta, tzinfo
-from pathlib import Path
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from meiva_builtins.plugins.meiva_usage.formatters import format_dual_window_card
-from meiva_builtins.plugins.meiva_usage.probes.terminal import capture_usage_panel
-from meiva_builtins.plugins.meiva_usage.types import CardReading, RateWindow, WindowPair
+from meiva_builtins.plugins.meiva_usage.types import RateWindow, WindowPair
 
 _WINDOW = re.compile(r"^[ \t]*(Current session|Current week \(all models\))[ \t]*$", re.MULTILINE)
 _PERCENT = re.compile(r"(\d+(?:\.\d+)?)% used")
@@ -71,19 +67,3 @@ def parse_usage_panel(visible: str, now: datetime) -> WindowPair | None:
     ):
         return None
     return WindowPair(session=session, weekly=weekly) if session or weekly else None
-
-
-def probe_claude(
-    *,
-    user_home: Path,
-    environ: Mapping[str, str],
-    now: datetime,
-    display_tz: tzinfo = UTC,
-) -> CardReading:
-    windows = capture_usage_panel(
-        ("claude", "--no-chrome", "--strict-mcp-config", "--setting-sources", "", "--tools", ""),
-        user_home=user_home,
-        environ=environ,
-        parse=lambda text: parse_usage_panel(text, now),
-    )
-    return format_dual_window_card(windows.session, windows.weekly, display_tz=display_tz)
