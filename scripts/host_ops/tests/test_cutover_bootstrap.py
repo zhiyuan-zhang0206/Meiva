@@ -258,12 +258,21 @@ def _seed_release_tree(home: Path) -> Path:
     return stage
 
 
-def _fake_tools(tmp_path: Path) -> tuple[Path, Path]:
+def _fake_tools(tmp_path: Path, *, healthy_sha: str | None = None) -> tuple[Path, Path]:
     fake = tmp_path / "fakebin"
     fake.mkdir()
     log = tmp_path / "launchctl.log"
-    _ = (fake / "launchctl").write_text(f'#!/bin/sh\necho "$@" >> {shlex.quote(str(log))}\n')
-    _ = (fake / "curl").write_text("#!/bin/sh\nexit 22\n")
+    _ = (fake / "launchctl").write_text(
+        f'#!/bin/sh\necho "$@" >> {shlex.quote(str(log))}\n[ "$1" = print ] && exit 1\nexit 0\n'
+    )
+    curl = "exit 22"
+    if healthy_sha is not None:
+        # Mirrors real curl: `-w %{http_code}` prints the status, healthz prints the commit.
+        curl = (
+            'case "$*" in *"%{http_code}"*) printf 200;; '
+            f'*8280/healthz*) echo \'{{"ok":true,"sha":"{healthy_sha}"}}\';; esac'
+        )
+    _ = (fake / "curl").write_text(f"#!/bin/sh\n{curl}\n")
     for tool in fake.iterdir():
         tool.chmod(0o755)
     return fake, log
@@ -312,3 +321,47 @@ def test_failed_healthz_rolls_back_entrypoints_plists_and_services(tmp_path: Pat
     assert (agents / "io.meiva.web.mini.plist").read_bytes() == web_old
     assert not (agents / "io.meiva.host.mini.sidecar.browser.plist").exists()
     _assert_services_restored(log.read_text(encoding="utf-8"))
+
+
+def _staged_cutover(tmp_path: Path, *, install_web: bool) -> tuple[FleetHostTarget, str, Path]:
+    agents = tmp_path / "Library" / "LaunchAgents"
+    target = dataclasses.replace(_target(tmp_path), health_timeout_s=2.0)
+    _ = _write_plist(agents, "io.meiva.web.mini.plist", {"Label": "io.meiva.web.mini"})
+    plan = plan_target(_fake_ops(target, tmp_path), target)
+    stage = _seed_release_tree(Path(target.host_home))
+    installs = ["io.meiva.web.mini.plist"] if install_web and plan.web_rendered else []
+    for name in installs:
+        _ = (stage / "plists" / name).write_bytes(plan.web_rendered or b"")
+    script = _cutover_script(target, plan, installs, str(agents), "a" * 40, "rel-new")
+    return target, script, agents
+
+
+def test_web_check_is_rendered_with_single_braces(tmp_path: Path) -> None:
+    _unused, script, _agents = _staged_cutover(tmp_path, install_web=True)
+    assert "%{http_code}" in script
+    assert "{{" not in script.replace("${{", "")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="cutover.sh uses BSD mv -h and launchctl")
+def test_healthy_cutover_succeeds_and_failed_one_reloads_unchanged_services(
+    tmp_path: Path,
+) -> None:
+    target, script, _agents = _staged_cutover(tmp_path, install_web=False)
+    home = Path(target.host_home)
+    fake, log = _fake_tools(tmp_path, healthy_sha="a" * 40)
+    env = {**os.environ, "PATH": f"{fake}:/usr/bin:/bin"}
+    ok = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
+    assert ok.returncode == 0, ok.stderr
+    assert (home / "current").readlink() == Path("releases/rel-new")
+    log.unlink()
+    (home / "current").unlink()
+    (home / "current").symlink_to("releases/rel-old")
+    _ = (fake / "curl").write_text("#!/bin/sh\nexit 22\n")
+    failed = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
+    assert failed.returncode != 0
+    web_boots = [
+        line
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if line.startswith("bootstrap") and line.endswith("io.meiva.web.mini.plist")
+    ]
+    assert len(web_boots) == 2
