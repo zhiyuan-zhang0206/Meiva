@@ -42,6 +42,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry_import im
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
     RegistryConflictError,
 )
+from services.agent_runner.host_deploy import (
+    AgentRegistryMissingError,
+    read_active_agent_ids,
+)
 
 from .birth_fixture import birth_writer, fixture_registry
 from .registry_fixture import legacy_home
@@ -142,6 +146,24 @@ def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
         birth_writer(request, config), config, home=request.home, user_home=request.home
     ).local_agents
     assert _OFFLINE in active
+
+
+def test_deployer_reads_the_active_agents_from_the_registry(tmp_path: Path) -> None:
+    request, legacy = legacy_home(tmp_path, agents=4, routes=2, active=2)
+    expected = tuple(
+        str(entry.agent) for entry in legacy.agents if entry.activate and not entry.directory_only
+    )
+    assert len(expected) == 3
+    assert read_active_agent_ids(request.home, request.config) == expected
+    registry = fixture_registry(request.home)
+    _ = shrink_host_json(registry, request.config)
+    assert read_active_agent_ids(request.home, request.config) == expected
+    _ = configure_birth(request, allocate_agent=lambda: _OFFLINE, registry=registry)
+    assert read_active_agent_ids(request.home, request.config) == (*expected, str(_OFFLINE))
+
+    (request.home / "state" / "host.db").unlink()
+    with pytest.raises(AgentRegistryMissingError, match="host registry import"):
+        _ = read_active_agent_ids(request.home, request.config)
 
 
 def _managed_state(request: BirthRequest, tmp_path: Path) -> NodeConfig:

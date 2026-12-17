@@ -1,13 +1,14 @@
 # Host Agent registry in host.db
 
 `host.json` is a node bootstrap: node identity, cluster keys, ports, harness executables, peer
-endpoints and the paths to the token and key files. The Agent registry lives in
+endpoints and the paths to the token and key files. Machine schedules, subscriptions and the
+peer grants also stay in it for now. The Agent registry lives in
 `state/host.db`, and that database is its single source of truth:
 
 | Table | Holds |
 |---|---|
 | `host_agent_registry` | One row per Agent this host knows: `configured` local Agents, `managed` children born through the SDK, and remote `route` entries. `entry_json` is the validated entry; `status`, `parent_uuid`, `harness`, `model`, `reasoning_effort`, `workspace_path` and `display_to_user` are projections of it for SQL inspection. `position` keeps the roster order. |
-| `host_registry_documents` | The signed registry documents: `membership`, `legacy_aliases`, `operator_peer_grants`, `machine_schedule_peer_grants`, plus the `registry_import` digest of the legacy files last imported. |
+| `host_registry_documents` | The signed registry documents: `membership` and `legacy_aliases`, plus the `registry_import` digest of the legacy files last imported. |
 | `host_birth_reservations` | The durable birth reservation of every offline and managed birth, keyed by the receipt digest of its operation key. |
 | `host_agent_numbers`, `host_remote_agent_numbers` | Agent numbers (aliases), unchanged; the registry does not copy them. |
 
@@ -26,6 +27,11 @@ has imported its registry, a full legacy `host.json` (one with `agents`) is the 
 configuration. After the import, registry fields still present in `host.json` are only import
 input. The managed children are read by `prepare_managed_birth` from the `managed` rows and
 checked against their reservations.
+
+The deployer's drain and pre-activation backup (`host_deploy/node_deploy.py`
+`read_active_agent_ids`) read the active local Agents from the same registry, and from a full
+legacy `host.json` only while the home has not imported. A home with neither fails the deploy
+instead of scanning every `agent.db`, which would include retired Agents.
 
 An SDK spawn and the offline `host_runtime.birth` command write one reservation and one registry
 row in host.db. Neither rewrites `host.json`, `state/managed-chat-births.json` or
@@ -67,9 +73,9 @@ import first. It copies `host.json`, the managed-births file and `state/births/`
 `read_config` returns the same configuration, restoring the backup if it does not. Only then
 does it remove the managed-births file and `state/births/`. A second `shrink` does nothing.
 
-To change a registry field after the shrink, run `export`, edit the full `host.json`, then
-restart the host. The startup import merges the edit, and `shrink` makes the file small
-again.
+To change a registry field after the shrink, such as a membership revision, run `export`,
+edit the full `host.json`, run `import`, then restart the host so it serves the change.
+`shrink` makes the file small again.
 
 ## Rollback
 
