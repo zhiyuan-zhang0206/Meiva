@@ -19,7 +19,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -42,10 +42,9 @@ from services.agent_runner.host_deploy.plist import (
 
 from .cluster_token import (
     HostConfigPlan,
-    choose_cluster_token,
     config_shell_args,
+    held_cluster_token,
     plan_config_files,
-    read_held_token,
     write_private,
 )
 from .fleet_config import FleetHostTarget, load_fleet_config
@@ -739,25 +738,13 @@ def _token_for(
     for peer in (t for t in token_peers if t.name not in planned):
         peer_ops = ops_factory(peer, ssh_config)
         configs.append((peer_ops, plan_config_files(peer_ops.read, peer.host_home)[0]))
-    return _provision_token(configs)
+    return held_cluster_token(configs, lambda: secrets.token_urlsafe(32))
 
 
 def _planned(
     target: FleetHostTarget, ops: Ops, services: FleetServices | None
 ) -> tuple[Ops, TargetPlan]:
     return ops, plan_target(ops, target, services)
-
-
-def _provision_token(configs: Iterable[tuple[Ops, HostConfigPlan | None]]) -> str:
-    """The cluster token the targets and the other fleet hosts already hold, or a new one."""
-    return choose_cluster_token(
-        (
-            read_held_token(ops, config.token_path)
-            for ops, config in configs
-            if config is not None and config.token_path is not None
-        ),
-        lambda: secrets.token_urlsafe(32),
-    )
 
 
 class _Args(argparse.Namespace):

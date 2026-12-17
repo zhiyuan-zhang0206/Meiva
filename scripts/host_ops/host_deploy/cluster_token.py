@@ -120,6 +120,20 @@ def read_held_token(shell: Shell, path: str) -> str | None:
     return token if _TOKEN.fullmatch(token) else None
 
 
+def held_cluster_token(
+    configs: Iterable[tuple[Shell, HostConfigPlan | None]], mint: Callable[[], str]
+) -> str:
+    """The cluster token the targets and the other fleet hosts already hold, or a new one."""
+    return choose_cluster_token(
+        (
+            read_held_token(shell, config.token_path)
+            for shell, config in configs
+            if config is not None and config.token_path is not None
+        ),
+        mint,
+    )
+
+
 def choose_cluster_token(held: Iterable[str | None], mint: Callable[[], str]) -> str:
     """The one token every target must hold: the one already held, else a freshly minted one."""
     distinct = {token for token in held if token is not None}
