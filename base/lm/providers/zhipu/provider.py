@@ -1,4 +1,4 @@
-"""Zhipu GLM provider plugin for Meiva."""
+"""Zhipu GLM provider for Meiva."""
 
 from __future__ import annotations
 

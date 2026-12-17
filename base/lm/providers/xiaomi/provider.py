@@ -1,4 +1,4 @@
-"""Xiaomi MiMo provider plugin for Meiva."""
+"""Xiaomi MiMo provider for Meiva."""
 
 from __future__ import annotations
 

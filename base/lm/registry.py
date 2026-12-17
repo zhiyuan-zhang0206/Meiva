@@ -253,7 +253,7 @@ def _validate_supersession_links(models: Mapping[str, ModelSpec]) -> None:
         if replacement_id == model_id:
             raise RuntimeError(
                 f"model {model_id!r} lists itself as its own replacement — "
-                "fix superseded_by in its provider plugin register() call"
+                "fix superseded_by in its provider register() call"
             )
         if replacement_id not in models:
             raise RuntimeError(

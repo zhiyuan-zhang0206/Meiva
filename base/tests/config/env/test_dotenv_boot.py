@@ -357,7 +357,7 @@ def test_labeler_boot_without_profile_marker_reads_provider_key_from_env(tmp_pat
     # allowlist — cluster-scope provider keys deliberately NOT forwarded, and no
     # MEIVA_PROCESS_PROFILE marker after the services.supervision.roster.spec opt-out, an earlier task) boots
     # against a unit .env that declares DEEPSEEK_API_KEY; the key must resolve
-    # through the DeepSeek provider plugin's DEEPSEEK_API_KEY environment seam.
+    # through the DeepSeek provider's DEEPSEEK_API_KEY environment seam.
     #
     # This is the regression test for the labeler's RuntimeError('DEEPSEEK_API_KEY
     # not set') retry loop: the .env re-source (F-s4-4 force branch) restores the

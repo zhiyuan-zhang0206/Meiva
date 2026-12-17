@@ -1,4 +1,4 @@
-"""OpenAI provider plugin for Meiva."""
+"""OpenAI provider for Meiva."""
 
 # meiva:note
 # The provider face: how a ``gpt-*`` call is built, and the contributions the plugin declares.

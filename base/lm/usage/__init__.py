@@ -368,7 +368,7 @@ def _usage_snapshot(event: _UsageEvent, priced: CostQuote | None) -> dict[str, f
         cause, missing = _unpriced_cause(event)
         logger.warning(
             "[llm usage] model {model!r} is unpriced ({cause}{missing_text}); declare the rate in "
-            "base/lm/pricing/pricing_catalog_archive.json and the provider plugin price registry, and the "
+            "base/lm/pricing/pricing_catalog_archive.json and the provider price registry, and the "
             "ledger reprices this call at its own time on the next maintenance pass",
             event="llm_usage_unpriced",
             model=event.model,

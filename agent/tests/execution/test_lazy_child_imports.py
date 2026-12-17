@@ -18,7 +18,7 @@
 # - importing `base.lm.registry` (the media-capability data leaf) must not
 #   pull `base.lm.factory` / `base.lm.provider_api`;
 # - the provider-registration surface (`base.lm.provider_api` plus the built-in
-#   provider plugins loaded by `model_catalog`) must stay off
+#   providers loaded by `model_catalog`) must stay off
 #   the LM chat-model stack;
 # - the child's SDK surface (`meiva_builtins.features.exec_surface`) must load the feature
 #   surfaces only — no agent-runtime faces, no `agent.state` / `agent.hooks` / `agent.graph.*`, no
@@ -126,7 +126,7 @@ def test_provider_registration_surface_stays_off_the_lm_stack() -> None:
 def test_loading_provider_plugins_stays_off_the_lm_stack() -> None:
     report = _run_probe("provider_plugin_load")
     assert report["bindings"] != 0, "provider registration did not run — the probe is vacuous"
-    assert report["heavy"] == [], f"provider plugins pulled the LM stack: {report['heavy']}"
+    assert report["heavy"] == [], f"providers pulled the LM stack: {report['heavy']}"
 
 
 def test_graph_reexports_resolve_through_the_lazy_getattr() -> None:

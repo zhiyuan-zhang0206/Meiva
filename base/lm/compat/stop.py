@@ -9,7 +9,7 @@ finish/stop reason — each provider keeps its own key + vocabulary:
   google_genai  -> response_metadata["finish_reason"] (STOP / MAX_TOKENS / SAFETY / RECITATION / ...)
 
 `classify_stop` maps any of them to a provider-agnostic StopCategory, dispatched
-on model_provider. Core pre-declares no vocabularies: provider plugins declare
+on model_provider. Core pre-declares no vocabularies: providers declare
 them through their ProviderBinding, and an unknown provider fails fast.
 """
 
@@ -37,7 +37,7 @@ class StopCategory(enum.Enum):
     CORRUPTED = "corrupted"  # terminal reason missing -> protocol drift / lost final frame
 
 
-# A vocabulary is declared only by a provider plugin's `ProviderBinding.stop_spec`. The key is
+# A vocabulary is declared only by a provider's `ProviderBinding.stop_spec`. The key is
 # the model_provider value a bound client class emits, so one owner declaration covers every
 # binding that reuses that client class.
 class StopSpec(NamedTuple):
@@ -66,7 +66,7 @@ def classify_stop(
 
     Raises:
         ValueError: model_provider is missing or not one build_chat_model emits —
-            its provider plugin must register a terminal-reason vocabulary.
+            its provider must register a terminal-reason vocabulary.
     """
     metadata = message_response_metadata(final_msg) or {}
     provider = metadata.get("model_provider")

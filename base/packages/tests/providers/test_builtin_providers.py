@@ -98,7 +98,7 @@ _REPO_MODEL_VENDORS = {
 def test_repo_model_vendor_vocabulary_is_complete(model_catalog: ModelCatalog) -> None:
     assert {*model_catalog.models, *model_catalog.decision_models} == _REPO_MODEL_VENDORS.keys()
     # meiva:note
-    # The archive rows no plugin overrides. A model retired from a provider plugin keeps its
+    # The archive rows no provider overrides. A model retired from a provider keeps its
     # row here: price history survives the ModelSpec.
     assert set(model_catalog.prices.archive) == {
         "gemini-embedding-2",

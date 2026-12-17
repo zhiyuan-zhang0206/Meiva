@@ -60,7 +60,7 @@ class ThinkingConfig(TypedDict):
     model decide whether to think, with `display` choosing summarized text
     vs signature-only. Only the claude / deepseek branches pass the dict
     through on the wire; every other branch reads `type` and mirrors
-    disabled onto its own switch (the provider plugins own those switches);
+    disabled onto its own switch (the providers own those switches);
     kimi logs a warning instead.
     """
 
@@ -145,7 +145,7 @@ class ProviderRegistrationError(ValueError):
 
 @dataclass(frozen=True)
 class ProviderContribution:
-    """What one provider plugin declares: the dispatch binding, the chat-model rows it owns and
+    """What one provider declares: the dispatch binding, the chat-model rows it owns and
     their live prices. A `provider.py` returns these from `contribute()`
     (`FeatureContributions.providers`); `CatalogBuilder.install` is the only thing that acts on them."""
 
