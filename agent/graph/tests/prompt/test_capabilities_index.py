@@ -320,7 +320,7 @@ def test_building_the_prompt_indexes_installed_skills_and_never_their_bodies() -
 
 
 @pytest.mark.usefixtures("unit_home")
-def test_a_skill_outside_the_registry_is_not_indexed() -> None:
+def test_a_hand_placed_skill_is_indexed() -> None:
     _install_skill("alpha", "Alpha desc", "ALPHA_BODY")
     write_skill(skills_dir(meiva_home()), "stray", "stray", "Hand-copied", body="STRAY_BODY")
 
@@ -334,4 +334,4 @@ def test_a_skill_outside_the_registry_is_not_indexed() -> None:
     )
 
     assert "meiva.skills.alpha" in prompt
-    assert "meiva.skills.stray" not in prompt
+    assert "meiva.skills.stray" in prompt
