@@ -290,7 +290,7 @@ def _install_legacy_aliases(
         )
     )
     node = writes.node
-    if aliases is not None:
+    if aliases is not None and node.node_database.is_file():
         with (
             node.commit_gate,
             read_transaction(node.node_database, timeout_s=node.timeout_s) as probe,
@@ -513,12 +513,18 @@ def _install_membership(
     node = writes.node
     log = node.membership
     offered = verify_configured_membership(log, documents)
-    with node.commit_gate, read_transaction(node.node_database, timeout_s=node.timeout_s) as probe:
-        if _has_tables(probe, "membership_log", "membership_head"):
-            held = log.read(probe)
-            if held is not None and require_membership_prefix(held, documents) == len(documents):
-                _ = offered.require_active(node.local_node)
-                return offered
+    if node.node_database.is_file():
+        with (
+            node.commit_gate,
+            read_transaction(node.node_database, timeout_s=node.timeout_s) as probe,
+        ):
+            if _has_tables(probe, "membership_log", "membership_head"):
+                held = log.read(probe)
+                if held is not None and require_membership_prefix(held, documents) == len(
+                    documents
+                ):
+                    _ = offered.require_active(node.local_node)
+                    return offered
     with (
         node.commit_gate,
         write_transaction(
