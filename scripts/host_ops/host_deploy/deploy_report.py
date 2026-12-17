@@ -11,9 +11,30 @@ from base.host.boundary.untyped import object_of
 from services.agent_runner.host_deploy import read_deploy_status
 
 from .contracts import HostLayout
-from .fleet_config import FleetRolloutResult
+from .fleet_config import FleetRolloutResult, HostRolloutResult
 
-_EXPORTED_KEYS = frozenset({"status", "timings", "prune", "web_unchanged"})
+_EXPORTED_KEYS = frozenset(
+    {
+        "status",
+        "timings",
+        "prune",
+        "bundle_kind",
+        "cache_hits",
+        "changed_paths_count",
+        "restarted_services",
+        "skipped_services",
+        "host_downtime_external_s",
+        "host_downtime_internal_s",
+    }
+)
+_SUMMARY_KEYS = (
+    "bundle_kind",
+    "cache_hits",
+    "restarted_services",
+    "skipped_services",
+    "host_downtime_external_s",
+    "host_downtime_internal_s",
+)
 
 
 def _meta_label(stage: Mapping[str, object]) -> str:
@@ -62,8 +83,25 @@ def render_fleet_timings(result: FleetRolloutResult) -> str:
         blocks.append(f"Controller {result.release_id}: {summary}")
     for host in result.hosts:
         verdict = "ok" if host.ok else "FAILED"
-        blocks.append(render_stage_table(host.stages, title=f"Host {host.name} ({verdict})"))
+        title = f"Host {host.name} ({verdict})"
+        table = render_stage_table(host.stages, title=title)
+        blocks.append(table + "\n" + _host_summary(host))
     return "\n\n".join(blocks)
+
+
+def _fmt_s(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:g}s"
+
+
+def _host_summary(host: HostRolloutResult) -> str:
+    return (
+        f"  bundle={host.bundle_kind or 'n/a'}"
+        f" cache_hits={','.join(host.cache_hits) or '-'}"
+        f" restarted={','.join(host.restarted_services) or '-'}"
+        f" skipped={','.join(host.skipped_services) or '-'}\n"
+        f"  host_downtime: external={_fmt_s(host.host_downtime_external_s)}"
+        f" internal={_fmt_s(host.host_downtime_internal_s)}"
+    )
 
 
 def _read_json_object(path: Path) -> dict[str, object] | None:
@@ -107,4 +145,5 @@ def inspect_release(home: Path, release_id: str) -> tuple[str, dict[str, object]
         header += f"  status={doc.get('status')}  updated_at={doc.get('updated_at')}"
     merged: dict[str, object] = {"release_id": release_id, "stages": stages}
     merged.update({k: v for k, v in (doc or {}).items() if k in _EXPORTED_KEYS})
-    return render_stage_table(stages, title=header) + _prune_line(doc), merged
+    summary = "".join(f"\n  {k}: {doc[k]}" for k in _SUMMARY_KEYS if doc is not None and k in doc)
+    return render_stage_table(stages, title=header) + summary + _prune_line(doc), merged

@@ -28,7 +28,7 @@ Once the source is ready and no reader older-page load is active, an active turn
 whose triggering message is on the timeline (see "A queued message is not work in
 progress" in [deep collapse](deep-collapse.md)) with no group or only a trailing human
 prompt presents the inline
-`PendingLiveActivityWindow` (`Working for Xs` with the `Layers` icon, matching
+`PendingLiveActivityWindow` (`Working for Xs` led by the working ring, matching
 `TurnBlock`'s collapsed header geometry without a disclosure chevron). A real
 work group keeps its expandable `TurnBlock` content and status throughout reads.
 Presentation never clears a run or applies a timeout; source failures release
@@ -44,3 +44,14 @@ when its element is created or its animation name changes, so the spin runs on
 rather than starting over. The store's in-flight flag also covers cold fill and compact-history retention.
 The reader request alone presents the older-page ring. See
 [Timeline history paging](history-paging.md).
+
+## The working ring is not a loading ring
+
+A loading ring waits on a read. Work in progress (an agent running, a live
+turn, an in-progress step, a running shell, sub-agent or schedule) draws the
+working ring instead: `WorkingRing` (`components/ui/working-ring.tsx`), a 15%
+track with a light that brightens over half a turn to its leading edge and
+circles once every 2.7s. Every working ring pins its CSS animation `startTime`
+to `0`, so all of them on the page turn together, including one mounted
+mid-cycle. Under reduced motion it breathes in place, like the loading ring.
+Working states carry no text shimmer; the ring is their one signal.

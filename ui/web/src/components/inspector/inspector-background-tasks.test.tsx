@@ -242,13 +242,13 @@ it("lists active sub-agents without status dots and summarizes why each is activ
   expect(region.querySelectorAll(".bg-sky-500")).toHaveLength(0);
   expect(region.querySelectorAll("button")).toHaveLength(0);
 
-  expect(active.querySelector(".agent-title-working")?.textContent).toBe("#25 · Build checks");
+  expect(active.querySelector('[data-testid="working-ring"]')).not.toBeNull();
   expect(within(active).getByText("Working")).toBeTruthy();
   expect(within(active).getByText("Codex")).toBeTruthy();
   expect(active.querySelectorAll("svg")).toHaveLength(0);
 
   const shelled = screen.getByRole("link", { name: /#12 · Watch logs/ });
-  expect(shelled.querySelector(".agent-title-working")).toBeNull();
+  expect(shelled.querySelector('[data-testid="working-ring"]')).toBeNull();
   expect(within(shelled).getByText("Codex")).toBeTruthy();
   const shellsBadge = within(shelled).getByTitle("2 running shells");
   expect(shellsBadge.querySelector("svg.lucide-square-terminal")).toBeTruthy();
@@ -257,7 +257,7 @@ it("lists active sub-agents without status dots and summarizes why each is activ
   expect(within(shellsBadge).getByText("2 running shells").classList.contains("sr-only")).toBe(true);
 
   const scheduled = screen.getByRole("link", { name: /#31 · Nightly sync/ });
-  expect(scheduled.querySelector(".agent-title-working")).toBeNull();
+  expect(scheduled.querySelector('[data-testid="working-ring"]')).toBeNull();
   expect(within(scheduled).getByText("Meiva")).toBeTruthy();
   const scheduleBadge = within(scheduled).getByTitle("1 active schedule");
   expect(scheduleBadge.querySelector("svg.lucide-clock")).toBeTruthy();
@@ -367,7 +367,7 @@ it("renders read-only harness background work alongside platform items across al
   expect(within(shellsRegion).getAllByRole("button")).toHaveLength(1);
   expect(within(shellsRegion).queryAllByRole("link")).toHaveLength(0);
   const harnessCmdTitle = within(shellsRegion).getByText("pnpm test --watch");
-  expect(harnessCmdTitle.className).toContain("agent-title-working");
+  expect(harnessCmdTitle.closest("li")?.querySelector('[data-testid="working-ring"]')).not.toBeNull();
   expect(harnessCmdTitle.closest("a")).toBeNull();
   expect(harnessCmdTitle.closest("button")).toBeNull();
   expect(within(shellsRegion).getByText("Shell · Antigravity")).toBeTruthy();
@@ -378,7 +378,7 @@ it("renders read-only harness background work alongside platform items across al
   expect(within(workersRegion).getAllByRole("link").map((link) => link.getAttribute("href")))
     .toEqual(["/?agent_id=25"]);
   const harnessWorkerTitle = within(workersRegion).getByText("Codebase Researcher");
-  expect(harnessWorkerTitle.className).toContain("agent-title-working");
+  expect(harnessWorkerTitle.closest("li")?.querySelector('[data-testid="working-ring"]')).not.toBeNull();
   expect(harnessWorkerTitle.closest("a")).toBeNull();
   const harnessWorkerRow = harnessWorkerTitle.closest("li")!;
   const grandchildrenBadge = within(harnessWorkerRow).getByTitle("2 active sub-agents");
