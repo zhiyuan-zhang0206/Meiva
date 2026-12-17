@@ -26,13 +26,7 @@ from base.lm.harness import (
 from base.lm.harness.antigravity import AgySession, AntigravityConfig, resolve_antigravity_cli_model
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig
-from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.session import ClaudeSession
-from base.lm.harness.claude.transcript.output_evidence import (
-    LocatorMiss,
-    capture_claude_record_floor,
-)
-from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.session import BackgroundItem, BackgroundWorkReporting
@@ -89,11 +83,6 @@ _MANAGED_CLAUDE_WORK_TOOLS = (
     "Write",
 )
 type _Session = ClaudeSession | CodexSession | AgySession
-# meiva:note
-# Offered a Claude session whose completed turn left background work running. Returning True takes
-# ownership of the still-open session and of its SDK registration, which the owner closes after the
-# session; returning False lets the turn close both as usual.
-type KeepClaude = Callable[[ClaudeSession, str, ProcessSDKRegistration], bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +201,7 @@ def _agy_sdk_input(
     return entry.with_lead_text(lambda text: f"{instructions}\n\n{text}")
 
 
-def _claude(
+def open_host_claude_session(
     config: HostHarnessConfig, clock: SessionClock, *, fresh: str | None, live_reply: bool
 ) -> ClaudeSession:
     environ = _provider_environment(config)
@@ -382,7 +371,7 @@ class HostAgyResident:
         background: TurnStarted | None = None
         try:
             await self._session.start(resume=self._resume)
-            self._identity = _opened_identity(self._session, self._resume)
+            self._identity = opened_identity(self._session, self._resume)
             self._ready.set()
             async for event in self._session.events():
                 if isinstance(event, SessionFailed):
@@ -535,25 +524,15 @@ async def run_host_turn(
     work: ProviderWorkSteps | None = None,
     steering: ProviderChatSteering | None = None,
     on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
-    keep_claude: KeepClaude | None = None,
 ) -> HostHarnessOutcome:
-    _validate_directories(config)
+    """Run one turn in a provider process opened for it; Claude turns go to the agent's resident."""
+    validate_directories(config)
     if resume is not None:
         _ = _require_session_id(resume)
     drafts = None if draft is None and work is None else ProviderReplyDrafts(config.harness, draft)
     match config.harness:
         case Harness.CLAUDE_CODE:
-            return await _run_claude(
-                config,
-                input,
-                resume,
-                clock,
-                drafts=drafts,
-                work=work,
-                steering=steering,
-                on_session=on_session,
-                keep=keep_claude,
-            )
+            raise ValueError("A Claude Code turn runs in the agent's resident CLI")
         case Harness.CODEX:
             return await _run_session(
                 open_host_codex_session(config, clock, live_reply=draft is not None),
@@ -585,61 +564,11 @@ async def run_host_turn(
             return HostHarnessOutcome("not_submitted", resume, "unsupported owner harness")
 
 
-def _validate_directories(config: HostHarnessConfig) -> None:
+def validate_directories(config: HostHarnessConfig) -> None:
     if config.workspace.resolve(strict=True) != config.workspace or not config.workspace.is_dir():
         raise ValueError("Owner harness workspace must be an existing canonical directory")
     if not config.provider_home.is_dir():
         raise ValueError("Owner harness provider home must be an existing directory")
-
-
-async def _run_claude(
-    config: HostHarnessConfig,
-    input: HarnessInput,
-    resume: str | None,
-    clock: SessionClock,
-    *,
-    drafts: ProviderReplyDrafts | None,
-    work: ProviderWorkSteps | None,
-    steering: ProviderChatSteering | None,
-    on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
-    keep: KeepClaude | None = None,
-) -> HostHarnessOutcome:
-    expected = resume or key_uuid(f"host-session:{input.key}")
-    floor = None
-    if resume is None:
-        record = project_record_path(config.provider_home, config.workspace, expected)
-        if record.exists() or record.is_symlink():
-            return HostHarnessOutcome("unknown", expected, "fresh session already has a record")
-    else:
-        floor = await asyncio.to_thread(
-            capture_claude_record_floor, config.provider_home, config.workspace, resume
-        )
-        if isinstance(floor, LocatorMiss):
-            return HostHarnessOutcome(
-                "unknown", expected, f"unproved resume record: {floor.reason}"
-            )
-    session = _claude(
-        config, clock, fresh=expected if resume is None else None, live_reply=drafts is not None
-    )
-    outcome = await _run_session(
-        session,
-        input,
-        resume,
-        expected,
-        tools=config.tools,
-        drafts=drafts,
-        work=work,
-        observe_claude_rate_limit=config.observe_claude_rate_limit,
-        steering=steering,
-        on_session=on_session,
-        display_to_user=config.display_to_user,
-        keep=keep,
-    )
-    return replace(
-        outcome,
-        record_floor=floor,
-        following=tuple(replace(turn, record_floor=floor) for turn in outcome.following),
-    )
 
 
 async def _run_session(
@@ -656,7 +585,6 @@ async def _run_session(
     steering: ProviderChatSteering | None = None,
     on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
     display_to_user: bool = True,
-    keep: KeepClaude | None = None,
 ) -> HostHarnessOutcome:
     observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
     submitted = False
@@ -676,7 +604,7 @@ async def _run_session(
 
     try:
         await session.start(resume=resume)
-        expected = _opened_identity(session, expected)
+        expected = opened_identity(session, expected)
         if codex_home is not None:
             codex_floor = await _capture_opened_codex(session, codex_home, expected)
         with ExitStack() as tracking:
@@ -706,7 +634,6 @@ async def _run_session(
             session,
             outcome,
             expected,
-            keep,
             registration,
             submitted=submitted,
             codex_floor=codex_floor,
@@ -718,14 +645,11 @@ async def _release_session(
     session: _Session,
     outcome: HostHarnessOutcome,
     expected: str | None,
-    keep: KeepClaude | None,
     registration: ProcessSDKRegistration,
     *,
     submitted: bool,
     codex_floor: CodexRecordFloor | None,
 ) -> HostHarnessOutcome:
-    if _kept(session, outcome, keep, registration):
-        return outcome
     try:
         await session.close()
     except Exception as error:
@@ -738,23 +662,6 @@ async def _release_session(
     return replace(outcome, codex_floor=codex_floor)
 
 
-def _kept(
-    session: _Session,
-    outcome: HostHarnessOutcome,
-    keep: KeepClaude | None,
-    registration: ProcessSDKRegistration,
-) -> bool:
-    if (
-        keep is None
-        or not isinstance(session, ClaudeSession)
-        or outcome.status != "completed"
-        or outcome.session_id is None
-        or not session.background_work()
-    ):
-        return False
-    return keep(session, outcome.session_id, registration)
-
-
 async def _capture_opened_codex(session: _Session, home: Path, expected: str) -> CodexRecordFloor:
     if not isinstance(session, CodexSession) or session.opened_rollout_path is None:
         raise CodexHostRecordError("Codex app-server did not identify the opened rollout")
@@ -763,7 +670,7 @@ async def _capture_opened_codex(session: _Session, home: Path, expected: str) ->
     )
 
 
-def _opened_identity(session: _Session, expected: str | None) -> str:
+def opened_identity(session: _Session, expected: str | None) -> str:
     opened = session.session_id
     if opened is not None:
         if expected is not None and opened != expected:

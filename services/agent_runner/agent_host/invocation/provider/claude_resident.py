@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -14,11 +13,15 @@ from base.lm.harness import (
     TurnOrigin,
     TurnStarted,
 )
+from base.lm.harness.base_session import SessionClock
+from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.transcript.output_evidence import (
+    ClaudeRecordFloor,
     LocatorMiss,
     capture_claude_record_floor,
 )
+from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 
@@ -28,7 +31,13 @@ from .foreground import (
     ObservedHostTurn,
     ProviderChatSteering,
 )
-from .host_turn import interrupt_provider_turn, queued_events
+from .host_turn import (
+    HostHarnessConfig,
+    interrupt_provider_turn,
+    open_host_claude_session,
+    opened_identity,
+    queued_events,
+)
 from .reply_stream import ProviderReplyDrafts
 from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
 from .work_steps import ProviderWorkSteps
@@ -36,7 +45,6 @@ from .work_steps import ProviderWorkSteps
 # meiva:link base/lm/harness/docs/owner-turn.md
 
 RESIDENT_UNAVAILABLE = "Claude resident session is unavailable"
-_IDLE_POLL_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,14 +60,15 @@ type ReportBackground = Callable[[BackgroundReport], Awaitable[None]]
 
 
 # meiva:note
-# A Claude Code CLI keeps the background work it started (an async sub-agent, a background Bash or a
-# Monitor) inside its own process, so a turn that closes the process also kills that work. A session
-# whose completed turn still has background work stays open here instead. The CLI answers each
-# finished task in a turn of its own that no input started; nothing outside this process saw that
-# turn, so its text goes back to the agent as a new system input and the agent's next foreground
-# turn says what matters to the user. A foreground input that arrives meanwhile is delivered to the
-# same process, behind any turn the CLI is running by itself, and proved from the record like any
-# other turn. The session closes once the CLI reports no background work, or at `max_seconds`.
+# The agent's one Claude Code CLI. The agent's first turn opens it and every later turn reuses it:
+# the CLI's background work (a background Bash, an async sub-agent, a Monitor) and its timers
+# (ScheduleWakeup, CronCreate) live inside this process, so a process per turn would stop them.
+# Every foreground input is delivered to it, behind any turn the CLI is running by itself, and proved
+# from the record floor captured before the delivery. The CLI answers finished work and fired timers
+# in turns of its own that no input started; nothing outside this process saw them, so their text
+# goes back to the agent as a new system input. The process ends only when the host closes it
+# (`HostClaudeResidents` holds that policy) or when the CLI dies: a dead CLI ends the resident at
+# once, so its work stops counting and the next input starts a fresh CLI on the same record.
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
 class HostClaudeResident:
     def __init__(
@@ -67,44 +76,73 @@ class HostClaudeResident:
         session: ClaudeSession,
         *,
         session_id: str,
+        fresh: bool,
         generation: int,
+        identity: object,
         provider_home: Path,
         workspace: Path,
-        registration: ProcessSDKRegistration,
         report: ReportBackground,
-        retire: Callable[[HostClaudeResident], Awaitable[None]],
-        max_seconds: float,
+        ended: Callable[[HostClaudeResident], None],
     ) -> None:
         self._session, self.session_id, self.generation = session, session_id, generation
+        self.identity = identity
+        self._fresh = fresh
         self._home, self._workspace = provider_home, workspace
-        self._registration = registration
-        self._report, self._retire, self._max_seconds = report, retire, max_seconds
+        self._report, self._on_end = report, ended
         self._wanted: asyncio.Queue[BridgeEvent] | None = None
         self._own_turns: dict[str, TurnStarted] = {}
         self._changed = asyncio.Event()
+        self._registration = ProcessSDKRegistration()
         self._ended = False
         self._closing = False
 
-    def start(self, tasks: asyncio.TaskGroup) -> None:
+    async def open(self, tasks: asyncio.TaskGroup) -> HostHarnessOutcome | None:
+        """Start the CLI and its reader; an outcome says why no input could be submitted."""
+        try:
+            await self._session.start(resume=None if self._fresh else self.session_id)
+            _ = opened_identity(self._session, self.session_id)
+        except Exception as error:
+            logger.opt(exception=error).warning("Claude resident CLI did not start")
+            self._ended = True
+            return HostHarnessOutcome("not_submitted", self.session_id, type(error).__name__)
         _ = tasks.create_task(self._serve())
-        _ = tasks.create_task(self._watch())
+        return None
 
     @property
     def usable(self) -> bool:
         return not (self._ended or self._closing or self._wanted is not None)
+
+    @property
+    def ended(self) -> bool:
+        return self._ended or self._closing
+
+    @property
+    def in_turn(self) -> bool:
+        return self._wanted is not None or bool(self._own_turns)
+
+    @property
+    def pid(self) -> int | None:
+        return self._session.cli_pid
 
     async def _serve(self) -> None:
         try:
             async for event in self._session.events():
                 await self._route(event)
                 self._changed.set()
+                if isinstance(event, SessionFailed) and event.stream_end is not None:
+                    break
         except Exception:
             logger.opt(exception=True).warning("Resident Claude session stopped")
         finally:
+            dead = not self._closing
             self._ended = True
+            self._own_turns.clear()
             self._changed.set()
             if self._wanted is not None:
                 self._wanted.put_nowait(SessionFailed(error="Resident Claude session stopped"))
+            if dead:
+                logger.warning("Claude resident CLI for session {} ended", self.session_id)
+                self._on_end(self)
 
     async def _route(self, event: BridgeEvent) -> None:
         if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS and not event.keys:
@@ -128,19 +166,6 @@ class HostClaudeResident:
             return
         await self._report(BackgroundReport(self.session_id, floor.offset, text.strip()))
 
-    async def _watch(self) -> None:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._max_seconds
-        while not self._ended:
-            with suppress(TimeoutError):
-                _ = await asyncio.wait_for(self._changed.wait(), timeout=_IDLE_POLL_SECONDS)
-            self._changed.clear()
-            if self._wanted is not None or self._own_turns:
-                continue
-            if not self._session.background_work() or loop.time() >= deadline:
-                break
-        await self._retire(self)
-
     async def turn(
         self,
         input: HarnessInput,
@@ -159,11 +184,18 @@ class HostClaudeResident:
             while self._own_turns and not self._ended:
                 self._changed.clear()
                 _ = await self._changed.wait()
-            floor = await asyncio.to_thread(
-                capture_claude_record_floor, self._home, self._workspace, self.session_id
-            )
-            if self._ended or isinstance(floor, LocatorMiss):
+            if self._ended:
                 return unavailable
+            floor: ClaudeRecordFloor | None = None
+            if not self._fresh:
+                read = await asyncio.to_thread(
+                    capture_claude_record_floor, self._home, self._workspace, self.session_id
+                )
+                if isinstance(read, LocatorMiss):
+                    detail = f"unproved resume record: {read.reason}"
+                    return HostHarnessOutcome("unknown", self.session_id, detail)
+                floor = read
+            self._fresh = False
             outcome = await self._deliver(
                 input, events, tools, drafts, work, steering, observe_claude_rate_limit
             )
@@ -224,12 +256,42 @@ class HostClaudeResident:
         return self._session.close_isolated is True
 
     def schedule_work(self) -> tuple[BackgroundItem, ...]:
-        return () if self._ended or self._closing else self._session.background_work().items
+        return () if self.ended else self._session.background_work().items
 
     def open_work(self) -> tuple[BackgroundItem, ...]:
         """What the CLI still runs, read in any state: closing it now would stop this work."""
         return self._session.background_work().items
 
-    @property
-    def has_background_work(self) -> bool:
-        return not self._ended and bool(self._session.background_work())
+
+def claude_resident(
+    config: HostHarnessConfig,
+    clock: SessionClock,
+    input_key: str,
+    resume: str | None,
+    *,
+    generation: int,
+    identity: object,
+    live_reply: bool,
+    report: ReportBackground,
+    ended: Callable[[HostClaudeResident], None],
+) -> HostClaudeResident | HostHarnessOutcome:
+    """A CLI for `resume`, or for the fresh session `input_key` names; an outcome refuses it."""
+    expected = resume or key_uuid(f"host-session:{input_key}")
+    if resume is None:
+        record = project_record_path(config.provider_home, config.workspace, expected)
+        if record.exists() or record.is_symlink():
+            return HostHarnessOutcome("unknown", expected, "fresh session already has a record")
+    session = open_host_claude_session(
+        config, clock, fresh=expected if resume is None else None, live_reply=live_reply
+    )
+    return HostClaudeResident(
+        session,
+        session_id=expected,
+        fresh=resume is None,
+        generation=generation,
+        identity=identity,
+        provider_home=config.provider_home,
+        workspace=config.workspace,
+        report=report,
+        ended=ended,
+    )
