@@ -26,6 +26,7 @@ from base.lm.harness.antigravity import AgySession
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.transcript.output_evidence import ClaudeRecordFloor
 from base.lm.harness.codex.session import CodexSession
+from base.lm.harness.faults import session_recycle_reason
 
 from .agy_record import AgyTerminalReason
 from .codex_record import CodexRecordFloor
@@ -33,7 +34,9 @@ from .reply_stream import ProviderReplyDrafts
 from .work_steps import ProviderWorkSteps
 
 type _Session = ClaudeSession | CodexSession | AgySession
-type HostHarnessStatus = Literal["completed", "unsealed_stop", "not_submitted", "unknown"]
+type HostHarnessStatus = Literal[
+    "completed", "unsealed_stop", "not_submitted", "auth_failed", "unknown"
+]
 type ClaudeRateLimitObserver = Callable[[RateLimitObserved], Awaitable[None]]
 
 
@@ -270,6 +273,14 @@ def _outcome(
         return HostHarnessOutcome(
             "completed", expected, agy_projection=terminal.record_projection, agy_stop_reason=reason
         )
+    # Refused before any model step ran: nothing executed, so the turn is safely retryable.
+    if (
+        terminal.is_error
+        and not terminal.interrupted
+        and not terminal.steps
+        and session_recycle_reason(terminal) is not None
+    ):
+        return HostHarnessOutcome("auth_failed", expected, "provider authentication failed")
     if terminal.is_error or terminal.interrupted:
         return HostHarnessOutcome("unknown", expected, "provider reported an unsuccessful turn")
     return HostHarnessOutcome("completed", expected, provider_turn_id=observed.provider_turn_id)

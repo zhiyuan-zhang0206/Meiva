@@ -34,6 +34,8 @@ from base.lm.harness.session.transcript.entries import (
     AnyEntry,
     Compaction,
     HumanInput,
+    ToolCall,
+    ToolResult,
     TurnEnd,
 )
 
@@ -181,6 +183,12 @@ class _ParentChain:
     seal_ref: RowRef | None = None
     compacted_messages: frozenset[str] | None = None
     awaiting_compact_summary: bool = False
+    calls: dict[str, str] = field(default_factory=dict[str, str])
+
+    def advance(self, uuid: str, entries: Sequence[AnyEntry]) -> None:
+        self.tip = uuid
+        self.ancestors.add(uuid)
+        self.calls.update({e.call_id: uuid for e in entries if isinstance(e, ToolCall)})
 
 
 def _segment(
@@ -309,8 +317,7 @@ def _observe(
         return False
     if not _observe_block(chain, fields, message_id):
         return False
-    chain.tip = uuid
-    chain.ancestors.add(uuid)
+    chain.advance(uuid, entries)
     if _new_assistant_message_after_seal(chain, fields, message_id):
         return False
     if not _admitted_after_seal(chain, fields, entries, message_id):
@@ -354,7 +361,9 @@ def _observe_parent(
 ) -> bool:
     if len(entries) == 1 and isinstance(entries[0], Compaction):
         return _open_compaction(chain, fields, session, uuid)
-    if not _extends_tip(chain, fields, session, uuid):
+    if not _extends_tip(chain, fields, session, uuid) and not _answers_parallel_call(
+        chain, fields, entries, session, uuid
+    ):
         return False
     if fields.get("isCompactSummary") is True:
         if not chain.awaiting_compact_summary or not _compact_summary(fields, entries):
@@ -362,6 +371,26 @@ def _observe_parent(
         chain.awaiting_compact_summary = False
     return not chain.awaiting_compact_summary or (
         fields.get("type") == "attachment" and not entries
+    )
+
+
+# Parallel tool calls are written as a chain of assistant rows, and each result files under the row
+# that carried its call, so a result's parent is an earlier row of the chain rather than the tip.
+def _answers_parallel_call(
+    chain: _ParentChain,
+    fields: Mapping[str, object],
+    entries: Sequence[AnyEntry],
+    session: str,
+    uuid: str,
+) -> bool:
+    return (
+        bool(entries)
+        and _new_main_row(chain, fields, session, uuid)
+        and all(
+            isinstance(entry, ToolResult)
+            and chain.calls.get(entry.call_id) == fields.get("parentUuid")
+            for entry in entries
+        )
     )
 
 

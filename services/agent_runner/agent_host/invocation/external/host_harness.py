@@ -208,7 +208,9 @@ class HostHarnessAdapter:
         )
         work = self._work_observer(request, on_work_step)
         result = await self._invoke(request, config, prompt, resume, draft=draft, work=work)
-        if result.status == "not_submitted":
+        if result.status == "auth_failed":
+            logger.warning("Provider authentication failed; the turn failed as not submitted")
+        if result.status in ("not_submitted", "auth_failed"):
             raise HostTurnNotSubmittedError(result.detail or "Provider startup failed")
         if result.status == "unsealed_stop":
             detail = "Antigravity stopped without a verifiable native projection"
@@ -452,7 +454,7 @@ class HostHarnessAdapter:
             work=work,
             steering=self._steering(request, config),
         )
-        if result.status == "not_submitted":
+        if result.status in ("not_submitted", "auth_failed"):
             await self.retire(agent)
         return result
 

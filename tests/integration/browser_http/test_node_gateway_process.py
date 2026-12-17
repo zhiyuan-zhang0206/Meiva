@@ -526,7 +526,7 @@ async def test_node_gateway_works_with_peer_interface_absent(
     ).read_text(encoding="utf-8")
 
 
-async def test_owner_shutdown_drains_active_turn_without_picking_up_queued_input(
+async def test_owner_shutdown_interrupts_active_turn_and_its_steered_input(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
@@ -570,10 +570,15 @@ async def test_owner_shutdown_drains_active_turn_without_picking_up_queued_input
 
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with read_transaction(database, timeout_s=2) as conn:
-        states = conn.execute("SELECT inbox_id, status FROM host_turns ORDER BY inbox_id")
+        # A stop cancels the running turn (the drain is the operator quiesce before a restart, not
+        # SIGTERM). The queued message was steered into that turn, so it settles with it as
+        # interrupted rather than being left reconciliation_required, which would block the lane.
+        states = conn.execute(
+            "SELECT inbox_id, status, failure_reason FROM host_turns ORDER BY inbox_id"
+        )
         assert states.fetchall() == [
-            (first["inbox_id"], "completed"),
-            (queued["inbox_id"], "completed"),
+            (first["inbox_id"], "failed", "interrupted"),
+            (queued["inbox_id"], "failed", "interrupted"),
         ]
         assert conn.execute(
             "SELECT COUNT(*) FROM host_inbox WHERE id = ?", (queued["inbox_id"],)

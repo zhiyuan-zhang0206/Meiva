@@ -5,7 +5,6 @@ import os
 import plistlib
 import shlex
 import subprocess
-import sys
 from pathlib import Path
 from typing import override
 
@@ -290,7 +289,7 @@ def _assert_services_restored(calls: str) -> None:
     assert lines[-1].endswith("io.meiva.host.mini")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="cutover.sh uses BSD mv -h and launchctl")
+@pytest.mark.requires_host("darwin")
 def test_failed_healthz_rolls_back_entrypoints_plists_and_services(tmp_path: Path) -> None:
     agents = tmp_path / "Library" / "LaunchAgents"
     _legacy_browser(agents)
@@ -344,7 +343,7 @@ def test_web_check_is_rendered_with_single_braces(tmp_path: Path) -> None:
     assert "{{" not in script.replace("${{", "")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="cutover.sh uses BSD mv -h and launchctl")
+@pytest.mark.requires_host("darwin")
 def test_healthy_cutover_succeeds_and_failed_one_reloads_unchanged_services(
     tmp_path: Path,
 ) -> None:
