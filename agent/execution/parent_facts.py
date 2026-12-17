@@ -19,5 +19,6 @@ class ParentFacts:
     executable: str
     source_root: Path | None
     editable_roots: tuple[Path, ...]
+    node: str
     browser_authority: BrowserAuthority | None = None
     host_sdk: HostExecAttachment | None = None

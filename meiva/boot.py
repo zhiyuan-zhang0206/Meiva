@@ -92,10 +92,17 @@ class ClientInputs:
     def launched(cls, clock: Clock) -> ClientInputs:
         from base.telemetry.host_telemetry import DEFAULT_OTEL_ENDPOINT
 
+        return cls.exporting_to(clock, DEFAULT_OTEL_ENDPOINT)
+
+    # meiva:note
+    # A launched process whose launcher named the collector: `None` is the launcher saying export
+    # is off, so the pipeline sends nothing.
+    @classmethod
+    def exporting_to(cls, clock: Clock, otlp_endpoint: str | None) -> ClientInputs:
         return cls(
             now=clock.now,
-            otlp_enabled=lambda: True,
-            otlp_endpoint=lambda: DEFAULT_OTEL_ENDPOINT,
+            otlp_enabled=lambda: otlp_endpoint is not None,
+            otlp_endpoint=lambda: otlp_endpoint or "",
             mcp_connect_timeout_seconds=lambda: MCP_CONNECT_TIMEOUT_SECONDS,
         )
 

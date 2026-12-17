@@ -21,7 +21,6 @@ from agent.graph.exec._result import (
 )
 from base.agents.messages.inbound import InterruptReason
 from base.agents.messages.kwargs import ExecStatus
-from base.host.env.agent_env import AGENT_CONFIG_OVERLAY_ENV
 
 
 def test_a_finished_run_continues_the_turn() -> None:
@@ -179,17 +178,12 @@ def _parent(
         executable="/source/.venv/bin/python",
         source_root=source_root,
         editable_roots=(),
+        node="test-node",
     )
 
 
-def _plan(parent: ParentFacts, tmp_path: Path, **overlays: dict[str, object]):
-    return plan_child_launch(
-        parent,
-        None,
-        tmp_path / "request",
-        tmp_path / "result",
-        config_overlay=overlays.get("config_overlay"),
-    )
+def _plan(parent: ParentFacts, tmp_path: Path):
+    return plan_child_launch(parent, None, tmp_path / "request", tmp_path / "result")
 
 
 def test_the_child_is_a_fresh_isolated_interpreter_in_the_parents_directory(
@@ -217,7 +211,6 @@ def test_the_child_environment_names_the_envelopes_and_the_agent(tmp_path: Path)
         424242,
         tmp_path / "request",
         tmp_path / "result",
-        config_overlay=None,
     )
 
     assert launch.env["MEIVA_AGENT_ID"] == "424242"
@@ -226,20 +219,3 @@ def test_the_child_environment_names_the_envelopes_and_the_agent(tmp_path: Path)
     assert launch.env["MEIVA_EXEC_RESULT_FILE"] == str(tmp_path / "result")
     assert launch.env["PATH"] == "/bin"
     assert parent.environ == {"VIRTUAL_ENV": "/source/.venv", "PATH": "/bin"}
-
-
-def test_only_this_agents_explicit_config_maps_ride_the_environment(tmp_path: Path) -> None:
-    ambient = {
-        AGENT_CONFIG_OVERLAY_ENV: '{"llm_model": "another-agents-pin"}',
-    }
-    parent = _parent(cwd=tmp_path, source_root=None, environ=ambient)
-
-    unbound = _plan(parent, tmp_path)
-    bound = _plan(
-        parent,
-        tmp_path,
-        config_overlay={"llm_model": "pinned", "a": 1},
-    )
-
-    assert AGENT_CONFIG_OVERLAY_ENV not in unbound.env
-    assert bound.env[AGENT_CONFIG_OVERLAY_ENV] == '{"a": 1, "llm_model": "pinned"}'

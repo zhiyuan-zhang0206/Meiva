@@ -166,7 +166,7 @@ _NO_AGENT_CONTEXT = {
 
 
 def _craft_stateful_envelope(tmp_path: Path) -> Path:
-    """A v1 request envelope carrying a typed state snapshot."""
+    """A v2 request envelope carrying a typed state snapshot."""
     import base64
 
     from agent.execution.protocol import dumps_typed
@@ -176,11 +176,12 @@ def _craft_stateful_envelope(tmp_path: Path) -> Path:
     req.write_text(
         json.dumps(
             {
-                "v": 1,
+                "v": 2,
                 "code": "pass",
                 "agent_id": None,
                 "context": _NO_AGENT_CONTEXT,
                 "timeout_s": 1.0,
+                "launch": {"machine": "probe-node", "otlp_endpoint": None, "settings": {}},
                 "state_tag": tag,
                 "state_b64": base64.b64encode(blob).decode("ascii"),
             }

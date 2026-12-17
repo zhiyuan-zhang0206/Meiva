@@ -28,6 +28,7 @@ from agent.execution.protocol import (
     REQUEST_VERSION,
     RESULT_VERSION,
     STALE_FILE_AGE_S,
+    ExecLaunch,
     ResultPayload,
     dumps_typed,
     loads_typed,
@@ -46,7 +47,7 @@ from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva.tests.fixtures.pin_agent import exec_context
+from meiva.tests.fixtures.pin_agent import exec_context, exec_launch
 
 _NOW = datetime(2026, 10, 27, 12, 0, tzinfo=UTC)
 
@@ -142,6 +143,7 @@ def test_request_envelope_round_trip(tmp_path: Path) -> None:
         timeout_s=300.0,
         state=state,
         incarnation=None,
+        launch=exec_launch(),
     )
     payload = read_request(path)
     assert payload.code == "print('hi')"
@@ -178,6 +180,7 @@ def test_request_envelope_transfers_emit_size_and_serialize_time(
                 timeout_s=1.0,
                 state=_make_state_dump(),
                 incarnation=None,
+                launch=exec_launch(),
             )
             read_request(path)
     finally:
@@ -203,6 +206,7 @@ def test_request_envelope_without_state(tmp_path: Path) -> None:
         timeout_s=0.0,
         state=None,
         incarnation=None,
+        launch=exec_launch(),
     )
     payload = read_request(path)
     assert payload.agent_id is None
@@ -210,6 +214,41 @@ def test_request_envelope_without_state(tmp_path: Path) -> None:
     # no state keys in the raw JSON
     raw = _load_json(path.read_text(encoding="utf-8"))
     assert "state_b64" not in raw
+
+
+def test_request_envelope_carries_the_launch_block(tmp_path: Path) -> None:
+    launch = ExecLaunch(
+        machine="node-a", otlp_endpoint="http://127.0.0.1:4318", settings={"llm_model": "m"}
+    )
+    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    write_request(
+        path,
+        code="x = 1",
+        context=_context_description(7),
+        timeout_s=1.0,
+        state=None,
+        incarnation=None,
+        launch=launch,
+    )
+    assert read_request(path).launch == launch
+
+
+def test_request_envelope_without_a_launch_block_is_refused(tmp_path: Path) -> None:
+    path = make_request_path(tmp_path, agent_id=7, request_id=UUID(int=1))
+    write_request(
+        path,
+        code="x = 1",
+        context=_context_description(7),
+        timeout_s=1.0,
+        state=None,
+        incarnation=None,
+        launch=exec_launch(),
+    )
+    raw = _load_json(path.read_text(encoding="utf-8"))
+    del raw["launch"]
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(TypeError, match="launch"):
+        read_request(path)
 
 
 def test_request_envelope_rejects_version_drift(tmp_path: Path) -> None:
@@ -221,6 +260,7 @@ def test_request_envelope_rejects_version_drift(tmp_path: Path) -> None:
         timeout_s=1.0,
         state=None,
         incarnation=None,
+        launch=exec_launch(),
     )
     raw = _load_json(path.read_text(encoding="utf-8"))
     raw["v"] = REQUEST_VERSION + 99
@@ -302,6 +342,7 @@ def test_envelope_files_are_owner_only(tmp_path: Path) -> None:
         timeout_s=1.0,
         state=None,
         incarnation=None,
+        launch=exec_launch(),
     )
     result = make_result_path(tmp_path, agent_id=7, result_id=UUID(int=2))
     write_result(result, ResultPayload(kind="done"))
@@ -374,6 +415,7 @@ def test_failed_envelope_write_leaves_nothing_at_the_destination(tmp_path: Path)
             timeout_s=1.0,
             state=None,
             incarnation=None,
+            launch=exec_launch(),
         )
 
     assert path.is_dir() and list(path.iterdir()) == []
@@ -392,6 +434,7 @@ def test_envelope_write_commits_the_full_bytes_and_a_second_write_replaces_them(
         timeout_s=1.0,
         state=None,
         incarnation=None,
+        launch=exec_launch(),
     )
     first = path.read_text(encoding="utf-8")
 
@@ -402,6 +445,7 @@ def test_envelope_write_commits_the_full_bytes_and_a_second_write_replaces_them(
         timeout_s=2.0,
         state=None,
         incarnation=None,
+        launch=exec_launch(),
     )
 
     assert json.loads(path.read_text(encoding="utf-8"))["code"] == "x = 2"
@@ -438,6 +482,7 @@ def test_size_ceiling_enforced(tmp_path: Path) -> None:
         timeout_s=1.0,
         state=None,
         incarnation=None,
+        launch=exec_launch(),
     )
     path.write_bytes(b"x" * (MAX_ENVELOPE_BYTES + 1))
     with pytest.raises(ValueError, match=r"ceiling.*compact the conversation"):

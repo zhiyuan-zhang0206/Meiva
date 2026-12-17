@@ -17,9 +17,14 @@ __all__ = ["TraceConfig", "TraceSettings"]
 # meiva:note
 # The observability fields recording reads (`ObservabilitySettings` has them all).
 class TraceSettings(Protocol):
-    trace_enabled: bool
-    trace_strip_content: bool
-    telemetry_otlp_endpoint: str
+    @property
+    def trace_enabled(self) -> bool: ...
+
+    @property
+    def trace_strip_content(self) -> bool: ...
+
+    @property
+    def telemetry_otlp_endpoint(self) -> str: ...
 
 
 # meiva:note

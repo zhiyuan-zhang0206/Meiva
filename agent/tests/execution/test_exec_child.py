@@ -23,7 +23,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.log.tests.log_records import LogRecords
 from base.native_process.tests.host_pipe import live_host_control
-from meiva.tests.fixtures.pin_agent import exec_context
+from meiva.tests.fixtures.pin_agent import exec_context, exec_launch
 
 AGENT_ID = 424242
 
@@ -33,7 +33,6 @@ def child_env(
     request_path: Path,
     result_path: Path,
     *,
-    config_overlay: dict[str, object] | None = None,
     launcher_env: dict[str, str] | None = None,
 ) -> dict[str, str]:
     env = (os.environ if launcher_env is None else launcher_env).copy()
@@ -47,8 +46,6 @@ def child_env(
             "MEIVA_EXEC_WATCHDOG_MARGIN_S": "0.5",
         }
     )
-    if config_overlay is not None:
-        env["MEIVA_AGENT_CONFIG_OVERLAY"] = json.dumps(config_overlay, sort_keys=True)
     return env
 
 
@@ -75,6 +72,7 @@ def spawn_real_child(
             timeout_s=timeout_s,
             state=state,
             incarnation=None,
+            launch=exec_launch(config_overlay),
         )
     with live_host_control() as stdin:
         proc = subprocess.run(
@@ -86,7 +84,6 @@ def spawn_real_child(
                 tmp_path,
                 request_path,
                 result_path,
-                config_overlay=config_overlay,
                 launcher_env=launcher_env,
             ),
             timeout=120,
@@ -121,6 +118,17 @@ def test_child_context_matches_the_hosts_context(tmp_path: Path) -> None:
     assert read_result(result).kind == "done"
     seen = object_of(json.loads, proc.stdout.strip().splitlines()[-1])
     assert seen == [AGENT_ID, True, "schedule:3", True, [AGENT_ID] * 3]
+
+
+def test_child_machine_is_the_one_the_launch_block_names(tmp_path: Path) -> None:
+    code = (
+        "from meiva.sdk_surface import process_context\n"
+        "print(process_context.current_context().require_machine().name())\n"
+    )
+    proc, _request, result = spawn_real_child(tmp_path, code)
+    assert proc.returncode == 0, proc.stderr
+    assert read_result(result).kind == "done"
+    assert proc.stdout.strip().splitlines()[-1] == "test-node"
 
 
 def test_child_sdk_call_tally_reports_real_executions(tmp_path: Path) -> None:
@@ -477,14 +485,13 @@ def test_child_watchdog_hard_exits_124(tmp_path: Path) -> None:
     assert not result.exists()
 
 
-def test_child_applies_overlay_framework_and_pops_env(tmp_path: Path) -> None:
+def test_child_applies_overlay_framework(tmp_path: Path) -> None:
     proc, _request, result = spawn_real_child(
         tmp_path,
         (
             "from meiva.sdk_surface.settings import agent_model, agent_setting\n"
             "print(agent_model())\n"
             "print(agent_setting('llm_stream_ttft_timeout_seconds'))\n"
-            "import os\nprint(os.environ.get('MEIVA_AGENT_CONFIG_OVERLAY', 'GONE'))\n"
         ),
         config_overlay={"llm_model": "deepseek-v4-pro", "llm_stream_ttft_timeout_seconds": 3.0},
     )
@@ -493,7 +500,6 @@ def test_child_applies_overlay_framework_and_pops_env(tmp_path: Path) -> None:
     assert payload.kind == "done"
     assert "deepseek-v4-pro" in proc.stdout
     assert "3.0" in proc.stdout
-    assert "GONE" in proc.stdout
 
 
 def test_child_applies_per_agent_sdk_disable_from_the_framework_overlay(tmp_path: Path) -> None:
