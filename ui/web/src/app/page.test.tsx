@@ -804,3 +804,15 @@ it("stacks timeline, steps, pending and composer top to bottom, with steps in fl
   expect(slot.className).not.toMatch(/\bfixed\b/);
   expect(screen.getByTestId("composer-dock-slot").parentElement).toBe(surface);
 });
+
+it("keeps steps clear of the dock overhang that pending messages and questions float above the composer", () => {
+  const offsetHeight = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.testid === "composer-bottom-dock" ? 150 : this.dataset.testid === "composer-dock-slot" ? 100 : 0;
+  });
+  try {
+    renderStepsHome(true);
+    expect(screen.getByTestId("agent-steps-slot").style.marginBottom).toBe("50px");
+  } finally {
+    offsetHeight.mockRestore();
+  }
+});
