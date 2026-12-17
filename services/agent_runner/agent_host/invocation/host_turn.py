@@ -293,11 +293,7 @@ class HostTurnExecutor:
         generation: int | None = None,
         authorize: HostScopeCheck | None = None,
     ) -> HostTurnRecord:
-        """Cancel one turn; `generation`, when a caller pins one, must still be the current one.
-
-        Without a pin the turn must belong to the current placement: a turn claimed under a
-        superseded placement is refused rather than asking the caller for a generation.
-        """
+        """Cancel a turn of the current placement; an optional pinned `generation` must match it."""
         with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
             conn,
             state,
