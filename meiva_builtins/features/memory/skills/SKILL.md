@@ -23,7 +23,7 @@ arbiter or steward role. Follow the role and scope supplied by the current task.
   `Consolidation` -> `Prune & Index`), then follow only the single-box, arbiter,
   or steward procedure matching this deployment and the explicitly assigned role.
   Stewards publish local work via worktree PRs; arbiters run Dream consolidation,
-  merge validated PRs, and verify search refresh.
+  merge validated PRs, and verify the merged notes.
 - Only when acting as the assigned Memory Arbiter, read
   [the arbiter role guide](reference/arbiter-role.md) for Dream consolidation,
   health checks, workspace-note curation, schedules, and collaboration
@@ -33,7 +33,7 @@ During Meiva Dream consolidation, run `validate.py`, enrich OKF metadata, and
 rebuild indexes. Working agents write pure Markdown with zero write-time
 validation or frontmatter burden. Large source material belongs in the Vault
 with a searchable pointer. A successful commit or merge does not prove
-the gateway search index was refreshed. Preserve the user's existing authority
+search finds the note. Preserve the user's existing authority
 for writes, messages, schedules, and maintenance.
 
 ## Vault paths and source references

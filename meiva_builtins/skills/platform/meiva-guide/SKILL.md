@@ -30,8 +30,8 @@ The root is a map; load the relevant sub-skill for the task.
 
 **Shared Memory.** Meiva's agents keep a shared Markdown knowledge pool
 (conventions, incident lessons, machine facts, user rulings) at
-`$MEIVA_HOME/vault/memory/` (default `~/.meiva`), searchable with
-`meiva memory search "<query>"`. Read it before work on Meiva operations,
+`$MEIVA_HOME/vault/memory/` (default `~/.meiva`), searchable with `rg`
+(a Meiva agent also has `meiva.memory.search(query)`). Read it before work on Meiva operations,
 a machine, or a past decision. An external agent **never writes it, and never
 runs a command that changes it, without the user's explicit approval**; propose
 the note to the user instead. See [memory](memory/SKILL.md).

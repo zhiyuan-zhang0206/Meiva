@@ -22,6 +22,7 @@ from base.host.boundary.options import options
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.net.auth import bearer_header
 from base.paths.home import home_from_env
+from cli.database.host_node import host_config_in, host_home
 
 from .node_questions import AnswerOptions, QuestionsOptions, answer_questions, print_questions
 
@@ -261,31 +262,18 @@ def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
 def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Path) -> list[str]:
     if "--host-config" in {arg.partition("=")[0] for arg in argv[2:]}:
         return argv
-    home = env.get("MEIVA_NODE_HOME")
-    if home:
-        path = Path(home).expanduser()
-    elif (user_home / ".meiva/host").is_dir() or not (user_home / ".meiva-node").is_dir():
-        path = user_home / ".meiva/host"
-    else:
-        path = user_home / ".meiva-node"
-    return [*argv, "--host-config", str(_host_config_in(path))]
-
-
-def _host_config_in(home: Path) -> Path:
-    """host.json, or the legacy node.json while only that exists."""
-    canonical = home / "host.json"
-    legacy = home / "node.json"
-    return canonical if canonical.exists() or not legacy.exists() else legacy
+    path = host_home(env, user_home=user_home)
+    return [*argv, "--host-config", str(host_config_in(path))]
 
 
 def readable_host_config(path: Path) -> Path:
     path = path.expanduser()
     if path.name != "host.json" or path.exists():
         return path
-    found = _host_config_in(path.parent)
+    found = host_config_in(path.parent)
     legacy_home = Path("~/.meiva-node").expanduser()
     if not found.exists() and path.parent == Path("~/.meiva/host").expanduser():
-        return _host_config_in(legacy_home)
+        return host_config_in(legacy_home)
     return found
 
 

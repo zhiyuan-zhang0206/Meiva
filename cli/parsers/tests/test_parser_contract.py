@@ -15,7 +15,7 @@ from cli.parsers import build_parser, command_options, parse_args
 @pytest.mark.parametrize(
     "argv",
     [
-        ["memory", "search", "text"],
+        ["mcp", "remove", "text"],
         ["agents", "--node-config", "node.json", "timeline", "7"],
         ["agents", "configure", "7", "--model", "m"],
     ],
@@ -43,8 +43,8 @@ def test_help_and_errors_keep_argparse_output(
 
 
 def test_the_arguments_are_the_ones_the_caller_names() -> None:
-    args = parse_args(["memory", "search", "text", "--limit", "8"])
-    assert args.query == "text" and args.limit == 8
+    args = parse_args(["mcp", "remove", "text"])
+    assert args.name == "text"
 
 
 def test_options_keep_command_paths_and_fresh_snapshots() -> None:

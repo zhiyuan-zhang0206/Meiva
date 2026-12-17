@@ -2,11 +2,11 @@
 
 ## What it is
 
-`meiva_builtins/features/memory/skills/consolidation/SKILL.md` (loaded name `meiva.skills.meiva_memory.consolidation`, a sub-skill of [meiva_memory root skill](../README.md)): the consolidation process for the shared memory notes (`meiva.memory.SHARED_PATH`, inside the Vault git repo). During the day agents write notes into the working tree; on trigger they are merged to keep the pool committed / pushed / searchable. git / gh / refresh operations are all wrapped in the `meiva memory` CLI — the agent only runs one command per step.
+`meiva_builtins/features/memory/skills/consolidation/SKILL.md` (loaded name `meiva.skills.meiva_memory.consolidation`, a sub-skill of [meiva_memory root skill](../README.md)): the consolidation process for the shared memory notes (`meiva.memory.SHARED_PATH`, inside the Vault git repo). During the day agents write notes into the working tree; on trigger they are merged to keep the pool committed / pushed / searchable. git / gh operations are all wrapped in the `meiva memory` CLI — the agent only runs one command per step.
 
 ## Role naming (2026-08-01)
 
-- **Memory Arbiter** = the cluster-level administrator agent (the old "Memory Steward" name). It runs the arbiter flow: merge all machine PRs, resolve conflicts, curate, refresh.
+- **Memory Arbiter** = the cluster-level administrator agent (the old "Memory Steward" name). It runs the arbiter flow: merge all machine PRs, resolve conflicts, curate.
 - **per-machine Steward** = the local role on each machine. It runs `skills/scripts/steward.py`: local sync + PR creation. It never merges.
 - CLI verb names are unchanged: `arbiter` == the Arbiter's command; `steward` == the per-machine Steward's command.
 
@@ -27,16 +27,16 @@ Each full consolidation runs four phases inside an isolated git worktree (`git -
 1. **Phase 1 (Orientation)**: Scan `MEMORY.md` and directory `index.md` files to map topic layout and size budgets.
 2. **Phase 2 (Gather Signal)**: Run `skills/consolidation/scripts/dream_gather.py` to intersect optional note body file links against repository file trees and recent git commits, flag expired `stale_after` and aging `verified` dates, and identify pool churn/conflict hotspots; collect three incremental signals — (a) recent session transcripts (`USER_INPUT` corrections and rulings), (b) generalized World Truth Probes (multi-repo paths/symbols/contracts, cluster DB agent roles and recent activity and schedule states, host environment and `<!-- fact-check: ... -->`), and (c) per-agent `workspaces/*/memory/` notes.
 3. **Phase 3 (Consolidation)**: Enforce one dateless canonical file per rule/topic slot, overwrite canonical state in place when rulings or world truth change, `git rm` superseded/expired date-suffixed fragments, populate/refresh Dream OKF provenance and lifecycle fields (`description`, `verified`, `stale_after`) on canonical notes, and convert relative time words to explicit `YYYY-MM-DD` dates.
-4. **Phase 4 (Prune & Index)**: Keep `MEMORY.md` conflict-free and concise, run `rebuild_memory_index.py` + `validate.py`, land via PR, clean up the temporary worktree, and run `meiva memory refresh`.
+4. **Phase 4 (Prune & Index)**: Keep `MEMORY.md` conflict-free and concise, run `rebuild_memory_index.py` + `validate.py`, land via PR, clean up the temporary worktree.
 
 ## Three Deployment Topologies
 
 - **Single box** (default): sole consolidator, checkout directly tracks `main`.
   Remote-backed pools use `scripts/consolidate.py`. A local-only pool has no
-  remote and uses a local git commit followed by `meiva memory refresh`; the
+  remote and uses a local git commit; the
   wrapper unconditionally pushes and has no `MEIVA_MEMORY_KEEP_LOCAL` switch.
   A daily schedule is created only for authorized ongoing maintenance.
-- **Arbiter / arbiter** (multi-host, one resident machine — the Memory Arbiter agent): holds the schedule; each round spawns a per-machine Steward for each machine (or the machines run resident stewards), waits for PR readiness, `skills/scripts/arbiter_merge.py` squash-merges each one, `meiva memory refresh` updates the gateway checkout (the indexer processes changes on its next patrol), notifies stewards to rebase, re-curates `MEMORY.md` (16000 character cap ≈ 200 lines index (Claude Code auto-memory scale), enforced by pre-commit hook).
+- **Arbiter / arbiter** (multi-host, one resident machine — the Memory Arbiter agent): holds the schedule; each round spawns a per-machine Steward for each machine (or the machines run resident stewards), waits for PR readiness, `skills/scripts/arbiter_merge.py` squash-merges each one, notifies stewards to rebase, re-curates `MEMORY.md` (16000 character cap ≈ 200 lines index (Claude Code auto-memory scale), enforced by pre-commit hook).
 - **per-machine Steward** (multi-host, one per machine): `skills/scripts/steward.py` one-step creation of missing directory indexes (existing introductions are preserved) and rebuild of root `MEMORY.md` pointers (`gen_indexes.py`, `rebuild_memory_index.py`; agents write notes with `meiva.files`, so no writer maintains them) + commit + push + create PR, reports to the Arbiter then idles (or stays resident as a scheduler with the 1–5 min trigger watch), upon receiving "rebase now" rebases and ends the turn.
 
 ## Content Discipline
@@ -52,4 +52,4 @@ Topic directories are shared, `machines/<name>/` holds per-machine notes; `MEMOR
 
 - [Meiva Memory Skills](../README.md) — shared-memory entrypoint and assigned-role references
 - [meiva.memory — Long-term Memory Pool (Feature Provided)](../../docs/memory-api.md) — the `meiva.memory` pool itself being operated on
-- [Memory Indexer](../../../../../services/docs/gateway_side/memory_indexer/memory_indexer.md) — the patrol that re-embeds what `meiva memory refresh` fast-forwards
+- [Memory Indexer](../../../../../services/docs/gateway_side/memory_indexer/memory_indexer.md) — the patrol that re-embeds the changed notes

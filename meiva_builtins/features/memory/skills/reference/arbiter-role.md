@@ -42,7 +42,7 @@ The consolidation pipeline fires on **any** of these triggers — the principle 
 trigger only costs a cheap commit**.
 
 1. **Scheduled** (daily `04:00` via built-in schedule `memory-arbiter`, `schedules/memory-steward-schedule.py`):
-   the Arbiter runs the full four-phase **Meiva Dream** consolidation inside an isolated git worktree, opens and squash-merges the PR once `validate` is green, merges qualifying review PRs, and refreshes the gateway checkout for the next indexer patrol.
+   the Arbiter runs the full four-phase **Meiva Dream** consolidation inside an isolated git worktree, opens and squash-merges the PR once `validate` is green, merges qualifying review PRs.
 2. **High-frequency watch** (per-machine Steward, resident or polled every
    1–5 minutes): if
    - more than **10 memory files** changed since the last sync, **or**
@@ -182,12 +182,6 @@ cd "$W"
    - Merge any remaining open review PRs whose `validate` check is green and whose
      author is not the merger, writing the collector snapshot (each face's HEAD +
      dirty count) into the PR body first.
-   - **Refresh the gateway checkout after the merge**: `meiva memory refresh` (or via
-     `scripts/arbiter_merge.py --apply`, which bundles the refresh). Without this
-     step the gateway checkout — and therefore semantic search — stays at the last
-     refreshed snapshot while `main` keeps moving. Indexing follows on the next
-     indexer patrol; verify search after that pass. The CLI exits non-zero when the
-     refresh fails; treat that as an alert and retry, don't move on.
 
 For the single-box, local-only, and multi-machine procedures, see
 `meiva.skills.meiva_memory.consolidation`.
@@ -203,10 +197,6 @@ Check items:
 - **World-Truth Drift & Stale Content**: run World Truth Probes (repo paths/symbols, agent roles and recent activity, schedule triggers, `<!-- fact-check: <cmd> -->`) → update drifted notes in place or `git rm` obsolete rulings
 - **Index Consistency**: `python3 validate.py` (and the pre-commit hook) reports pointers to missing files, duplicate pointers, and orphaned root notes / top-level directories; fix them and rebuild `MEMORY.md` pointers
 - **Directory Structure** (hard rules, from `validate.py` — never skip): every directory holds at most **20 md notes** and at most **20 subdirectories**. Depth is deliberately **unlimited**. When a directory exceeds a limit, consolidate fragments or restructure into topical subdirectories.
-- **Checkout Freshness**: the gateway checkout must track `origin/main` — if
-  `git -C ~/.meiva/gateway/vault fetch origin main && git rev-list --count HEAD..origin/main`
-  prints a non-zero count, a post-merge refresh was missed: run `meiva memory refresh`
-  and report the miss
 
 ### 3. Agent Note Merge
 
@@ -215,7 +205,7 @@ When other agents complete tasks, they may generate knowledge that needs to be w
 1. Receive an agent message: "Please merge the following information into memory: <content>"
 2. Determine whether the content deserves to be written to the shared pool
 3. Search first (`meiva.memory.search`): locate any existing canonical note governing the same rule or topic slot — update it in place (including `## Setup` in `MEMORY.md` when applicable); create a new dateless canonical note only when nothing covers the topic
-4. Apply the change in an isolated git worktree, run `rebuild_memory_index.py` and `validate.py`, open and merge the PR once `validate` is green, clean up the worktree, and run `meiva memory refresh`
+4. Apply the change in an isolated git worktree, run `rebuild_memory_index.py` and `validate.py`, open and merge the PR once `validate` is green, and clean up the worktree
 5. Reply with confirmation
 
 ### 4. Query Service
@@ -242,8 +232,6 @@ git -C ~/.meiva/vault worktree add -q -B mem/dream-<mmdd-hhmm> $W origin/main
     → rebuild_memory_index.py + validate.py (via fake MEIVA_HOME=$FH)
     → commit + push branch → open PR → squash-merge once `validate` check is green
     → git worktree remove --force $W && git worktree prune
-    → `meiva memory refresh` fast-forwards the gateway checkout to main
-      and the indexer re-embeds the changed notes
 ```
 
 ## Note Format & Validator Rules (Two-Stage OKF)
@@ -254,7 +242,7 @@ Working agents write free-form Markdown.
 - If optional YAML frontmatter (`--- ... ---`) is included, `validate.py` checks that it is a valid YAML mapping without unquoted `' #'` or `': '` truncation, rejects any `sources` key, validates `verified` / `stale_after` (quoted `YYYY-MM-DD` date strings), and checks inline body file links.
 - `index.md` is an optional directory-level high-level description (not a mandatory generated file-pointer inventory).
 - Every directory holds at most **20 `.md` notes** and at most **20 subdirectories** (`validate_structure`).
-- Run `python3 validate.py` (in the pool or worktree checkout) to check all files — once `validate` is green, squash-merge the PR and run `meiva memory refresh`.
+- Run `python3 validate.py` (in the pool or worktree checkout) to check all files — once `validate` is green, squash-merge the PR.
 
 Provenance follows [Vault paths and source references](../SKILL.md#vault-paths-and-source-references):
 body file links, with YAML `sources` forbidden.

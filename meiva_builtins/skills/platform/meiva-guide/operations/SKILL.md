@@ -48,7 +48,7 @@ the default production home is `~/.meiva`. A remote agent's workspace lives on i
 infer it by joining the ID to this host's home.
 
 Inside a workspace, read `<workspace>/memory/MEMORY.md` (that agent's personal memory index) first and follow only the entries it
-links when reconstructing durable context. Use `meiva memory search <query>` to find shared cluster memory rather than
+links when reconstructing durable context. Use `meiva.memory.search(query)` to find shared cluster memory rather than
 guessing from one agent's files. These are read-only discovery steps; rollout
 and destructive-action approval boundaries remain the ones in **Response
 discipline** below.

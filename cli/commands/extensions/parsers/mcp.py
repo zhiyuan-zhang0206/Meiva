@@ -1,4 +1,4 @@
-"""`meiva mcp` + `meiva memory` — MCP server management and memory-pool operations.
+"""`meiva mcp` + `meiva memory` — MCP server management and memory-pool provisioning.
 
 Builders plus their `_h_*` handlers. Handlers lazy-import their `cmd_*`
 implementation from ``cli.commands`` so parser building never loads Settings (see
@@ -27,13 +27,6 @@ class _McpAddOptions:
     command: str | None
     arg: Sequence[str]
     env: Sequence[str]
-
-
-@dataclass(frozen=True)
-class _MemorySearchOptions:
-    query: str
-    limit: int
-    json: bool
 
 
 def _h_mcp_add(args: argparse.Namespace) -> int:
@@ -85,52 +78,14 @@ def _h_mcp_disable(args: argparse.Namespace) -> int:
     return cmd_mcp_disable(name=options(args, _McpName).name, home=runtime_of(args).home)
 
 
-def _h_memory_refresh(args: argparse.Namespace) -> int:
-    from base.cluster.machine.boot import gateway_access_from_boot
-    from cli.commands.extensions.memory import cmd_memory_refresh
-    from cli.database.runtime import runtime_of
-
-    return cmd_memory_refresh(access=gateway_access_from_boot(runtime_of(args).config))
-
-
 def h_memory_init(args: argparse.Namespace) -> int:
     from cli.commands.extensions.memory import cmd_memory_init, scaffold_facts
     from cli.database.runtime import runtime_of
 
     runtime = runtime_of(args)
     return cmd_memory_init(
-        machine=runtime.machine, facts=scaffold_facts(runtime.config, home=runtime.home)
+        machine=runtime.machine, facts=scaffold_facts(runtime.environment(), home=runtime.home)
     )
-
-
-def h_memory_search(args: argparse.Namespace) -> int:
-    from base.cluster.machine.boot import gateway_access_from_boot
-    from cli.commands.extensions.memory import cmd_memory_search
-    from cli.database.runtime import runtime_of
-
-    opts = options(args, _MemorySearchOptions)
-    return cmd_memory_search(
-        opts.query,
-        limit=opts.limit,
-        json_output=opts.json,
-        access=gateway_access_from_boot(runtime_of(args).config),
-    )
-
-
-def _nonempty_memory_query(value: str) -> str:
-    if not value.strip():
-        raise argparse.ArgumentTypeError("query must be nonempty")
-    return value
-
-
-def _memory_search_limit(value: str) -> int:
-    try:
-        limit = int(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError("limit must be an integer from 1 to 100") from exc
-    if not 1 <= limit <= 100:
-        raise argparse.ArgumentTypeError("limit must be from 1 to 100")
-    return limit
 
 
 def _server_object_json(value: str) -> str:
@@ -199,35 +154,12 @@ def add_mcp_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
 
 
 def add_memory_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """`meiva memory` — memory pool operations.
+    """`meiva memory` — memory pool provisioning.
 
     init          Initialize the memory pool and plugin-owned templates
-    refresh       Trigger gateway memory index refresh
-    search        Search indexed memory with relative-path results
     """
-    memory_p = sub.add_parser("memory", help="memory pool operations")
+    memory_p = sub.add_parser("memory", help="memory pool provisioning")
     memory_sub = memory_p.add_subparsers(dest="memory_cmd", required=True)
 
     init_p = memory_sub.add_parser("init", help="initialize memory pool resources")
     init_p.set_defaults(func=h_memory_init)
-
-    refresh_p = memory_sub.add_parser(
-        "refresh", help="refresh gateway memory checkout; indexing follows on the next patrol"
-    )
-    refresh_p.set_defaults(func=_h_memory_refresh)
-
-    search_p = memory_sub.add_parser("search", help="search indexed memory")
-    search_p.add_argument("query", type=_nonempty_memory_query, help="nonempty search query")
-    search_p.add_argument(
-        "--limit",
-        type=_memory_search_limit,
-        default=5,
-        metavar="K",
-        help="maximum result count from 1 to 100 (default: 5)",
-    )
-    search_p.add_argument(
-        "--json",
-        action="store_true",
-        help="emit the gateway results list as JSON",
-    )
-    search_p.set_defaults(func=h_memory_search)

@@ -55,14 +55,12 @@ notes.
 
 ## Search and indexing
 
-The gateway's memory indexer patrols the consolidated checkout
-(`gateway/vault/memory/`), splits notes into chunks by heading, and embeds them.
-A search finds the closest notes by vector, then a decision model scores each
-candidate's best passage for relevance and orders results by that probability.
-Every match is returned with its score, so judge a weak one yourself. Meiva
-agents also get the pool index in context each session and matching notes
-injected on demand (passive recall); a standalone agent uses
-`meiva memory search` instead.
+A Meiva agent searches with `meiva.memory.search(query, k)`: the call goes through
+the host's SDK socket, returns ranked matches with a score, and falls back to a term-match scan of
+the notes when the semantic index does not answer. Every match is returned with its score, so
+judge a weak one yourself. Meiva agents also get the pool index in context each session and
+matching notes injected on demand (passive recall). A standalone agent has no SDK socket and
+reads the pool directly (`rg` over `$MEIVA_HOME/vault/memory`).
 
 ## Who writes and consolidates
 
@@ -90,8 +88,7 @@ By default the Vault syncs through a private Git remote
 `main`. The Vault `.githooks/pre-commit` hook refuses direct commits on `main`
 and runs the character-cap checks plus `validate.py`. All consolidation and
 steward edits run in an isolated temporary git worktree branched from
-`origin/main`, land through a validated PR, and are followed by
-`meiva memory refresh` to update the gateway checkout that search indexes.
+`origin/main` and land through a validated PR.
 With `MEIVA_MEMORY_KEEP_LOCAL` the pool has no remote and its notes never leave
 the machine. A note may take up to about a day to appear on another machine.
 
@@ -99,8 +96,7 @@ the machine. A note may take up to about a day to appear on another machine.
 
 | Path under `$MEIVA_HOME` | Role |
 |---|---|
-| `vault/` | authoring Git checkout; `memory/` is the shared pool |
-| `gateway/vault/` | consolidated checkout the indexer reads (gateway machine) |
+| `vault/` | Git checkout; `memory/` is the shared pool |
 | `workspaces/<agent_id>/memory/` | personal notes |
 
 Feature documents for deeper detail, under `meiva_builtins/features/memory/`:

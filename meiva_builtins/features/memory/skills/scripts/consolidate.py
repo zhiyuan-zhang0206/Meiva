@@ -8,7 +8,6 @@ from base.host.boundary.options import options
 from base.paths.home import resolve_meiva_home
 from meiva_builtins.features.memory.pool_ops import (
     pool_dir,
-    refresh_index,
     regenerate_indexes,
     run,
     stage,
@@ -31,12 +30,8 @@ def main() -> int:
 
     stage(pool)
     regenerate_indexes(pool)
-    committed = stage_and_commit(args.message, pool)
+    stage_and_commit(args.message, pool)
     run(["git", "-C", str(pool), "push"])
-    if committed:
-        refresh_index()
-    else:
-        print("  (no changes to push — skipping refresh)")
     return 0
 
 
