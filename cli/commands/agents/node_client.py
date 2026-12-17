@@ -164,9 +164,7 @@ def discover_node_connection(
     return (argv, token) if token is not None else None
 
 
-def discover_node_token(
-    env: Mapping[str, str], *, user_home: Path, shared: Path = Path("/Users/Shared")
-) -> Path | None:
+def discover_node_token(env: Mapping[str, str], *, user_home: Path) -> Path | None:
     configured = env.get("MEIVA_NODE_HOME")
     if configured:
         home = user_home / configured[2:] if configured.startswith("~/") else Path(configured)
@@ -177,16 +175,7 @@ def discover_node_token(
     ):
         if (standard := _usable_token(candidate)) is not None:
             return standard
-    mounted = [
-        token
-        for path in shared.glob(
-            ".meiva-cutover-*/volume/metaharness-*/node-home/node-gateway.token"
-        )
-        if (token := _usable_token(path)) is not None
-    ]
-    if len(mounted) > 1:
-        raise ValueError("multiple local Node homes found; set MEIVA_NODE_HOME")
-    return mounted[0] if mounted else None
+    return None
 
 
 def _usable_token(path: Path) -> Path | None:
