@@ -58,7 +58,7 @@ def test_converged_namespaces_load_real_task_instructions(tmp_path: Path, unit_h
         (guide.modification_layers, "L4"),
         (guide.packages.install, "Find candidates"),
         (guide.plugins.develop, "plugin.py"),
-        (guide.schedules, "Single-round"),
+        (guide.schedules, "One round per wake"),
         (guide.external_agents, "External Harness Agents"),
         (meiva.skills.meiva_workflow.capability_timescale, "Gather evidence"),
     )
