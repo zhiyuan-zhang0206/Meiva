@@ -70,6 +70,8 @@ type ReportHarnessTurn = Callable[[ClaudeHostRecord], Awaitable[None]]
 # once, so its work stops counting and the next input starts a fresh CLI on the same record.
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
 class HostClaudeResident:
+    kind = "claude"
+
     def __init__(
         self,
         session: ClaudeSession,
