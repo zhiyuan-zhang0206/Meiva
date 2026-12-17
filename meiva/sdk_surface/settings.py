@@ -5,17 +5,15 @@ function needs from this process's settings; the connections a process holds liv
 `MeivaContext` (`base.agents.context.clients`). The SDK boot hands that context no database or
 Redis client of its own: `database()` answers only the factory a root handed its clients.
 
-URL source: `base.config.settings` is the single source of truth.
 """
 
 import random
 from collections.abc import Mapping
+from typing import Protocol, runtime_checkable
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import Clock
-from base.config import settings
-from base.config.service_read import ConfigAuthority
-from base.host.env.agent_slices import LaunchedFields, ModelOverrides
+from base.host.env.agent_slices import ModelOverrides
 from meiva.sdk_surface import process_context
 
 from .installation import (
@@ -61,33 +59,27 @@ def clock() -> Clock:
 
 
 # meiva:note
-# The settings owner this process installed: a configuration owner, or the settings an exec launch
-# delivered. The installation stores it as an opaque root collaborator -- it never reads through
-# it -- so the name of the types, and the refusal a value that is neither earns, live here with the
-# code that does read through it.
-def _installed_settings() -> ConfigAuthority | LaunchedFields:
+# What an SDK installation reads agent settings through: by field name, with no default. The exec
+# child carries the settings its launch delivered; every other SDK process carries the code
+# defaults (`meiva.boot.default_fields`). The installation stores it as an opaque root
+# collaborator, so the refusal of a value that is not one lives here with the code that reads it.
+@runtime_checkable
+class FieldReader(Protocol):
+    def service_field_value(self, name: str) -> object: ...
+
+
+def _installed_settings() -> FieldReader:
     installation = installed()
     if installation is None:
         _ = process_context.ambient_context()
         installation = installed()
     carried = None if installation is None else installation.authority
-    owner = carried if isinstance(carried, ConfigAuthority | LaunchedFields) else None
-    if owner is None:
-        from meiva.sdk_surface import sdk_disable
+    if isinstance(carried, FieldReader):
+        return carried
+    from meiva.sdk_surface import sdk_disable
 
-        sdk_disable.raise_load_failure()
-        raise RuntimeError("the SDK installation carries no settings owner")
-    return owner
-
-
-# meiva:note
-# The configuration owner this process installed; a process launched with delivered settings has
-# none, and refuses.
-def config_authority() -> ConfigAuthority:
-    owner = _installed_settings()
-    if not isinstance(owner, ConfigAuthority):
-        raise TypeError("this process was launched with delivered settings, not a ConfigAuthority")
-    return owner
+    sdk_disable.raise_load_failure()
+    raise RuntimeError("the SDK installation carries no settings owner")
 
 
 def model_overrides() -> ModelOverrides:
@@ -97,18 +89,6 @@ def model_overrides() -> ModelOverrides:
     return ModelOverrides.from_pins(
         {item.name: agent_setting(item.name) for item in fields(ModelOverrides)}
     )
-
-
-# GATEWAY_URL is exposed via module __getattr__ (PEP 562) so each access reads the current
-# `settings.gateway` value rather than a load-time snapshot.
-
-
-def __getattr__(name: str) -> str:
-    if name == "GATEWAY_URL":
-        from base.cluster.machine import gateway_api_base
-
-        return gateway_api_base(settings.gateway.gateway_url)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # The SDK's composition root: the handles and the agent configuration every `meiva.*` function of

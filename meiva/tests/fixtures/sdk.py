@@ -17,9 +17,9 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import ConfigBoot
 from base.paths.home import resolve_meiva_home
-from meiva.boot import derived_clients
 from meiva.sdk_surface import metering, process_context
 from meiva.sdk_surface.installation import installed
+from meiva.tests.fixtures.config_clients import derived_clients
 
 __all__ = ["sdk_environment", "sdk_identity", "sdk_metering"]
 

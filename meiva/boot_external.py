@@ -155,16 +155,8 @@ def own_external_process(environ: Mapping[str, str]) -> OwnedBoot:
 def initialize_external(context: MeivaContext, boot: ExternalBoot) -> None:
     match boot:
         case OwnedBoot():
-            initialize_context(
-                context,
-                config=None,
-                clients=boot.clients,
-            )
+            initialize_context(context, clients=boot.clients)
         case BorrowedBoot():
-            initialize_context(
-                context,
-                config=None,
-                clients=None,
-            )
+            initialize_context(context, clients=None)
         case _:
             assert_never(boot)

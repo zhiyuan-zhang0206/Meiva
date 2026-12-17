@@ -14,7 +14,7 @@ from base.config.base import EnvSettings
 from base.config.config_registry import domain_model_classes
 from base.host.boundary.untyped import object_mapping
 
-__all__ = ["environment_field_reader"]
+__all__ = ["environment_field_reader", "field_defaults"]
 
 
 def environment_field_reader(environment: Mapping[str, str]) -> Callable[[str, str], object]:
@@ -33,3 +33,11 @@ def environment_field_reader(environment: Mapping[str, str]) -> Callable[[str, s
         return object_mapping(model.model_dump(include={name}))[name]
 
     return read
+
+
+# meiva:note
+# The code default of each named field (field name to its domain): the same reads over an empty
+# environment, so no `.env` and no process variable reaches them.
+def field_defaults(fields: Mapping[str, str]) -> dict[str, object]:
+    read = environment_field_reader({})
+    return {name: read(domain, name) for name, domain in fields.items()}
