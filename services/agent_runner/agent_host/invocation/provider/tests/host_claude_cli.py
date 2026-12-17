@@ -477,6 +477,16 @@ def _fixture_answer(
     if prompt in {"fixture ask user", "fixture stream reply"}:
         answer = _fixture_response(prompt, record, session, key)
     _emit_rate_limits(prompt, session)
+    if prompt == "fixture cd subdirectory":
+        # A kept Bash shell carries a `cd`, so a later init reports a directory under the workspace.
+        _emit(
+            {
+                "type": "system",
+                "subtype": "init",
+                "session_id": session,
+                "cwd": str(Path.cwd() / "sub"),
+            }
+        )
     if prompt == "fixture background task":
         _start_background_task(record, common, session)
     if prompt == "check provider environment":

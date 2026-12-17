@@ -378,10 +378,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         if sink is not None:
             sink(event)
 
-    def route_unsolicited(self, sink: UnsolicitedSink | None) -> None:
-        """Hand output that belongs to no turn to `sink` from now on; None only records it."""
-        self._unsolicited_sink = sink
-
     @property
     def active_turn_id(self) -> str | None:
         return self._active.turn_id if self._active is not None else None

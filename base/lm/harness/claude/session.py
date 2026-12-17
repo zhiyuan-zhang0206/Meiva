@@ -589,8 +589,8 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         # meiva:note
         # An idle notification is recorded in the event stream, never delivered while the CLI can still
         # answer it: the CLI reads it itself in a turn of its own (recorded for a finished, a failed
-        # and a monitored task). The report is kept until that turn opens, and handed to the sink
-        # only if none does within `ANSWER_WAIT_SECONDS`.
+        # and a monitored task). The session counts as busy until that turn opens, for at most
+        # `ANSWER_WAIT_SECONDS`.
         # meiva:link base/lm/harness/claude/docs/background-tasks.md
         events = map_message(message, turn_id=None)
         for event in events:
@@ -601,7 +601,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             and report is not None
             and getattr(message, "status", None) != "stopped"
         ):
-            self._expect_answer(_task_id(message), report)
+            self._expect_answer(_task_id(message), report.text)
 
     # meiva:note
     # Between a task notification that reaches an idle session and the first frame of the CLI's own
@@ -611,41 +611,32 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
     # that ran longer than it) before the CLI answered, losing the report. Each idle notification is
     # kept with its report; the next turn the CLI opens with no origin or the `task-notification`
     # one answers the oldest (a turn of ours or a timer's does not), and the observed-turn item takes
-    # over. After `ANSWER_WAIT_SECONDS` with no such turn the report goes to the sink, so a CLI that
-    # does not answer cannot make the agent lose it, and nothing keeps the session forever. The
-    # item is persisted, without an end time, with the other pending work until it is answered or
-    # delivered: a process lost at any point before that, inside the window or after it, tells the agent
-    # on the next session (what the report said, once, because the record is cleared when read) and the
-    # new session sets no timer, so the report is never delivered twice that way. A notification for a task
+    # over. After `ANSWER_WAIT_SECONDS` with no such turn the item is dropped, so a CLI that does not
+    # answer cannot keep the session forever; the report stays in the event stream only and is not
+    # handed to the agent. The item is persisted, without an end time, with the other pending work
+    # until it is answered or dropped: a process lost before that tells the agent on the next session
+    # (what the report said, once, because the record is cleared when read). A notification for a task
     # that was stopped while the session was idle is not waited for at all: the CLI sent no turn for it and
     # carried it into the next input's context (`stop_idle_*` in fixtures/background_ends.json), so
     # delivering it would only repeat it and wake the agent for a task that was stopped on purpose.
     # meiva:link base/lm/harness/claude/docs/background-tasks.md
-    def _expect_answer(self, task_id: str, report: UnsolicitedOutput) -> None:
+    def _expect_answer(self, task_id: str, report: str) -> None:
         deadline = self._clock.now().timestamp() + ANSWER_WAIT_SECONDS
-        summary = report.text.splitlines()[1:2] or [f"task {task_id}"]
+        summary = report.splitlines()[1:2] or [f"task {task_id}"]
         item = BackgroundItem(
             BackgroundKind.TURN, describe(f"the CLI did not answer yet: {summary[0]}")
         )
-        awaited = AwaitedAnswer(report, item, deadline)
+        awaited = AwaitedAnswer(item, deadline)
         self._answering = (*self._answering, awaited)
         self._persist_pending()
-        _ = self._spawn(self._deliver_unanswered(awaited))
+        _ = self._spawn(self._lapse_answer(awaited))
 
-    async def _deliver_unanswered(self, awaited: AwaitedAnswer) -> None:
+    async def _lapse_answer(self, awaited: AwaitedAnswer) -> None:
         await self._clock.asleep(ANSWER_WAIT_SECONDS)
-        if self._closed:
-            return
-        if not any(entry is awaited for entry in self._answering):
+        if self._closed or not any(entry is awaited for entry in self._answering):
             return
         self._answering = tuple(entry for entry in self._answering if entry is not awaited)
         self._persist_pending()
-        sink = self._unsolicited_sink
-        if sink is not None:
-            report = awaited.report
-            if report.tool_use_id:
-                report = replace(report, text=f"{report.text}\nTool use ID: {report.tool_use_id}")
-            sink(report)
 
     def _track_task_started(self, message: object) -> None:
         claimed = self._claimed_by_background | frozenset(tool_snapshot(self._probe, self._cli_pid))
