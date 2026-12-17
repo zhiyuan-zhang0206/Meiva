@@ -45,7 +45,7 @@ def node_connection(
         return None
     if argv[1].partition("=")[0] == "--node-config":
         return argv, None
-    if argv[0] == "agents" and argv[1] in {"configure", "reconcile"}:
+    if argv[0] == "agents" and argv[1] in {"configure", "reconcile", "settle"}:
         from cli.commands.agents.node_client import runtime_arguments
 
         return runtime_arguments(argv, env, user_home=user_home), None
@@ -64,7 +64,7 @@ def select_node_mode(
     parser: argparse.ArgumentParser, args: argparse.Namespace, *, node_token_file: Path | None
 ) -> None:
     command = raw(args, "cmd")
-    if command == "agents" and raw(args, "agents_cmd") in {"configure", "reconcile"}:
+    if command == "agents" and raw(args, "agents_cmd") in {"configure", "reconcile", "settle"}:
         return
     if command not in {"agents", "schedules"}:
         return
