@@ -18,18 +18,15 @@ function nativeReply(
   };
 }
 
-it.each(["naive", "prefix", "sdk"] as const)("keeps %s routing when attaching a durable publication", (mode) => {
-  const streamed = [nativeReply("3.0", "Ready", "message-1", mode !== "sdk")];
-  const records = mode === "sdk" ? [{ ...publication, mode, source_key: "sdk:publication-1" }] : [{ ...publication, mode }];
-  const merged = withUserMessages(streamed, records);
+it.each(["naive", "prefix"] as const)("keeps %s routing when attaching a durable publication", (mode) => {
+  const streamed = [nativeReply("3.0", "Ready", "message-1")];
+  const merged = withUserMessages(streamed, [{ ...publication, mode }]);
   expect(merged.filter((item) => item.user_facing)).toHaveLength(1);
   expect(merged.find((item) => item.userDelivery)?.userDelivery?.id).toBe(1);
 });
 
-it("recovers SDK publications independently of compacted conversation history", () => {
-  const merged = withUserMessages([], [{ ...publication, mode: "sdk", source_key: "sdk:publication-1" }]);
-  expect(merged).toHaveLength(1);
-  expect(merged[0].payload).toBe("Ready");
+it("adds no timeline item for a publication without a matching reply", () => {
+  expect(withUserMessages([], [publication])).toEqual([]);
 });
 
 it.each(["naive", "prefix"] as const)("keeps %s history pagination owned by the timeline", (mode) => {

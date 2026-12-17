@@ -33,9 +33,8 @@ export function resolveStreamingChat(
   rawText: string,
   nonHumanWake: boolean,
   explicitVisibility: boolean,
-  mode?: "naive" | "prefix" | "sdk",
+  mode?: "naive" | "prefix",
 ): { readonly payload: string; readonly user_facing: boolean } {
-  if (mode === "sdk") return { payload: rawText, user_facing: false };
   if (mode === "naive") return { payload: rawText, user_facing: Boolean(rawText.trim()) };
   if (mode === "prefix" || explicitVisibility) {
     const trimmed = rawText.trimStart();

@@ -92,8 +92,6 @@ def resolve_agent_reply(
         mode = UserDeliveryMode(delivery_mode)
         if mode is UserDeliveryMode.NAIVE:
             return text, bool(text.strip())
-        if mode is UserDeliveryMode.SDK:
-            return text, False
         return _resolve_prefix_reply(text) or (text, False)
     if explicit_visibility:
         return _resolve_prefix_reply(text) or (text, False)

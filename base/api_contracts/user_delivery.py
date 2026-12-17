@@ -7,16 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator,
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 
 
-# meiva:note
-# `sdk` survives only as the label of stored publications and turn rows written before the SDK
-# delivery mode was retired; configuration refuses it, so no agent runs in it.
 class UserDeliveryMode(StrEnum):
     NAIVE = "naive"
     PREFIX = "prefix"
-    SDK = "sdk"
-
-
-RETIRED_SDK_DELIVERY = "the sdk user-delivery mode is retired; use prefix or naive"
 
 
 class PublishMessage(BaseModel):

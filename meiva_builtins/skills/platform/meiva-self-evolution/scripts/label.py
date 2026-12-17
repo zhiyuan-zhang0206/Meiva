@@ -31,7 +31,7 @@ def _rule_label(rec: RecordBody) -> str:
 
 
 # meiva:note
-# True when the agent delivered results through send_message, ask, publish, or a result file
+# True when the agent delivered results through send_message, ask, or a result file
 # (files.write / files.append). Counting file delivery keeps workers with empty final output
 # from being mislabeled `failed`.
 def _delivered_via_side_channel(rec: RecordBody) -> bool:
@@ -39,7 +39,6 @@ def _delivered_via_side_channel(rec: RecordBody) -> bool:
     return (
         tools_called.get("meiva.agents.send_message", 0) > 0
         or tools_called.get("meiva.ui.ask", 0) > 0
-        or tools_called.get("meiva.ui.publish", 0) > 0
         or tools_called.get("meiva.files.write", 0) > 0
         or tools_called.get("meiva.files.append", 0) > 0
     )

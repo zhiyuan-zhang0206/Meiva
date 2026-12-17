@@ -69,7 +69,7 @@ def _seed_full_legacy_agent_db(db_path: Path) -> None:
                 created_at TEXT NOT NULL
             ) STRICT;
             INSERT INTO agent_publications (id, source_key, mode, content, created_at)
-            VALUES (10, 'pub-key-1', 'sdk', 'hello', '2026-12-15T00:00:00Z');
+            VALUES (10, 'pub-key-1', 'naive', 'hello', '2026-12-15T00:00:00Z');
 
             CREATE TABLE owner_inbox (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

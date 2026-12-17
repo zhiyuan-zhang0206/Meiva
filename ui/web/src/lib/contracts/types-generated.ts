@@ -1256,7 +1256,7 @@ export interface components {
             quote?: components["schemas"]["Quote"] | null;
             quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
-        UserDeliveryMode: "naive" | "prefix" | "sdk";
+        UserDeliveryMode: "naive" | "prefix";
         UserMessage: {
             content: string | null;
             suggestions: string[];

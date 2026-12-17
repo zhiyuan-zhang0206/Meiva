@@ -238,8 +238,8 @@ describe("HomePage reply suggestion", () => {
     });
     expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("Yes, go ahead.|Not yet.");
   });
-  it("uses the independent suggestion service in SDK mode", async () => {
-    transport.getUserMessages.mockResolvedValue({ mode: "sdk", seen_id: 0, items: [] });
+  it("uses the independent suggestion service when no publication offers suggestions", async () => {
+    transport.getUserMessages.mockResolvedValue({ mode: "prefix", seen_id: 0, items: [] });
     wrap(<HomePage />);
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(transport.getReplySuggestion).toHaveBeenCalled();

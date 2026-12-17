@@ -268,14 +268,14 @@ function follows(first: Element, second: Element): boolean {
 
 it.each([false, true])("leaves no bottom region, and no gap, when there is no question (mobile=%s)", (mobile) => {
   qc.setQueryData(["user-messages", 7], {
-    mode: "sdk",
+    mode: "prefix",
     seen_id: 0,
     items: [
       {
         id: 1,
         agent_id: 7,
-        mode: "sdk",
-        source_key: "sdk:pub:1",
+        mode: "prefix",
+        source_key: "assistant:message-1:0.0",
         content: "Published summary",
         suggestions: null,
         created_at: "2026-11-07T00:00:00Z",

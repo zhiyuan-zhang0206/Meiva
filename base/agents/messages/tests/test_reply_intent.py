@@ -174,9 +174,6 @@ def test_parse_reply_visibility_accepts_relaxed_prefix_forms(
         ("prefix", "MEIVA_HIDE_FROM_USER waiting", False, "waiting"),
         ("prefix", "MEIVA_DISPLAY_TO_USER\u4f60\u597d", True, "\u4f60\u597d"),
         ("prefix", "MEIVA_HIDE_FROM_USER", False, ""),
-        ("sdk", "ordinary final", False, "ordinary final"),
-        ("sdk", "MEIVA_H", False, "MEIVA_H"),
-        ("sdk", "MEIVA_DISPLAY_TO_USER\nanswer", False, "MEIVA_DISPLAY_TO_USER\nanswer"),
     ],
 )
 def test_delivery_mode_overrides_wake_and_legacy_visibility(
@@ -187,9 +184,10 @@ def test_delivery_mode_overrides_wake_and_legacy_visibility(
     ) == (body, visible)
 
 
-def test_unknown_delivery_mode_fails_at_boundary() -> None:
+@pytest.mark.parametrize("mode", ["typo", "sdk"])
+def test_unknown_delivery_mode_fails_at_boundary(mode: str) -> None:
     with pytest.raises(ValueError):
-        resolve_agent_reply("answer", non_human_wake=False, delivery_mode="typo")
+        resolve_agent_reply("answer", non_human_wake=False, delivery_mode=mode)
 
 
 @pytest.mark.parametrize("text", ["MEIVA_H", "  MEIVA_DIS", "MEIVA_DISPLAY_TO_USE"])
