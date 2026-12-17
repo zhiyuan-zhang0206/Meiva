@@ -1,7 +1,7 @@
 exports = ["ports.py", "read_state.py", "sqlite_store.py"]
 
 [uses]
-"read_state.py" = ["sqlite_store.py"]
+"read_state.py" = []
 "sqlite_store.py" = []
 "tests" = ["sqlite_store.py"]
 
