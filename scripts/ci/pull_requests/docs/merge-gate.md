@@ -28,13 +28,7 @@ allowed, for example `meiva-pyright-any-`. `MEIVA_LANE_FILE` names it (default
 comma list for a one-off run. A pull request is in the lane when its head branch
 starts with one of the prefixes.
 
-The gate reads nothing from the description or the commits for this condition:
-an agent may write an attribution line or leave it out, and neither changes a
-verdict. The grant used to list agent ids and the gate required a
-`Co-authored-by: Meiva #<id>` trailer (or a harness trailer on the `meiva-pyright-any-`
-ladder). A host that still has the old `lane-agents.txt`
-must write a `lane-branches.txt`; the shell refuses while that file is missing,
-and an old id such as `7381` would match no branch.
+The gate reads nothing from the description or the commits for this condition.
 
 The grant is not committed here. It changes as lanes open and close, so it belongs
 beside the operator who runs the gate, next to the `gh` wrapper that invokes it,
@@ -46,8 +40,7 @@ one refused pull requests the other accepted. A grant nobody wrote cannot
 authorise a merge.
 
 The residual risk is a pull request the user's own session opens on a granted
-prefix; a branch name cannot prove who wrote a pull request, and the trailer it
-replaces could not either.
+prefix; a branch name cannot prove who wrote a pull request.
 
 ## The one overlap condition 2 allows
 
