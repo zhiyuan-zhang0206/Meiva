@@ -45,10 +45,9 @@ class AuthConfig:
 # configured (without it the CLI uses its own stored login), API-key mode the key
 # variable the caller named.
 #
-# What the caller hands in still rides, because the delivery adds the session's
-# registration handle (`MEIVA_HARNESS_HANDLE`) and the runner's home allowlist on top of
-# the allowlist; dropping those left every shell the CLI spawned without an identity — a
-# live turn read `meiva.self.AGENT_ID` as `None` inside its own Bash tool.
+# What the caller hands in still rides when it is on the allowlist (the host SDK socket,
+# the runner's home); dropping those left every shell the CLI spawned without an
+# identity — a live turn read `meiva.self.AGENT_ID` as `None` inside its own Bash tool.
 # meiva:link base/lm/harness/claude/docs/claude.md
 def build_env(
     environ: Mapping[str, str],

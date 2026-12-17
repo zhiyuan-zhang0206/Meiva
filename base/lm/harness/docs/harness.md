@@ -77,7 +77,6 @@ and open questions are recorded in
 | `turn.py` | `SessionTotals`, `add_cost` |
 | `engine.py` | `HarnessTurn` (one turn's reply, usage and boundary) plus `CredentialAuthority` and `ForegroundStallProof` |
 | `registry.py` | `SessionRecord` and `FileSessionRegistry`: one JSON document per (agent id, harness), atomic replace; `migrate_single_slot_records` converts the older one-document-per-agent layout; the source of a fork's session to clone ([fork](fork.md)) |
-| `registration.py` | `HANDLE_ENV`: the variable a session's handle travels in |
 | `process.py` | `ChildProbe`, the psutil implementation, tree snapshots, Linux `oom_score_adj` isolation (`apply_process_oom_score_adj`) and the bounded wait for a pid to disappear |
 
 `process.py` stays provider-neutral on purpose: "is anything still running under

@@ -116,8 +116,8 @@ and the CLI reports its end on its own:
   `CLAUDE_CODE_OAUTH_TOKEN` (otherwise the CLI uses its own stored login), API-key
   mode the key the caller names. The per-token billing variables never ride in
   subscription mode ([the subscription token](../../../../agents/docs/harness/availability.md#claude-code-subscription-token)). The
-  registration handle and the runner's home ride because they are on the allowlist —
-  a tool the CLI spawns needs the handle to attach as the agent it belongs to.
+  host SDK socket and the runner's home ride because they are on the allowlist — a
+  tool the CLI spawns reaches the host as its own agent through that socket.
 - **The CLI's own system prompt, chosen explicitly.** `option_values` passes
   `system_prompt={"type": "preset", "preset": "claude_code"}` with no `append`. The
   SDK treats an unset `system_prompt` as `--system-prompt ""`, so omitting the option

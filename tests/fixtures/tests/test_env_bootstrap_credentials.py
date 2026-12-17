@@ -29,7 +29,6 @@ _INVENTED_NAMES = (
     "MEIVA_CF_API_TOKEN",
     "MEIVA_CLUSTER_SECRET",
     "MEIVA_FEISHU_APP_SECRET",
-    "MEIVA_HARNESS_HANDLE",
     "MEIVA_PROCESS_PROFILE",
 )
 
@@ -90,7 +89,6 @@ def test_the_delivered_login_marker_does_not_survive_the_bootstrap() -> None:
         ("MEIVA_DB_CAPABILITY_KEY", True),
         ("MEIVA_REDIS_ADMIN_PASSWORD", True),
         ("MEIVA_PROCESS_PROFILE", True),
-        ("MEIVA_HARNESS_HANDLE", True),
         ("MEIVA_REPLY_SUGGESTION_MAX_INPUT_TOKENS", False),
         ("DEEPSEEK_API_KEY", False),
         ("MEIVA_GATEWAY_URL", False),
@@ -150,7 +148,7 @@ def test_a_child_that_arrives_with_the_suites_sentinels_reports_no_survivor() ->
 
 
 def test_identity_markers_are_scrubbed() -> None:
-    names = ("MEIVA_AGENT_ID", "MEIVA_HARNESS_HANDLE")
+    names = ("MEIVA_AGENT_ID",)
     result = run_bounded(
         [sys.executable, str(_PROBE), *names],
         env={**os.environ, **{name: "invented-" + name for name in names}},
@@ -161,21 +159,3 @@ def test_identity_markers_are_scrubbed() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads(result.stdout)
     assert report["outcome"] == dict.fromkeys(names, "absent")
-
-
-# meiva:note
-# A Claude Code session hides every host `MEIVA_*` key it may not see by blanking it, and a test
-# run started from that session's shell must read those blanks as unset, the way the config boot
-# does for a harness child; a blank `MEIVA_TIMEZONE` used to fail every test's config parse
-# (task #7450).
-def test_a_harness_shells_blanked_keys_are_unset_for_the_suite() -> None:
-    names = ("MEIVA_TIMEZONE", "MEIVA_INVENTED_BLANKED_KNOB")
-    result = run_bounded(
-        [sys.executable, str(_PROBE), *names],
-        env={**os.environ, **dict.fromkeys(names, ""), "MEIVA_HARNESS_HANDLE": "invented-handle"},
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout)["outcome"] == dict.fromkeys(names, "absent")

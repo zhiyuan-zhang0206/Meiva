@@ -56,7 +56,7 @@ import tests._test_env_file
 # is no credential and rides along anyway: it names which profile the LAUNCHER ran, and the
 # suite always runs with none.
 _CREDENTIAL_NAME_ELEMENTS: frozenset[str] = frozenset(
-    {"TOKEN", "SECRET", "PASSWORD", "KEY", "PROFILE", "HANDLE"}
+    {"TOKEN", "SECRET", "PASSWORD", "KEY", "PROFILE"}
 )
 
 
@@ -185,25 +185,12 @@ os.environ["MEIVA_COMPACT_HISTORY_DUMP"] = "false"
 # so local runs match CI (2026-08-06, PR #1650 verification).
 os.environ.pop("MEIVA_PROCESS_PROFILE", None)
 # meiva:note
-# A shell a Claude Code session started carries every host `MEIVA_*` key it may not see as an
-# empty value: the SDK spawns the CLI over the parent's environment, so blanking is the only way
-# to hide a key (`base/lm/harness/claude/auth.py:build_env`). The config boot reads those blanks
-# as unset when it sees the session's handle (`base/host/env/dotenv_boot.py:load_meiva_env`), and
-# the handle is popped just below, so the suite applies the same reading first; otherwise a blank
-# such as `MEIVA_TIMEZONE=''` fails the first config parse of every test (task #7450).
-# meiva:link base/lm/harness/claude/docs/claude.md
-if os.environ.get("MEIVA_HARNESS_HANDLE"):
-    for _blank in [k for k, v in os.environ.items() if k.startswith("MEIVA_") and v == ""]:
-        del os.environ[_blank]
-# meiva:note
 # The suite owns its identities. Inheriting a native id would attach SDK reads to the
-# launcher rather than the test's isolated home, and an inherited harness handle would reach
-# the processes the tests start. A test that needs launch markers supplies its own after this
+# launcher rather than the test's isolated home. A test that needs launch markers supplies its own after this
 # bootstrap.
 # Tests that need a time zone also supply it explicitly. An inherited zone can
 # activate quiet-hour behavior in tests that expect an ordinary chat.
 os.environ.pop("MEIVA_AGENT_ID", None)
-os.environ.pop("MEIVA_HARNESS_HANDLE", None)
 os.environ.pop("MEIVA_TIMEZONE", None)
 
 # meiva:note

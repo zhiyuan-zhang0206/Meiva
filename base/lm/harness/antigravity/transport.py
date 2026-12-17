@@ -101,10 +101,9 @@ class AgyTransport:
         self._accepts_prompt_images = True
         self._environ = dict(environ)
         self._process_marker = ("MEIVA_AGY_GEN_ID", generation_id)
-        csrf_seed = self._environ.get("MEIVA_HARNESS_HANDLE") or str(config.cwd)
         self._csrf_token = (
             self._environ.get("ANTIGRAVITY_SERVER_CSRF_TOKEN", "").strip()
-            or hashlib.sha256(csrf_seed.encode("utf-8")).hexdigest()[:32]
+            or hashlib.sha256(str(config.cwd).encode("utf-8")).hexdigest()[:32]
         )
         self._environ["ANTIGRAVITY_SERVER_CSRF_TOKEN"] = self._csrf_token
         self._environ[self._process_marker[0]] = self._process_marker[1]
@@ -197,7 +196,7 @@ class AgyTransport:
         self._agent_id = agent_id
         await self.acp.start(
             self._config.command(),
-            secrets=(self._csrf_token, self._environ.get("MEIVA_HARNESS_HANDLE", "")),
+            secrets=(self._csrf_token,),
             on_stderr=self._log_stderr,
         )
         self._watchdog_tasks = await asyncio.TaskGroup().__aenter__()
