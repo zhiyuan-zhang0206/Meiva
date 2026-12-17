@@ -30,14 +30,13 @@ directory. The manifest is the single expression of the built-in policy
 |----------|---------|-------|---------|
 | `c9-daily-report` | cron `0 5 * * *` | product | **enabled** |
 | `debt-sweep-daily` | cron `30 6 * * *` | product | **enabled** |
-| `memory-arbiter` | cron `0 4,7 * * *` | product | **enabled** |
 | `model-update-tracker` | cron `0 6 * * *` | product | **enabled** |
 | `harness-cli-update` | cron `30 4 * * *` per machine | product | **enabled** |
 | `claude-auth-keepalive` | cron `10 0,6,12,18 * * *` per machine | product | **enabled** |
 | `log-cred-mask-monthly` | cron `0 10 15 * *` | operator | disabled |
 | `qa-keepalive` | every 600 s | operator | disabled |
 
-- **product** schedules (self-evolution, memory, model
+- **product** schedules (self-evolution, model
   tracking, debt clearing, CI observability, harness CLI convergence) are Meiva's own
   improvement loops — they ship and start by default.
 - `harness-cli-update` runs at 04:30 cluster time with `placement: "per_machine"`. It provisions
