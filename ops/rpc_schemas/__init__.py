@@ -2,14 +2,13 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal, Self, TypeGuard, get_args
+from typing import Literal, TypeGuard, get_args
 from uuid import UUID
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    NonNegativeInt,
     PrivateAttr,
     SerializerFunctionWrapHandler,
     StrictBool,
@@ -22,10 +21,8 @@ from base.agents.messages.envelope import validate_source
 from base.agents.observation.evidence import AvailabilityReason
 from base.api_contracts.agent_contract import (
     Harness,
-    HarnessStatus,
     InterruptResult,
     RestartResult,
-    ShellKillMode,
 )
 from base.api_contracts.caller_identity import CallerIdentity, is_caller_source
 from base.host.boundary.json_values import is_object_dict
@@ -73,19 +70,6 @@ from ops.rpc_schemas.transfer import (
 from ops.rpc_schemas.transfer import (
     WorkspaceTransferPrepareResult as WorkspaceTransferPrepareResult,
 )
-
-
-class ForkLocatorRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    agent_id: int = Field(gt=0)
-    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX]
-
-
-class ForkLocatorResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    locator: str | None = Field(min_length=1, max_length=256)
 
 
 def _canonical_model_overlay(config: dict[str, object] | None) -> dict[str, object] | None:
@@ -311,29 +295,6 @@ class CompactAgentResponse(BaseModel):
 
 
 # meiva:note
-# POST /api/agents/{id}/interrupt request: who interrupts, and why.
-#
-#     `message` is the reason, delivered to the agent as an ordinary chat message from `source`
-#     right after a note saying its turn was interrupted. It is required of every source except
-#     `user`: the web stop button has no text to send and leaves the agent a note alone.
-class InterruptAgentRequest(BaseModel):
-    source: str = Field(default="user", min_length=1, max_length=64)
-    message: UserContent | None = None
-
-    @field_validator("source")
-    @classmethod
-    def _check_source(cls, value: str) -> str:
-        validate_source(value)
-        return value
-
-    @model_validator(mode="after")
-    def _message_required(self) -> Self:
-        if self.message is None and self.source != "user":
-            raise ValueError("an interrupt from anything but the user requires a non-empty message")
-        return self
-
-
-# meiva:note
 # POST /api/agents/{id}/interrupt response.
 #
 #     `interrupted`: the agent had a running turn and its interruption was requested. A native
@@ -380,7 +341,7 @@ class SessionInfo(BaseModel):
 # these instead of hand-indexing dicts: the gateway routers that call
 # `dispatch_to_machine` and the agent-runner ops server's `_dispatch`. The
 # request envelope carries one OpKind + its payload; the response envelope
-# carries the op outcome + the per-kind result (or an OpFailure on failure).
+# carries the op outcome + the per-kind result (or an error payload on failure).
 
 # The op vocabulary — the discriminator the daemon's `_dispatch` switches on;
 # lives here (not cluster_rpc.py) beside its models; `ops.cluster.rpc` re-exports it.
@@ -430,56 +391,10 @@ class OpStatus(StrEnum):
 
 
 class OpResponse(BaseModel):
-    """`POST /ops` response envelope. `result` is the per-kind result model's dict
-    on 'completed', or an OpFailure dict on 'failed'."""
+    """Machine RPC response with a per-kind result or an error payload."""
 
     status: OpStatus
     result: dict[str, object]
-
-
-class OpFailure(BaseModel):
-    """The `result` of a failed op — what the gateway's
-    `_raise_proxied_wire_error_from_payload` reconstructs the original wire
-    exception from. `reason` is an MeivaAgentError reason-enum value when the op
-    raised one; `detail` its message."""
-
-    error: str
-    detail: str | None = None
-    reason: str | None = None
-
-
-# ── per-OpKind request payloads (spawn-launch uses LaunchAgentRequest above;
-# SpawnAgentRequest is the REST body, not an op payload) ──
-
-
-class LifecyclePayload(BaseModel):
-    """`lifecycle` op payload: the agent lifecycle path plus the per-action
-    request body, which the op validates per-action into a
-    release, restart or interrupt request."""
-
-    path: str
-    body: dict[str, object] = Field(default_factory=dict)
-
-
-class ConfigWritePayload(BaseModel):
-    """`config_write` op payload. `overrides` is a JSON-merge-patch over the host
-    `.env` (a null value unsets a field), so its values stay open-typed.
-
-    `actor` / `trace_id` are stamped by the dispatching gateway from verified
-    request state for the write audit — deliberately not part of the caller's
-    JSON contract (`gateway/http/auth/docs/request_principal.meiva.okf.md`)."""
-
-    overrides: dict[str, object]
-    local: bool = False
-    actor: str | None = None
-    trace_id: str | None = None
-
-
-class InventoryWritePayload(BaseModel):
-    """`inventory_write` op payload — the plugin + MCP enable toggles."""
-
-    plugins: dict[str, bool]
-    mcp_servers: dict[str, bool]
 
 
 class ReleaseAgentRequest(BaseModel):
@@ -499,48 +414,6 @@ class ReleaseAgentResponse(BaseModel):
     killed_shell_ids: list[int] = Field(default_factory=list)
     cancelled_schedule_ids: list[int] = Field(default_factory=list)
     visibility_supported: bool | None = None
-
-
-class ShellProbePayload(BaseModel):
-    """`shell_probe` op payload: whose live persistent shells to list."""
-
-    agent_id: int
-
-
-class ShellKillPayload(BaseModel):
-    """`shell_kill` op payload: one persistent session to reclaim."""
-
-    agent_id: int
-    session_id: int
-
-
-class AgentSkillViewPayload(BaseModel):
-    """`agent_skill_view` op payload: whose command view to build."""
-
-    agent_id: int
-
-
-class ShellCapturePayload(BaseModel):
-    """`shell_capture` op payload: one session's terminal tail, captured on
-    the machine the agent runs on.
-
-    `lines` is the scrollback-capture depth (the same bound the gateway's
-    local capture enforces: 50-2000, default 200)."""
-
-    agent_id: int
-    session_id: int
-    lines: int = 200
-
-
-class ScheduleCapturePayload(BaseModel):
-    schedule_id: int
-    lines: int = 200
-    owner_agent_id: int | None = None
-
-
-class ScheduleCaptureResult(BaseModel):
-    captured: str | None = None
-    transcript: list[str] | None = None
 
 
 # ── per-OpKind result models ──
@@ -566,14 +439,6 @@ class HostConfigField(BaseModel):
     remote_writable: bool
     can_enable: bool | None = None
     reason: str | None = None
-
-
-class ConfigAuditReadPayload(BaseModel):
-    """`config_audit_read` op payload — how many recent records to read (1..200)."""
-
-    # Read ceiling (200) mirrors the config-audit endpoint's le; callers pass
-    # their own window (an earlier task exception inventory).
-    last: int = Field(ge=1, le=200)
 
 
 class ConfigAuditReadResult(BaseModel):
@@ -604,126 +469,10 @@ class ConfigWriteOpResult(BaseModel):
     restart_required: list[str]
 
 
-class InventoryReadItem(BaseModel):
-    """One plugin / MCP server as `inventory_read` reports it on a single host."""
-
-    enabled: bool
-    can_enable: bool | None = None
-    reason: str | None = None
-    description: str
-
-
-class InventoryReadResult(BaseModel):
-    """`inventory_read` op result — this host's plugin + MCP enable inventory."""
-
-    machine: str
-    plugins: dict[str, InventoryReadItem]
-    mcp_servers: dict[str, InventoryReadItem]
-
-
-class InventoryWriteOpResult(BaseModel):
-    """`inventory_write` op result — per-item plugin + MCP verdicts + the atomic
-    `applied` flag. The gateway maps this onto its frontend-facing
-    InventoryWriteResult (dropping `machine`)."""
-
-    machine: str
-    plugin_results: dict[str, FieldWriteResult]
-    mcp_results: dict[str, FieldWriteResult]
-    applied: bool
-
-
 class HarnessModelOption(BaseModel):
     id: str
     reasoning_effort_options: list[str] = Field(default_factory=list)
     reasoning_effort_default: str | None = None
-
-
-# meiva:note
-# The probe reports what one machine can run, never what it will run: `status` is
-# what the filesystem could prove about install and sign-in, `binary` the
-# executable a session would start (None when the harness has no CLI of its own),
-# and `on_path` whether PATH alone found it — False means only a conventional
-# install directory held it, so a process started with a trimmed PATH may not see
-# it. Whether a launcher exists at all is the gateway's answer, not the probe's.
-# meiva:link base/agents/docs/harness/harness.md
-class HarnessProbeRow(BaseModel):
-    harness: Harness
-    status: HarnessStatus
-    reason: str
-    binary: str | None = None
-    on_path: bool = False
-    models: list[HarnessModelOption] = Field(default_factory=list)
-
-
-class HarnessProbeResult(BaseModel):
-    machine: str
-    harnesses: list[HarnessProbeRow]
-
-
-class ShellCountsResult(BaseModel):
-    machine: str
-    counts: dict[int, NonNegativeInt]
-
-
-class ShellProbeResult(BaseModel):
-    """`shell_probe` op result — this host's live persistent-shell sessions
-    for one agent, newest id last (same shape the gateway's local probe
-    returns; the gateway forwards it into the inspector panel)."""
-
-    shells: list[ShellInfo]
-
-
-class ShellKillResult(BaseModel):
-    """`shell_kill` result; absent means the session already ended.
-
-    `interrupted` is True when the killed session carried live processes (a
-    running foreground/background job) at kill time — the gateway notifies
-    the owner only then, so an empty shell's reaping stays silent. Absent
-    sessions always report False. `name` is the shell's optional display
-    name, for a notice that names what was interrupted."""
-
-    mode: ShellKillMode
-    interrupted: bool = False
-    name: str | None = None
-
-
-class OpsCommandItem(BaseModel):
-    """One command-autocomplete item returned by an agent-runner op.
-
-    Kept in the RPC contract rather than importing the gateway's REST schema:
-    ops is the machine-side boundary and returns only the three fields the
-    autocomplete consumer needs.
-    """
-
-    name: str
-    description: str
-    instruction_hint: str
-
-
-class AgentSkillViewResult(BaseModel):
-    """`agent_skill_view` result — commands visible to one agent on this host.
-
-    ``mcp_names`` is groundwork for the phase-2 per-agent MCP view: the enabled
-    MCP server names on the runner host. Nothing consumes the field yet.
-    """
-
-    commands: list[OpsCommandItem]
-    mcp_names: list[str] = Field(default_factory=list)
-
-
-class ShellCaptureResult(BaseModel):
-    """`shell_capture` op result — one session's terminal tail captured on
-    the host that runs it: the reconstructed full session name plus the
-    captured lines (newline-split, trailing newline stripped).
-
-    `created_at` / `uptime_seconds` ride along from the resolved session
-    record (the launch epoch + probe-time uptime) so the shell monitor page
-    can render runtime/TTL meta in its title bar without a second probe."""
-
-    session_name: str
-    lines: list[str]
-    created_at: datetime | None = None
-    uptime_seconds: int = 0
 
 
 class AgentSessionGroup(BaseModel):
