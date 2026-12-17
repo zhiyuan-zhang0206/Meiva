@@ -42,8 +42,10 @@ What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
   two connectors on one tunnel split traffic, one of them to the dead httpd route. Stop it before
   the switch and set `cloudflared_enabled=false` in the cluster config so a `meiva_root` restart
   cannot bring it back. The same `meiva_root` also still runs a `pty_sessions` daemon that duplicates
-  `io.meiva.host.<node>.sidecar.pty-sessions` and a `meiva_tailscale` daemon; this change does not
-  retire those.
+  `io.meiva.host.<node>.sidecar.pty-sessions` and a `meiva_tailscale` daemon; `retire_root` stops the
+  whole root durably (see `docs/conventions/operations/retire-meiva-root.md`), and
+  `tailscale_keeper` replaces the tailscale daemon. Stopping the root is what stops the old
+  cloudflared, so `retire_root --accept-tunnel-gap` and this switch run back to back.
 - `chat-loopback.*` and `zzyasus-tunnel` (macbook-air ssh port forwards) are node-to-node links.
   The `ui/app` route fallback only chooses which origin a client opens, so it does not cover them;
   whether anything still uses them is a question for their owners, and exit code 255 means the ssh

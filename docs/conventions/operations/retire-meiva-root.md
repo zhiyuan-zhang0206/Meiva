@@ -27,9 +27,20 @@ company-air has no `meiva_root`. `com.meiva.autostart` is retired, so after a re
 
 Stopping root does not stop an adopted cloudflared: the daemon never kills an external tunnel on exit, but it does terminate a child it spawned itself. On macmini and macbook-air cloudflared is a child of the daemon, so it dies with it. Hence the order below.
 
-### Tailscale proposal
+### Replacements
 
-Tailscale.app keeps the desired state ("want running") across restarts, so the watchdog only matters after a manual `down`, an expired key or a crashed tailscaled. Smallest replacement: a single-shot job (`python -m ... --once` around the existing pure `reconcile_tailscale_once`) rendered by host_deploy as a launchd unit with `StartInterval=30`, same config keys. If that is judged too much machinery, accept the loss and rely on `tailscale status` in the fleet health probe; all four nodes are `Running` today. The operator decides this before root is stopped on the first machine.
+`meiva_root` is not a launchd job. The permissions helper (`com.meiva.permissions-helper.*`, a launchd job that stays) holds the root seed (`~/.meiva/run/meiva-root/seed.json`) and keeps the root alive; the only durable stop is the helper's `root_stop`, which stores a stop intent. Everything the root still runs has a host_deploy-managed replacement:
+
+| Root child | Replacement | Installed by |
+|---|---|---|
+| `pty_sessions` daemon (legacy home) | `io.meiva.host.<node>.sidecar.pty-sessions` (already running everywhere) | `cutover_bootstrap` |
+| `meiva_cloudflared` | `io.meiva.host.<node>.sidecar.cloudflared` with its own `config.yml` under `<host_home>/cloudflared` | `single_origin` switch |
+| `meiva_tailscale` | `io.meiva.host.<node>.tailscale-keeper` (30 s one-shot, writes `run/tailscale-state.json`, reported in `/healthz`) | `tailscale_keeper --apply` |
+| memory search / indexer / embeddinggemma, LGTM, otel-collector (`stand-down` already stopped these under the root) | `io.meiva.host.<node>.sidecar.*` from the fleet config `services` block | `cutover_bootstrap` |
+
+The stop itself is `python -m scripts.host_ops.host_deploy.retire_root` (dry run by default). It refuses while a duty has no replacement (pty sidecar, fresh keeper state on a host with Tailscale, the managed cloudflared job on a host with a tunnel), backs up the seed (0600, under `<host_home>/state/backups/retire-root-<run id>/`), stops the root through the helper, verifies that no root process remains and the replacements are still loaded, and re-seeds the root if any check fails. A host with no root, or one already durably stopped, is a no-op.
+
+The old tunnel is a child of the root, and the single-origin switch refuses while a `cloudflared` process runs outside its managed job. So on a host with a tunnel the public hostname is down from the root stop until the switch finishes: run `retire_root --accept-tunnel-gap --apply` and the single-origin `--apply` back to back. Copy the old config's Cloudflare Access team and audience tags and `protocol` into the fleet config `cloudflared` block (`access_team`, `access_aud`, `protocol`), or the new tunnel drops the connector-side Access check.
 
 ## Remaining users of `~/.meiva/source`
 
@@ -48,21 +59,18 @@ No cron entries, shell rc lines or `/Library` daemons reference the path on any 
 
 ## Order
 
-1. Land #11582 and activate it on macmini and macbook-air. Check that the cloudflared sidecar runs its own `tunnel run` (a second connector on the same tunnel is fine) and that both public hostnames answer.
-2. Decide the tailscale replacement (above) and deploy it, or record the accepted loss.
-3. Per machine, stop the root through its owner so the RootKeeper records a durable stop intent. A plain `kill` is read as a crash and the helper restarts it after 20 s:
-   ```
-   PYTHONPATH=~/.meiva/host/current ~/.meiva/host/current/.venv/bin/python -c \
-     'from base.host.permissions_helper.client import PermissionsHelperClient as C; \
-      print(C("~/.meiva/run/permissions-helper.9223.sock").stop_root())'
-   ```
-   (expand `~`; `root_status()` is the read-only form). Stopping root also stops its children: the legacy pty daemon, the cloudflared watchdog and tailscale watchdog.
-4. Verify (below). Do one machine at a time: company-mini (no tunnel), then macbook-air, then macmini.
-5. After all three are stopped and the users in the table are re-homed, delete `~/.meiva/source` (keep a tarball under `~/.meiva/backups` for one release cycle).
+Per machine, one cutover at a time (company-mini has no tunnel, then macbook-air, then macmini). Every command takes `--config <fleet.json> --targets <host>`; dry run first, then `--apply`.
+
+1. Deploy a release containing `retire_root` and `tailscale_keeper` (the `cutover_bootstrap` run that also installs the `services` sidecars).
+2. `python -m scripts.host_ops.host_deploy.tailscale_keeper --apply`; check `run/tailscale-state.json` is fresh.
+3. `python -m scripts.host_ops.host_deploy.retire_root` (dry run). It must print `"action": "stop"` with no `blocked`.
+4. Hosts with a tunnel: `retire_root --apply --accept-tunnel-gap`, then immediately `python -m scripts.host_ops.host_deploy.single_origin --apply` (then `--apply --phase retire` for the old httpd labels once the public hostname answers). Hosts without a tunnel: `retire_root --apply`.
+5. Verify (below).
+6. After all machines are done and the users in the table above are re-homed, delete `~/.meiva/source` (keep a tarball under `~/.meiva/backups` for one release cycle).
 
 ## Verify
 
-- `root_status()` reports `state: stopped`, `stop_requested: true`; no `services.supervision.meiva_root` process.
+- `retire_root` (dry run) reports `"action": "none"`; `root_status()` reports `state: stopped`, `stop_requested: true`; no `services.supervision.meiva_root` process.
 - Public ingress: `curl -fsS -o /dev/null -w '%{http_code}' https://<public hostname>/` answers as before; `pgrep -fl 'cloudflared.*tunnel run'` shows the sidecar's process, not a child of root.
 - PTY: open a terminal through an agent; `io.meiva.host.<node>.sidecar.pty-sessions` is the only `pty_sessions.daemon` left.
 - Tailnet: `tailscale status` is `Running` and the serve rules are unchanged (`tailscale serve status`).
@@ -70,4 +78,4 @@ No cron entries, shell rc lines or `/Library` daemons reference the path on any 
 
 ## Roll back
 
-The durable stop intent lives in `~/.meiva/run/meiva-root/intent`. To bring root back, clear the intent and re-seed the helper (`seed_root`) with the previous config from `~/.meiva/run/meiva-root/seed.json`; this needs `~/.meiva/source` intact, which is why it is deleted last. If only the tunnel is affected, start `cloudflared --config ~/.cloudflared/config.yml tunnel run` by hand.
+`retire_root --apply` rolls back by itself when its verification fails. Later: `retire_root --rollback <run id> --apply` re-seeds the root from that run's seed backup, which clears the stop intent and respawns it (this needs `~/.meiva/source` intact, which is why it is deleted last). After a single-origin switch, roll that back first (see `scripts/host_ops/docs/single-origin.md`): the root's own cloudflared watchdog would otherwise run beside the managed job. If only the tunnel is affected, start `cloudflared --config ~/.cloudflared/config.yml tunnel run` by hand.
