@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import threading
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, sleep
@@ -52,6 +53,38 @@ def _append(record: Path, value: dict[str, object]) -> None:
         _ = stream.write(json.dumps(value) + "\n")
 
 
+def _log(record: Path, common: dict[str, object], **row: object) -> None:
+    _append(record, dict(common, **row))
+
+
+def _assistant(
+    ident: str, content: Sequence[Mapping[str, object]], stop_reason: str | None = None
+) -> dict[str, object]:
+    message: dict[str, object] = {
+        "role": "assistant",
+        "id": ident,
+        "model": "claude-sonnet-5-5",
+        "content": content,
+    }
+    if stop_reason is not None:
+        message["stop_reason"] = stop_reason
+    return message
+
+
+def _result(session: str, **fields: object) -> dict[str, object]:
+    return {
+        "type": "result",
+        "subtype": "success",
+        "duration_ms": 1,
+        "duration_api_ms": 1,
+        "is_error": False,
+        "num_turns": 1,
+        "session_id": session,
+        "usage": {},
+        **fields,
+    }
+
+
 def _previous_turns(record: Path) -> tuple[str | None, int]:
     parent, count = None, 0
     if not record.exists():
@@ -62,6 +95,16 @@ def _previous_turns(record: Path) -> tuple[str | None, int]:
             if row.get("type") == "assistant" and isinstance(key := row.get("uuid"), str):
                 parent, count = key, count + 1
     return parent, count
+
+
+def _run_sdk_program(program: str, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed SDK program
+        [os.environ["MEIVA_PYTHON"], "-I", "-c", program, *args],
+        text=True,
+        timeout=15,
+        capture_output=True,
+        check=False,
+    )
 
 
 def _sdk_roundtrip(target: str) -> str:
@@ -105,13 +148,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
         assert json.loads(reply.readline()) == {"result": "refused", "reason": "invalid_request"}
 print(meiva.self.AGENT_UUID)
 """
-    result = subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed SDK program
-        [os.environ["MEIVA_PYTHON"], "-I", "-c", program, target],
-        text=True,
-        timeout=15,
-        capture_output=True,
-        check=False,
-    )
+    result = _run_sdk_program(program, target)
     return (result.stdout if result.returncode == 0 else result.stderr).strip()
 
 
@@ -137,13 +174,7 @@ meiva.ui.close_question(closed[0])
 assert len(ids) == 2
 print("Fixture questions created")
 """
-    result = subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed SDK program
-        [os.environ["MEIVA_PYTHON"], "-I", "-c", program],
-        text=True,
-        timeout=15,
-        capture_output=True,
-        check=False,
-    )
+    result = _run_sdk_program(program)
     if result.returncode != 0:
         raise RuntimeError(result.stderr)
     return result.stdout.strip()
@@ -151,31 +182,24 @@ print("Fixture questions created")
 
 def _stream_fixture(record: Path, session: str, key: str) -> str:
     def stream(event: dict[str, object], *, child: bool = False) -> None:
+        parent = "fixture-child" if child else None
         _emit(
             {
                 "type": "stream_event",
                 "session_id": session,
                 "uuid": key,
-                "parent_tool_use_id": "fixture-child" if child else None,
+                "parent_tool_use_id": parent,
                 "event": event,
             }
         )
 
     def start(index: int, *, child: bool = False) -> None:
-        stream(
-            {"type": "content_block_start", "index": index, "content_block": {"type": "text"}},
-            child=child,
-        )
+        block = {"type": "text"}
+        stream({"type": "content_block_start", "index": index, "content_block": block}, child=child)
 
     def text(index: int, chunk: str, *, child: bool = False) -> None:
-        stream(
-            {
-                "type": "content_block_delta",
-                "index": index,
-                "delta": {"type": "text_delta", "text": chunk},
-            },
-            child=child,
-        )
+        delta = {"type": "text_delta", "text": chunk}
+        stream({"type": "content_block_delta", "index": index, "delta": delta}, child=child)
 
     stream({"type": "message_start", "message": {"id": f"msg-{key}"}})
     start(0, child=True)
@@ -187,63 +211,40 @@ def _stream_fixture(record: Path, session: str, key: str) -> str:
     text(2, "MEIVA_DIS")
     text(2, "PLAY_TO_USER\nfirst ")
     text(2, "second")
-    release = record.parent / "release-stream-fixture"
-    end = monotonic() + 20
-    while not release.is_file():
-        if monotonic() >= end:
-            raise TimeoutError("live Chat test did not release the provider")
-        sleep(0.01)
+    if not _wait_for(record.parent / "release-stream-fixture", 20):
+        raise TimeoutError("live Chat test did not release the provider")
     stream({"type": "content_block_stop", "index": 2})
     return "MEIVA_DISPLAY_TO_USER\nfirst second"
 
 
-def _fixture_response(prompt: str, record: Path, session: str, key: str) -> str:
-    return _sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)
-
-
 def _work_fixture(record: Path, common: dict[str, object], key: str, prompt: str) -> str:
     live = prompt != "fixture legacy work"
-    identifiers = tuple(
+    identifiers = [
         f"fixture-provider-secret-{i}" for i in range(129 if prompt == "fixture long work" else 1)
+    ]
+    use, result = f"tool-use-{key}", f"tool-result-{key}"
+    query = {"query": "fixture-private-query"}
+    call = _assistant(
+        f"message-{use}",
+        [{"type": "tool_use", "id": i, "name": "WebSearch", "input": query} for i in identifiers],
+        "tool_use",
     )
-    use = f"tool-use-{key}"
-    result = f"tool-result-{key}"
-    call = {
-        "id": f"message-{use}",
-        "role": "assistant",
-        "model": "claude-sonnet-5-5",
-        "stop_reason": "tool_use",
-        "content": [
-            {
-                "type": "tool_use",
-                "id": identifier,
-                "name": "WebSearch",
-                "input": {"query": "fixture-private-query"},
-            }
-            for identifier in identifiers
-        ],
-    }
-    _append(record, dict(common, type="assistant", uuid=use, parentUuid=key, message=call))
+    _log(record, common, type="assistant", uuid=use, parentUuid=key, message=call)
     if live:
         _emit({"type": "assistant", "message": call, "session_id": common["sessionId"]})
-        deadline = monotonic() + 20
-        while not (record.parent / "release-work-fixture").is_file():
-            if monotonic() >= deadline:
-                raise TimeoutError("live work test did not release the provider")
-            sleep(0.01)
-    message = {
-        "role": "user",
-        "content": [
-            {
-                "type": "tool_result",
-                "tool_use_id": identifier,
-                "is_error": False,
-                "content": "fixture-private-result",
-            }
-            for identifier in identifiers
-        ],
-    }
-    _append(record, dict(common, type="user", uuid=result, parentUuid=use, message=message))
+        if not _wait_for(record.parent / "release-work-fixture", 20):
+            raise TimeoutError("live work test did not release the provider")
+    answers = [
+        {
+            "type": "tool_result",
+            "tool_use_id": i,
+            "is_error": False,
+            "content": "fixture-private-result",
+        }
+        for i in identifiers
+    ]
+    message = {"role": "user", "content": answers}
+    _log(record, common, type="user", uuid=result, parentUuid=use, message=message)
     if live:
         _emit({"type": "user", "message": message, "session_id": common["sessionId"]})
     return result
@@ -268,47 +269,33 @@ def _reply_to_attachment(prompt: str) -> str | None:
 
 
 def _environment_reply() -> str:
-    credential_keys = (
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "OPENAI_API_KEY",
-        "MEIVA_CLUSTER_SECRET",
-    )
-    leaked = any(os.environ.get(name) for name in credential_keys)
-    proxy = os.environ.get("HTTPS_PROXY")
-    return (
-        "explicit proxy and no ambient credentials"
-        if (proxy == "https://fixture.invalid:8443" and not leaked)
-        else "unexpected provider environment"
-    )
+    keys = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "MEIVA_CLUSTER_SECRET")
+    leaked = any(os.environ.get(name) for name in keys)
+    proxy = os.environ.get("HTTPS_PROXY") == "https://fixture.invalid:8443"
+    ok = "explicit proxy and no ambient credentials"
+    return ok if proxy and not leaked else "unexpected provider environment"
 
 
 def _sdk_home_reply() -> str:
     # The home a `meiva` process started from the CLI's shell resolves: the same interpreter
     # wrapper and environment the SDK runs with.
+    program = "from base.paths.home import resolve_meiva_home; print(resolve_meiva_home())"
     resolved = subprocess.run(  # noqa: S603 - the fixture runs the interpreter the host launched it with
-        [
-            os.environ["MEIVA_PYTHON"],
-            "-c",
-            "from base.paths.home import resolve_meiva_home; print(resolve_meiva_home())",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
+        [os.environ["MEIVA_PYTHON"], "-c", program], capture_output=True, text=True, check=True
     )
     return resolved.stdout.strip()
 
 
+def _flag(name: str) -> str:
+    return sys.argv[sys.argv.index(name) + 1]
+
+
 def _permission_reply() -> str:
-    mode = sys.argv[sys.argv.index("--permission-mode") + 1]
+    mode = _flag("--permission-mode")
     managed = os.environ.get("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST") == "1"
     scrubbed = os.environ.get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB") == "1"
-    allowed = (
-        sys.argv[sys.argv.index("--allowedTools") + 1].split(",")
-        if "--allowedTools" in sys.argv
-        else []
-    )
-    mcp = sys.argv[sys.argv.index("--mcp-config") + 1] if "--mcp-config" in sys.argv else ""
+    allowed = _flag("--allowedTools").split(",") if "--allowedTools" in sys.argv else []
+    mcp = _flag("--mcp-config") if "--mcp-config" in sys.argv else ""
     instruction = " ".join(sys.argv)
     return json.dumps(
         {
@@ -367,51 +354,31 @@ def _assert_inline_image(prompt: str, images: tuple[object, ...]) -> None:
         raise ValueError("Inline PNG and workspace PNG must match")
 
 
+def _rate_limit(session: str, uuid: str, **info: object) -> None:
+    _emit(
+        {
+            "type": "rate_limit_event",
+            "uuid": uuid,
+            "session_id": session,
+            "rate_limit_info": {"status": "allowed", **info},
+        }
+    )
+
+
 def _emit_rate_limits(prompt: str, session: str) -> None:
-    if prompt not in ("fixture quotas", "fixture unified quotas"):
-        return
     if prompt == "fixture unified quotas":
-        _emit(
-            {
-                "type": "rate_limit_event",
-                "uuid": "fixture-unified",
-                "session_id": session,
-                "rate_limit_info": {
-                    "status": "allowed",
-                    "resetsAt": 1797861600,
-                    "rateLimitType": "seven_day",
-                    "unifiedWindows": {
-                        "five_hour": {
-                            "utilization": 0.15,
-                            "resetsAt": 1797800000,
-                            "status": "allowed",
-                        },
-                        "seven_day": {
-                            "utilization": 1.0,
-                            "resetsAt": 1797861600,
-                            "status": "rejected",
-                        },
-                    },
-                },
-            }
+        window = {"status": "allowed", "utilization": 0.15, "resetsAt": 1797800000}
+        weekly = {"status": "rejected", "utilization": 1.0, "resetsAt": 1797861600}
+        _rate_limit(
+            session,
+            "fixture-unified",
+            resetsAt=1797861600,
+            rateLimitType="seven_day",
+            unifiedWindows={"five_hour": window, "seven_day": weekly},
         )
-        return
-    for session_id, limit, utilization in [
-        ("different-session", "weekly", 1),
-        (session, "seven_day", 0.25),
-    ]:
-        _emit(
-            {
-                "type": "rate_limit_event",
-                "uuid": "fixture-" + limit,
-                "session_id": session_id,
-                "rate_limit_info": {
-                    "status": "allowed",
-                    "rateLimitType": limit,
-                    "utilization": utilization,
-                },
-            }
-        )
+    elif prompt == "fixture quotas":
+        _rate_limit("different-session", "fixture-weekly", rateLimitType="weekly", utilization=1)
+        _rate_limit(session, "fixture-seven_day", rateLimitType="seven_day", utilization=0.25)
 
 
 def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
@@ -446,41 +413,20 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         else key
     )
     stop_parent, deferred = _fixture_steering(prompt, record, common, session, stop_parent)
-    message = {
-        "role": "assistant",
-        "id": f"msg-{key}",
-        "model": "claude-sonnet-5-5",
-        "stop_reason": "end_turn",
-        "content": [{"type": "text", "text": answer}],
-    }
+    message = _assistant(f"msg-{key}", [{"type": "text", "text": answer}], "end_turn")
     if prompt != "omit transcript stop":
-        _append(
+        _log(
             record,
-            dict(
-                common,
-                type="assistant",
-                uuid="stop-" + key,
-                parentUuid=stop_parent,
-                message=message,
-            ),
+            common,
+            type="assistant",
+            uuid="stop-" + key,
+            parentUuid=stop_parent,
+            message=message,
         )
     _emit({"type": "assistant", "message": message, "session_id": session})
-    _emit(
-        {
-            "type": "result",
-            "subtype": "success",
-            "duration_ms": 1,
-            "duration_api_ms": 1,
-            "is_error": False,
-            "num_turns": 1,
-            "session_id": session,
-            "result": answer,
-            "stop_reason": "end_turn",
-            "usage": {},
-        }
-    )
-
-    _revive_fixture(deferred, record, session)
+    _emit(_result(session, result=answer, stop_reason="end_turn"))
+    if deferred is not None:
+        _prompt(deferred, record, session)
 
 
 def _fixture_answer(
@@ -496,7 +442,9 @@ def _fixture_answer(
     if prompt.startswith("sdk send to "):
         answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
     if prompt in {"fixture ask user", "fixture stream reply"}:
-        answer = _fixture_response(prompt, record, session, key)
+        answer = (
+            _sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)
+        )
     _emit_rate_limits(prompt, session)
     if prompt == "fixture cd subdirectory":
         # A kept Bash shell carries a `cd`, so a later init reports a directory under the workspace.
@@ -554,8 +502,8 @@ _BACKGROUND_FIXTURES = {
 }
 
 
-def _wait_for(release: Path) -> bool:
-    deadline = monotonic() + 30
+def _wait_for(release: Path, seconds: float = 30) -> bool:
+    deadline = monotonic() + seconds
     while not release.is_file():
         if monotonic() >= deadline:
             return False
@@ -600,64 +548,45 @@ def _own_turn_rows(
 ) -> None:
     _emit({"type": "system", "subtype": "init", "session_id": session, "cwd": str(Path.cwd())})
     parent, _ = _previous_turns(record)
-    if origin is not None:
-        opening = dict(
+    if origin is not None or wake_prompt is not None:
+        if origin is not None:
+            kind: dict[str, object] = {"origin": origin}
+            content = f"<task-notification>{name}</task-notification>"
+        else:
+            kind = {"isMeta": True, "turnOrigin": "scheduled", "wakeupSource": "loop_wakeup"}
+            content = wake_prompt or ""
+        opening = f"opening-{name}"
+        _log(
+            record,
             common,
+            **kind,
             type="user",
-            uuid=f"opening-{name}",
+            uuid=opening,
             parentUuid=parent,
             promptId=f"prompt-{name}",
-            origin=origin,
-            message={"role": "user", "content": f"<task-notification>{name}</task-notification>"},
+            message={"role": "user", "content": content},
             timestamp=datetime.now(UTC).isoformat(),
         )
-        _append(record, opening)
-        parent = opening["uuid"]
-    elif wake_prompt is not None:
-        opening = dict(
-            common,
-            type="user",
-            uuid=f"opening-{name}",
-            parentUuid=parent,
-            promptId=f"prompt-{name}",
-            isMeta=True,
-            turnOrigin="scheduled",
-            wakeupSource="loop_wakeup",
-            message={"role": "user", "content": wake_prompt},
-            timestamp=datetime.now(UTC).isoformat(),
-        )
-        _append(record, opening)
-        parent = opening["uuid"]
+        parent = opening
     if absorb is not None:
         parent = _tool_boundary(record, common, session, name, parent)
         parent = _absorb_queued(record, common, session, parent, absorb.get(timeout=30))
-    message = {
-        "role": "assistant",
-        "id": f"msg-{name}",
-        "model": "claude-sonnet-5-5",
-        "stop_reason": "end_turn",
-        "content": [{"type": "text", "text": answer}],
-    }
-    row = dict(common, type="assistant", uuid=name, parentUuid=parent)
-    _append(record, dict(row, message=message, timestamp=datetime.now(UTC).isoformat()))
+    message = _assistant(f"msg-{name}", [{"type": "text", "text": answer}], "end_turn")
+    stamp = datetime.now(UTC).isoformat()
+    _log(
+        record,
+        common,
+        type="assistant",
+        uuid=name,
+        parentUuid=parent,
+        message=message,
+        timestamp=stamp,
+    )
     _emit({"type": "assistant", "message": message, "session_id": session})
     if hold is not None:
         _ = _wait_for(hold)
-    result: dict[str, object] = {
-        "type": "result",
-        "subtype": "success",
-        "duration_ms": 1,
-        "duration_api_ms": 1,
-        "is_error": False,
-        "num_turns": 1,
-        "session_id": session,
-        "result": answer,
-        "stop_reason": "end_turn",
-        "usage": {},
-    }
-    if origin is not None:
-        result["origin"] = origin
-    _emit(result)
+    done = _result(session, result=answer, stop_reason="end_turn")
+    _emit(done if origin is None else dict(done, origin=origin))
 
 
 def _tool_boundary(
@@ -665,38 +594,29 @@ def _tool_boundary(
 ) -> str:
     """A tool call and its result inside the turn: the boundary where the CLI joins a queued input."""
     call = {"type": "tool_use", "id": f"toolu-{name}", "name": "Read", "input": {"path": "x"}}
-    message = {
-        "role": "assistant",
-        "id": f"msg-call-{name}",
-        "model": "claude-sonnet-5-5",
-        "stop_reason": "tool_use",
-        "content": [call],
-    }
+    message = _assistant(f"msg-call-{name}", [call], "tool_use")
     now = datetime.now(UTC).isoformat()
-    _append(
+    call_id = f"call-{name}"
+    _log(
         record,
-        dict(
-            common,
-            type="assistant",
-            uuid=f"call-{name}",
-            parentUuid=parent,
-            message=message,
-            timestamp=now,
-        ),
+        common,
+        type="assistant",
+        uuid=call_id,
+        parentUuid=parent,
+        message=message,
+        timestamp=now,
     )
     _emit({"type": "assistant", "message": message, "session_id": session})
     returned = {"type": "tool_result", "tool_use_id": f"toolu-{name}", "content": "read"}
     result = {"role": "user", "content": [returned]}
-    _append(
+    _log(
         record,
-        dict(
-            common,
-            type="user",
-            uuid=f"result-{name}",
-            parentUuid=f"call-{name}",
-            message=result,
-            timestamp=now,
-        ),
+        common,
+        type="user",
+        uuid=f"result-{name}",
+        parentUuid=call_id,
+        message=result,
+        timestamp=now,
     )
     _emit({"type": "user", "message": result, "session_id": session, "uuid": f"result-{name}"})
     return f"result-{name}"
@@ -706,16 +626,20 @@ def _start_background_task(
     record: Path, common: dict[str, object], session: str, prompt: str
 ) -> None:
     task_id, task_type, description, release, answer = _BACKGROUND_FIXTURES[prompt]
-    task = {"task_id": task_id, "session_id": session}
-    _emit(
-        dict(
-            task,
-            type="system",
-            subtype="task_started",
-            description=description,
-            uuid=f"task-started-{task_id}",
-            task_type=task_type,
+
+    def note(subtype: str, **fields: object) -> None:
+        _emit(
+            {
+                "type": "system",
+                "subtype": subtype,
+                "task_id": task_id,
+                "session_id": session,
+                **fields,
+            }
         )
+
+    note(
+        "task_started", description=description, uuid=f"task-started-{task_id}", task_type=task_type
     )
 
     def finish() -> None:
@@ -725,17 +649,13 @@ def _start_background_task(
         if task_id == "absorb-fixture":
             absorb = queue.Queue()
             _ABSORBER.append(absorb)
-        _emit(dict(task, type="system", subtype="task_updated", patch={"status": "completed"}))
-        _emit(
-            dict(
-                task,
-                type="system",
-                subtype="task_notification",
-                status="completed",
-                output_file=f"/tasks/{task_id}.output",
-                summary=f"{description} finished",
-                uuid=f"task-notification-{task_id}",
-            )
+        note("task_updated", patch={"status": "completed"})
+        note(
+            "task_notification",
+            status="completed",
+            output_file=f"/tasks/{task_id}.output",
+            summary=f"{description} finished",
+            uuid=f"task-notification-{task_id}",
         )
         origin: dict[str, object] = {"kind": "task-notification", "producer": "session-task"}
         hold = record.parent / "release-answer-fixture" if task_id == "held-fixture" else None
@@ -751,12 +671,7 @@ def _schedule_wakeup(record: Path, common: dict[str, object], session: str) -> N
         "name": "ScheduleWakeup",
         "input": {"delaySeconds": 60, "prompt": "WAKE fired", "reason": "fixture", "noop": False},
     }
-    message = {
-        "role": "assistant",
-        "id": "msg-wakeup-call",
-        "model": "claude-sonnet-5-5",
-        "content": [call],
-    }
+    message = _assistant("msg-wakeup-call", [call])
     _emit({"type": "assistant", "message": message, "session_id": session})
     returned = {
         "type": "tool_result",
@@ -769,10 +684,7 @@ def _schedule_wakeup(record: Path, common: dict[str, object], session: str) -> N
             "message": {"role": "user", "content": [returned]},
             # No `scheduledFor`: this process's wall clock is not the host's under `--clock-at`,
             # so the host dates the timer from the delay in the content.
-            "tool_use_result": {
-                "clampedDelaySeconds": 60,
-                "wasClamped": False,
-            },
+            "tool_use_result": {"clampedDelaySeconds": 60, "wasClamped": False},
             "session_id": session,
             "uuid": "wakeup-result-fixture",
         }
@@ -803,49 +715,26 @@ def _control(frame: dict[str, object], session: str, workspace: Path) -> None:
     interrupt = _object(request) and request.get("subtype") == "interrupt"
     if interrupt and _WAITING and _WAITING[0][0] == "fixture deaf wait":
         return
-    _emit(
-        {
-            "type": "control_response",
-            "response": {"subtype": "success", "request_id": frame["request_id"], "response": {}},
-        }
-    )
+    ok: dict[str, object] = {
+        "subtype": "success",
+        "request_id": frame["request_id"],
+        "response": {},
+    }
+    _emit({"type": "control_response", "response": ok})
     if _object(request) and request.get("subtype") == "initialize":
-        _emit(
-            {
-                "type": "system",
-                "subtype": "init",
-                "session_id": session,
-                "cwd": str(workspace),
-                "model": "claude-sonnet-5-5",
-            }
-        )
+        init = {"type": "system", "subtype": "init", "session_id": session, "cwd": str(workspace)}
+        _emit(dict(init, model="claude-sonnet-5-5"))
     if interrupt and _WAITING:
         _WAITING.clear()
-        _emit(
-            {
-                "type": "result",
-                "subtype": "error_during_execution",
-                "duration_ms": 1,
-                "duration_api_ms": 1,
-                "is_error": True,
-                "num_turns": 1,
-                "session_id": session,
-                "terminal_reason": "aborted_streaming",
-                "usage": {},
-            }
-        )
-
-
-def _revive_fixture(deferred: dict[str, object] | None, record: Path, session: str) -> None:
-    if deferred is not None:
-        _prompt(deferred, record, session)
+        aborted = _result(session, subtype="error_during_execution", is_error=True)
+        _emit(dict(aborted, terminal_reason="aborted_streaming"))
 
 
 def _fixture_steering(
     prompt: str, record: Path, common: dict[str, object], session: str, parent: str
 ) -> tuple[str, dict[str, object] | None]:
     if prompt == "fixture absorb next message":
-        return _absorb_next(record, common, session, parent), None
+        return _absorb_queued(record, common, session, parent, _decode(sys.stdin.readline())), None
     if prompt == "fixture absorb two messages":
         # Both inputs are read before either is echoed: only a host that sends without waiting
         # for the first one's acknowledgement gets an answer.
@@ -855,10 +744,6 @@ def _fixture_steering(
     if prompt == "fixture defer next message":
         return parent, _decode(sys.stdin.readline())
     return parent, None
-
-
-def _absorb_next(record: Path, common: dict[str, object], session: str, parent: str) -> str:
-    return _absorb_queued(record, common, session, parent, _decode(sys.stdin.readline()))
 
 
 def _absorb_queued(
