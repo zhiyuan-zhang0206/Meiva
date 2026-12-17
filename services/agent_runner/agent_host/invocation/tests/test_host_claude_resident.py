@@ -577,9 +577,9 @@ async def _ignore_step(_step: object) -> None:
 async def test_the_recorded_memory_of_a_cli_counts_its_descendants() -> None:
     child = await asyncio.create_subprocess_exec("sleep", "30")
     try:
-        own: int = psutil.Process().memory_info().rss  # pyright: ignore[reportAny]
+        alone = process_tree_rss(child.pid)
         total = process_tree_rss(os.getpid())
-        assert total is not None and total > own
+        assert alone is not None and total is not None and total > alone > 0
     finally:
         child.kill()
         _ = await child.wait()
