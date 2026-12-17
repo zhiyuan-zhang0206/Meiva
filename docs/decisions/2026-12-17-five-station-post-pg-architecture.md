@@ -2,8 +2,8 @@
 
 Decision (2026-12-17): after the Postgres retirement the platform converges on five
 stations. Each station names what is retired, what is kept, and the single mechanism that
-replaces the retired ones. The stations are ordered by dependency; sequencing across Waves
-1-4 is tracked by the lane owner, and each station lists its own prerequisites.
+replaces the retired ones. Stations describe the end state; the Waves below fix the order
+in which the cuts land.
 
 Why: the cluster still carries three overlapping generations of the same job (supervision,
 config distribution, plugin loading, a second event bus, a dual frontend). Every deploy has
@@ -98,6 +98,30 @@ Rejected: retiring semantic memory with the PG stack (agents use it every turn);
   retired above are pruned so the gate is one fast pass.
 
 Rejected: a client-side feature flag per transport (it keeps both code paths alive).
+
+## Waves
+
+Each Wave lands only after the previous one is live on all four machines.
+
+1. Host floor, single origin, supervision retirement. Helper PID re-adoption; the
+   `:18280` front door and the `ui/app` fallback chain; semantic memory and the merged
+   `browser` sidecar under `host_deploy`; wild agent LaunchAgents inventoried and brought
+   under `ProcessSupervisor`; then `services/supervision`, `base/deploy`, `gate`,
+   `converge`, `~/.meiva/source` and `~/.codex/staging` are deleted.
+2. No plugins, no `ConfigBoot`. Static `ModelCatalog` and explicit builtins; skills synced
+   by `host_deploy`; `base/config` retired and `host.json` cut to the node bootstrap with
+   the roster in SQLite.
+3. Runtime Protocol projection and `meiva_harness.db`. The transcript split and rename;
+   one event model with mid-turn projection into `agent.db` plus the `reply_ref` backfill;
+   Writer Isolation and three-way recovery across the four local harnesses.
+4. One capability surface. `ExternalMcpDriver` and the `host.db` `external_*` drop;
+   `HostCapabilityService` behind both transports; `HostScheduleEngine`; `base/events`
+   removed; `ui/web` single transport and pruned lints.
+
+Why this order: Wave 1 removes the second supervisor and second deploy path, so every
+later deletion ships through one deploy mechanism. Wave 2 removes the config fetch that
+the later kernel changes would otherwise have to keep working around. Wave 3 changes the
+per-agent storage that Wave 4's external agents then join, instead of migrating them twice.
 
 ## Consequences
 
