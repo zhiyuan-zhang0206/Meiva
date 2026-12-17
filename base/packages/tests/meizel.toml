@@ -1,4 +1,4 @@
-exports = ["default_fields.py", "lm", "model_catalog.py"]
+exports = ["builtin_skills.py", "default_fields.py", "lm", "model_catalog.py"]
 
 [uses]
 "conftest.py" = ["model_catalog.py"]

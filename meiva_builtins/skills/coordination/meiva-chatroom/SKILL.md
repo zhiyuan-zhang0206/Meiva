@@ -10,7 +10,8 @@ is a single append-only Markdown file the human can read live; a helper script k
 sequence numbers, appends entries and wakes whoever is addressed. There is no database
 table, gateway route or web UI behind it.
 
-The helper is `"$MEIVA_PYTHON" ~/.meiva/skills/meiva-chatroom/scripts/room.py`; below it is written
+The helper is `"$MEIVA_PYTHON" ~/.meiva/host/current/meiva_builtins/skills/coordination/meiva-chatroom/scripts/room.py`
+(the running release); below it is written
 `room.py <command> ...`. Commands: `init`, `add-member`, `post`, `read`, `status` (plus `ack-cursors`, which `post` calls itself).
 
 ## Roles
@@ -85,12 +86,13 @@ The helper is `"$MEIVA_PYTHON" ~/.meiva/skills/meiva-chatroom/scripts/room.py`; 
 
 `--room` is a local path or `<machine>:<absolute path>`. When the machine is not the one you run on,
 the script runs itself on that machine over `ssh` (`ssh -o BatchMode=yes -o ConnectTimeout=10 <machine> python3
-"$HOME/.meiva/skills/meiva-chatroom/scripts/room.py" ...`, message body on stdin) so that agents on
+"$HOME/.meiva/host/current/meiva_builtins/skills/coordination/meiva-chatroom/scripts/room.py" ...`,
+message body on stdin) so that agents on
 different machines share one file and one lock. Requirements for a remote machine:
 
-- The skill must be installed there, current enough to know `ack-cursors` (`meiva skill update`
-  on that machine). A missing or stale install fails with exit status 2 ("No such file" or an
-  unknown command) before anything is written.
+- That machine's running release must be current enough to know `ack-cursors`. A missing or
+  stale release fails with exit status 2 ("No such file" or an unknown command) before anything
+  is written.
 - `<machine>` is used verbatim as the `ssh` host, so `~/.ssh/config` needs an alias equal to the
   Meiva machine name (`ubuntu`, `macmini`, `macbook-air`, ...), with passwordless login.
 - Python 3.9+ with the standard library only.

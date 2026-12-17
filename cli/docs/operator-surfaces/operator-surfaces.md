@@ -102,7 +102,7 @@ available. Commands use the legacy runtime when no local token is found.
   open handles are excluded.
 - `meiva mcp add/list/remove/enable/disable`: the machine MCP config and the enable overlay
   ([MCP](../../../meiva/mcps/docs/mcps.md)).
-- `meiva skill update/scan`
+- `meiva skill scan`
 - `meiva schedules ls/get/start/stop/run-now/delete/runs/logs`: a client of the Node gateway's
   `/api/schedules`, connected the same way as `meiva agents`. Every verb but `ls` takes the
   `host:scope:scope_agent:id` key that `ls` prints; `delete` removes the schedule.

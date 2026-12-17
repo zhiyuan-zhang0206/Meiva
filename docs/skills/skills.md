@@ -10,19 +10,19 @@ Skills are Meiva's lightest-weight extension mechanism — pure markdown instruc
 
 ## Origin Axis: Core Built-in vs Instance Side
 Skills have two sides:
-- **core built-in** distributed with Meiva code — `<repo>/meiva_builtins/skills/` or feature-carried — synced into the load directory by converge. The skills catalog below is all this type (exception: `meiva_memory`, feature-carried); feature-carried skill nodes hang under their feature subtrees — [meiva_fleet](../../meiva_builtins/features/fleet/docs/skills/skills.md) / [meiva_memory](../../meiva_builtins/features/memory/skills/README.md).
-- **instance side**: hand-placed in the load directory, or carried by an operator's own private repo; converge does not touch; **not enumerated in this core tree** — an instance-only skill has no node here by construction.
+- **core built-in** distributed with Meiva code — `<repo>/meiva_builtins/skills/` or feature-carried — loaded straight from the code tree ([Skill sources](skill-sources.md)). The skills catalog below is all this type (exception: `meiva_memory`, feature-carried); feature-carried skill nodes hang under their feature subtrees — [meiva_fleet](../../meiva_builtins/features/fleet/docs/skills/skills.md) / [meiva_memory](../../meiva_builtins/features/memory/skills/README.md).
+- **instance side**: hand-placed in `~/.meiva/skills/`, or carried by an operator's own private repo; **not enumerated in this core tree** — an instance-only skill has no node here by construction.
 
 ## Core Built-in Skills
-Every core built-in skill is a self-contained directory under `meiva_builtins/skills/<group>/<name>/` — code and docs live together, and the four source-tree groups (`practice`, `coordination`, `platform`, `integrations`) only keep the parent directory under its entry budget: converge lands each skill at `skills/<name>/`, so a group never reaches a skill's identity. The full catalog, grouped by what each does (communication, ops/scheduling/lifecycle, orchestration, self-improvement, web/media) with one line + a link per skill: [Skills index](../../meiva_builtins/skills/README.md) (`meiva_memory` is feature-carried, listed under its own feature subtree instead).
+Every core built-in skill is a self-contained directory under `meiva_builtins/skills/<group>/<name>/` — code and docs live together, and the four source-tree groups (`practice`, `coordination`, `platform`, `integrations`) only keep the parent directory under its entry budget: each skill mounts at the tree root under its own name, so a group never reaches a skill's identity. The full catalog, grouped by what each does (communication, ops/scheduling/lifecycle, orchestration, self-improvement, web/media) with one line + a link per skill: [Skills index](../../meiva_builtins/skills/README.md) (`meiva_memory` is feature-carried, listed under its own feature subtree instead).
 
 Meiva Guide is the shared use/deploy/operate/extend package for humans and
 internal/external agents. Its sub-skills own modification layers, package
 installation, schedules, and external-agent execution.
 Capability/timescale calibration is a sub-skill of `meiva-workflow`.
 
-## Skill Sources (Load Directory Sync)
-One load directory: `~/.meiva/skills/`; converge syncs repo built-ins (`meiva_builtins/skills/`) and feature-carried skills into it; user installs land directly: [Skill sources — load-directory sync](load-directory-sync.md). The repo's `.agents/skills/` project skills are NOT converged — project-local mount only: [Project-local skills](project-local.md).
+## Skill Sources
+Built-in skills load straight from the code tree (`meiva_builtins/skills/` and feature-carried skills); `~/.meiva/skills/` holds user-added skills only, and a user skill named like a built-in is refused: [Skill sources](skill-sources.md). The repo's `.agents/skills/` project skills are NOT converged — project-local mount only: [Project-local skills](project-local.md).
 
 ## Skill Structure
 `SKILL.md` = frontmatter (`name` + `description`) + a markdown body; `description` is the capabilities line in the system prompt. This format **is** the [Agent Skills](https://agentskills.io) open standard — a Claude Code skill folder installs unmodified: [Agent Skills Standard Compatibility](agent-skills-standard.md).
@@ -37,8 +37,8 @@ and instruction navigation from actual runtime behavior.
 - Discovery/merging in `meiva/skills/__init__.py` (`_scan_tree` / `_mount` / `_flatten`); `meiva/sdk_surface/skill_sources.py` is just a registry for feature skill-root providers (project-local roots from `meiva_code`) (register/clear/roots), **unrelated to agents-contract**
 
 ## Entry Points
-- `meiva/skills/__init__.py` — scans `~/.meiva/skills/` + provider roots, merges the skill tree; `help()` loads SKILL.md by path
-- `cli/commands/extensions/skills_sync.py` — syncs repo/feature skills into the load directory
+- `meiva/skills/__init__.py` — scans the code tree's built-ins, `~/.meiva/skills/` and provider roots, merges the skill tree; `help()` loads SKILL.md by path
+- `base/packages/skills/skill_tree.py` — `builtin_skill_dirs` (the one enumeration of built-in skills, shared with the external-harness converge) and the mount order
 - `meiva/__init__.py` — integrates skill docs in `help()`
 
 ## Notes

@@ -26,8 +26,7 @@ subpackages hold the domains, each an independent package door:
   relay is a shell (`impersonation_relay.py`, `impersonation_adapters.py`) around strict
   decisions in `agents/relay/`.
 - `management/` — schedules
-- `extensions/` — skills, MCP servers, memory; owns
-  `skills_sync.py`
+- `extensions/` — skills, MCP servers, memory
 - `observability/` — native LGTM desired state, the OTel collector, trace
   shipping, logs; owns `lgtm_native.py` and `otel_collector.py`
 - `converge/` — the step contract (`spec.py`), the rendered-file guard

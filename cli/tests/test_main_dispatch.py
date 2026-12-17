@@ -129,7 +129,6 @@ _HANDLERS: tuple[tuple[list[str], types.ModuleType, str], ...] = (
     (["pty", "resume", "generation"], _pty, "_h_pty_resume"),
     (["firewall", "status"], _firewall, "_h_firewall_status"),
     (["firewall", "sync"], _firewall, "_h_firewall_sync"),
-    (["skill", "update"], _skill, "_h_skill_update"),
     (["skill", "scan", "x"], _skill, "_h_skill_scan"),
     (["agents", "--node-config", "node.json", "ls"], _agents, "_h_node"),
     (["agents", "--node-config", "node.json", "send", "1", "hi"], _agents, "_h_node"),

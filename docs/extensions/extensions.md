@@ -50,7 +50,7 @@ It does not carry MCP servers: a built-in MCP server lives under `meiva_builtins
 2. **Skill.** Create a directory with a `SKILL.md` (frontmatter `name` and `description`, then the
    body) under `$MEIVA_HOME/skills/`; run `meiva skill scan <dir>` first for third-party content.
    Format and sources: [Skill System](../skills/skills.md),
-   [Skill sources](../skills/load-directory-sync.md),
+   [Skill sources](../skills/skill-sources.md),
    [Project-local skills](../skills/project-local.md).
 3. Use the `skill-creator` skill for catalog-quality descriptions and the `meiva-guide`
    `modification-layers` sub-skill to pick the layer.

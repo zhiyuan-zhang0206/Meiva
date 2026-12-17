@@ -13,7 +13,7 @@ layers) and the per-host enable overlay.
 
 `composer_commands.py` owns the composer `/name` commands: where their files live, the
 merged and sorted catalog, and how a message expands. the skill scan reads the
-converged skills tree (`~/.meiva/skills/`) plus any
+code tree's built-in skills, the user skills (`~/.meiva/skills/`) and any
 project-local provider roots through `skills/skill_tree.py` (which hands each root's entries to `skills/tree_builder.py`), while every command-discovery
 function takes the `Skill` list (`skills/tree.py`) as an argument and `CommandCatalog` binds
 one source of it (`meiva.skills.names`

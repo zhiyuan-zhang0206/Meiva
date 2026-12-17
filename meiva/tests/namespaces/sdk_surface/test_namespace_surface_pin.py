@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 import meiva
+from base.packages.tests.builtin_skills import builtin_top_level
 from meiva.sdk_surface.discovery import agent_visible_names
 
 _SURFACE: dict[str, list[str]] = {
@@ -46,7 +47,8 @@ _SURFACE: dict[str, list[str]] = {
     ],
     "ui": ["ask", "close_question", "set_steps"],
     "web": ["SearchResult", "fetch", "search"],
-    "skills": [],
+    # The skill tree is data: a unit home with no user skills shows the code tree's built-ins.
+    "skills": builtin_top_level(),
     "files": ["append", "delete", "edit", "glob", "read", "workspace", "write"],
     "cwd": ["get", "set"],
     "shell": ["run", "run_background", "sessions"],

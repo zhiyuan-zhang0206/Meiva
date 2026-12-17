@@ -23,7 +23,7 @@ import chatroom_render as cr
 import chatroom_state as cs
 import chatroom_wake as cw
 
-REMOTE_SCRIPT = '"$HOME/.meiva/skills/meiva-chatroom/scripts/room.py"'
+REMOTE_SCRIPT = cw.ROOM_SCRIPT
 SSH_CONNECT_TIMEOUT = 10
 _SPEC = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]*):(.*)")
 
