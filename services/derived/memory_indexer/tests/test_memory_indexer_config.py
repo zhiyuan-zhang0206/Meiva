@@ -3,9 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from pydantic import SecretStr
 
-from base.config import ConfigBoot
 from services.derived.memory_indexer.config import MemoryIndexerConfig, MemoryIndexerInputs
 
 
@@ -49,56 +47,12 @@ def test_excluded_basenames_must_be_plain_file_names() -> None:
             MemoryIndexerConfig(excluded_basenames=(name,))
 
 
-def test_inputs_are_read_once_from_their_own_owner() -> None:
-    first, second = ConfigBoot(), ConfigBoot()
-    for owner, name, timeout, key in (
-        (first, "first", 11.0, "first-key"),
-        (second, "second", 22.0, "second-key"),
-    ):
-        owner.set_field("embedding_backend", name)
-        owner.set_field("memory_embed_timeout_seconds", timeout)
-        owner.set_field("gemini_api_key", SecretStr(key))
-        owner.set_field("memory_search_backend", name)
-        owner.set_field("memory_search_uri", f"http://{name}")
-
-    first_inputs = MemoryIndexerInputs.from_boot(first)
-    second_inputs = MemoryIndexerInputs.from_boot(second)
-
-    assert not first.prepared and not second.prepared
-    assert first.upgrades == second.upgrades == 0
-    assert first_inputs == MemoryIndexerInputs(
-        embedding_name="first",
-        embed_timeout_s=11.0,
-        api_key="first-key",
-        backend_name="first",
-        search_uri="http://first",
+def test_inputs_keep_the_api_key_out_of_the_repr() -> None:
+    inputs = MemoryIndexerInputs(
+        embedding_name="gemini",
+        embed_timeout_s=60.0,
+        api_key="secret-value",
+        backend_name="numpy",
+        search_uri="http://127.0.0.1:19531",
     )
-    assert second_inputs == MemoryIndexerInputs(
-        embedding_name="second",
-        embed_timeout_s=22.0,
-        api_key="second-key",
-        backend_name="second",
-        search_uri="http://second",
-    )
-
-
-def test_inputs_are_restart_bound() -> None:
-    owner = ConfigBoot()
-    owner.set_field("memory_embed_timeout_seconds", 11.0)
-    owner.set_field("gemini_api_key", SecretStr("old-key"))
-    inputs = MemoryIndexerInputs.from_boot(owner)
-
-    owner.set_field("memory_embed_timeout_seconds", 33.0)
-    owner.set_field("gemini_api_key", None)
-
-    assert inputs.embed_timeout_s == 11.0
-    assert inputs.api_key == "old-key"
-
-
-def test_a_missing_key_stays_missing_and_a_present_key_stays_out_of_the_repr() -> None:
-    keyed, keyless = ConfigBoot(), ConfigBoot()
-    keyed.set_field("gemini_api_key", SecretStr("secret-value"))
-    keyless.set_field("gemini_api_key", None)
-
-    assert MemoryIndexerInputs.from_boot(keyless).api_key is None
-    assert "secret-value" not in repr(MemoryIndexerInputs.from_boot(keyed))
+    assert "secret-value" not in repr(inputs)

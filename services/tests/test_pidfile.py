@@ -9,7 +9,6 @@ from types import ModuleType
 
 import pytest
 
-from base.config import ConfigBoot
 from base.host.proc import process_cmdline
 from services.derived.memory_indexer import daemon as memory_indexer_daemon
 from services.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
@@ -32,8 +31,9 @@ def _await_argv(pid: int, module: str, timeout_s: float = 10.0) -> None:
     raise AssertionError(f"pid {pid} never ran {module}: {process_cmdline(pid)}")
 
 
-def _guard(daemon: ModuleType, config: ConfigBoot, runtime: Path) -> tuple[Path, bool]:
-    return daemon._pidfile(config, runtime=runtime), daemon._is_running(config, runtime=runtime)
+def _guard(daemon: ModuleType, runtime: Path) -> tuple[Path, bool]:
+    pidfile = runtime / "memory_indexer.pid"
+    return pidfile, pidfile_holds_daemon(pidfile, daemon.__name__)
 
 
 @pytest.mark.parametrize(
@@ -46,7 +46,6 @@ def _guard(daemon: ModuleType, config: ConfigBoot, runtime: Path) -> tuple[Path,
 def test_daemon_guard_checks_only_current_pidfile(
     daemon: ModuleType,
     *,
-    process_config: ConfigBoot,
     tmp_path: Path,
 ) -> None:
     module_name = daemon.__name__
@@ -60,16 +59,16 @@ def test_daemon_guard_checks_only_current_pidfile(
     )
     try:
         (runtime / "unrelated.pid").write_text(f"{holder.pid}\n", encoding="utf-8")
-        pidfile, running = _guard(daemon, process_config, runtime)
+        pidfile, running = _guard(daemon, runtime)
         assert running is False
 
         pidfile.write_text(f"{os.getpid()}\n", encoding="utf-8")
-        _, running = _guard(daemon, process_config, runtime)
+        _, running = _guard(daemon, runtime)
         assert running is False
 
         _await_argv(holder.pid, module_name)
         pidfile.write_text(f"{holder.pid}\n", encoding="utf-8")
-        _, running = _guard(daemon, process_config, runtime)
+        _, running = _guard(daemon, runtime)
         assert running is True
     finally:
         if holder.stdin is not None:

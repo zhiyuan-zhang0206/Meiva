@@ -1,4 +1,4 @@
-"""The explicit CLI launch builds its inputs from flags and serves /healthz with no `ConfigBoot`."""
+"""The explicit CLI launch builds its inputs from flags and serves /healthz."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ def test_embeddinggemma_without_its_target_is_a_usage_error(tmp_path: Path) -> N
         )
 
 
-def test_explicit_launch_serves_healthz_without_config_boot(tmp_path: Path) -> None:
+def test_explicit_launch_serves_healthz(tmp_path: Path) -> None:
     port = port_lease.lease_ports(1, rng=random.SystemRandom())[0]
     proc = subprocess.Popen(  # noqa: S603
         [

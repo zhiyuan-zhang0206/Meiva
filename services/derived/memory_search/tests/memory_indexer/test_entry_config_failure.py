@@ -6,8 +6,7 @@ from pathlib import Path
 import pytest
 
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config import ConfigBoot
-from base.config.tests.configuration import data_plane_environment
+from base.daemon.endpoints import ServiceEndpoint
 from base.host.env import port_lease
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import meiva_home
@@ -27,14 +26,20 @@ async def test_run_unknown_provider_fails_before_health_server(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     health_port = _free_port()
-    boot = ConfigBoot(environment=data_plane_environment())
-    boot.set_field("embedding_backend", "unknown-provider")
-    boot.set_field("memory_indexer_health_port", health_port)
+    inputs = MemoryIndexerInputs(
+        embedding_name="unknown-provider",
+        embed_timeout_s=60.0,
+        api_key=None,
+        backend_name="numpy",
+        search_uri="http://127.0.0.1:1",
+    )
 
     with pytest.raises(SystemExit) as exc:
         await daemon.run(
-            inputs=MemoryIndexerInputs.from_boot(boot),
-            endpoint=daemon.service_endpoint(boot, runtime=tmp_path / "run"),
+            inputs=inputs,
+            endpoint=ServiceEndpoint(
+                "memory_indexer", health_port, tmp_path / "run" / "memory_indexer.pid"
+            ),
             image=LoadedCommit(Path(), None),
             root=tmp_path / "memory",
             tuning=MemoryIndexerConfig(),

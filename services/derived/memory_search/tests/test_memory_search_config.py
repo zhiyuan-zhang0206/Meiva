@@ -1,9 +1,8 @@
-"""The memory-search composition root builds its slice from the flat registry fields."""
+"""The memory-search server boots from its explicit config value."""
 
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import random
 import time
 from pathlib import Path
@@ -11,18 +10,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from base.config import ConfigBoot
 from base.host.env import port_lease
 from services.derived.memory_indexer.embeddings import factory
 from services.derived.memory_search import daemon
 from services.derived.memory_search.config import MemorySearchConfig
-
-# meiva:note
-# The slice field whose flat registry name differs from its own.
-_FLAT_NAME = {
-    "embedding_name": "embedding_backend",
-    "embedding_revision": "embeddinggemma_revision",
-}
 
 
 # meiva:note
@@ -33,17 +24,10 @@ def _free_port() -> int:
     return port_lease.lease_ports(1, rng=random.SystemRandom())[0]
 
 
-def test_the_slice_carries_the_live_value_of_every_field() -> None:
-    boot = ConfigBoot()
-    config = daemon.memory_search_config(config=boot)
-    for name, value in dataclasses.asdict(config).items():
-        flat = boot.get_field(_FLAT_NAME.get(name, name))
-        assert value == flat, name
-
-
 async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_path: Path) -> None:
     descriptor = factory.get_descriptor("gemini")
     config = MemorySearchConfig(
+        home=tmp_path,
         memory_search_pidfile=tmp_path / "memory-search.pid",
         memory_search_data_dir=tmp_path,
         memory_search_port=_free_port(),
@@ -77,6 +61,7 @@ async def test_storage_boot_serves_the_provider_width_over_a_real_socket(tmp_pat
 
 async def test_storage_boot_rejects_an_unknown_provider_name(tmp_path: Path) -> None:
     config = MemorySearchConfig(
+        home=tmp_path,
         memory_search_pidfile=tmp_path / "memory-search.pid",
         memory_search_data_dir=tmp_path,
         memory_search_port=_free_port(),

@@ -43,6 +43,7 @@ def parse_explicit_config(argv: Sequence[str], *, default_home: Path) -> MemoryS
     if max_rows < 1:
         parser.error("--max-batch-rows must be positive")
     return MemorySearchConfig(
+        home=home,
         memory_search_pidfile=(pidfile or home / "run" / "memory_search.pid"),
         memory_search_data_dir=(data_dir or home / "memory-search"),
         memory_search_port=port,
