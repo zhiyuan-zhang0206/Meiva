@@ -440,25 +440,14 @@ class HostAgyResident:
 
         try:
             _ = await self.open()
-            if self._identity is None or self._task is None or self._task.done():
-                return HostHarnessOutcome(
-                    "not_submitted", self._resume, "Antigravity process unavailable"
-                )
-            if self._isolation_unconfirmed():
-                return HostHarnessOutcome(
-                    "not_submitted",
-                    self._identity,
-                    "Antigravity writer isolation requires a fresh provider",
-                )
-            if self._wanted is not None:
-                return HostHarnessOutcome(
-                    "not_submitted", self._identity, "Antigravity already has a foreground input"
-                )
+            identity = self._admitting()
+            if isinstance(identity, HostHarnessOutcome):
+                return identity
             events = asyncio.Queue[BridgeEvent]()
             self._wanted, self._submitted, self._interrupted = events, False, None
             await self._session.deliver_with_opening((input,), prepare=prepare)
             outcome = await observed.wait(
-                self._session, input.key, self._identity, events=queued_events(events)
+                self._session, input.key, identity, events=queued_events(events)
             )
             if self._interrupted is not None and outcome.status != "completed":
                 outcome = replace(outcome, status="interrupted", detail=self._interrupted)
@@ -479,6 +468,24 @@ class HostAgyResident:
                 self._unconfirmed_isolation = True
             if events is not None:
                 self._wanted = None
+
+    def _admitting(self) -> str | HostHarnessOutcome:
+        """The session that takes the next input, or why the open process takes none now."""
+        if self._identity is None or self._task is None or self._task.done():
+            return HostHarnessOutcome(
+                "not_submitted", self._resume, "Antigravity process unavailable"
+            )
+        if self._isolation_unconfirmed():
+            return HostHarnessOutcome(
+                "not_submitted",
+                self._identity,
+                "Antigravity writer isolation requires a fresh provider",
+            )
+        if self._wanted is not None:
+            return HostHarnessOutcome(
+                "not_submitted", self._identity, "Antigravity already has a foreground input"
+            )
+        return self._identity
 
     @property
     def in_turn(self) -> bool:
