@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import httpx
+from pydantic import BaseModel
 
-from services.agent_runner.agent_host.invocation.host_memory_search import (
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.host_memory_search import (
     DEFAULT_MEMORY_SEARCH_URI,
     SemanticMemory,
     search_memory,
@@ -45,13 +45,17 @@ def _notes(tmp_path: Path) -> Path:
     return root
 
 
+class _Embed(BaseModel):
+    input: list[str]
+
+
 def _service(root: Path, seen: list[httpx.Request], *, status: int = 200) -> httpx.MockTransport:
     def handle(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         if request.url.path == "/v1/embeddings":
-            body = json.loads(request.content)
+            body = _Embed.model_validate_json(request.content)
             vector = [1.0] + [0.0] * (DIM - 1)
-            data = [{"index": i, "embedding": vector} for i in range(len(body["input"]))]
+            data = [{"index": i, "embedding": vector} for i in range(len(body.input))]
             return httpx.Response(200, json={"model": _MODEL, "data": data})
         hits = [
             {

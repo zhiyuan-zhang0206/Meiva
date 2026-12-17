@@ -1,0 +1,8 @@
+exports = ["external_mcp_ops.py", "external_oauth.py"]
+
+[uses]
+"external_mcp_ops.py" = ["host_memory_search.py"]
+"tests" = ["host_memory_search.py"]
+
+[purity]
+"__init__.py" = "strict"
