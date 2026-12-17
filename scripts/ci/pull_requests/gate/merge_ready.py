@@ -32,7 +32,7 @@ CANDIDATES = (
     Path.home() / ".meiva/source/scripts/ci/pull_requests/gate/merge_gate.py",
     Path.home() / "Meiva/scripts/ci/pull_requests/gate/merge_gate.py",
 )
-DEFAULT_LANE_FILE = Path.home() / ".meiva/gates/lane-agents.txt"
+DEFAULT_LANE_FILE = Path.home() / ".meiva/gates/lane-branches.txt"
 
 
 def gate_module() -> Path:
