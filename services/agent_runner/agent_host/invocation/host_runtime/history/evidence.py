@@ -110,7 +110,7 @@ class _SourcePublication(BaseModel):
     content: str | None
     runtime_source_key: str | None
     created_at: datetime
-    mode: Literal["naive", "prefix", "sdk"] | None = None
+    mode: Literal["naive", "prefix"] | None = None
 
 
 class _SourceAgent(BaseModel):

@@ -169,9 +169,8 @@ when full permissions are selected. Ordinary Codex Agents keep their existing
 thread and import paths. The managed workspace tools profile retains its
 scoped Meiva MCP server and verifies its full permissions profile at startup.
 
-A profile requesting SDK publication or external evaluation isolation stays
-inactive while other profiles continue to start. SDK publication and questions
-need a host capability that supports them.
+A profile requesting external evaluation isolation stays inactive while other
+profiles continue to start.
 
 ### Native prefix profile
 

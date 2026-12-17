@@ -9105,8 +9105,7 @@
       "UserDeliveryMode": {
         "enum": [
           "naive",
-          "prefix",
-          "sdk"
+          "prefix"
         ],
         "title": "UserDeliveryMode",
         "type": "string"

@@ -132,12 +132,7 @@ class EffectIntent(BaseModel):
         if self.kind is EffectKind.USAGE:
             if self.delivery_mode is not None:
                 raise ValueError("Usage has no delivery mode")
-        elif (
-            self.source_key is None
-            or self.receipt_ref is not None
-            or self.delivery_mode is None
-            or self.delivery_mode is UserDeliveryMode.SDK
-        ):
+        elif self.source_key is None or self.receipt_ref is not None or self.delivery_mode is None:
             raise ValueError(
                 "Automatic publication requires a reply key and original delivery mode"
             )

@@ -27,5 +27,5 @@ question left.
 
 A pending question appears in its agent's question bar above the composer and as a question mark on
 the agent's sidebar row ([decision](../../../../docs/decisions/frontend/ui/2026-11-11-remove-inbox-and-counts.md)).
-See [meiva.ui](../../../../meiva/docs/ui.md) for the mode and publication contract and
+See [meiva.ui](../../../../meiva/docs/ui.md) for the delivery modes and
 [Numbered questions](questions.md) for the answer types.

@@ -88,14 +88,11 @@ def _check_eval_allowlist(alias: str, value: FieldValue) -> None:
 
 
 def _check_user_delivery(alias: str, value: FieldValue) -> str:
-    from base.api_contracts.user_delivery import RETIRED_SDK_DELIVERY, UserDeliveryMode
+    from base.api_contracts.user_delivery import UserDeliveryMode
 
     if not isinstance(value, str):
         raise TypeError(f"{alias} requires a string")
-    mode = UserDeliveryMode(value)
-    if mode is UserDeliveryMode.SDK:
-        raise ValueError(f"{alias}: {RETIRED_SDK_DELIVERY}")
-    return mode
+    return UserDeliveryMode(value)
 
 
 _CHECKS = {

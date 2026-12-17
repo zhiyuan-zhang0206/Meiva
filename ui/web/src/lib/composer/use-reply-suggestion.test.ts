@@ -370,7 +370,7 @@ describe("useReplySuggestion", () => {
 
 
 it("offers a reply for a publication with suggestions during work and removes it when suggestions clear", async () => {
-  const publication = { id: 4, agent_id: 7, mode: "sdk" as const, source_key: "sdk:pub:4",
+  const publication = { id: 4, agent_id: 7, mode: "prefix" as const, source_key: "assistant:message-4:0.0",
     content: "Choose scope", suggestions: ["Small scope"],
     created_at: "2026-11-06T00:00:00Z", seen: false };
   const working: Props = { ...idle, busy: true, status: "running",

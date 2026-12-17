@@ -180,7 +180,7 @@ class AgentConfig(RouteConfig):
     sdk_disable: tuple[Annotated[str, Field(pattern=_SDK_PATH)], ...] = ()
     eval_isolation: bool = False
     eval_network_allowlist: tuple[Literal["web", "understand"], ...] = ()
-    user_delivery_mode: Literal["naive", "prefix", "sdk"] | None = None
+    user_delivery_mode: Literal["naive", "prefix"] | None = None
     harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
     migration_receipt_sha256: HexKey | None = None
@@ -199,8 +199,6 @@ class AgentConfig(RouteConfig):
     schedule_message_targets: ScheduleMessageTargets = Field(default_factory=dict)
 
     def unavailable_policy(self) -> str | None:
-        if self.user_delivery_mode == "sdk":
-            return "SDK publishing and questions are unavailable on the Host"
         if self.eval_isolation and self.harness is not Harness.MEIVA:
             return "evaluation isolation is unavailable for this external harness"
         if self.harness is Harness.MEIVA and self.harness_skip_permissions:

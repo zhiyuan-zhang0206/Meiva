@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import Field, field_validator
 from pydantic_settings import NoDecode
 
-from base.api_contracts.user_delivery import RETIRED_SDK_DELIVERY, UserDeliveryMode
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.config.base import EnvSettings
 
 
@@ -508,13 +508,6 @@ class AgentPromptSettings(EnvSettings):
             ),
         },
     )
-
-    @field_validator("user_delivery_mode")
-    @classmethod
-    def _refuse_retired_sdk_delivery(cls, v: UserDeliveryMode) -> UserDeliveryMode:
-        if v is UserDeliveryMode.SDK:
-            raise ValueError(RETIRED_SDK_DELIVERY)
-        return v
 
     @field_validator(
         "sdk_disable",
