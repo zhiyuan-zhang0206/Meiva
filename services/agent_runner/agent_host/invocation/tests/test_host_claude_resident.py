@@ -33,6 +33,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
+_STOPPED = "The host closed the Claude Code process of this session"
 _CLI = Path(__file__).parents[1] / "provider" / "tests" / "host_claude_cli.py"
 
 
@@ -142,3 +143,31 @@ async def test_a_turn_without_background_work_closes_its_cli(tmp_path: Path) -> 
         (pid,) = {int(line.split()[2]) for line in _launches(config)}
         assert not psutil.pid_exists(pid)
         assert adapter.schedule_work(AGENT, record.generation) == ()
+
+
+async def test_closing_the_host_tells_the_agent_its_background_work_stopped(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    host = root / "host"
+    host.mkdir()
+    wake = _Wake()
+    writes = _activate(host, wake)
+    config = _claude(root)
+    clock = system_clock()
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
+    request = InboundRequest(AGENT, 0, sender, OperationKey("b"), "chat", "fixture background task")
+
+    async with asyncio.timeout(30):
+        async with adapter.resident_scope():
+            _ = writes.accept(request)
+            first = await _next(executor, wake)
+            (pid,) = {int(line.split()[2]) for line in _launches(config)}
+            assert adapter.schedule_work(AGENT, first.generation)
+            wake.woken.clear()
+        assert not psutil.pid_exists(pid), "closing the host stops the kept CLI and its work"
+        assert wake.woken.is_set(), "the stopped work is reported to the agent's inbox"
+        async with adapter.resident_scope():
+            notice = await _next(executor, wake)
+            assert notice.result is not None
+            assert _STOPPED in await adapter.read_reply(AGENT, notice.result)
