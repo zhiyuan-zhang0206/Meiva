@@ -75,7 +75,10 @@ On each host, with the new release staged:
    ```
 
    It writes only host.db, so the running release is unaffected. From now on the deployer's
-   drain and backup read the active Agents from host.db.
+   drain and backup read the active Agents from host.db. `cutover_bootstrap --apply` runs
+   this step itself, after it installs the migrated `host.json` and before it flips
+   `current`; a failed import restores `host.json` and activates nothing (its output is in
+   `state/deploy-runs/cutover-<release>.registry-import.log`).
 2. Activate the release as usual. Its startup import merges any birth the older release
    recorded in the legacy files after step 1.
 3. Once the release is healthy, run `host registry shrink` (below).
