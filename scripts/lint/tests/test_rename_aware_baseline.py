@@ -158,3 +158,39 @@ def test_file_and_function_renames_do_not_grant_budget_allowances(
     moved.write_text(_branches(cc).replace("def f(", "def renamed("), encoding="utf-8")
     assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == rc
     assert (f"tests/q_moved.py::renamed: complexity {cc}" in capsys.readouterr().out) == bool(rc)
+
+
+def _rename_ambient_target(root: pathlib.Path, key: str, count: int) -> None:
+    """Rename the called symbol in base/q.py and freeze `key` at `count` in its place."""
+    source = _ambient_source().replace("atexit.register", "atexit.unregister")
+    _ = (root / "base/q.py").write_text(source, encoding="utf-8")
+    _ = _write_baseline(root, {"ambient_state": {key: count}})
+
+
+_RENAMED_KEY = "base/q.py::import-time-call:atexit.unregister"
+
+
+def test_a_symbol_rename_at_the_same_count_is_neutral(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _freeze_ambient(tmp_path)
+    _rename_ambient_target(tmp_path, _RENAMED_KEY, 1)
+    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 0
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    "key,count",
+    [
+        (_RENAMED_KEY, 2),
+        ("base/r.py::import-time-call:atexit.unregister", 1),
+        ("base/q.py::ambient-instance:atexit.unregister", 1),
+    ],
+)
+def test_a_symbol_rename_pairs_only_within_one_file_rule_and_count(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], key: str, count: int
+) -> None:
+    _freeze_ambient(tmp_path)
+    _rename_ambient_target(tmp_path, key, count)
+    assert lcs.main([], repo_root=tmp_path, baseline_base="HEAD", parse_ast=ast.parse) == 1
+    assert f"added ambient_state entry {key}" in capsys.readouterr().out

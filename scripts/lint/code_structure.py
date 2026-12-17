@@ -272,6 +272,41 @@ _VERSION_WHY = (
 )
 
 
+def _site_slot(name: str) -> tuple[str, str] | None:
+    """The file and rule of a `path::rule:target` key; None for a key of another shape."""
+    path, separator, rest = name.partition("::")
+    rule, colon, _target = rest.partition(":")
+    return (path, rule) if separator and colon else None
+
+
+def _pair_renamed_symbols(
+    additions: set[str], removals: set[str], current: dict[str, int], previous: dict[str, int]
+) -> set[str]:
+    """Additions left after pairing each with a removed key of the same file, rule and count.
+
+    Renaming the target symbol (say `meiva.old_name` to `meiva.new_name`) rewrites the key
+    while the frozen sites stay in place: the pair is neutral. A pair across files or rules,
+    or with a changed count, stays an addition.
+    """
+    pool = sorted(removals)
+    unpaired: set[str] = set()
+    for name in sorted(additions):
+        slot = _site_slot(name)
+        match = next(
+            (
+                old
+                for old in pool
+                if slot is not None and _site_slot(old) == slot and previous[old] == current[name]
+            ),
+            None,
+        )
+        if match is None:
+            unpaired.add(name)
+        else:
+            pool.remove(match)
+    return unpaired
+
+
 def _section_guard(
     kind: str,
     current: dict[str, int],
@@ -281,7 +316,8 @@ def _section_guard(
 ) -> list[str]:
     errors: list[str] = []
     additions = current.keys() - previous.keys()
-    for name in sorted(additions):
+    unpaired = _pair_renamed_symbols(additions, previous.keys() - current.keys(), current, previous)
+    for name in sorted(unpaired):
         moved_to = _renamed_to(name, renames or {})
         if moved_to is not None:
             new_key = moved_to + name[len(name.partition("::")[0]) :]
