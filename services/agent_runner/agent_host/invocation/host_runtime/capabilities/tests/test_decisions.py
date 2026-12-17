@@ -64,6 +64,7 @@ def test_a_stored_row_reads_as_an_sdk_schedule_owned_by_its_creator() -> None:
         "id": 3,
         "creator_alias": 406,
         "target_alias": 405,
+        # domain-owner-ok: key mirrors the public meiva.schedules.Schedule field.
         "owner_agent_id": 406,
         "created_by_agent_id": 406,
         "target_agent_id": 405,

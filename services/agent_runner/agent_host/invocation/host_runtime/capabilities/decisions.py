@@ -90,6 +90,7 @@ def sdk_schedule_row(row: Mapping[str, object]) -> ScheduleReadFields:
             raise TypeError(f"schedule field {key!r} is not a scalar")
         fields[key] = value
     creator = fields.get("creator_alias")
+    # domain-owner-ok: key mirrors the public meiva.schedules.Schedule field.
     fields["owner_agent_id"] = creator
     fields["created_by_agent_id"] = creator
     fields["target_agent_id"] = fields.get("target_alias")
