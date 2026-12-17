@@ -28,8 +28,7 @@ combinations raise `InvalidModelConfig` before configuration or restart writes. 
 `validate_model_config` checks native catalog membership and exact effort on
 `Harness.MEIVA`, while admitting non-blank string `llm_model` and string/empty
 `reasoning_effort` (still rejecting internal `decision_models`) on external
-harnesses whose exact `(llm_model, reasoning_effort)` ladder is validated against
-live `harness_probe` results; `validate_model_launch` adds the provider key held
+harnesses, whose CLIs own their model ladder; `validate_model_launch` adds the provider key held
 in the caller's `ProviderKeys` for native execution. Self restart commits the
 config edit and restart inbound together before raising `AgentRestart`.
 

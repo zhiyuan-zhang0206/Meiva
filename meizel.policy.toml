@@ -336,7 +336,6 @@ config-readers = [
 # constants that use it without being part of the lattice (`path::NAME`).
 [clock-lattice]
 family-modules = [
-    "base/toolchain/progress_timeout.py",
     "base/native_process/stop_timing.py",
     "base/toolchain/schedule_timing.py",
 ]

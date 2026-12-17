@@ -359,7 +359,6 @@ OpKind = Literal[
     "agent_skill_view",
     "shell_capture",
     "schedule_capture",
-    "harness_probe",
     "upload-receive-v2",
     "to_user_read",
     "ongoing_read",
