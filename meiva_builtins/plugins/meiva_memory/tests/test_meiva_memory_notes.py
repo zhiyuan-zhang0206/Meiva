@@ -10,21 +10,13 @@ from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
-from base.config import get_field
 from base.config.tests.configuration import defaults, fixture_slices
-from base.daemon.endpoints import ServiceEndpoints
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import ContextNote, ExtensionRegistry
-from base.paths import meiva_home, memory_dir, run_dir, workspace_dir, workspace_path
+from base.paths import meiva_home, memory_dir, workspace_dir, workspace_path
 from base.paths.home import resolve_meiva_home
 from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
-
-
-# meiva:note
-# The health-endpoint table a plugin's `services()` hook is handed: this checkout's reader and home.
-def _table() -> ServiceEndpoints:
-    return ServiceEndpoints.from_fields(get_field, runtime=run_dir(meiva_home()))
 
 
 def _slices(**pins: Any) -> AgentSlices:

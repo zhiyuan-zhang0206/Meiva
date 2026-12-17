@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from base.config import get_field
 from base.config.domains.services.settings import ServiceSettings
 from base.daemon import health
 from base.daemon.health_schema import DEGRADED, component
@@ -428,7 +427,10 @@ def test_health_port_env_override() -> None:
 def test_health_port_unknown_raises_key_error() -> None:
     """Unregistered daemon name — fail fast (no silent fallback)."""
     with pytest.raises(KeyError):
-        health_port("never_registered_daemon", read_field=get_field)
+        health_port(
+            "never_registered_daemon",
+            read_field=ServiceSettings.from_environment({}).model_dump().__getitem__,
+        )
 
 
 # ─── probe_daemon always returns a verdict ───────────────────────────────

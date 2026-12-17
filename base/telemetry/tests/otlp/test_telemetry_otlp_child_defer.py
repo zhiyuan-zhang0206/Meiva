@@ -227,9 +227,9 @@ def test_flag_off_disables_defer(otlp_backend: Any) -> None:
 # The plan a child builds from its raw environment mirrors the declared Settings defaults
 # (one home per fact — the child cannot import the config module).
 def test_env_defaults_locked_to_settings_fields() -> None:
-    from base.config import settings
+    from base.config.domains.observability.settings import ObservabilitySettings
 
-    fields = type(settings.observability).model_fields
+    fields = ObservabilitySettings.model_fields
     assert fields["telemetry_otlp_child_defer"].default is True
     assert fields["telemetry_otlp_child_defer"].alias == "MEIVA_TELEMETRY_OTLP_CHILD_DEFER"
     assert fields["telemetry_otlp_child_defer_max_age_s"].default == CHILD_DEFER_MAX_AGE_DEFAULT_S

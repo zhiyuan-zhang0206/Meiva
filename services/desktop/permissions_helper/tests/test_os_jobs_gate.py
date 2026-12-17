@@ -17,7 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from base.config import settings
+from base.config import ConfigBoot
+from base.config.domains.packages import PackagesSettings
 from base.host.system import logs_content, logs_job, packages_job, pr_flow_job
 from base.host.system.boot_autostart import registration as autostart
 from base.host.system.boot_autostart.content import launchd_plist_content
@@ -71,11 +72,11 @@ def _probe_host(user_home: Path | None = None) -> Host:
 # ---------------------------------------------------------------------------
 
 
-def test_suite_default_is_off() -> None:
+def test_suite_default_is_off(process_config: ConfigBoot) -> None:
     """The whole suite runs with registration disabled — this is the invariant the
     e2e leak violated (nine launchd health probes on a dev box), so assert it
     directly rather than trusting the conftest comment."""
-    assert settings.general.os_jobs_enabled is False
+    assert process_config.get_field("os_jobs_enabled") is False
 
 
 # meiva:note
@@ -84,6 +85,10 @@ def test_suite_default_is_off() -> None:
 # independent of both, so the values only have to be explicit.
 _MACHINE = "main-mini"
 _TODAY = date(2026, 11, 8)
+_PACKAGES = PackagesSettings.from_environment({})
+_REFRESH = RefreshSchedule(
+    refresh_enabled=_PACKAGES.refresh_enabled, tick_seconds=_PACKAGES.refresh_tick_seconds
+)
 
 
 def _register_calls(enabled: bool) -> list[object]:
@@ -109,10 +114,7 @@ def _register_calls(enabled: bool) -> list[object]:
             partial(
                 packages_job.register_packages_job,
                 enabled=enabled,
-                schedule=RefreshSchedule(
-                    refresh_enabled=settings.packages.refresh_enabled,
-                    tick_seconds=settings.packages.refresh_tick_seconds,
-                ),
+                schedule=_REFRESH,
                 machine=_MACHINE,
                 today=_TODAY,
             ),
@@ -130,7 +132,7 @@ def _register_calls(enabled: bool) -> list[object]:
     ]
 
 
-_REGISTERS = _register_calls(settings.general.os_jobs_enabled)
+_REGISTERS = _register_calls(False)
 _REGISTERS_ENABLED = _register_calls(True)
 _UNREGISTER_CALLS: dict[str, Callable[..., None]] = {
     "health-probe": health_job.unregister_os_cron,
@@ -176,10 +178,7 @@ def test_registration_dispatches_when_enabled(
         lambda: packages_job.register_packages_job(
             roots=roots,
             enabled=True,
-            schedule=RefreshSchedule(
-                refresh_enabled=settings.packages.refresh_enabled,
-                tick_seconds=settings.packages.refresh_tick_seconds,
-            ),
+            schedule=_REFRESH,
             host=host,
             machine=_MACHINE,
             today=_TODAY,

@@ -16,7 +16,7 @@ import pytest
 import meiva
 from base.agents.context.gateway_client.transport import GatewayTransportInputs
 from base.cluster.machine import MachineIdentityReader
-from base.config import settings
+from base.config import ConfigBoot
 from base.config.tests.configuration import data_plane_environment
 from base.daemon.schedules.inputs import ScheduleInputs
 from base.events.live.bus import EventBus
@@ -185,8 +185,8 @@ def test_runner_inputs_are_borrowed_without_rebuilding_or_closing(
     assert not pipeline.stopped
 
 
-def test_cluster_timezone_is_the_cluster_setting() -> None:
-    assert cluster_timezone() == settings.general.timezone
+def test_cluster_timezone_is_the_cluster_setting(process_config: ConfigBoot) -> None:
+    assert cluster_timezone() == process_config.get_field("timezone")
 
 
 def test_scheduled_slot_requires_an_aware_iso_datetime() -> None:

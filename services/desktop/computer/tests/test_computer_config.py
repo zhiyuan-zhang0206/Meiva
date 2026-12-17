@@ -1,21 +1,21 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Any
 
 import pytest
 
-from base.config import get_field, settings
+from base.config.domains.daemon.settings import DaemonSettings
 from services.desktop.computer import mcp_daemon
 from services.desktop.computer.config import beat_interval_s, effective_stall_s, loop_is_silent
 
 
 def test_the_slice_carries_the_live_value_of_every_field() -> None:
-    default_config = mcp_daemon.computer_use_config()
+    daemon = DaemonSettings.from_environment({})
+    default_config = mcp_daemon.computer_use_config(daemon)
+    fields = daemon.model_dump()
     for name, value in dataclasses.asdict(default_config).items():
-        flat: Any = get_field(name)
-        assert value == flat, name
-    custom_daemon = settings.daemon.model_copy(
+        assert value == fields[name], name
+    custom_daemon = daemon.model_copy(
         update={
             "computer_use_lease_s": 7.5,
             "computer_use_session_idle_s": 3.25,
