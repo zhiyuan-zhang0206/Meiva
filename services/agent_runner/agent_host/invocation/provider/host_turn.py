@@ -89,6 +89,10 @@ _MANAGED_CLAUDE_WORK_TOOLS = (
     "Write",
 )
 type _Session = ClaudeSession | CodexSession | AgySession
+# meiva:note
+# Offered a Claude session whose completed turn left background work running. Returning True takes
+# ownership of the still-open session; returning False lets the turn close it as usual.
+type KeepClaude = Callable[[ClaudeSession, str], bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -492,17 +496,17 @@ class HostAgyResident:
             with registrations:
                 await self._session.deliver_with_opening((input,), prepare=prepare)
                 outcome = await observed.wait(
-                    self._session, input.key, self._identity, events=_queued_events(events)
+                    self._session, input.key, self._identity, events=queued_events(events)
                 )
             foreground_settled = outcome.status in ("completed", "unsealed_stop")
             return outcome
         except asyncio.CancelledError:
             if submitted:
-                await _interrupt(self._session, observed.turn_id)
+                await interrupt_provider_turn(self._session, observed.turn_id)
             raise
         except Exception as error:
             if submitted:
-                await _interrupt(self._session, observed.turn_id)
+                await interrupt_provider_turn(self._session, observed.turn_id)
             return HostHarnessOutcome(
                 "unknown" if submitted else "not_submitted", self._identity, type(error).__name__
             )
@@ -542,12 +546,12 @@ class HostAgyResident:
         return bool(self._session.background_work())
 
 
-async def _queued_events(events: asyncio.Queue[BridgeEvent]) -> AsyncIterator[BridgeEvent]:
+async def queued_events(events: asyncio.Queue[BridgeEvent]) -> AsyncIterator[BridgeEvent]:
     while True:
         yield await events.get()
 
 
-async def _interrupt(session: _Session, turn_id: str | None) -> None:
+async def interrupt_provider_turn(session: _Session, turn_id: str | None) -> None:
     try:
         async with asyncio.timeout(session.config.cancel_settle_seconds):
             _ = await session.interrupt(turn_id=turn_id)
@@ -565,6 +569,7 @@ async def run_host_turn(
     work: ProviderWorkSteps | None = None,
     steering: ProviderChatSteering | None = None,
     on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
+    keep_claude: KeepClaude | None = None,
 ) -> HostHarnessOutcome:
     _validate_directories(config)
     if resume is not None:
@@ -581,6 +586,7 @@ async def run_host_turn(
                 work=work,
                 steering=steering,
                 on_session=on_session,
+                keep=keep_claude,
             )
         case Harness.CODEX:
             return await _run_session(
@@ -630,6 +636,7 @@ async def _run_claude(
     work: ProviderWorkSteps | None,
     steering: ProviderChatSteering | None,
     on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
+    keep: KeepClaude | None = None,
 ) -> HostHarnessOutcome:
     expected = resume or key_uuid(f"host-session:{input.key}")
     floor = None
@@ -660,6 +667,7 @@ async def _run_claude(
         steering=steering,
         on_session=on_session,
         display_to_user=config.display_to_user,
+        keep=keep,
     )
     return replace(
         outcome,
@@ -682,6 +690,7 @@ async def _run_session(
     steering: ProviderChatSteering | None = None,
     on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
     display_to_user: bool = True,
+    keep: KeepClaude | None = None,
 ) -> HostHarnessOutcome:
     observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
     submitted = False
@@ -717,25 +726,54 @@ async def _run_session(
             )
     except asyncio.CancelledError:
         if submitted:
-            await _interrupt(session, observed.turn_id)
+            await interrupt_provider_turn(session, observed.turn_id)
         raise
     except CodexHostRecordError as error:
         outcome = HostHarnessOutcome("unknown", expected, str(error))
     except Exception as error:
         if submitted:
-            await _interrupt(session, observed.turn_id)
+            await interrupt_provider_turn(session, observed.turn_id)
         outcome = HostHarnessOutcome(
             "unknown" if submitted else "not_submitted", expected, type(error).__name__
         )
     finally:
-        try:
-            await session.close()
-        except Exception as error:
-            logger.opt(exception=error).warning("Owner harness shutdown failed")
-            outcome = HostHarnessOutcome("unknown", expected, "provider shutdown failed")
+        outcome = await _release_session(
+            session, outcome, expected, keep, submitted=submitted, codex_floor=codex_floor
+        )
+    return outcome
+
+
+async def _release_session(
+    session: _Session,
+    outcome: HostHarnessOutcome,
+    expected: str | None,
+    keep: KeepClaude | None,
+    *,
+    submitted: bool,
+    codex_floor: CodexRecordFloor | None,
+) -> HostHarnessOutcome:
+    if _kept(session, outcome, keep):
+        return outcome
+    try:
+        await session.close()
+    except Exception as error:
+        logger.opt(exception=error).warning("Owner harness shutdown failed")
+        outcome = HostHarnessOutcome("unknown", expected, "provider shutdown failed")
     if submitted and session.close_isolated is not True:
         return HostHarnessOutcome("unknown", expected, "provider process isolation unconfirmed")
     return replace(outcome, codex_floor=codex_floor)
+
+
+def _kept(session: _Session, outcome: HostHarnessOutcome, keep: KeepClaude | None) -> bool:
+    if (
+        keep is None
+        or not isinstance(session, ClaudeSession)
+        or outcome.status != "completed"
+        or outcome.session_id is None
+        or not session.background_work()
+    ):
+        return False
+    return keep(session, outcome.session_id)
 
 
 async def _capture_opened_codex(session: _Session, home: Path, expected: str) -> CodexRecordFloor:

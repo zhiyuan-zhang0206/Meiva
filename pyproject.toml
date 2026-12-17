@@ -930,6 +930,9 @@ root = "scripts/verify/tests"
 root = "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "services/agent_runner/agent_host/invocation/host_runtime/interactions/mcp_ops/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/agent_host/invocation/host_runtime/interactions/tests"
 
 [[tool.pyright.executionEnvironments]]

@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from base.api_contracts.agent_contract import Harness
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostProviderStatus,
+    HostTurnResult,
+)
+from services.agent_runner.agent_host.invocation.provider.agy_record import (
+    AgyHostRecord,
+    prove_agy_host_turn,
+    read_agy_reply_blocks,
+)
+from services.agent_runner.agent_host.invocation.provider.claude_record import (
+    ClaudeHostRecord,
+    prove_host_turn,
+    read_host_reply,
+)
+from services.agent_runner.agent_host.invocation.provider.codex_record import (
+    CodexHostRecord,
+    prove_codex_host_turn,
+    read_codex_host_reply,
+    recover_codex_host_turn,
+)
+from services.agent_runner.agent_host.invocation.provider.host_turn import (
+    HostHarnessConfig,
+    HostHarnessOutcome,
+)
+
+from .reply import public_reply_blocks
+
+# meiva:link base/lm/harness/docs/owner-turn.md
+
+
+def verified_result(
+    config: HostHarnessConfig,
+    outcome: HostHarnessOutcome,
+    input_key: str,
+    *,
+    recovery: bool = False,
+) -> HostTurnResult:
+    if outcome.status != "completed" or outcome.session_id is None:
+        raise RuntimeError("Provider outcome has no session identity")
+    provider_status: HostProviderStatus | None = None
+    if config.harness is Harness.CODEX:
+        if outcome.provider_turn_id is None:
+            raise RuntimeError("Codex result has no native turn identity")
+        identity = (config.provider_home, outcome.session_id, outcome.provider_turn_id, input_key)
+        codex = (
+            recover_codex_host_turn(*identity, input_keys=outcome.input_keys)
+            if recovery
+            else prove_codex_host_turn(
+                *identity, floor=outcome.codex_floor, input_keys=outcome.input_keys
+            )
+        )
+        blocks = (read_codex_host_reply(config.provider_home, codex),)
+        evidence, harness = codex, "codex"
+    elif config.harness is Harness.ANTIGRAVITY:
+        if outcome.agy_projection is None or outcome.agy_stop_reason is None:
+            raise RuntimeError("Antigravity result has no native planner evidence")
+        agy = prove_agy_host_turn(
+            config.provider_home,
+            outcome.session_id,
+            input_key,
+            outcome.agy_projection,
+            outcome.agy_stop_reason,
+            input_keys=outcome.input_keys,
+        )
+        blocks = read_agy_reply_blocks(config.provider_home, agy)
+        provider_status = agy.provider_status
+        evidence, harness = agy, "antigravity"
+    else:
+        claude = prove_host_turn(
+            config.provider_home,
+            config.workspace,
+            outcome.session_id,
+            input_key,
+            floor=outcome.record_floor,
+            input_keys=outcome.input_keys,
+        )
+        blocks = (read_host_reply(config.provider_home, config.workspace, claude),)
+        evidence, harness = claude, "claude_code"
+    ref = evidence.model_dump_json()
+    body = public_reply_blocks(blocks, config.user_delivery_mode)
+    return HostTurnResult(
+        harness=harness,
+        session_id=evidence.session_id,
+        provider_turn_id=evidence.turn_id,
+        evidence_ref=ref,
+        reply_ref=ref if body is not None else None,
+        reply_mode="prefix" if config.user_delivery_mode == "prefix" else None,
+        provider_status=provider_status,
+        input_keys=outcome.input_keys if len(outcome.input_keys) > 1 else (),
+    )
+
+
+def read_external_reply_blocks(
+    provider_home: Path, workspace: Path, result: HostTurnResult
+) -> tuple[str, ...]:
+    if result.harness == "codex":
+        codex = CodexHostRecord.model_validate_json(result.evidence_ref)
+        check_identity(result, codex.session_id, codex.turn_id)
+        return (read_codex_host_reply(provider_home, codex),)
+    if result.harness == "antigravity":
+        agy = AgyHostRecord.model_validate_json(result.evidence_ref)
+        check_identity(result, agy.session_id, agy.turn_id)
+        if agy.provider_status != result.provider_status:
+            raise RuntimeError("Antigravity provider stop disagrees with its native evidence")
+        return read_agy_reply_blocks(provider_home, agy)
+    if result.harness != "claude_code":
+        raise ValueError("The turn does not carry an external provider record")
+    claude = ClaudeHostRecord.model_validate_json(result.evidence_ref)
+    check_identity(result, claude.session_id, claude.turn_id)
+    return (read_host_reply(provider_home, workspace, claude),)
+
+
+def check_identity(result: HostTurnResult, session_id: str, turn_id: str) -> None:
+    if (session_id, turn_id) != (result.session_id, result.provider_turn_id):
+        raise RuntimeError("The provider reply reference names a different turn")

@@ -6,7 +6,7 @@ from uuid import UUID
 from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.api_contracts.agent_contract import Harness
-from services.agent_runner.agent_host.invocation.external.host_harness import (
+from services.agent_runner.agent_host.invocation.external.host_record import (
     read_external_reply_blocks,
 )
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
