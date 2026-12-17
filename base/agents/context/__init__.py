@@ -87,7 +87,6 @@ if TYPE_CHECKING:
     from langchain_core.runnables import RunnableConfig
 
     from base.agents.questions.model import OpenQuestion
-    from base.config import ConfigBoot
     from base.events.live.bus import EventBus
     from base.events.live.publisher import AgentEventSink
     from base.host.env.agent_slices import AgentSlices
@@ -110,19 +109,19 @@ class ContextCaptureOwner(SdkCaptureOwner, Protocol):
 
 # meiva:note
 # The `bus_factory` of a process root that has no bus at start and must not import the Redis stack
-# to get one: the first call builds an `EventBus` over `boot`'s data-plane configuration, drawing
-# its retry jitter from `rng`, and every later call answers that same bus. Nothing connects until
-# the bus is used.
-def deferred_event_bus(boot: ConfigBoot, *, rng: random.Random, timers: Timers) -> BusFactory:
+# to get one: the first call builds an in-memory `EventBus` with the default bus configuration,
+# drawing its retry jitter from `rng`, and every later call answers that same bus. Nothing connects
+# until the bus is used.
+def deferred_event_bus(*, rng: random.Random, timers: Timers) -> BusFactory:
     lock = threading.Lock()
     built: list[EventBus] = []
 
     def bus() -> EventBus:
         with lock:
             if not built:
-                from base.events.live.bus import EventBus, event_bus_config_from_config
+                from base.events.live.bus import EventBus, EventBusConfig
 
-                built.append(EventBus(event_bus_config_from_config(boot), rng=rng, timers=timers))
+                built.append(EventBus(EventBusConfig(), rng=rng, timers=timers))
             return built[0]
 
     return bus

@@ -15,7 +15,6 @@ from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 
 from base.clock import Timers
-from base.config import ConfigBoot
 
 
 @dataclass(frozen=True)
@@ -35,11 +34,6 @@ class EventBusConfig:
 
 
 def event_bus_config_from_settings() -> EventBusConfig:
-    return EventBusConfig()
-
-
-def event_bus_config_from_config(boot: ConfigBoot) -> EventBusConfig:
-    del boot
     return EventBusConfig()
 
 
