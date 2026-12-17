@@ -46,15 +46,12 @@ _CLAUDE = "/fake/bin/claude"
 _FAKE_KEY = "sk-ant-oat01-ABCDEFGHIJKLMNOP"
 
 
-def test_manifest_declares_the_keepalive_per_machine() -> None:
+def test_manifest_declares_the_keepalive() -> None:
     manifest = json.loads((_REPO_ROOT / "schedules" / "manifest.json").read_text())
     entry = next(
         item for item in manifest["builtin_schedules"] if item["name"] == "claude-auth-keepalive"
     )
-    assert entry["class"] == "product"
-    assert entry["placement"] == "per_machine"
     assert entry["script"] == "jobs/harness/claude-auth-keepalive-schedule.py"
-    assert entry["command"] == "python jobs/harness/claude-auth-keepalive-schedule.py"
     assert (_REPO_ROOT / "schedules" / entry["script"]).is_file()
 
 

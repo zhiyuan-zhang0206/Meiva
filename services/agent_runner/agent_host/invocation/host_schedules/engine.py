@@ -14,6 +14,7 @@ from sqlite3 import Connection
 from typing import Final, Protocol
 from uuid import UUID
 
+from .builtins import BUILTIN_PREFIX
 from .plan import FireDecision, RunObservation, RunState, decide_fire, settle_run
 from .store import (
     NewSchedule,
@@ -88,6 +89,8 @@ class ScriptLaunch:
     source_root: Path
     environment: Mapping[str, str]
     work_root: Path
+    # The release's built-in scripts by name, for rows whose `script_ref` is `builtin:<name>`.
+    builtins: Mapping[str, Path] = field(default_factory=dict[str, Path])
 
 
 # A schedule process the host SDK should recognise: pid, schedule id, nominal slot.
@@ -288,9 +291,15 @@ class HostScheduleEngine:
     # ---- scripts ---------------------------------------------------------------------------
 
     def _script_text(self, row: ScheduleRow) -> str:
-        if row.script_text is None:
-            raise ValueError(f"unsupported script reference: {row.script_ref!r}")
-        return row.script_text
+        if row.script_text is not None:
+            return row.script_text
+        ref = row.script_ref
+        if ref is None or not ref.startswith(BUILTIN_PREFIX):
+            raise ValueError(f"unsupported script reference: {ref!r}")
+        script = self.launch.builtins.get(ref.removeprefix(BUILTIN_PREFIX))
+        if script is None:
+            raise ValueError(f"built-in {ref!r} is not in the running release")
+        return script.read_text(encoding="utf-8")
 
     def _start_script(self, row: ScheduleRow, nominal: datetime, now: datetime) -> None:
         text = self._script_text(row)

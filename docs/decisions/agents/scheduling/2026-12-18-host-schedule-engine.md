@@ -71,8 +71,9 @@ constraints: the system timezone is the authority and a schedule carries its own
 - **Timezone.** Every row stores an IANA zone. An omitted zone is the host's system zone at
   creation time, and creation fails fast if that zone has no IANA name. Built-ins use each host's
   system zone. Script children get `TZ`.
-- **Built-ins.** They are reconciled from the running release's manifest. On an existing host
-  they are created disabled, and an operator enables each with `meiva schedules start`.
+- **Built-ins.** They are reconciled from the running release's manifest at host start. Every
+  host creates each one disabled, and an operator enables each with `meiva schedules start` on
+  the host where it should run. The manifest keeps no class, default or placement.
 - **Migration.** One release switches. On its first start the host, as the only writer, imports
   the old rows once:
   1. It copies `host.db` and each `agent.db` it imports into a file beside the database.
