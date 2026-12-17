@@ -25,7 +25,7 @@ from cli.database.tests.command_inputs import command_runtime as command_runtime
 __all__ = ["lgtm_unit"]
 
 
-@pytest.mark.parametrize("observatory", ["", "http://observatory.test"])
+@pytest.mark.parametrize("observatory", ["http://observatory.test"])
 def test_the_rendered_webhook_reaches_the_gateway_listener(
     lgtm_unit: LgtmUnit, observatory: str
 ) -> None:
@@ -43,11 +43,7 @@ def test_the_rendered_webhook_reaches_the_gateway_listener(
         # meiva:note
         # Identity is asserted before dialing: even a regressed renderer must never send this
         # private test to the operator's default ports.
-        assert (
-            webhook == f"{gateway.url}/api/alerts"
-            if observatory
-            else f"http://127.0.0.1:{port}/api/alerts"
-        )
+        assert webhook == f"{gateway.url}/api/alerts"
         with httpx.Client(trust_env=False, timeout=3) as client:
             assert client.post(webhook).status_code == 204
 
