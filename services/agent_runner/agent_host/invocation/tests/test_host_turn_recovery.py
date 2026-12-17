@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 from asyncio import CancelledError
 from datetime import UTC, datetime
 from pathlib import Path
@@ -242,7 +241,7 @@ async def test_startup_settles_codex_and_antigravity_turns_without_a_record(
 def test_writer_fence_reaps_a_surviving_provider_process(tmp_path: Path) -> None:
     writes = _owner(tmp_path.resolve())
     fence = WriterFence(writes)
-    survivor = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    survivor = subprocess.Popen(["/bin/sleep", "60"])
     try:
         fence.record(AGENT, survivor.pid)
         assert fence.isolate(AGENT) is True
@@ -256,7 +255,7 @@ def test_writer_fence_reaps_a_surviving_provider_process(tmp_path: Path) -> None
 
 def test_writer_fence_reports_a_survivor_and_keeps_its_record(tmp_path: Path) -> None:
     writes = _owner(tmp_path.resolve())
-    survivor = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    survivor = subprocess.Popen(["/bin/sleep", "60"])
     try:
         fence = WriterFence(writes, reap=tuple)
         fence.record(AGENT, survivor.pid)
