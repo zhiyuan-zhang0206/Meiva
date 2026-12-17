@@ -15,7 +15,7 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import Clock
 from base.config import settings
 from base.config.service_read import ConfigAuthority
-from base.host.env.agent_slices import ModelOverrides
+from base.host.env.agent_slices import LaunchedFields, ModelOverrides
 from meiva.sdk_surface import process_context
 
 from .installation import (
@@ -61,22 +61,33 @@ def clock() -> Clock:
 
 
 # meiva:note
-# The configuration owner this process installed. The installation stores it as an opaque root
-# collaborator -- it never reads through it -- so the name of the type, and the refusal a value
-# that is not one earns, live here with the code that does read through it.
-def config_authority() -> ConfigAuthority:
+# The settings owner this process installed: a configuration owner, or the settings an exec launch
+# delivered. The installation stores it as an opaque root collaborator -- it never reads through
+# it -- so the name of the types, and the refusal a value that is neither earns, live here with the
+# code that does read through it.
+def _installed_settings() -> ConfigAuthority | LaunchedFields:
     installation = installed()
     if installation is None:
         _ = process_context.ambient_context()
         installation = installed()
     carried = None if installation is None else installation.authority
-    authority = carried if isinstance(carried, ConfigAuthority) else None
-    if authority is None:
+    owner = carried if isinstance(carried, ConfigAuthority | LaunchedFields) else None
+    if owner is None:
         from meiva.sdk_surface import sdk_disable
 
         sdk_disable.raise_load_failure()
-        raise RuntimeError("the SDK installation carries no ConfigAuthority")
-    return authority
+        raise RuntimeError("the SDK installation carries no settings owner")
+    return owner
+
+
+# meiva:note
+# The configuration owner this process installed; a process launched with delivered settings has
+# none, and refuses.
+def config_authority() -> ConfigAuthority:
+    owner = _installed_settings()
+    if not isinstance(owner, ConfigAuthority):
+        raise TypeError("this process was launched with delivered settings, not a ConfigAuthority")
+    return owner
 
 
 def model_overrides() -> ModelOverrides:
@@ -144,7 +155,7 @@ def agent_setting(name: str) -> object:
     return agent_setting(
         name,
         attached,
-        default_reader=lambda _domain, field: config_authority().service_field_value(field),
+        default_reader=lambda _domain, field: _installed_settings().service_field_value(field),
     )
 
 

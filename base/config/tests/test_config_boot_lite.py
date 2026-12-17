@@ -30,9 +30,14 @@ _PINMAP: dict[str, object] = {
     "llm_model": "deepseek-v4-flash",
     "reasoning_effort": None,
     "sdk_disable": [],
-    "skills_to_expand_at_start": [],
-    "skills_to_inject_into_system_prompt": ["*"],
-    "system_prompt_extra": [],
+    "exec_output_max_chars": 30_000,
+    "message_timestamps": True,
+    "llm_stream_ttft_timeout_seconds": None,
+    "llm_stream_total_timeout_seconds": None,
+    "llm_stream_inter_chunk_timeout_seconds": None,
+    "auto_compact_fraction": None,
+    "auto_compact_ceiling_tokens": None,
+    "compact_reminder_fraction": None,
 }
 
 _SETTINGS_PINS = tuple(name for name in _PINMAP if name != "llm_model")

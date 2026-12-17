@@ -34,6 +34,7 @@ from base.clock import Clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import AGENT_ID_ENV
+from base.host.env.agent_slices import LaunchedFields
 from base.log import logger
 
 WATCHDOG_MARGIN_S = 5.0
@@ -45,15 +46,6 @@ _RESULT_KIND: dict[type[BaseException], Literal["cancelled", "timed_out"]] = {
     KeyboardInterrupt: "cancelled",
     TimeoutError: "timed_out",
 }
-
-
-# meiva:note
-# The one thing the framework overlay needs from the boot configuration. Importing `base.config`
-# boots the lite configuration, and the entry reports a boot failure as a crash envelope, so the
-# module cannot name `ConfigBoot` at import time: `main` imports it inside its guard and the child
-# names the capability here.
-class _FieldSetter(Protocol):
-    def set_field(self, name: str, value: object) -> None: ...
 
 
 class _Sdk(Protocol):
@@ -116,23 +108,6 @@ def _arm_watchdog(timeout_s: float) -> None:
 
     timer.daemon = True
     timer.start()
-
-
-def apply_framework_overlay(overlay: dict[str, object] | None, *, config: _FieldSetter) -> bool:
-    if not overlay:
-        return False
-    from pydantic import ValidationError
-
-    from base.agents.model.overlay_validation import InvalidConfigOverlay, plan_config_overlay
-
-    for field, field_value in plan_config_overlay(overlay):
-        try:
-            config.set_field(field, field_value)
-        except ValidationError as error:
-            raise InvalidConfigOverlay(
-                f"overlay field type validation failed (framework): {error}"
-            ) from error
-    return True
 
 
 # meiva:note
@@ -461,16 +436,11 @@ def run_child(
     result_path: str,
     boot_started_at: float,
     *,
-    config: object,
     clock: Clock,
     context: MeivaContext,
 ) -> None:
     child = import_runtime(boot_started_at)
     from agent.execution.protocol import write_result
-    from base.config import ConfigBoot
-
-    if not isinstance(config, ConfigBoot):
-        raise TypeError("run_child needs the child's booted ConfigBoot")
     from base.native_process.loaded_commit import LoadedCommit
     from base.paths.home import resolve_meiva_home
 
@@ -487,15 +457,19 @@ def run_child(
     report_request_read()
     payload = ResultPayload(kind="done")
 
-    overlay = dict(request.launch.settings)
+    settings = LaunchedFields(request.launch.settings)
     from meiva.sdk_surface import process_context
 
-    model = overlay.get("llm_model")
     process_context.bind_context(
-        _request_context(request, home=home, clock=clock, context=context, model=model)
+        _request_context(
+            request,
+            home=home,
+            clock=clock,
+            context=context,
+            model=settings.service_field_value("llm_model"),
+        )
     )
 
-    framework_overlay_applied = apply_framework_overlay(overlay, config=config)
     import meiva
     from meiva.boot import initialize_context
     from meiva.sdk_surface.installation import require_surface
@@ -510,18 +484,17 @@ def run_child(
     )
     initialize_context(
         meiva.context,
-        config=config,
+        config=None,
+        launched=settings,
         clients=meiva.context.clients,
         sdk=require_surface(builtin_exec_surface()),
     )
     from agent.process_boot import apply_per_agent_eval_isolation, apply_per_agent_sdk_disable
-    from meiva.sdk_surface import settings as sdk_settings
 
     def read_agent_default(_domain: str, field: str) -> object:
-        return sdk_settings.config_authority().service_field_value(field)
+        return settings.service_field_value(field)
 
-    if framework_overlay_applied:
-        apply_per_agent_sdk_disable(default_reader=read_agent_default)
+    apply_per_agent_sdk_disable(default_reader=read_agent_default)
 
     apply_per_agent_eval_isolation(
         agent_id=request.agent_id,
@@ -611,13 +584,10 @@ def _run_child_process(
         _install_signal_handlers()
         from agent.execution.protocol import read_request_deferring_report
         from base.cluster.machine import MachineFacts
-        from base.config import ConfigBoot
         from meiva.boot import ClientInputs, launched_clock, process_clients
 
         request, report_request_read = read_request_deferring_report(Path(request_path))
         launch = request.launch
-        config = ConfigBoot()
-        config.boot()
         machine = MachineFacts.of(name=launch.machine, role=())
         clock = launched_clock(os.environ)
         if (
@@ -658,7 +628,6 @@ def _run_child_process(
             report_request_read,
             result_path,
             boot_started_at,
-            config=config,
             clock=clock,
             context=context,
         )

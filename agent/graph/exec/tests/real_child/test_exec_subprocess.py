@@ -17,6 +17,7 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from agent.execution.protocol import STALE_FILE_AGE_S
+from agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from agent.graph.exec._child_boundary import ParentFacts
 from agent.graph.exec._subprocess import run_in_subprocess
 from agent.graph.exec.node import (
@@ -98,6 +99,7 @@ async def run_exec_child(
             accumulation_max_chars=1_000_000,
             request_id=UUID(int=1),
             result_id=UUID(int=2),
+            settings=EXEC_TEST_SETTINGS,
         )
         return result
     finally:
@@ -440,6 +442,7 @@ async def test_outer_task_cancel_reaps_child_and_descendant(tmp_path: Path) -> N
             accumulation_max_chars=1_000_000,
             request_id=UUID(int=1),
             result_id=UUID(int=2),
+            settings=EXEC_TEST_SETTINGS,
         )
     )
     pids: list[int] = []

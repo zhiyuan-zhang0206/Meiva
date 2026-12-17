@@ -325,7 +325,7 @@ def test_boot_crash_child_delivers_the_crash_envelope_record(
         tmp_path,
         "print('never runs')",
         _endpoint(otlp_receiver),
-        launch_settings={"not_a_setting": 1},
+        launch_settings={"sdk_disable": 5},
     )
     assert proc.returncode == 0, proc.stderr
     payload = read_result(result_path)

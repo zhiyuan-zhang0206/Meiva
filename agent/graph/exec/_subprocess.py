@@ -300,8 +300,8 @@ async def run_in_subprocess(
     exec_dir: Path,
     request_id: UUID,
     result_id: UUID,
+    settings: Mapping[str, object],
     state: Mapping[str, object] | None = None,
-    config_overlay: dict[str, object] | None = None,
     execution_identity: ExecutionIdentity | None = None,
 ) -> tuple[ExecResult, ResultPayload | None]:
     guard_failure = _editable_guard_failure(parent)
@@ -316,7 +316,7 @@ async def run_in_subprocess(
     launch = ExecLaunch(
         machine=parent.node,
         otlp_endpoint=resolve_otel_endpoint(parent.environ),
-        settings=config_overlay or {},
+        settings=settings,
     )
     request_error = _write_request_failure(
         request_path, code, context, timeout, state, launch, execution_identity

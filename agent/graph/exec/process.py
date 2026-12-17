@@ -34,7 +34,7 @@ class ExecProcess(Protocol):
         cancel_event: asyncio.Event,
         *,
         state: Mapping[str, object],
-        config_overlay: dict[str, object],
+        settings: Mapping[str, object],
         execution_identity: ExecutionIdentity | None = None,
     ) -> Awaitable[tuple[ExecResult, ResultPayload | None]]: ...
 
@@ -59,7 +59,7 @@ class SubprocessExecProcess:
         cancel_event: asyncio.Event,
         *,
         state: Mapping[str, object],
-        config_overlay: dict[str, object],
+        settings: Mapping[str, object],
         execution_identity: ExecutionIdentity | None = None,
     ) -> Awaitable[tuple[ExecResult, ResultPayload | None]]:
         return run_in_subprocess(
@@ -75,6 +75,6 @@ class SubprocessExecProcess:
             request_id=UUID(int=self.rng.getrandbits(128), version=4),
             result_id=UUID(int=self.rng.getrandbits(128), version=4),
             state=state,
-            config_overlay=config_overlay,
+            settings=settings,
             execution_identity=execution_identity,
         )
