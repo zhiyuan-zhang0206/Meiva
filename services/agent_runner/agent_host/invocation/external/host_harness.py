@@ -522,6 +522,10 @@ class HostHarnessAdapter:
         """Ask the agent's resident CLI to end its turn in band; False leaves the turn to cancel."""
         return self._claude.interrupt(agent)
 
+    def stopped_work(self, agent: UUID) -> tuple[str, ...]:
+        """The background work a stop ended under the agent's turn, taken once for its note."""
+        return self._claude.stopped_work(agent)
+
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
         if claude := self._claude.schedule_work(agent, generation):
             return claude

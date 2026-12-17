@@ -47,7 +47,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import HostH
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
-_STOPPED = "The host closed the Claude Code process of this session"
+_STOPPED = "Background work that was still running stopped"
 _OWN_TURN = "a turn the CLI started by itself is running"
 _CLI = Path(__file__).parents[1] / "provider" / "tests" / "host_claude_cli.py"
 
@@ -171,7 +171,12 @@ def _host(
         {AGENT: config}, writes, clock=clock, register_tools=register_tools, resident_policy=policy
     )
     executor = HostTurnExecutor(
-        writes, adapter.run_turn, clock.now, adapter.read_reply, interrupt=adapter.interrupt
+        writes,
+        adapter.run_turn,
+        clock.now,
+        adapter.read_reply,
+        interrupt=adapter.interrupt,
+        stopped_work=adapter.stopped_work,
     )
     return _Host(writes, wake, config, adapter, executor)
 
@@ -400,6 +405,30 @@ async def test_closing_the_host_tells_the_agent_and_a_restart_resumes_the_record
             assert notice.result.session_id == first.result.session_id
             assert _STOPPED in await host.reply(notice)
             assert host.launches()[1].startswith(f"resume {first.result.session_id} ")
+
+
+async def test_a_shutdown_during_a_turn_leaves_one_note_of_the_turn_and_the_lost_work(
+    tmp_path: Path,
+) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept("fixture background task")
+        first = await host.next()
+        await _holding_work(host, first.generation)
+        host.accept("fixture interruptible wait")
+        running = asyncio.create_task(host.settle())
+        record = host.config.provider_home / "projects"
+        while not any(
+            "fixture interruptible wait" in path.read_text() for path in record.rglob("*.jsonl")
+        ):
+            await asyncio.sleep(0.02)
+        host.executor.cancel_for_shutdown()
+        stopped = await running
+        assert stopped.failure_reason is HostTurnFailure.INTERRUPTED
+    notes = [content for principal, _, content in host.inbounds() if principal == "system"]
+    assert len(notes) == 1, "one stop leaves one note"
+    assert f"inbox #{stopped.inbox_id}" in notes[0] and "will not be replayed" in notes[0]
+    assert _STOPPED in notes[0] and "fixture sub-agent" in notes[0]
 
 
 class _Registrations:

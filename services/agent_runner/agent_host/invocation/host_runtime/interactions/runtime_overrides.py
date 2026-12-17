@@ -316,6 +316,9 @@ class RuntimeHarnesses:
     def interrupt(self, agent: UUID) -> bool:
         return self._adapter(agent).interrupt(agent)
 
+    def stopped_work(self, agent: UUID) -> tuple[str, ...]:
+        return self._adapter(agent).stopped_work(agent)
+
     async def quiesce_frozen_residents(self) -> None:
         for adapter in (self.initial, *(rev.adapter for rev in self.revisions.values())):
             await adapter.quiesce_frozen_residents()
