@@ -2,14 +2,15 @@
 
 ## What is it
 
-`meiva_usage` is a built-in plugin that reads account balances, credit limits and usage
-windows from LLM providers (`claude`, `codex`, `antigravity`, `deepseek`, `openai`,
-`anthropic`). Its live surface is the host-local subscription balance publisher
-(`host_snapshot.py`), which records provider windows in an Agent Host's private store.
+`meiva_usage` is a built-in plugin that reads subscription usage windows from the
+`claude`, `codex` and `antigravity` CLIs. Its live surface is the host-local
+subscription balance publisher (`host_snapshot.py`), which records provider windows in
+an Agent Host's private store.
 
-The scheduled Postgres collector that wrote `plugin_stats` cards (the schedules face,
-the stats face, the runner, its card store and its rate-limit backoff) is retired. The
-probes and the collector configuration stay.
+The scheduled Postgres collector that wrote `plugin_stats` cards is retired, and so are
+the per-provider card probes it called (the DeepSeek balance probe, the OpenAI and
+Anthropic admin cost probes, and the card formatters). The collector configuration
+schema stays.
 
 ## Architecture & Components
 
@@ -31,9 +32,9 @@ two IDs, `<id>-gemini` and `<id>-claude-gpt`.
 
 ### 2. Probes (`probes/`)
 
-Each provider has its own probe function that returns a card reading. A probe that
-sees HTTP 429 raises `UsageRateLimitedError` (a `UsageProbeError` subclass chosen from the
-status code); the DeepSeek, OpenAI and Anthropic probes do.
+`probes/` holds what the publisher reads: the interactive CLI quota panel capture
+(`terminal.py`), the Claude and Antigravity panel parsers, and the Codex app-server
+JSON-RPC runner (`codex.py`).
 
 ### 3. Interactive CLI quota probes (`claude`, `antigravity`)
 
@@ -136,13 +137,3 @@ preserves the preceding observation and its freshness timestamp.
 
 See the [Codex App Server protocol](https://learn.chatgpt.com/docs/app-server)
 and its [configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference).
-
-### 4. Organization admin cost probes (`openai`, `anthropic`)
-
-For providers without a direct balance endpoint, `meiva_usage` polls their official Organization Admin Cost APIs:
-- **OpenAI**: `GET /v1/organization/costs` paginated with daily buckets in direct USD dollars.
-- **Anthropic**: `GET /v1/organizations/cost_report` paginated with daily buckets where amounts are in lowest currency units (cents, divided by 100 for USD).
-
-Card formatting operates in two modes:
-1. **30-day trailing spend (default)**: When `known_balance_usd` is not configured, the card displays 30-day cumulative spend (e.g. `$42.50 (30d)`) and today's spend in the detail line.
-2. **Prepaid baseline subtraction**: When `known_balance_usd` and `balance_as_of` (`YYYY-MM-DD`) are both configured, the probe computes remaining prepaid credit by subtracting spend since `balance_as_of` from `known_balance_usd` (e.g. `$85.20 left`), entering `"warn"` status when remaining balance drops to $\le 10\%$ of baseline or $\le \$5.00$.

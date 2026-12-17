@@ -305,13 +305,13 @@
         connectingTimer = window.setInterval(update, 1_000);
       }
 
-      // Mirrors Rust normalize_entry_address: missing and gateway port 8000
-      // become console port 3000; save rejects other custom ports first.
+      // Mirrors Rust normalize_entry_address: an http address without a port gets
+      // the single-origin port 18280; https keeps its default port; others are kept.
       function normalizedEntryUrl(raw) {
         const address = raw.trim();
         const withScheme = address.includes("://") ? address : `http://${address}`;
         const url = new URL(withScheme);
-        if (!url.port || url.port === "8000") url.port = "3000";
+        if (!url.port && url.protocol === "http:") url.port = "18280";
         return url.toString();
       }
 

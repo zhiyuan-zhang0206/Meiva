@@ -302,32 +302,6 @@ class AgentRuntimeSettings(EnvSettings):
         },
     )
 
-    db_pool_acquire_timeout_seconds: float = Field(
-        title="Database connection wait timeout (seconds)",
-        default=30.0,
-        alias="MEIVA_DB_POOL_ACQUIRE_TIMEOUT_SECONDS",
-        description="Max seconds an agent waits to borrow a Postgres connection before raising. Keep it generous: a mid-turn raise exits the agent process.",
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    db_pool_slow_acquire_warn_seconds: float = Field(
-        title="Slow database connection warning threshold (seconds)",
-        default=10.0,
-        alias="MEIVA_DB_POOL_SLOW_ACQUIRE_WARN_SECONDS",
-        description="A successful connection borrow at least this slow is reported as a `db_pool_acquire_slow` event (WARNING). A healthy borrow takes milliseconds, so seconds mean the host is stalled or Postgres is reconnecting; 3s fired on every host-stall check spike (2026-10-03 triage #8: 39 of 41 lines had check_ms == elapsed, a normal reset check being ~30ms). Stays below db_pool_acquire_timeout_seconds so a slow-but-served borrow is visible before it becomes a hard timeout.",
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     understanding_enabled: bool = Field(
         title="Generate understanding summaries",
         default=False,
