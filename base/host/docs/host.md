@@ -62,38 +62,3 @@ Drive convergence receives the existing `Host` and an explicit user home when
 enumerating candidate folders. The lifecycle CLI captures those candidates once,
 passes them to the real write/read/delete probe, and reuses the same paths in its
 warning. A Drive mount is never accepted from directory existence alone.
-
-Every OS job (health probe, boot autostart, logs, packages refresh, and PR flow),
-registering or retiring, receives `JobRoots` from its command's existing home, checkout and
-user session values. Platform dispatch remains in the existing `Host` resource shell. Their `*_content.py` owners render commands,
-launchd XML and cron entries without `Host` or ambient path reads. The registrar
-first applies its existing switch/home/policy gates, then captures the checkout
-binary and, for launchd, the PATH. PR-flow checks production, `gh` and the token
-file before capturing executable locations; token contents never enter a job value.
-`RefreshSchedule` belongs to `packages_content.py`, including its existing validation.
-
-Each generated job declares a heartbeat beside its trigger, and the renderer refuses a job that
-declares none; the declaration values, the refusals, the exit recorder and the document a reader
-elsewhere diffs against are described in [Generated-job heartbeats](job-heartbeat.md).
-
-`job_readings.py` is the one executable/PATH capture policy, also used by the
-health composition in `cron/health_job.py` and boot registration in
-`system/boot_autostart/registration.py`. `job_values.py` owns the shared
-label namespace, plist destination and environment encoding. Shell assignments
-quote the home, and XML string values escape XML characters after shell quoting.
-The four complete maintenance definitions support spaces and XML metacharacters;
-boot autostart definitions now also escape their output/error log paths. This does
-not claim to repair untouched health-probe fields.
-
-Boot autostart definition inputs and capture order are described in
-[Boot autostart definitions and registration](boot-autostart.md).
-
-Registration still protects the scheduler's default-home namespace at its write
-boundary. Removal retains its ambient-home capture and the same protection.
-The existing crontab lock encloses the read, decision and write; a failed read
-cannot rewrite the table. Command-protocol tests retain scheduler error/return-code
-coverage. Separate tests execute rendered commands in disposable files with bounded
-real shells and parse real XML; they do not register in the user's scheduler.
-
-Health-job value capture and custody are described in
-[Health-probe scheduler definitions and resources](health-probe-job.md).

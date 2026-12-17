@@ -237,25 +237,6 @@ os.environ.pop("MEIVA_ALERTS_WEBHOOK_TOKEN", None)
 # instead of the password the launching process carried.
 os.environ["MEIVA_RUNNER_DB_PASSWORD"] = SENTINELS["MEIVA_RUNNER_DB_PASSWORD"]
 
-# ── OS-scheduled jobs: the suite never arms one ──
-#
-# launchd reads ONE ~/Library/LaunchAgents per OS user; `crontab` edits ONE table
-# per user. Unlike MEIVA_HOME / the DB /
-# the ports / the session namespace, that namespace is not addressed by a value a
-# process reads, so no redirect isolates it — a test-scoped $MEIVA_HOME still lands
-# its jobs in the operator's real scheduler.
-#
-# Set in the environment (not only on the settings singleton) because the leak
-# that motivated this was in a SUBPROCESS: the e2e gateway runs the real
-# lifespan, which registers the health probe, and the pytest-process
-# monkeypatch that was meant to stop it never reached the child. Nine
-# `com.meiva.meiva_e2e_home_*.health-probe` LaunchAgents survived on a dev box,
-# firing `--auto-rollback` every 300s against whatever `meiva` PATH resolved to.
-# meiva:note
-# The explicit registrar enabled argument gates registration; the
-# unregister paths stay live so cleanup still works.
-os.environ["MEIVA_OS_JOBS_ENABLED"] = "false"
-
 # meiva:note
 # The delivered-login marker (`base.host.db_authority.delivery.GENERATION_ENV`) is a state a
 # launched database-bearing process starts in, not a value the suite reads: the suite's data
@@ -540,7 +521,6 @@ _pin_setting("memory_search_uri", f"http://127.0.0.1:{_memory_search_port}")
 # the owner fixture, not exported into every descendant as a spawn context.
 permissions_helper_port = next(_ports)
 _SESSION_PORTS: dict[str, int] = dict(zip(FIXED_PORTS, _ports, strict=True))
-_pin_setting("os_jobs_enabled", False)
 _pin_setting("provision_builtin_schedules", False)
 
 # ── fd budget for detached session children ──

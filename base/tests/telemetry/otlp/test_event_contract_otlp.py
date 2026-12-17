@@ -30,19 +30,6 @@ def test_checkpoint_table_sizes_payload_and_metric_disposition() -> None:
     }
 
 
-def test_pr_flow_payload_stays_in_the_event_stream() -> None:
-    from base.telemetry.events.contract import payload_keys
-    from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
-
-    assert payload_keys("pr_flow_daily") == (
-        "day",
-        "merged_count",
-        "ready_to_merge_median_seconds",
-        "ready_to_merge_p90_seconds",
-    )
-    assert "pr_flow_daily" not in METRIC_DISPOSITION
-
-
 def test_agent_registry_payload_and_metric_disposition() -> None:
     from base.telemetry.events.contract import payload_keys
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION

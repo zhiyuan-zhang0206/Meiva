@@ -160,20 +160,6 @@ class GeneralSettings(EnvSettings):
         },
     )
 
-    os_jobs_enabled: bool = Field(
-        title="Enable operating system scheduled jobs",
-        default=True,
-        alias="MEIVA_OS_JOBS_ENABLED",
-        description="Whether this process may hand jobs to the platform scheduler (launchd LaunchAgent / crontab line / Task Scheduler task). The test suite turns it off: the scheduler is one namespace per OS user, so a test-scoped $MEIVA_HOME cannot isolate it. Deregistration is never gated.",
-        json_schema_extra={
-            "restart_required": "all",
-            "writable": False,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": False,
-        },
-    )
-
     machine_name: str = Field(
         title="Machine name",
         default="",

@@ -25,7 +25,6 @@ def _run_fresh_daemon_import(tmp_path: Path, *args: str) -> subprocess.Completed
         "MEIVA_DB_URL=postgresql://unprovisioned@127.0.0.1:1/unprovisioned\n"
         "MEIVA_REDIS_URL=redis://127.0.0.1:1/0\n"
         "MEIVA_CLUSTER_SECRET=test-cluster-secret\n"
-        "MEIVA_OS_JOBS_ENABLED=false\n"
         "MEIVA_TELEMETRY_OTLP_ENABLED=false\n"
         "MEIVA_PGBOUNCER_ENABLED=false\n"
         "MEIVA_TRANSPORT_ENCRYPTION=overlay\n"

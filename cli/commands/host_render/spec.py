@@ -16,7 +16,6 @@ from base.clock import Clock, Timers
 from base.cluster.machine import MachineIdentityReader, MachineRole, MachineRoles
 from base.host.permissions_helper.client import HelperFactory
 from base.host.system.hostport import Host
-from base.host.system.job_values import JobRoots
 from base.paths.scratch import ScratchSpace
 from base.telemetry import EventPipeline
 from cli.database.runtime import OsRandom, Terminal, UserSession
@@ -69,12 +68,6 @@ class ConvergeCtx:
     # space and a test hands in a `FakeScratch` over its own directory.
     scratch: ScratchSpace
     services: frozenset[str]
-
-    # meiva:note
-    # The home, checkout and account home every OS job of this converge is anchored to.
-    @property
-    def job_roots(self) -> JobRoots:
-        return JobRoots(home=self.meiva_home, repo=self.repo, user_home=self.session.user_home)
 
     def require_helper(self) -> HelperFactory:
         """The permissions-helper factory, for a step that only runs where a helper exists."""

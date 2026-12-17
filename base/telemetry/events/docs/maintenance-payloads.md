@@ -1,6 +1,6 @@
 # Maintenance and understanding event payload semantics
 
-Daily reconciliation and PR-flow samplers emit absolute state: every run
+Daily reconciliation samplers emit absolute state: every run
 re-emits its trailing window, so each numeric field becomes an OTLP
 ObservableGauge — a counter or histogram would accrue across re-emissions — and
 a field whose sample is missing stays absent rather than reporting zero.

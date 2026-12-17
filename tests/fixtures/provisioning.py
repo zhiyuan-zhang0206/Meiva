@@ -14,13 +14,11 @@ import pytest
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.seeded_rng import seeded_rng
 from base.native_process.loaded_commit import LoadedCommit
-from tests._os_jobs import host_meiva_os_jobs
 from tests.fixtures.env_bootstrap import (
     TEST_MEIVA_HOME,
 )
 from tests.fixtures.loaded_modules import loaded_attribute
 
-_OS_JOBS_AT_START = host_meiva_os_jobs()
 _PROCESS_IMAGE_KEY = pytest.StashKey[LoadedCommit]()
 
 
@@ -122,24 +120,6 @@ def quiesce_loaded_telemetry() -> None:
         sync()
 
 
-def _fail_on_leaked_os_jobs(session: pytest.Session) -> None:
-    leaked = sorted(host_meiva_os_jobs() - _OS_JOBS_AT_START)
-    if not leaked:
-        return
-    sys.stderr.write(
-        "\nOS-SCHEDULER LEAK: this pytest run registered or rewrote "
-        f"{len(leaked)} job(s) on the host:\n  "
-        + "\n  ".join(leaked)
-        + "\nThe suite runs with MEIVA_OS_JOBS_ENABLED=false (see "
-        "the explicit registrar enabled argument), only the default home may register "
-        "a job (base.host.system.cron.mechanics.owns_os_job_home), and the helper native-effect "
-        "guard is on. A job listed here means a test bypassed one of these "
-        "boundaries. The job was left in place: it replaced the host's own, so "
-        "re-run `meiva converge` to restore it, unless this was your own `meiva start`.\n",
-    )
-    session.exitstatus = 1
-
-
 _PEAK_MEMORY_CEILING_MB = 6144
 
 
@@ -184,7 +164,6 @@ def _fail_on_runaway_memory(session: pytest.Session) -> None:
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     import shutil
 
-    _fail_on_leaked_os_jobs(session)
     _fail_on_runaway_memory(session)
     shutil.rmtree(TEST_MEIVA_HOME, ignore_errors=True)
 

@@ -1,6 +1,6 @@
 # CLI entries
 
-- `cli/main.py:entry()` — fresh executable logger preparation, and the one read of `sys.argv[1:]`, handed to `main(argv)` (the console script and `python -m cli` run it; `main` and `run_command` take the argument list as a required parameter); `main()` — embeddable dispatch preserving caller sinks, which runs `run_command(argv, producer_factory=, open_database=)` with the operator event pipeline as the producer factory (a caller that needs another producer, such as a different flush interval, calls `run_command` with its own factory); `cli.parsers` — `build_parser` for construction, `parse_args` for syntax, `command_options` for documentation.
+- `cli/main.py:entry()` — fresh executable logger preparation, and the one read of `sys.argv[1:]`, handed to `main(argv)` (the console script and `python -m cli` run it; `main` and `dispatch_command` take the argument list as a required parameter); `main()` — embeddable dispatch preserving caller sinks, which runs `dispatch_command(argv, producer_factory=)` with the operator event pipeline as the producer factory (a caller that needs another producer, such as a different flush interval, calls `dispatch_command` with its own factory); `cli.parsers` — `build_parser` for construction, `parse_args` for syntax, `command_options` for documentation.
 - `cli/startup/` — what the entry decides as values: `entry_plan.py` (the settings-lite verbs, the launcher process profile it records, the API token a lite verb is given) and `settings_failure.py` (the wording of an unconfigured home's Settings failure).
 
 
@@ -10,9 +10,7 @@ That operation deliberately removes sinks only for a fresh executable process.
 Ordinary imports and embedded `main()` calls preserve caller logging; repeated
 concrete logger initialization retains its original first-role guard.
 
-`run_command` wraps `dispatch_command` in the job heartbeat record
-(`base.host.system.cron.heartbeat_record.recording_exit`), so a command the scheduler
-runs proves it ran with the exit code it really reported. `dispatch_command` line-buffers
+`dispatch_command` line-buffers
 stdout, hands an `agents` invocation with a node connection straight to its handler, records
 and removes the launcher's process profile, reads the home once (`resolve_meiva_home()`),
 opts the settings-lite verbs out of the gateway configuration fetch, parses the arguments and

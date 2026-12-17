@@ -246,7 +246,7 @@ def _field_config_defaults(spec: MetricSpec) -> dict[str, object] | None:
         if spec.thresholds == []:
             # A table without threshold rules keeps the minimal field config
             # (no color mode, no cell custom) — the as-is look of the
-            # cost/PR-flow tables.
+            # cost tables.
             defaults = {"thresholds": _thresholds(spec), "unit": spec.unit}
         else:
             defaults = {

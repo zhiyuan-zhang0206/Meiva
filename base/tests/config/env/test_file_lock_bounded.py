@@ -130,8 +130,8 @@ def test_the_env_wait_is_bounded_in_seconds() -> None:
 def test_the_unbounded_default_is_unchanged(tmp_path: Path) -> None:
     # meiva:note
     # No timeout means the historical blocking behaviour, which the cluster
-    # registry and `crontab_lock` still rely on — the bound is opt-in, so adding it
-    # could not have changed them.
+    # registry still relies on — the bound is opt-in, so adding it
+    # could not have changed it.
     lock = tmp_path / "reg.lock"
     with file_lock(lock):
         pass
