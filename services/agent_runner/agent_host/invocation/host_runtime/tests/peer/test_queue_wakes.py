@@ -15,7 +15,7 @@ async def test_large_roster_repair_visits_a_bounded_number_per_tick() -> None:
         inbox.register(agent).clear()
         outbox.register(agent).clear()
 
-    visited: set[UUID] = set()
+    visited: set[UUID | None] = set()
     offset = 0
     for _tick in range(311):
         offset = sweep_next(inbox, outbox, offset)

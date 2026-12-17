@@ -4,7 +4,7 @@ exports = ["decisions.py", "memory.py", "schedule_engine.py", "sdk_routes.py", "
 "schedule_rows.py" = ["decisions.py"]
 "sdk_routes.py" = ["decisions.py", "reads.py", "service.py"]
 "service.py" = ["decisions.py", "memory.py", "reads.py", "schedule_rows.py"]
-"tests" = ["decisions.py", "memory.py", "reads.py", "sdk_routes.py", "service.py"]
+"tests" = ["decisions.py", "memory.py", "reads.py", "schedule_engine.py", "sdk_routes.py", "service.py"]
 
 [purity]
 "__init__.py" = "strict"

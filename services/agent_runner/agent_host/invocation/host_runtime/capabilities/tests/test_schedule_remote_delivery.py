@@ -39,8 +39,8 @@ from services.agent_runner.agent_host.invocation.agent_message_http import (
     MAX_AGENT_MESSAGE_PACKET_BYTES,
     AgentMessagePeerExchange,
     agent_message_peer_route,
+    unconfigured_exchange,
 )
-from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
@@ -202,10 +202,8 @@ async def test_a_node_message_to_a_local_agent_is_accepted_here(tmp_path: Path) 
 
     sink.from_node(OTHER_AGENT, "schedule:node:1:2026-12-18T12:00:00+00:00", "local tick")
 
-    async def unexpected(_packet: AgentMessagePacket) -> AgentMessagePacket:
-        raise AssertionError("a local target never goes to a peer")
-
-    assert await mini.dispatch_pending(NODE_OUTBOX, unexpected) == 1
+    # A local target is accepted in process; this exchange would refuse any peer send.
+    assert await mini.dispatch_pending(NODE_OUTBOX, unconfigured_exchange) == 1
     assert _inbox(mini, OTHER_AGENT) == [("machine-schedule:mini", "local tick")]
 
 
