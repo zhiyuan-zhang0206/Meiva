@@ -35,7 +35,6 @@ class TestLoadManifest:
             "model-update-tracker": "product",
             "harness-cli-update": "product",
             "claude-auth-keepalive": "product",
-            "attention-report": "product",
             "log-cred-mask-monthly": "operator",
             "qa-keepalive": "operator",
         }
@@ -46,7 +45,6 @@ class TestLoadManifest:
             "model-update-tracker",
             "harness-cli-update",
             "claude-auth-keepalive",
-            "attention-report",
         }
 
     def test_unknown_class_fails_fast(self, tmp_path: Path) -> None:

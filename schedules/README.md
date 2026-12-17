@@ -34,14 +34,8 @@ directory. The manifest is the single expression of the built-in policy
 | `model-update-tracker` | cron `0 6 * * *` | product | **enabled** |
 | `harness-cli-update` | cron `30 4 * * *` per machine | product | **enabled** |
 | `claude-auth-keepalive` | cron `10 0,6,12,18 * * *` per machine | product | **enabled** |
-| `attention-report` | cron `0 * * * *` | product | **enabled** |
 | `log-cred-mask-monthly` | cron `0 10 15 * *` | operator | disabled |
 | `qa-keepalive` | every 600 s | operator | disabled |
-
-`attention-report` sends the user's attention over the past hour (switches between agents,
-glances, looks without a message, time in quiet hours), the switch counts of the last 5 hours and 7 days and their
-previous seven days, to the agents listed in `MEIVA_ATTENTION_REPORT_AGENTS`. It ships enabled
-and requires both an explicit `MEIVA_TIMEZONE` and at least one recipient; see [`base/agents/inbox/attention`](../base/agents/inbox/attention/README.md).
 
 - **product** schedules (self-evolution, memory, model
   tracking, debt clearing, CI observability, harness CLI convergence) are Meiva's own
