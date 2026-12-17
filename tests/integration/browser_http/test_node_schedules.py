@@ -11,6 +11,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.web.schedules import ScheduleLogsView
 from base.cluster.authority.peer_contract.tests.signing import KEYS
+from base.daemon.schedules.builtin_schedules import load_manifest
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
 from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
@@ -27,6 +28,7 @@ from tests.integration.browser_http.node_fixture import (
 
 _PARAMETERS: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _ROWS: TypeAdapter[list[dict[str, JsonValue]]] = TypeAdapter(list[dict[str, JsonValue]])
+_BUILTINS = frozenset(builtin.name for builtin in load_manifest())
 
 
 def _seed_machine_schedule(
@@ -222,13 +224,21 @@ async def _run_node_schedules_scenario(
             lambda r: (
                 r.status_code == 200
                 and len(_ROWS.validate_python(_PARAMETERS.validate_json(r.content)["schedules"]))
-                == 2
+                == 2 + 2 * len(_BUILTINS)
             ),
             watched,
         )
         payload = _PARAMETERS.validate_json(res.content)
         assert payload["unavailable_nodes"] == ["laptop-air"]
-        rows = _ROWS.validate_python(payload["schedules"])
+        listed = _ROWS.validate_python(payload["schedules"])
+        # Each host reconciled the release's built-ins at start, every one disabled.
+        builtins = sorted(
+            (r["host"], r["name"], r["enabled"]) for r in listed if r["name"] in _BUILTINS
+        )
+        assert builtins == sorted(
+            (host, name, False) for host in ("air", "mini") for name in _BUILTINS
+        )
+        rows = [r for r in listed if r["name"] not in _BUILTINS]
         assert [(r["host"], r["scope"], r["id"], r["name"], r["managed"]) for r in rows] == [
             ("air", "machine", 1, "air-machine-job", True),
             ("mini", "machine", 1, "mini-machine-job", True),

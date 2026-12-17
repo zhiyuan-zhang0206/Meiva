@@ -1,0 +1,86 @@
+import sqlite3
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from services.agent_runner.agent_host.invocation.host_schedules.builtins import (
+    Builtin,
+    BuiltinsReconciled,
+    reconcile_builtins,
+)
+from services.agent_runner.agent_host.invocation.host_schedules.store import (
+    read_schedules,
+    set_schedule_enabled,
+)
+
+_T0 = datetime(2026, 12, 18, 1, 0, tzinfo=UTC)
+_DAILY = Builtin("daily", "Daily report", "cron", "0 5 * * *", None, 600)
+_POLL = Builtin("poll", "Poll", "every", None, 600, 60)
+
+
+@pytest.fixture
+def conn(tmp_path: Path) -> Iterator[sqlite3.Connection]:
+    connection = sqlite3.connect(tmp_path / "host.db", isolation_level=None)
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def _rows(conn: sqlite3.Connection) -> dict[str, tuple[object, ...]]:
+    return {
+        row.name: (
+            row.script_ref,
+            row.enabled,
+            row.trigger.timezone,
+            row.trigger.cron_expr,
+            row.timeout_seconds,
+            row.next_fire_at,
+        )
+        for row in read_schedules(conn)
+    }
+
+
+def test_a_missing_builtin_is_created_disabled_in_the_host_zone(conn: sqlite3.Connection) -> None:
+    done = reconcile_builtins(conn, [_DAILY, _POLL], timezone="Asia/Shanghai", now=_T0)
+    assert done == BuiltinsReconciled(("daily", "poll"), (), ())
+    assert _rows(conn) == {
+        "daily": ("builtin:daily", False, "Asia/Shanghai", "0 5 * * *", 600, None),
+        "poll": ("builtin:poll", False, "Asia/Shanghai", None, 60, None),
+    }
+    again = reconcile_builtins(conn, [_DAILY, _POLL], timezone="UTC", now=_T0)
+    assert again == BuiltinsReconciled((), (), ())
+
+
+def test_a_release_change_keeps_the_operator_choice_and_reschedules(
+    conn: sqlite3.Connection,
+) -> None:
+    _ = reconcile_builtins(conn, [_DAILY, _POLL], timezone="Asia/Shanghai", now=_T0)
+    [daily] = [row for row in read_schedules(conn) if row.name == "daily"]
+    set_schedule_enabled(
+        conn, daily.id, next_fire_at=datetime(2026, 12, 18, 21, tzinfo=UTC), now=_T0
+    )
+    moved = Builtin("daily", "Daily report at six", "cron", "0 6 * * *", None, 900)
+    done = reconcile_builtins(conn, [moved], timezone="UTC", now=_T0)
+    assert done == BuiltinsReconciled((), ("daily",), ("poll",))
+    # Still enabled, still in the zone it was created in, next slot from the new cron.
+    assert _rows(conn) == {
+        "daily": (
+            "builtin:daily",
+            True,
+            "Asia/Shanghai",
+            "0 6 * * *",
+            900,
+            datetime(2026, 12, 18, 22, tzinfo=UTC),
+        )
+    }
+
+
+def test_rows_that_are_not_builtins_are_left_alone(conn: sqlite3.Connection) -> None:
+    _ = reconcile_builtins(conn, [_DAILY], timezone="UTC", now=_T0)
+    _ = conn.execute("UPDATE schedules SET script_ref = NULL, script_text = 'pass', name = 'own'")
+    done = reconcile_builtins(conn, [], timezone="UTC", now=_T0)
+    assert done == BuiltinsReconciled((), (), ())
+    assert list(_rows(conn)) == ["own"]

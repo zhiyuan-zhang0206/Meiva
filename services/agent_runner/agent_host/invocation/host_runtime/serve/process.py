@@ -33,6 +33,8 @@ from ..capabilities.schedule_engine import (
     HostScheduleSink,
     build_schedule_service,
     import_legacy_if_due,
+    reconcile_builtins_at_start,
+    release_builtins,
     run_schedule_engine,
     script_launch,
     strip_retired_schedule_config,
@@ -422,10 +424,18 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
+        builtins = await asyncio.to_thread(release_builtins, process.schedules)
+        await asyncio.to_thread(
+            reconcile_builtins_at_start,
+            writes,
+            builtins,
+            timezone=process.system_timezone if isinstance(process.system_timezone, str) else None,
+            now=process.clock.now(),
+        )
         engine = HostScheduleEngine(
             HostScheduleDatabases(writes, lambda: tuple(active)),
             HostScheduleSink(writes, delivery),
-            script_launch(process.schedules, sdk_socket=sdk.path, home=home),
+            script_launch(process.schedules, sdk_socket=sdk.path, home=home, builtins=builtins),
             process.clock.now,
             register_process=sdk.register_schedule_process,
         )

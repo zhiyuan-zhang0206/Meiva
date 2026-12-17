@@ -30,6 +30,7 @@ from base.agents.inbox.host_write import (
     machine_schedule_principal,
 )
 from base.daemon.health import RouteHandler
+from base.daemon.schedules.builtin_schedules import BuiltinSchedule, load_manifest
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.untyped import object_of
@@ -37,12 +38,14 @@ from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_schedules import (
+    Builtin,
     HostScheduleEngine,
     HostSchedulesService,
     ScriptLaunch,
     import_legacy_schedules,
     pending_import,
     read_import_failures,
+    reconcile_builtins,
 )
 
 from ..peer.listener import PeerRoute
@@ -55,6 +58,7 @@ _log = logging.getLogger(__name__)
 # Where a node schedule's script runs, under the host's state directory.
 WORK_DIRECTORY = "node-schedules"
 _RETRY_S = 5.0
+_MANIFEST: Final = Path("schedules") / "manifest.json"
 _STOP_POLL_S = 1.0
 # Beside `host.json`, the copy its first rewrite without the retired keys keeps.
 BACKUP_SUFFIX: Final = ".pre-schedule-import"
@@ -75,15 +79,68 @@ class ScheduleLaunch:
     source_root: Path
 
 
-def script_launch(launch: ScheduleLaunch, *, sdk_socket: Path, home: Path) -> ScriptLaunch:
+def script_launch(
+    launch: ScheduleLaunch,
+    *,
+    sdk_socket: Path,
+    home: Path,
+    builtins: Sequence[BuiltinSchedule] = (),
+) -> ScriptLaunch:
     environment = dict(launch.environment)
     environment[HOST_SCHEDULE_SDK_SOCKET_ENV] = str(sdk_socket)
+    scripts = launch.source_root / _MANIFEST.parent
     return ScriptLaunch(
         interpreter=launch.interpreter,
         source_root=launch.source_root,
         environment=environment,
         work_root=home / "state" / WORK_DIRECTORY,
+        builtins={builtin.name: scripts / builtin.script for builtin in builtins},
     )
+
+
+# The built-in schedules of the code tree the host loaded, not of whichever checkout imported it.
+def release_builtins(launch: ScheduleLaunch) -> tuple[BuiltinSchedule, ...]:
+    return load_manifest(launch.source_root / _MANIFEST)
+
+
+# meiva:note
+# At host start, before the engine, `host.db`'s built-in rows are made to match the release
+# (`host_schedules/builtins.py`). A built-in created now takes the host's system zone; on a host
+# whose zone has no IANA name nothing is created, and the log says why.
+def reconcile_builtins_at_start(
+    writes: HostLocalWrites,
+    builtins: Sequence[BuiltinSchedule],
+    *,
+    timezone: str | None,
+    now: datetime,
+) -> None:
+    if timezone is None:
+        _log.warning("Built-in schedules not reconciled: the system zone has no IANA name")
+        return
+    declared = [
+        Builtin(
+            builtin.name,
+            builtin.description,
+            builtin.trigger_kind,
+            builtin.cron_expr,
+            builtin.interval_seconds,
+            builtin.timeout_seconds,
+        )
+        for builtin in builtins
+    ]
+    node = writes.node
+    with (
+        node.commit_gate,
+        write_transaction(node.node_database, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
+    ):
+        done = reconcile_builtins(conn, declared, timezone=timezone, now=now)
+    if done.created or done.resynced or done.deleted:
+        _log.info(
+            "Built-in schedules: created %s (disabled), resynced %s, deleted %s",
+            list(done.created),
+            list(done.resynced),
+            list(done.deleted),
+        )
 
 
 # meiva:note

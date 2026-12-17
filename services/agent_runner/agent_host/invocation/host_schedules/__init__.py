@@ -1,3 +1,4 @@
+from .builtins import Builtin, BuiltinsReconciled, reconcile_builtins
 from .contracts import (
     HOST_SCHEDULES_DELETE_PATH,
     HOST_SCHEDULES_ITEM_PATH,
@@ -46,6 +47,8 @@ __all__ = [
     "HOST_SCHEDULES_RUN_NOW_PATH",
     "HOST_SCHEDULES_START_PATH",
     "HOST_SCHEDULES_STOP_PATH",
+    "Builtin",
+    "BuiltinsReconciled",
     "HostScheduleAction",
     "HostScheduleEngine",
     "HostScheduleEntry",
@@ -69,4 +72,5 @@ __all__ = [
     "import_legacy_schedules",
     "pending_import",
     "read_import_failures",
+    "reconcile_builtins",
 ]

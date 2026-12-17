@@ -28,7 +28,7 @@ def _tree(entry: BuiltinSchedule) -> ast.Module:
     ids=lambda entry: entry.name,
 )
 def test_builtin_manifest_declares_cluster_clock_trigger(entry: BuiltinSchedule) -> None:
-    assert entry.timezone is None, f"{entry.name} overrides the cluster timezone"
+    # The manifest has no zone field: each host reads a built-in in its own system zone.
     if entry.trigger_kind == "cron":
         assert entry.cron_expr is not None
         assert entry.interval_seconds is None
