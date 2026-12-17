@@ -51,6 +51,8 @@ class HostHarnessOutcome:
     agy_stop_reason: AgyTerminalReason | None = None
     input_keys: tuple[str, ...] = ()
     following: tuple[HostHarnessOutcome, ...] = ()
+    # The Claude CLI joined the input to a turn of its own; `record_floor` is that turn's floor.
+    absorbed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,7 +165,7 @@ class ObservedHostTurn:
     ) -> HostHarnessOutcome:
         completed: list[HostHarnessOutcome] = []
         source = session.events() if events is None else events
-        self.batch_steering = isinstance(session, AgySession)
+        self.batch_steering = isinstance(session, (AgySession, ClaudeSession))
         async with (
             asyncio.TaskGroup() as tasks,
             aclosing(self._events(session, source, tasks)) as stream,

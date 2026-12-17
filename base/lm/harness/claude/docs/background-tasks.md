@@ -111,17 +111,25 @@ so the work above keeps running and its reports arrive in the same process:
 - **Reports.** The CLI's own turn over a finished task or a fired timer (above) is a host turn like
   any other. Once it closes, the resident proves it from the record (`prove_harness_turn` in
   `provider/claude_record.py`): the rows after the floor captured when the previous turn settled,
-  up to the first main-chain row that ends a turn, with no input the host delivered among them.
+  up to the last row of the first main-chain message that ends a turn (the CLI writes a row per
+  content block, so a thinking block and the answer text are separate rows of one message), with
+  no input the host delivered among them.
   The proof is written to the agent's inbox as a `harness_turn` row from principal `harness`, with
   empty content and the proof as its payload. The row is admitted in order like any input but is
   never delivered to the model: the adapter settles it from the proof
   (`harness_turn_result` in `external/host_record.py`), so the answer appears once, as a reply-only
   turn. A notification the CLI did not answer writes nothing. The operation key is the session id
   and the record offset, so a retried write is a duplicate, not a second turn.
-- **Inputs.** A foreground input for the same agent generation, session and CLI shape is delivered to
-  the resident after any turn the CLI is running by itself, and proved from the record floor
-  captured before the delivery, so an input racing the CLI's own turn has a proof of its own. A resident that cannot take it is closed
-  and the input starts a fresh process on the same session.
+- **Inputs.** A foreground input for the same agent generation, session and CLI shape is written to
+  the resident at once, also while the CLI runs a turn of its own: the CLI owns its queue
+  ([decision 2026-12-18](../../../../../docs/decisions/2026-12-18-external-cli-owns-its-truth.md),
+  rule 3). If the CLI runs the input as its next turn, the input is proved from the record floor
+  captured before the delivery. If the CLI joins it to its own turn at a tool boundary (a
+  `queued_command` attachment naming the input's uuid), that turn answers the input: the turn is
+  not reported as a `harness_turn`, and the input is proved from the floor held before the turn
+  (`prove_absorbed_turn`), where the record ledger must show the CLI's own turn consuming exactly
+  this input and completing. A resident that cannot take the input is closed and the input starts a
+  fresh process on the same session.
 - **Interrupts.** Stopping a turn interrupts it in band (`HostClaudeResident.interrupt`): the CLI
   ends the foreground turn and keeps its background work, which reports afterwards as usual. A CLI
   that does not settle the interrupt within the policy's bound is closed instead.

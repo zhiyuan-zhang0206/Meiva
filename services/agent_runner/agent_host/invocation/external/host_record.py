@@ -15,6 +15,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeHostRecord,
     harness_turn_id,
+    prove_absorbed_turn,
     prove_host_turn,
     read_host_reply,
 )
@@ -71,6 +72,16 @@ def verified_result(
         blocks = read_agy_reply_blocks(config.provider_home, agy)
         provider_status = agy.provider_status
         evidence, harness = agy, "antigravity"
+    elif outcome.absorbed:
+        claude = prove_absorbed_turn(
+            config.provider_home,
+            config.workspace,
+            outcome.session_id,
+            input_key,
+            floor=outcome.record_floor,
+        )
+        blocks = (read_host_reply(config.provider_home, config.workspace, claude),)
+        evidence, harness = claude, "claude_code"
     else:
         claude = prove_host_turn(
             config.provider_home,

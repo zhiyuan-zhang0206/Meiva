@@ -393,6 +393,41 @@ async def test_claude_host_keeps_the_reader_for_the_steered_prompt(
     assert len(_launches(config)) == 1
 
 
+async def test_claude_host_hands_every_waiting_input_to_the_running_turn(
+    config: HostHarnessConfig,
+) -> None:
+    pending = [HarnessInput.of("second", "later request"), HarnessInput.of("first", "a request")]
+    acknowledgements: list[str] = []
+
+    async def prepare() -> HarnessInput | None:
+        return pending.pop() if pending else None
+
+    async with asyncio.timeout(5):
+        outcome = await _run(
+            config,
+            "opening",
+            "fixture absorb two messages",
+            steering=ProviderChatSteering(
+                asyncio.Event(), prepare, acknowledgements.append, _unexpected_rejection
+            ),
+        )
+    assert acknowledgements == ["first", "second"], "the CLI receives both without a wait"
+    assert outcome.status == "completed" and outcome.session_id is not None
+    assert outcome.input_keys == ("opening", "first", "second") and outcome.following == ()
+    proof = prove_host_turn(
+        config.provider_home,
+        config.workspace,
+        outcome.session_id,
+        "opening",
+        input_keys=outcome.input_keys,
+    )
+    assert proof.input_keys == outcome.input_keys
+
+
+def _unexpected_rejection(key: str) -> None:
+    raise AssertionError(f"steered input {key} was rejected")
+
+
 async def test_a_claude_turn_has_no_process_of_its_own(config: HostHarnessConfig) -> None:
     with pytest.raises(ValueError, match="resident CLI"):
         _ = await run_host_turn(
