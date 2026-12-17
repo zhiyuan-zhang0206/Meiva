@@ -1,4 +1,4 @@
-"""The cluster peer token and the host.json change the cutover makes for it.
+"""The cluster peer token and the host.json / managed-births change the cutover makes for it.
 
 Every peer listener admits a request only with `Authorization: Bearer <cluster token>`, the same
 random value on every Node. The cutover reuses the token the targets already hold (so a retry or a
@@ -25,6 +25,8 @@ RETIRED_CONFIG_KEYS: Final[tuple[str, ...]] = (
     "operator_peer_grants",
     "machine_schedule_peer_grants",
 )
+# The managed-births file is a full NodeConfig snapshot that `host registry import` parses.
+MANAGED_BIRTHS: Final[str] = "state/managed-chat-births.json"
 _OBJECT: Final[TypeAdapter[dict[str, JsonValue]]] = TypeAdapter(dict[str, JsonValue])
 _TOKEN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]{32,256}")
 
@@ -51,8 +53,14 @@ class HostConfigPlan:
         }
 
 
-def plan_host_config(name: str, raw: bytes, host_home: str) -> HostConfigPlan:
-    """Drop the retired grant keys and point `peer.cluster_token_file` into the host home."""
+def plan_host_config(
+    name: str, raw: bytes, host_home: str, *, token_path: str | None = None
+) -> HostConfigPlan:
+    """Drop the retired grant keys and point `peer.cluster_token_file` at the cluster token.
+
+    A peer section without a token file gets `token_path`, else `<host_home>/cluster-peer.token`.
+    """
+    default_path = token_path or f"{host_home.rstrip('/')}/{TOKEN_FILE_NAME}"
     try:
         doc = _OBJECT.validate_json(raw)
     except ValueError as error:
@@ -61,19 +69,48 @@ def plan_host_config(name: str, raw: bytes, host_home: str) -> HostConfigPlan:
     for key in RETIRED_CONFIG_KEYS:
         _ = doc.pop(key, None)
     peer = doc.get("peer")
-    token_path: str | None = None
+    token_path = None
     if isinstance(peer, dict):
         current = peer.get("cluster_token_file")
         if isinstance(current, str):
             token_path = current
         else:
-            token_path = f"{host_home.rstrip('/')}/{TOKEN_FILE_NAME}"
+            token_path = default_path
             peer["cluster_token_file"] = token_path
             changes.append("set peer.cluster_token_file")
     rendered = (json.dumps(doc, indent=2) + "\n").encode() if changes else None
     return HostConfigPlan(
         name, hashlib.sha256(raw).hexdigest(), token_path, tuple(changes), rendered
     )
+
+
+def plan_config_files(
+    read: Callable[[str], bytes | None], host_home: str
+) -> tuple[HostConfigPlan | None, HostConfigPlan | None]:
+    """The host.json (or legacy node.json) plan, and the managed-births plan when that file exists."""
+    host = None
+    for name in ("host.json", "node.json"):
+        raw = read(f"{host_home}/{name}")
+        if raw is not None:
+            host = plan_host_config(name, raw, host_home)
+            break
+    raw = read(f"{host_home}/{MANAGED_BIRTHS}")
+    token_path = None if host is None else host.token_path
+    managed = (
+        None
+        if raw is None
+        else plan_host_config(MANAGED_BIRTHS, raw, host_home, token_path=token_path)
+    )
+    return host, managed
+
+
+def config_shell_args(plans: Iterable[HostConfigPlan | None]) -> dict[str, str]:
+    """The cutover script's `{config_names}` and `{config_pairs}` for the files that change."""
+    changed = [plan for plan in plans if plan is not None and plan.rendered is not None]
+    return {
+        "config_names": shlex.quote(" ".join(plan.name for plan in changed)),
+        "config_pairs": " ".join(shlex.quote(f"{plan.name}={plan.sha256}") for plan in changed),
+    }
 
 
 def read_held_token(shell: Shell, path: str) -> str | None:

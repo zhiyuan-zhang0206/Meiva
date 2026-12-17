@@ -44,7 +44,8 @@ from services.agent_runner.host_deploy.plist import (
 from .cluster_token import (
     HostConfigPlan,
     choose_cluster_token,
-    plan_host_config,
+    config_shell_args,
+    plan_config_files,
     read_held_token,
     write_private,
 )
@@ -117,12 +118,13 @@ H={home}; R={rid}; S={stage}; A={agents}; U=$(id -u); B="$H/state/backups/cutove
 OUT="$H/state/deploy-runs/cutover-$R.json"; mkdir -p "$H/state/deploy-runs" "$B" "$H/bin"
 finish() {{ printf '{{"ok":%s,"release_id":"%s","detail":"%s"}}\\n' "$1" "$R" "$2" > "$OUT"; \
 [ "$1" = true ]; exit $?; }}
-CFG={config_name}; CB="$H/state/backups/cutover-$R/config"
-if [ -n "$CFG" ]; then
-  [ "$(shasum -a 256 "$H/$CFG" | cut -d' ' -f1)" = {config_sha} ] \
-  || finish false "$CFG changed since the plan; nothing was changed"
-  mkdir -p "$CB" && cp -p "$H/$CFG" "$CB/$CFG" || finish false "could not back up $CFG"
-fi
+CFGS={config_names}; CB="$H/state/backups/cutover-$R/config"
+for p in {config_pairs}; do f=${{p%%=*}}
+  [ "$(shasum -a 256 "$H/$f" | cut -d' ' -f1)" = "${{p#*=}}" ] \
+  || finish false "$f changed since the plan; nothing was changed"
+  mkdir -p "$(dirname "$CB/$f")" && cp -p "$H/$f" "$CB/$f" || finish false "could not back up $f"
+done
+restore_config() {{ for f in $CFGS; do [ -f "$CB/$f" ] && cp -p "$CB/$f" "$H/$f"; done; }}
 boot() {{ for _ in 1 2 3 4 5; do launchctl bootstrap "gui/$U" "$A/$1.plist" && break; sleep 1; done
   launchctl kickstart -k "gui/$U/$1"; }}
 reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true; sleep 1; boot "$1"; }}
@@ -143,7 +145,7 @@ NEWF=""; for f in {install_files}; do [ -f "$A/$f" ] || NEWF="$NEWF $f"; done
 OLD=$(readlink "$H/current" 2>/dev/null || true); OLD_PREV=$(readlink "$H/previous" 2>/dev/null || true)
 flip() {{ ln -sfn "$2" "$H/$1.new" && mv -f -h "$H/$1.new" "$H/$1"; }}
 rollback() {{
-  [ -n "$CFG" ] && [ -f "$CB/$CFG" ] && cp -p "$CB/$CFG" "$H/$CFG"
+  restore_config
   [ -n "$OLD" ] && flip current "$OLD"; [ -n "$OLD_PREV" ] && flip previous "$OLD_PREV"
   for e in node_entry.py web_entry.py; do [ -f "$BB/$e" ] && cp -p "$BB/$e" "$H/bin/$e"; done
   for f in $NEWF; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; rm -f "$A/$f"; done
@@ -156,15 +158,14 @@ rollback() {{
   done
   restart_host
 }}
-if [ -n "$CFG" ] && ! {{ cp -p "$CB/$CFG" "$H/$CFG.new" && cat "$S/$CFG" > "$H/$CFG.new" \
-&& mv -f "$H/$CFG.new" "$H/$CFG"; }}; then
-  cp -p "$CB/$CFG" "$H/$CFG"; finish false "could not install the new $CFG; nothing was activated"
-fi
+for f in $CFGS; do
+  {{ cp -p "$CB/$f" "$H/$f.new" && cat "$S/$f" > "$H/$f.new" && mv -f "$H/$f.new" "$H/$f"; }} \
+  || {{ restore_config; finish false "could not install the new $f; nothing was activated"; }}
+done
 # The staged release imports the Agent registry into host.db before it serves (host-registry.md).
 if ! ( cd "$H/releases/$R" && ./.venv/bin/python -m scripts.host_ops.host_deploy host registry \
 import --home "$H" ) > "$H/state/deploy-runs/cutover-$R.registry-import.log" 2>&1; then
-  [ -n "$CFG" ] && cp -p "$CB/$CFG" "$H/$CFG"
-  finish false "registry import failed; nothing was activated"
+  restore_config; finish false "registry import failed; nothing was activated"
 fi
 # It copies the host-local token file to its current name; the old file stays for a rollback.
 if ! ( cd "$H/releases/$R" && ./.venv/bin/python -m scripts.host_ops.host_deploy host token-file \
@@ -220,6 +221,7 @@ class TargetPlan:
     host_clean: bool | None
     host_error: str | None
     host_config: HostConfigPlan | None = None
+    managed_births: HostConfigPlan | None = None
 
     def report(self) -> dict[str, object]:
         sidecars = [
@@ -239,6 +241,7 @@ class TargetPlan:
             "web": {"label": self.web_label, "changed": self.web_rendered is not None},
             "host_plist": {"clean": self.host_clean, "error": self.host_error},
             "host_config": None if self.host_config is None else self.host_config.report(),
+            "managed_births": None if self.managed_births is None else self.managed_births.report(),
         }
 
 
@@ -478,17 +481,8 @@ def plan_target(
     sidecars = tuple(planned[k] for k in sorted(planned))
     clean, error = _check_host(ops, target, agents)
     web = _plan_web(ops, target, agents)
-    config = _plan_config(ops, target)
-    return TargetPlan(target.name, sidecars, target.web_label, web, clean, error, config)
-
-
-def _plan_config(ops: Ops, target: FleetHostTarget) -> HostConfigPlan | None:
-    """The host.json (or legacy node.json) change; None when the target has no config yet."""
-    for name in ("host.json", "node.json"):
-        raw = ops.read(f"{target.host_home}/{name}")
-        if raw is not None:
-            return plan_host_config(name, raw, target.host_home)
-    return None
+    config, managed = plan_config_files(ops.read, target.host_home)
+    return TargetPlan(target.name, sidecars, target.web_label, web, clean, error, config, managed)
 
 
 def _local_run(
@@ -517,9 +511,9 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
         installs[f"{plan.web_label}.plist"] = plan.web_rendered
     for name, data in installs.items():
         ops.write(f"{stage}/plists/{name}", data)
-    config = plan.host_config
-    if config is not None and config.rendered is not None:
-        write_private(ops, f"{stage}/{config.name}", config.rendered)
+    for config in (plan.host_config, plan.managed_births):
+        if config is not None and config.rendered is not None:
+            write_private(ops, f"{stage}/{config.name}", config.rendered)
     return installs
 
 
@@ -588,10 +582,8 @@ def cutover_script(
     q, h = shlex.quote, target.host_home
     retired = [name for c in plan.sidecars for name in c.retire]
     reloads = [c.new_label for c in plan.sidecars] + ([plan.web_label] if plan.web_label else [])
-    config = plan.host_config if plan.host_config and plan.host_config.rendered else None
     return _CUTOVER_SH.format(
-        config_name=q(config.name) if config else '""',
-        config_sha=q(config.sha256) if config else '""',
+        **config_shell_args((plan.host_config, plan.managed_births)),
         home=q(h),
         user_home=q(user_home),
         rid=q(rid),
@@ -698,7 +690,7 @@ def run_cutover(
         configs = [(ops, plan.host_config) for ops, plan in planned.values()]
         for peer in (t for t in token_peers if t.name not in planned):
             peer_ops = ops_factory(peer, ssh_config)
-            configs.append((peer_ops, _plan_config(peer_ops, peer)))
+            configs.append((peer_ops, plan_config_files(peer_ops.read, peer.host_home)[0]))
         token = _provision_token(configs)
 
     def one(target: FleetHostTarget) -> dict[str, object]:

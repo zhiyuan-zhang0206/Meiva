@@ -11,8 +11,10 @@ import pytest
 from pydantic import TypeAdapter
 
 from scripts.host_ops.host_deploy.cluster_token import (
+    MANAGED_BIRTHS,
     TOKEN_FILE_NAME,
     choose_cluster_token,
+    plan_config_files,
     plan_host_config,
     read_held_token,
     write_private,
@@ -142,7 +144,7 @@ def test_apply_sends_the_token_only_on_stdin_to_the_configured_path(tmp_path: Pa
     assert staged == [plan.host_config.rendered]
 
 
-def _cutover(tmp_path: Path, config: bytes) -> tuple[Path, str]:
+def _cutover(tmp_path: Path, config: bytes, managed: bytes | None = None) -> tuple[Path, str]:
     agents = tmp_path / "Library" / "LaunchAgents"
     target = dataclasses.replace(_target(tmp_path), health_timeout_s=2.0)
     _ = _write_plist(agents, "io.meiva.web.mini.plist", {"Label": "io.meiva.web.mini"})
@@ -150,10 +152,16 @@ def _cutover(tmp_path: Path, config: bytes) -> tuple[Path, str]:
     home.mkdir(parents=True)
     _ = (home / "host.json").write_bytes(config)
     (home / "host.json").chmod(0o600)
+    if managed is not None:
+        (home / "state").mkdir()
+        _ = (home / MANAGED_BIRTHS).write_bytes(managed)
     plan = plan_target(_fake_ops(target, tmp_path), target)
     stage = _seed_release_tree(home)
     assert plan.host_config is not None and plan.host_config.rendered is not None
     _ = (stage / "host.json").write_bytes(plan.host_config.rendered)
+    if plan.managed_births is not None and plan.managed_births.rendered is not None:
+        (stage / MANAGED_BIRTHS).parent.mkdir(parents=True, exist_ok=True)
+        _ = (stage / MANAGED_BIRTHS).write_bytes(plan.managed_births.rendered)
     script = cutover_script(target, plan, [], str(agents), "a" * 40, "rel-new", str(tmp_path))
     return home, script
 
@@ -224,3 +232,47 @@ def test_registry_import_and_token_file_migrate_run_before_activation(
     assert (home / "host.json").read_bytes() == original
     assert (home / "current").readlink() == Path("releases/rel-old")
     assert not log.exists()
+
+
+def test_managed_births_snapshot_is_migrated_with_the_host_token_path() -> None:
+    peer = {"port": 18282, "node_key_file": "/h/k", "cluster_token_file": "/h/own.token"}
+    files = {
+        "/h/host.json": json.dumps({"node": "mini", "peer": peer}).encode(),
+        f"/h/{MANAGED_BIRTHS}": json.dumps(_CONFIG).encode(),
+    }
+    host, managed = plan_config_files(files.get, "/h")
+    assert host is not None and host.rendered is None
+    assert managed is not None and managed.rendered is not None
+    assert managed.name == MANAGED_BIRTHS
+    assert managed.token_path == "/h/own.token"  # noqa: S105 -- a path, not a secret
+    snapshot = _OBJ.validate_json(managed.rendered)
+    assert "operator_peer_grants" not in snapshot
+    assert "machine_schedule_peer_grants" not in snapshot
+    assert plan_config_files({"/h/host.json": b"{}"}.get, "/h")[1] is None
+
+
+@pytest.mark.requires_host("darwin")
+def test_managed_births_snapshot_is_installed_and_restored_with_host_json(
+    tmp_path: Path,
+) -> None:
+    original, managed = json.dumps(_CONFIG).encode(), json.dumps({**_CONFIG, "agents": []}).encode()
+    home, script = _cutover(tmp_path, original, managed)
+    fake, _log = _fake_tools(tmp_path, healthy_sha="a" * 40)
+    env = {**os.environ, "PATH": f"{fake}:/usr/bin:/bin"}
+    ok = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
+    assert ok.returncode == 0, ok.stderr
+    installed = _OBJ.validate_json((home / MANAGED_BIRTHS).read_bytes())
+    assert "operator_peer_grants" not in installed
+    assert _OBJ.validate_python(installed["peer"])["cluster_token_file"] == (
+        f"{home}/{TOKEN_FILE_NAME}"
+    )
+
+    (home / "current").unlink()
+    (home / "current").symlink_to("releases/rel-old")
+    _ = (home / "host.json").write_bytes(original)
+    _ = (home / MANAGED_BIRTHS).write_bytes(managed)
+    _ = (home / "registry-import.args.fail").write_text("", encoding="utf-8")
+    failed = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
+    assert failed.returncode != 0
+    assert (home / "host.json").read_bytes() == original
+    assert (home / MANAGED_BIRTHS).read_bytes() == managed
