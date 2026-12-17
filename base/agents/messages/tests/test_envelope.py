@@ -32,23 +32,22 @@ from base.agents.messages.envelope import (
 )
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.config import settings
+from base.config.domains.general import GeneralSettings
 from base.lm.system_note import unwrap_system_note, wrap_system_note
 
+_TIMEZONE = GeneralSettings.from_environment({}).timezone
 _TIMESTAMP = "[2026-05-06 14:32:05]"
 _TS = _TIMESTAMP  # shorthand
 
 
 def _fixed_now() -> datetime:
-    return datetime(2026, 5, 6, 14, 32, 5, tzinfo=ZoneInfo(settings.general.timezone)).astimezone(
-        UTC
-    )
+    return datetime(2026, 5, 6, 14, 32, 5, tzinfo=ZoneInfo(_TIMEZONE)).astimezone(UTC)
 
 
 def _make_clock(*, weekday: bool = False, now: Callable[[], datetime] = _fixed_now) -> Clock:
     return Clock(
         ClockConfig(
-            timezone=settings.general.timezone,
+            timezone=_TIMEZONE,
             authoritative_timezone=None,
             message_timestamp_weekday=weekday,
         ),
@@ -253,7 +252,7 @@ class TestUnknownSource:
 
 
 class TestMessageTimestampsOff:
-    """`settings.general.message_timestamps=False` — strips timestamps from all
+    """`message_timestamps=False` — strips timestamps from all
     source prefixes, with no trailing space before the colon; the user envelope
     has no label behind the timestamp, so its header disappears entirely."""
 
@@ -275,14 +274,12 @@ class TestMessageTimestampsOff:
 
 def _local_ts(created: datetime, *, weekday: bool = False) -> str:
     """The wall-clock the envelope should render `created` at — the same
-    conversion `format_timestamp` applies (UTC -> settings.general.timezone),
+    conversion `format_timestamp` applies (UTC -> _TIMEZONE),
     computed here from the configured zone so these tests pass under any
     cluster timezone instead of hardcoding America/Los_Angeles."""
     from zoneinfo import ZoneInfo
 
-    from base.config import settings
-
-    local = created.astimezone(ZoneInfo(settings.general.timezone))
+    local = created.astimezone(ZoneInfo(_TIMEZONE))
     fmt = "%Y-%m-%d %H:%M:%S" if not weekday else "%Y-%m-%d %a %H:%M:%S"
     return local.strftime(fmt)
 
@@ -391,7 +388,7 @@ class TestWeekdayFlag:
     def test_no_timezone_suffix_either_way(self) -> None:
         """No `%Z` in either shape — the timezone is declared once, in the
         standing context note (`agent.preparation.prompt.context_notes.timezone_note`),
-        not repeated on every stamp. `settings.general.timezone` is
+        not repeated on every stamp. `_TIMEZONE` is
         cluster-pinned, so the suffix was a constant, and an ambiguous one
         (`PDT` vs `PST` for one unchanged setting; `CST` for two zones)."""
         for weekday in (True, False):
