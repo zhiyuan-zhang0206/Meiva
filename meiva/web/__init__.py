@@ -29,7 +29,7 @@ class SearchResult:
 
 # KEEP: `count`'s omission default is the
 # per-call convenience value (10 = a compact page); the cap callers cannot
-# exceed is settings.web.web_max_search_results (Brave free tier).
+# exceed is `wiring.BRAVE_MAX_RESULTS` (Brave free tier).
 def search(
     queries: list[str], count: int = 10, max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT
 ) -> list[list[SearchResult]]:

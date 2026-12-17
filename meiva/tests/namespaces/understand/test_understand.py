@@ -370,7 +370,7 @@ def test_a_model_not_accepting_its_own_type_is_refused_by_its_setting_before_any
 ) -> None:
     understand_harness.configure_models(image="deepseek-flash", pdf="deepseek-flash")
 
-    with pytest.raises(UnderstandError, match="MEIVA_UNDERSTAND_PDF_MODEL"):
+    with pytest.raises(UnderstandError, match=r"MODELS\.pdf"):
         understand_harness.understand([{"prompt": "x", "paths": [str(fake_image), str(fake_pdf)]}])
 
     assert understand_harness.pdf.requests == []

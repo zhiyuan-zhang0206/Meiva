@@ -20,7 +20,6 @@ from PIL import Image
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.service_read import ConfigAuthority
 from base.config.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.effort import ReasoningEffort
@@ -158,17 +157,15 @@ def fake_pdf(tmp_path: Path) -> Path:
 
 
 # meiva:note
-# The deps of the test configuration: relative paths resolve against `tmp_path`, the answer
+# The deps the SDK builds: relative paths resolve against `tmp_path`, the answer
 # models are scripted and nothing is saved.
 @pytest.fixture
 def understand_harness(
     scripted_models: ScriptedModels,
-    config_authority: ConfigAuthority,
     model_catalog: ModelCatalog,
     tmp_path: Path,
 ) -> Iterator[UnderstandHarness]:
     deps = wiring.understand_deps_for(
-        config_authority,
         catalog=model_catalog,
         keys=inert_keys(model_catalog),
         overrides=model_overrides(),

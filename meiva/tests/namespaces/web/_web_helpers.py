@@ -2,7 +2,7 @@
 # The harness the meiva.web tests share: a real HTTP listener on port 0 that answers the
 # providers' requests, a scripted chat model for the answer step, and the SDK calls run against
 # deps whose endpoints point at the listener. The deps come from the same `wiring` functions the
-# SDK uses, over the test's configuration authority and catalog, so nothing is patched.
+# SDK uses, over the test's catalog, so nothing is patched.
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ from pydantic import SecretStr
 
 from base.clock import SYSTEM_TIMERS, Timers
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config.service_read import ConfigAuthority
 from base.lm.catalog import ModelCatalog
 from base.packages.tests.model_catalog import inert_keys
 from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
@@ -142,7 +141,6 @@ NO_WAIT_READ_POLICY = replace(WEB_READ_POLICY, backoff=_attempt_that_does_not_wa
 class WebHarness:
     loopback: Loopback
     scripted_models: ScriptedModels
-    authority: ConfigAuthority
     catalog: ModelCatalog
     search_deps: SearchDeps
     fetch_deps: FetchDeps
@@ -221,14 +219,13 @@ class WebHarness:
 def web_harness(
     loopback: Loopback,
     scripted_models: ScriptedModels,
-    config_authority: ConfigAuthority,
     model_catalog: ModelCatalog,
 ) -> Iterator[WebHarness]:
     from base.config.tests.configuration import model_overrides
 
-    search = wiring.search_deps_for(config_authority, rng=seeded_rng())
+    search = wiring.search_deps_for({}, rng=seeded_rng())
     fetch = wiring.fetch_deps_for(
-        config_authority,
+        {},
         catalog=model_catalog,
         keys=inert_keys(model_catalog),
         overrides=model_overrides(),
@@ -251,7 +248,6 @@ def web_harness(
     harness = WebHarness(
         loopback=loopback,
         scripted_models=scripted_models,
-        authority=config_authority,
         catalog=model_catalog,
         search_deps=search,
         fetch_deps=fetch,

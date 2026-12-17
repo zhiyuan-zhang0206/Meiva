@@ -12,11 +12,11 @@ from datetime import UTC, datetime
 
 import pytest
 
-from base.config.service_read import ConfigAuthority
 from base.lm.catalog import ModelCatalog
 from base.lm.effort import ReasoningEffort
 from base.lm.registry import ModelSpec
 from base.packages.tests.model_catalog import AddModels
+from meiva.understand import wiring
 from meiva.understand.calls import MediaSettings, media_mime, plan_call, plan_text_call
 from meiva.understand.content import MediaPart, TextPart, content_for, content_types
 from meiva.understand.errors import UnderstandError
@@ -34,8 +34,8 @@ _DEFAULTS = UnderstandModels(
 
 
 @pytest.fixture
-def media_model(config_authority: ConfigAuthority) -> str:
-    return config_authority.service_field_value("understand_video_model")
+def media_model() -> str:
+    return wiring.MODELS.video
 
 
 def _settings(
@@ -149,7 +149,7 @@ def test_a_non_gemini_media_call_carries_the_effort_and_none_of_the_gemini_knobs
 def test_an_invalid_media_resolution_is_refused_by_the_settings_name_on_a_gemini_model(
     model_catalog: ModelCatalog, media_model: str
 ) -> None:
-    with pytest.raises(UnderstandError, match="MEIVA_UNDERSTAND_MEDIA_RESOLUTION"):
+    with pytest.raises(UnderstandError, match="MEDIA_RESOLUTION"):
         _call(model_catalog, media_model, settings=_settings(resolution="ultra"))
 
 
@@ -208,7 +208,7 @@ def test_the_route_order_is_video_audio_pdf_image_text() -> None:
 
 
 def test_a_model_setting_is_named_by_its_environment_variable() -> None:
-    assert model_setting("pdf") == "MEIVA_UNDERSTAND_PDF_MODEL"
+    assert model_setting("pdf") == "MODELS.pdf"
 
 
 @pytest.mark.parametrize(
@@ -265,17 +265,17 @@ def test_no_model_accepting_every_type_names_the_types_and_the_configured_models
 
     message = str(raised.value)
     assert "['image', 'pdf']" in message
-    assert "MEIVA_UNDERSTAND_PDF_MODEL='pdf-only'" in message
-    assert "MEIVA_UNDERSTAND_IMAGE_MODEL='deepseek-flash'" in message
+    assert "MODELS.pdf='pdf-only'" in message
+    assert "MODELS.image='deepseek-flash'" in message
 
 
 @pytest.mark.parametrize(
     ("content_type", "setting"),
     [
-        ("image", "MEIVA_UNDERSTAND_IMAGE_MODEL"),
-        ("pdf", "MEIVA_UNDERSTAND_PDF_MODEL"),
-        ("audio", "MEIVA_UNDERSTAND_AUDIO_MODEL"),
-        ("video", "MEIVA_UNDERSTAND_VIDEO_MODEL"),
+        ("image", "MODELS.image"),
+        ("pdf", "MODELS.pdf"),
+        ("audio", "MODELS.audio"),
+        ("video", "MODELS.video"),
     ],
 )
 def test_a_model_not_declaring_its_own_type_is_a_configuration_error_naming_the_setting(
