@@ -1,6 +1,6 @@
 # meiva:note
 # Child process for the "opens its own sink" half of the redaction test: no `init_*`, no
-# `prepare_process_logging` -- exactly the shape of `exec_host`, `pty_sessions` and the MCP daemon,
+# `prepare_process_logging` -- exactly the shape of `pty_sessions` and the MCP daemon,
 # which add their own stderr sink and would otherwise log every record unmasked.
 
 from __future__ import annotations

@@ -6,7 +6,7 @@
 # `add_sink` opens every sink this repository creates with `diagnose=False`, but the sinks we open are
 # not the only ones a process has. loguru creates its own default stderr handler at `import loguru`,
 # before any of our code runs, and every process that never calls `prepare_process_logging()` keeps
-# it: an exec host or the MCP daemon that opens its own sink, the pty session server, and any script
+# it: the MCP daemon that opens its own sink, the pty session server, and any script
 # that imports the SDK. That handler writes to whatever stderr is, which for a supervised unit is
 # `<home>/run/*/logs/<unit>/output.log`.
 #

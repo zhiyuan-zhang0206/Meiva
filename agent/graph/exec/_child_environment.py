@@ -1,5 +1,5 @@
 # meiva:note
-# The environment contract shared by direct exec children and the exec-host service.
+# The environment contract for exec children spawned by the local launch plan.
 # The caller supplies the actual child interpreter's source root. A child outside that
 # checkout, including a nested worktree, must not let bare uv target its editable venv.
 

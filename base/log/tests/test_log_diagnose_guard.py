@@ -4,7 +4,7 @@
 # `add_sink` already opens every sink of ours with `diagnose=False`, and an earlier fix stopped one
 # hand-picked value from being rendered. Neither closes the class: loguru's own default stderr
 # handler exists from `import loguru`, and the processes that never call
-# `prepare_process_logging()` keep it when they open their own sink -- an exec host, the MCP daemon,
+# `prepare_process_logging()` keep it when they open their own sink -- the MCP daemon,
 # the pty session server, the exec child.
 #
 # Each mode runs in its own interpreter and the assertion reads the child's stderr, not a flag: a
