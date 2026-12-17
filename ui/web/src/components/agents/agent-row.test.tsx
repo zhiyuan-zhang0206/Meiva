@@ -325,24 +325,22 @@ describe("AgentRow lifecycle markers", () => {
     return container.querySelector("li button > span.rounded-full");
   }
 
-  it("an unread delivery does not stop the title shimmer or add a lifecycle dot", () => {
+  it("an unread delivery does not stop the working ring or add a lifecycle dot", () => {
     const { container } = render(
       <AgentRow {...baseProps} agent={ag(1, { status: "running", has_unread_user_messages: true })} depth={0} ancestorsIsLast={[]} />,
     );
-    const title = container.querySelector<HTMLElement>(".agent-title-working");
-    expect(title?.textContent).toBe("#1");
+    expect(container.querySelector("[data-testid=working-ring]")).not.toBeNull();
     expect(statusDot(container)).toBeNull();
   });
 
-  it("pins the working title shimmer to the shared clock at any tree depth", () => {
+  it("pins the working ring to the shared clock at any tree depth", () => {
     const anim = { startTime: 1234 } as unknown as Animation;
     Element.prototype.getAnimations = () => [anim];
     try {
       const { container } = render(
         <AgentRow {...baseProps} agent={ag(2, { status: "running" })} depth={2} ancestorsIsLast={[false, true]} />,
       );
-      const title = container.querySelector<HTMLElement>(".agent-title-working");
-      expect(title).not.toBeNull();
+      expect(container.querySelector("[data-testid=working-ring]")).not.toBeNull();
       expect(anim.startTime).toBe(0);
     } finally {
       Element.prototype.getAnimations = () => [];
@@ -357,7 +355,7 @@ describe("AgentRow lifecycle markers", () => {
     expect(statusDot(container)).toBeNull();
   });
 
-  it("offline: renders no grey dot and suppresses working title shimmer", () => {
+  it("offline: renders no grey dot and no working ring", () => {
     const { container } = render(
       <AgentRow
         {...baseProps}
@@ -367,7 +365,7 @@ describe("AgentRow lifecycle markers", () => {
       />,
     );
     expect(statusDot(container)).toBeNull();
-    expect(container.querySelector(".agent-title-working")).toBeNull();
+    expect(container.querySelector("[data-testid=working-ring]")).toBeNull();
   });
 
   it("mutes the title of a hidden row", () => {
@@ -841,12 +839,12 @@ describe("AgentRow height stability", () => {
     );
     expect(activityButtons).toHaveLength(3);
     for (const button of activityButtons) {
-      expect(button.classList.contains("h-5")).toBe(true);
-      expect(button.classList.contains("pointer-coarse:h-6")).toBe(true);
+      expect(button.classList.contains("size-5")).toBe(true);
+      expect(button.classList.contains("pointer-coarse:size-6")).toBe(true);
     }
-    expect(activityButtons[0].querySelector("span > span")).toBeNull();
-    expect(activityButtons[1].querySelector("span > span")?.classList.contains("absolute")).toBe(true);
-    expect(activityButtons[2].querySelector("span > span")).toBeNull();
+    expect(activityButtons[0].querySelector("[data-testid=activity-count]")).toBeNull();
+    expect(activityButtons[1].querySelector("[data-testid=activity-count]")?.classList.contains("absolute")).toBe(true);
+    expect(activityButtons[2].querySelector("[data-testid=activity-count]")).toBeNull();
   });
 
   it("keeps the same height floor in rename editing state", () => {

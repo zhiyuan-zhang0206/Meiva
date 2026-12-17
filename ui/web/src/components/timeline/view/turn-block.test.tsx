@@ -205,14 +205,14 @@ describe("TurnBlock component", () => {
     expect(screen.getByText("live row")).toBeTruthy();
   });
 
-  it("renders PendingLiveActivityWindow as an inline unboxed Working header row without a spinner", () => {
+  it("renders PendingLiveActivityWindow as an inline unboxed Working header row led by the working ring, not a spinner", () => {
     render(<PendingLiveActivityWindow startedAtMs={Date.now()} />);
     const pending = screen.getByTestId("pending-live-activity-window");
     expect(pending.getAttribute("data-live-activity-window")).toBe("true");
     expect(pending.getAttribute("role")).toBe("status");
     expect(pending.className).not.toContain("rounded-xl");
     expect(pending.textContent).toBe("Working for 1s");
-    expect(pending.querySelector("svg")).toBeTruthy();
+    expect(pending.querySelector("[data-testid=working-ring]")).toBeTruthy();
     expect(pending.querySelector(".animate-spin")).toBeNull();
     expect(pending.querySelector("button")).toBeNull();
   });
@@ -699,16 +699,16 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
   });
 });
 
-describe("Working title Silver Glint shimmer", () => {
+describe("Working ring", () => {
   afterEach(cleanup);
 
-  it("applies timeline-title-working only to the active TurnBlock title span, never to icons, chevron, or summary", () => {
+  it("swaps the active TurnBlock's Layers icon for the working ring and restores it when the turn settles", () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(SAMPLE_START + 5_000);
-      const { container, rerender } = render(
+      const { rerender } = render(
         <TurnBlock
-          id="turn-shimmer"
+          id="turn-ring"
           memberIds={["1.0"]}
           summary={sampleSummary}
           expanded={true}
@@ -720,18 +720,13 @@ describe("Working title Silver Glint shimmer", () => {
       );
 
       const toggle = screen.getByTestId("turn-toggle");
-      const shimmerEl = toggle.querySelector(".timeline-title-working");
-      expect(shimmerEl).not.toBeNull();
-      expect(shimmerEl?.tagName).toBe("SPAN");
-      expect(shimmerEl?.textContent).toContain("Working for");
-      expect(toggle.querySelectorAll(".timeline-title-working")).toHaveLength(1);
-      for (const svg of container.querySelectorAll("svg")) {
-        expect(svg.classList.contains("timeline-title-working")).toBe(false);
-      }
+      expect(toggle.querySelectorAll("[data-testid=working-ring]")).toHaveLength(1);
+      expect(toggle.querySelector("svg.lucide-layers")).toBeNull();
+      expect(toggle.textContent).toContain("Working for");
 
       rerender(
         <TurnBlock
-          id="turn-shimmer"
+          id="turn-ring"
           memberIds={["1.0"]}
           summary={sampleSummary}
           expanded={true}
@@ -741,14 +736,15 @@ describe("Working title Silver Glint shimmer", () => {
           <div>detail</div>
         </TurnBlock>,
       );
-      expect(toggle.querySelector(".timeline-title-working")).toBeNull();
+      expect(toggle.querySelector("[data-testid=working-ring]")).toBeNull();
+      expect(toggle.querySelector("svg.lucide-layers")).not.toBeNull();
       expect(toggle.textContent).toContain("Worked for");
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("omits timeline-title-working on settled TurnBlocks (Worked for / Context)", () => {
+  it("omits the working ring on settled TurnBlocks (Worked for / Context)", () => {
     const activityOnly: TurnSummary = {
       ...sampleSummary,
       thinking: 0,
@@ -767,10 +763,10 @@ describe("Working title Silver Glint shimmer", () => {
       />,
     );
     expect(screen.getByTestId("turn-toggle").textContent).toContain("Context");
-    expect(container.querySelector(".timeline-title-working")).toBeNull();
+    expect(container.querySelector("[data-testid=working-ring]")).toBeNull();
   });
 
-  it("applies timeline-title-working to PendingLiveActivityWindow title span only and formats whole seconds", () => {
+  it("leads PendingLiveActivityWindow with the working ring and formats whole seconds", () => {
     vi.useFakeTimers();
     try {
       const startMs = 1_700_000_000_000;
@@ -778,28 +774,24 @@ describe("Working title Silver Glint shimmer", () => {
 
       const { rerender } = render(<PendingLiveActivityWindow startedAtMs={null} />);
       const pending = screen.getByTestId("pending-live-activity-window");
-      const shimmerEl = pending.querySelector(".timeline-title-working");
-      expect(shimmerEl).not.toBeNull();
-      expect(shimmerEl?.tagName).toBe("SPAN");
-      expect(shimmerEl?.textContent).toBe("Working");
-      expect(pending.querySelectorAll(".timeline-title-working")).toHaveLength(1);
-      expect(pending.querySelector("svg")?.classList.contains("timeline-title-working")).toBe(false);
+      expect(pending.querySelectorAll("[data-testid=working-ring]")).toHaveLength(1);
+      expect(pending.querySelector("svg")).toBeNull();
+      expect(pending.textContent).toBe("Working");
 
       rerender(<PendingLiveActivityWindow startedAtMs={startMs} />);
-      const timedEl = pending.querySelector(".timeline-title-working");
-      expect(timedEl?.textContent).toBe("Working for 1s");
-      expect(timedEl?.textContent).not.toContain("0s");
-      expect(timedEl?.textContent).not.toContain(".");
+      expect(pending.textContent).toBe("Working for 1s");
+      expect(pending.textContent).not.toContain("0s");
+      expect(pending.textContent).not.toContain(".");
 
       act(() => {
         vi.advanceTimersByTime(500);
       });
-      expect(pending.querySelector(".timeline-title-working")?.textContent).toBe("Working for 1s");
+      expect(pending.textContent).toBe("Working for 1s");
 
       act(() => {
         vi.advanceTimersByTime(1_500);
       });
-      expect(pending.querySelector(".timeline-title-working")?.textContent).toBe("Working for 2s");
+      expect(pending.textContent).toBe("Working for 2s");
     } finally {
       vi.useRealTimers();
     }
@@ -824,7 +816,7 @@ describe("Working title Silver Glint shimmer", () => {
           onToggle={vi.fn()}
         />,
       );
-      expect(screen.getByTestId("turn-toggle").querySelector(".timeline-title-working")?.textContent).toBe("Working for 1s");
+      expect(screen.getByTestId("turn-toggle").textContent).toBe("Working for 1s");
 
       rerender(
         <TurnBlock
@@ -836,7 +828,7 @@ describe("Working title Silver Glint shimmer", () => {
           onToggle={vi.fn()}
         />,
       );
-      expect(screen.getByTestId("turn-toggle").querySelector(".timeline-title-working")).toBeNull();
+      expect(screen.getByTestId("turn-toggle").querySelector("[data-testid=working-ring]")).toBeNull();
       expect(screen.getByTestId("turn-toggle").textContent).toBe("Worked for 1s");
       expect(screen.getByTestId("turn-toggle").textContent).not.toContain("0s");
       expect(screen.getByTestId("turn-toggle").textContent).not.toContain("0.9s");

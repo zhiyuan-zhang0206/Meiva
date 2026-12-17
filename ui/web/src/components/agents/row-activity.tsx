@@ -1,6 +1,7 @@
 import { Bot, Clock, SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
 
+import { WorkingRing } from "@/components/ui/working-ring";
 import type { AgentRow, LiveSubagent } from "@/lib/contracts/types";
 import type { InspectorActivitySection } from "@/lib/state/store";
 
@@ -15,22 +16,36 @@ export type ActivityCounts = Pick<
   "active_schedules_count" | "active_shells_count" | "active_workers_count"
 >;
 
+// meiva:note
+// Every activity icon and the working ring sit in the same 20px cell, so a row's trailing icons
+// line up in one column down the sidebar whatever mix of icons each row shows. A subagent count
+// is a corner badge inside its cell (backed by the row's own background so it reads over the
+// icon's stroke) and never widens the cell.
+// meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
+const CELL_CLASS = "relative grid size-5 shrink-0 place-items-center";
+
 function ActivityIcon({ Icon, count, showCount }: { Icon: typeof Clock; count: number; showCount: boolean }) {
-  if (!showCount) {
-    return <Icon aria-hidden className="size-3" />;
-  }
   return (
-    <span
-      className="relative grid min-w-3 justify-items-end font-mono text-[9px] leading-none font-medium tabular-nums"
-      style={{ width: `${String(count).length}ch` }}
-    >
+    <>
       <Icon aria-hidden className="size-3" />
-      <span
-        aria-hidden
-        className="pointer-events-none absolute -right-[5px] -bottom-[5px]"
-      >
-        {count}
-      </span>
+      {showCount ? (
+        <span
+          aria-hidden
+          data-testid="activity-count"
+          className="pointer-events-none absolute -right-px bottom-0 rounded-[4px] bg-[var(--agent-row-background,var(--background))] px-0.5 py-px font-mono text-[8px] leading-none font-semibold tabular-nums"
+        >
+          {count}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** The working ring in an activity cell, last in a sidebar row's trailing icons. */
+export function RowWorkingRing() {
+  return (
+    <span className={`${CELL_CLASS} text-muted-foreground`}>
+      <WorkingRing className="size-3" />
     </span>
   );
 }
@@ -44,13 +59,12 @@ export function RowActivity({ agent, onInspect }: {
     const count = agent[field] ?? 0;
     if (count <= 0) return null;
     const description = t(label, { count });
-    const padding = showCount ? "pr-[5px] pl-0.5" : "px-0.5";
     if (!onInspect) {
       return (
         <span
           key={section}
           title={description}
-          className={`grid h-5 shrink-0 place-items-center ${padding} text-muted-foreground`}
+          className={`${CELL_CLASS} text-muted-foreground`}
         >
           <ActivityIcon Icon={Icon} count={count} showCount={showCount} />
           <span className="sr-only">{description}</span>
@@ -64,7 +78,7 @@ export function RowActivity({ agent, onInspect }: {
         aria-label={description}
         title={description}
         onClick={() => onInspect(section)}
-        className={`grid h-5 shrink-0 place-items-center rounded ${padding} text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring pointer-coarse:h-6 pointer-coarse:min-w-5`}
+        className={`${CELL_CLASS} rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground focus-visible:outline-ring pointer-coarse:size-6`}
       >
         <ActivityIcon Icon={Icon} count={count} showCount={showCount} />
       </button>
