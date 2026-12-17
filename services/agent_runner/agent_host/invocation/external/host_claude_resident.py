@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractContextManager, asynccontextmanager
 from dataclasses import replace
 from functools import partial
 from hashlib import sha256
@@ -102,9 +102,27 @@ class HostClaudeResidents:
         self._turning: set[UUID] = set()
         self._closing: dict[UUID, asyncio.Task[None]] = {}
         self._tasks: asyncio.TaskGroup | None = None
+        self._closes: asyncio.TaskGroup | None = None
 
     def bind(self, tasks: asyncio.TaskGroup | None) -> None:
         self._tasks = tasks
+
+    # meiva:note
+    # Closing a CLI runs in a group of its own, outside the provider group: a provider task that fails
+    # aborts that group and cancels its tasks, and a close it cancelled halfway would leave the CLI
+    # and its background work running. A close never raises (`_finish`), so this group never aborts,
+    # and leaving the scope closes every resident and waits for each close.
+    @asynccontextmanager
+    async def closing(self) -> AsyncGenerator[None]:
+        async with asyncio.TaskGroup() as closes:
+            self._closes = closes
+            try:
+                yield
+            finally:
+                try:
+                    await self.close()
+                finally:
+                    self._closes = None
 
     async def run(
         self,
@@ -287,38 +305,41 @@ class HostClaudeResidents:
 
     def _retire_soon(self, agent: UUID, resident: HostClaudeResident) -> None:
         """Close a resident from a callback or a cancelled turn, which cannot await the close."""
-        if self._live.get(agent) is not resident or self._tasks is None:
-            return
-        try:
-            task = self._tasks.create_task(self._finish(agent, resident))
-        except RuntimeError:
+        if self._live.get(agent) is not resident or self._closes is None:
             return
         del self._live[agent]
-        self._closing[agent] = task
+        self._closing[agent] = self._closes.create_task(self._finish(agent, resident))
 
     async def retire(self, agent: UUID) -> None:
-        resident = self._live.pop(agent, None)
-        if resident is not None:
-            self._closing[agent] = asyncio.ensure_future(self._finish(agent, resident))
+        resident, closes = self._live.pop(agent, None), self._closes
+        if resident is not None and closes is None:
+            await self._finish(agent, resident)
+        elif resident is not None and closes is not None:
+            self._closing[agent] = closes.create_task(self._finish(agent, resident))
         if (closing := self._closing.get(agent)) is not None:
             await asyncio.shield(closing)
 
     async def _finish(self, agent: UUID, resident: HostClaudeResident) -> None:
         try:
-            stopped = resident.open_work()
-            if not await self._close(resident):
-                logger.warning(
-                    "Resident Claude session {} left processes behind", resident.session_id
-                )
-            if stopped:
-                content = background_stopped_text(stopped)
-                digest = sha256(content.encode()).hexdigest()[:16]
-                key = OperationKey(f"claude-stopped:{resident.session_id}:{digest}")
-                principal = OriginPrincipal("system")
-                await self._send(agent, resident.generation, key, principal, "chat", content)
+            await self._stop(agent, resident)
+        except Exception:
+            logger.opt(exception=True).warning(
+                "Resident Claude session {} did not close cleanly", resident.session_id
+            )
         finally:
             if self._closing.get(agent) is asyncio.current_task():
                 del self._closing[agent]
+
+    async def _stop(self, agent: UUID, resident: HostClaudeResident) -> None:
+        stopped = resident.open_work()
+        if not await self._close(resident):
+            logger.warning("Resident Claude session {} left processes behind", resident.session_id)
+        if stopped:
+            content = background_stopped_text(stopped)
+            digest = sha256(content.encode()).hexdigest()[:16]
+            key = OperationKey(f"claude-stopped:{resident.session_id}:{digest}")
+            principal = OriginPrincipal("system")
+            await self._send(agent, resident.generation, key, principal, "chat", content)
 
     async def _close(self, resident: HostClaudeResident) -> bool:
         try:
