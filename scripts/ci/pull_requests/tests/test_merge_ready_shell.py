@@ -14,7 +14,7 @@ _STUB = _DIR / "tests/merge_gate_stub.py"
 
 
 def _env(tmp_path: Path, **extra: str) -> dict[str, str]:
-    grant = tmp_path / "lane-agents.txt"
+    grant = tmp_path / "lane-branches.txt"
     grant.write_text("# 3230\n", encoding="utf-8")
     env = {
         **os.environ,
