@@ -2,7 +2,9 @@ import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
+from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
@@ -13,6 +15,7 @@ from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.live_chat import LiveSubagent
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import ClusterTrust, canonical_json
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
@@ -40,6 +43,9 @@ class ReadWorkerObservations(Protocol):
     async def __call__(
         self, *roots: UUID, membership_verified: bool = False
     ) -> tuple[WorkerObservation, ...]: ...
+
+
+type ReadExternalRosterRows = Callable[[], Sequence[Mapping[str, object]]]
 
 
 class ReadRemoteWorkerObservations(Protocol):
@@ -424,12 +430,27 @@ def _active_children(
     }
 
 
+def _parent_alias(
+    agent: UUID,
+    worker_parent: UUID | None,
+    entries: Mapping[UUID, LiveOperatorAgent],
+    external_aliases: Mapping[UUID, object],
+) -> object | None:
+    if worker_parent is None:
+        return None
+    parent = entries.get(worker_parent)
+    if parent is not None and parent.agent != agent and parent.alias is not None:
+        return parent.alias
+    return external_aliases.get(worker_parent)
+
+
 def _visible_entry(
     agent: UUID,
     row: LiveOperatorAgent,
     entries: Mapping[UUID, LiveOperatorAgent],
     children: Mapping[UUID, Mapping[UUID, LiveSubagent]],
     active: Mapping[UUID, tuple[LiveSubagent, ...]],
+    external_aliases: Mapping[UUID, object],
 ) -> dict[str, object]:
     value = row.model_dump(
         mode="json",
@@ -440,9 +461,9 @@ def _visible_entry(
             "worker_observations",
         },
     )
-    parent = entries.get(row.worker_parent) if row.worker_parent is not None else None
-    if parent is not None and parent.agent != agent and parent.alias is not None:
-        value["parent_alias"] = parent.alias
+    parent_alias = _parent_alias(agent, row.worker_parent, entries, external_aliases)
+    if parent_alias is not None:
+        value["parent_alias"] = parent_alias
     platform_workers = active.get(agent, ())
     harness_workers = tuple(
         child
@@ -457,6 +478,54 @@ def _visible_entry(
     return value
 
 
+def external_roster_roots(external_agents: Sequence[Mapping[str, object]]) -> tuple[UUID, ...]:
+    roots: list[UUID] = []
+    for ext_row in external_agents:
+        try:
+            roots.append(UUID(str(ext_row.get("agent"))))
+        except ValueError:
+            continue
+    return tuple(dict.fromkeys(roots))
+
+
+def _subagent_row_order(item: Mapping[str, object]) -> tuple[bool, float, str]:
+    recent = item.get("last_active_at") or item.get("started_at")
+    recent_ts = float("-inf")
+    if isinstance(recent, str):
+        try:
+            recent_ts = datetime.fromisoformat(recent.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            recent_ts = float("-inf")
+    identity = item.get("agent") or item.get("external_id") or ""
+    return (item.get("status") == "running", recent_ts, str(identity))
+
+
+def _external_entry(
+    ext_row: Mapping[str, object], active: Mapping[UUID, tuple[LiveSubagent, ...]]
+) -> dict[str, object]:
+    value = dict(ext_row)
+    try:
+        platform_workers = active.get(UUID(str(ext_row.get("agent"))), ())
+    except ValueError:
+        platform_workers = ()
+    if not platform_workers:
+        return value
+    raw_harness = ext_row.get("subagents")
+    harness_workers = (
+        [item for item in raw_harness if is_object_dict(item)]
+        if is_object_list(raw_harness)
+        else []
+    )
+    workers = [
+        *(child.model_dump(mode="json") for child in platform_workers),
+        *harness_workers,
+    ]
+    workers.sort(key=_subagent_row_order, reverse=True)
+    value["subagents"] = workers
+    value["active_workers_count"] = len(workers)
+    return value
+
+
 def visible_roster(
     entries: dict[UUID, LiveOperatorAgent],
     local_children: tuple[WorkerObservation, ...],
@@ -465,10 +534,16 @@ def visible_roster(
 ) -> list[dict[str, object]]:
     children = _worker_children(entries, local_children)
     active = _active_children(children)
+    external_aliases: dict[UUID, object] = {}
+    for ext_row in external_agents:
+        alias = ext_row.get("alias")
+        with suppress(ValueError):
+            if alias is not None:
+                external_aliases[UUID(str(ext_row.get("agent")))] = alias
     visible: list[dict[str, object]] = [
-        _visible_entry(agent, row, entries, children, active)
+        _visible_entry(agent, row, entries, children, active, external_aliases)
         for agent, row in entries.items()
         if row.worker is None or row.worker.display_to_user
     ]
-    visible.extend(dict(ext_row) for ext_row in external_agents)
+    visible.extend(_external_entry(ext_row, active) for ext_row in external_agents)
     return visible
