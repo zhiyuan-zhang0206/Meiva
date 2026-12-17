@@ -6,14 +6,56 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from typing import assert_never
 
+from pydantic import BaseModel, ConfigDict
+
 from base.api_contracts.status import SchemaMismatchKind
-from ops.rpc_schemas import AgentSessionGroup, SessionInfo
 
 _AGENT_SESSION_RE = re.compile(r"-agent-(\d+)")
 AGENT_SHELL_RE = re.compile(r"-agent-(\d+)-shell-(\d+)(?:-(.+))?$")
+
+
+class ShellInfo(BaseModel):
+    """One live persistent-shell session of an agent — a session named
+    `…-agent-<id>-shell-<sid>[-<name>]`. `id` is the agent-local session id
+    (the int the agent uses to drive it); `name` is the optional slug label
+    (a watcher carries the conventional name "watcher"), None when unnamed.
+    The agent's own process session has no `-shell-` segment and is excluded.
+
+    `created_at` / `uptime_seconds` come from the session record (the launch
+    epoch, resolved to the cluster timezone); `expires_at` is the TTL deadline,
+    None when the session has no TTL."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    name: str | None = None
+    created_at: datetime | None = None
+    uptime_seconds: int = 0
+    expires_at: datetime | None = None
+
+
+class SessionInfo(BaseModel):
+    """A single live session entry — name, creation time, uptime seconds."""
+
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    created_at: datetime | None = None
+    uptime_seconds: int = 0
+
+
+class AgentSessionGroup(BaseModel):
+    """One agent's shell/watcher sessions, grouped for the status page. The
+    agent process itself is native, so a group forms only for an agent with at
+    least one shell; `label` is resolved later (empty at grouping time)."""
+
+    agent_id: int
+    label: str
+    shells: list[SessionInfo]
 
 
 @dataclass(frozen=True)

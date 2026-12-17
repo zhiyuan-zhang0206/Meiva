@@ -863,12 +863,6 @@ root = "ops/cluster_status/tests"
 root = "ops/private_files/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "ops/rpc_schemas/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "ops/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "scripts/ci/helper_smoke/tests"
 
 [[tool.pyright.executionEnvironments]]
