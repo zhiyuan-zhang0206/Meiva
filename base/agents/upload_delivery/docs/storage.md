@@ -49,13 +49,6 @@ for source rounds, remote Ops proof and authentication.
 Upload directory and traversal helpers receive their root explicitly (the staging
 root, or the delivered machine's home); a request root binds that path once before
 giving a two-argument resolver to a consumer.
-Image fetch receives the existing gateway HTTP client through its narrow
-`UploadClient` contract. The hosted claim root passes the context's lazy client
-factory, so text and invalid image references do not construct a gateway client.
-The fetch resolves that factory only after its canonical image-MIME guard.
-The actual process client retains its bearer and IPv4 transport, and each image
-request retains the fifteen-second timeout and HTTP-error-to-OSError boundary.
-Tests drive real httpx request and response handling through `httpx.MockTransport`: the answer
-comes from the test and not from a listener on port 0, which the
-[test-seam convention](../../../../docs/conventions/python-conventions.md#test-seams-in-another-shape)
-asks a new test to prefer.
+The claim reads a delivered image from its workspace copy only. A historical `image_url` block
+that names a gateway-served upload degrades to an "[image <name> unavailable]" note: no host
+serves those uploads, and nothing writes such a block now.

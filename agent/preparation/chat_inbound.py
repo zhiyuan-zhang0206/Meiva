@@ -21,7 +21,6 @@ from agent.messages import InboundTimes, inbound_message
 from base.agents.messages.envelope import inbound_head, inbound_tail
 from base.agents.messages.image_dimensions import (
     image_dimensions_from_bytes,
-    image_dimensions_from_data_uri,
 )
 from base.agents.messages.inbound import ClaimedInbound, payload_browser_send_id
 from base.agents.messages.inbound_images import (
@@ -31,7 +30,6 @@ from base.agents.messages.inbound_images import (
 )
 from base.agents.messages.quote import payload_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.upload_delivery.paths import UploadClient, fetch_upload_b64
 from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict
 from base.log import logger
@@ -109,20 +107,16 @@ def _parse_image_uploads(
     ]
 
 
-def _read_image_upload_bytes(
-    img: _DeliveredImageUpload, *, gateway: Callable[[], UploadClient]
-) -> bytes | None:
+# meiva:note
+# A delivered image is read from the copy in the agent's own workspace; one that is gone (deleted
+# between send and claim) degrades to no inline image rather than failing the claim.
+def _read_image_upload_bytes(img: _DeliveredImageUpload) -> bytes | None:
     if img.path:
         local_path = Path(img.path)
         if local_path.is_file():
             return local_path.read_bytes()
-    try:
-        resp = gateway().get(img.url, timeout=15.0)
-        resp.raise_for_status()
-        return resp.content
-    except Exception as e:
-        logger.warning("claim: delivered image upload {!r} unavailable: {!r}", img.name, e)
-        return None
+    logger.warning("claim: delivered image upload {!r} unavailable", img.name)
+    return None
 
 
 def _is_object_list(value: object) -> TypeGuard[list[object]]:
@@ -157,7 +151,6 @@ def _build_chat_inbound_with_uploads(
     picked_up_at: datetime,
     envelope_inputs: TimestampPolicy,
     expand_command: Callable[[str], str],
-    gateway: Callable[[], UploadClient],
 ) -> HumanMessage:
     raw_text = expand_command(item.content)
     head = inbound_head(item.source, created_at=item.created_at, inputs=envelope_inputs)
@@ -168,7 +161,7 @@ def _build_chat_inbound_with_uploads(
     image_dimensions: list[dict[str, int] | None] = []
     for img in image_uploads:
         image_urls.append(img.url)
-        raw_bytes = _read_image_upload_bytes(img, gateway=gateway)
+        raw_bytes = _read_image_upload_bytes(img)
         dims: tuple[int, int] | None = (
             (img.width, img.height)
             if img.width is not None and img.height is not None
@@ -210,7 +203,6 @@ def _build_chat_inbound_from_blocks(
     picked_up_at: datetime,
     envelope_inputs: TimestampPolicy,
     expand_command: Callable[[str], str],
-    gateway: Callable[[], UploadClient],
 ) -> HumanMessage:
     blocks: list[dict[str, object]] = [
         {str(k): v for k, v in b.items()} for b in raw_blocks if _is_object_dict(b)
@@ -221,8 +213,6 @@ def _build_chat_inbound_from_blocks(
     content: list[dict[str, object]] = [
         {"type": "text", "text": head + raw_text + inbound_tail(item.source)}
     ]
-    image_urls: list[str] = []
-    image_dimensions: list[dict[str, int] | None] = []
     for b in blocks:
         if b.get("type") != "image_url":
             continue
@@ -234,36 +224,19 @@ def _build_chat_inbound_from_blocks(
         if parsed is None:
             content.append({"type": "text", "text": f"[image reference {url!r} unreadable]"})
             continue
-        ref_agent, name = parsed
-        try:
-            mime, b64 = fetch_upload_b64(ref_agent, name, client=gateway)
-        except (OSError, ValueError) as e:
-            logger.warning(
-                "claim: image upload {!r} unavailable (agent {}): {!r}", name, item.agent_id, e
-            )
-            content.append({"type": "text", "text": f"[image {name} unavailable]"})
-            continue
         # meiva:note
-        # Use standard image_url format (data URI) so the block is
-        # decodable by Claude, Gemini, and GPT providers alike.
-        # Anthropic-native {"type":"image","source":{...}} only works
-        # with langchain-anthropic; langchain-google-genai and
-        # langchain-openai expect {"type":"image_url","image_url":{...}}.
-        data_uri = f"data:{mime};base64,{b64}"
-        content.append({"type": "image_url", "image_url": {"url": data_uri}})
-        image_urls.append(url)
-        dims = image_dimensions_from_data_uri(data_uri)
-        image_dimensions.append({"width": dims[0], "height": dims[1]} if dims is not None else None)
-    message = inbound_message(
+        # A historical `image_url` block named an upload the gateway served; no host serves it,
+        # so the reference degrades to a note (nothing writes such a block now).
+        _ref_agent, name = parsed
+        logger.warning("claim: image upload {!r} unavailable (agent {})", name, item.agent_id)
+        content.append({"type": "text", "text": f"[image {name} unavailable]"})
+    return inbound_message(
         content=content,
         source=item.source,
         inbound_id=item.id,
         body_start=len(head),
         times=InboundTimes(arrived_at=item.created_at, picked_up_at=picked_up_at),
-        image_urls=image_urls,
     )
-    _attach_image_dimensions(message, image_dimensions)
-    return message
 
 
 # meiva:note
@@ -277,8 +250,8 @@ def _build_chat_inbound_from_blocks(
 #     image upload is read off disk and inlined as a native base64 image block the
 #     model decodes; the reference urls ride on additional_kwargs for the timeline.
 #
-#     An image that cannot be read (deleted between send and claim, or a split
-#     deployment where the upload lives on the gateway not this runner) degrades to
+#     An image that cannot be read (deleted between send and claim, or a historical
+#     `image_url` reference to a gateway-served upload) degrades to
 #     a "[image unavailable]" text note rather than crashing the claim — the miss
 #     is logged, the rest of the message still delivers.
 def _build_chat_inbound(
@@ -287,7 +260,6 @@ def _build_chat_inbound(
     picked_up_at: datetime,
     envelope_inputs: TimestampPolicy,
     expand_command: Callable[[str], str],
-    gateway: Callable[[], UploadClient],
 ) -> HumanMessage:
     raw_blocks = item.payload.get("content_blocks") if item.payload else None
     image_uploads = _parse_image_uploads(item.agent_id, item.payload)
@@ -298,7 +270,6 @@ def _build_chat_inbound(
             picked_up_at=picked_up_at,
             envelope_inputs=envelope_inputs,
             expand_command=expand_command,
-            gateway=gateway,
         )
     if not _is_object_list(raw_blocks):
         raw = expand_command(item.content)
@@ -318,7 +289,6 @@ def _build_chat_inbound(
         picked_up_at=picked_up_at,
         envelope_inputs=envelope_inputs,
         expand_command=expand_command,
-        gateway=gateway,
     )
 
 
@@ -328,7 +298,6 @@ def build_chat_inbound(
     picked_up_at: datetime,
     envelope_inputs: TimestampPolicy,
     expand_command: Callable[[str], str],
-    gateway: Callable[[], UploadClient],
 ) -> HumanMessage:
     # meiva:note
     # Render quote context after command expansion so quoted commands stay inert.
@@ -338,7 +307,6 @@ def build_chat_inbound(
         picked_up_at=picked_up_at,
         envelope_inputs=envelope_inputs,
         expand_command=lambda text: quoted_context(expand_command(text), quote),
-        gateway=gateway,
     )
     send_id = payload_browser_send_id(item.payload)
     if send_id is not None:

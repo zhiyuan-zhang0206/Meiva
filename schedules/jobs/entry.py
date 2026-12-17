@@ -10,14 +10,17 @@ from pathlib import Path
 from base.agents.context import MeivaContext, deferred_event_bus
 from base.agents.context.identity import AgentIdentity
 from base.clock import SYSTEM_TIMERS, Clock
-from base.clock.configuration import clock_config_from_boot
-from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
 from base.daemon.schedules.inputs import ScheduleInputs, schedule_entry
 from base.log import prepare_process_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry import bind_identity_if_unbound
-from meiva.boot import clients_over, deferred_clock_now
+from meiva.boot import (
+    ClientInputs,
+    deferred_clock_now,
+    environment_clock,
+    environment_machine,
+    process_clients,
+)
 from meiva.sdk_surface import process_context
 
 __all__ = ["fresh_schedule_entry", "open_schedule_entry", "schedule_entry"]
@@ -36,6 +39,8 @@ def cluster_timezone() -> str:
 # meiva:note
 # `image` is the commit the process loaded and `home` is the home the script's entry resolved.
 # Both are the caller's values: the entry reads neither from the checkout it happens to sit in.
+# `environment` is the launch environment a caller hands in; without one the entry boots its own
+# from `home` (`boot_process_environment`). Every value below reads that one mapping.
 @contextmanager
 def fresh_schedule_entry(
     *,
@@ -45,13 +50,15 @@ def fresh_schedule_entry(
 ) -> Generator[ScheduleInputs]:
     import meiva
 
-    config = ConfigBoot(environment=environment)
-    config.boot()
-    process_env = config.process_environment()
-    machine = ConfiguredMachineIdentity(config)
+    from base.host.env.boot_actions import boot_process_environment
+
+    process_env = dict(environment) if environment is not None else boot_process_environment(home)
+    machine = environment_machine(process_env)
     prior = getattr(meiva, "context", None)
     rng = random.SystemRandom()
-    clients = clients_over(config, machine, home=home, rng=rng)
+    clients = process_clients(
+        inputs=ClientInputs.from_environment(process_env), machine=machine, home=home, rng=rng
+    )
     schedule_raw = process_env.get("MEIVA_SCHEDULE_ID")
     owner_raw = process_env.get("MEIVA_AGENT_ID")
     identity = None
@@ -68,7 +75,7 @@ def fresh_schedule_entry(
             identity=identity,
             clients=clients,
             machine=machine,
-            clock_factory=lambda: Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
+            clock_factory=lambda: environment_clock(process_env),
             meiva_home=home,
             user_home=Path.home(),
             environ=process_env,

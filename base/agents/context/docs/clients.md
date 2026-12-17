@@ -1,21 +1,17 @@
 # Context clients
 
-An exec child (or any process that runs as an agent) depends on a SQL connection, a Redis client
-and a gateway HTTP client, plus whatever its SDK layer adds (the MCP clients). None of it persists
+An exec child (or any process that runs as an agent) depends on a SQL connection, a Redis client,
+its event pipeline and whatever its SDK layer adds (the MCP clients). None of it persists
 and none of it is a graph-state fact, so `MeivaContext.clients` holds it as a `ClientSet`:
 
 - nothing is built at construction: importing psycopg / redis / httpx waits for the first call that
   needs it, which keeps a child that never touches the database off that stack;
 - a set built in a child resolves credentials from the child's own settings and environment; the
-  description a host sends (`MeivaContext.describe`) carries endpoints, never a secret; its
-  composition root supplies lazy builders and the endpoint resolver;
-- `close()` releases everything the set built, the gateway client included: a set's builders are
-  its only source of clients. Constructor-specific factory builders remain configured after close,
-  so a later use builds fresh clients;
-- a caller that needs a different gateway client derives a sibling with
-  `ClientSet.with_gateway(builder)` instead of rewriting a live set: the sibling keeps the endpoint
-  and the other builders, builds and closes the clients its builders return (the gateway client
-  among them), and carries no event-pipeline factory (a process has one writer);
+  description a host sends (`MeivaContext.describe`) carries the identity, never a secret; its
+  composition root supplies lazy builders;
+- `close()` releases everything the set built: a set's builders are its only source of clients.
+  Constructor-specific factory builders remain configured after close, so a later use builds fresh
+  clients;
 - `ClientSet.event_producer()` answers `self.event_pipeline` only when no process-wide pipeline is
   bound and this set carries a pipeline or factory, so SDK operations inside quiet attachments and
   launched children route direct telemetry/audit projections through their context's writer while
@@ -32,9 +28,8 @@ back to process settings.
 
 ## One owner per set
 
-A ClientSet closes every client it builds, the gateway client included; its constructors' builders
-are the only way a client enters it. A set built without a gateway endpoint refuses a gateway
-client instead of guessing one.
+A ClientSet closes every client it builds; its constructors' builders are the only way a client
+enters it.
 
 ## The event bus
 

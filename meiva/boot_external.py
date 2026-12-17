@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import os
 import random
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -21,10 +20,8 @@ from typing import assert_never
 from base.agents.context import BusFactory, MeivaContext, deferred_event_bus
 from base.agents.context.clients import ClientSet
 from base.clock import SYSTEM_TIMERS, Clock
-from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
 from base.host.env.agent_env import (
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
@@ -33,7 +30,13 @@ from base.host.env.agent_env import (
 )
 from base.log import guard_default_logging
 from base.packages.plugins.loading import StateGate
-from meiva.boot import clients_over, initialize_context
+from meiva.boot import (
+    ClientInputs,
+    environment_clock,
+    environment_machine,
+    initialize_context,
+    process_clients,
+)
 
 
 # meiva:note
@@ -47,7 +50,7 @@ class BorrowedBoot:
 
 # meiva:note
 # What an external process needs before it can act as an agent, when nothing is bound yet and it
-# owns its roots: the prepared configuration, the machine, the database factory the clients share,
+# owns its roots: the machine, the database factory the clients share,
 # the clients themselves, the clock an independent attachment has no process clock to inherit, the
 # two homes it reads once (the account's and the Meiva home), the environment it was launched
 # with, the operating system's random generator and the factory of the event bus over its
@@ -55,7 +58,6 @@ class BorrowedBoot:
 # processes of one agent, so it draws from the system generator rather than a seeded-at-start one.
 @dataclass(frozen=True, slots=True)
 class OwnedBoot:
-    config: ConfigBoot
     machine: ConfiguredMachineIdentity
     clients: ClientSet
     clock: Clock
@@ -127,22 +129,25 @@ def borrow_external_process(bound: MeivaContext) -> BorrowedBoot:
     return BorrowedBoot(machine=bound.require_machine())
 
 
-def own_external_process(config: ConfigBoot) -> OwnedBoot:
+# meiva:note
+# An independent attachment owns its roots, all read from the launch environment `environ` it is
+# handed: the machine, the clients, the clock and the generator.
+def own_external_process(environ: Mapping[str, str]) -> OwnedBoot:
     guard_default_logging()
-    if not config.prepared:
-        config.read_process_environment()
     from base.paths.home import resolve_meiva_home
 
-    machine = ConfiguredMachineIdentity(config)
+    # Configuration is read from the launch snapshot; `environ` stays the live mapping the
+    # processes this one starts inherit.
+    launch = dict(environ)
+    machine = environment_machine(launch)
     rng = random.SystemRandom()
     return OwnedBoot(
-        config=config,
         machine=machine,
-        clients=clients_over(config, machine),
-        clock=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
+        clients=process_clients(inputs=ClientInputs.from_environment(launch), machine=machine),
+        clock=environment_clock(launch),
         user_home=Path.home(),
         meiva_home=resolve_meiva_home(),
-        environ=os.environ,
+        environ=environ,
         rng=rng,
         bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
     )
@@ -150,7 +155,7 @@ def own_external_process(config: ConfigBoot) -> OwnedBoot:
 
 # meiva:note
 # Bring up the plugin surface of an external process around its attachment: an owned boot hands
-# the load its configuration and clients, a borrowed one leaves both to the context it borrows.
+# the load its clients, a borrowed one leaves them to the context it borrows.
 def initialize_external(
     context: MeivaContext, boot: ExternalBoot, *, validate_state: StateGate | None
 ) -> None:
@@ -159,7 +164,7 @@ def initialize_external(
             initialize_context(
                 context,
                 surface=False,
-                config=boot.config,
+                config=None,
                 clients=boot.clients,
                 validate_state=validate_state,
             )

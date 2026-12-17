@@ -59,7 +59,9 @@ def test_quiet_schedule_exit_never_builds_a_writer(tmp_path: Path) -> None:
     image = _repo_with_commits(tmp_path, 1)
     before = _writer_threads()
 
-    with fresh_schedule_entry(image=image, home=tmp_path / "home") as inputs:
+    with fresh_schedule_entry(
+        image=image, home=tmp_path / "home", environment=data_plane_environment()
+    ) as inputs:
         assert callable(inputs.producer)
         assert meiva.context.require_machine() is inputs.machine
         assert _writer_threads() == before
@@ -102,7 +104,9 @@ def test_a_fresh_entry_binds_a_context_whose_event_bus_is_built_on_first_read(
 ) -> None:
     image = _repo_with_commits(tmp_path, 1)
 
-    with fresh_schedule_entry(image=image, home=tmp_path / "home"):
+    with fresh_schedule_entry(
+        image=image, home=tmp_path / "home", environment=data_plane_environment()
+    ):
         context = meiva.context
         assert context.bus is None
         bus = context.require_bus()
@@ -138,7 +142,9 @@ def test_schedule_closes_constructed_writer_and_preserves_loop_error(tmp_path: P
 
     with (
         pytest.raises(RuntimeError) as caught,
-        fresh_schedule_entry(image=image, home=tmp_path / "home") as inputs,
+        fresh_schedule_entry(
+            image=image, home=tmp_path / "home", environment=data_plane_environment()
+        ) as inputs,
     ):
         pipeline = inputs.producer()
         assert inputs.producer() is pipeline

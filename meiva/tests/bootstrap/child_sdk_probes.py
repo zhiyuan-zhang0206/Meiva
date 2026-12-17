@@ -168,10 +168,9 @@ def launched_identity() -> None:
 def launched_context_stays_cold() -> None:
     import json
 
-    from base.config import ConfigBoot
     from meiva import boot
 
-    context = boot.launched_context(env={"MEIVA_AGENT_ID": "7"}, config=ConfigBoot())
+    context = boot.launched_context(env={"MEIVA_AGENT_ID": "7"})
     assert context is not None
     heavy = ("base.events.live.bus", "psycopg", "pydantic_settings", "redis")
     print(
@@ -271,11 +270,10 @@ def bare_import_meiva_refresh_outage() -> None:
 
     import meiva
     from base.agents.sdk.call_policy import process_sampling_owner
-    from base.config import ConfigBoot
     from base.log.diagnose import diagnosing_handler_ids
     from meiva import boot
 
-    _ = boot.launched_context(env={"MEIVA_AGENT_ID": "7"}, config=ConfigBoot())
+    _ = boot.launched_context(env={"MEIVA_AGENT_ID": "7"})
     _ = getattr(meiva, "_init_complete", False)
     owner = process_sampling_owner(random.Random(0), environ=os.environ)  # noqa: S311
     owner.source = replace(owner.source, refresh_seconds=0.0)
