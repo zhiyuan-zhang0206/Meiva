@@ -22,7 +22,13 @@ from uuid import UUID
 from pydantic import TypeAdapter, ValidationError
 
 from base.agents.inbox import sqlite_store
-from base.agents.inbox.host_write import InboundRequest, Insert, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import (
+    DeliveryReceipt,
+    InboundRequest,
+    Insert,
+    OperationKey,
+    OriginPrincipal,
+)
 from base.agents.inbox.host_write import decide_inbound as _decide_inbound
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.system_note import wrap_system_note
@@ -42,6 +48,13 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 RESTART_NOTE_PRINCIPAL = OriginPrincipal("system")
+_RESTART_NOTE_KEY = "host-restart-interrupted:"
+# meiva:note
+# A note turn a later restart interrupts gets a note of its own (the agent was resuming work and
+# would otherwise sit idle with it unfinished), up to this many notes in a row for one interrupted
+# input. Each note needs another restart to interrupt it, so the bound only stops a host that
+# restarts on every turn from feeding the agent notes forever.
+MAX_RESTART_NOTES_IN_A_ROW = 3
 _METADATA = TypeAdapter(dict[str, object])
 
 
@@ -70,12 +83,18 @@ def quarantine(agent: UUID, running: HostTurnRecord, cause: str) -> HostTurnReco
     return uncertain_turn(running)
 
 
-def restart_note_text(inbox_id: int) -> str:
+def restart_note_text(inbox_id: int, *, resuming: bool = False) -> str:
+    earlier = (
+        " That input was itself the note of an earlier restart, so the work it resumed is not"
+        " finished."
+        if resuming
+        else ""
+    )
     return wrap_system_note(
         f"The host stopped (a deploy or a planned restart) while you were working on inbox "
-        f"#{inbox_id}. That turn was interrupted and its input will not be replayed. Running "
-        "tools and shell sessions may not have survived. Check the state of what you were doing "
-        "and decide how to continue."
+        f"#{inbox_id}. That turn was interrupted and its input will not be replayed.{earlier} "
+        "Running tools and shell sessions may not have survived. Check the state of what you were "
+        "doing and decide how to continue."
     )
 
 
@@ -86,15 +105,18 @@ def stage_restart_note(conn: Connection, agent: UUID, settled: HostTurnRecord) -
     ):
         return
     interrupted_input = sqlite_store.read_inbound_fact(conn, agent, settled.inbox_id)
-    if interrupted_input is None or interrupted_input.receipt.principal == RESTART_NOTE_PRINCIPAL:
+    if interrupted_input is None:
+        return
+    notes, root = _note_chain(interrupted_input.receipt, settled.inbox_operation_id)
+    if notes >= MAX_RESTART_NOTES_IN_A_ROW:
         return
     request = InboundRequest(
         agent=agent,
         routed_generation=settled.generation,
         principal=RESTART_NOTE_PRINCIPAL,
-        operation_key=OperationKey(f"host-restart-interrupted:{settled.inbox_operation_id}"),
+        operation_key=OperationKey(_RESTART_NOTE_KEY * (notes + 1) + root),
         kind="chat",
-        content=restart_note_text(settled.inbox_id),
+        content=restart_note_text(settled.inbox_id, resuming=notes > 0),
     )
     receipt = sqlite_store.read_receipt(conn, agent, request.principal, request.operation_key)
     decision = _decide_inbound(receipt, request, host_generation=settled.generation)
@@ -102,6 +124,21 @@ def stage_restart_note(conn: Connection, agent: UUID, settled: HostTurnRecord) -
         _ = sqlite_store.insert_inbound(
             conn, request, generation=settled.generation, digest=decision.digest
         )
+
+
+def _note_chain(interrupted: DeliveryReceipt, operation_id: str) -> tuple[int, str]:
+    """How many restart notes in a row end with the interrupted input, and the input they began from.
+
+    A note's key is one prefix per note in the chain before the operation id of the input the first
+    note was about, so any other input is a chain of none that begins from itself.
+    """
+    key = interrupted.operation_key.value
+    if interrupted.principal != RESTART_NOTE_PRINCIPAL or not key.startswith(_RESTART_NOTE_KEY):
+        return 0, operation_id
+    count = 0
+    while key.startswith(_RESTART_NOTE_KEY):
+        key, count = key.removeprefix(_RESTART_NOTE_KEY), count + 1
+    return count, key
 
 
 def native_admission_seal(conn: Connection, inbox_id: int) -> HostTurnResult | None:
