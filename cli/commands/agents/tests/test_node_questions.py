@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from uuid import UUID
 
 import httpx
@@ -10,6 +9,7 @@ import pytest
 from cli.commands.agents.node_questions import (
     AnswerOptions,
     QuestionsOptions,
+    ResolveAgent,
     answer_questions,
     print_questions,
 )
@@ -41,33 +41,42 @@ def _resolve(_client: httpx.Client, supplied: int | UUID) -> UUID:
 
 
 _GENERATION = 3
-_ROSTER = {
-    "agents": [
-        {"agent": str(_AGENT), "generation": _GENERATION, "harness": "codex", "node": "n1"},
-        {
-            "agent": "0190a000-0000-75d1-839a-1e5d7970e0f8",
-            "generation": 0,
-            "harness": "codex",
-            "node": "n2",
-        },
-    ]
-}
+_HIDDEN = UUID("0190a000-0000-7e31-824c-7cc0be68648e")
+_REMOTE = UUID("0190a000-0000-75d1-839a-1e5d7970e0f8")
+
+
+def _row(agent: UUID, generation: int, node: str) -> dict[str, object]:
+    return {"agent": str(agent), "generation": generation, "harness": "codex", "node": node}
+
+
+# The live roster lists every visible agent of every node; a hidden worker is listed only when it
+# is the focus, as the host does.
+_VISIBLE = [_row(_AGENT, _GENERATION, "n1"), _row(_REMOTE, 7, "n2")]
+_HIDDEN_ROW = _row(_HIDDEN, 11, "n1")
 
 
 def _client(
     posted: list[dict[str, object]],
     *,
     post_status: int = 200,
-    roster: Mapping[str, object] = _ROSTER,
+    incomplete_nodes: list[str] | None = None,
+    hosted: tuple[UUID, int] = (_AGENT, _GENERATION),
 ) -> httpx.Client:
     def handle(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET" and request.url.path == "/api/agents":
-            return httpx.Response(200, json=roster)
-        assert request.url.params.get("generation") == str(_GENERATION)
+        assert request.url.path != "/api/agents", "the local roster is not a generation source"
+        if request.url.path == "/api/chat/live/agents":
+            focus = request.url.params["focus"]
+            rows = [*_VISIBLE, *([_HIDDEN_ROW] if focus == str(_HIDDEN) else [])]
+            body: dict[str, object] = {"agents": rows}
+            if incomplete_nodes:
+                body["incomplete_nodes"] = incomplete_nodes
+            return httpx.Response(200, json=body)
+        agent, generation = hosted
+        assert request.url.params.get("generation") == str(generation)
         if request.method == "GET":
-            assert request.url.path == f"/api/agents/{_AGENT}/questions"
+            assert request.url.path == f"/api/agents/{agent}/questions"
             return httpx.Response(200, json=_OPEN)
-        assert request.url.path == f"/api/agents/{_AGENT}/questions/answers"
+        assert request.url.path == f"/api/agents/{agent}/questions/answers"
         posted.append(json.loads(request.content))
         if post_status == 409:
             return httpx.Response(409, json={"code": "questions_changed", "open": _OPEN["open"]})
@@ -126,16 +135,47 @@ def test_skip_all_skips_every_open_question() -> None:
     }
 
 
+def _resolver(agent: UUID) -> ResolveAgent:
+    def resolve(_client: httpx.Client, supplied: int | UUID) -> UUID:
+        assert supplied == 42
+        return agent
+
+    return resolve
+
+
 # meiva:note
-# A placed agent's questions are served only on its placement-scoped route; without a roster
-# generation the command stops before reading or settling anything.
-def test_an_agent_absent_from_the_roster_reads_nothing() -> None:
+# The generation comes from the cluster-wide live roster opened on the agent, so a hidden worker
+# (listed only as the focus) and an agent placed on another node both resolve, in both verbs.
+@pytest.mark.parametrize(
+    ("agent", "generation"), [(_HIDDEN, 11), (_REMOTE, 7)], ids=["hidden-local", "remote"]
+)
+def test_a_hidden_or_remote_agent_resolves_through_the_live_roster(
+    agent: UUID, generation: int, capsys: pytest.CaptureFixture[str]
+) -> None:
     posted: list[dict[str, object]] = []
-    client = _client(posted, roster={"agents": []})
-    with pytest.raises(ValueError, match="absent from the Node roster"):
-        print_questions(client, _resolve, QuestionsOptions(agent_id=42))
-    with pytest.raises(ValueError, match="absent from the Node roster"):
-        _ = answer_questions(client, _resolve, _answer(skip_all=True))
+    client = _client(posted, hosted=(agent, generation))
+    resolve = _resolver(agent)
+    print_questions(client, resolve, QuestionsOptions(agent_id=42))
+    assert "[1/2] #3 Ship it?" in capsys.readouterr().out
+    assert answer_questions(client, resolve, _answer(skip_all=True)) == 0
+    assert len(posted) == 1
+
+
+# meiva:note
+# An agent no node lists stops before anything is read or posted, and names the nodes that did
+# not answer so a missing row can be told from an unreachable host.
+@pytest.mark.parametrize("incomplete", [None, ["n2"]], ids=["complete", "incomplete"])
+def test_an_agent_absent_from_the_roster_reads_nothing(incomplete: list[str] | None) -> None:
+    posted: list[dict[str, object]] = []
+    unknown = UUID("0190a000-0000-75fe-8db5-a438a29b0630")
+    client = _client(posted, incomplete_nodes=incomplete)
+    expected = "not hosted on any node of the cluster roster" + (
+        "; nodes that did not answer: n2" if incomplete else ""
+    )
+    with pytest.raises(ValueError, match=expected):
+        print_questions(client, _resolver(unknown), QuestionsOptions(agent_id=42))
+    with pytest.raises(ValueError, match=expected):
+        _ = answer_questions(client, _resolver(unknown), _answer(skip_all=True))
     assert posted == []
 
 

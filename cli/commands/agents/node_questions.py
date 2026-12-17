@@ -7,8 +7,11 @@
 # read. A changed set is the gateway's 409: nothing is settled and the open ids are printed.
 #
 # The host serves a placed agent's questions only on its placement-scoped route, so both verbs
-# read the agent's current generation from the Node roster and send it as `?generation=`. The
-# unscoped route answers only External MCP agents and refuses every placed agent with a 404.
+# read the agent's current generation and send it as `?generation=`. The unscoped route answers
+# only External MCP agents and refuses every placed agent with a 404. The generation comes from
+# the cluster-wide live roster opened on this agent (`/api/chat/live/agents?focus=<uuid>`), the
+# lookup the Chat UI uses: it lists the agent whichever node hosts it and even when it is a hidden
+# worker, which the local `GET /api/agents` roster does not.
 # meiva:link cli/docs/operator-surfaces/operator-surfaces.md
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from base.api_contracts.question import parse_question, question_instructions
 type ResolveAgent = Callable[[httpx.Client, int | UUID], UUID]
 
 _AGENTS = "/api/agents"
+_LIVE_ROSTER = "/api/chat/live/agents"
 
 
 @dataclass(frozen=True)
@@ -61,15 +65,22 @@ class _Placement(BaseModel):
 
 class _Roster(BaseModel):
     agents: list[_Placement]
+    incomplete_nodes: list[str] = []
 
 
 def _generation(client: httpx.Client, agent: UUID) -> int:
-    response = client.get(_AGENTS).raise_for_status()
-    found = [
-        row for row in _Roster.model_validate_json(response.content).agents if row.agent == agent
-    ]
-    if len(found) != 1:
-        raise ValueError(f"agent {agent} is absent from the Node roster")
+    response = client.get(_LIVE_ROSTER, params={"focus": str(agent)}).raise_for_status()
+    roster = _Roster.model_validate_json(response.content)
+    found = [row for row in roster.agents if row.agent == agent]
+    if len(found) > 1:
+        raise ValueError(f"agent {agent} is listed more than once by the cluster roster")
+    if not found:
+        silent = (
+            f"; nodes that did not answer: {', '.join(roster.incomplete_nodes)}"
+            if roster.incomplete_nodes
+            else ""
+        )
+        raise ValueError(f"agent {agent} is not hosted on any node of the cluster roster{silent}")
     return found[0].generation
 
 
