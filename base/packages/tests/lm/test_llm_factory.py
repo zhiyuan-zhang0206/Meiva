@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 from langchain_anthropic import ChatAnthropic
 
-from base.config import get_field, settings
+from base.config.domains.web import WebSettings
 from base.config.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -21,6 +21,7 @@ from base.lm.factory import (
     build_chat_model,
 )
 from base.lm.registry import resolve_setting
+from base.packages.tests.default_fields import default_field
 
 
 class TestBuildChatModel:
@@ -180,7 +181,7 @@ class TestBuildChatModel:
                 "reasoning_effort",
                 model="deepseek-flash",
                 models=model_catalog.models,
-                explicit=get_field("reasoning_effort"),
+                explicit=default_field("reasoning_effort"),
             )
             == "max"
         )
@@ -270,9 +271,10 @@ class TestBuildChatModel:
         """The pair `meiva.web.fetch` ships with (MEIVA_WEB_FETCH_MODEL=deepseek-flash,
         MEIVA_WEB_FETCH_REASONING=none) has to build a request the endpoint accepts —
         that exact pair is what 400'd on every fetch in production."""
+        web = WebSettings.from_environment({})
         llm = build_chat_model(
-            settings.web.web_fetch_model,
-            reasoning_effort=settings.web.web_fetch_reasoning,
+            web.web_fetch_model,
+            reasoning_effort=web.web_fetch_reasoning,
             catalog=model_catalog,
             keys=ProviderKeys({"DEEPSEEK_API_KEY": "sk-test-deepseek"}),
             llm_override="",
