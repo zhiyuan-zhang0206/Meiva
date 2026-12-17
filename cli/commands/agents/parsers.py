@@ -104,9 +104,9 @@ def _add_timeline_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
 
 
 def _add_list_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    parser = sub.add_parser("ls", help="list the agents the Node gateway knows")
+    parser = sub.add_parser("ls", help="list every agent the host serves, whatever its harness")
     parser.add_argument("--query", default="", help="search aliases, UUIDs, nodes and harnesses")
-    parser.add_argument("--limit", type=int, default=100, help="rows to print, 1..200")
+    parser.add_argument("--limit", type=int, default=None, help="rows to print (default: all)")
     parser.set_defaults(func=_h_node)
 
 

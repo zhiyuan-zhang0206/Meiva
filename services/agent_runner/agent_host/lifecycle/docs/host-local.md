@@ -322,7 +322,7 @@ The Node gateway uses this token on its internal requests.
 
 | Route | Fields | Committed result |
 | --- | --- | --- |
-| `/host-local/roster` | Empty object | Active Agent UUIDs, owning node and placement generation, plus any configured local archive UUIDs |
+| `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number and visibility, plus any configured local archive UUIDs |
 | `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
 | `/host-local/cancel` | `agent`, decimal string `inbox_id`, optional `generation` pin | The target turn's status and durable `cancel_requested` flag |
@@ -333,6 +333,8 @@ The Node gateway uses this token on its internal requests.
 The roster is a best-effort discovery view. Agents without a readable local
 placement are omitted. Each returned placement reflects the committed state of
 that Agent when read, and operator commands resolve current custody independently.
+An Agent's number resolves on every operator route for the same set of Agents,
+so a hidden Codex worker answers to its number as it does to its UUID.
 
 The live Chat roster expands subagent activity with one signed membership
 snapshot per local batch. Each child contributes activity from its own committed
@@ -693,7 +695,8 @@ configured harness explicitly. No birth permit or `sdk_parents` list restricts
 spawning across configured harnesses.
 Birth uses the existing durable reservation and runner-signed BIRTH placement. The new Agent uses its own workspace under `workspace_root` and a fresh
 provider session under OS `$HOME`. The default visibility is private to the Agent directory,
-with operator roster visibility controlled by `display_to_user`.
+with visibility in the live Chat roster controlled by `display_to_user`; the operator roster
+(`/host-local/roster`, `meiva agents ls`) lists hidden workers too and reports the flag.
 
 Membership's `agent_numbering` binds the acknowledged legacy high-water mark
 and disjoint slots. A wholly new cluster declares the empty source's SHA-256

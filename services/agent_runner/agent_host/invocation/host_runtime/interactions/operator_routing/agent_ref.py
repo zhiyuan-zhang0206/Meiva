@@ -2,8 +2,8 @@
 # Every operator route takes an agent by UUID or by its number (alias): a JSON body whose `agent`
 # is a number, including a scoped call and the `values` it carries, reaches the route with the
 # UUID. The host resolves the number itself, so a client never looks the agent up before it acts.
-# A number the operator roster does not list (unknown, or a hidden worker) is a 404. A body that is
-# not a JSON object, or has no numeric `agent`, passes through for the route to judge.
+# A number no agent on this host holds is a 404; hidden workers resolve like any other agent. A body
+# that is not a JSON object, or has no numeric `agent`, passes through for the route to judge.
 
 from collections.abc import Awaitable, Callable, Mapping
 from uuid import UUID
@@ -38,7 +38,7 @@ def by_agent_ref(resolve: ResolveAlias, route: RouteHandler) -> RouteHandler:
             return await route(body)
         agent = await resolve(alias)
         if agent is None:
-            return operator_json(404, {"error": "agent number is not in the operator roster"})
+            return operator_json(404, {"error": "no agent holds this number"})
         resolved = dict[str, object](values)
         resolved["agent"] = str(agent)
         scoped = values.get("values")
