@@ -78,9 +78,8 @@ Without a connection file, these three commands look for a local
 `node-gateway.token` and, when one is found, use the Node gateway at
 `http://127.0.0.1:8280`. Set `MEIVA_NODE_HOME` to select the token directory.
 Otherwise the CLI looks in the agent host's home (`host/` under `MEIVA_HOME`,
-default `~/.meiva/host`), then in `~/.meiva-node`, and then on mounted macOS
-cutover volumes. Choose an explicit home if several mounted Node homes are
-available. Commands use the legacy runtime when no local token is found.
+default `~/.meiva/host`), then in `~/.meiva-node`. With no connection file and no
+local token the command is a usage error that says how to name one.
 
 ## Local and package operations
 
