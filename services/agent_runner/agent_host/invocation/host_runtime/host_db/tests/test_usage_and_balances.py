@@ -283,7 +283,7 @@ def test_v8_to_v9_migration_adds_usage_columns_and_turn_tables(tmp_path: Path) -
             """
         )
         version = ensure_host_schema(conn, applied_at="2026-12-15T18:00:00Z")
-        assert version == HOST_SCHEMA_VERSION == 12
+        assert version == HOST_SCHEMA_VERSION == 13
         summary = read_cluster_usage_summary(
             conn,
             local_host="mini",

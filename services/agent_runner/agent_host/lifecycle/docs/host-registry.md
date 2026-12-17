@@ -1,0 +1,90 @@
+# Host Agent registry in host.db
+
+`host.json` is a node bootstrap: node identity, cluster keys, ports, harness executables, peer
+endpoints and the paths to the token and key files. The Agent registry lives in
+`state/host.db`, and that database is its single source of truth:
+
+| Table | Holds |
+|---|---|
+| `host_agent_registry` | One row per Agent this host knows: `configured` local Agents, `managed` children born through the SDK, and remote `route` entries. `entry_json` is the validated entry; `status`, `parent_uuid`, `harness`, `model`, `reasoning_effort`, `workspace_path` and `display_to_user` are projections of it for SQL inspection. `position` keeps the roster order. |
+| `host_registry_documents` | The signed registry documents: `membership`, `legacy_aliases`, `operator_peer_grants`, `machine_schedule_peer_grants`, plus the `registry_import` digest of the legacy files last imported. |
+| `host_birth_reservations` | The durable birth reservation of every offline and managed birth, keyed by the receipt digest of its operation key. |
+| `host_agent_numbers`, `host_remote_agent_numbers` | Agent numbers (aliases), unchanged; the registry does not copy them. |
+
+The older `host_agents` table is never written. It stays so a release that predates the
+registry can still open `host.db`.
+
+The code lives in `invocation/host_runtime/`: [`registry_store.py`](../../invocation/host_runtime/registry_store.py)
+(tables and SQL), [`host_registry.py`](../../invocation/host_runtime/host_registry.py) (typed
+rows and birth reservations) and [`registry_import.py`](../../invocation/host_runtime/registry_import.py)
+(import, shrink and export).
+
+## Reading and writing
+
+`read_config(host.json, home=...)` returns the bootstrap plus the registry rows. Until a home
+has imported its registry, a full legacy `host.json` (one with `agents`) is the whole
+configuration. After the import, registry fields still present in `host.json` are only import
+input. The managed children are read by `prepare_managed_birth` from the `managed` rows and
+checked against their reservations.
+
+An SDK spawn and the offline `host_runtime.birth` command write one reservation and one registry
+row in host.db. Neither rewrites `host.json`, `state/managed-chat-births.json` or
+`state/births/`. Every managed reservation still names
+`<home>/state/managed-chat-births.json` as its scope, because existing receipts were signed
+over that path. The file itself is no longer written.
+
+## Import at startup
+
+Every Agent Host start runs the import under the instance lock, before it reads the
+configuration it serves. The import:
+
+1. reads `host.json`, `state/managed-chat-births.json` and `state/births/*.json`. If their
+   digest equals the stored `registry_import` digest, it stops.
+2. upserts the configured Agents and routes of a full `host.json`, and the managed children of
+   the managed-births file. New rows are appended in order. A changed row is refreshed. A UUID
+   that changes kind is rejected. No row is deleted.
+3. replaces the signed documents, and merges the reservations. A completed reservation wins
+   over an uncompleted one. Two different completed reservations are rejected.
+4. rebuilds the configuration from host.db in the same transaction. It commits only if every
+   legacy entry, document and reservation is reproduced.
+
+The import rewrites no file, so a release that predates the registry still starts on the
+same home. Births made after the import exist only in host.db. Use `export` before such a
+rollback (see below).
+
+## Shrinking host.json
+
+Once the new release runs healthy on a host, shrink `host.json` from the host home:
+
+```bash
+python -m services.agent_runner.agent_host.invocation.host_runtime.registry_import \
+  shrink --home ~/.meiva/host
+```
+
+The host does not need to stop: it never reads `host.json` after startup. `shrink` runs the
+import first. It copies `host.json`, the managed-births file and `state/births/` into
+`state/backups/registry-<time>/`, then writes the bootstrap. It verifies that
+`read_config` returns the same configuration, restoring the backup if it does not. Only then
+does it remove the managed-births file and `state/births/`. A second `shrink` does nothing.
+
+To change a registry field after the shrink, run `export`, edit the full `host.json`, then
+restart the host. The startup import merges the edit, and `shrink` makes the file small
+again.
+
+## Rollback
+
+- **To a release that predates the registry, before the shrink:** activate it as usual. It
+  reads the legacy files, which still hold every Agent from before the import. To keep births
+  made since the import, stop the host first and run
+  `python -m services.agent_runner.agent_host.invocation.host_runtime.registry_import export --home ~/.meiva/host`. `export`
+  writes the full `host.json`, the managed-births file and one `state/births/<receipt>.json`
+  (mode `0600`) per reservation from host.db. It backs up the replaced `host.json` first.
+- **After the shrink:** stop the host, then run `export` as above. Alternatively, copy
+  `host.json`, `managed-chat-births.json` and `births/` from the
+  `state/backups/registry-<time>/` that `shrink` printed back into the home. That restores the
+  roster as of the shrink and drops later births. Then activate the older release.
+- **Forward again:** start the new release. The import merges whatever the older release
+  wrote into the legacy files, because their digest changed.
+
+host.db is part of the deployer's pre-activation backup (`state/backups/<release_id>/host.db`).
+Restoring it also restores the registry.

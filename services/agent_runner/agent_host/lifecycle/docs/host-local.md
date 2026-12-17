@@ -50,6 +50,12 @@ to produce `MembershipDocument.signing_bytes()` and
 `payload`. Supply membership revisions in order from genesis and each placement
 chain from generation zero. Keep the operator private key outside the runner.
 
+This full file is the initial input of the [host Agent registry](host-registry.md).
+The first host start imports `agents`, `routes`, `membership`, `legacy_aliases` and
+the peer grants into `state/host.db`, which is their source of truth from then on.
+The registry document describes how `host.json` is later shrunk to its node
+bootstrap, and how to export the full file again.
+
 `activate: true` explicitly makes a signed generation-zero local Agent
 eligible to run. An imported generation starts inactive until the operator has
 reconciled the cut and fenced the legacy writer. A later generation must first
@@ -255,14 +261,15 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
 
 The command acquires the node's instance lock, verifies the private key against
 the current signed local membership, allocates a UUIDv7 and creates a fresh child
-workspace. It appends the signed generation-zero `BIRTH` to the existing
-configuration. The next startup verifies the proof and activates the new Agent.
+workspace. It records the signed generation-zero `BIRTH` as a row of the
+[host Agent registry](host-registry.md) in `state/host.db` and leaves `host.json`
+unchanged. The next startup verifies the proof and activates the new Agent.
 The node private key stays in its protected file. Its public key is already in
 the operator-pinned roster.
 
 Keep the same operation key and arguments if a creation is interrupted. The
-durable reservation owns the allocated UUID and binds the fresh workspace to the
-configuration update. An interruption during directory allocation can leave an
+durable reservation in `state/host.db` owns the allocated UUID and binds the
+fresh workspace to the registry row. An interruption during directory allocation can leave an
 empty, unconfigured directory. The command prints the committed workspace and a
 signed `route` object. An operator can add that object to the `routes` array
 on another enrolled node and restart it to recognize the new Agent. Configure
