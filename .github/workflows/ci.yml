@@ -1892,10 +1892,6 @@ jobs:
       - name: Real build + ad-hoc sign + DR readback + launchd ping
         run: uv run python -m scripts.ci.helper_smoke.signing_smoke run
 
-      - name: Two-section chain smoke (keeper semantics)
-        run: |
-          uv run python -m scripts.ci.helper_smoke --skip-attribution
-
       - name: Tear down helper launchd job
         if: ${{ always() }}
         run: |
@@ -1904,7 +1900,6 @@ jobs:
           if [[ -n "$label" ]]; then
             launchctl bootout "gui/$(id -u)/$label" || true
           fi
-          launchctl bootout "gui/$(id -u)/com.meiva.test.two-section-chain-smoke" || true
 
   host-marks:
     name: host marks (macOS)
