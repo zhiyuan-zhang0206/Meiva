@@ -15,7 +15,7 @@ meiva skill scan <name-or-path>                 # run the supply-chain scan (exi
 meiva mcp add <name> --json '{"command": "npx", "args": ["-y", "server-x"]}'
 meiva mcp add <name> --command <cmd> [--arg=A]... [--env K=V]...
 meiva mcp list (ls) | remove <name> | enable <name> | disable <name>
-meiva memory init | refresh | search <query>
+meiva memory init                               # provision the memory-pool checkout and its template
 ```
 
 `--arg` values starting with `-` need the `--arg=-y` form, or use `--json`.

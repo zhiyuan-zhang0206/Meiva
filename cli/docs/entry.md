@@ -16,12 +16,14 @@ and removes the launcher's process profile, reads the home once (`resolve_meiva_
 opts the settings-lite verbs out of the gateway configuration fetch, parses the arguments and
 calls `dispatch_parsed`. `dispatch_parsed` is where the private home directory is created (a
 symlinked home is refused there) before the runtime is built. A Settings validation failure
-prints the environment template; a bootstrap fetch failure or an invalid machine role prints
+prints the environment template; a bootstrap fetch failure prints
 one line; both exit 1.
 
 Every parsed command gets one `cli.database.runtime.CommandRuntime` with a zero-read
-`ConfigBoot` and its lazy `ConfiguredMachineIdentity`, built by `CommandRuntime.create(home)`
-from the resolved home. Its `session` (`UserSession`: the user's home directory, the login
+lazy `ConfiguredMachineIdentity`, built by `CommandRuntime.create(home)`
+from the resolved home. The machine is the `node` of the host's `host.json` (`cli/database/host_node.py`:
+the home is `MEIVA_NODE_HOME`, else `~/.meiva/host`); it is an agent runner on `localhost` with no
+description, and a missing or unusable `node` raises `MachineNameMissing`, never a substitute name. Its `session` (`UserSession`: the user's home directory, the login
 shell, whether a person is at the terminal), its `checkout` (the checkout whose code runs),
 its `terminal` (the process streams), its `clock` (the UTC instant a command stamps with, over
 the same `timers`) and its `rng` (the one random generator, from which `new_id()` derives a

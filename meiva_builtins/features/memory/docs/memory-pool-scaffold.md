@@ -9,7 +9,7 @@ commit into it. The feature as a whole — hooks, SDK surface, configuration —
 
 ## Host-side scaffolding
 
-**Host-side scaffolding** (`meiva_builtins/features/memory/setup.py:scaffold(*, machine, facts)`, run by explicit `meiva memory init`): brings up this cluster's memory pool checkouts and lays the feature's `template/` down inside the authoring one — `memory/MEMORY.md` (the index every agent reads) and `.githooks/pre-commit` (the character-cap guard), then arms `core.hooksPath`. Idempotent and non-destructive; never overwrites existing pool files. Kept out of `agent_runtime.py`, which imports the agent runtime absent from the `meiva` CLI process. Converge and service startup never touch the memory repository.
+**Host-side scaffolding** (`meiva_builtins/features/memory/setup.py:scaffold(*, machine, facts)`, run by explicit `meiva memory init`): brings up this host's memory pool checkout and lays the feature's `template/` down inside the authoring one — `memory/MEMORY.md` (the index every agent reads) and `.githooks/pre-commit` (the character-cap guard), then arms `core.hooksPath`. Idempotent and non-destructive; never overwrites existing pool files. Kept out of `agent_runtime.py`, which imports the agent runtime absent from the `meiva` CLI process. Converge and service startup never touch the memory repository.
 
 ## Pool validator
 
@@ -26,26 +26,24 @@ Parent: [meiva_memory](meiva_memory.md).
 ## Provisioning targets and configuration stages
 
 `meiva memory init` calls `scaffold(*, machine, facts)` directly: it reads the
-Meiva home, the two memory provisioning settings (`MEIVA_MEMORY_KEEP_LOCAL`, `MEIVA_MEMORY_REMOTE`) and the
-gateway access once from its configuration owner and hands that frozen value
-(`MemoryInitFacts`, `meiva_builtins/features/memory/setup.py`) to the scaffold. The scaffold reads no settings of its own and has no root. It derives the authoring and
-consolidated paths from `facts.home` through the foundation path helpers, and every later initialization,
-template and hook operation uses those targets; the next invocation of the command reads the facts again.
+Meiva home and the two memory provisioning settings (`MEIVA_MEMORY_KEEP_LOCAL`, `MEIVA_MEMORY_REMOTE`)
+once from the command's environment and hands that frozen value
+(`MemoryInitFacts`, `meiva_builtins/features/memory/setup.py`) to the scaffold. The scaffold reads no settings of its own and has no root. It derives the checkout
+path from `facts.home` through the foundation path helpers, and every later initialization,
+template and hook operation uses that target; the next invocation of the command reads the facts again.
 
 The outer checkout probe retains its logging and Git error-classification
 boundary. The actual initialization stage probes that same target again; an
 intervening filesystem change is not hidden behind a cached boolean. This is not
 an initialization mutex or a concurrency transaction.
 
-Existing and local-only checkouts do not need a remote or gateway access. A fresh remote operation uses
-`facts.memory_remote` only when needed; a split runner without it then installs a bundle from
-`facts.gateway`. Both stages (authoring and, on a gateway-capable unit, the consolidated checkout) provision
-from the same facts, so a setting changed while the first stage runs does not reach the second.
+Existing and local-only checkouts do not need a remote. A fresh remote operation uses
+`facts.memory_remote`; with none set and keep-local off, initialization fails with
+`MemoryRemoteMissing` rather than starting an empty pool.
 
 ## Vault and optional Git LFS
 
-Authoring clones live at `$MEIVA_HOME/vault`; the gateway clone lives at
-`$MEIVA_HOME/gateway/vault`. Git hooks, remotes, and LFS configuration belong
+The authoring clone lives at `$MEIVA_HOME/vault`. Git hooks, remotes, and LFS configuration belong
 at those repository roots. The SDK and vector index scan only the `memory/`
 subtree, leaving sibling `sources/`, `papers/`, and `repos/` outside recall.
 

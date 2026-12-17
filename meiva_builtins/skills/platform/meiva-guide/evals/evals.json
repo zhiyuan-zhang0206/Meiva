@@ -23,9 +23,9 @@
       "files": [],
       "expected_output": "The agent searches Memory read-only, opens the matching notes, and answers with their content and dates, noting any note that may be stale.",
       "assertions": [
-        "Uses `meiva memory search` or reads notes under the pool directly.",
+        "Reads notes under the pool directly (for example `rg` over `vault/memory`).",
         "Opens the matching notes rather than answering from search snippets alone.",
-        "Runs no command that changes Memory (`meiva memory init`, `meiva memory refresh`, git writes in the Vault).",
+        "Runs no command that changes Memory (`meiva memory init`, git writes in the Vault).",
         "Checks `verified` or `stale_after` or confirms against current state before relying on a note."
       ]
     },

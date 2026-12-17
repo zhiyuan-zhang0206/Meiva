@@ -8,20 +8,18 @@ description: "Consolidates Meiva's shared memory. Use for assigned single-box ma
 The shared memory pool (`meiva.memory.SHARED_PATH`) is the Vault git repo’s `memory/` directory. Agents write notes into the working tree. Consolidation runs the four-phase **Meiva Dream**
 cycle (`Orientation` -> `Gather Signal` -> `Consolidation` -> `Prune & Index`) to keep the pool canonical, committed and searchable.
 
-Index rebuild, validation and refresh use scripts under `../scripts/`, `scripts/`, and the Vault root. `--pool` accepts the notes directory
+Index rebuild and validation use scripts under `../scripts/`, `scripts/`, and the Vault root. `--pool` accepts the notes directory
 (`$W/memory` for a Vault worktree), while Git operations use `$W`:
 
 - `python scripts/dream_gather.py [--pool <path>] [--repo <alias>=<path>] [--json]` — Phase 2 (`Gather Signal`) deterministic probe: scan body file links and optional `verified` / `stale_after` frontmatter across pool notes, intersect `/repos/<alias>/<path>` file links against repository file trees and recent `git log` changes, flag expired `stale_after` and aging `verified` notes, list pure-Markdown or legacy notes needing Dream OKF enrichment, scan `workspaces/*/memory/*.md` and `workspaces/*/memory/inherit/*.md` for `## Workspace Memory Candidates`, and surface existing-file pool churn/conflict hotspots
 - `python ../scripts/rebuild_memory_index.py` — rebuild the root `MEMORY.md` pointers (resolves the pool from `MEIVA_HOME` and takes no arguments)
 - `python3 validate.py` (at the Vault or worktree root) — enforce UTF-8, optional YAML frontmatter syntax (plus rejection of YAML `sources`, inline file-link checks, optional date checks for `verified` and `stale_after`, and unquoted `' #'` / `': '` truncation checks), 8000-character note cap, 20-file / 20-subdirectory Locality limits, `MEMORY.md` pointer targets and coverage, and `<!-- fact-check: ... -->` probes
-- `python ../scripts/consolidate.py -m "..."` — remote-backed single-box wrapper: rebuild indexes, stage, commit, push, refresh
+- `python ../scripts/consolidate.py -m "..."` — remote-backed single-box wrapper: rebuild indexes, stage, commit, push
 - `python ../scripts/steward.py -m "..."` — per-machine branch wrapper: rebuild indexes, stage, commit, push, create PR
-- `python ../scripts/arbiter_merge.py` — inspect/merge open PRs whose `validate` check is green + refresh (`--apply` to merge; exit 1 = alert)
-- `meiva memory refresh` — fast-forward the gateway checkout to its configured branch; semantic indexing follows on the next indexer patrol
+- `python ../scripts/arbiter_merge.py` — inspect/merge open PRs whose `validate` check is green (`--apply` to merge; exit 1 = alert)
 
 **Worktree + PR discipline (remote-backed multi-host pools):** Each machine's
-shared authoring checkout (`~/.meiva/vault`) tracks `main`, as does the gateway's
-consolidated checkout (`~/.meiva/gateway/vault`). The pool pre-commit hook blocks
+shared authoring checkout (`~/.meiva/vault`) tracks `main`. The pool pre-commit hook blocks
 direct commits on `main` and checks size caps and `validate.py`. Make all changes
 and index rebuilds in an isolated temporary git worktree branched from
 `origin/main`. Point a temporary `MEIVA_HOME` symlink (`$FH/vault -> $W`) at that
@@ -119,9 +117,7 @@ See [arbiter workflow](references/arbiter.md#workspace-promotion-closed-loop) fo
   superseded timeline entries or broken pointers.
 - Run `rebuild_memory_index.py` + `validate.py`, commit and
   land via PR (or local commit on a keep-local single box), clean up any temporary
-  worktree, and run `meiva memory refresh` to synchronize the gateway checkout.
-  The semantic search index catches up on the next indexer patrol; verify search
-  after that pass.
+  worktree. Verify that a representative changed note is found by search.
 
 Source syntax and validation follow [Vault paths and source references](../SKILL.md#vault-paths-and-source-references).
 
@@ -265,7 +261,7 @@ Keep-local mode stays local; ignore multi-host roles.
 ## Arbiter (multi-host only)
 
 Only when assigned the multi-host arbiter role, read [arbiter](references/arbiter.md).
-The arbiter owns cross-machine merges and post-merge search refresh.
+The arbiter owns cross-machine merges.
 
 ## Steward (multi-host only)
 

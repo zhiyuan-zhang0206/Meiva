@@ -27,14 +27,9 @@
 - `meiva memory init`: explicitly provisions the memory-pool checkout and
   the memory feature's templates. Branch validation runs here, never during converge or
   start.
-- `meiva memory refresh`: refreshes the gateway Git checkout; the semantic index
-  processes changes on the next indexer patrol. Pool consolidation
-  runs on the gateway schedule through `schedules/memory-steward-schedule.py`
+  Memory search is the agent SDK's `meiva.memory.search(...)` (through the host SDK socket), not
+  a CLI verb. Pool consolidation runs through `schedules/memory-steward-schedule.py`
   and `meiva_builtins/features/memory/skills/scripts/{steward,arbiter_merge}.py`.
-- `meiva memory search QUERY [--limit K] [--json]`: posts an authenticated search
-  to the gateway. The human table preserves relative `path` values alongside
-  tags and descriptions; JSON emits the gateway response's `results` list
-  without converting paths or normalizing null and empty metadata.
 
 ## Node gateway operator commands
 

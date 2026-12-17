@@ -184,8 +184,3 @@ message headers live in shared memory `pool/three-tier-dream-evolution-loop.md`)
    - Merge any remaining open review PRs whose `validate` check is green and whose
      author is not the merger, writing the collector snapshot (each face's HEAD +
      dirty count) into the PR body first (`python ../scripts/arbiter_merge.py --apply`).
-   - Refresh the gateway checkout and semantic search index:
-     ```bash
-     meiva memory refresh
-     ```
-     Treat a non-zero exit as an alert and report it rather than moving on silently.

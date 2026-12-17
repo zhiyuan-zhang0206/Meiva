@@ -13,7 +13,7 @@ Two labels define a host in a multi-machine deployment, both resolved by
   Test the required capability with membership in this owner's set.
 
 Source for both: the composition root's `GeneralSettings` (or, until its last root moves, its
-`ConfigBoot`), supplied by `base.cluster.machine.configured.ConfiguredMachineIdentity(source)`, else fail loud
+`ConfigBoot`; the CLI's source is the `node` of the host's `host.json`, `cli/database/host_node.py`), supplied by `base.cluster.machine.configured.ConfiguredMachineIdentity(source)`, else fail loud
 (`MachineNameMissing` / `MachineRoleMissing`); there is no second channel. The role comes from three
 *independent* booleans — `MEIVA_MACHINE_SERVE_GATEWAY` /
 `MEIVA_MACHINE_SERVE_AGENT_RUNNER` / `MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION` —
@@ -108,7 +108,7 @@ invariant.
 Gateway access is a value, `GatewayAccess(gateway_url, cluster_secret, remote_plane, machine_token,
 launcher_profile, gateway_home)`, built by a root from its configuration and its launch facts
 (`base/cluster/machine/boot.py`: `gateway_access_from_environment(env, home=...)` from a booted
-environment, `gateway_access_from_boot` from a `ConfigBoot`).
+environment).
 `gateway_api_base(gateway_url)`, `gateway_bearer(access)` (in the strict `gateway_access.py`: a pure
 function of the value, token first), `gateway_auth_headers(access)` and
 `accepted_digests(access, *, home, unit, generation)` read neither settings nor the environment: the

@@ -382,8 +382,3 @@ def stage_and_commit(message: str, pool: Path) -> bool:
     run(["git", "-C", str(pool), "commit", "-m", message])
     print(f"  committed: {message}")
     return True
-
-
-def refresh_index() -> None:
-    """Refresh the gateway's memory index via the CLI (the one memory CLI that stays)."""
-    run(["meiva", "memory", "refresh"])

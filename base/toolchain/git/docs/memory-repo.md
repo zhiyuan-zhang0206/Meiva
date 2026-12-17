@@ -17,7 +17,7 @@ The indexer independently observes checkout changes; it is not a caller of
 
 ## Initialization and ownership
 
-Runner authoring uses machine-<name>, including combined gateway/runner units. The consolidated gateway checkout uses main and a separate directory on combined units. Only a gateway-only authoring checkout may automatically leave a stale machine branch; runner work must not be switched implicitly. Keep-local initialization removes remotes.
+Runner authoring uses machine-<name>. Runner work is never switched to another branch implicitly (`reconcile_initialized` raises `MemoryBranchMismatch`). Keep-local initialization removes remotes.
 
 Initialization's `subprocess.run` calls use argv lists with the Git executable
 fixed; configured remote and checkout values remain individual operands, never
@@ -25,21 +25,10 @@ shell source. The existing S603 annotations preserve that reviewed call shape.
 The named memory exceptions describe observable states and are consumed by CLI
 and feature setup; N818 annotations retain those existing names.
 
-A fresh split runner without a remote bootstraps the gateway bundle or fails loudly; it never silently starts with an empty shared pool. Bundle ancestry and advertised HEAD are checked before installation, and the temporary bundle origin is removed. An existing initialized checkout is not re-bootstrapped.
-
-The fresh checkout is prepared in a temporary directory and moved into place
-after removing pre-init leftovers; that removal and replacement are not one
-atomic transaction.
-Initialization does not select this path for an authored Git checkout. Gateway-capable first boot can initialize locally
-because its gateway need not be serving yet. The operation receives its `GatewayAccess`
-explicitly: the builtin scaffold takes it from the `ScaffoldFacts` that `meiva memory init`
-builds from its command runtime.
-
 `init(root, branch, remote)` performs a selected remote clone, branch selection
 or publication and missing gitignore commit. `reconcile_initialized` checks a
-selected existing checkout; only a caller with the gateway main-switch
-capability may leave its old branch. The scaffold chooses local initialization,
-remote cloning or gateway bootstrap only after checking the target derived from its facts.
+selected existing checkout and never leaves its branch. The scaffold chooses local initialization or remote cloning only after checking the
+target derived from its facts; a missing remote is an error unless keep-local is set.
 `is_initialized(root=...)` retains its `.git` directory test, without extending
 it to Git worktree marker files.
 
@@ -56,8 +45,6 @@ probe reads settings; no combined compatibility alias remains.
 would only terminate its direct child. Bounding Git also bounds a refresh
 worker that otherwise holds executor shutdown open. The existing bound is per
 command, not one deadline for an entire fetch/merge sequence.
-
-Pool downloads enforce both declared and streamed size limits and report transport failures as MemoryPoolBootstrapFailed, preventing an unbounded response from filling memory before installation.
 
 Repository status receives an explicit root, track branch and timezone. It
 renders FETCH_HEAD's modification time in that supplied zone. There is currently

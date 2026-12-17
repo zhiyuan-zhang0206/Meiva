@@ -6,8 +6,8 @@
 # `rebuild_memory_index.py`) as `meiva_builtins.features.memory.pool_ops`, so a run needs the
 # checkout's venv (`meiva_builtins` importable). Each script resolves the home at its entry with
 # `base.paths.home.resolve_meiva_home` (`$MEIVA_HOME`, else `~/.meiva`, which builds no Settings);
-# the child process these tests run does the same and hands it to `pool_ops`. `pool_dir()` /
-# `refresh_index()` are write paths (git commit + push to the pool, `meiva memory refresh`), so the
+# the child process these tests run does the same and hands it to `pool_ops`. `pool_dir()` is
+# a write path (git commit + push to the pool), so the
 # default-home cases run under a fake HOME: nothing here can touch the operator's real `~/.meiva`.
 #
 # Runs `pool_ops.py` in a subprocess with a from-scratch environment (like
