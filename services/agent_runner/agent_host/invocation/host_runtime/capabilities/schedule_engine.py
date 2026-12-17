@@ -13,7 +13,7 @@ import logging
 import shutil
 import sqlite3
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -53,6 +53,7 @@ _log = logging.getLogger(__name__)
 # Where a node schedule's script runs, under the host's state directory.
 WORK_DIRECTORY = "node-schedules"
 _RETRY_S = 5.0
+_STOP_POLL_S = 1.0
 # Beside `host.json`, the copy its first rewrite without the retired keys keeps.
 BACKUP_SUFFIX: Final = ".pre-schedule-import"
 _OBJECT = TypeAdapter(dict[str, object])
@@ -263,13 +264,16 @@ async def run_schedule_engine(engine: HostScheduleEngine, stop: asyncio.Event) -
         await asyncio.shield(asyncio.to_thread(engine.stop))
 
 
-async def _wait_any(*events: asyncio.Event, timeout: float) -> None:
-    waits = [asyncio.create_task(event.wait()) for event in events]
-    try:
-        _ = await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        for wait in waits:
-            _ = wait.cancel()
+# Sleep until the deadline or a wake, looking at `stop` at least once a second.
+async def _wait_any(stop: asyncio.Event, changed: asyncio.Event, *, timeout: float) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not stop.is_set() and not changed.is_set():
+        left = deadline - loop.time()
+        if left <= 0:
+            return
+        with suppress(TimeoutError):
+            _ = await asyncio.wait_for(changed.wait(), timeout=min(left, _STOP_POLL_S))
 
 
 # meiva:note
