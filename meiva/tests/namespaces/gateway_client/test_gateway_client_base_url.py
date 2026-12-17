@@ -174,7 +174,6 @@ def test_client_carries_the_configured_timeout(client_config: ConfigBoot) -> Non
 def test_explicit_host_context_routes_calls_without_a_local_sdk_binding() -> None:
     import httpx
 
-    from base.agents.context.gateway_client.memory_search import memory_search
     from base.agents.context.gateway_client.transport import agent_jitter_seconds
     from base.agents.context.identity import AgentIdentity
     from meiva.gateway_client import get_born_chain
@@ -205,13 +204,9 @@ def test_explicit_host_context_routes_calls_without_a_local_sdk_binding() -> Non
                 },
             ),
         )
-        assert memory_search("query", 3, purpose="search", context=context) == []
         assert get_born_chain(44, context=context) == []
         assert agent_jitter_seconds(context) == 0.22
-    assert seen == [
-        "http://host.test/api/memory/search",
-        "http://host.test/api/agents/44/born-chain",
-    ]
+    assert seen == ["http://host.test/api/agents/44/born-chain"]
     assert getattr(meiva, "context", None) is None
 
 

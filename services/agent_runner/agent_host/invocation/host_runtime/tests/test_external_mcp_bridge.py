@@ -168,7 +168,6 @@ def _setup_bridge_app(
     *,
     webhook_transport: httpx.MockTransport | None = None,
     memory_root: Path | None = None,
-    memory_http_client: httpx.AsyncClient | None = None,
     with_peer: bool = False,
 ) -> tuple[FastAPI, HostExternalMcpBridge, list[AgentConfig]]:
     home, user_home, config, genesis = _build_config(tmp_path, with_peer=with_peer)
@@ -258,7 +257,6 @@ def _setup_bridge_app(
         turns=HostTurnExecutor(writes, default_exec, lambda: now),
         birth_service=birth,
         memory_root=memory_root,
-        memory_http_client=memory_http_client,
     )
     hub.on_gone = bridge.delete_subscription
     auth = McpAuthService(
@@ -567,25 +565,13 @@ async def test_bridge_memory_and_subscriptions(tmp_path: Path) -> None:
     _ = (mem_dir / "notes" / "alpha.md").write_text(
         "# Alpha\nCluster parity note line\n", encoding="utf-8"
     )
-
-    hit_json = {"results": [{"path": "notes/alpha.md", "score": 0.9, "snippet": "Cluster parity"}]}
-    mem_client = httpx.AsyncClient(
-        transport=httpx.MockTransport(
-            lambda req: httpx.Response(200 if req.url.path == "/search" else 404, json=hit_json)
-        )
-    )
-    app, bridge, _reg = _setup_bridge_app(
-        tmp_path, memory_root=mem_dir, memory_http_client=mem_client
-    )
+    app, _bridge, _reg = _setup_bridge_app(tmp_path, memory_root=mem_dir)
 
     async with _mcp_client(app) as client:
         await _init_session(client)
         _ = await _claim_alias(client)
         local_hits = await _call_rows(client, "memory_search", {"query": "parity"}, "results")
         assert local_hits and local_hits[0]["path"] == "notes/alpha.md"
-        bridge.memory_search_uri = "http://mem.local:8290"
-        http_hits = await _call_rows(client, "memory_search", {"query": "parity"}, "results")
-        assert http_hits and http_hits[0]["score"] == 0.9
         read_res = await _tool_call(client, "memory_read", {"path": "notes/alpha.md"})
         assert "Cluster parity" in str(read_res["content"])
         _ = await _tool_call(client, "memory_read", {"path": "../secret.txt"}, expect_error=True)
