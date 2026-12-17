@@ -153,8 +153,7 @@ class ClusterMcpBackend(Protocol):
         *,
         name: str,
         trigger_kind: str,
-        message: str | None = None,
-        script: str | None = None,
+        message: str,
         target_agent: int | str | None = None,
         run_at: str | None = None,
         cron_expr: str | None = None,
@@ -163,7 +162,6 @@ class ClusterMcpBackend(Protocol):
         timeout_seconds: int = 600,
         description: str | None = None,
         enabled: bool = True,
-        machine: str | None = None,
         creator: str | None = None,
     ) -> dict[str, object]: ...
 
@@ -514,10 +512,7 @@ class McpService:
         trigger_kind = McpArgs.req_str(args, "trigger_kind")
         if trigger_kind not in _SCHEDULE_TRIGGERS:
             raise ValueError(f"trigger_kind must be one of {sorted(_SCHEDULE_TRIGGERS)}")
-        message = McpArgs.opt_str(args, "message")
-        script = McpArgs.opt_str(args, "script")
-        if (script is None) == (message is None):
-            raise ValueError("Exactly one of script or message is required")
+        message = McpArgs.req_str(args, "message")
         run_at = McpArgs.opt_str(args, "run_at")
         cron_expr = McpArgs.opt_str(args, "cron_expr")
         interval_seconds = McpArgs.opt_int(args, "interval_seconds")
@@ -540,7 +535,6 @@ class McpService:
             name=name,
             trigger_kind=trigger_kind,
             message=message,
-            script=script,
             target_agent=McpArgs.opt_target(args, "target_agent"),
             run_at=run_at,
             cron_expr=cron_expr,
@@ -549,7 +543,6 @@ class McpService:
             timeout_seconds=timeout_seconds,
             description=McpArgs.opt_str(args, "description"),
             enabled=McpArgs.bool_val(args, "enabled", default=True),
-            machine=McpArgs.opt_str(args, "machine"),
             creator=await self.resolve_caller_uuid(
                 principal=ctx.principal,
                 session_id=ctx.session_id,

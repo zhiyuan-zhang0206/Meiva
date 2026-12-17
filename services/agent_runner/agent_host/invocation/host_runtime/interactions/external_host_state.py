@@ -261,8 +261,7 @@ class HostScheduleSubscriptionMixin:
         *,
         name: str,
         trigger_kind: str,
-        message: str | None = None,
-        script: str | None = None,
+        message: str,
         target_agent: int | str | None = None,
         run_at: str | None = None,
         cron_expr: str | None = None,
@@ -271,11 +270,8 @@ class HostScheduleSubscriptionMixin:
         timeout_seconds: int = 600,
         description: str | None = None,
         enabled: bool = True,
-        machine: str | None = None,
         creator: str | None = None,
     ) -> dict[str, object]:
-        if script is not None or message is None:
-            raise ValueError("A schedule delivers a message; scripts are not created over /mcp")
         if target_agent is None:
             raise ValueError("target_agent is required")
         spec = ScheduleSpec(
@@ -290,7 +286,6 @@ class HostScheduleSubscriptionMixin:
             timeout_seconds=timeout_seconds,
             description=description,
             enabled=enabled,
-            machine=machine,
         )
         return await self.capabilities.create_schedule(spec, creator=None, external=creator)
 

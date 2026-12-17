@@ -33,7 +33,6 @@ class ScheduleSpec:
     timeout_seconds: int = 600
     description: str | None = None
     enabled: bool = True
-    machine: str | None = None
 
 
 def trigger_kind_of(value: str) -> Literal["at", "cron", "every"]:
@@ -57,7 +56,6 @@ def schedule_spec(request: CreateSchedule) -> ScheduleSpec:
         timeout_seconds=request.timeout_seconds,
         description=request.description,
         enabled=request.enabled,
-        machine=request.machine,
     )
 
 
@@ -70,15 +68,6 @@ def schedule_target(spec: ScheduleSpec, creator: UUID | None) -> int | str:
     if creator is None:
         raise ValueError("target_agent is required")
     return str(creator)
-
-
-# meiva:note
-# A schedule runs on the host that created it. A caller that names another machine is refused
-# rather than stored on this one.
-def require_local_machine(spec: ScheduleSpec, local_node: str) -> None:
-    requested = None if spec.machine is None else spec.machine.strip()
-    if requested and requested != local_node:
-        raise ValueError(f"a schedule runs on the host that creates it; this host is {local_node}")
 
 
 # meiva:note

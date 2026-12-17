@@ -505,7 +505,6 @@ async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
                 "interval_seconds": 60,
                 "message": "Check health",
                 "target_agent": 405,
-                "machine": "mac-mini",
             },
             hdrs,
         )

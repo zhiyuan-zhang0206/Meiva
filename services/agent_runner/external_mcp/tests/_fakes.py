@@ -511,8 +511,7 @@ class MemoryBackend:
         *,
         name: str,
         trigger_kind: str,
-        message: str | None = None,
-        script: str | None = None,
+        message: str,
         target_agent: int | str | None = None,
         run_at: str | None = None,
         cron_expr: str | None = None,
@@ -521,7 +520,6 @@ class MemoryBackend:
         timeout_seconds: int = 600,
         description: str | None = None,
         enabled: bool = True,
-        machine: str | None = None,
         creator: str | None = None,
     ) -> dict[str, object]:
         sid = self.next_schedule_id
@@ -531,7 +529,6 @@ class MemoryBackend:
             "name": name,
             "trigger_kind": trigger_kind,
             "message": message,
-            "script": script,
             "target_agent": target_agent,
             "run_at": run_at,
             "cron_expr": cron_expr,
@@ -540,7 +537,6 @@ class MemoryBackend:
             "timeout_seconds": timeout_seconds,
             "description": description,
             "enabled": enabled,
-            "machine": machine,
         }
         self.schedules[sid] = rec
         return rec

@@ -340,8 +340,9 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "name": "create_schedule",
         "description": (
             "Create a schedule on this host with trigger_kind ('at', 'cron', or 'every') "
-            "that delivers a message to an agent this host runs. target_agent accepts numeric "
-            "alias or UUID string (failing with candidate UUIDs if a numeric alias is ambiguous)."
+            "that delivers a message to any agent of the cluster. target_agent accepts numeric "
+            "alias or UUID string (failing with candidate UUIDs if a numeric alias is ambiguous). "
+            "timezone is an IANA name and defaults to this host's system timezone."
         ),
         "inputSchema": {
             "type": "object",
@@ -349,7 +350,6 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                 "name": {"type": "string"},
                 "trigger_kind": {"type": "string", "enum": ["at", "cron", "every"]},
                 "message": {"type": "string"},
-                "script": {"type": "string"},
                 "target_agent": {"type": ["integer", "string"]},
                 "run_at": {"type": "string"},
                 "cron_expr": {"type": "string"},
@@ -358,9 +358,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                 "timeout_seconds": {"type": "integer", "minimum": 1, "default": 600},
                 "description": {"type": "string"},
                 "enabled": {"type": "boolean", "default": True},
-                "machine": {"type": "string"},
             },
-            "required": ["name", "trigger_kind"],
+            "required": ["name", "trigger_kind", "message", "target_agent"],
         },
     },
     {
