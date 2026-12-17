@@ -85,7 +85,7 @@ def emit_stage_telemetry(release_id: str, record: StageRecord) -> None:
                 "meiva.host_deploy.stage.duration", unit="s"
             ).record(float(duration), attrs)
     except Exception:
-        _log.debug("deploy telemetry emission skipped", exc_info=True)
+        _log.warning("deploy telemetry emission skipped", exc_info=True)
 
 
 def _iso_to_ns(value: str) -> int:
@@ -115,14 +115,14 @@ def install_otlp_exporter_if_configured(environ: Mapping[str, str]) -> Callable[
         )
         trace.set_tracer_provider(provider)
     except Exception:
-        _log.debug("OTLP exporter unavailable; deploy spans stay local", exc_info=True)
+        _log.warning("OTLP exporter unavailable; deploy spans stay local", exc_info=True)
         return _noop
 
     def flush() -> None:
         try:
             _ = provider.force_flush(timeout_millis=2000)
         except Exception:
-            _log.debug("OTLP flush failed", exc_info=True)
+            _log.warning("OTLP flush failed", exc_info=True)
 
     return flush
 
@@ -248,7 +248,7 @@ class StageRecorder:
             try:
                 self._echo(line)
             except Exception:
-                _log.debug("stage echo failed", exc_info=True)
+                _log.warning("stage echo failed", exc_info=True)
         if self._status_path is None:
             return
         try:

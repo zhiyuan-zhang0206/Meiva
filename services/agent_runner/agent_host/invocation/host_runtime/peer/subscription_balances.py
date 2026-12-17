@@ -225,12 +225,12 @@ class LocalSubscriptionBalances:
         try:
             write_private_bytes(path, reading.model_dump_json().encode())
         except OSError:
-            logger.warning("Unable to persist an observed %s subscription window", label)
+            logger.warning("Unable to persist an observed {} subscription window", label)
         if self.on_persist is not None:
             try:
                 self.on_persist(reading)
             except Exception:
-                logger.warning("Unable to store %s subscription window in host_db", label)
+                logger.warning("Unable to store {} subscription window in host_db", label)
 
     def _probe_and_store_antigravity(self, account: SubscriptionAccount, now: datetime) -> bool:
         with self._agy_cache.lock:

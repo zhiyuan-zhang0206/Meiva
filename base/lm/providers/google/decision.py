@@ -32,9 +32,6 @@ _DECISION_SPEC = DecisionModelSpec(
     media_types=frozenset({"image", "audio", "video", "pdf"}),
     max_questions=_MAX_QUESTIONS,
 )
-_SOURCE_URL = (
-    "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/"
-)
 
 
 class GeminiDecisionBinding:
@@ -89,7 +86,9 @@ DECISION_PROVIDER = DecisionProviderContribution(
             cache_miss=0.10,
             cache_hit=0.10,
             output=0.0,
-            source_url=_SOURCE_URL,
+            source_url=(
+                "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/"
+            ),
             source_checked_at="2026-12-16",
             vendor="google",
         ),
@@ -97,7 +96,9 @@ DECISION_PROVIDER = DecisionProviderContribution(
             cache_miss=0.10,
             cache_hit=0.10,
             output=0.0,
-            source_url=_SOURCE_URL,
+            source_url=(
+                "https://blog.google/innovation-and-ai/technology/developers-tools/gemini-decisions-api/"
+            ),
             source_checked_at="2026-11-12",
             vendor="google",
         ),

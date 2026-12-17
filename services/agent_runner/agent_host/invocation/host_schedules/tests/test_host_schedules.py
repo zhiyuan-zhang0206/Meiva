@@ -4,7 +4,6 @@ import asyncio
 import sqlite3
 import sys
 import threading
-import time
 from collections.abc import Callable, Coroutine, Generator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -494,8 +493,9 @@ async def test_host_schedules_peer_query_uses_bounded_timeout(tmp_path: Path) ->
     assert PEER_QUERY_TIMEOUT_S == 5.0
 
     async def slow_handler(_request: httpx.Request) -> httpx.Response:
-        await asyncio.sleep(10.0)
-        return httpx.Response(200, stream=httpx.ByteStream(b"{}"))
+        # Never answers: the listing completes only because the peer query bound fires.
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(slow_handler)) as client:
         exchange = AgentMessagePeerExchange(
@@ -511,11 +511,8 @@ async def test_host_schedules_peer_query_uses_bounded_timeout(tmp_path: Path) ->
             exchange=exchange,
             endpoints=frozenset({"air", "laptop-air"}),
         )
-        start = time.monotonic()
         status, body, _ = await mini.routes()[("POST", HOST_SCHEDULES_LIST_PATH)](b"{}")
-        elapsed = time.monotonic() - start
         assert status == 200
-        assert elapsed < 6.5
         snap = HostSchedulesSnapshot.model_validate_json(body)
         assert snap.unavailable_nodes == ("air", "laptop-air")
         assert [(s.host, s.scope, s.id) for s in snap.schedules] == [("mini", "machine", 1)]

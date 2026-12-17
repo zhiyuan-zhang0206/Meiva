@@ -180,6 +180,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of message attachments across agent_host, operator relay, and browser_http",
     ),
+    "tests/integration/browser_http/test_node_operator_relay_process.py": (
+        "integration",
+        "real-process proof of the operator relay across agent_host, the peer contract, host.db and browser_http",
+    ),
     "tests/integration/browser_http/test_node_operator_schedules_process.py": (
         "integration",
         "real-process proof of operator schedules across agent_host, host_schedules, and browser_http",
@@ -223,6 +227,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/scripts/alert_rules/test_platform_watch_rules.py": (
         "contract",
         "validates the platform watch rules of deploy/lgtm/config/grafana/provisioning/alerting/rules.yml",
+    ),
+    "tests/scripts/test_ci_static_only_subset.py": (
+        "contract",
+        "runs the selected-subset step of .github/workflows/ci.yml for a static-only selection",
     ),
     "tests/scripts/test_alert_rules.py": (
         "contract",

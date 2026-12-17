@@ -76,7 +76,7 @@ class MemoryMatch(NamedTuple):
     description: the note's description; empty when it has none.
     tags: the note's tags, including its `type/<x>` tag.
     score: how relevant the passage is, higher first: the embedding similarity when the
-        memory index answers, a term-match score when the host falls back to scanning notes.
+        memory index answers, a term-match score when the machine falls back to scanning notes.
     chunk: the matched passage of the note, or its description line.
     """
 
