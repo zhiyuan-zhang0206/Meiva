@@ -73,7 +73,7 @@ def fresh_schedule_entry(
             user_home=Path.home(),
             environ=process_env,
             rng=rng,
-            bus_factory=deferred_event_bus(config, rng=rng, timers=SYSTEM_TIMERS),
+            bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
         )
     )
     try:
