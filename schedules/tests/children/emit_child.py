@@ -27,8 +27,8 @@ def main(process: str, home: Path) -> None:
     try:
         for _ in range(2):
             emit_system_event(
-                "ci_usage_daily",
-                {"runs": 3, "appended_runs": 1},
+                "harness_cli_update_round",
+                {"status": "ok", "updated_count": 1},
                 process=process,
                 producer=lambda: pipeline,
                 machine_reader=lambda: "test-host",

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from base.telemetry.events.contract import payload_keys, telemetry_events
+from base.telemetry.events.contract import telemetry_events
 
 
 def test_category_projection_matches_telemetry_whitelist() -> None:
@@ -17,9 +17,3 @@ def test_category_projection_matches_telemetry_whitelist() -> None:
     ):
         assert retired not in TELEMETRY_KINDS
     assert "multiple_tool_calls_merged" not in TELEMETRY_KINDS
-    assert payload_keys("debt_sweep_daily") == (
-        "day",
-        "scan_status",
-        "action",
-        "worker_agent_id",
-    )

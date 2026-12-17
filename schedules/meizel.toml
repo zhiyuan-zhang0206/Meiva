@@ -1,34 +1,3 @@
 [uses]
-"c9-daily-report-schedule.py" = ["jobs", "plans"]
-"debt-sweep-daily-schedule.py" = ["jobs", "plans"]
 "jobs" = ["plans"]
-"model-update-tracker-schedule.py" = ["jobs", "plans"]
-"qa-keepalive-schedule.py" = ["jobs"]
-"log-cred-mask-monthly-schedule.py" = ["jobs", "plans"]
-"tests" = ["debt-sweep-daily-schedule.py", "jobs", "log-cred-mask-monthly-schedule.py", "plans"]
-
-
-[roots]
-"c9-daily-report-schedule.py" = { kinds = ["environ", "home", "platform"], why = "Schedule process entry reads the home it runs under, its report recipient and scheduler identity before constructing one C9Report run; builds the host of this process with Host.system()" }
-"debt-sweep-daily-schedule.py" = { kinds = ["clock", "environ", "home", "argv"], why = "Schedule process entry reads the home it runs under, its worker label, report recipient, scheduler identity and start instant before constructing the debt-sweep job; it also reads its command line (argv) once, as the process entry" }
-"model-update-tracker-schedule.py" = { kinds = ["environ", "home", "pid"], why = "Schedule process entry reads the home it runs under, its subprocess environment, report recipient and scheduler identity before constructing one ModelTracker run; it also names its own interpreter (sys.executable) for the command it builds" }
-"qa-keepalive-schedule.py" = { kinds = ["environ", "clock", "home"], why = "Schedule process entry reads the home it runs under, the site values (health URL, probed host, owner) and supplies the keeper with a clock, so every round is a function of one instant" }
-"log-cred-mask-monthly-schedule.py" = { kinds = ["clock", "environ", "home", "argv", "pid"], why = "Schedule process entry reads the home it runs under, its scheduler identity and start instant before composing the monthly credential sweep; it also reads its command line (argv) in its `__main__` guard (`--once`, `--no-notify`), as the process entry, and names its own interpreter (sys.executable) for the command it builds" }
-# meiva:note
-# The first two entries predate 2026-10-26; the third was approved that day.
-#
-# `log-cred-mask-monthly-schedule.py` starts the credential scanner as a `python <path>` subprocess,
-# and the scanner is a five-machine operator tool that by design never ships in this repository.
-# meizel's `python-commands` rule accepts only `-m <module>` or a literal repository file after the
-# interpreter, and neither `[external]` nor `[loads]` exempts this shape (checked 2026-10-26:
-# `[external]` reports `stale-external` and the violation stands), so a recorded debt is the only
-# mechanism that can express it.
-#
-# Exit condition: if meizel grows a declarative "runs an external command" surface the way `roots`
-# declares clock/environ reads, this entry goes to zero and is deleted.
-#
-# The directory is frozen at two: a schedule that needs to run an out-of-repository file comes to
-# the maintainer first and does not take this route again. There is no spare slot to absorb one.
-
-[debt.restricted-python]
-"log-cred-mask-monthly-schedule.py#python subprocess that runs something other than a literal repository file" = { count = 1, owner = "#6018", until = "waits for meizel to have a declarative surface for running an external command (the way [roots] declares clock and environ reads): [external] and [loads] do not exempt this shape (checked 2026-10-26, and the python-commands rule names no allowance), and the scanner at $MEIVA_HOME/log-cred-mask/monthly_sweep.py is an operator tool that by design never ships in this repository, so no repository path exists to name" }
+"tests" = ["jobs", "plans"]

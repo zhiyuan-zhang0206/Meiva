@@ -31,9 +31,9 @@ def test_the_event_is_emitted_once_process_logging_is_open(tmp_path: Path) -> No
     assert not (tmp_path / "ambient" / "logs").exists()
     names = [event["name"] for event in result["events"]]
     assert names.count("service_started") == 1
-    assert names.count("ci_usage_daily") == 2
+    assert names.count("harness_cli_update_round") == 2
     [started] = [event for event in result["events"] if event["name"] == "service_started"]
     assert started["attributes"]["name"] == "schedule-probe"
     assert started["attributes"]["host"] == "test-host"
-    emitted = [event for event in result["events"] if event["name"] == "ci_usage_daily"]
-    assert emitted[0]["attributes"] == {"runs": 3, "appended_runs": 1}
+    emitted = [event for event in result["events"] if event["name"] == "harness_cli_update_round"]
+    assert emitted[0]["attributes"] == {"status": "ok", "updated_count": 1}
