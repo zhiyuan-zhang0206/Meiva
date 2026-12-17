@@ -494,13 +494,9 @@ def _load_inputs(
         # A launcher that delivered the agent's settings (the exec child) also names the machine,
         # the clients and the clock through its context, and its environment holds the provider
         # keys: nothing here boots configuration.
-        if config is not None or machine is None or clients is None:
-            raise ValueError("delivered settings come with a machine and clients, never a config")
-        if context is None or context.clock_factory is None:
-            raise ValueError("delivered settings come with a context that carries its clock")
+        machine, clients, clock = _delivered_owners(config, machine, clients, context)
         environ: Mapping[str, str] = os.environ
         authority: ConfigAuthority | LaunchedFields = launched
-        clock = context.require_clock()
     else:
         if config is None:
             config = ConfigBoot()
@@ -540,6 +536,19 @@ def _load_inputs(
         provider_keys=process_provider_keys(catalog, environ=environ),
         context=context,
     )
+
+
+def _delivered_owners(
+    config: ConfigBoot | None,
+    machine: MachineIdentityReader | None,
+    clients: ClientSet | None,
+    context: MeivaContext | None,
+) -> tuple[MachineIdentityReader, ClientSet, Clock]:
+    if config is not None or machine is None or clients is None:
+        raise ValueError("delivered settings come with a machine and clients, never a config")
+    if context is None or context.clock_factory is None:
+        raise ValueError("delivered settings come with a context that carries its clock")
+    return machine, clients, context.require_clock()
 
 
 def _context_machine(context: MeivaContext | None) -> MachineIdentityReader | None:

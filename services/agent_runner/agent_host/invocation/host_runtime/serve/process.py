@@ -19,17 +19,16 @@ from services.agent_runner.browser_http.server import (
 )
 from services.agent_runner.tailscale_keeper.keeper import health_extra
 
-from ..agent_message_delivery import AgentMessageDelivery
-from ..external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
-from ..host_boot import HostLocalBoot
-from ..host_local import HostLocalWrites
-from ..host_schedules import HostScheduleEngine
-from ..host_turn import HostTurnExecutor
-from ..host_turn_types import HostTurnInput, HostTurnResult
-from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
-from .birth_workers import BirthWorkers, start_birth_service
-from .capabilities.memory import semantic_memory
-from .capabilities.schedule_engine import (
+from ...agent_message_delivery import AgentMessageDelivery
+from ...external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
+from ...host_boot import HostLocalBoot
+from ...host_local import HostLocalWrites
+from ...host_schedules import HostScheduleEngine
+from ...host_turn import HostTurnExecutor
+from ...host_turn_types import HostTurnInput, HostTurnResult
+from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
+from ..capabilities.memory import semantic_memory
+from ..capabilities.schedule_engine import (
     HostScheduleDatabases,
     HostScheduleSink,
     build_schedule_service,
@@ -38,8 +37,7 @@ from .capabilities.schedule_engine import (
     script_launch,
     strip_retired_schedule_config,
 )
-from .host_process import HostProcess
-from .interactions.activity import (
+from ..interactions.activity import (
     HOST_ACTIVITY_PATH,
     HOST_ATTENTION_FOCUS_PATH,
     HostUsageServices,
@@ -47,40 +45,42 @@ from .interactions.activity import (
     prepare_usage_services,
     run_initial_usage_sync,
 )
-from .interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
-from .interactions.host_shells import HostShells
-from .interactions.mcp_ops.external_mcp_ops import HostDeliverFn
-from .interactions.questions import HostQuestions
-from .interactions.runtime_overrides import (
+from ..interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
+from ..interactions.host_shells import HostShells
+from ..interactions.mcp_ops.external_mcp_ops import HostDeliverFn
+from ..interactions.questions import HostQuestions
+from ..interactions.runtime_overrides import (
     RUNTIME_PATH,
     RuntimeHarnesses,
     RuntimeStore,
     open_runtime_harnesses,
     runtime_route,
 )
-from .interactions.steps import HostSteps
-from .interactions.timeline_turn import timeline_sender_lookup
-from .peer.agent_calls import AgentPeerCalls
-from .peer.host_status import host_status
-from .peer.listener import PeerRoute
-from .peer.live_chat import LiveChatWatch
-from .peer.operator_activity import OperatorActivity
-from .peer.operator_relay import OperatorRelay, configure_operator_peers
-from .peer.operator_roster import OperatorWorkersPeer
-from .peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
-from .peer.queue_workers import QueueWake, sweep_queues
-from .provider_settings import (
+from ..interactions.steps import HostSteps
+from ..interactions.timeline_turn import timeline_sender_lookup
+from ..peer.agent_calls import AgentPeerCalls
+from ..peer.host_status import host_status
+from ..peer.listener import PeerRoute
+from ..peer.live_chat import LiveChatWatch
+from ..peer.operator_activity import OperatorActivity
+from ..peer.operator_relay import OperatorRelay, configure_operator_peers
+from ..peer.operator_roster import OperatorWorkersPeer
+from ..peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
+from ..peer.queue_workers import QueueWake, sweep_queues
+from ..provider_settings import (
     default_provider_home,
     harness_config,
     harness_configs_for,
     initial_known_principals,
 )
-from .provision import ProvisionedNode, provision, vault_memory_root
-from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
-from .registry.host_registry import HostRegistry
-from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
-from .sdk.host_sdk import HostSDKServer
-from .sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
+from ..provision import ProvisionedNode, provision, vault_memory_root
+from ..quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
+from ..registry.host_registry import HostRegistry
+from ..routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
+from ..sdk.host_sdk import HostSDKServer
+from ..sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
+from .birth_workers import BirthWorkers, start_birth_service
+from .host_process import HostProcess
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0

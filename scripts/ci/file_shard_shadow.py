@@ -357,24 +357,49 @@ def _group_count(config: pytest.Config, files: int, *, collected: int) -> int:
     return count
 
 
-def _plan(session: pytest.Session) -> Plan:
-    durations, digest = _durations(session.config)
+def _plannable_files(
+    config: pytest.Config, items: list[pytest.Item]
+) -> tuple[dict[Path, list[pytest.Item]], int]:
+    """The collected tests by file, without the files a selected subset cannot run, and how
+    many files were collected."""
     by_file: dict[Path, list[pytest.Item]] = defaultdict(list)
-    for item in session.items:
+    for item in items:
         by_file[item.path].append(item)
     collected = len(by_file)
-    if session.config.getoption("file_shard_shrink"):
+    if config.getoption("file_shard_shrink"):
         # A shard of files that all skip executes nothing and fails the executed-test floor.
-        by_file = defaultdict(
-            list,
-            {
-                file: nodes
-                for file, nodes in by_file.items()
-                if not all(_skipped_before_running(item) for item in nodes)
-            },
+        by_file = {
+            file: nodes
+            for file, nodes in by_file.items()
+            if not all(_skipped_before_running(item) for item in nodes)
+        }
+    return by_file, collected
+
+
+def _baseline_groups(
+    count: int, items: list[pytest.Item], durations: dict[str, float]
+) -> list[BaselineGroup]:
+    if not count:
+        return []
+    return [
+        BaselineGroup(
+            node_count=len(group.selected),
+            file_count=len({item.path for item in group.selected}),
+            estimated_seconds=group.duration,
         )
+        for group in LeastDurationAlgorithm()(count, items, durations)
+    ]
+
+
+def _file_groups(
+    count: int,
+    by_file: dict[Path, list[pytest.Item]],
+    durations: dict[str, float],
+    root: Path,
+) -> list[Group]:
+    if not count:
+        return []
     items = [item for nodes in by_file.values() for item in nodes]
-    count = _group_count(session.config, len(by_file), collected=collected)
     known = [durations[item.nodeid] for item in items if item.nodeid in durations]
     # Match pytest-split's relevant-node mean before aggregating whole files.
     average = sum(known) / len(known) if known else 1.0
@@ -382,35 +407,31 @@ def _plan(session: pytest.Session) -> Plan:
         nodes[0].nodeid: sum(durations.get(item.nodeid, average) for item in nodes)
         for nodes in by_file.values()
     }
-    algorithm = LeastDurationAlgorithm()
-    baseline = algorithm(count, items, durations) if count else []
-    candidate = algorithm(count, [nodes[0] for nodes in by_file.values()], weights) if count else []
+    firsts = [nodes[0] for nodes in by_file.values()]
+    return [
+        Group(
+            nodes=[_record(item, root) for file in group.selected for item in by_file[file.path]],
+            estimated_seconds=group.duration,
+        )
+        for group in LeastDurationAlgorithm()(count, firsts, weights)
+    ]
+
+
+def _plan(session: pytest.Session) -> Plan:
+    config = session.config
+    durations, digest = _durations(config)
+    by_file, collected = _plannable_files(config, session.items)
+    count = _group_count(config, len(by_file), collected=collected)
+    items = [item for nodes in by_file.values() for item in nodes]
     return Plan(
         pytest_version=pytest.__version__,
         pytest_split_version=version("pytest-split"),
         durations_sha256=digest,
-        pytest_config_sha256=_configuration_digest(session.config),
-        unknown_nodes=len(items) - len(known),
+        pytest_config_sha256=_configuration_digest(config),
+        unknown_nodes=sum(item.nodeid not in durations for item in items),
         collection_seconds=time.perf_counter() - _STARTED,
-        baseline=[
-            BaselineGroup(
-                node_count=len(group.selected),
-                file_count=len({item.path for item in group.selected}),
-                estimated_seconds=group.duration,
-            )
-            for group in baseline
-        ],
-        groups=[
-            Group(
-                nodes=[
-                    _record(item, session.config.rootpath)
-                    for file in group.selected
-                    for item in by_file[file.path]
-                ],
-                estimated_seconds=group.duration,
-            )
-            for group in candidate
-        ],
+        baseline=_baseline_groups(count, items, durations),
+        groups=_file_groups(count, by_file, durations, config.rootpath),
     )
 
 
