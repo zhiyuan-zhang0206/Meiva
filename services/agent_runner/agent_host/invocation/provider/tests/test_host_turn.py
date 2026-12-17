@@ -30,10 +30,10 @@ from services.agent_runner.agent_host.invocation.provider.claude_record import (
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
-    HostToolLaunch,
     ProviderChatSteering,
     run_host_turn,
 )
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
 
 @pytest.fixture

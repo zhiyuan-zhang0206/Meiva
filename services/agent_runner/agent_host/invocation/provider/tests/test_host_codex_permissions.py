@@ -11,9 +11,9 @@ from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
-    HostToolLaunch,
     open_host_codex_session,
 )
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
 
 @pytest.fixture

@@ -1,8 +1,8 @@
 import asyncio
 import json
 import sys
-from collections.abc import AsyncIterator
-from contextlib import aclosing, nullcontext
+from collections.abc import AsyncIterator, Generator
+from contextlib import aclosing, contextmanager, nullcontext
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -54,9 +54,9 @@ from services.agent_runner.agent_host.invocation.provider.foreground import (
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostAgyResident,
     HostHarnessConfig,
-    HostToolLaunch,
     run_host_turn,
 )
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 _WORK_SESSION = "0190a000-0000-4bd3-82eb-6fb7b2cd36c8"
@@ -518,6 +518,47 @@ async def test_resident_retirement_requires_terminal_foreground_evidence(
             assert result.status == status
         finally:
             assert await resident.close() == (retirement_confirmed, 0)
+
+
+async def test_agy_resident_registers_its_process_once_and_renews_grants_per_input(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path.resolve()
+    events: list[tuple[str, int | None]] = []
+
+    @contextmanager
+    def register(pid: int | None) -> Generator[None]:
+        events.append(("open", pid))
+        try:
+            yield
+        finally:
+            events.append(("close", pid))
+
+    tools = HostToolLaunch(
+        root / "sdk.sock",
+        Path(sys.executable),
+        register,
+        lambda pid: events.append(("renew", pid)),
+        may_identify=False,
+        may_send=False,
+    )
+    config = replace(_fixture_config(root, root), tools=tools)
+
+    async def publish(_: AgyBackgroundRecord) -> None:
+        pytest.fail("fixture has no detached publication")
+
+    async with asyncio.TaskGroup() as tasks:
+        resident = HostAgyResident(config, None, system_clock(), publish, tasks)
+        try:
+            first = await resident.turn(HarnessInput.of("input-one", "first"), tools=tools)
+            second = await resident.turn(HarnessInput.of("input-two", "second"), tools=tools)
+            assert first.status == second.status == "completed"
+            (pid,) = {pid for _, pid in events}
+            assert pid is not None
+            assert events == [("open", pid), ("renew", pid)]
+        finally:
+            assert await resident.close() == (True, 0)
+    assert events[-1] == ("close", pid)
 
 
 @pytest.mark.parametrize("resident", [False, True])

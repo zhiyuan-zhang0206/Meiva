@@ -13,8 +13,8 @@ from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_env import HOST_SDK_SOCKET_ENV, NETWORK_PROXY_KEYS
-from base.host.env.harness_binaries import meiva_python_env, resolve_harness_binary
+from base.host.env.agent_env import NETWORK_PROXY_KEYS
+from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
     HarnessInput,
@@ -36,7 +36,6 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.session import BackgroundItem, BackgroundWorkReporting
-from base.lm.harness.session.acp.transport import StdioMcpToolScope
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
@@ -59,6 +58,7 @@ from .foreground import (
     ProviderChatSteering as ProviderChatSteering,
 )
 from .reply_stream import REPLY_DRAFT_INSTRUCTION, ProviderReplyDrafts, VisibleDraft
+from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
 from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/owner-turn.md
@@ -91,43 +91,9 @@ _MANAGED_CLAUDE_WORK_TOOLS = (
 type _Session = ClaudeSession | CodexSession | AgySession
 # meiva:note
 # Offered a Claude session whose completed turn left background work running. Returning True takes
-# ownership of the still-open session; returning False lets the turn close it as usual.
-type KeepClaude = Callable[[ClaudeSession, str], bool]
-
-
-@dataclass(frozen=True, slots=True)
-class HostToolLaunch:
-    socket_path: Path
-    python: Path
-    register: Callable[[int | None], AbstractContextManager[None]]
-    workspace_mcp: tuple[StdioMcpToolScope, ...] = ()
-    may_spawn: bool = False
-    may_identify: bool = True
-    may_send: bool = True
-    peer_tools: tuple[str, ...] = ()
-    may_ask: bool = False
-    may_close_question: bool = False
-    may_set_steps: bool = False
-
-    @property
-    def enabled(self) -> bool:
-        return any(
-            (
-                self.may_identify,
-                self.may_send,
-                self.may_spawn,
-                self.may_ask,
-                self.may_close_question,
-                self.may_set_steps,
-                self.peer_tools,
-            )
-        )
-
-    def environment(self) -> dict[str, str]:
-        return {
-            **meiva_python_env(str(self.python)),
-            HOST_SDK_SOCKET_ENV: str(self.socket_path),
-        }
+# ownership of the still-open session and of its SDK registration, which the owner closes after the
+# session; returning False lets the turn close both as usual.
+type KeepClaude = Callable[[ClaudeSession, str, ProcessSDKRegistration], bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,6 +376,7 @@ class HostAgyResident:
         self._task: asyncio.Task[None] | None = None
         self._unconfirmed_background = 0
         self._unconfirmed_isolation = False
+        self._registration = ProcessSDKRegistration()
 
     async def _serve(self) -> None:
         background: TurnStarted | None = None
@@ -464,12 +431,10 @@ class HostAgyResident:
         observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
         submitted = foreground_settled = False
         events: asyncio.Queue[BridgeEvent] | None = None
-        registrations = ExitStack()
 
         def prepare(entry: HarnessInput) -> HarnessInput:
             nonlocal submitted
-            if tools is not None:
-                registrations.enter_context(tools.register(self._session.cli_pid))
+            self._registration.follow(tools, self._session.cli_pid)
             submitted = True
             return _agy_sdk_input(entry, tools, display_to_user=self._display_to_user)
 
@@ -493,11 +458,10 @@ class HostAgyResident:
                 )
             events = asyncio.Queue[BridgeEvent]()
             self._wanted = events
-            with registrations:
-                await self._session.deliver_with_opening((input,), prepare=prepare)
-                outcome = await observed.wait(
-                    self._session, input.key, self._identity, events=queued_events(events)
-                )
+            await self._session.deliver_with_opening((input,), prepare=prepare)
+            outcome = await observed.wait(
+                self._session, input.key, self._identity, events=queued_events(events)
+            )
             foreground_settled = outcome.status in ("completed", "unsealed_stop")
             return outcome
         except asyncio.CancelledError:
@@ -531,6 +495,8 @@ class HostAgyResident:
                 _ = self._task.cancel()
                 _ = await asyncio.gather(self._task, return_exceptions=True)
             raise
+        finally:
+            self._registration.close()
         if self._task is not None:
             await self._task
         confirmed = self._session.close_isolated is True and not self._unconfirmed_isolation
@@ -696,12 +662,11 @@ async def _run_session(
     submitted = False
     codex_floor = None
     outcome = HostHarnessOutcome("not_submitted", expected)
-    registrations = ExitStack()
+    registration = ProcessSDKRegistration()
 
     def prepare(entry: HarnessInput) -> HarnessInput:
         nonlocal submitted
-        if tools is not None:
-            registrations.enter_context(tools.register(session.cli_pid))
+        registration.follow(tools, session.cli_pid)
         submitted = True
         return (
             _agy_sdk_input(entry, tools, display_to_user=display_to_user)
@@ -714,9 +679,9 @@ async def _run_session(
         expected = _opened_identity(session, expected)
         if codex_home is not None:
             codex_floor = await _capture_opened_codex(session, codex_home, expected)
-        with registrations:
+        with ExitStack() as tracking:
             if on_session is not None:
-                _ = registrations.enter_context(on_session(session))
+                _ = tracking.enter_context(on_session(session))
             if isinstance(session, AgySession):
                 await session.deliver_with_opening((input,), prepare=prepare)
             else:
@@ -738,7 +703,13 @@ async def _run_session(
         )
     finally:
         outcome = await _release_session(
-            session, outcome, expected, keep, submitted=submitted, codex_floor=codex_floor
+            session,
+            outcome,
+            expected,
+            keep,
+            registration,
+            submitted=submitted,
+            codex_floor=codex_floor,
         )
     return outcome
 
@@ -748,23 +719,31 @@ async def _release_session(
     outcome: HostHarnessOutcome,
     expected: str | None,
     keep: KeepClaude | None,
+    registration: ProcessSDKRegistration,
     *,
     submitted: bool,
     codex_floor: CodexRecordFloor | None,
 ) -> HostHarnessOutcome:
-    if _kept(session, outcome, keep):
+    if _kept(session, outcome, keep, registration):
         return outcome
     try:
         await session.close()
     except Exception as error:
         logger.opt(exception=error).warning("Owner harness shutdown failed")
         outcome = HostHarnessOutcome("unknown", expected, "provider shutdown failed")
+    finally:
+        registration.close()
     if submitted and session.close_isolated is not True:
         return HostHarnessOutcome("unknown", expected, "provider process isolation unconfirmed")
     return replace(outcome, codex_floor=codex_floor)
 
 
-def _kept(session: _Session, outcome: HostHarnessOutcome, keep: KeepClaude | None) -> bool:
+def _kept(
+    session: _Session,
+    outcome: HostHarnessOutcome,
+    keep: KeepClaude | None,
+    registration: ProcessSDKRegistration,
+) -> bool:
     if (
         keep is None
         or not isinstance(session, ClaudeSession)
@@ -773,7 +752,7 @@ def _kept(session: _Session, outcome: HostHarnessOutcome, keep: KeepClaude | Non
         or not session.background_work()
     ):
         return False
-    return keep(session, outcome.session_id)
+    return keep(session, outcome.session_id, registration)
 
 
 async def _capture_opened_codex(session: _Session, home: Path, expected: str) -> CodexRecordFloor:

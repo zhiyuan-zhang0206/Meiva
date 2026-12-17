@@ -1,6 +1,8 @@
 import asyncio
 import re
 import sys
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -28,10 +30,12 @@ from services.agent_runner.agent_host.invocation.external.host_harness import Ho
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnInput,
     HostTurnRecord,
     HostTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
 _STOPPED = "The host closed the Claude Code process of this session"
 _CLI = Path(__file__).parents[1] / "provider" / "tests" / "host_claude_cli.py"
@@ -171,3 +175,67 @@ async def test_closing_the_host_tells_the_agent_its_background_work_stopped(tmp_
             notice = await _next(executor, wake)
             assert notice.result is not None
             assert _STOPPED in await adapter.read_reply(AGENT, notice.result)
+
+
+class _Registrations:
+    """Records the SDK registrations the provider opens and closes, in order."""
+
+    def __init__(self) -> None:
+        self.events: list[tuple[str, int | None]] = []
+
+    def tools(self, _turn: HostTurnInput, config: HostHarnessConfig) -> HostToolLaunch:
+        python = Path(sys.executable)
+        return HostToolLaunch(
+            config.workspace / "sdk.sock",
+            python,
+            self._register,
+            may_identify=False,
+            may_send=False,
+        )
+
+    @contextmanager
+    def _register(self, pid: int | None) -> Generator[None]:
+        self.events.append(("open", pid))
+        try:
+            yield
+        finally:
+            self.events.append(("close", pid))
+
+
+async def test_the_sdk_registration_lives_as_long_as_the_kept_cli(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    host = root / "host"
+    host.mkdir()
+    wake = _Wake()
+    writes = _activate(host, wake)
+    config = _claude(root)
+    clock = system_clock()
+    registrations = _Registrations()
+    adapter = HostHarnessAdapter(
+        {AGENT: config}, writes, clock=clock, register_tools=registrations.tools
+    )
+    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+
+    def accept(text: str) -> None:
+        sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
+        _ = writes.accept(InboundRequest(AGENT, 0, sender, OperationKey(text), "chat", text))
+
+    async with asyncio.timeout(30), adapter.resident_scope():
+        accept("fixture background task")
+        first = await _next(executor, wake)
+        (pid,) = {int(line.split()[2]) for line in _launches(config)}
+        assert registrations.events == [("open", pid)], "the settled turn keeps the CLI's SDK"
+        accept("while it runs")
+        _ = await _next(executor, wake)
+        assert registrations.events == [("open", pid)], "a later input reuses the registration"
+
+        (_record_dir(config) / "release-background-fixture").touch()
+        _ = await _next(executor, wake)
+        while adapter.schedule_work(AGENT, first.generation) or psutil.pid_exists(pid):
+            await asyncio.sleep(0.05)
+        while len(registrations.events) % 2:
+            await asyncio.sleep(0.05)
+        assert registrations.events[:2] == [("open", pid), ("close", pid)]
+        opened = [event for kind, event in registrations.events if kind == "open"]
+        closed = [event for kind, event in registrations.events if kind == "close"]
+        assert opened == closed, "every CLI's registration closes with its process"

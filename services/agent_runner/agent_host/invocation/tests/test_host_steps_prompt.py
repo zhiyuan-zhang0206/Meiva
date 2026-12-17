@@ -31,10 +31,10 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalNode
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
-    HostToolLaunch,
     open_host_codex_session,
     provider_instructions,
 )
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
 _T0 = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 

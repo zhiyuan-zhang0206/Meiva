@@ -37,6 +37,7 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     ProviderReplyDrafts,
     VisibleDraft,
 )
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
@@ -124,6 +125,7 @@ class HostClaudeResidents:
         config: HostHarnessConfig,
         session: ClaudeSession,
         sid: str,
+        registration: ProcessSDKRegistration,
     ) -> bool:
         if self._tasks is None or agent in self._live:
             return False
@@ -133,6 +135,7 @@ class HostClaudeResidents:
             generation=generation,
             provider_home=config.provider_home,
             workspace=config.workspace,
+            registration=registration,
             report=partial(self._report, agent, generation),
             retire=partial(self._retire_own, agent),
             max_seconds=self._max_seconds,
