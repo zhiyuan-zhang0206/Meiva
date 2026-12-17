@@ -35,8 +35,7 @@ popover separates its unwindowed state above from its windowed `Usage` section
 below:
 
 - **Point-in-time section** (above the rule, never governed by a window picker):
-  Plugin-declared status cards (`contributions.ui.stats`,
-  such as provider balances and subscription quota windows).
+  Subscription balance cards (provider quota windows read from the node status).
 - **Windowed `Usage` section** (below the rule, headed by `Usage` and its own
   `WindowSelect` offering `5m` / `1h` / `6h` / `24h` / `3d` / `7d` / `30d`): a
   2-column grid (at most two cards per row) covering `Tokens`, `Cache hit`,

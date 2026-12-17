@@ -1931,105 +1931,6 @@
         "title": "ClusterPanel",
         "type": "object"
       },
-      "ClusterPluginSaved": {
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "restart_required": {
-            "title": "Restart Required",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "name",
-          "enabled",
-          "restart_required"
-        ],
-        "title": "ClusterPluginSaved",
-        "type": "object"
-      },
-      "ClusterPluginView": {
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "display_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Display Name"
-          },
-          "user_toggleable": {
-            "default": true,
-            "title": "User Toggleable",
-            "type": "boolean"
-          },
-          "category": {
-            "default": "extension",
-            "enum": [
-              "provider",
-              "builtin",
-              "extension"
-            ],
-            "title": "Category",
-            "type": "string"
-          },
-          "provider_kinds": {
-            "items": {
-              "enum": [
-                "llm",
-                "decision"
-              ],
-              "type": "string"
-            },
-            "title": "Provider Kinds",
-            "type": "array"
-          }
-        },
-        "required": [
-          "name",
-          "enabled",
-          "description"
-        ],
-        "title": "ClusterPluginView",
-        "type": "object"
-      },
-      "ClusterPluginsView": {
-        "properties": {
-          "plugins": {
-            "items": {
-              "$ref": "#/components/schemas/ClusterPluginView"
-            },
-            "title": "Plugins",
-            "type": "array"
-          }
-        },
-        "required": [
-          "plugins"
-        ],
-        "title": "ClusterPluginsView",
-        "type": "object"
-      },
       "ClusterStatus": {
         "properties": {
           "machine_name": {
@@ -3400,175 +3301,6 @@
         ],
         "title": "InterruptResult",
         "type": "string"
-      },
-      "InventoryAggregate": {
-        "description": "GET /api/inventory response — the cross-machine plugin + MCP matrix.\n\n`machines` is every machine name considered (the column set). `unreachable`\nis the subset whose inventory read timed out / failed (their cells are\nunknown). `plugins` / `mcp_servers` are the collapsed rows.",
-        "properties": {
-          "machines": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Machines",
-            "type": "array"
-          },
-          "unreachable": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Unreachable",
-            "type": "array"
-          },
-          "plugins": {
-            "items": {
-              "$ref": "#/components/schemas/InventoryItemAggregate"
-            },
-            "title": "Plugins",
-            "type": "array"
-          },
-          "mcp_servers": {
-            "items": {
-              "$ref": "#/components/schemas/InventoryItemAggregate"
-            },
-            "title": "Mcp Servers",
-            "type": "array"
-          }
-        },
-        "required": [
-          "machines",
-          "unreachable",
-          "plugins",
-          "mcp_servers"
-        ],
-        "title": "InventoryAggregate",
-        "type": "object"
-      },
-      "InventoryItemAggregate": {
-        "description": "One plugin or MCP server, collapsed across every reachable host.\n\n`kind` is \"plugin\" | \"mcp\". `hosts` maps each reachable machine name to its\nper-host state (a machine lacking this item -> present=False).",
-        "properties": {
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "description": {
-            "title": "Description",
-            "type": "string"
-          },
-          "hosts": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/InventoryItemHostState"
-            },
-            "title": "Hosts",
-            "type": "object"
-          }
-        },
-        "required": [
-          "name",
-          "kind",
-          "description",
-          "hosts"
-        ],
-        "title": "InventoryItemAggregate",
-        "type": "object"
-      },
-      "InventoryItemHostState": {
-        "description": "One plugin/MCP server's state on ONE host, in the cross-machine aggregate.\n\n`present` is False when the host doesn't have this plugin/server at all\n(installed elsewhere but not here) — the cell renders \"not installed\" and\noffers no toggle. When present, `enabled` is the effective state and\ncan_enable/reason are the host's read-time capability verdict (None = no gate).",
-        "properties": {
-          "present": {
-            "title": "Present",
-            "type": "boolean"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "can_enable": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Can Enable"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "present",
-          "enabled"
-        ],
-        "title": "InventoryItemHostState",
-        "type": "object"
-      },
-      "InventoryItemWriteResult": {
-        "description": "Per-item verdict of a PUT /api/inventory write (`ok` + reason when rejected).",
-        "properties": {
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "ok"
-        ],
-        "title": "InventoryItemWriteResult",
-        "type": "object"
-      },
-      "InventoryWriteResult": {
-        "description": "PUT /api/inventory response — per-item results + atomic `applied` flag.",
-        "properties": {
-          "applied": {
-            "title": "Applied",
-            "type": "boolean"
-          },
-          "plugin_results": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/InventoryItemWriteResult"
-            },
-            "title": "Plugin Results",
-            "type": "object"
-          },
-          "mcp_results": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/InventoryItemWriteResult"
-            },
-            "title": "Mcp Results",
-            "type": "object"
-          }
-        },
-        "required": [
-          "applied",
-          "plugin_results",
-          "mcp_results"
-        ],
-        "title": "InventoryWriteResult",
-        "type": "object"
       },
       "LiveGeneration": {
         "maximum": 9223372036854775807,
@@ -5358,77 +5090,6 @@
           "created_at"
         ],
         "title": "PendingInbound",
-        "type": "object"
-      },
-      "PluginStat": {
-        "description": "One declared status-panel card's current value (task #2911).\n\nThe declaration half (existence, label) arrives via\n`GET /api/ui/contributions` (`UiStatContribution`); this is the runtime\nhalf, keyed by `(plugin, id)` and joined against the declaration by the\nconsole. Values are NOT windowed: the window selector governs the\nconsole's own aggregates, while a usage meter's \"current\" is a\npoint-in-time fact and would be meaningless averaged over a horizon.\n\n`updated_at` is when the plugin last wrote the row — the console renders\nits age, so a refresh that stopped running cannot pass for a fresh value.",
-        "properties": {
-          "plugin": {
-            "title": "Plugin",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "value": {
-            "title": "Value",
-            "type": "string"
-          },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail"
-          },
-          "status": {
-            "enum": [
-              "ok",
-              "warn",
-              "error"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          },
-          "updated_by": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated By"
-          },
-          "resets": {
-            "items": {
-              "$ref": "#/components/schemas/StatReset"
-            },
-            "title": "Resets",
-            "type": "array"
-          }
-        },
-        "required": [
-          "plugin",
-          "id",
-          "value",
-          "detail",
-          "status",
-          "updated_at",
-          "updated_by"
-        ],
-        "title": "PluginStat",
         "type": "object"
       },
       "PublicationReadQueued": {
@@ -8514,28 +8175,6 @@
         "title": "StagedFile",
         "type": "object"
       },
-      "StatReset": {
-        "additionalProperties": false,
-        "properties": {
-          "label": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Label",
-            "type": "string"
-          },
-          "resets_at": {
-            "format": "date-time",
-            "title": "Resets At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "label",
-          "resets_at"
-        ],
-        "title": "StatReset",
-        "type": "object"
-      },
       "StatsAttention": {
         "description": "The user's own attention over the dashboard window, from the console's focus history and the user's chat messages. A look is one span of looking at one agent; a switch is a look at another agent within 10 minutes of the look before it, across tabs; a glance is a look under 30 seconds; quiet time is looking inside the configured quiet hours.",
         "properties": {
@@ -8610,7 +8249,7 @@
         "type": "object"
       },
       "StatsDashboard": {
-        "description": "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\nPoint-in-time fields (`working_count`, `alerts`, `plugin_stats`) report live cluster state.\nWindowed fields (`tokens`, cost slices, `attention`) aggregate over `applied_window_hours`.\n\n- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat and silenced or inhibited instances), the same answer as `/api/alerts/firing`; `state` says whether the counts are known.",
+        "description": "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\nPoint-in-time fields (`working_count`, `alerts`) report live cluster state.\nWindowed fields (`tokens`, cost slices, `attention`) aggregate over `applied_window_hours`.\n\n- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat and silenced or inhibited instances), the same answer as `/api/alerts/firing`; `state` says whether the counts are known.",
         "properties": {
           "working_count": {
             "minimum": 0,
@@ -8695,13 +8334,6 @@
           "alerts": {
             "$ref": "#/components/schemas/FiringAlerts"
           },
-          "plugin_stats": {
-            "items": {
-              "$ref": "#/components/schemas/PluginStat"
-            },
-            "title": "Plugin Stats",
-            "type": "array"
-          },
           "attention": {
             "$ref": "#/components/schemas/StatsAttention"
           },
@@ -8725,7 +8357,6 @@
           "cost_usd",
           "subscription_cost_usd",
           "alerts",
-          "plugin_stats",
           "attention"
         ],
         "title": "StatsDashboard",
@@ -9399,47 +9030,6 @@
           "every"
         ],
         "type": "string"
-      },
-      "UiContributionsResponse": {
-        "description": "Status-panel cards the cluster's enabled plugins declare.",
-        "properties": {
-          "stats": {
-            "items": {
-              "$ref": "#/components/schemas/UiStatContribution"
-            },
-            "title": "Stats",
-            "type": "array"
-          }
-        },
-        "required": [
-          "stats"
-        ],
-        "title": "UiContributionsResponse",
-        "type": "object"
-      },
-      "UiStatContribution": {
-        "description": "One status-panel card a plugin declares.\n\nDeclaration only: the card's existence and label. Its value is runtime\ndata keyed by `(plugin, id)` in `plugin_stats` (written by the plugin's own\nrefresh code, read through `GET /api/stats/dashboard`), and the panel joins\nthe two halves on `(plugin, id)`. A declared card with no value row is an\nexplicit empty state — a card can exist on a machine whose credentials do\nnot, which is the case this split exists to serve.",
-        "properties": {
-          "plugin": {
-            "title": "Plugin",
-            "type": "string"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          }
-        },
-        "required": [
-          "plugin",
-          "id",
-          "label"
-        ],
-        "title": "UiStatContribution",
-        "type": "object"
       },
       "UnitIdentity": {
         "additionalProperties": false,

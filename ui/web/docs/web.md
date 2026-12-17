@@ -53,13 +53,6 @@ event-driven local notifications) across the typed `window.__MEIVA_APP__` bridge
 (`src/components/app/bridge.ts`). The web console remains the universal body and
 the shell remains non-core. Node: [Meiva App](../../app/docs/app.md).
 
-## Plugin status card declarations
-
-The console reads plugin-declared status cards (`contributions.ui.stats`) from
-`GET /api/ui/contributions` and joins them against runtime `plugin_stats` rows
-in the sidebar Status popover. No plugin JavaScript, custom pages, nav icons, or
-theme packs enter the web console.
-
 ## Formatting
 
 No prettier: there is no dependency, config, or CI gate for it, and the tree was

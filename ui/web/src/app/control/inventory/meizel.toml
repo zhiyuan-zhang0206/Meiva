@@ -1,6 +1,0 @@
-exports = ["inventory-panel.tsx"]
-
-[uses]
-"_plugins.test.tsx" = ["inventory-panel.tsx"]
-"inventory-panel.test.tsx" = ["inventory-panel.tsx"]
-"inventory-panel.tsx" = ["_plugins.tsx"]

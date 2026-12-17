@@ -21,9 +21,8 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 /                             Chat view — sidebar + timeline + composer (homepage)
 /login                        Login page
 /control                      Compatibility route — opens `/` with the floating Settings modal (`SettingsModalHost`) at the requested `#hash` / `?schedule=<id>`
-                              Settings modal groups: Preferences (General), Manage (Schedules/Skills/Plugins/MCP), System (Status/Advanced/Guide/App). Only the selected category mounts; zero background polling when closed.
-                              Section components remain reachable as bare routes: control/{guide,config,display,schedules,inventory,skills,status}/page.tsx
-                              inventory/page.tsx exports PluginsInventory/McpInventory (shared /api/inventory query) as Plugins+MCP sections
+                              Settings modal groups: Preferences (General), Manage (Schedules/Skills), System (Status/Advanced/Guide/App). Only the selected category mounts; zero background polling when closed.
+                              Section components remain reachable as bare routes: control/{guide,config,display,schedules,skills,status}/page.tsx
 /control#skills               Installed skills read-only table: name/layer origin (core=repo|plugin|machine=user|untracked)/enabled/local drift (GET /api/skills, single-machine gateway local read)
 ```
 

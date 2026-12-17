@@ -24,7 +24,6 @@ beforeEach(() => {
   useStore.setState({ settingsModal: { open: false, anchor: "config", scheduleId: null } });
   transport.getFiringAlerts.mockImplementation(() => new Promise(() => undefined));
   transport.getStatsDashboard.mockImplementation(() => new Promise(() => undefined));
-  transport.getUiContributions.mockImplementation(() => Promise.resolve({ stats: [] }));
 });
 
 

@@ -1,4 +1,4 @@
-exports = ["agents", "auth", "browser", "composer", "context", "contracts", "focus", "fold", "format", "harness", "input", "inspector", "layout", "markdown", "notifications", "plugins", "state", "telemetry", "timeline", "transport"]
+exports = ["agents", "auth", "browser", "composer", "context", "contracts", "focus", "fold", "format", "harness", "input", "inspector", "layout", "markdown", "notifications", "state", "telemetry", "timeline", "transport"]
 
 [uses]
 "browser" = ["contracts"]
@@ -14,7 +14,6 @@ exports = ["agents", "auth", "browser", "composer", "context", "contracts", "foc
 "inspector" = ["agents", "browser", "contracts", "layout", "state", "transport"]
 "layout" = ["browser", "contracts", "fold"]
 "notifications" = ["agents", "contracts", "fold", "state", "transport"]
-"plugins" = ["contracts", "transport"]
 "state" = ["contracts", "telemetry", "transport"]
 "telemetry" = ["browser", "transport"]
 "timeline" = ["agents", "contracts", "fold", "layout", "transport"]

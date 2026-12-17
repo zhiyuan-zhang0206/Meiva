@@ -15,11 +15,7 @@ import type {
   CompactAgentResponse,
   ConfigView,
   ConfigWriteResult,
-  ClusterPluginsView,
-  ClusterPluginSaved,
   InterruptAgentResponse,
-  InventoryAggregate,
-  InventoryWriteResult,
   MemoryNoteResponse,
   ModelsResponse,
   ResolvedConfigView,
@@ -42,14 +38,13 @@ import type {
   StatsDashboard,
   SystemStatus,
   ToUserDocument,
-  UiContributionsResponse,
   UserSettingListResponse,
   UserSettingRow,
   WorkspaceDirListing,
   WorkspaceFileResponse,
 } from "../../contracts/types";
 import { toUserPath } from "./routes/agent-routes";
-import { configPath, harnessAvailabilityPath, inventoryPath, resolvedConfigPath, settingPath } from "./routes/config-routes";
+import { configPath, harnessAvailabilityPath, resolvedConfigPath, settingPath } from "./routes/config-routes";
 import { memoryNotePath } from "./routes/control-routes";
 import type { Http } from "./http";
 import { keyedJson, keyedPost, patchJson, postInit, postJson, putJson } from "./plans";
@@ -163,26 +158,6 @@ export function createControlApi(http: Http) {
         .then(http.rawJson<ConfigWriteResult>);
     },
 
-    getPlugins: (): Promise<ClusterPluginsView> => {
-      return f("/api/plugins").then(ok<ClusterPluginsView>);
-    },
-
-    putPluginEnabled: (name: string, enabled: boolean): Promise<ClusterPluginSaved> => {
-      return f("/api/plugins", putJson({ name, enabled })).then(ok<ClusterPluginSaved>);
-    },
-
-    getInventory: (): Promise<InventoryAggregate> => {
-      return f("/api/inventory").then(ok<InventoryAggregate>);
-    },
-
-    putInventory(
-      body: { plugins?: Record<string, boolean>; mcp_servers?: Record<string, boolean> },
-      machine: string,
-    ): Promise<InventoryWriteResult> {
-      return Promise.resolve().then(() => f(inventoryPath(machine), putJson(body)))
-        .then(http.rawJson<InventoryWriteResult>);
-    },
-
     getSkills: (): Promise<SkillsView> => {
       return f("/api/skills").then(ok<SkillsView>);
     },
@@ -249,10 +224,6 @@ export function createControlApi(http: Http) {
 
     putSetting: (key: string, value: unknown): Promise<UserSettingRow> => {
       return f(settingPath(key), putJson({ value })).then(ok<UserSettingRow>);
-    },
-
-    getUiContributions: (): Promise<UiContributionsResponse> => {
-      return f("/api/ui/contributions").then(ok<UiContributionsResponse>);
     },
 
     getUserMessages: (agent: number | string, signal?: AbortSignal, pending = false): Promise<UserMessageFeed> =>

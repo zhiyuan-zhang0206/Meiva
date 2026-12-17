@@ -12,8 +12,6 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from base.host.env.dotenv_boot import load_meiva_env
-
 __all__ = ["apply_process_timezone", "boot_process_environment", "enter_scratch_home"]
 
 
@@ -50,6 +48,9 @@ def apply_process_timezone(name: str | None) -> None:
 # Children inherit the loaded environment, as they inherited it from the configuration owner this
 # replaces. An invalid timezone name is left to the `GeneralSettings` validation the root runs.
 def boot_process_environment(home: Path) -> dict[str, str]:
+    # Imported here: `enter_scratch_home` is used by stdlib-only CI scripts that lack python-dotenv.
+    from base.host.env.dotenv_boot import load_meiva_env
+
     _ = load_meiva_env(os.environ, home=home)
     apply_process_timezone(os.environ.get("MEIVA_TIMEZONE") or None)
     return {**os.environ, "MEIVA_HOME": str(home)}

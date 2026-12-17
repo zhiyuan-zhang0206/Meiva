@@ -353,8 +353,6 @@ OpKind = Literal[
     "config_read",
     "config_write",
     "config_audit_read",
-    "inventory_read",
-    "inventory_write",
     "shell_probe",
     "shell_counts",
     "shell_kill",
@@ -421,8 +419,8 @@ class ReleaseAgentResponse(BaseModel):
 
 class FieldWriteResult(BaseModel):
     """One field/item's write verdict: `ok`, plus a human `reason` when rejected.
-    Shared by config field results and inventory plugin/MCP results. The gateway
-    keeps its own frontend-facing ConfigFieldWriteResult / InventoryItemWriteResult
+    Used by config field results. The gateway
+    keeps its own frontend-facing ConfigFieldWriteResult
     (structurally identical) so the OpenAPI schema the frontend consumes is
     unchanged; this is the wire-side twin the ops functions build."""
 
