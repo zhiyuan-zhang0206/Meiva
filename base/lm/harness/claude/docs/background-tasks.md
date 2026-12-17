@@ -87,3 +87,27 @@ counting a few minutes after its due time and a recurring cron at `CronDelete` o
 seven-day expiry; `CronList` replaces the cron set when it is in the stream. While any of
 this is pending, the host keeps the session out of the idle TTL
 ([background work](../../docs/background-work.md)).
+
+## Outliving a host turn
+
+An agent-host turn opens a Claude session, runs one turn and closes it, and `close()` stops every
+task above. A turn that completes with `background_work()` still non-empty therefore keeps its session
+open instead (`HostClaudeResident` in
+`services/agent_runner/agent_host/invocation/provider/claude_resident.py`, owned by the agent's
+`HostClaudeResidents` in `external/host_claude_resident.py`):
+
+- **Reports.** The CLI's own turn over a finished task (above) is answered inside the process and
+  nobody else saw it. Its text is written to the agent's inbox as a `system` chat input that says
+  what the session already answered, so the agent's next foreground turn tells the user what matters.
+  A report the CLI did not answer within `ANSWER_WAIT_SECONDS` reaches the same path through
+  `route_unsolicited`. The operation key is the session id, the record offset and a digest of the
+  text, so a retried write is a duplicate, not a second input.
+- **Inputs meanwhile.** A foreground input for the same agent generation and session is delivered to
+  the kept process, after any turn the CLI is running by itself, and proved from the record floor
+  captured before the delivery, like any other host turn. When the kept process cannot take it, it is
+  closed and the input starts a fresh process on the same session.
+- **End.** The session closes when the CLI reports no background work and no turn is open, after
+  `RESIDENT_MAX_SECONDS` (6 h), when the agent stops being writable here or changes generation, and when
+  the host retires or closes the agent. While it is open its items are the agent's schedule work.
+- **Limit.** Host SDK tools are registered per turn for the turn's running claim, so background work
+  that outlives its turn cannot call `meiva.*`; it can still use the CLI's own tools and files.

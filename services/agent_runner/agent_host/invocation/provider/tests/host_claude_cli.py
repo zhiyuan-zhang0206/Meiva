@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic, sleep
@@ -23,9 +24,13 @@ def _decode(line: str) -> dict[str, object]:
     return value
 
 
+_STDOUT = threading.Lock()
+
+
 def _emit(value: dict[str, object]) -> None:
-    _ = sys.stdout.write(json.dumps(value) + "\n")
-    _ = sys.stdout.flush()
+    with _STDOUT:
+        _ = sys.stdout.write(json.dumps(value) + "\n")
+        _ = sys.stdout.flush()
 
 
 def _session() -> tuple[str, bool]:
@@ -413,22 +418,7 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
         raise SystemExit(3)
     if prompt == "wait":
         return
-    if "\n\n" in prompt:
-        answer = {
-            "render public fixture": "MEIVA_DISPLAY_TO_USER\npublic fixture reply",
-            "render private fixture": "MEIVA_HIDE_FROM_USER\nprivate fixture reply",
-            "render unmarked fixture": "unmarked fixture reply",
-        }.get(prompt.rsplit("\n\n", 1)[-1], answer)
-    answer = _reply_with_file_link(prompt) or answer
-    if prompt.startswith("sdk send to "):
-        answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
-    if prompt in {"fixture ask user", "fixture stream reply"}:
-        answer = _fixture_response(prompt, record, session, key)
-    _emit_rate_limits(prompt, session)
-    if prompt == "check provider environment":
-        answer = _environment_reply()
-    if prompt == "read fixture permission mode":
-        answer = _permission_reply()
+    answer = _fixture_answer(prompt, answer, record, common, session, key)
     stop_parent = (
         _work_fixture(record, common, key, prompt)
         if prompt in {"fixture work step", "fixture legacy work", "fixture long work"}
@@ -470,6 +460,94 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     )
 
     _revive_fixture(deferred, record, session)
+
+
+def _fixture_answer(
+    prompt: str, answer: str, record: Path, common: dict[str, object], session: str, key: str
+) -> str:
+    if "\n\n" in prompt:
+        answer = {
+            "render public fixture": "MEIVA_DISPLAY_TO_USER\npublic fixture reply",
+            "render private fixture": "MEIVA_HIDE_FROM_USER\nprivate fixture reply",
+            "render unmarked fixture": "unmarked fixture reply",
+        }.get(prompt.rsplit("\n\n", 1)[-1], answer)
+    answer = _reply_with_file_link(prompt) or answer
+    if prompt.startswith("sdk send to "):
+        answer = _sdk_roundtrip(prompt.removeprefix("sdk send to "))
+    if prompt in {"fixture ask user", "fixture stream reply"}:
+        answer = _fixture_response(prompt, record, session, key)
+    _emit_rate_limits(prompt, session)
+    if prompt == "fixture background task":
+        _start_background_task(record, common, session)
+    if prompt == "check provider environment":
+        answer = _environment_reply()
+    if prompt == "read fixture permission mode":
+        answer = _permission_reply()
+    return answer
+
+
+def _start_background_task(record: Path, common: dict[str, object], session: str) -> None:
+    task = {"task_id": "task-fixture", "session_id": session}
+    _emit(
+        dict(
+            task,
+            type="system",
+            subtype="task_started",
+            description="fixture sub-agent",
+            uuid="task-started-fixture",
+            task_type="local_agent",
+        )
+    )
+
+    def finish() -> None:
+        release = record.parent / "release-background-fixture"
+        deadline = monotonic() + 30
+        while not release.is_file():
+            if monotonic() >= deadline:
+                return
+            sleep(0.01)
+        _emit(dict(task, type="system", subtype="task_updated", patch={"status": "completed"}))
+        _emit(
+            dict(
+                task,
+                type="system",
+                subtype="task_notification",
+                status="completed",
+                output_file="/tasks/task-fixture.output",
+                summary="fixture sub-agent finished",
+                uuid="task-notification-fixture",
+            )
+        )
+        _emit({"type": "system", "subtype": "init", "session_id": session, "cwd": str(Path.cwd())})
+        answer = "background fixture done"
+        message = {
+            "role": "assistant",
+            "id": "msg-background-fixture",
+            "model": "claude-sonnet-5-5",
+            "stop_reason": "end_turn",
+            "content": [{"type": "text", "text": answer}],
+        }
+        parent, _ = _previous_turns(record)
+        row = dict(common, type="assistant", uuid="background-fixture", parentUuid=parent)
+        _append(record, dict(row, message=message, timestamp=datetime.now(UTC).isoformat()))
+        _emit({"type": "assistant", "message": message, "session_id": session})
+        _emit(
+            {
+                "type": "result",
+                "subtype": "success",
+                "duration_ms": 1,
+                "duration_api_ms": 1,
+                "is_error": False,
+                "num_turns": 1,
+                "session_id": session,
+                "result": answer,
+                "stop_reason": "end_turn",
+                "usage": {},
+                "origin": {"kind": "task-notification", "producer": "session-task"},
+            }
+        )
+
+    threading.Thread(target=finish, daemon=True).start()
 
 
 def _revive_fixture(deferred: dict[str, object] | None, record: Path, session: str) -> None:
