@@ -28,7 +28,6 @@ from functools import lru_cache
 from typing import Literal
 
 from base.host.env.agent_env import (
-    AGENT_BIRTH_CONFIG_ENV,
     AGENT_CONFIG_OVERLAY_ENV,
 )
 from base.host.env.agent_env import (
@@ -123,14 +122,13 @@ SERVICE_PLUGIN_CONFIG_ENV = "MEIVA_SERVICE_PLUGIN_CONFIG"
 REDIS_PASSWORD_ENV = "MEIVA_REDIS_PASSWORD"  # noqa: S105 — env key, not a credential
 
 # Non-Settings guide keys an agent process needs before Settings: the TLS bundle
-# for the config fetch on corp-MITM hosts, plus the two JSON carriers above, all
+# for the config fetch on corp-MITM hosts, plus the JSON carriers above, all
 # passthrough rows.
 _GUIDE_PASSTHROUGH_KEYS = frozenset(
     {
         "SSL_CERT_FILE",
         "REQUESTS_CA_BUNDLE",
         AGENT_CONFIG_OVERLAY_ENV,
-        AGENT_BIRTH_CONFIG_ENV,
         PLUGIN_CLUSTER_CONFIG_ENV,
     }
 )

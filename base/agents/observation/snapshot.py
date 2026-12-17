@@ -7,9 +7,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import datetime
-from typing import TypeGuard
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -25,7 +23,6 @@ from base.api_contracts.agent_contract import (
     LivenessState,
 )
 from base.api_contracts.question import QuestionSpec
-from base.lm.catalog import ModelCatalog
 
 
 # meiva:note
@@ -117,90 +114,3 @@ class AgentSnapshot(BaseModel):
     # nothing automatic wakes it, and a new chat or an operator restart resumes it.
     permanent_reject_streak: int = 0
     last_permanent_reject_reason: str | None = None
-
-
-def _is_config_map(value: object) -> TypeGuard[Mapping[str, object]]:
-    return isinstance(value, Mapping)
-
-
-# meiva:note
-# A stored configuration map (`config_overlay` / `birth_config`, jsonb): None when unset,
-# otherwise a mapping; anything else is corrupt stored configuration.
-def _config_map(value: object, name: str) -> Mapping[str, object] | None:
-    if value is None:
-        return None
-    if not _is_config_map(value):
-        raise ValueError(f"{name} must be a configuration map")
-    return value
-
-
-# meiva:note
-# An agent's merged pin map (`config_overlay` over `birth_config`), read the way the agent host
-# reads it: an `llm_model` that is not a model name is corrupt stored configuration and fails the
-# read, never reading as an unpinned agent.
-def _pins_of(config_overlay: object, birth_config: object) -> dict[str, object]:
-    from base.config.agent_pins import resolve_agent_config_pins
-
-    overlay = _config_map(config_overlay, "config_overlay")
-    if overlay is not None and "llm_model" in overlay and not isinstance(overlay["llm_model"], str):
-        raise ValueError("config_overlay.llm_model must be a model name")
-    birth = _config_map(birth_config, "birth_config")
-    if birth is not None and "llm_model" in birth and not isinstance(birth["llm_model"], str):
-        raise ValueError("birth_config.llm_model must be a model name")
-    return resolve_agent_config_pins(overlay, birth)
-
-
-# meiva:link base/agents/observation/README.md
-def agent_supports_vision(
-    config_overlay: object,
-    birth_config: object,
-    *,
-    catalog: ModelCatalog | None,
-) -> bool | None:
-    from base.lm.factory import model_supports_vision
-
-    pins = _pins_of(config_overlay, birth_config)
-    if catalog is None:
-        return None
-    model = _model_of_pins(pins, catalog=catalog)
-    return None if model is None else model_supports_vision(model, catalog=catalog)
-
-
-# meiva:note
-# The model and reasoning effort an agent's own calls run with, resolved the way its host
-# resolves them: a withdrawn model id reads as its registered fallback, and an unpinned effort
-# reads as that model's own default rather than a blank — the two facts a reader checks before
-# judging a row's behaviour. A subscription harness agent stores the selection its launch probe
-# settled, so the same pins answer for it. Both are unknown (`None`) when the model catalog is
-# unavailable: the card then says nothing rather than guessing a model.
-# meiva:link base/agents/observation/README.md
-def agent_model_and_effort(
-    config_overlay: object,
-    birth_config: object,
-    *,
-    catalog: ModelCatalog | None,
-) -> tuple[str | None, str | None]:
-    from base.lm.registry import resolve_setting
-
-    if catalog is None:
-        return None, None
-    pins = _pins_of(config_overlay, birth_config)
-    model = _model_of_pins(pins, catalog=catalog)
-    if model is None:
-        return None, None
-    effort = resolve_setting(
-        "reasoning_effort",
-        model=model,
-        models=catalog.models,
-        explicit=pins.get("reasoning_effort"),
-    )
-    return model, effort or None
-
-
-def _model_of_pins(pins: Mapping[str, object], *, catalog: ModelCatalog) -> str | None:
-    from base.lm.registry import resolve_available_model
-
-    pinned = pins.get("llm_model")
-    if not isinstance(pinned, str) or not pinned.strip():
-        return None
-    return resolve_available_model(pinned, models=catalog.models)

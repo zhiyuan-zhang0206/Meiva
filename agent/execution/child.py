@@ -123,61 +123,50 @@ def _arm_watchdog(timeout_s: float) -> None:
     timer.start()
 
 
-def pop_overlay_env() -> tuple[dict[str, object] | None, dict[str, object] | None]:
+def pop_overlay_env() -> dict[str, object] | None:
     import json as _json
 
-    from base.host.env.agent_env import AGENT_BIRTH_CONFIG_ENV, AGENT_CONFIG_OVERLAY_ENV
+    from base.host.env.agent_env import AGENT_CONFIG_OVERLAY_ENV
 
-    maps: dict[str, dict[str, object] | None] = {}
-    for env_name in (AGENT_BIRTH_CONFIG_ENV, AGENT_CONFIG_OVERLAY_ENV):
-        raw = os.environ.pop(env_name, "")
-        if not raw:
-            maps[env_name] = None
-            continue
-        value = object_of(_json.loads, raw)
-        if not is_object_dict(value):
-            raise TypeError(f"{env_name} must be a JSON object, got {type(value).__name__}")
-        maps[env_name] = value
-    return (
-        maps[AGENT_BIRTH_CONFIG_ENV],
-        maps[AGENT_CONFIG_OVERLAY_ENV],
-    )
+    raw = os.environ.pop(AGENT_CONFIG_OVERLAY_ENV, "")
+    if not raw:
+        return None
+    value = object_of(_json.loads, raw)
+    if not is_object_dict(value):
+        raise TypeError(
+            f"{AGENT_CONFIG_OVERLAY_ENV} must be a JSON object, got {type(value).__name__}"
+        )
+    return value
 
 
 def apply_framework_overlay(
-    birth: dict[str, object] | None,
     overlay: dict[str, object] | None,
     *,
     config: _FieldSetter,
     home: Path,
 ) -> bool:
-    applied = False
-    for value in (birth, overlay):
-        if value:
-            from pydantic import ValidationError
+    if not overlay:
+        return False
+    from pydantic import ValidationError
 
-            from base.packages.plugins.config_registration import plan_config_overlay
-            from base.packages.plugins.plugin_errors import InvalidConfigOverlay
+    from base.packages.plugins.config_registration import plan_config_overlay
+    from base.packages.plugins.plugin_errors import InvalidConfigOverlay
 
-            for field, field_value in plan_config_overlay(value, home=home).framework_fields:
-                try:
-                    config.set_field(field, field_value)
-                except ValidationError as error:
-                    raise InvalidConfigOverlay(
-                        f"overlay field type validation failed (framework): {error}"
-                    ) from error
-            applied = True
-    return applied
+    for field, field_value in plan_config_overlay(overlay, home=home).framework_fields:
+        try:
+            config.set_field(field, field_value)
+        except ValidationError as error:
+            raise InvalidConfigOverlay(
+                f"overlay field type validation failed (framework): {error}"
+            ) from error
+    return True
 
 
-def apply_plugin_overlay(
-    birth: dict[str, object] | None, overlay: dict[str, object] | None
-) -> None:
-    for value in (birth, overlay):
-        if value:
-            from meiva.sdk_surface import install
+def apply_plugin_overlay(overlay: dict[str, object] | None) -> None:
+    if overlay:
+        from meiva.sdk_surface import install
 
-            install.apply_config_overlay(value)
+        install.apply_config_overlay(overlay)
 
 
 # meiva:note
@@ -511,15 +500,15 @@ def run_child(
     request = read_request(Path(request_path))
     payload = ResultPayload(kind="done")
 
-    birth, overlay = pop_overlay_env()
+    overlay = pop_overlay_env()
     from meiva.sdk_surface import process_context
 
-    model = (overlay or {}).get("llm_model", (birth or {}).get("llm_model"))
+    model = (overlay or {}).get("llm_model")
     process_context.bind_context(
         _request_context(request, home=home, config=config, context=context, model=model)
     )
 
-    framework_overlay_applied = apply_framework_overlay(birth, overlay, config=config, home=home)
+    framework_overlay_applied = apply_framework_overlay(overlay, config=config, home=home)
     import meiva
 
     init_logger(
@@ -535,7 +524,7 @@ def run_child(
     initialize_context(meiva.context, config=config, clients=meiva.context.clients)
     from meiva.sdk_surface import settings as sdk_settings
 
-    apply_plugin_overlay(birth, overlay)
+    apply_plugin_overlay(overlay)
 
     def read_agent_default(_domain: str, field: str) -> object:
         return sdk_settings.config_authority().service_field_value(field)
