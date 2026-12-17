@@ -5,6 +5,8 @@ Select affected test files and their contract consumers; a changed `base/` modul
 can break assertions in host, ops or service tests. Use
 `.venv/bin/python scripts/audit/where_used.py <module-or-symbol>` to find them.
 Full backend, frontend and e2e verification runs in CI.
+Before merging, run the [pre-merge structure gate](../contributing.md#local-checks-before-a-push)
+on the rebased tip: both the default and the `--hook-stage manual` pre-commit stages.
 
 ## Environment
 

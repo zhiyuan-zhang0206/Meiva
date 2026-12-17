@@ -100,6 +100,23 @@ Four layers check a change, each in one place, and none repeats another:
 4. **CI** is the gate: the full test matrix, whole-tree BasedPyright and every required check run
    there, and a merge waits for them.
 
+**The pre-merge structure gate.** The default pre-commit stage does not run
+`lint-code-structure` (file and function line caps, directory entry caps, complexity
+ceiling) or the full `meizel` check: they sit in the `manual` stage, which CI's
+`backend structure` job runs on every non-PR event. A change that passed only the default
+stage can still turn `main` red. On the tip rebased onto the current `origin/main`, run
+both stages and read the result before you merge:
+
+```bash
+env -u VIRTUAL_ENV uv run pre-commit run --all-files
+env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual --all-files
+```
+
+These are the two commands the CI step runs (`.github/workflows/ci.yml`, "Run pre-commit
+structural gates"); no wrapper script exists. CI skips the hooks it runs elsewhere (ruff,
+BasedPyright, the codegen freshness checks); a local run executes them too. On a shared
+host prefix both with `nice -n 19`.
+
 There is no receipt to produce and none to paste into the description. `scripts/hooks/diff_checks.py`,
 which printed a `diff-checks/v1` receipt and which the merge gate once required, was removed on
 2026-11-26: it repeated what layers 1, 2 and 4 already run, started BasedPyright
