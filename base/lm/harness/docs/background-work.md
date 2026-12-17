@@ -23,8 +23,7 @@ their own owner paths ([host turn](host-turn.md)).
 
 | Cause | Code |
 |---|---|
-| Idle TTL (`EXTERNAL_IDLE_TTL_SECONDS`, 14,400 s), skipped while the CLI holds work | `evictions`, run by `HostClaudeResidents.sweep` on the host's periodic resident monitor and after a resident opens |
-| Size bound (`RESIDENT_LIMIT`, 32): idle residents first, those holding work last | same function |
+| Idle TTL (`EXTERNAL_IDLE_TTL_SECONDS`, 1,800 s) for a resident in no turn whose CLI holds no work (tasks, monitors, pending timers); the close is the CLI's stdin EOF, then terminate after a grace | `evictions`, run by `HostClaudeResidents.sweep` on the host's periodic resident monitor and after a resident opens |
 | The CLI shape changes (configuration, model, tools, harness switch) | `HostClaudeResidents.run` retires a resident whose identity differs; a runtime override retires the agent first |
 | The agent is no longer writable here at the resident's generation (transfer, freeze) | `HostClaudeResidents.quiesce` |
 | A turn ends other than completed or interrupted, or is cancelled by host shutdown after its input reached the CLI | `HostClaudeResidents.run` |
@@ -54,29 +53,11 @@ through `holds_background_work(runtime)`. That inventory governs settled
 resident sessions. An open foreground invocation uses its own
 [stall and EOF evidence](../../../../agent/graph/docs/harness-foreground.md#halted-turns).
 
-The host applies the inventory as follows.
-
-- a runtime holding work is exempt from the idle TTL;
-- the size bound evicts idle runtimes first; only when nothing idle is left does it take a
-  runtime holding work, least recently used first, and logs
-  `harness_background_work_evicted` — that agent is told what was lost (below);
-- `/stats` of the host reports `kept_alive_sessions`, the number of cached runtimes kept
-  only for this reason.
-
-## Cache bounds
-
-| Setting | Default | Rationale |
-|---|---:|---|
-| `MEIVA_HOST_AGENT_IDLE_TTL_SECONDS` | 900 s (15 minutes) | Reclaims lightweight native runtime state on quiet runners. |
-| `MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS` | 14,400 s (4 hours) | Keeps external CLIs warm across normal conversation gaps, avoiding process startup and history replay on the next turn. The shared LRU size bound and background-work protection still apply. |
-| `MEIVA_HOST_AGENT_CACHE_SIZE` | 32 | Bounds retained runtimes across both classes. In-flight turns can temporarily exceed the bound. |
-
-Both TTLs accept finite, nonnegative seconds. A zero TTL makes a runtime eligible for age
-eviction once its idle age is positive.
-
-Deployments that previously set `MEIVA_HOST_AGENT_IDLE_TTL_SECONDS` for external
-harnesses should explicitly set `MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS`
-if those harnesses need a value other than the default four hours.
+A Claude resident holding work is exempt from the idle TTL. There is no count cap, so
+no resident is closed to make room for another; a turn the CLI began itself, or one of its
+reports, counts as use and restarts the idle clock. Instead of a cap, the sweep logs each resident
+CLI's memory (the resident set of its process tree) at most every `MEMORY_RECORD_SECONDS`
+(600 s).
 
 ## What each adapter can see
 
