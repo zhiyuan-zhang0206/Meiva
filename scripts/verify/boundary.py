@@ -29,7 +29,6 @@ from base.host.boundary.untyped import object_of
 # telemetry export, and the scripted model scenario in place of a provider. No key of
 # any kind: nothing secret enters a boundary.
 PROFILE = {
-    "MEIVA_PROVISION_BUILTIN_SCHEDULES": "0",
     "MEIVA_BROWSER_ENABLED": "0",
     "MEIVA_MEMORY_KEEP_LOCAL": "1",
     "MEIVA_CROSS_MACHINE_TRANSFER_BACKEND": "none",

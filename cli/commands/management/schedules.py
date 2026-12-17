@@ -109,7 +109,7 @@ def print_schedule(entry: HostScheduleEntry) -> None:
     print(f"  name:        {entry.name}")
     if entry.description:
         print(f"  description: {entry.description}")
-    print(f"  command:     {entry.command}")
+    print(f"  action:      {entry.action}")
     print(f"  enabled:     {entry.enabled}")
     print(f"  status:      {entry.status}  ({_STATUS_NOTE})")
     if entry.last_error:
@@ -117,13 +117,7 @@ def print_schedule(entry: HostScheduleEntry) -> None:
     print(f"  trigger:     {_trigger(entry)}")
     if entry.next_launch_at:
         print(f"  next:        {entry.next_launch_at.isoformat()}")
-    print(f"  machine:     {entry.machine}")
-    if entry.plugin_name:
-        print(f"  plugin:      {entry.plugin_name}")
-    placement = entry.placement_status
-    if entry.placement_reason:
-        placement += f" ({entry.placement_reason})"
-    print(f"  placement:   {placement}")
+    print(f"  host:        {entry.host}")
 
 
 # The last line of an error (a traceback's exception line), bounded for one table cell.

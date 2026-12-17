@@ -8,7 +8,6 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 from base.agents.observation.evidence import AgentObservation
 from base.agents.observation.roster import MeivaWorker
 from base.api_contracts.agent_contract import Harness, LivenessState
-from base.api_contracts.web.placement import PlacementStatus
 from base.api_contracts.web.statistics import AgentCost, StatsWindowHours
 
 
@@ -30,8 +29,6 @@ class InspectorScheduleInfo(BaseModel):
     host_agent_id: int | None = None
     created_by_agent_id: int | None = None
     machine: str
-    placement_status: PlacementStatus = "ok"
-    placement_reason: str | None = None
 
 
 class BackgroundTask(BaseModel):

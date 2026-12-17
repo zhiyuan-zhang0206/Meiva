@@ -18,23 +18,6 @@ _SCHEDULE_RESTART_METADATA: dict[str, JsonValue] = {
 
 
 class GatewaySettings(EnvSettings):
-    provision_builtin_schedules: bool = Field(
-        title="Provision built-in schedules",
-        default=True,
-        alias="MEIVA_PROVISION_BUILTIN_SCHEDULES",
-        description=(
-            "Create missing built-in schedules, and resync the script of drifted ones to the "
-            "repo template, when the schedule-manager starts. Disable for an unseeded "
-            "cluster; existing schedules stay as they are and explicit provisioning still works."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     gateway_port: int = Field(
         title="Gateway port",
         default=8000,

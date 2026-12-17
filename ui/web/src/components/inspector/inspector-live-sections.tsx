@@ -49,11 +49,7 @@ function formatCronFrequency(expr: string | null | undefined): string {
   return expr.trim();
 }
 
-type ScheduleRow = Omit<InspectorScheduleInfo, "placement_status"> & {
-  placement_status?: InspectorScheduleInfo["placement_status"];
-};
-
-function formatScheduleFrequency(schedule: ScheduleRow): string {
+function formatScheduleFrequency(schedule: InspectorScheduleInfo): string {
   if (schedule.trigger_kind === "at") return "once";
   if (schedule.trigger_kind === "every" && schedule.interval_seconds != null) {
     return `every ${formatInterval(schedule.interval_seconds)}`;
@@ -64,7 +60,7 @@ function formatScheduleFrequency(schedule: ScheduleRow): string {
   return schedule.trigger_kind;
 }
 
-function scheduleTriggerLabel(schedule: ScheduleRow): string {
+function scheduleTriggerLabel(schedule: InspectorScheduleInfo): string {
   if (schedule.trigger_kind === "cron" && schedule.cron_expr) {
     return `cron ${schedule.cron_expr}`;
   }
@@ -78,7 +74,7 @@ function scheduleTriggerLabel(schedule: ScheduleRow): string {
 }
 
 export function SchedulesSection({ schedules }: {
-  schedules: readonly ScheduleRow[] | undefined;
+  schedules: readonly InspectorScheduleInfo[] | undefined;
 }) {
   const now = useNow(1_000, useWallNow());
   const t = useTranslations("inspector");
@@ -112,7 +108,7 @@ function ScheduleItemRow({
   now,
   formatAbsolute,
 }: {
-  schedule: ScheduleRow;
+  schedule: InspectorScheduleInfo;
   now: Date;
   formatAbsolute: (instant: string) => string;
 }) {
@@ -120,19 +116,13 @@ function ScheduleItemRow({
   const isHarness = schedule.source === "harness";
   const running = schedule.status === "running";
   const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");
-  const hostOffline = schedule.enabled && schedule.placement_status != null && schedule.placement_status !== "ok";
-  const next = schedule.enabled && !hostOffline ? schedule.next_launch_at : null;
-  const rightLabel = !schedule.enabled
-    ? t("scheduleStatusPaused")
-    : hostOffline
-      ? t("scheduleStatusHostOffline")
-      : formatScheduleFrequency(schedule);
+  const next = schedule.enabled ? schedule.next_launch_at : null;
+  const rightLabel = !schedule.enabled ? t("scheduleStatusPaused") : formatScheduleFrequency(schedule);
   const tooltipParts = [
     schedule.name,
     scheduleTriggerLabel(schedule),
     schedule.machine,
   ];
-  if (hostOffline && schedule.placement_reason) tooltipParts.push(schedule.placement_reason);
   if (isHarness) tooltipParts.push(t("harnessSessionScope", { harness: harnessName }));
   const tooltip = tooltipParts.join(" · ");
 
@@ -154,12 +144,7 @@ function ScheduleItemRow({
             {harnessName}
           </span>
         ) : null}
-        <span
-          className={cn(
-            "ml-auto shrink-0 tabular-nums",
-            hostOffline ? "text-destructive" : "text-muted-foreground",
-          )}
-        >
+        <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
           {rightLabel}
           {next && <> · <time dateTime={next} title={formatAbsolute(next)}>{formatRelative(next, now)}</time></>}
         </span>

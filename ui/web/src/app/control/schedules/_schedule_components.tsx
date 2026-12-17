@@ -32,9 +32,6 @@ function schedulePresentation(schedule: ScheduleSummary) {
   if (!schedule.enabled) {
     return { label: "pausedState", tone: "bg-muted text-muted-foreground" } as const;
   }
-  if (schedule.placement_status !== "ok") {
-    return { label: "hostOfflineState", tone: "bg-destructive/10 text-destructive" } as const;
-  }
   return { label: "enabledState", tone: "bg-blue-500/10 text-blue-700 dark:text-blue-300" } as const;
 }
 
@@ -42,14 +39,8 @@ function scheduleScopeLabel(
   schedule: ScheduleSummary,
   t: ReturnType<typeof useTranslations<"schedules">>,
 ): string {
-  if (schedule.host_agent_id != null) {
-    return t("scopeAgentId", { id: schedule.host_agent_id });
-  }
-  if (schedule.host_plugin != null) {
-    return t("scopePlugin", { plugin: schedule.host_plugin });
-  }
-  if (schedule.managed) {
-    return t("scopeBuiltin");
+  if (schedule.agent_id != null) {
+    return t("scopeAgentId", { id: schedule.agent_id });
   }
   return t("scopeCluster");
 }
@@ -109,7 +100,6 @@ export function ScheduleRow({
         <TableCell>
           <span
             className={cn("inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium", presentation.tone)}
-            title={schedule.enabled && schedule.placement_status !== "ok" ? (schedule.placement_reason ?? undefined) : undefined}
           >
             {pending ? t("updatingState") : t(presentation.label)}
           </span>
@@ -156,14 +146,12 @@ export function ScheduleRow({
               onClick={onRunNow}
               icon={<Play className="size-3.5" />}
             />
-            {!schedule.managed && (
-              <IconButton
-                label={t("delete")}
-                disabled={pending}
-                onClick={onDelete}
-                icon={<Trash2 className="size-3.5" />}
-              />
-            )}
+            <IconButton
+              label={t("delete")}
+              disabled={pending}
+              onClick={onDelete}
+              icon={<Trash2 className="size-3.5" />}
+            />
           </div>
         </TableCell>
       </TableRow>
@@ -201,9 +189,6 @@ function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
 
   return (
     <div className="space-y-3 py-2 text-xs">
-      {schedule.placement_reason && (
-        <p className="text-destructive">{schedule.placement_reason}</p>
-      )}
       {schedule.last_error && (
         <div>
           <div className="font-medium text-destructive">{t("lastError")}</div>

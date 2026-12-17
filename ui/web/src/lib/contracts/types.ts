@@ -71,12 +71,7 @@ export type TimelineUploadFile = Schemas["TimelineUploadFile"];
 export type NodeScheduleScope = Schemas["HostScheduleScope"];
 export type NodeScheduleTarget = Schemas["HostScheduleTarget"];
 
-export type ScheduleSummary = Schemas["ScheduleSummary"] & {
-  readonly schedule_key: string;
-  readonly host: string;
-  readonly scope: NodeScheduleScope;
-  readonly scope_agent: string | null;
-};
+export type ScheduleSummary = Schemas["HostScheduleEntry"];
 
 export type NodeScheduleScopeIssue = Schemas["HostScheduleScopeIssue"];
 
@@ -87,7 +82,6 @@ export interface NodeSchedulesSnapshot {
   readonly unavailable_scopes: readonly NodeScheduleScopeIssue[];
 }
 
-export type ScheduleView = Schemas["ScheduleView"];
 export type ScheduleRunView = Schemas["ScheduleRunView"];
 export type ScheduleLogsView = Schemas["ScheduleLogsView"];
 

@@ -141,9 +141,9 @@ async def test_start_stop_move_the_row_through_the_engine(service: HostSchedules
     assert status == 200 and _BODY.validate_python(started)["enabled"] is True
     status, item = await _post(service, HOST_SCHEDULES_ITEM_PATH, _MACHINE)
     assert status == 200
-    assert (_BODY.validate_python(item)["name"], _BODY.validate_python(item)["managed"]) == (
+    assert (_BODY.validate_python(item)["name"], _BODY.validate_python(item)["action"]) == (
         "report",
-        True,
+        "script",
     )
 
 

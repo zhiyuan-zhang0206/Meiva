@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
-import type { NodeSchedulesSnapshot, NodeScheduleTarget, ScheduleSummary, ScheduleView } from "@/lib/contracts/types";
+import type { NodeSchedulesSnapshot, NodeScheduleTarget, ScheduleSummary } from "@/lib/contracts/types";
 import type { NodeSchedulesClient } from "@/lib/transport/api";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { resetTransport, transport } from "@/lib/transport/tests/fake-api";
@@ -19,18 +19,14 @@ const SCHEDULE: ScheduleSummary = {
   scope_agent: null,
   name: "custom-nightly",
   description: "consolidate nightly",
-  command: "python schedule.py",
+  action: "script",
   enabled: true,
   status: "scheduled",
   last_error: null,
   created_at: "2026-06-01T00:00:00Z",
   updated_at: "2026-06-29T09:00:00Z",
-  machine: "gateway",
-  host_plugin: null,
-  host_agent_id: null,
-  managed: false,
-  placement_status: "ok",
-  placement_reason: null,
+  agent_id: null,
+  created_by_agent_id: null,
   trigger_kind: "every",
   interval_seconds: 3600,
   run_at: null,
@@ -53,11 +49,6 @@ function target(id: number): NodeScheduleTarget {
 function snapshot(schedules: ScheduleSummary[]): NodeSchedulesSnapshot {
   return { observed_at: "2026-06-29T09:00:00Z", schedules, unavailable_nodes: [], unavailable_scopes: [] };
 }
-
-const FULL: ScheduleView = {
-  ...SCHEDULE,
-  script: "print('hi')",
-};
 
 afterEach(() => {
   cleanup();
@@ -127,8 +118,12 @@ describe("SchedulesPanel", () => {
     });
     const agentOwned = scheduleRow({
       id: 3,
+      schedule_key: "gateway:local_agent:019b0000-0000-7000-8000-00000000002a:3",
+      scope: "local_agent",
+      scope_agent: "019b0000-0000-7000-8000-00000000002a",
       name: "agent-job",
-      host_agent_id: 42,
+      action: "message",
+      agent_id: 42,
     });
     const completed = scheduleRow({
       id: 4,
@@ -174,11 +169,10 @@ describe("SchedulesPanel", () => {
       name: "memory-arbiter",
       enabled: false,
       status: "stopped",
-      managed: true,
     });
     transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE, paused]));
-    const stop = transport.nodeSchedules.stop.mockResolvedValue({ ...FULL, enabled: false });
-    const start = transport.nodeSchedules.start.mockResolvedValue({ ...FULL, id: 2, enabled: true });
+    const stop = transport.nodeSchedules.stop.mockResolvedValue({ ...SCHEDULE, enabled: false });
+    const start = transport.nodeSchedules.start.mockResolvedValue({ ...SCHEDULE, id: 2, enabled: true });
     wrap(<SchedulesPanel />);
 
     await screen.findByText("memory-arbiter");
@@ -197,7 +191,7 @@ describe("SchedulesPanel", () => {
       status: "stopped",
     });
     transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE, paused]));
-    const restart = transport.nodeSchedules.runNow.mockResolvedValue(FULL);
+    const restart = transport.nodeSchedules.runNow.mockResolvedValue(SCHEDULE);
     wrap(<SchedulesPanel />);
 
     await screen.findByText("paused-job");
@@ -213,32 +207,22 @@ describe("SchedulesPanel", () => {
     await waitFor(() => expect(restart).toHaveBeenCalledWith(target(12)));
   });
 
-  it("hides Delete for managed (built-in and plugin) schedules and allows Delete for custom schedules", async () => {
+  it("offers Delete on every schedule row, built-in rows included", async () => {
     const builtin = scheduleRow({
       id: 1,
-      name: "memory-arbiter",
-      managed: true,
+      name: "keepalive",
+      enabled: false,
+      status: "stopped",
     });
-    const plugin = scheduleRow({
-      id: 2,
-      name: "ops:sync",
-      host_plugin: "ops",
-      managed: true,
-    });
-    transport.nodeSchedules.list.mockResolvedValue(snapshot([builtin, plugin, SCHEDULE]));
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([builtin, SCHEDULE]));
     const del = transport.nodeSchedules.delete.mockResolvedValue({ status: "deleted" });
     window.confirm = vi.fn(() => true);
     wrap(<SchedulesPanel />);
 
-    await screen.findByText("ops:sync");
-    const builtinRow = screen.getByText("memory-arbiter").closest("tr")!;
-    const pluginRow = screen.getByText("ops:sync").closest("tr")!;
+    await screen.findByText("keepalive");
+    const builtinRow = screen.getByText("keepalive").closest("tr")!;
     const customRow = screen.getByText("custom-nightly").closest("tr")!;
-
-    expect(within(builtinRow).getByText("Built-in")).toBeTruthy();
-    expect(within(pluginRow).getByText("Plugin · ops")).toBeTruthy();
-    expect(within(builtinRow).queryByRole("button", { name: "Delete" })).toBeNull();
-    expect(within(pluginRow).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(builtinRow).getByRole("button", { name: "Delete" })).toBeTruthy();
 
     fireEvent.click(within(customRow).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(del).toHaveBeenCalledWith(target(12)));
@@ -350,34 +334,21 @@ describe("SchedulesPanel", () => {
   });
 });
 
-describe("Schedule 3-state status", () => {
-  it("shows only Enabled, Paused, and Host offline across backend states", async () => {
+describe("Schedule status", () => {
+  it("shows only Enabled and Paused across backend states", async () => {
     const enabledStopped = scheduleRow({
       id: 1,
       name: "enabled-job",
       enabled: true,
       status: "stopped",
-      placement_status: "ok",
     });
     const pausedRunning = scheduleRow({
       id: 2,
       name: "paused-job",
       enabled: false,
       status: "running",
-      placement_status: "offline",
-      placement_reason: "machine 'box' is offline",
     });
-    const hostOffline = scheduleRow({
-      id: 3,
-      name: "offline-job",
-      enabled: true,
-      status: "error",
-      placement_status: "offline",
-      placement_reason: "machine 'main-mini' is offline (3 failed probes)",
-    });
-    transport.nodeSchedules.list.mockResolvedValue(snapshot([enabledStopped, pausedRunning, hostOffline]));
-    transport.nodeSchedules.logs.mockResolvedValue({ source: "none", lines: [] });
-    transport.nodeSchedules.runs.mockResolvedValue([]);
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([enabledStopped, pausedRunning]));
     wrap(<SchedulesPanel />);
 
     const enabledRow = (await screen.findByText("enabled-job")).closest("tr")!;
@@ -387,15 +358,7 @@ describe("Schedule 3-state status", () => {
     expect(within(pausedRow).getByText("Paused")).toBeTruthy();
     expect(within(pausedRow).getByRole<HTMLButtonElement>("button", { name: "Run now" }).disabled).toBe(true);
 
-    const offlineRow = screen.getByText("offline-job").closest("tr")!;
-    const offlineBadge = within(offlineRow).getByText("Host offline");
-    expect(offlineBadge.className).toContain("text-destructive");
-    expect(offlineBadge.getAttribute("title")).toBe("machine 'main-mini' is offline (3 failed probes)");
-
-    expect(screen.queryByText(/Needs attention|Stop unconfirmed|Start unconfirmed/i)).toBeNull();
-
-    fireEvent.click(within(offlineRow).getByRole("button", { name: "Expand" }));
-    expect(await screen.findByText("machine 'main-mini' is offline (3 failed probes)")).toBeTruthy();
+    expect(screen.queryByText(/Host offline|Needs attention|Stop unconfirmed|Start unconfirmed/i)).toBeNull();
   });
 });
 
@@ -408,8 +371,6 @@ describe("Node mode multi-host schedules", () => {
       scope: "machine",
       scope_agent: null,
       name: "air-machine-job",
-      machine: "laptop-air",
-      managed: true,
     });
     const miniMachine = scheduleRow({
       id: 1,
@@ -418,8 +379,6 @@ describe("Node mode multi-host schedules", () => {
       scope: "machine",
       scope_agent: null,
       name: "mini-machine-job",
-      machine: "main-mini",
-      managed: true,
     });
     const miniAgent = scheduleRow({
       id: 1,
@@ -428,8 +387,6 @@ describe("Node mode multi-host schedules", () => {
       scope: "local_agent",
       scope_agent: "019b0000-0000-7000-8000-0000000000aa",
       name: "mini-agent-job",
-      machine: "main-mini",
-      managed: false,
     });
     const stopMock = vi.fn().mockResolvedValue({ ...miniMachine, enabled: false, status: "stopped" });
     const runNowMock = vi.fn().mockResolvedValue(airMachine);
@@ -486,7 +443,7 @@ describe("Node mode multi-host schedules", () => {
 
     expect(within(airRow).getByText("laptop-air")).toBeTruthy();
     expect(within(miniRow).getByText("main-mini")).toBeTruthy();
-    expect(within(airRow).queryByRole("button", { name: "Delete" })).toBeNull();
+    expect(within(airRow).getByRole("button", { name: "Delete" })).toBeTruthy();
     expect(within(extRow).getByRole("button", { name: "Delete" })).toBeTruthy();
 
     // Expanding airRow only loads and displays air logs, never colliding with miniRow id=1
