@@ -217,6 +217,19 @@ repos:
         stages: [manual]
         files: ^(meizel\.policy\.toml|.*\.py)$
 
+      # The retired configuration plane (`base.config`, `<X>Settings.from_environment`, a
+      # home's `.env` boot, python-dotenv) may only shrink: a process takes each value from
+      # its owner (a launch spec or the host SDK socket). The readers are frozen in
+      # scripts/lint/baseline/config_plane.json and may not grow against the comparison
+      # commit; see docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md.
+      - id: lint-config-plane
+        name: lint config plane (readers of the retired base/config plane only shrink)
+        entry: .venv/bin/python scripts/lint/config_plane.py
+        language: system
+        stages: [manual]
+        pass_filenames: false
+        files: (\.py|^scripts/lint/baseline/config_plane\.json)$
+
       # A fixture whose scope outlives the blast radius of the process global it
       # mutates. A session-scoped fixture in a SUBDIRECTORY conftest restores env in
       # a teardown that fires at end-of-session, so every test collected after that
