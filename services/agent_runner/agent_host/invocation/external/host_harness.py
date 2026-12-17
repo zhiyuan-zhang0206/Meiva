@@ -44,8 +44,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     write_work_step,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HARNESS_TURN_KIND,
-    HARNESS_TURN_PRINCIPAL,
     ExternalHarnessHandoff,
     HostAgyStopWithoutProjectionError,
     HostTurnContractError,
@@ -90,11 +88,10 @@ from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
 from .host_record import (
     check_identity,
-    harness_turn_result,
     read_external_reply_blocks,
     verified_result,
 )
-from .host_residents import HostResidents
+from .host_residents import CliTurnObserver, HostResidents
 from .host_turn_interruption import (
     AgyTurnInterruption,
     agy_isolation_digest,
@@ -140,6 +137,7 @@ class HostHarnessAdapter:
         load_skills: SkillLoader | None = None,
         fence: WriterFence | None = None,
         resident_policy: ResidentPolicy | None = None,
+        observe_cli_turn: CliTurnObserver | None = None,
     ) -> None:
         self._configs = dict(configs)
         self._writes = writes
@@ -156,6 +154,7 @@ class HostHarnessAdapter:
         self._cli = HostResidents(
             writes, clock, policy=resident_policy, record_writer=self._fence.record
         )
+        self._cli.on_cli_turn = observe_cli_turn
         self._agy = HostAgyResidents(
             writes, clock, self._background, self._fence.record, policy=resident_policy
         )
@@ -227,11 +226,6 @@ class HostHarnessAdapter:
         _require_managed_subscription(config)
         if config.harness is Harness.MEIVA:
             raise HostTurnNotSubmittedError("No host-local record verifier for this harness")
-        if inbound.kind == HARNESS_TURN_KIND:
-            if inbound.receipt.principal.value != HARNESS_TURN_PRINCIPAL:
-                raise HostTurnNotSubmittedError("Only the host records a turn of the CLI's own")
-            evidence = inbound.payload_json or ""
-            return await asyncio.to_thread(harness_turn_result, config, evidence)
         resume, handoff_context = await self._prepare_resume(request, config)
         if self._register_tools is not None:
             config = replace(config, tools=self._register_tools(request, config))

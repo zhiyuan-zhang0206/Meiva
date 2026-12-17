@@ -59,7 +59,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     latest_turn_with_reply,
     publication_key,
     publication_source_key,
-    read_by_publication,
     read_turn,
     reconciled_outcomes,
     record_cancel_request,
@@ -87,6 +86,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
     HostTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.settlement.cli_turns import latest_cli_turn
 from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
 from services.agent_runner.agent_host.invocation.settlement.recovery import (
     ConsumedInputs,
@@ -502,12 +502,17 @@ class HostTurnExecutor:
         return reply
 
     async def read_latest_reply(self, agent: UUID, *, authorize: HostScopeCheck) -> str | None:
-        def snapshot() -> tuple[HostTurnRecord | None, str | None]:
+        def snapshot() -> tuple[HostTurnRecord | HostTurnResult | None, str | None]:
             with self.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
                 conn,
                 state,
             ):
                 record = latest_turn_with_reply(conn) if has_turn_schema(conn) else None
+                cli = latest_cli_turn(conn)
+                if cli is not None and cli.publication_id > (
+                    (record and record.publication_id) or 0
+                ):
+                    return cli.result, None
                 if record is not None:
                     _validate_claim(
                         conn, agent, record, current_generation=state.placement.generation
@@ -630,17 +635,10 @@ class HostTurnExecutor:
             if read_turn(conn, turn.inbox_id) != turn:
                 raise HostTurnNotFoundError("work history no longer has this turn")
 
-    async def read_publication_reply(self, agent: UUID, runtime_source_key: bytes) -> str | None:
-        with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
-            record = (
-                read_by_publication(conn, runtime_source_key) if has_turn_schema(conn) else None
-            )
-            if record is not None:
-                _validate_claim(conn, agent, record, current_generation=state.placement.generation)
-        return await self._reply(agent, record)
-
-    async def _reply(self, agent: UUID, record: HostTurnRecord | None) -> str | None:
-        result = None if record is None else record.result
+    async def _reply(
+        self, agent: UUID, record: HostTurnRecord | HostTurnResult | None
+    ) -> str | None:
+        result = record.result if isinstance(record, HostTurnRecord) else record
         if result is None or result.reply_ref is None:
             return None
         if self.resolve_reply is None:

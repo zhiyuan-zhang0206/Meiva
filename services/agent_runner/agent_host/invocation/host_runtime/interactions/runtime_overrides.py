@@ -24,6 +24,7 @@ from services.agent_runner.agent_host.invocation.external.host_agy_background im
 )
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_record import consumed_record_inputs
+from services.agent_runner.agent_host.invocation.external.host_residents import CliTurnObserver
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -219,6 +220,8 @@ class RuntimeHarnesses:
         self.make_settings, self.make_adapter = make_settings, make_adapter
         self.background, self.tasks = background, tasks
         self.revisions: dict[UUID, _Revision] = {}
+        # Told of each turn a CLI ran by itself once it is on the timeline (`HostResidents`).
+        self.cli_turn_observers: list[CliTurnObserver] = []
         self.locks: dict[UUID, asyncio.Lock] = {}
         self.models = {
             agent: model
@@ -483,18 +486,29 @@ async def open_runtime_harnesses(
     }
     writes = runtime.writes
     background = HostAgyBackground(writes, clock.now, homes)
+    observers: list[CliTurnObserver] = []
+
+    def observe(agent: UUID, generation: int, result: HostTurnResult, after: int) -> None:
+        for observer in observers:
+            observer(agent, generation, result, after)
 
     def adapter(
         settings: Mapping[UUID, HostHarnessConfig], agy: HostAgyBackground | None
     ) -> HostHarnessAdapter:
         return HostHarnessAdapter(
-            settings, writes, clock=clock, background=agy, register_tools=register_tools
+            settings,
+            writes,
+            clock=clock,
+            background=agy,
+            register_tools=register_tools,
+            observe_cli_turn=observe,
         )
 
     initial = adapter(configs, background)
     _ = await serving.enter_async_context(initial.resident_scope())
     tasks = await serving.enter_async_context(asyncio.TaskGroup())
     live = RuntimeHarnesses(runtime, initial, configs, settings, adapter, background, tasks)
+    live.cli_turn_observers = observers
     _ = serving.push_async_callback(live.close)
     return live
 

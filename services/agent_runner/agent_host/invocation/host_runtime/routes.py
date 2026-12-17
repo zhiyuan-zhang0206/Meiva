@@ -36,9 +36,6 @@ from base.api_contracts.live_chat import TimelineHead, is_chat_view_action
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.health import RouteHandler
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
-from services.agent_runner.agent_host.invocation.external.host_agy_background import (
-    HostAgyBackground,
-)
 from services.agent_runner.agent_host.invocation.external.host_commands import (
     HostCommands,
     apply_operator_commands,
@@ -77,7 +74,6 @@ from .interactions.operator_contracts import (
     OperatorScopedWatch,
     OperatorSubmit,
     OperatorTimelinePage,
-    OperatorTimelineTail,
     RoutedOperatorRequest,
     operator_json,
     operator_receipt,
@@ -97,6 +93,8 @@ from .interactions.timeline_turn import (
     SenderLookup,
     render_timeline_entries,
     render_turn,
+    timeline_cursor,
+    with_cli_turns,
 )
 from .interactions.usage_ledger import ActivityReader, dispatch_activity_query
 from .peer.chat_view import ChatViewSubmission, write_chat_view
@@ -172,7 +170,6 @@ class LocalRoutes:
     euid: int
     history_reference_receipts: Mapping[UUID, str]
     blocked_history_receipts: Mapping[UUID, str]
-    agy_background: HostAgyBackground | None = None
     aliases: LegacyAgentAliases | None = None
     managed_births: Mapping[UUID, ManagedBirthFacts] = field(
         default_factory=dict[UUID, ManagedBirthFacts]
@@ -219,7 +216,6 @@ class LocalRoutes:
                 "activity", OperatorActivityQuery, activity, operator
             ),
             ("POST", "/host-local/history"): _errors(self.read_history),
-            ("POST", "/host-local/background"): _errors(self.read_background),
             ("POST", "/host-local/questions"): _errors(current("questions", OperatorAgentTarget)),
             ("POST", "/host-local/answer_questions"): _errors(
                 current("answer_questions", OperatorAnswerQuestions)
@@ -658,16 +654,27 @@ class LocalRoutes:
             authorize=authorize,
             current_generation_only=authorize is not None and query.scope_generation is not None,
         )
-        entries = await render_timeline_entries(
+        more, cursor = len(page) > query.limit, query.before_id if descending else query.after_id
+        rows = await asyncio.to_thread(
+            with_cli_turns,
             self.turns,
             agent,
             page[: query.limit],
+            cursor=cursor,
+            descending=descending,
+            more=more,
+            authorize=authorize,
+        )
+        entries = await render_timeline_entries(
+            self.turns,
+            agent,
+            rows,
             self.local_principal,
             authorize,
             sender_lookup=self.sender_lookup,
             bounded=authorize is not None and descending and query.before_prior_id == "latest",
         )
-        next_id = page[len(entries) - 1].fact.receipt.inbox_id if len(page) > len(entries) else None
+        next_id = timeline_cursor(rows, len(entries), more=more)
         cursor = "next_before_id" if descending else "next_after_id"
         prior = await prior_timeline_fields(self.writes, agent, query, next_id, authorize)
         payload: dict[str, object] = {"entries": entries, cursor: next_id, **prior}
@@ -695,25 +702,6 @@ class LocalRoutes:
         entries = rows[: query.limit]
         next_id = entries[-1]["publication_id"] if len(rows) > query.limit else None
         return _json(200, {"entries": entries, "next_after_id": next_id})
-
-    async def read_background(self, body: bytes) -> JSONAnswer:
-        query = OperatorTimelineTail.model_validate_json(body)
-        agent = self.require_agent(query.agent)
-        if self.agy_background is None or self.agents[agent] is not Harness.ANTIGRAVITY:
-            return _json(200, {"entries": [], "next_after_id": None, "unconfirmed": 0})
-        try:
-            unconfirmed, page = await asyncio.to_thread(
-                self.agy_background.read_page, agent, after_id=query.after_id, limit=query.limit + 1
-            )
-        except (OSError, RuntimeError) as error:
-            _log.warning("Antigravity background evidence is unavailable: %s", type(error).__name__)
-            return _json(503, {"error": "background evidence is unavailable"})
-        entries = [
-            {"publication_id": str(pid), "cause": evidence.cause, "reply": text}
-            for pid, evidence, text in page[: query.limit]
-        ]
-        marker = page[query.limit - 1][0] if len(page) > query.limit else None
-        return _json(200, {"entries": entries, "next_after_id": marker, "unconfirmed": unconfirmed})
 
     async def send(self, body: bytes, delivery: AgentMessageDelivery) -> JSONAnswer:
         message = AgentSend.model_validate_json(body)

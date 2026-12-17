@@ -650,12 +650,25 @@ class HostUsageLedgerService:
         self._index_turns(agent, pending, authorize=authorize, notify_host=notify_host)
         return True
 
+    # meiva:note
+    # A turn a CLI ran by itself has no host turn: its usage is written when the turn is put on the
+    # timeline, under the inbox row it follows. Each model call is one row (`call_id`), so a repeat
+    # writes nothing.
+    def record_cli_turn(self, agent: UUID, result: HostTurnResult, after_inbox_id: int) -> None:
+        rows = self._extract_provider_rows(agent, result, after_inbox_id, self.now())
+        if not rows:
+            return
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+            if not state.writable:
+                return
+            inserted = upsert_usage_rows(conn, rows)
+        if inserted > 0 and self.on_rows_indexed is not None:
+            self.on_rows_indexed(agent, rows)
+
     def _extract_provider_rows(
-        self, agent: UUID, record: HostTurnRecord, fallback_time: datetime
+        self, agent: UUID, result: HostTurnResult, inbox_id: int, fallback_time: datetime
     ) -> tuple[HostUsageRow, ...]:
-        if record.result is None:
-            return ()
-        resolved = self.resolve_harness(agent, record.result.harness)
+        resolved = self.resolve_harness(agent, result.harness)
         if resolved is None:
             return ()
         provider_home, workspace, fallback_model = resolved
@@ -663,8 +676,8 @@ class HostUsageLedgerService:
             return extract_provider_turn_usage(
                 home=provider_home,
                 workspace=workspace,
-                result=record.result,
-                inbox_id=record.inbox_id,
+                result=result,
+                inbox_id=inbox_id,
                 fallback_model=fallback_model,
                 fallback_time=fallback_time,
                 prices=self.prices,
@@ -673,7 +686,7 @@ class HostUsageLedgerService:
             _log.debug(
                 "Skipping unavailable provider usage for agent %s turn %s (%s)",
                 agent,
-                record.inbox_id,
+                inbox_id,
                 type(error).__name__,
             )
             return ()
@@ -730,7 +743,11 @@ class HostUsageLedgerService:
             if record.result.harness == "meiva":
                 native_turns.append((record, fallback_time))
             else:
-                extracted.extend(self._extract_provider_rows(agent, record, fallback_time))
+                extracted.extend(
+                    self._extract_provider_rows(
+                        agent, record.result, record.inbox_id, fallback_time
+                    )
+                )
         if native_turns:
             extracted.extend(self._extract_native_rows(agent, native_turns, authorize))
         inserted = 0

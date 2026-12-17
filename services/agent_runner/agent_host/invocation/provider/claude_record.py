@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from hashlib import sha256
 from operator import not_
 from pathlib import Path
@@ -41,7 +41,6 @@ from base.lm.harness.session.transcript.entries import (
 )
 from base.lm.harness.session.transcript.projection import LedgerStatus, LedgerTurn
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, RecordFile
-from base.log import logger
 
 from .work_record import project_work_record
 
@@ -104,7 +103,6 @@ def prove_host_turn(
             "Claude record does not prove this turn's input and closing row"
         )
     start = floor.offset if floor is not None else 0
-    _shadow_ledger(data[: stop.end], session, input_keys or (input_key,), harness=False)
     return ClaudeHostRecord(
         session_id=session,
         turn_id=observed.input_row.uuid,
@@ -116,53 +114,69 @@ def prove_host_turn(
     )
 
 
-def harness_turn_id(session: str, start: int) -> str:
-    """The provider turn identity of a turn the CLI ran by itself from record offset `start`."""
-    return key_uuid(f"meiva.claude-harness-turn.v1:{session}:{start}")
+def cli_turn_id(session: str, prompt: str) -> str:
+    """The provider turn identity of a turn the CLI ran by itself: its opening row's prompt id."""
+    return key_uuid(f"meiva.claude-cli-turn.v1:{session}:{prompt}")
 
 
 # meiva:note
-# A turn the CLI ran by itself has no input row: its span runs from the record floor the resident
-# held before the turn to the first main-chain row that ends a turn. The span must not carry a user
-# row of an input the host delivered (`delivered`), since that turn is proved on its own.
-# meiva:link base/lm/harness/claude/docs/background-tasks.md
-def prove_harness_turn(
+# The turns the CLI ran by itself since record offset `since` (where this CLI process began), each
+# completed with no input of ours: the record ledger over the record's tail shows them. Each is located
+# by its opening row (the rows of its prompt id), not by a floor held in memory, so a turn whose close
+# the resident reads late, after the CLI already ran the next input, is still proved, and a resident
+# that restarted proves only the turns of its own process. A turn still open or left unclosed is not
+# proved.
+# meiva:link docs/decisions/2026-12-18-external-cli-owns-its-truth.md
+def prove_cli_turns(
+    home: Path, workspace: Path, session: str, *, since: int, known: Collection[str] = ()
+) -> tuple[ClaudeHostRecord, ...]:
+    path = transcript_path(home, workspace, session)
+    if path is None:
+        raise ClaudeHostRecordError("Claude record of the session is missing")
+    record = RecordFile(path)
+    block = record.rows_before(record.complete_end(), MAX_BLOCK_BYTES)
+    rows = tuple(RecordRow(row.offset, row.end, row.row) for row in block.rows)
+    ledger = claude_ledger(((row.offset, row.fields) for row in rows), ())
+    proofs: list[ClaudeHostRecord] = []
+    for turn in ledger.turns:
+        if (
+            turn.origin is not TurnOrigin.HARNESS
+            or turn.inputs
+            or turn.status is not LedgerStatus.COMPLETED
+        ):
+            continue
+        if cli_turn_id(session, turn.turn) in known:
+            continue
+        opening = next((row for row in rows if row.fields.get("promptId") == turn.turn), None)
+        if opening is None or opening.offset < since:
+            continue
+        proofs.append(_cli_turn_proof(home, workspace, session, rows, turn, opening))
+    return tuple(proofs)
+
+
+def _cli_turn_proof(
     home: Path,
     workspace: Path,
     session: str,
-    *,
-    floor: ClaudeRecordFloor | None,
-    delivered: frozenset[str] = frozenset(),
+    rows: Sequence[RecordRow],
+    turn: LedgerTurn,
+    opening: RecordRow,
 ) -> ClaudeHostRecord:
-    data = read_claude_record_append(
-        home, workspace, session, floor=floor, max_bytes=MAX_BLOCK_BYTES
+    stop, uuid = _closing_row(rows, turn.closed_at, session)
+    data = read_record_span(
+        home, workspace, session, low=opening.offset, end=stop.end, max_bytes=MAX_BLOCK_BYTES
     )
     if isinstance(data, LocatorMiss):
-        raise ClaudeHostRecordError(f"Claude appended record could not be verified: {data.reason}")
-    rows = jsonl_rows(data)
-    if isinstance(rows, Indeterminate):
-        raise ClaudeHostRecordError("Claude appended record cannot be decoded")
-    for row in rows:
-        fields = row.fields
-        if fields.get("type") == "user" and fields.get("uuid") in delivered:
-            raise ClaudeHostRecordError("Claude turn of its own carries a delivered input")
-        if _ends_turn(row, session):
-            closing = _last_block(rows, row)
-            start = floor.offset if floor is not None else 0
-            stop = closing.fields.get("uuid")
-            if not isinstance(stop, str) or not stop:
-                raise ClaudeHostRecordError("Claude closing row has no identity")
-            _shadow_ledger(data[: closing.end], session, (), harness=True)
-            return ClaudeHostRecord(
-                origin="harness",
-                session_id=session,
-                turn_id=harness_turn_id(session, start),
-                stop_id=stop,
-                start=start,
-                end=start + closing.end,
-                digest=sha256(data[: closing.end]).hexdigest(),
-            )
-    raise ClaudeHostRecordError("Claude record does not close the turn of its own")
+        raise ClaudeHostRecordError(f"Claude record span could not be read: {data.reason}")
+    return ClaudeHostRecord(
+        origin="harness",
+        session_id=session,
+        turn_id=cli_turn_id(session, turn.turn),
+        stop_id=uuid,
+        start=opening.offset,
+        end=stop.end,
+        digest=sha256(data).hexdigest(),
+    )
 
 
 # meiva:note
@@ -193,7 +207,7 @@ def prove_absorbed_turn(
     return ClaudeHostRecord(
         origin="harness",
         session_id=session,
-        turn_id=harness_turn_id(session, start),
+        turn_id=cli_turn_id(session, turn.turn),
         input_keys=(input_key,),
         stop_id=uuid,
         start=start,
@@ -242,39 +256,6 @@ def _closing_row(
     if stop is None or not isinstance(uuid, str) or not uuid or not _ends_turn(stop, session):
         raise ClaudeHostRecordError("Claude closing row has no identity")
     return stop, uuid
-
-
-# meiva:note
-# Shadow check of the record ledger against the proof (decision 2026-12-18): the ledger folded from
-# the same span must show one turn that consumed exactly the inputs the proof names (none for a turn
-# the CLI ran by itself), closed as completed. It only logs: the proof still decides, and a ledger that
-# cannot be read is a logged gap, never a failed proof.
-# meiva:link docs/decisions/2026-12-18-external-cli-owns-its-truth.md
-def _shadow_ledger(span: bytes, session: str, inputs: tuple[str, ...], *, harness: bool) -> None:
-    rows = jsonl_rows(span)
-    if isinstance(rows, Indeterminate):
-        logger.warning("Claude record ledger could not decode a proved span of {}", session)
-        return
-    try:
-        ledger = claude_ledger(((row.offset, row.fields) for row in rows), inputs)
-    except (ValueError, TypeError, KeyError):
-        logger.opt(exception=True).warning("Claude record ledger could not read a proved span")
-        return
-    turn = next((turn for turn in ledger.turns if turn.inputs == inputs), None)
-    agrees = turn is not None and turn.status is LedgerStatus.COMPLETED and not ledger.redelivered
-    if not agrees:
-        logger.warning(
-            "[{label}] {body}",
-            label="ledger",
-            event="claude_ledger_shadow_mismatch",
-            body=f"Claude record ledger disagrees with the proof of session {session}",
-            session_id=session,
-            harness_turn=harness,
-            proved_inputs=list(inputs),
-            ledger_turns=[
-                (item.origin.value, list(item.inputs), item.status.value) for item in ledger.turns
-            ],
-        )
 
 
 # meiva:note

@@ -3,7 +3,7 @@ exports = ["host_agy_background.py", "host_agy_residents.py", "host_residents.py
 [uses]
 "host_agy_background.py" = ["reply.py"]
 "host_agy_residents.py" = ["host_agy_background.py", "resident_policy.py"]
-"host_residents.py" = ["resident_policy.py"]
+"host_residents.py" = ["host_record.py", "resident_policy.py"]
 "host_harness.py" = ["host_agy_background.py", "host_agy_residents.py", "host_residents.py", "host_commands.py", "host_record.py", "host_turn_interruption.py", "host_writer_fence.py", "reply.py", "resident_policy.py"]
 "host_record.py" = ["reply.py"]
 

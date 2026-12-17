@@ -22,7 +22,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     upgrade_turn_schema_for_interruption,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HARNESS_TURN_KIND,
     HostTurnFailure,
     HostTurnInput,
     HostTurnRecord,
@@ -30,7 +29,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 INBOX_PAGE_SIZE = 128
-_TURN_INBOUND_KINDS = frozenset({"chat", "message", HARNESS_TURN_KIND})
+_TURN_INBOUND_KINDS = frozenset({"chat", "message"})
 _BLOCKS_ADMISSION = frozenset({HostTurnStatus.RUNNING, HostTurnStatus.RECONCILIATION_REQUIRED})
 
 

@@ -12,26 +12,14 @@ from uuid import UUID
 
 import psutil
 
-from base.agents.inbox import sqlite_store
-from base.agents.inbox.host_write import (
-    AgentFrozenError,
-    InboundRequest,
-    Insert,
-    NotCurrentHostError,
-    OperationKey,
-    OriginPrincipal,
-    decide_inbound,
-)
+from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import (
-    HARNESS_TURN_KIND,
-    HARNESS_TURN_PRINCIPAL,
-)
+from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
 from services.agent_runner.agent_host.invocation.provider.claude_record import ClaudeHostRecord
 from services.agent_runner.agent_host.invocation.provider.claude_resident import (
     RESIDENT_UNAVAILABLE,
@@ -55,13 +43,18 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     VisibleDraft,
 )
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from services.agent_runner.agent_host.invocation.settlement.cli_turns import record_cli_turn
 from services.agent_runner.agent_host.invocation.settlement.recovery import stage_stop_note
 
+from .host_record import cli_turn_result
 from .resident_policy import ResidentPolicy, ResidentState, evictions
 
 # meiva:link base/lm/harness/docs/background-work.md
 
 type Resident = HostClaudeResident | HostCodexResident
+# Told of each turn of a CLI's own once it is on the timeline: the agent, its placement generation,
+# the turn's result and the inbox id it follows (usage, the live timeline head).
+type CliTurnObserver = Callable[[UUID, int, HostTurnResult, int], None]
 # What a resident answers when it died before the input reached it: the turn retries once.
 _UNAVAILABLE = frozenset({RESIDENT_UNAVAILABLE, CODEX_RESIDENT_UNAVAILABLE})
 # How often the sweep records the memory of each resident CLI's process tree.
@@ -131,6 +124,7 @@ class HostResidents:
         self._stopped: dict[UUID, tuple[str, ...]] = {}
         self._tasks: asyncio.TaskGroup | None = None
         self._closes: asyncio.TaskGroup | None = None
+        self.on_cli_turn: CliTurnObserver | None = None
 
     def bind(self, tasks: asyncio.TaskGroup | None) -> None:
         self._tasks = tasks
@@ -311,61 +305,35 @@ class HostResidents:
             generation=generation,
             identity=identity,
             live_reply=live_reply,
-            report=partial(self._report, agent, generation),
+            report=partial(self._report, agent, generation, config),
             ended=ended,
         )
 
-    async def _report(self, agent: UUID, generation: int, record: ClaudeHostRecord) -> None:
+    async def _report(
+        self, agent: UUID, generation: int, config: HostHarnessConfig, record: ClaudeHostRecord
+    ) -> None:
         self._used[agent] = self._monotonic()
-        key = OperationKey(f"claude-harness-turn:{record.session_id}:{record.start}")
-        principal = OriginPrincipal(HARNESS_TURN_PRINCIPAL)
-        await self._send(
-            agent, generation, key, principal, HARNESS_TURN_KIND, record.model_dump_json()
-        )
-
-    async def _send(
-        self,
-        agent: UUID,
-        generation: int,
-        key: OperationKey,
-        principal: OriginPrincipal,
-        kind: str,
-        content: str,
-    ) -> None:
         try:
-            await asyncio.to_thread(self._deliver, agent, generation, key, principal, kind, content)
+            result = await asyncio.to_thread(cli_turn_result, config, record)
+            after = await asyncio.to_thread(self._record_cli_turn, agent, record, result)
         except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
-            logger.opt(exception=True).warning("Claude {} could not reach the inbox", kind)
+            logger.opt(exception=True).warning("Claude turn of its own could not be recorded")
+            return
+        if after is None or self.on_cli_turn is None:
+            return
+        try:
+            await asyncio.to_thread(self.on_cli_turn, agent, generation, result, after)
+        except Exception:
+            logger.opt(exception=True).warning("A CLI turn observer failed")
 
-    def _deliver(
-        self,
-        agent: UUID,
-        generation: int,
-        key: OperationKey,
-        principal: OriginPrincipal,
-        kind: str,
-        content: str,
-    ) -> None:
-        harness = kind == HARNESS_TURN_KIND
+    def _record_cli_turn(
+        self, agent: UUID, record: ClaudeHostRecord, result: HostTurnResult
+    ) -> int | None:
+        key = f"meiva.claude-cli-turn.v1:{record.session_id}:{record.turn_id}"
         with self._writes.local_turn_transaction(agent, write=True) as (conn, state):
-            if not state.writable or state.placement.generation != generation:
-                raise NotCurrentHostError("Claude resident input needs the current host")
-            request = InboundRequest(
-                agent=agent,
-                routed_generation=generation,
-                principal=principal,
-                operation_key=key,
-                kind=kind,
-                content="" if harness else content,
-                payload_json=content if harness else None,
-            )
-            receipt = sqlite_store.read_receipt(conn, agent, request.principal, key)
-            decision = decide_inbound(receipt, request, host_generation=generation)
-            if isinstance(decision, Insert):
-                _ = sqlite_store.insert_inbound(
-                    conn, request, generation=generation, digest=decision.digest
-                )
-        self._writes.waker.wake(agent)
+            if not state.writable:
+                raise NotCurrentHostError("A turn of the CLI's own needs the current host")
+            return record_cli_turn(conn, key, result, now=self._clock.now())
 
     def _retire_soon(self, agent: UUID, resident: Resident, *, noted: bool = False) -> None:
         """Close a resident from a callback or a cancelled turn, which cannot await the close.

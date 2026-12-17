@@ -60,8 +60,8 @@ Antigravity reads the main full transcript in file order. The adapter ledger (`m
   (open, completed, failed, interrupted; a turn the record left for a later one without closing it is
   interrupted). `pending` names the inputs the record shows no turn consumed, which is what an input is
   redelivered by ([the decision](../../../../docs/decisions/2026-12-18-external-cli-owns-its-truth.md)).
-  `claude/transcript/ledger.py` reads a Claude record stretch into it; the Claude host checks each record
-  proof against it in shadow (`claude_ledger_shadow_mismatch`).
+  `claude/transcript/ledger.py` reads a Claude record stretch into it; the Claude host proves the turns the
+  CLI started by itself and the inputs it absorbed from it.
 
 Reply visibility (`resolve_agent_reply`) and the rendering of a tool call's payload are not here: they live
 above `base/lm` (`base/agents`, `agent/graph/claim`), so whoever turns a draft into an item applies them.

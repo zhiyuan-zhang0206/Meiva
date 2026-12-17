@@ -164,7 +164,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `turn_quarantined` | the host quarantined a turn whose provider writer survived isolation; only that agent's new turns wait | anomaly | — | — | events |
 | `turn_unreadable` | the host could not read a turn's outcome (its own parser or contract failed, or the turn raised), so the turn settled interrupted and the agent's inbox moved on | anomaly | — | — | events |
 | `antigravity_input_binding_unproven` | an Antigravity input association lacked row proof or its committed state blocked export | anomaly | — | — | events |
-| `claude_ledger_shadow_mismatch` | the turn ledger folded from a proved Claude record span shows no completed turn that consumed exactly the proved inputs; shadow check only, the proof still settles the turn | anomaly | — | — | events |
 | `harness_record_row_unread` | a row of a harness CLI's record has a kind the reader does not know and is skipped; reported once for each kind per process; host-level, no agent_id: the report is deduplicated across every agent the process reads records for | anomaly | — | — | events |
 | `harness_timing_ambiguous` | native reasoning timing has ambiguous record identities; those measurements remain unknown | anomaly | count | — | events |
 | `harness_timing_collection_failed` | native reasoning timing could not be collected; provider execution and the original record remain available | anomaly | — | — | events |
