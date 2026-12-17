@@ -26,8 +26,9 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 /control#skills               Installed skills read-only table: name/layer origin (core=repo|plugin|machine=user|untracked)/enabled/local drift (GET /api/skills, single-machine gateway local read)
 ```
 
-A Node installation can serve the original Chat homepage with `MEIVA_NODE_CHAT=1`
-and the same-origin `MEIVA_NODE_GATEWAY_URL` rewrite. The existing sign-in form
+The web UI has one transport: the host's same-origin Chat API
+(`lib/transport/frozen-chat/`), reached through the `MEIVA_NODE_GATEWAY_URL`
+rewrite. There is no separate gateway transport or build-time switch. The sign-in form
 accepts the local Node access token in the password field. The username can
 remain blank. The token stays in memory.
 The original sidebar and composer open conversations on any cluster host using

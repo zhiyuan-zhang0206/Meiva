@@ -22,7 +22,7 @@ import {
 
 import { formatRelativeTime } from "@/lib/agents/sidebar";
 import { modelLabel, reasoningEffortLabel } from "@/lib/contracts/models";
-import { type AgentRow, type AgentStatus, type LiveAgentStatus, type LiveConversationLink } from "@/lib/contracts/types";
+import { type AgentRow, type LiveAgentStatus, type LiveConversationLink } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { cn } from "@/lib/format/utils";
 import { harnessDisplayName, harnessLabel } from "@/lib/harness/harness";
@@ -30,17 +30,11 @@ import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
 import { ATTENTION_LABEL_KEY } from "@/lib/agents/agent-attention";
 import { useAgentAttention } from "@/lib/agents/use-agent-attention";
-import { useFrozenChat } from "@/lib/transport/transport-context";
 
 export const AGENT_HOVER_OPEN_DELAY_MS = 400;
 export const AGENT_HOVER_WARMUP_MS = 300;
 
 type AgentRowKey = Parameters<ReturnType<typeof useTranslations<"agentRow">>>[0];
-
-const STATUS_LABEL_KEY: Record<AgentStatus, AgentRowKey> = {
-  running: "statusWorking",
-  idling: "statusIdling",
-};
 
 interface HoverWarmupCoordinator {
   isWarm: boolean;
@@ -219,13 +213,9 @@ export function AgentHoverCard({
   displayLabel: string;
 }) {
   const t = useTranslations("agentRow");
-  const now = useWallDate();
 
   const attention = useAgentAttention(agent);
-  const offline = agent.liveness_state === "offline";
   const launchFailed = agent.availability?.reason.startsWith("launch_") === true;
-  const frozenChat = useFrozenChat();
-  const activeTime = formatRelativeTime(agent.last_active_at, now);
   const spawnerAgentId = parseSpawnerAgentId(agent.spawner);
   // meiva:note
   // The model and reasoning effort the agent's calls run with, each on its own row: a hover
@@ -246,20 +236,10 @@ export function AgentHoverCard({
 
         <div className="mt-1.5 space-y-1 text-[11px]">
           <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
-            {!frozenChat && <>
-              <span className="text-popover-foreground">
-                {offline ? t("statusOffline") : t(STATUS_LABEL_KEY[agent.status])}
-              </span>
-              <span aria-hidden>·</span>
-            </>}
             <span>{harnessLabel(agent.harness)}</span>
             <span aria-hidden>·</span>
             <span className="truncate font-mono">{agent.machine}</span>
           </p>
-
-          {!frozenChat && <p className="tabular-nums text-muted-foreground">
-            {t("hoverActive", { time: activeTime })}
-          </p>}
 
           <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />
 

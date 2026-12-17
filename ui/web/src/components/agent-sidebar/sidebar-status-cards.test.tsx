@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { LiveHostUsage, LiveSubscriptionBalances, StatsDashboard } from "@/lib/contracts/types";
+import type { LiveHostUsage, LiveSubscriptionBalances } from "@/lib/contracts/types";
 import { transport } from "@/test-support/fake-api";
 import { handlers, makeAgent, resetSidebarTestState, SCENARIO_NOW, state, wrap } from "./sidebar-test-mock";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
@@ -11,79 +11,6 @@ beforeEach(resetSidebarTestState);
 function openStatus() {
   fireEvent.click(screen.getByLabelText("Status"));
 }
-
-const ZERO_ALERTS = { state: "ok" as const, firing: 0, critical: 0, error: 0, warning: 0 };
-
-function makeStats(overrides: Partial<StatsDashboard> = {}): StatsDashboard {
-  return {
-    working_count: 5,
-    window_hours: 24,
-    tokens: { input: 12_345, output: 6_789, cache_read: 0, cache_hit_pct: 80 },
-    cost_usd: 25.4,
-    subscription_cost_usd: 0,
-    usage_unpriced_calls: 0,
-    usage_incomplete_reports: 0,
-    openai_cost_usd: 12.34,
-    anthropic_cost_usd: 5.67,
-    google_cost_usd: 1.15,
-    alerts: ZERO_ALERTS,
-    attention: { switches: 3, looks: 5, glances: 1, looks_without_message: 2, focused_seconds: 600, mean_look_seconds: 120, quiet_seconds: 0, messages: 4 },
-    ...overrides,
-  };
-}
-
-describe("StatusCards attention block", () => {
-  it("shows the window's switches, glances, mean look and quiet-hours time beside the usage grid", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      attention: {
-        switches: 14,
-        looks: 20,
-        glances: 6,
-        looks_without_message: 11,
-        focused_seconds: 2400,
-        mean_look_seconds: 120,
-        quiet_seconds: 1500,
-        messages: 9,
-      },
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    const block = await screen.findByTestId("status-attention");
-    await waitFor(() =>
-      expect([...block.querySelectorAll(".grid > div")].map((card) => card.textContent)).toEqual([
-        "Switches14",
-        "Glances6",
-        "Mean look2m",
-        "Quiet-hours looking25m",
-      ]),
-    );
-    expect(block.querySelectorAll("[title]")).toHaveLength(0);
-  });
-
-  it("distinguishes no prior look and missing quiet-hours from measured zero", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      attention: {
-        switches: 0,
-        looks: 0,
-        glances: 0,
-        looks_without_message: 0,
-        focused_seconds: 0,
-        mean_look_seconds: null,
-        quiet_seconds: null,
-        messages: 0,
-      },
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    const meanLook = (await screen.findByText("Mean look")).closest("div");
-    await waitFor(() => expect(meanLook?.textContent).toBe("Mean look—"));
-    const quiet = screen.getByText("Quiet-hours looking").closest("div");
-    expect(quiet?.textContent).toBe("Quiet-hours looking—");
-    expect(screen.queryByText("Time zone unset")).toBeNull();
-  });
-});
 
 describe("StatusCards tri-state (loading / data / error)", () => {
   it("fetching without data shows a spinner in every value cell and no skeleton bar", async () => {
@@ -100,209 +27,10 @@ describe("StatusCards tri-state (loading / data / error)", () => {
     expect(screen.queryByText("—")).toBeNull();
   });
 
-  it("stats has data → seven windowed usage cards show real numbers without alerts or diagnostics", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      alerts: { state: "ok" as const, firing: 3, critical: 1, error: 1, warning: 1 },
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    expect(await screen.findByText("19.1k")).toBeTruthy();
-    expect(await screen.findByText("80.00%")).toBeTruthy();
-    expect(await screen.findByText("$25.40")).toBeTruthy();
-    expect(await screen.findByText("$12.34")).toBeTruthy();
-    expect(await screen.findByText("$5.67")).toBeTruthy();
-    expect(await screen.findByText("$1.15")).toBeTruthy();
-    const googleCard = screen.getByText("Google API").closest("div");
-    expect(googleCard?.getAttribute("title")).toBeNull();
-    const usageGrid = googleCard?.parentElement;
-    expect(usageGrid?.className).toContain("grid-cols-2");
-    expect(usageGrid?.children).toHaveLength(7);
-    expect(usageGrid?.querySelectorAll("[title]")).toHaveLength(0);
-    expect(document.querySelector(".grid-cols-3")).toBeNull();
-    expect(screen.queryByTestId("status-live-alerts")).toBeNull();
-    expect(screen.queryByTestId("status-diagnostics-card")).toBeNull();
-    expect(screen.queryByText("Alerts")).toBeNull();
-    expect(screen.queryByText("Diagnostics")).toBeNull();
-    expect(screen.queryByText("Warnings / errors")).toBeNull();
-    expect(screen.queryByRole("button", { name: /dismiss/i })).toBeNull();
-  });
-
-  it("unmetered cache shows N/A while tokens and cost remain visible", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      working_count: 1,
-      tokens: { input: 6000, output: 0, cache_read: 0, cache_hit_pct: null },
-      cost_usd: 3,
-      openai_cost_usd: 1.5,
-      anthropic_cost_usd: 0.5,
-      google_cost_usd: 0.25,
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    expect(await screen.findByText("N/A")).toBeTruthy();
-    expect(await screen.findByText("6.0k")).toBeTruthy();
-    expect(await screen.findByText("$3.00")).toBeTruthy();
-    expect(screen.queryByText("0.00%")).toBeNull();
-  });
-
-  it("error without data shows retry and clicking it refetches", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.statsError = new Error("stats endpoint 500");
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    expect((await screen.findAllByText("!")).length).toBe(11);
-    expect(document.querySelectorAll(".text-destructive").length).toBeGreaterThan(0);
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(retry.getAttribute("title")).toBe("stats endpoint 500");
-    const reads = transport.getStatsDashboard.mock.calls.length;
-    fireEvent.click(retry);
-    expect(transport.getStatsDashboard.mock.calls.length).toBe(reads + 1);
-  });
-
-  it("a failing background read keeps the last numbers and labels them with the warning", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      tokens: { input: 100, output: 50, cache_read: 0, cache_hit_pct: 80 },
-      cost_usd: 1,
-      openai_cost_usd: 0.5,
-      anthropic_cost_usd: 0.25,
-      google_cost_usd: 0.1,
-    });
-    state.statsError = new Error("stats endpoint 500");
-    vi.useFakeTimers();
-    try {
-      wrap(<AgentSidebar {...handlers} />);
-      openStatus();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(screen.getByText("150")).toBeTruthy();
-      await vi.advanceTimersByTimeAsync(30_000);
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(screen.getByRole("img", { name: "stats endpoint 500" })).toBeTruthy();
-      expect(screen.getByText("150")).toBeTruthy();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("tokens compact: < 1000 raw, < 1M as k, >= 1M as M", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      working_count: 0,
-      tokens: { input: 1_500_000, output: 0, cache_read: 0, cache_hit_pct: 0 },
-      cost_usd: 0,
-      openai_cost_usd: 0,
-      anthropic_cost_usd: 0,
-      google_cost_usd: 0,
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    expect(await screen.findByText("1.5M")).toBeTruthy();
-  });
-
-  it("null provider cost slices (unavailable model catalog) show placeholder instead of $0.00", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      working_count: 2,
-      tokens: { input: 100, output: 50, cache_read: 0, cache_hit_pct: 0 },
-      cost_usd: 1.5,
-      openai_cost_usd: null,
-      anthropic_cost_usd: null,
-      google_cost_usd: null,
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    expect(await screen.findByText("$1.50")).toBeTruthy();
-    expect(await screen.findAllByText("—")).toHaveLength(3);
-    expect(screen.queryByText(/NaN/)).toBeNull();
-  });
 });
 
 describe("StatusCards window selector", () => {
-  it("hides stale windowed values", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.statsWindowHours = 1;
-    state.stats = makeStats({
-      window_hours: 24,
-      cost_usd: 10.5,
-      openai_cost_usd: 4.2,
-      anthropic_cost_usd: 3.1,
-      google_cost_usd: 1.4,
-      alerts: { state: "ok" as const, firing: 2, critical: 1, error: 1, warning: 0 },
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    expect(await screen.findAllByText("…")).toHaveLength(11);
-    expect(screen.queryAllByTitle("Updating for 1h…")).toHaveLength(0);
-  });
 
-  it("renders all seven window options including 30d with the persisted value selected", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.statsWindowHours = 720;
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    const select = await screen.findByLabelText<HTMLSelectElement>("Status time window");
-    expect(select.value).toBe("720");
-    const labels = Array.from(select.options).map((o) => o.text);
-    expect(labels).toEqual(["5m", "1h", "6h", "24h", "3d", "7d", "30d"]);
-  });
-
-  it("labels a retention-clamped selected window with the applied hours", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.statsWindowHours = 168;
-    state.stats = makeStats({
-      window_hours: 168,
-      applied_window_hours: 84,
-      tokens: { input: 100, output: 50, cache_read: 0, cache_hit_pct: 0 },
-      cost_usd: 1,
-      openai_cost_usd: 0.5,
-      anthropic_cost_usd: 0.2,
-      google_cost_usd: 0.1,
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    const select = await screen.findByLabelText<HTMLSelectElement>("Status time window");
-    await waitFor(() => expect(select.selectedOptions[0].text).toBe("7d · 84h"));
-    expect(Array.from(select.options).find((option) => option.value === "72")?.text).toBe("3d");
-  });
-
-  it("changing the select calls setWindowHours with the numeric window value", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    const select = await screen.findByLabelText("Status time window");
-    fireEvent.change(select, { target: { value: "720" } });
-    await waitFor(() =>
-      expect(transport.putSetting).toHaveBeenCalledWith("display.stats_window_hours", 720),
-    );
-  });
-
-  it.each([
-    { cost: 0, subscription: 0, api: "$0.00", sub: "$0.00", case: "both halves zero" },
-    { cost: 12.5, subscription: 0, api: "$12.50", sub: "$0.00", case: "subscription half zero" },
-    { cost: 0, subscription: 3.75, api: "$0.00", sub: "$3.75", case: "API half zero" },
-    { cost: 10.5, subscription: 2.25, api: "$10.50", sub: "$2.25", case: "both halves non-zero" },
-  ])("cost cards split API from subscription when $case", async ({ cost, subscription, api, sub }) => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.stats = makeStats({
-      working_count: 1,
-      tokens: { input: 1000, output: 100, cache_read: 0, cache_hit_pct: 0 },
-      cost_usd: cost,
-      subscription_cost_usd: subscription,
-      openai_cost_usd: null,
-      anthropic_cost_usd: null,
-      google_cost_usd: null,
-    });
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-
-    const apiCard = (await screen.findByText("Cost (API)")).closest("div");
-    const subCard = screen.getByText("Cost (subscription)").closest("div");
-    await waitFor(() => expect(apiCard?.textContent).toBe(`Cost (API)${api}`));
-    expect(subCard?.textContent).toBe(`Cost (subscription)${sub}`);
-    expect(apiCard?.getAttribute("title")).toBeNull();
-    expect(subCard?.getAttribute("title")).toBeNull();
-  });
 
   it("renders the seven Usage cards", async () => {
     state.agents = [makeAgent({ agent_id: 1 })];
@@ -342,7 +70,7 @@ describe("current Host Usage popover", () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.statsWindowHours = 1;
     wrap(
-      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
         <AgentSidebar {...handlers} />
       </ApiProvider>,
     );
@@ -407,7 +135,7 @@ describe("current Host Usage popover", () => {
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
     wrap(
-      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
         <WallClockProvider wallNow={() => now.getTime()}>
           <AgentSidebar {...handlers} />
         </WallClockProvider>
@@ -452,7 +180,7 @@ describe("current Host Usage popover", () => {
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
     wrap(
-      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
         <WallClockProvider wallNow={() => now.getTime()}>
           <AgentSidebar {...handlers} />
         </WallClockProvider>
@@ -501,7 +229,7 @@ describe("current Host Usage popover", () => {
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
     wrap(
-      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
         <WallClockProvider wallNow={() => now.getTime()}>
           <AgentSidebar {...handlers} />
         </WallClockProvider>
@@ -536,7 +264,7 @@ describe("current Host Usage popover", () => {
       }),
     );
     wrap(
-      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
         <AgentSidebar {...handlers} />
       </ApiProvider>,
     );
@@ -552,7 +280,7 @@ describe("current Host Usage popover", () => {
     expect(screen.queryByText(/Provider tokens and costs are unavailable/)).toBeNull();
   });
 
-  it("renders live attention metrics in frozenChat when LiveHostUsage.attention is populated", async () => {
+  it("renders live attention metrics when LiveHostUsage.attention is populated", async () => {
     const usage = vi.fn((hours: LiveHostUsage["window_hours"]): Promise<LiveHostUsage> =>
       Promise.resolve({
         scope: "live_host_usage",
@@ -578,7 +306,7 @@ describe("current Host Usage popover", () => {
       }),
     );
     wrap(
-      <ApiProvider frozenChat api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
         <AgentSidebar {...handlers} />
       </ApiProvider>,
     );

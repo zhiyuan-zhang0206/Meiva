@@ -3,55 +3,27 @@
 import type { InspectorActivitySection } from "@/lib/state/store";
 
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 
-import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
-import { useAgent } from "@/lib/agents/use-agents";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import type { AgentInspectStatistics, LiveInspectorMetadata } from "@/lib/contracts/types";
+import type { LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { useInspectorHours, useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
-import {
-  fetchWindowedInspect,
-  inspectLiveQueryKey,
-  inspectWindowedQueryKey,
-} from "@/lib/inspector/inspector-queries";
 import { HARNESSES } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import { INSPECTOR_RETENTION_MS } from "@/lib/layout/switch-budget";
-import { useStore } from "@/lib/state/store";
-import { useEventStream } from "@/lib/transport/useEventStream";
 
-import {
-  ContextSection,
-  CostActivitySection,
-  CurrentCostActivitySection,
-} from "./inspector-cost-section";
+import { CostActivitySection, CurrentCostActivitySection } from "./inspector-cost-section";
 import {
   ConfigurationSection,
   SchedulesSection,
 } from "./inspector-live-sections";
 import { ShellsSection, SubagentsSection } from "./background-tasks-section";
-import { useApi, useFrozenChat } from "@/lib/transport/transport-context";
-
-function matchesInspectWindow(
-  data: AgentInspectStatistics | undefined,
-  agentId: number,
-  hours: number | null,
-): data is AgentInspectStatistics {
-  if (data?.agent_id !== agentId) return false;
-  return (data.window_hours ?? null) === hours;
-}
+import { useApi } from "@/lib/transport/transport-context";
 
 interface InspectorPanelProps {
   agentId: number;
-  onWorkerNavigate?: () => void;
-}
-
-export function InspectorPanel(props: InspectorPanelProps) {
-  return useFrozenChat() ? <FrozenInspectorPanel agentId={props.agentId} /> : <LiveInspectorPanel {...props} />;
 }
 
 function useInspectorScroll(agentId: number) {
@@ -65,7 +37,7 @@ function useInspectorScroll(agentId: number) {
   return scrollRef;
 }
 
-function FrozenInspectorPanel({ agentId }: Pick<InspectorPanelProps, "agentId">) {
+export function InspectorPanel({ agentId }: InspectorPanelProps) {
   const { open } = useInspectorOpen();
   const { inspectorHours: hours, setInspectorHours: setHours } = useInspectorHours();
   const client = useApi();
@@ -112,130 +84,6 @@ function FrozenInspectorPanel({ agentId }: Pick<InspectorPanelProps, "agentId">)
             } : undefined}
           />
           <CostActivitySection frozen activity={snapshot?.activity} readState={readState} hours={hours} onHoursChange={setHours} />
-        </div>
-      </ScrollArea>
-    </aside>
-  );
-}
-
-function LiveInspectorPanel({ agentId, onWorkerNavigate }: InspectorPanelProps) {
-  const client = useApi();
-  const t = useTranslations("inspector");
-  const agent = useAgent(agentId).data;
-  const harness = agent?.harness;
-  const capabilities = agent?.capabilities;
-  const { open } = useInspectorOpen();
-  const { inspectorHours: hours, setInspectorHours: setHours } = useInspectorHours();
-  const queryClient = useQueryClient();
-
-  const liveQuery = useQuery({
-    queryKey: inspectLiveQueryKey(agentId),
-    queryFn: ({ signal }) => client.getAgentInspectLive(agentId, signal),
-    enabled: open,
-    retry: false,
-    staleTime: 0,
-    gcTime: INSPECTOR_RETENTION_MS,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    refetchInterval: open ? 60_000 : false,
-    refetchOnMount: "always",
-  });
-  const windowedQuery = useQuery({
-    queryKey: inspectWindowedQueryKey(agentId, hours),
-    queryFn: ({ signal }) => fetchWindowedInspect(client, agentId, hours, signal),
-    enabled: open,
-    retry: false,
-    staleTime: 0,
-    gcTime: INSPECTOR_RETENTION_MS,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    refetchInterval: open ? 60_000 : false,
-    refetchOnMount: "always",
-  });
-  const liveData =
-    liveQuery.data?.agent_id === agentId ? liveQuery.data : undefined;
-  const windowedData = matchesInspectWindow(windowedQuery.data, agentId, hours)
-    ? windowedQuery.data
-    : undefined;
-
-  // meiva:note
-  // The Cost + Activity section header owns the statistics refresh and its window picker. The refresh re-fires only the windowed statistics read; the picker re-scopes that same read and offers only cumulative-since-spawn (All), the last 5m, and the supported 1h / 24h / 7d windows. Neither control touches the current-state read, and a retention-clamped selection labels itself with the applied hours.
-  // meiva:link ui/web/src/docs/frontend-components/inspector/queries-and-refresh.md
-  const refreshCostActivity = useCallback(() => {
-    void windowedQuery.refetch();
-  }, [windowedQuery]);
-
-  useEffect(() => {
-    if (!open) {
-      void queryClient.cancelQueries({ queryKey: inspectLiveQueryKey(agentId) });
-      void queryClient.cancelQueries({ queryKey: ["agent-inspect", agentId] });
-    }
-  }, [agentId, open, queryClient]);
-
-  const focusRequest = useStore((state) =>
-    state.inspectorFocus?.agentId === agentId ? state.inspectorFocus : null,
-  );
-  const scrollRef = useInspectorScroll(agentId);
-
-  useEffect(() => {
-    if (!open || !focusRequest || useStore.getState().inspectorFocus !== focusRequest) return;
-    const section = liveData && scrollRef.current?.querySelector<HTMLElement>(
-      `[data-inspector-section="${focusRequest.section}"]`,
-    );
-    if (!section?.querySelector("li") && (liveQuery.isPending || liveQuery.fetchStatus !== "idle")) return;
-    section?.focus({ preventScroll: true });
-    section?.scrollIntoView({ block: "nearest" });
-    const store = useStore.getState();
-    if (store.inspectorFocus === focusRequest) store.setInspectorFocus(null);
-  }, [focusRequest, open, liveData, liveQuery.isPending, liveQuery.fetchStatus, scrollRef]);
-
-  const onConnectionEvent = useCallback(
-    (event: { type: string }) => {
-      if (open && event.type === "open") {
-        void queryClient.invalidateQueries({ queryKey: inspectLiveQueryKey(agentId) });
-      }
-    },
-    [agentId, open, queryClient],
-  );
-  // meiva:link ui/web/src/docs/frontend-components/inspector/queries-and-refresh.md
-  useEventStream(() => undefined, onConnectionEvent);
-
-  if (!open) return null;
-
-  return (
-    <aside className={cn("h-full w-full bg-background", FLEX, FLEX_COL, MIN_H_0)}>
-      <ScrollArea ref={scrollRef} className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
-        <div className="px-4 py-3">
-          <div className="space-y-3.5">
-            {liveData && Object.values(AGENT_ACTIVITIES).map(({ section }) => {
-              switch (section) {
-                case "schedules": return <SchedulesSection key={section} schedules={liveData.schedules} />;
-                case "shells": return <ShellsSection key={`${section}:${agentId}`} inspect={liveData} />;
-                case "subagents": return <SubagentsSection key={section} inspect={liveData} onWorkerNavigate={onWorkerNavigate} />;
-              }
-            })}
-            <ConfigurationSection
-              machine={liveData?.machine}
-              harness={harness}
-              effort={agent?.reasoning_effort}
-              inspect={liveData}
-              pending={liveQuery.isPending}
-              errorMessage={liveQuery.error instanceof Error ? liveQuery.error.message : t("noData")}
-              fetching={liveQuery.isFetching}
-              onRetry={() => void liveQuery.refetch()}
-            />
-            <ContextSection agentId={agentId} hasContextMeter={capabilities?.has_context_meter} />
-            <CostActivitySection
-              inspect={windowedData}
-              failed={windowedQuery.error != null}
-              pending={windowedQuery.isPending}
-              hideSpinner={!liveData && liveQuery.isPending}
-              hours={hours}
-              onHoursChange={setHours}
-              fetching={windowedQuery.isFetching}
-              onRefresh={refreshCostActivity}
-            />
-          </div>
         </div>
       </ScrollArea>
     </aside>

@@ -1,5 +1,4 @@
-exports = ["app-connection-banner.tsx", "error-boundary.tsx"]
+exports = ["error-boundary.tsx"]
 
 [uses]
-"app-connection-banner.test.tsx" = ["app-connection-banner.tsx"]
 "error-boundary.test.tsx" = ["error-boundary.tsx"]

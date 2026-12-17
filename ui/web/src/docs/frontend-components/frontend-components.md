@@ -2,7 +2,7 @@
 
 ## Conversation View (`app/page.tsx`)
 
-Three layers: `HomePage` (read-only toast) → `HomeShell` (`useAgents`, activeId, lifecycle actions) → `HomeContent` (in `AgentEventStreamProvider`, with `useRuntimeTimeline`/`useTokenUsage`/`usePendingMessages`). `HomeLayout` mounts after breakpoint settlement, adds draggable Agent Tree/Inspector splits with isolated desktop/compact autosave keys, and keeps phone overlays.
+Three layers: `HomePage` (read-only toast) → `HomeShell` (`useAgents`, activeId, lifecycle actions) → `HomeContent` (in `AgentEventStreamProvider`, with `useRuntimeTimeline`/`usePendingMessages`). `HomeLayout` mounts after breakpoint settlement, adds draggable Agent Tree/Inspector splits with isolated desktop/compact autosave keys, and keeps phone overlays.
 
 `HomeContent` keeps a failed timeline read visible with the original error and
 manual Retry after automatic retries finish. A cold failure stays an error;
@@ -57,4 +57,4 @@ and prefetch triggers, and when tokenization runs — has its own node:
 ## Settings / Auth
 
 - Control page routing see [Data Flow](../frontend-data-flow/frontend-data-flow.md) hooks (`useUserSettings`, etc.); `/control/display` goes through the server-side `user_settings` table.
-- **AuthGuard** (`components/auth/`) wraps all pages, showing a login page when unauthenticated; `auth-context` shared via React Context; on mount, only when the URL fragment carries a one-time `#ticket=` login link, it lazily loads `lib/auth/login-ticket.ts` (kept out of the first-load bundle), which clears the fragment before posting the ticket; `/api/auth/check` then decides, and a refused link leaves the login form (the web login password still works).
+- **AuthGuard** (`components/auth/`) wraps all pages, showing a login page when unauthenticated; `auth-context` shared via React Context; on mount `/api/auth/check` decides the session.

@@ -7,14 +7,12 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { useAuth } from "@/lib/auth/auth-context";
-import { useFrozenChat } from "@/lib/transport/transport-context";
 import { FLEX, FLEX_COL } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
 export function LoginForm() {
   const t = useTranslations("login");
   const { login } = useAuth();
-  const frozenChat = useFrozenChat();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -49,7 +47,7 @@ export function LoginForm() {
           value={username}
           onChange={(e) => setUsername(e.target.value)}
           placeholder="admin"
-          autoComplete={frozenChat ? "off" : "username"}
+          autoComplete="off"
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -69,7 +67,7 @@ export function LoginForm() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder={t("password")}
-          autoComplete={frozenChat ? "off" : "current-password"}
+          autoComplete="off"
           enterKeyHint="go"
           disabled={loading}
           className="rounded-md border border-input bg-background px-3 py-2 text-base md:pointer-fine:text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"

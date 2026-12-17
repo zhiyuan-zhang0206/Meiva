@@ -16,9 +16,8 @@ import {
   type ReactNode,
 } from "react";
 
-import { useBrowser } from "../browser/browser-provider";
 import { ApiError } from "../transport/api";
-import { useApi, useFrozenChat } from "../transport/transport-context";
+import { useApi } from "../transport/transport-context";
 import {
   notifySessionInvalid,
   setSessionInvalidHandler,
@@ -46,8 +45,6 @@ const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children, onSessionEnd }: { children: ReactNode; onSessionEnd?: () => void }) {
   const client = useApi();
-  const frozenChat = useFrozenChat();
-  const browser = useBrowser();
   const [status, setStatus] = useState<AuthStatus>("loading");
 
   useEffect(() => {
@@ -58,27 +55,10 @@ export function AuthProvider({ children, onSessionEnd }: { children: ReactNode; 
     return () => setSessionInvalidHandler(null);
   }, [onSessionEnd]);
 
-  // Check auth on mount. A one-time login link is redeemed first; the session
-  // check then decides, so a ticket the gateway refuses (or a cookie that does
-  // not reach it) still lands on the login page and the password still works.
+  // Check auth on mount.
   useEffect(() => {
     let cancelled = false;
-    // meiva:note
-    // The redemption code loads only for a URL that carries a ticket, keeping it out of the
-    // first-load bundle of every ordinary visit; the address and the rewrite come from the
-    // browser port, so this provider never reads `window`.
-    const location = browser.navigation.location();
-    const redeemed =
-      !frozenChat && location?.hash.includes("ticket=")
-        ? import("./login-ticket").then((m) =>
-            m.redeemTicketFromLocation({
-              location,
-              replaceUrl: (url) => browser.navigation.replace(url, browser.navigation.state()),
-            }),
-          )
-        : Promise.resolve();
-    redeemed
-      .then(() => client.checkAuth())
+    client.checkAuth()
       .then((res) => {
         if (!cancelled) setStatus(res.authenticated ? "authenticated" : "unauthenticated");
       })
@@ -88,7 +68,7 @@ export function AuthProvider({ children, onSessionEnd }: { children: ReactNode; 
     return () => {
       cancelled = true;
     };
-  }, [client, browser, frozenChat]);
+  }, [client]);
 
   const login = useCallback(
     async (username: string, password: string): Promise<LoginResult> => {

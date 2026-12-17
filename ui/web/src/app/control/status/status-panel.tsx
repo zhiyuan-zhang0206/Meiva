@@ -17,27 +17,24 @@ import { Spinner } from "@/components/ui/spinner";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
 import type { MachineStatus, NodeStatusObservation, NodeSystemStatus, SystemStatus } from "@/lib/contracts/types";
-import { SYSTEM_STATUS_QUERY_KEY } from "@/lib/notifications/use-cluster-health";
 import { GRAFANA_FIRING_ALERTS_URL } from "@/lib/notifications/use-firing-alerts";
 import { API_BASE } from "@/lib/transport/api";
 
 import { useSectionVisible } from "@/app/control/visibility";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
-import { useApi, useFrozenChat } from "@/lib/transport/transport-context";
+import { useApi } from "@/lib/transport/transport-context";
 
 const OPS_DASHBOARD_URL = `${API_BASE}/grafana/d/meiva-ops-main?from=now-24h&to=now`;
 
 export default function StatusPanel() {
   const client = useApi();
-  const frozen = useFrozenChat();
   const t = useTranslations("insights.status");
   const tCommon = useTranslations("common");
   const visible = useSectionVisible();
   const { data, isLoading, error, refetch } = useQuery<SystemStatus | NodeSystemStatus>({
-    queryKey: frozen ? ["node", "status"] : SYSTEM_STATUS_QUERY_KEY,
+    queryKey: ["node", "status"],
     queryFn: ({ signal }) => {
-      if (!frozen) return client.getSystemStatus();
       if (!client.nodeStatus) throw new Error("Node Status is unavailable.");
       return client.nodeStatus.read(signal);
     },
@@ -60,7 +57,6 @@ export default function StatusPanel() {
             {t("couldNotReach")}
           </InlineError>
         </div>
-        {!frozen && <GrafanaLinksRow />}
       </div>
     );
   }
@@ -70,7 +66,6 @@ export default function StatusPanel() {
         <div className="p-8 text-center text-sm text-muted-foreground">
           {t("noData")}
         </div>
-        {!frozen && <GrafanaLinksRow />}
       </div>
     );
   }
@@ -241,12 +236,11 @@ function NodeStatusText({ observation }: { observation: NodeStatusObservation })
 function MachinesCard({ machines }: { machines: readonly (MachineStatus | NodeStatusObservation)[] }) {
   const t = useTranslations("insights.status");
   const now = useWallDate();
-  const frozen = useFrozenChat();
 
   if (machines.length === 0) {
     return (
       <p className="py-4 text-xs text-muted-foreground">
-        {t(frozen ? "noData" : "noHostStarted")}
+        {t("noData")}
       </p>
     );
   }

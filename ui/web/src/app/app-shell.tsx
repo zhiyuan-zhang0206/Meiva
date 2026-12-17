@@ -19,7 +19,6 @@ import { LiveChat } from "./live-conversation";
 interface AppShellProps {
   readonly children: ReactNode;
   readonly nonce?: string;
-  readonly frozenChat?: boolean;
 }
 
 export function AppShell(props: AppShellProps) {
@@ -30,19 +29,17 @@ export function AppShell(props: AppShellProps) {
   );
 }
 
-function SelectedShell({ children, nonce, frozenChat = false }: AppShellProps) {
+function SelectedShell({ children, nonce }: AppShellProps) {
   const navigation = useNavigation();
-  const [nodeApi] = useState(() => frozenChat
-    ? createFrozenChatApi(systemHttpTransport(), notifySessionInvalid, () => {
-      const href = browser.navigation.location()?.href;
-      return href === undefined ? "" : new URL(href).origin;
-    })
-    : undefined);
+  const [nodeApi] = useState(() => createFrozenChatApi(systemHttpTransport(), notifySessionInvalid, () => {
+    const href = browser.navigation.location()?.href;
+    return href === undefined ? "" : new URL(href).origin;
+  }));
   return (
-    <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={nodeApi} frozenChat={frozenChat}>
+    <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={nodeApi}>
       <VisualViewportHeightSync />
       <AuthGuard>
-        {nodeApi && navigation.pathname() === "/" ? (
+        {navigation.pathname() === "/" ? (
           <LiveChat client={nodeApi.liveChat} getJournal={browserSendJournal}>{children}</LiveChat>
         ) : children}
         <SettingsModalHost />

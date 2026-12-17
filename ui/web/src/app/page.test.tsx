@@ -16,7 +16,7 @@ import { LAYOUT_INVARIANTS, LAYOUT_VIEWPORT_TIERS } from "@/lib/layout/layout";
 import { transport } from "@/test-support/fake-api";
 import { deferred } from "@/test-support/deferred";
 import { useStore } from "@/lib/state/store";
-import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, hooksState, inspectorMockState, makeAgent, makeItem, resetHomePageTestState, setReplySuggestions, setPendingQuestions, wrap } from "./page-test-mock";
+import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, hooksState, inspectorMockState, makeAgent, makeItem, resetHomePageTestState, setReplySuggestions, wrap } from "./page-test-mock";
 import { LiveChat } from "./live-conversation";
 
 afterEach(cleanupHomePageTest);
@@ -51,7 +51,7 @@ it("automatically backs off and reloads the first live roster", async () => {
   }
   vi.useFakeTimers();
   try {
-    wrap(<ApiProvider api={api} frozenChat>
+    wrap(<ApiProvider api={api}>
       <LiveChat client={api.liveChat} getJournal={() => null}><SelectedChat /></LiveChat>
     </ApiProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
@@ -121,7 +121,7 @@ it.each([200, 403])("keeps Chat mounted during roster outages until a definitive
 
   vi.useFakeTimers();
   try {
-    wrap(<ApiProvider api={api} frozenChat>
+    wrap(<ApiProvider api={api}>
       <LiveChat client={api.liveChat} getJournal={() => null}><SelectedChat /></LiveChat>
     </ApiProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
@@ -561,53 +561,6 @@ describe("HomePage top-level render", () => {
   });
 });
 
-it("places only the active agent's pending questions above the composer, outside the timeline", async () => {
-  hooksState.activeId = 7;
-  hooksState.agents = [makeAgent({ agent_id: 7 })];
-  hooksState.timelineItems = [makeItem({ item_id: "2.0", kind: "agent_chat", payload: "Read this update" })];
-  setPendingQuestions([7, 8].map((agent_id) => ({
-    id: agent_id, agent_id, agent_label: null, title: `Question for ${agent_id}`, content: null,
-    created_at: "2026-11-07T00:00:00Z", resolved_at: null,
-    question: { type: "text", note_suggestion: "Suggested answer" },
-  })));
-  wrap(<HomePage />);
-  const toggle = await screen.findByRole("button", { name: "1 question waiting" });
-  expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  expect(screen.getByTestId("timeline").getAttribute("data-item-count")).toBe("1");
-  const queue = screen.getByTestId("pending-questions");
-  expect(screen.getByTestId("timeline").contains(queue)).toBe(false);
-  expect(Boolean(queue.compareDocumentPosition(screen.getByTestId("composer")) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-  expect(screen.getByRole("heading", { name: "Question for 7" })).toBeTruthy();
-  expect(screen.queryByText("Question for 8")).toBeNull();
-  expect(queue.querySelectorAll("textarea")).toHaveLength(1);
-  fireEvent.click(toggle);
-  expect(toggle.getAttribute("aria-expanded")).toBe("false");
-});
-
-describe("V2 active turn requires running agent status (spec section 4)", () => {
-  it.each([
-    { state: "running", agent: { status: "running" }, working: "1", composer: "busy" },
-    { state: "idling", agent: { status: "idling" }, working: "0", composer: "idle" },
-    { state: "offline", agent: { status: "running", liveness_state: "offline" }, working: "0", composer: "busy" },
-  ] as const)("projects an open V2 turn for a $state agent", ({ agent: input, working, composer }) => {
-    const activeAgent = makeAgent({ agent_id: 5, ...input });
-    const props = homePageProps();
-    wrap(
-      <HomePageView
-        {...props}
-        agents={{ ...props.agents, activeId: 5, activeAgent, agents: [activeAgent] }}
-        timeline={{
-          ...props.timeline,
-          turnActive: true,
-          activeTurnStartedAt: "2026-12-04T05:00:00.000Z",
-        }}
-      />,
-    );
-    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe(working);
-    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe(composer);
-  });
-});
-
 it("shows external agent label without header badges and passes display_to_user suggestions in HomePageView", () => {
   const externalUuid = "0190a000-0000-7000-8000-000000009001";
   const api = liveRosterApi(() => Promise.resolve(Response.json({ agents: [] })));
@@ -634,7 +587,7 @@ it("shows external agent label without header badges and passes display_to_user 
     suggestions: ["Approve", "Request changes"],
   };
   wrap(
-    <ApiProvider api={api} frozenChat>
+    <ApiProvider api={api}>
       <HomePageView
         {...props}
         selectedAddress={9001}
@@ -684,7 +637,7 @@ function renderStepsHome(pending: boolean) {
     },
   };
   wrap(
-    <ApiProvider api={api} frozenChat>
+    <ApiProvider api={api}>
       <HomePageView {...props} selectedAddress={405} continuation={continuation} />
     </ApiProvider>,
   );

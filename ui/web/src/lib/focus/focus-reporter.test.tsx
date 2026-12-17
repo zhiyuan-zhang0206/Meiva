@@ -19,7 +19,7 @@ let keepalivePosts: { agentId: number | null; keepalive?: boolean }[];
 let browser: FakeBrowser;
 let tab: FakeTab;
 
-function mount(frozenChat = false) {
+function mount() {
   const api: Api = {
     ...cacheOnlyApi(),
     newOperationKey: () => "tab-key",
@@ -41,7 +41,7 @@ function mount(frozenChat = false) {
     "",
   );
   const reporter = (agentId: number | null) => (
-    <ApiProvider api={api} frozenChat={frozenChat}>
+    <ApiProvider api={api}>
       <BrowserProvider browser={browser}>
         <StreamHubProvider hub={hub}>
           <WallClockProvider wallNow={() => Date.now()}>
@@ -112,16 +112,6 @@ it("ends the look on blur at once", () => {
   expect(posts).toEqual([3, null]);
 });
 
-it("ends the look by beacon when the page hides, without a second null", () => {
-  const { present } = mount();
-  present(3);
-  act(() => tab.page.show(false));
-  expect(browser.actions.beaconed).toHaveLength(1);
-  expect(browser.actions.beaconed[0].url).toMatch(/\/api\/attention\/focus$/);
-  expect(JSON.parse(browser.actions.beaconed[0].body)).toEqual({ client_id: "tab-key", agent_id: null });
-  expect(posts).toEqual([3]);
-});
-
 it("ends an open look when the page unmounts", () => {
   const { present, unmount } = mount();
   present(3);
@@ -141,8 +131,8 @@ it("skips sidebar selections that never become the presented conversation", () =
   expect(posts).toEqual([3, 5]);
 });
 
-it("uses keepalive recordAttentionFocus instead of beacon when frozenChat hides", () => {
-  const { present } = mount(true);
+it("uses keepalive recordAttentionFocus instead of beacon when the page hides", () => {
+  const { present } = mount();
   present(3);
   act(() => tab.page.show(false));
   expect(browser.actions.beaconed).toHaveLength(0);

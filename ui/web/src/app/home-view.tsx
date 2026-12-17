@@ -11,7 +11,7 @@ import type { AgentSidebar as AgentSidebarComponent } from "@/components/agent-s
 import { ErrorBoundary } from "@/components/connection/error-boundary";
 import { CodeHighlighterPreloader } from "@/components/content/code-highlighter-preloader";
 import type { Composer as ComposerComponent, StageQueueBatch } from "@/components/conversation/composer";
-import { PendingQuestions, QuestionPanel } from "@/components/conversation/pending-questions";
+import { QuestionPanel } from "@/components/conversation/pending-questions";
 import { PendingStrip } from "@/components/conversation/pending-strip";
 import { AgentStepsCard } from "@/components/conversation/steps/agent-steps";
 import type { UploadButton as UploadButtonComponent } from "@/components/conversation/upload-button";
@@ -24,7 +24,7 @@ import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { usePendingMessages, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
 import { useAgentVisibility } from "@/lib/agents/use-agent-visibility";
-import { isAgentRunning, type useAgents } from "@/lib/agents/use-agents";
+import { type useAgents } from "@/lib/agents/use-agents";
 import type { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useReplySuggestion } from "@/lib/composer/use-reply-suggestion";
 import { useToUser } from "@/lib/context/use-to-user";
@@ -36,8 +36,6 @@ import { noteMessageReceipt } from "@/lib/format/interaction-timing";
 import { cn } from "@/lib/format/utils";
 import type { Harness } from "@/lib/harness/harness";
 import type { AlertsSignal } from "@/lib/notifications/use-firing-alerts";
-import { useMobileAttention } from "@/lib/notifications/use-mobile-attention";
-import { useQuestions } from "@/lib/notifications/use-questions";
 import type { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import type { useBreakpoint } from "@/lib/layout/breakpoint";
@@ -47,7 +45,7 @@ import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
 import { overlayHeight } from "@/lib/layout/bottom-overlay";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
-import { type LiveContinuationView, type LiveRosterState, useApi, useFrozenChat, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
+import { type LiveContinuationView, type LiveRosterState, useApi, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
 
 // meiva:note
 // The home route splits in two: `page.tsx` is the composition root that reads every hook and
@@ -425,7 +423,6 @@ function HomeContent({
 }: HomeContentProps) {
   const browser = useBrowser();
   const client = useApi();
-  const frozenChat = useFrozenChat();
   const wallNow = useWallNow();
   const diagnostics = useStreamHub().transport.diagnostics;
   const t = useTranslations("common");
@@ -439,9 +436,9 @@ function HomeContent({
     ? undefined
     : timelineMaxWidthCss(userSettings["display.timeline_width_px"]);
 
-  const resumed = frozenChat && !switchingConversation && continuation?.address === selectedAddress
+  const resumed = !switchingConversation && continuation?.address === selectedAddress
     ? continuation : undefined;
-  const archiveKey = timelineReadingKey(activeId, frozenChat, timeline.sourceReady, timeline.frozenChatManifestSha256);
+  const archiveKey = timelineReadingKey(activeId, timeline.sourceReady, timeline.frozenChatManifestSha256);
   const threadKey = archiveKey ?? (resumed ? `node:${resumed.agent}:${resumed.generation}` : undefined);
   const scrollMemoryKey = threadKey === undefined ? undefined : `${bfcacheId}:agent:${threadKey}`;
   const reloadReadingRestoreEnabled = userSettings["feature.reloadReadingRestore"] !== false;
@@ -487,7 +484,7 @@ function HomeContent({
     isFetching,
     retryTimeline,
   } = timeline;
-  const { messages: legacyPendingMessages, refreshAfterSend } = usePendingMessages(frozenChat ? null : activeId, showError);
+  const { messages: legacyPendingMessages, refreshAfterSend } = usePendingMessages(null, showError);
   const pendingMessages = resumed?.pendingMessages ?? legacyPendingMessages;
   const liveItemsForDedup = resumed?.items ?? items;
   const inFlightSend = activeId == null ? undefined : inFlightSends.get(activeId);
@@ -496,7 +493,6 @@ function HomeContent({
       .filter((message) => inFlightSend === undefined || message.browser_send_id !== inFlightSend),
     [pendingMessages, liveItemsForDedup, inFlightSend],
   );
-  const activeAgentRunning = isAgentRunning(activeAgent);
   const agentReportsRunning = activeAgent?.status === "running";
   const agentBusy = agentReportsRunning;
 
@@ -564,14 +560,8 @@ function HomeContent({
   const activeLabel = activeAgent
     ? `Agent #${activeAgent.agent_id}${activeAgent.label ? ` \u00b7 ${activeAgent.label}` : ""}`
     : resumed?.label ?? (selectedAddress !== null ? String(selectedAddress) : "\u2026");
-  const timelineWorking = frozenChat ? resumed?.hasActiveWork === true : turnActive && activeAgentRunning;
-  const composerMode: "disabled" | "idle" | "busy" = frozenChat
-    ? resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled"
-    : activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
-  const questions = useQuestions(frozenChat ? null : activeId);
-  const pendingQuestions = questions.awaiting;
-  const showMobileAttention = !frozenChat && breakpoint.isNarrow;
-  const mobileAttention = useMobileAttention(showMobileAttention);
+  const timelineWorking = resumed?.hasActiveWork === true;
+  const composerMode: "disabled" | "idle" | "busy" = resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled";
   const liveItems = resumed?.items;
   const displayedItems = useMemo(() => {
     return liveItems?.length ? [...items, ...liveItems] : items;
@@ -633,13 +623,13 @@ function HomeContent({
               {timelineText("historyUnmigrated")}
             </p>
           )}
-          {frozenChat && liveRoster?.failure && (
+          {liveRoster?.failure && (
             <InlineError className="px-4 pt-2" onRetry={liveRoster.failure.retry}
               retryDisabled={liveRoster.failure.retrying} retryLabel={t("retry")}>
               {t("liveRosterUnavailable")}
             </InlineError>
           )}
-          {frozenChat && !liveRoster?.failure && selectedAddress !== null && !liveRoster?.loading && !resumed && activeId === null && (
+          {!liveRoster?.failure && selectedAddress !== null && !liveRoster?.loading && !resumed && activeId === null && (
             <p role="status" className="px-4 pt-2 text-sm text-muted-foreground">{t("liveConversationUnavailable")}</p>
           )}
           <TimelineView
@@ -652,8 +642,8 @@ function HomeContent({
             reloadRestore={reloadRestore}
             streamingCode={streamingCode}
             turnActive={timelineWorking}
-            activeTurnStartedAt={frozenChat ? resumed?.activeTurnStartedAt : timeline.activeTurnStartedAt}
-            serverClockOffsetMs={frozenChat ? resumed?.serverClockOffsetMs : timeline.serverClockOffsetMs}
+            activeTurnStartedAt={resumed?.activeTurnStartedAt}
+            serverClockOffsetMs={resumed?.serverClockOffsetMs}
             hasMoreOlder={hasMoreOlder || resumed?.hasMoreOlder}
             loadingOlder={loadingOlder || (resumed?.hasMoreOlder && resumed.loadingOlder)}
             readerLoadingOlder={readerLoadingOlder || resumed?.readerLoadingOlder}
@@ -666,7 +656,7 @@ function HomeContent({
             onReadingTail={resumed?.onReadingTail}
             reveal={NO_UNREAD_REVEAL}
             quoteAgent={resumed?.agent}
-            onQuote={resumed?.available || !frozenChat ? acceptQuote : undefined}
+            onQuote={resumed?.available ? acceptQuote : undefined}
             bottomOverlayHeight={bottomOverlayHeight}
           />
           <HeaderBar
@@ -675,8 +665,6 @@ function HomeContent({
             onOpenSidebar={() => store.setMobileSidebarOpen(true)}
             sidebarCollapsed={sidebar.collapsed}
             alerts={alerts}
-            mobileAttentionCount={showMobileAttention ? mobileAttention.count : undefined}
-            mobileAttentionState={showMobileAttention ? mobileAttention.state : undefined}
             onToggleSidebar={() => {
               if (isNarrow) store.setMobileSidebarOpen(true);
               else sidebar.setCollapsed(!sidebar.collapsed);
@@ -748,7 +736,6 @@ function HomeContent({
                     answerable={resumed.canSend}
                   />
                 )}
-                {!frozenChat && activeId !== null && <PendingQuestions key={activeId} agentId={activeId} questions={pendingQuestions} failed={questions.error} maxWidthCss={composerMaxWidth} />}
                 <Composer
                   key={resumed ? `${resumed.agent}:${resumed.generation}` : undefined}
                   draftAddress={activeId === null ? resumed?.agent : undefined}
@@ -763,7 +750,7 @@ function HomeContent({
                   mode={composerMode}
                   emptyConversation={(resumed?.available === true || (activeId !== null && sourceReady && !timeline.historyUnmigrated && !timelineError)) &&
                     !timelineWorking && !hasMoreOlder && displayedItems.length === 0 &&
-                    visiblePendingMessages.length === 0 && pendingQuestions.length === 0 && !resumed?.pendingQuestions?.length}
+                    visiblePendingMessages.length === 0 && !resumed?.pendingQuestions?.length}
                   onSend={(content, files, key, quote) => {
                     setSendScrollSignal((count) => count + 1);
                     return resumed
@@ -779,9 +766,9 @@ function HomeContent({
                   suggestions={resumed ? (resumed.suggestions ?? replySuggestion?.suggestions) : replySuggestion?.suggestions}
                   suggestionOfferId={resumed ? undefined : replySuggestion?.offer_id}
                 >
-                  {(!frozenChat || resumed?.attachmentUploads) && <UploadButton
-                    agentId={frozenChat ? null : activeId}
-                    enabled={frozenChat ? resumed?.canSend : undefined}
+                  {resumed?.attachmentUploads && <UploadButton
+                    agentId={null}
+                    enabled={resumed.canSend}
                     onUpload={uploadHandler}
                     uploading={false}
                     progress={0}

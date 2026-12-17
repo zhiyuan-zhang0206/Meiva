@@ -91,7 +91,7 @@ export default async function RootLayout({
         >
           Skip to main content
         </a>
-        <AppShell nonce={nonce} frozenChat={process.env.MEIVA_NODE_CHAT === "1"}>{children}</AppShell>
+        <AppShell nonce={nonce}>{children}</AppShell>
       </body>
     </html>
   );
