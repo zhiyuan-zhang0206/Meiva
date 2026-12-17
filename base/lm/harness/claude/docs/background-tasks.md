@@ -10,7 +10,10 @@ mean different things.
   retains the provider's call identifier and records the task ID, status, summary and output file
   path in the event stream. What else happens depends on whether a turn is running:
   - While one is, the running turn already received the notification in its own context, so
-    nothing more happens (recorded: a `TaskStop` inside the model's own turn).
+    nothing more happens (recorded: a `TaskStop` inside the model's own turn). The record files it as
+    an `attachment/queued_command` row with the `task-notification` origin and a `source_uuid` the CLI
+    made up; the turn's proof reads that row as part of the turn (`HumanInput.absorbed_report`), not as
+    a second input that would leave the turn unproved.
   - While none is, the CLI is expected to read it and answer in a turn of its own (below), so the
     session keeps the report and waits for that turn instead of delivering it.
 - **The CLI's own turn.** For a finished command, a failed command (non-zero exit) and a Monitor that

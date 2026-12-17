@@ -82,6 +82,15 @@ class HumanInput(Entry):
     joined_running_turn: bool = False
     origin: HumanOrigin | None = None
 
+    @property
+    def absorbed_report(self) -> bool:
+        """A background task's report the running turn read in its own context: no input of ours."""
+        return (
+            self.joined_running_turn
+            and self.origin is not None
+            and self.origin.cause is HarnessCause.BACKGROUND_TASK
+        )
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AgentText(Entry):
