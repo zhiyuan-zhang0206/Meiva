@@ -54,8 +54,8 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 from .config import NodeConfig, read_native_model_key, require_external_directory
-from .host_sdk import HostSDKServer
 from .interactions.questions import HostQuestions
+from .sdk.host_sdk import HostSDKServer
 
 _log = logging.getLogger(__name__)
 _DISCONNECTED_GATEWAY = "http://127.0.0.1:1"

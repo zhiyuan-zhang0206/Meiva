@@ -50,7 +50,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     RouteConfig,
     read_config,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_registry import route_row
 from services.agent_runner.agent_host.invocation.host_runtime.provider_settings import (
     build_local_birth_profiles,
     harness_config,
@@ -59,6 +58,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.provider_settings 
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     provision,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
+    route_row,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
     RegistryConflictError,

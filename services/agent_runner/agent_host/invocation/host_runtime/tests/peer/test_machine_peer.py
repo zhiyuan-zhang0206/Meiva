@@ -37,7 +37,7 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import (
 from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 
-from ..peer.machine_peer import (
+from ...peer.machine_peer import (
     MACHINE_LOOKUP,
     MACHINE_SUBMIT,
     MachineSchedulePeer,

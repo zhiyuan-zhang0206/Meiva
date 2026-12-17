@@ -64,20 +64,20 @@ from .config import (
     require_directory,
     require_external_directory,
 )
-from .host_registry import (
-    BirthIntent,
-    BirthReservation,
-    BirthWorkspace,
-    HostRegistry,
-    managed_birth_scope,
-)
 from .provider_settings import (
     build_local_birth_profiles,
     resolve_target_machine,
     select_birth_profile,
 )
 from .provision import require_membership_prefix, verify_configured_membership
-from .registry_import import import_legacy_registry
+from .registry.host_registry import (
+    BirthIntent,
+    BirthReservation,
+    BirthWorkspace,
+    HostRegistry,
+    managed_birth_scope,
+)
+from .registry.registry_import import import_legacy_registry
 
 
 class BirthReceipt(StrictJSON):

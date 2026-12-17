@@ -33,7 +33,7 @@ from services.wake.schedule_manager.host_local import (
     HostScheduleRunner,
 )
 
-from .config import (
+from ..config import (
     MachineSchedulesConfig,
     NodeConfig,
     PeerConfig,
@@ -42,11 +42,11 @@ from .config import (
     read_schedule_secret_env,
     require_external_directory,
 )
+from ..peer.listener import PeerRoute
+from ..peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
+from ..peer.peer_worker import PeerWorker
 from .host_sdk import HostSDKServer
 from .machine_schedules import MachineScheduleHost, ScheduleWakeDelivery
-from .peer.listener import PeerRoute
-from .peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
-from .peer.peer_worker import PeerWorker
 
 _log = logging.getLogger(__name__)
 

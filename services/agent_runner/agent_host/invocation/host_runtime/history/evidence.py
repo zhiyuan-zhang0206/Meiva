@@ -30,8 +30,8 @@ from base.host.boundary.untyped import object_of, object_sequence
 from base.paths.private_dir import foreign_owned
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
-from .config import DirectoryFacts, HexKey
-from .history_references import HistoryReferences, ReferenceManifest
+from ..config import DirectoryFacts, HexKey
+from .references import HistoryReferences, ReferenceManifest
 
 _MAX_RECEIPT_BYTES = 1024 * 1024
 _DIRECTORY_ONLY_BLOCKERS = frozenset(
