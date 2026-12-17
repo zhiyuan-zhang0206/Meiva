@@ -218,20 +218,10 @@ EVENTS: dict[str, EventSpec] = {
         "inputs in a harness's CLI record match no inbox row within the row cap the read scans; they are not shown",
         tier="anomaly",
     ),
-    "harness_registration_renewal_failed": telemetry_event(
-        "harness_registration_renewal_failed",
-        "an external harness session could not renew its registration",
-        tier="anomaly",
-    ),
     "harness_registration_unreadable": telemetry_event(
         "harness_registration_unreadable",
         "a harness registration row could not be read during the sweep and is left in place",
         tier="anomaly",
-    ),
-    "harness_background_work_lost": telemetry_event(
-        "harness_background_work_lost",
-        "an external harness CLI process was replaced while it held background work (a command, a "
-        "sub-agent, a timer); the agent's next input carries a note naming what was lost",
     ),
     "agy_subagent_descriptor_unreadable": telemetry_event(
         "agy_subagent_descriptor_unreadable",

@@ -172,9 +172,7 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `harness_timing_record_unavailable` | the native timing record could not be located; provider execution is unchanged | anomaly | — | — | events |
 | `harness_timing_unreadable` | the native timing sidecar is unreadable; the original record remains readable with unknown timing | anomaly | — | — | events |
 | `harness_timeline_inputs_unmatched` | inputs in a harness's CLI record match no inbox row within the row cap the read scans; they are not shown | anomaly | — | — | events |
-| `harness_registration_renewal_failed` | an external harness session could not renew its registration | anomaly | — | — | events |
 | `harness_registration_unreadable` | a harness registration row could not be read during the sweep and is left in place | anomaly | — | — | events |
-| `harness_background_work_lost` | an external harness CLI process was replaced while it held background work (a command, a sub-agent, a timer); the agent's next input carries a note naming what was lost | observation | — | — | events |
 | `agy_subagent_descriptor_unreadable` | an Antigravity sub-agent descriptor file was not the recorded shape, so that sub-agent's text and tool calls are not shown on the timeline; the turn is unaffected | observation | — | — | events |
 | `llm_usage` | LLM call metering | observation | model, calls, in_total, out_total, cache_read, cache_write_5m, cache_write_1h, cache_write_30m, reasoning, latency_ms, decode_ms, cost_usd, price_miss, price_hit, price_out, price_write_5m, price_write_1h, price_write_30m, unpriced, usage_kind, attribution, source, parent_call_id, call_id, occurred_at, provider_request_id, cost_usd_exact, complete | — | events |
 | `turn_end` | one turn finished | observation | ok, duration_seconds, ended_with, ended_with_reason | — | events |
