@@ -112,5 +112,8 @@ open instead (`HostClaudeResident` in
 - **End.** The session closes when the CLI reports no background work and no turn is open, after
   `RESIDENT_MAX_SECONDS` (6 h), when the agent stops being writable here or changes generation, and when
   the host retires or closes the agent. While it is open its items are the agent's schedule work.
+  Closing it while the CLI still reports background work (a host restart or deploy, the 6 h limit, a
+  new session, or a CLI that died) stops that work, so the agent gets a `system` input listing what was
+  stopped: nothing else would ever report back from it, and an idle agent would wait for it forever.
 - **Limit.** Host SDK tools are registered per turn for the turn's running claim, so background work
   that outlives its turn cannot call `meiva.*`; it can still use the CLI's own tools and files.
