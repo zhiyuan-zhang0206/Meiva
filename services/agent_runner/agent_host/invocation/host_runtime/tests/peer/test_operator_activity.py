@@ -35,6 +35,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     SignedDocument,
     read_config,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_label import write_label
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
     OperatorActivity,
     WorkerIdentity,
@@ -282,6 +283,28 @@ async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: 
         finally:
             _ = finish.set()
     assert (await _only_live_row(relay))["status"] == "idling"
+
+
+async def test_live_rows_carry_the_operator_label_over_the_birth_label(tmp_path: Path) -> None:
+    request, parent, state, now = _managed_worker_fixture(tmp_path)
+    writes = birth_writer(request, state.config)
+    _ = provision(writes, state.config, home=request.home, user_home=request.home)
+    births = {parent.agent: "Born"}.get
+    activity = OperatorActivity(
+        writes, {parent.agent: parent.harness}, None, lambda _a, _g: (), {}, {}, birth_labels=births
+    )
+
+    async def unused(*_args: object) -> tuple[int, bytes, str]:
+        raise AssertionError("Live roster must use the read-only activity path")
+
+    relay = OperatorRelay(
+        writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
+    )
+    assert (await _only_live_row(relay))["label"] == "Born"
+    for text, shown in (("Reviewer", "Reviewer"), ("", None)):
+        with writes.local_turn_transaction(parent.agent, write=True) as (conn, _):
+            _ = write_label(conn, text)
+        assert (await _only_live_row(relay)).get("label") == shown
 
 
 async def _assert_grandchild_activity(
