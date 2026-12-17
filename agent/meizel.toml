@@ -3,7 +3,7 @@ exports = ["checkpoint.py", "execution", "graph", "hooks", "llm", "messages", "n
 [uses]
 "checkpoint.py" = ["state.py"]
 "execution" = ["process_boot.py", "state.py"]
-"graph" = ["runtime", "execution", "hooks", "llm", "messages", "nodes.py", "preparation", "state.py", "state_channels.py"]
+"graph" = ["runtime", "execution", "hooks", "llm", "messages", "nodes.py", "preparation", "state.py"]
 "hooks" = ["preparation", "messages", "nodes.py", "state.py"]
 "process_boot.py" = ["preparation"]
 "preparation" = ["messages"]

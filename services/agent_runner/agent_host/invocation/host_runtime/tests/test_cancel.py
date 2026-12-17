@@ -611,3 +611,59 @@ async def test_a_restart_that_interrupts_a_restart_note_queues_a_fresh_one_up_to
         assert f"inbox #{before}" in note.content
     assert "itself the note of an earlier restart" not in notes[0].content
     assert all("itself the note of an earlier restart" in note.content for note in notes[1:])
+
+
+# meiva:note
+# Decision 2026-12-18, rule 3: once the CLI is gone, an input steered into its turn is consumed only
+# if the provider record shows it. The record decides: unseen inputs are delivered again in inbox
+# order, seen ones settle with their turn, and an unreadable record keeps the old settlement.
+@pytest.mark.parametrize("record", ["unseen", "seen", "unreadable"])
+async def test_a_shutdown_redelivers_the_steered_input_the_record_shows_unconsumed(
+    tmp_path: Path, record: str
+) -> None:
+    writes = fixture_host(tmp_path)
+    first = submit_chat(writes, "running")
+    steered = _peer_chat(writes, "sent to the CLI, never echoed")
+    sent, asked = Event(), list[tuple[str, ...]]()
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        if turn.inbound.receipt.inbox_id != first:
+            return fixed_reply("delivered again")
+        steering = turn.steering
+        assert steering is not None
+        while steering.reserve() is None:
+            await sleep(0.01)
+        sent.set()
+        _ = await Event().wait()
+        raise AssertionError("test provider unexpectedly completed")
+
+    def consumed(
+        _agent: UUID, _previous: HostTurnResult | None, keys: tuple[str, ...]
+    ) -> frozenset[str] | None:
+        asked.append(keys)
+        answers: dict[str, frozenset[str] | None] = {
+            "unseen": frozenset[str](),
+            "seen": frozenset(keys),
+            "unreadable": None,
+        }
+        return answers[record]
+
+    turns = HostTurnExecutor(writes, execute, fixed_now, consumed_inputs=consumed)
+    wake = Event()
+    wake.set()
+    processing = create_task(turns.run_next(AGENT, wake=wake))
+    _ = await wait_for(sent.wait(), 5)
+    turns.cancel_for_shutdown()
+    root = await processing
+    assert root is not None and root.inbox_id == first
+    assert root.failure_reason is HostTurnFailure.INTERRUPTED
+    assert len(asked) == 1 and len(asked[0]) == 1
+    child = turns.read(AGENT, steered)
+    if record == "unseen":
+        assert child is None, "the reservation is released"
+        again = await turns.run_next(AGENT)
+        assert again is not None and again.inbox_id == steered
+        assert again.status is HostTurnStatus.COMPLETED
+    else:
+        assert child is not None and child.status is HostTurnStatus.FAILED
+        assert child.failure_reason is HostTurnFailure.INTERRUPTED

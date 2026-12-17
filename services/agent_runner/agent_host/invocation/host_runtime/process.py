@@ -200,6 +200,7 @@ def _host_turns(
         cooperative_cancel=native.__contains__,
         interrupt=harness.interrupt,
         stopped_work=harness.stopped_work,
+        consumed_inputs=harness.consumed_inputs,
         isolate_writer=harness.isolate_writer,
         isolate_startup_writer=harness.isolate_startup_writer,
         prove_completion=harness.prove_startup_completion,
