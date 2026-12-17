@@ -32,7 +32,7 @@ async def _open_questions_note(
         return []
     text = reinjection_text(
         await read_agent_open_questions(ctx, agent_id),
-        source="read from your owner state, not from your summary",
+        source="read from your host state, not from your summary",
     )
     if not text:
         return []
@@ -91,7 +91,7 @@ async def init_context_node(
             )
 
         # An eval has no admitted inbox or standing context. A host-local
-        # inbox still establishes the ordinary native head with its owner facts.
+        # inbox still establishes the ordinary native head with its host facts.
         notes = context_notes(ctx.plugin_registry(), ctx) if standing else []
         logger.info(
             "[init-context] establishing: {} note(s) + {} tail message(s), resume={}",

@@ -55,7 +55,7 @@ def _writes(home: Path) -> HostLocalWrites:
     return writes
 
 
-def test_owner_steps_read_write_and_apply_operator_steps(tmp_path: Path) -> None:
+def test_host_steps_read_write_and_apply_operator_steps(tmp_path: Path) -> None:
     now_box = [_T0]
     writes = _writes(tmp_path.resolve())
     steps = HostSteps(writes, lambda: now_box[0])
@@ -115,7 +115,7 @@ def test_owner_steps_read_write_and_apply_operator_steps(tmp_path: Path) -> None
     assert status_missing == 404
 
 
-def test_owner_steps_rejects_frozen_agent(tmp_path: Path) -> None:
+def test_host_steps_rejects_frozen_agent(tmp_path: Path) -> None:
     writes = _writes(tmp_path.resolve())
     writes.freeze_for_transfer(_AGENT)
     steps = HostSteps(writes, lambda: _T0)

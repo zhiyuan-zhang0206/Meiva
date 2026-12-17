@@ -48,18 +48,18 @@ class _Timeline(BaseModel):
 async def _relay(
     root: Path, port: Callable[[], int]
 ) -> AsyncGenerator[tuple[httpx.AsyncClient, Path]]:
-    ingress, owner = root / "ingress", root / "owner"
+    ingress, host = root / "ingress", root / "host"
     ingress.mkdir()
-    owner.mkdir()
-    ingress_port, owner_port, ingress_peer, owner_peer, gateway_port = (port() for _ in range(5))
+    host.mkdir()
+    ingress_port, host_port, ingress_peer, host_peer, gateway_port = (port() for _ in range(5))
     origin, target = configure_operator_relay(
         ingress,
-        owner,
+        host,
         ingress_port,
-        owner_port,
+        host_port,
         ingress_peer,
-        owner_peer,
-        owner_peer,
+        host_peer,
+        host_peer,
     )
     cfg = _VALUES.validate_json(target.read_bytes())
     [profile] = _AGENTS.validate_python(cfg["agents"])
@@ -70,7 +70,7 @@ async def _relay(
         serve_fixture(
             ingress, "ingress.log", partial(start_host, ingress, origin, browser_port=gateway_port)
         ),
-        serve_fixture(owner, "owner.log", partial(start_host, owner, target)),
+        serve_fixture(host, "host.log", partial(start_host, host, target)),
         httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{gateway_port}",
             trust_env=False,
@@ -78,17 +78,17 @@ async def _relay(
         ) as client,
     ):
         _ = await get_when(client, f"{_AGENT}/timeline?generation=0", lambda res: res.is_success)
-        yield client, owner
+        yield client, host
 
 
-def _seed_sources(owner: Path, report: Path, download: Path) -> None:
+def _seed_sources(host: Path, report: Path, download: Path) -> None:
     remote = report.as_uri().replace("file://", "file://ingress", 1)
     markdown = (
         f"[Report]({report.as_uri()}#heading)\n\n[Download]({download})"
         f"\n\n[Other machine]({remote})"
     )
     seed_prior_chat(
-        owner / "state" / "agents" / str(AGENT) / "agent.db",
+        host / "state" / "agents" / str(AGENT) / "agent.db",
         [
             {"id": source, "role": role, "content": markdown, "created_at": "2026-12-13T00:00:00Z"}
             for source, role in [(_PRIOR, "assistant"), (_USER_PRIOR, "user")]
@@ -198,13 +198,13 @@ async def _assert_current_source(client: httpx.AsyncClient, report: Path) -> Non
             assert WorkspaceFileResponse.model_validate_json(reply.content).content == _SHOWN
 
 
-async def test_message_file_sources_follow_the_owner_on_an_authenticated_relay(
+async def test_message_file_sources_follow_the_host_on_an_authenticated_relay(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    async with _relay(tmp_path.resolve(), unused_tcp_port_factory) as (client, owner):
-        artifacts = owner / "artifacts"
+    async with _relay(tmp_path.resolve(), unused_tcp_port_factory) as (client, host):
+        artifacts = host / "artifacts"
         artifacts.mkdir()
-        worktree = owner / ".codex" / "worktrees" / "fixture" / ".reports"
+        worktree = host / ".codex" / "worktrees" / "fixture" / ".reports"
         worktree.mkdir(parents=True)
         report = worktree / f"prior report {chr(0x6D4B)}.md"
         current = artifacts / "live report.md"
@@ -215,21 +215,21 @@ async def test_message_file_sources_follow_the_owner_on_an_authenticated_relay(
             _ = file.write_text(_SHOWN)
         unlinked.symlink_to(report)
         _ = download.write_bytes(data)
-        _seed_sources(owner, report, download)
+        _seed_sources(host, report, download)
         await _assert_prior_source(client, report, download, data)
         await _assert_refused_sources(client, report, unlinked)
         await _assert_current_source(client, current)
 
 
-async def test_owner_documents_authorize_nested_links_and_images(
+async def test_host_documents_authorize_nested_links_and_images(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    async with _relay(tmp_path.resolve(), unused_tcp_port_factory) as (client, owner):
-        workspace = owner / "workspace"
-        external = owner / ".codex" / "visualizations" / "project"
+    async with _relay(tmp_path.resolve(), unused_tcp_port_factory) as (client, host):
+        workspace = host / "workspace"
+        external = host / ".codex" / "visualizations" / "project"
         external.mkdir(parents=True)
         report = external / "README.md"
-        sibling = owner / "workspaces" / "1818" / "reports" / "shared.md"
+        sibling = host / "workspaces" / "1818" / "reports" / "shared.md"
         sibling.parent.mkdir(parents=True)
         _ = sibling.write_text(_SHOWN)
         nested = external / "review \u5de5\u4f5c.md"
@@ -243,7 +243,7 @@ async def test_owner_documents_authorize_nested_links_and_images(
             f'[Details]({nested.name.replace(" ", "%20")}#L10-20)\n<img src="./plot.png">'
         )
         _ = (workspace / "to_user.md").write_text(f'<a href="{report.as_uri()}">README</a>')
-        secrets = owner / "state" / "report.md"
+        secrets = host / "state" / "report.md"
         _ = secrets.write_text("private")
         safe_alias, forbidden_alias = workspace / "readme.md", workspace / "forbidden.md"
         safe_alias.symlink_to(report)

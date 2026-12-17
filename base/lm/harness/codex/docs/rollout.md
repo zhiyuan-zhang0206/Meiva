@@ -109,7 +109,7 @@ JavaScript the orchestrator ran). The reader takes the `item_completed` row only
 between the two would name the item by another row's offset than a read that began earlier. A user message also appears as
 a `response_item` without the `client_id`; it is not read.
 
-The 0.177.4 owner-turn incident showed why the verifier reads only causal rows
+The 0.177.4 host-turn incident showed why the verifier reads only causal rows
 when deciding whether a turn started and stopped. Settings and usage events can
 carry the same turn ID as input and completion, and compaction can repeat the
 input inside the replacement history. The keyed user item remains the receipt

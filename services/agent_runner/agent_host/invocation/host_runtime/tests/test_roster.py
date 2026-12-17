@@ -58,16 +58,16 @@ def _seed_roster(home: Path, count: int, *, darwin: bool) -> HostLocalWrites:
             authority.create_schema(conn)
             if index == count:
                 continue
-            owner = "air" if index == count + 1 else node.local_node
+            host = "air" if index == count + 1 else node.local_node
             origin = signed_link(
                 index=0,
-                host=owner,
+                host=host,
                 kind=LinkKind.ORIGIN,
                 previous=None,
                 signer=OPERATOR,
                 agent=agent,
             )
-            if owner == node.local_node:
+            if host == node.local_node:
                 authority.activate(conn, trust=trust, chain=[origin])
             else:
                 authority.observe(conn, trust=trust, chain=[origin])

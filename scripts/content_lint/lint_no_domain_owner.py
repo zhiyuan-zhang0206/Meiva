@@ -32,9 +32,12 @@ frozen historical / immutable migration paths.
   ``CodingSessionOwner``), ``PlacementLink`` v1 signed JSON ``"owner"`` key,
   and ``meizel`` / GitHub slug metadata.
 - An inline or immediately-preceding ``# domain-owner-ok: <reason>`` comment
-  (or ``// domain-owner-ok: <reason>`` in non-Python text) with a non-empty
-  reason, for explicit SQLite schema migration code/tests, rolling-deploy
-  fallbacks, v1 placement compatibility, and negative rejection tests.
+  with a non-empty reason, honoured only in the files ``_MARKER_PATHS`` lists:
+  immutable SQLite migration code and its tests, and persisted formats (signed
+  ``PlacementLink`` v1 payloads, the stored reply publication key, the legacy
+  forward-resume table marker). A marker anywhere else exempts nothing, so a
+  negative test for a removed name or a new compatibility fallback cannot
+  re-enter the old vocabulary.
 
 Error format ``file:line: <literal> | <line content>`` + non-zero exit.
 """
@@ -77,24 +80,33 @@ _GLOBAL_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"provider_writer|resume_provider|chat_attachments|agent_steps|"
         r"prior_chat_messages|directory_activity|boot|write|links|workspace|"
         r"attachments|definition|read_store|telemetry|snapshot|shells|status|"
-        r"url|token_file|db"
+        r"url|token_file|db|port|peer"
         r")[a-zA-Z0-9_]*"
     ),
     re.compile(
         rf"(?<![a-zA-Z0-9_])(?:"
         rf"node_{_W}_client|call_{_W}|live_{_W}_usage|live_node_{_W}s|"
-        rf"local_agent_{_W}|agent_{_W}_peer|serve_{_W}|is_{_W}"
+        rf"local_agent_{_W}|agent_{_W}_peer|serve_{_W}|is_{_W}|native_{_W}[a-z_]*"
         r")(?![a-zA-Z0-9_])"
     ),
     re.compile(rf"(?<![a-zA-Z0-9_])(?:{_U}_SDK|MEIVA_{_U}_)[A-Z0-9_]*"),
     re.compile(rf"(?<![a-zA-Z0-9_-])/?{_W}-local(?![a-zA-Z0-9_-])"),
+    # Prose names of host concepts: the word, a space or hyphen, then turn, local, SDK, daemon, ...
+    re.compile(
+        rf"(?<![a-zA-Z0-9_-]){_W}[- ](?:"
+        r"turns?|local|sdk|daemon|nodes?|chat|harness|inbox|writer|runtime|machine|"
+        r"repl(?:y|ies)|activity|usage|peer"
+        r")(?![a-zA-Z0-9_])",
+        re.IGNORECASE,
+    ),
     re.compile(rf"(?<![a-zA-Z0-9_-]){_W}-(?:live|prior|doc):"),
     re.compile(rf"--{_W}-(?:url|token-file|config|home)(?![a-zA-Z0-9_-])"),
     re.compile(
         rf"(?<![a-zA-Z0-9_])(?:"
         rf"{_C}Local|{_C}Turn|{_C}Process|{_C}SDK|{_C}ExecAttachment|{_C}Facts|{_C}Wake|"
         rf"{_C}ChatQuote|{_C}Usage|{_C}TurnActivity|Call{_C}|NotCurrent{_C}|"
-        rf"Stale{_C}Route|UnprovenFuture{_C}|Live{_C}"
+        rf"Stale{_C}Route|UnprovenFuture{_C}|Live{_C}|Native{_C}|{_C}WorkOutput|{_C}NativeStop|"
+        rf"{_C}Handoff"
         r")[a-zA-Z0-9_]*"
     ),
 )
@@ -120,8 +132,35 @@ _FROZEN_PATH_PREFIXES = (
 )
 _FROZEN_EXACT_PATHS = frozenset({"deploy/lgtm/config/grafana/retired-alert-rules.json"})
 
+# The only files where a `# domain-owner-ok: <reason>` comment exempts a line: immutable SQLite
+# migration code and its tests, which must name the old tables to migrate old databases, and
+# persisted formats whose bytes already spell the old word. A marker anywhere else exempts nothing.
+_MARKER_PATHS = frozenset(
+    {
+        "base/db/sqlite/agent_migration.py",
+        "base/db/sqlite/tests/test_agent_migration.py",
+        "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests/test_migration.py",
+        "services/agent_runner/agent_host/invocation/tests/test_host_turn_interruption.py",
+        # Signed meiva.placement.v1 links are stored; their signatures cover the "owner" key.
+        "base/cluster/authority/peer_contract/placement.py",
+        "base/cluster/authority/peer_contract/wire.py",
+        # The reply publication key prefix is stored in agent_publications.
+        "services/agent_runner/agent_host/invocation/host_turn_store.py",
+        # A dormant agent.db may still hold the legacy forward-resume table as session evidence.
+        "services/agent_runner/agent_host/invocation/host_runtime/resume.py",
+        # The public meiva.schedules field names the host capability service mirrors.
+        "services/agent_runner/agent_host/invocation/host_runtime/capabilities/decisions.py",
+        "services/agent_runner/agent_host/invocation/host_runtime/capabilities/tests/child_schedules.py",
+        "services/agent_runner/agent_host/invocation/host_runtime/capabilities/tests/test_decisions.py",
+        # The cutover step that renames the pre-rename host-local token file on disk.
+        "services/agent_runner/host_deploy/node_deploy.py",
+        # Rolling-deploy fallbacks retired once every host runs the renamed release.
+        "services/agent_runner/agent_host/invocation/host_runtime/interactions/runtime_overrides.py",
+        "services/agent_runner/agent_host/invocation/host_runtime/tests/test_runtime_overrides.py",
+    }
+)
+
 _PY_OPT_OUT_RE = re.compile(r"^#\s*domain-owner-ok:\s*\S")
-_TEXT_OPT_OUT_RE = re.compile(r"(?:#|//)\s*domain-owner-ok:\s*\S")
 
 
 def _is_frozen_path(rel_path: str) -> bool:
@@ -171,18 +210,6 @@ def _python_exempt_lines(text: str, lines: list[str]) -> set[int]:
     return exempt
 
 
-def _text_exempt_lines(lines: list[str]) -> set[int]:
-    """Return 1-based line numbers exempted by comment markers in non-Python text."""
-    exempt: set[int] = set()
-    for lineno, line in enumerate(lines, start=1):
-        if _TEXT_OPT_OUT_RE.search(line) is None:
-            continue
-        exempt.add(lineno)
-        if line.lstrip().startswith(("#", "//")):
-            exempt.add(lineno + 1)
-    return exempt
-
-
 def _scan_file(tree: SourceTree, rel_path: str) -> list[tuple[int, str, str]]:
     """Return violations [(lineno, literal, line_stripped), ...]."""
     if _is_frozen_path(rel_path):
@@ -191,11 +218,7 @@ def _scan_file(tree: SourceTree, rel_path: str) -> list[tuple[int, str, str]]:
     if text is None:
         return []
     lines = text.splitlines()
-    exempt = (
-        _python_exempt_lines(text, lines)
-        if rel_path.endswith((".py", ".pyi"))
-        else _text_exempt_lines(lines)
-    )
+    exempt = _python_exempt_lines(text, lines) if rel_path in _MARKER_PATHS else set[int]()
     patterns = _patterns_for_path(rel_path)
     violations: list[tuple[int, str, str]] = []
     for lineno, line in enumerate(lines, start=1):
@@ -236,9 +259,9 @@ def main(argv: list[str], *, repo_root: Path = _REPO_ROOT) -> int:
         print(
             "\nDomain `owner` identifier found in the repo. MetaHarness host, wire, SQLite, "
             "and CLI/SDK layers use `host` terminology instead. Rename the identifier to `host`, "
-            "or, for legitimate legacy migration / v1 placement / rejection-test fixtures, "
-            "annotate with `# domain-owner-ok: <reason>` (inline or immediately above the "
-            "statement). See scripts/content_lint/lint_no_domain_owner.py.",
+            "A `# domain-owner-ok: <reason>` comment exempts a line only in the immutable SQLite "
+            "migration and persisted-format files listed in _MARKER_PATHS. "
+            "See scripts/content_lint/lint_no_domain_owner.py.",
             file=sys.stderr,
         )
         return 1

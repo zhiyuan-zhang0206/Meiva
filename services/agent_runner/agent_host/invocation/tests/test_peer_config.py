@@ -54,7 +54,7 @@ def test_peer_network_bounds_plaintext_addresses() -> None:
 
 def test_existing_enrolled_key_stays_in_separate_private_custody(tmp_path: Path) -> None:
     root = tmp_path.resolve()
-    home = root / "owner"
+    home = root / "host"
     home.mkdir()
     custody = root / "enrollment"
     custody.mkdir(mode=0o700)
@@ -86,7 +86,7 @@ def test_existing_enrolled_key_stays_in_separate_private_custody(tmp_path: Path)
 
 def test_enrolled_key_path_rejects_symlinked_custody_and_leaf(tmp_path: Path) -> None:
     root = tmp_path.resolve()
-    home = root / "owner"
+    home = root / "host"
     home.mkdir()
     custody = root / "enrollment"
     custody.mkdir(mode=0o700)

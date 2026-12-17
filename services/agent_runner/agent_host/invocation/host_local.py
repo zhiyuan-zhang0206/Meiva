@@ -386,7 +386,7 @@ class HostLocalWrites:
         with self._local_agent_transaction(agent) as (conn, state):
             custody = self._custody(state)
             if not custody.is_host:
-                raise NotCurrentHostError(f"agent {agent} has no active owner here; re-route")
+                raise NotCurrentHostError(f"agent {agent} is not active on this host; re-route")
             if custody.frozen:
                 raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
             return read_occurrence(conn, key)
@@ -486,7 +486,7 @@ class HostLocalWrites:
             or state.placement.host_node != self.node.local_node
         ):
             raise NotCurrentHostError(
-                f"agent {state.placement.agent} has no active owner here; re-route"
+                f"agent {state.placement.agent} is not active on this host; re-route"
             )
 
     @contextmanager

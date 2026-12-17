@@ -187,8 +187,8 @@ def _next_remote_queries(
     for node in sorted(peer_nodes):
         roots = tuple(
             agent
-            for agent, owner in known_by_node.items()
-            if owner != node and (node, agent) not in queried
+            for agent, host in known_by_node.items()
+            if host != node and (node, agent) not in queried
         )
         if roots:
             pending[node] = roots

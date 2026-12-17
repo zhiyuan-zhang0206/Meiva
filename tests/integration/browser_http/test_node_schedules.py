@@ -80,17 +80,17 @@ def _seed_machine_schedule(
     return defn.approval_digest
 
 
-def _owner_profile(
+def _host_profile(
     home: Path,
     node: str,
-    owner_port: int,
+    host_port: int,
     peer_port: int,
     endpoints: dict[str, str],
     *,
     with_agent: bool,
     now: datetime,
 ) -> Path:
-    config = configure_node(home, owner_port)
+    config = configure_node(home, host_port)
     data = _PARAMETERS.validate_json(config.read_bytes())
     data["node"] = node
     if not with_agent:
@@ -209,7 +209,7 @@ async def _run_node_schedules_scenario(
     mini_port, mini_peer, air_port, air_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    mini_cfg = _owner_profile(
+    mini_cfg = _host_profile(
         mini,
         "mini",
         mini_port,
@@ -218,7 +218,7 @@ async def _run_node_schedules_scenario(
         with_agent=True,
         now=now,
     )
-    air_cfg = _owner_profile(
+    air_cfg = _host_profile(
         air,
         "air",
         air_port,
@@ -246,19 +246,19 @@ async def _run_node_schedules_scenario(
     async with AsyncExitStack() as stack:
         mini_proc = await stack.enter_async_context(
             serve_fixture(
-                mini, "owner.log", partial(start_host, mini, mini_cfg, browser_port=gateway_port)
+                mini, "host.log", partial(start_host, mini, mini_cfg, browser_port=gateway_port)
             )
         )
         air_stack = await stack.enter_async_context(AsyncExitStack())
         air_proc = await air_stack.enter_async_context(
-            serve_fixture(air, "owner.log", partial(start_host, air, air_cfg))
+            serve_fixture(air, "host.log", partial(start_host, air, air_cfg))
         )
         client = await stack.enter_async_context(
             httpx.AsyncClient(base_url=f"http://127.0.0.1:{gateway_port}", trust_env=False)
         )
         watched = (
-            (mini_proc, mini / "owner.log"),
-            (air_proc, air / "owner.log"),
+            (mini_proc, mini / "host.log"),
+            (air_proc, air / "host.log"),
         )
         _ = await _wait_processes_and_get(client, route, lambda r: r.status_code == 401, watched)
         client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"

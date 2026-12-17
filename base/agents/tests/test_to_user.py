@@ -457,7 +457,7 @@ def test_owner_linked_preview_refuses_a_named_pipe(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("folder", [".github/workflows", ".worktrees/check"])
-def test_owner_workspace_normalizes_markdown_targets(tmp_path: Path, folder: str) -> None:
+def test_host_workspace_normalizes_markdown_targets(tmp_path: Path, folder: str) -> None:
     workspace = tmp_path.resolve()
     target = workspace / folder / "review \u5de5\u4f5c.md"
     target.parent.mkdir(parents=True)
@@ -474,7 +474,7 @@ def test_owner_workspace_normalizes_markdown_targets(tmp_path: Path, folder: str
         assert file.content == "review"
 
 
-def test_owner_workspace_preview_follows_a_symlink_only_within_the_workspace(
+def test_host_workspace_preview_follows_a_symlink_only_within_the_workspace(
     tmp_path: Path,
 ) -> None:
     home = tmp_path.resolve()
@@ -509,7 +509,7 @@ def test_owner_workspace_preview_follows_a_symlink_only_within_the_workspace(
         "client.pem",
     ],
 )
-def test_owner_workspace_rejects_protected_targets(tmp_path: Path, path: str) -> None:
+def test_host_workspace_rejects_protected_targets(tmp_path: Path, path: str) -> None:
     with pytest.raises(ValueError):
         _ = read_host_workspace(
             tmp_path.resolve(), HostWorkspaceRead(agent=_AGENT, mode="content", path=path)

@@ -66,7 +66,7 @@ def _validate_interruption(
     verify_isolation: Callable[[AgyTurnInterruption], str],
 ) -> tuple[HostTurnRecord, bool]:
     if not writable or placement_generation != interruption.generation:
-        raise ValueError("Antigravity interruption requires the current writable Owner generation")
+        raise ValueError("Antigravity interruption requires the current writable Host generation")
     current = _require_interruption_target(conn, interruption)
     if (
         _has_table(conn, "host_agy_background_uncertain")

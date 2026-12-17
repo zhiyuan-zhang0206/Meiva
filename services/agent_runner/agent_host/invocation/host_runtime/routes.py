@@ -123,11 +123,11 @@ type OperatorForward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAns
 
 _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
     (ValidationError, 400, {"error": "invalid request payload"}),
-    (PrincipalNotAuthorizedError, 404, {"error": "agent is not registered on this owner"}),
-    (AgentFrozenError, 503, {"error": "local owner is unavailable"}),
-    (NotCurrentHostError, 503, {"error": "local owner is unavailable"}),
-    (StaleHostRouteError, 503, {"error": "local owner is unavailable"}),
-    (UnprovenFutureHostError, 503, {"error": "local owner is unavailable"}),
+    (PrincipalNotAuthorizedError, 404, {"error": "agent is not registered on this host"}),
+    (AgentFrozenError, 503, {"error": "local host is unavailable"}),
+    (NotCurrentHostError, 503, {"error": "local host is unavailable"}),
+    (StaleHostRouteError, 503, {"error": "local host is unavailable"}),
+    (UnprovenFutureHostError, 503, {"error": "local host is unavailable"}),
     (
         PriorChatCursorStaleError,
         409,

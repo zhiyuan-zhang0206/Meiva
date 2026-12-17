@@ -362,9 +362,9 @@ repos:
 
       # Ban MetaHarness domain `owner` identifiers repo-wide — host, wire, SQLite,
       # and CLI/SDK layers use `host` terminology instead. Frozen historical
-      # paths are exempt; legitimate migration / v1 placement / rejection tests
-      # opt out with `# domain-owner-ok: <reason>`. See
-      # scripts/content_lint/lint_no_domain_owner.py header.
+      # paths are exempt; immutable SQLite migrations and persisted formats opt
+      # out with a reasoned marker, honoured only in the files the script lists.
+      # See scripts/content_lint/lint_no_domain_owner.py header.
       - id: lint-no-domain-owner
         name: lint no domain owner identifiers (repo-wide)
         entry: .venv/bin/python scripts/content_lint/lint_no_domain_owner.py --only

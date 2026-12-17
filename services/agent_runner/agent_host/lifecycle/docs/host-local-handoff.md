@@ -9,12 +9,12 @@ and signed artifacts.
 
 ## Prepare
 
-- Select a canonical UUIDv7, the current owner, the target, and one unique
+- Select a canonical UUIDv7, the current host, the target, and one unique
   operation key. Keep the same keys and membership throughout the operation.
 - Verify the source is using the host-local writer and the destination is
   configured to use the copied workspace and provider records. The receiver
   supports an absent database or a pure route database on the same placement
-  prefix. A direct return from the current owner to its predecessor can
+  prefix. A direct return from the current host to its predecessor can
   replace that predecessor's relinquished copy when the snapshot carries the
   prior acknowledged cut. Other existing local state stops the operation.
 - Identify the complete workspace and per-agent provider trees using the
@@ -39,7 +39,7 @@ and signed artifacts.
 The command below holds the same exclusive home lock as agent-host. Run it
 while agent-host is stopped on the corresponding node. Invoke the matching
 node command with that node's home, name and the same private key file used
-by the owner runtime. The file holds the lowercase hexadecimal key and must
+by the host runtime. The file holds the lowercase hexadecimal key and must
 be inside the node home with owner-only permissions.
 The operator key and genesis digest are the pinned public values used to
 verify the committed membership already in `state/node.db`.
@@ -86,10 +86,10 @@ python -m services.agent_runner.agent_host.invocation.handoff \
    unresolved cursor from the previous generation before exposing that
    schedule's live status.
 
-The same phases are available through `OwnerHandoff(writes, sign)` for an
-already mounted owner daemon. It uses the existing owner writer's gate. Pass
+The same phases are available through the in-process handoff driver for an
+already mounted host daemon. It uses the existing host writer's gate. Pass
 a drain callback to `export` that checks the turn executor, provider processes
-and delegated schedules. The callback may use the owner gate. Stage and
+and delegated schedules. The callback may use the host gate. Stage and
 activation require exclusive control of the staged files and the same
 coordination with the runtime as the offline command.
 
@@ -103,6 +103,6 @@ target trees changed before activation, restore the verified target copy and
 retry activation. A stage with validation or flush failures emits no ACK.
 The source stays frozen through failures before grant. This driver resumes that
 operation and provides no abort transition. After grant, recover forward at
-the target and retain the former owner's database as a fence. Disk loss,
+the target and retain the former host's database as a fence. Disk loss,
 restoring an older image and recovering a removed signing key require separate
 operator recovery.

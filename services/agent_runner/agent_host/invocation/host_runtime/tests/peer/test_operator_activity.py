@@ -561,7 +561,7 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
 
 
 @pytest.mark.parametrize("fields", [{}, {"model": None}, {"model": ""}, {"model": " \t"}])
-def test_owner_spawn_request_requires_an_explicit_model(fields: dict[str, object]) -> None:
+def test_host_spawn_request_requires_an_explicit_model(fields: dict[str, object]) -> None:
     with pytest.raises(ValidationError, match="model"):
         _ = SpawnAgent.model_validate(fields)
 

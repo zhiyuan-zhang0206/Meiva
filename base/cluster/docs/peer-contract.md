@@ -1,4 +1,4 @@
-# Signed placement and owner authority
+# Signed placement and host authority
 
 `base/cluster/authority/peer_contract/` defines the decisions and durable record formats for
 runner-local authority (pull request #9684). The runtime supplies parsed input,
@@ -115,12 +115,12 @@ Agent scope carries its placement chain and generation. Verify the chain
 against the committed prefix, when present, and reject earlier generations.
 Rows must match an advertised scope and public identifier. Public projections
 use an allowlist of fields. Schedule program text and environment bindings
-remain in the owner database. A paused machine can present its persisted
+remain in the host database. A paused machine can present its persisted
 read-only scope through its enrolled peer. Requests are bounded at 16 KiB and
-a whole signed owner response is bounded at 16 MiB. An oversized response
+a whole signed host response is bounded at 16 MiB. An oversized response
 makes the full query unavailable.
 
-The requesting owner gathers every active signed node twice under a single
+The requesting host gathers every active signed node twice under a single
 membership revision. Both observations must have matching scopes, rows,
 placement chains and source revisions. Before publication an authoritative
 coverage check verifies the result against the full signed Agent roster and
@@ -131,7 +131,7 @@ The requesting node records accepted membership, Agent placement heads, and
 per-scope revision floors in its node database. A later proof must extend the
 accepted placement across all query kinds. Revisions cannot decrease within one placement
 generation, and equal revisions require identical projection content. A
-verified newer generation can carry a new owner's revision history.
+verified newer generation can carry a new host's revision history.
 Publication waits for the floor transaction to commit. Keep the node
 database through process restarts to retain the accepted floors.
 
@@ -197,7 +197,7 @@ values range from 1 to 2^63−1. A zero cursor can describe empty local state.
 `mark` carries only the action. The receiver supplies its local identity,
 target UUID and the action in the bound handler. `verify_user_origin` returns
 `AuthorizedUserOrigin` with `request`, `principal` and the exact verified
-`body`. B decodes that body and checks the committed local active owner and
+`body`. B decodes that body and checks the committed local active host and
 exact routed generation inside its write transaction. It also checks the
 principal's local admission before reading a receipt or applying the change.
 
@@ -210,9 +210,9 @@ with the existing write factory.
 
 ## Publication read-state effect acknowledgement
 
-The owner signs a `PublicationReadAck` after its read-state transaction commits,
+The host signs a `PublicationReadAck` after its read-state transaction commits,
 using the result bytes from that operation's durable receipt. This response
-binds the cluster, the owner and ingress nodes, target UUID and accepted
+binds the cluster, the host and ingress nodes, target UUID and accepted
 generation, the dispatch attempt digest and the result digest. The attempt
 digest covers the canonical `UserOriginRequest` payload followed by its
 64-byte signature. It binds the exact signed request, including the
@@ -221,11 +221,11 @@ different attempt digest for the same business command.
 
 The ingress uses `decode_publication_read_ack` to read the signed envelope.
 While holding the node gate, it verifies the original result bytes and the
-owner's signature against currently committed membership and the pending
+host's signature against currently committed membership and the pending
 attempt in its node outbox. Only that attempt can settle the pending row in
 the same transaction. The ingress keeps the enqueue deduplication record for
-completed commands. A valid ACK attests the owner's committed result for that
-attempt, including a no-op recorded by the owner. The writer owns the commit
+completed commands. A valid ACK attests the host's committed result for that
+attempt, including a no-op recorded by the host. The writer owns the commit
 and the receipt, and the verifier authenticates the attestation.
 
 ## Publication feed read authorization
@@ -240,18 +240,18 @@ retain access. This preserves the pinned genesis and every original signed
 membership document.
 
 After checking the human credential and the target's feed access policy, the
-ingress signs the target UUID, routed owner and generation, principal and
+ingress signs the target UUID, routed host and generation, principal and
 canonical query digest against the grant's scope. The query has four explicit
 fields. `after_id` is a nonnegative signed int64 and `limit` is 1 through 200,
 matching the existing feed. `pending` and `newest` are booleans. The verifier
-returns the typed query that the owner uses for the snapshot read.
+returns the typed query that the host uses for the snapshot read.
 
 The verifier requires the ingress node identity from the independently
 authenticated connection and checks it against the signed ingress. The
-owner responds over that same authenticated channel. Transport without peer
+host responds over that same authenticated channel. Transport without peer
 identity can exercise this contract through trusted in-process calls or
-isolated fixtures. The owner adapter verifies the proof under its node gate,
-checks the owner and exact routed generation in the agent database, and
+isolated fixtures. The host adapter verifies the proof under its node gate,
+checks the host and exact routed generation in the agent database, and
 reads the page, its cursor and body references in one read-only snapshot.
 Publication feed grants give only read access. Read-state write proofs are a
 separate contract.

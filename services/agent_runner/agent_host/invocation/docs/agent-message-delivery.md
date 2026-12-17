@@ -1,4 +1,4 @@
-# Owner-local Agent messages
+# Host-local Agent messages
 
 An authenticated local caller provides its Agent UUIDv7, the target Agent UUIDv7,
 and an operation key allocated before the first send. The daemon calls
@@ -7,7 +7,7 @@ Agent's `agent.db` while the source has active local authority. The operation
 key is scoped to the source's outbox. Reuse with the same target, kind, content
 and payload returns the existing entry and any committed receipt. Reuse with
 different data raises a conflict. A queued result means sender custody, and a
-receipt means owner acceptance. The sender needs no live connection or known
+receipt means host acceptance. The sender needs no live connection or known
 target placement to queue.
 
 The daemon wakes a source's outbox after it commits a pending delivery. A
@@ -44,7 +44,7 @@ The same route carries SDK Agent calls, cross-host spawn and machine schedule
 wakes, with the same admission.
 
 A missing host, an interrupted connection, a refusal, a malformed response, or a
-frozen owner leaves the entry pending, and the sender forgets the directory
+frozen host leaves the entry pending, and the sender forgets the directory
 entry for that target so the next dispatch looks it up again. Retrying the same
 operation after a lost reply returns the stored inbox receipt, including after
 the target moved to another node with its Agent database.

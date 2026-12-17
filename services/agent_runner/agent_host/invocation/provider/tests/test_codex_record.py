@@ -20,7 +20,7 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
 
 _SESSION = str(UUID(int=1))
 _TURN = str(UUID(int=2))
-_KEY = "owner-codex-input"
+_KEY = "host-codex-input"
 
 
 def _row(kind: str, **payload: object) -> dict[str, object]:
@@ -200,7 +200,7 @@ def test_codex_work_projects_anchored_and_finished_native_items(tmp_path: Path) 
         "missing_stop_time",
     ],
 )
-def test_codex_owner_proves_only_an_explicit_empty_completion(
+def test_codex_host_proves_only_an_explicit_empty_completion(
     tmp_path: Path, fault: str | None
 ) -> None:
     home = tmp_path.resolve()
@@ -523,7 +523,7 @@ def test_codex_long_archive_reads_new_span_and_legacy_reference(tmp_path: Path) 
     old = CodexHostRecord.model_validate_json(
         before.model_dump_json(exclude={"start", "header_digest"})
     )
-    another_turn, another_key = str(UUID(int=3)), "later-owner-codex-input"
+    another_turn, another_key = str(UUID(int=3)), "later-host-codex-input"
     opaque = (
         json.dumps(
             {"type": "event_msg", "payload": {"type": "token_count", "padding": "x" * 1024**2}}
@@ -569,7 +569,7 @@ def test_codex_refuses_the_app_servers_unexpected_resume_path(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("position", [1, 2, 5, 6, 7])
-def test_compaction_snapshot_does_not_change_codex_owner_attribution(
+def test_compaction_snapshot_does_not_change_codex_host_attribution(
     tmp_path: Path, position: int
 ) -> None:
     home = tmp_path.resolve()
@@ -588,7 +588,7 @@ def test_compaction_snapshot_does_not_change_codex_owner_attribution(
 
 
 @pytest.mark.parametrize("fault", ["missing_stop", "missing_input", "foreign_stamp"])
-def test_compaction_does_not_override_owner_proof_failures(tmp_path: Path, fault: str) -> None:
+def test_compaction_does_not_override_host_proof_failures(tmp_path: Path, fault: str) -> None:
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
     path.parent.mkdir(parents=True)
@@ -663,7 +663,7 @@ def _rollout_0177_turn() -> tuple[dict[str, object], ...]:
     )
 
 
-def test_codex_0177_owner_verifies_and_recovers_a_compacted_rollout(tmp_path: Path) -> None:
+def test_codex_0177_host_verifies_and_recovers_a_compacted_rollout(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
     path.parent.mkdir(parents=True)
@@ -683,7 +683,7 @@ def test_codex_0177_owner_verifies_and_recovers_a_compacted_rollout(tmp_path: Pa
 
 
 @pytest.mark.parametrize("fault", ["other_turn", "other_key", "other_item", "other_content"])
-def test_codex_0177_owner_rejects_conflicting_submissions(tmp_path: Path, fault: str) -> None:
+def test_codex_0177_host_rejects_conflicting_submissions(tmp_path: Path, fault: str) -> None:
     home = tmp_path.resolve()
     path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{_SESSION}.jsonl"
     path.parent.mkdir(parents=True)

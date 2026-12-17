@@ -53,7 +53,7 @@ features. `shell_environment_policy.inherit="none"` keeps the app-server
 environment out of command tools. With an active SDK attachment, the policy
 supplies the launcher, interpreter and socket explicitly in
 `shell_environment_policy.set`. Restricted sessions use Codex's limited
-network proxy with a single Unix socket grant. The Owner verifies this proxy
+network proxy with a single Unix socket grant. The host verifies this proxy
 configuration and the socket directory's workspace sandbox grant.
 The ordinary path uses the original sandbox request and shell environment
 inheritance. It can select live web search with the app-server override

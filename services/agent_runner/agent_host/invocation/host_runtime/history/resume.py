@@ -70,7 +70,7 @@ def verify_startup_session(
                 _require_local_native_checkpoints(connection)
             _verify_existing_session(connection, entry, config, home=home, user_home=user_home)
         elif entry.external_handoff is not None:
-            raise ResumeEvidenceError("An external handoff requires its committed Owner journal")
+            raise ResumeEvidenceError("An external handoff requires its committed Host journal")
     except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
         raise ResumeEvidenceError(str(exc)) from exc
 
@@ -89,7 +89,7 @@ def _require_local_native_checkpoints(conn: Connection) -> None:
         return
     latest = (latest_completed(conn) or latest_turn(conn)) if has_turn_schema(conn) else None
     if latest is None or not has_native_admission(conn, latest.inbox_id):
-        raise ResumeEvidenceError("Native checkpoints lack a local owner admission")
+        raise ResumeEvidenceError("Native checkpoints lack a local host admission")
 
 
 def _verify_native_import_session(
@@ -106,7 +106,7 @@ def _verify_native_import_session(
 
     native, pin = entry.native, entry.migration_receipt_sha256
     if connection is None or native is None or pin is None or euid is None:
-        raise ResumeEvidenceError("Native import requires its committed owner snapshot")
+        raise ResumeEvidenceError("Native import requires its committed host snapshot")
     if _has_legacy_external_session(connection):
         raise ResumeEvidenceError("Native import conflicts with an external resume binding")
     checkpoint, expected = verified_native_import_checkpoint(
@@ -227,7 +227,7 @@ def _verify_completed(
 
         if result.session_id != str(entry.native.thread_id):
             raise ResumeEvidenceError(
-                "configured Native thread differs from its committed owner turn"
+                "configured Native thread differs from its committed host turn"
             )
         verify_native_host_checkpoint(connection, result)
         return

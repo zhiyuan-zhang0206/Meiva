@@ -417,7 +417,7 @@ def prepare_managed_birth(
     ]
     state = managed_birth_scope(home)
     if state.resolve() != state:
-        raise PeerContractError("Managed birth state must be local to the Owner")
+        raise PeerContractError("Managed birth state must be local to the Host")
     children = _read_managed_children(config, state, by_harness, registry)
     combined = NodeConfig.model_validate(
         {**config.model_dump(exclude_unset=True), "agents": [*config.agents, *children]}
@@ -656,7 +656,7 @@ class ManagedBirthService:
 
         async with self._serial:
             if self._stopping.is_set():
-                raise RuntimeError("Owner is stopping")
+                raise RuntimeError("Host is stopping")
             async with asyncio.TaskGroup() as tasks:
                 job = tasks.create_task(outcome())
                 try:

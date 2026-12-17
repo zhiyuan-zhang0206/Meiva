@@ -1,6 +1,6 @@
 # meiva:note
-# The agent's open questions for the context it is building, read through the Native owner that
-# hosts the turn. A context without a Native owner (the eval container) or without an agent
+# The agent's open questions for the context it is building, read through the Native host that
+# hosts the turn. A context without a Native host (the eval container) or without an agent
 # identity has none.
 # meiva:link meiva_builtins/plugins/meiva_fleet/docs/ask.md
 
@@ -13,9 +13,9 @@ from base.agents.questions.model import OpenQuestion
 async def read_agent_open_questions(ctx: MeivaContext, agent_id: int | None) -> list[OpenQuestion]:
     if agent_id is None:
         return []
-    owner = ctx.native_owner_prompt
-    if owner is None:
+    prompt = ctx.native_host_prompt
+    if prompt is None:
         return []
     if ctx.require_identity().agent_id != agent_id:
-        raise ValueError("Native owner questions belong to a different agent")
-    return list(await owner.open_questions())
+        raise ValueError("Native host questions belong to a different agent")
+    return list(await prompt.open_questions())

@@ -21,7 +21,7 @@ from agent.runtime.native.session import TurnCheckpoints
 from agent.runtime.native_contract import StallTiming
 from agent.turn.runloop import emit_error_event, graph_config
 from agent.turn.trace_checkpoint import attach_trace_checkpoint_ref
-from base.agents.context import MeivaContext, NativeOwnerPrompt
+from base.agents.context import MeivaContext, NativeHostPrompt
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
 from base.agents.questions.model import OpenQuestion
@@ -114,7 +114,7 @@ class _EventCount:
 @dataclass(frozen=True, slots=True)
 class NativeGraph:
     thread_id: int
-    prompt: NativeOwnerPrompt
+    prompt: NativeHostPrompt
     parent: ParentFacts
     slices: AgentSlices
     catalog: ModelCatalog
@@ -162,7 +162,7 @@ class NativeGraph:
             hosted_resources=await resources.turn(),
             original_incarnation=binding.incarnation,
             claim_native_inbox=binding.claim_inbox,
-            native_owner_prompt=replace(self.prompt, open_questions=open_questions),
+            native_host_prompt=replace(self.prompt, open_questions=open_questions),
             agent=self.slices,
             extensions=EMPTY,
             commands=CommandCatalog.system(
@@ -225,8 +225,8 @@ class NativeGraph:
             await resources.aclose()
         record = await asyncio.to_thread(executor.read, agent, request.inbound.receipt.inbox_id)
         if record is None or record.result is None:
-            raise RuntimeError("Native graph did not seal its owner turn")
-        _log.debug("Native graph sealed an owner turn with %d local events", events.total)
+            raise RuntimeError("Native graph did not seal its host turn")
+        _log.debug("Native graph sealed a host turn with %d local events", events.total)
         return record.result
 
 
@@ -367,7 +367,7 @@ def native_graphs(
             )
         graphs[entry.agent] = NativeGraph(
             native.thread_id,
-            NativeOwnerPrompt(workspace, native.label, _no_open_questions),
+            NativeHostPrompt(workspace, native.label, _no_open_questions),
             ParentFacts(environment, workspace, executable, source_root, ()),
             slices,
             catalog,

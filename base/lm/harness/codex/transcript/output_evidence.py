@@ -46,7 +46,7 @@ _CONTEXT_FIELDS: dict[str, tuple[str, Mapping[str, object]]] = {
     "environments.environment_context": ("user", _HARNESS_PROVENANCE),
 }
 _CONTEXT_KINDS = tuple(_CONTEXT_FIELDS)
-# meiva:link base/lm/harness/docs/owner-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 _CONTEXT_SHAPES = (
     ("model.base_instructions",),
     ("host_skills.instructions",),

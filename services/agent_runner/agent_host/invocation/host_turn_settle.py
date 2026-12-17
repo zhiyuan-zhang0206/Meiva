@@ -38,10 +38,10 @@ def settle_unresolved(
             raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
         current = latest_turn(conn) if has_turn_schema(conn) else None
         if current is None or current.inbox_id != inbox_id:
-            raise HostTurnNotFoundError("owner turn has no matching claim")
+            raise HostTurnNotFoundError("host turn has no matching claim")
         validate_claim(conn, agent, current, current_generation=state.placement.generation)
         if generation != current.generation or generation != state.placement.generation:
-            raise HostTurnGenerationMismatchError("owner turn belongs to another generation")
+            raise HostTurnGenerationMismatchError("host turn belongs to another generation")
         if current.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
             raise LookupError("turn is not awaiting reconciliation")
         terminal = replace(

@@ -180,10 +180,10 @@ def sdk_expand_note(ctx: MeivaContext) -> HumanMessage | None:
 
 
 def own_label(ctx: MeivaContext, agent_id: int) -> str | None:
-    if ctx.native_owner_prompt is not None:
+    if ctx.native_host_prompt is not None:
         if ctx.require_identity().agent_id != agent_id:
-            raise ValueError("Native owner label belongs to a different agent")
-        return ctx.native_owner_prompt.label
+            raise ValueError("Native host label belongs to a different agent")
+        return ctx.native_host_prompt.label
 
     return None
 

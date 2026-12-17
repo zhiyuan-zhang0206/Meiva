@@ -43,7 +43,7 @@ from .reply_stream import ProviderReplyDrafts
 from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
 from .work_steps import ProviderWorkSteps
 
-# meiva:link base/lm/harness/docs/owner-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 
 RESIDENT_UNAVAILABLE = "Claude resident session is unavailable"
 

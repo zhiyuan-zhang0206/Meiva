@@ -200,18 +200,18 @@ class AgentConfig(RouteConfig):
 
     def unavailable_policy(self) -> str | None:
         if self.user_delivery_mode == "sdk":
-            return "SDK publishing and questions are unavailable on the Owner"
+            return "SDK publishing and questions are unavailable on the Host"
         if self.eval_isolation and self.harness is not Harness.MEIVA:
             return "evaluation isolation is unavailable for this external harness"
         if self.harness is Harness.MEIVA and self.harness_skip_permissions:
-            return "the Owner does not bypass provider approvals"
+            return "the Host does not bypass provider approvals"
         return None
 
     @field_validator("reasoning_effort")
     @classmethod
     def validate_reasoning_effort(cls, value: str | None) -> str | None:
         if value is not None and value not in EFFORT_VOCAB:
-            raise ValueError("unknown owner harness reasoning effort")
+            raise ValueError("unknown host harness reasoning effort")
         return value
 
     @model_validator(mode="after")
@@ -471,9 +471,9 @@ class NodeConfig(StrictJSON):
             ):
                 raise ValueError(f"{agent.harness.value} requires an executable")
         if not self.enable_sdk and any(agent.antigravity_workspace_reads for agent in self.agents):
-            raise ValueError("Antigravity workspace MCP reads require the owner SDK")
+            raise ValueError("Antigravity workspace MCP reads require the host SDK")
         if not self.enable_sdk and any(agent.codex_workspace_tools for agent in self.agents):
-            raise ValueError("Managed Codex workspace tools require the owner SDK")
+            raise ValueError("Managed Codex workspace tools require the host SDK")
         return self
 
     def _validate_claude_balance_source(self) -> None:

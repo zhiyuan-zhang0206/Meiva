@@ -186,14 +186,14 @@ and stores one independent stdin continuation under its own key and attempt.
 Its journal sits on one original inbound row, with the continuation reference
 on the rest of the cohort. The old and expanded schemas share this payload
 contract. The scanner and foreground loader use the same ready predicate. The
-host takes custody using the active owner fence, changes `planned` to
+host takes custody using the active host fence, changes `planned` to
 `dispatching`, then writes the synthetic prompt. Explicit unwritten evidence
 can return that same attempt to `planned`. Lost receipts leave the attempt in
 `dispatching` or `unknown` until the next evidence check. The original payloads
 stay in the provider queue throughout.
 
 A terminal or closed stream can trigger the final check. The normal foreground
-stall budget also bounds the recovery deadline so a new owner can discover and
+stall budget also bounds the recovery deadline so a new host can discover and
 recheck an ambiguous dispatch with an empty inbox. The final check writes the
 original verdicts and one `checked` seal in the same transaction. Claimed
 inputs still waiting or unproven keep their original key without another

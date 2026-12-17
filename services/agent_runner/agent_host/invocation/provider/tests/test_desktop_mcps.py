@@ -35,9 +35,9 @@ def test_desktop_mcp_environment_injects_node_run_socket_paths(tmp_path: Path) -
     node_home = tmp_path / "node"
     run_dir = node_home / "run"
     run_dir.mkdir(parents=True)
-    owner_sock = run_dir / "owner-sdk.sock"
+    host_sock = run_dir / "host-sdk.sock"
 
-    env = desktop_mcps.desktop_mcp_environment(owner_sock, {"HOME": str(tmp_path)})
+    env = desktop_mcps.desktop_mcp_environment(host_sock, {"HOME": str(tmp_path)})
     assert env[CHROME_MCP_SOCKET_ENV] == str(chrome_mcp_socket(node_home, 9222))
     assert env[COMPUTER_MCP_SOCKET_ENV] == str(computer_mcp_socket(node_home))
 
@@ -46,7 +46,7 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
     long_home = tmp_path / ("cutover-" + "z" * 85) / "node-home"
     run_dir = long_home / "run"
     run_dir.mkdir(parents=True)
-    owner_sock = run_dir / "owner-sdk.sock"
+    host_sock = run_dir / "host-sdk.sock"
 
     chrome_sock = chrome_mcp_socket(long_home, 9222)
     comp_sock = computer_mcp_socket(long_home)
@@ -60,15 +60,15 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
     try:
         base_env = {
             MEIVA_HOME_ENV: str(long_home),
-            HOST_SDK_SOCKET_ENV: str(owner_sock),
+            HOST_SDK_SOCKET_ENV: str(host_sock),
         }
-        injected = desktop_mcps.desktop_mcp_environment(owner_sock, base_env)
+        injected = desktop_mcps.desktop_mcp_environment(host_sock, base_env)
         assert injected[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
         assert injected[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
 
         scopes = desktop_mcps.desktop_mcp_scopes(
             python=Path(sys.executable),
-            socket_path=owner_sock,
+            socket_path=host_sock,
             environ=base_env,
         )
         assert [scope.server.name for scope in scopes] == ["chrome", "computer-use"]
@@ -94,17 +94,17 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
         comp_sock.unlink(missing_ok=True)
 
 
-def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_owner() -> None:
+def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_host() -> None:
     with tempfile.TemporaryDirectory(prefix="mh-dm-", dir="/tmp") as td:
         run_dir = Path(td)
-        owner_sock = run_dir / "owner-sdk.sock"
+        host_sock = run_dir / "host-sdk.sock"
         chrome_sock = run_dir / "chrome-mcp.9222.sock"
         computer_sock = run_dir / "computer-mcp.sock"
 
         empty = desktop_mcps.desktop_mcp_scopes(
             python=Path(sys.executable),
-            socket_path=owner_sock,
-            environ={HOST_SDK_SOCKET_ENV: str(owner_sock)},
+            socket_path=host_sock,
+            environ={HOST_SDK_SOCKET_ENV: str(host_sock)},
         )
         assert empty == ()
 
@@ -113,12 +113,12 @@ def test_desktop_mcp_scopes_mount_only_active_sockets_and_never_meiva_owner() ->
         try:
             scopes = desktop_mcps.desktop_mcp_scopes(
                 python=Path(sys.executable),
-                socket_path=owner_sock,
-                environ={HOST_SDK_SOCKET_ENV: str(owner_sock)},
+                socket_path=host_sock,
+                environ={HOST_SDK_SOCKET_ENV: str(host_sock)},
             )
             names = [scope.server.name for scope in scopes]
             assert names == ["chrome", "computer-use"]
-            assert "meiva_owner" not in names
+            assert "meiva_host" not in names
 
             chrome_env = dict(scopes[0].server.env)
             comp_env = dict(scopes[1].server.env)

@@ -222,7 +222,7 @@ def _assert_agy_terminal(worked: dict[str, JsonValue], terminal: dict[str, JsonV
 @pytest.mark.parametrize(
     "provider", ["claude", "claude-long", "agy-record-first", "agy-notification-first"]
 )
-async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
+async def test_work_steps_use_scoped_sse_and_survive_host_restart(
     tmp_path: Path, provider: str
 ) -> None:
     source, target = (tmp_path / "source").resolve(), (tmp_path / "target").resolve()
@@ -231,20 +231,20 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
     source_port, target_port, source_peer, target_peer, source_gateway, target_gateway = (
         lease_fixture_ports(6)
     )
-    origin, owner = configure_operator_relay(
+    origin, host = configure_operator_relay(
         source, target, source_port, target_port, source_peer, target_peer, target_peer
     )
-    config = _OBJECT.validate_json(owner.read_bytes())
+    config = _OBJECT.validate_json(host.read_bytes())
     delayed = provider == "agy-notification-first"
     agy_home = (
         _agy_fixture(config, target, record_delayed=delayed)
         if provider.startswith("agy-")
         else None
     )
-    _ = owner.write_text(json.dumps(config))
+    _ = host.write_text(json.dumps(config))
     ingress = f"http://127.0.0.1:{source_gateway}"
     local = f"http://127.0.0.1:{target_gateway}"
-    receiver = partial(start_host, target, owner, browser_port=target_gateway)
+    receiver = partial(start_host, target, host, browser_port=target_gateway)
 
     async with (
         serve_fixture(
@@ -256,7 +256,7 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
             client, f"{ingress}{_TIMELINE}", lambda response: response.status_code == 401
         )
         client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
-        async with serve_fixture(target, "owner.log", receiver):
+        async with serve_fixture(target, "host.log", receiver):
             _ = await get_when(
                 client, f"{ingress}{_TIMELINE}", lambda response: response.status_code == 200
             )

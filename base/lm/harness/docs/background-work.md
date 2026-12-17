@@ -19,7 +19,7 @@ of a turn does not touch background work, but it does end the foreground command
 A Claude Code agent's CLI is its resident (`HostClaudeResident`), kept across turns;
 `HostClaudeResidents` in `services/agent_runner/agent_host/invocation/external/host_claude_resident.py`
 closes it, with the selection in `external/resident_policy.py`. Codex and Antigravity turns follow
-their own owner paths ([owner turn](owner-turn.md)).
+their own owner paths ([host turn](host-turn.md)).
 
 | Cause | Code |
 |---|---|

@@ -18,12 +18,12 @@ and settings.
   `src/docs/frontend-data-flow/frontend-data-flow.md`; layout and component
   contracts live in `src/docs/frontend-components/frontend-components.md`.
 
-## Owner-local Chat
+## Host-local Chat
 
 The Chat at `/` uses the Node gateway for host-local conversations when
 configured for that backend. Forward same-origin `/api/*` to the Node
 gateway. For a standalone Next preview, set `MEIVA_NODE_GATEWAY_URL` to the
-preview gateway's origin. The gateway keeps the separate loopback owner token.
+preview gateway's origin. The gateway keeps the separate loopback host token.
 
 ## Development
 

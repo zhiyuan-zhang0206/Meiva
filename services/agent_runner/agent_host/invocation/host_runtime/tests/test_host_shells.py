@@ -77,7 +77,7 @@ class _WakeRecorder:
         self.woken.append(agent)
 
 
-def _owner(home: Path, waker: _WakeRecorder) -> HostLocalWrites:
+def _host(home: Path, waker: _WakeRecorder) -> HostLocalWrites:
     (home / str(AGENT)).mkdir(parents=True, exist_ok=True)
     run_dir(home).mkdir(parents=True, exist_ok=True)
     genesis = signed_membership()
@@ -223,7 +223,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(tmp_path: Path) -> Non
     workspace.mkdir()
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
     waker = _WakeRecorder()
-    writes = _owner(home, waker)
+    writes = _host(home, waker)
     shells = _make_shells(writes, home, clock)
 
     activity = OperatorActivity(
@@ -266,7 +266,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(tmp_path: Path) -> Non
         assert res["rc"] == 0
         assert Path(str(res["pwd"])).resolve() == workspace
         assert res["sid"] == 0
-        assert "HELLO_OWNER_SHELL" in str(res["cap"])
+        assert "HELLO_HOST_SHELL" in str(res["cap"])
         assert res["listed"] == {"0": "dev-box"}
         assert shells.active_count(AGENT) == 1
         assert (shells.db_path.stat().st_mode & 0o777) == 0o600
@@ -286,7 +286,7 @@ async def test_ttl_reaper_kills_expired_pty_session(tmp_path: Path) -> None:
     workspace.mkdir()
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
     waker = _WakeRecorder()
-    writes = _owner(home, waker)
+    writes = _host(home, waker)
     shells = _make_shells(writes, home, clock)
 
     async with (
@@ -323,7 +323,7 @@ async def test_run_background_delivers_completion_inbox_and_wakes(tmp_path: Path
     workspace.mkdir()
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
     waker = _WakeRecorder()
-    writes = _owner(home, waker)
+    writes = _host(home, waker)
     shells = _make_shells(writes, home, clock)
 
     async with _running_turn(writes, clock) as turn, _pty_service(home), AsyncExitStack() as stack:
@@ -365,7 +365,7 @@ def test_background_notify_policies_and_sweep_fallback(tmp_path: Path) -> None:
     workspace.mkdir()
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
     waker = _WakeRecorder()
-    writes = _owner(home, waker)
+    writes = _host(home, waker)
     shells = _make_shells(writes, home, clock)
 
     ok_job = shells.allocate(
@@ -436,7 +436,7 @@ def _run_child_cli(action: str) -> None:
     if action == "lifecycle-create":
         out, _err, rc = meiva.shell.run("pwd")
         sid = meiva.shell.sessions.new("dev-box", ttl=120)
-        meiva.shell.sessions.send(sid, "echo HELLO_OWNER_SHELL")
+        meiva.shell.sessions.send(sid, "echo HELLO_HOST_SHELL")
         time.sleep(0.3)
         cap = meiva.shell.sessions.capture(sid, lines=50)
         listed = meiva.shell.sessions.list()

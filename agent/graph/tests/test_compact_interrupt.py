@@ -22,7 +22,7 @@ from agent.graph._init_context import init_context_node
 from agent.graph.claim.node import claim_node
 from agent.graph.hooks.compact import auto_compact_will_fire, compact_reminder
 from agent.graph.hooks.tests.scripted_model import HangingSummarizer, ScriptedModel
-from agent.graph.interrupt.tests.native_owner import as_native_owner
+from agent.graph.interrupt.tests.native_host import as_native_host
 from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.graph.llm.node import llm_node
 from agent.state import AgentState, CompactState, checkpoint_msgpack_allowlist
@@ -107,8 +107,8 @@ def _runtime(
         clock_factory=system_clock,
         commands=CommandCatalog.system(skills=list, home=meiva_home(), environ={}),
     )
-    owner = as_native_owner(ctx, resolve_meiva_home())
-    return Runtime(context=replace(owner, claim_native_inbox=claim))
+    host_ctx = as_native_host(ctx, resolve_meiva_home())
+    return Runtime(context=replace(host_ctx, claim_native_inbox=claim))
 
 
 @pytest.mark.parametrize(

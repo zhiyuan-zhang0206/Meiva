@@ -57,7 +57,7 @@ class HostToolLaunch:
 # their per-input grants (Antigravity workspace reads), so a turn the CLI starts by itself, a
 # background sub-agent and a background shell keep the SDK between and after host turns. A process
 # that replaced an earlier one (Antigravity reopens its transport) gets a fresh registration.
-# meiva:link base/lm/harness/docs/owner-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 class ProcessSDKRegistration:
     def __init__(self) -> None:
         self._pid: int | None = None

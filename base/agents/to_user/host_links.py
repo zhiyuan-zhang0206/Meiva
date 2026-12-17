@@ -153,7 +153,7 @@ class LinkedFilePolicy:
         if raw == "~" or raw.startswith("~/"):
             located = self.user_home / raw[2:]
         elif raw.startswith("~"):
-            raise ValueError("The link must use the Owner account home")
+            raise ValueError("The link must use the host account home")
         else:
             located = (document.parent if document is not None else workspace) / raw
         target = _temporary_alias(Path(posixpath.normpath(located)), darwin=self.darwin)

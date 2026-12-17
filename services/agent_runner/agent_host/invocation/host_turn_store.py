@@ -245,7 +245,7 @@ def ensure_turn_schema(conn: Connection) -> None:
 
 def upgrade_turn_schema_for_interruption(conn: Connection) -> None:
     if not conn.in_transaction:
-        raise ValueError("turn journal upgrade requires an Owner write transaction")
+        raise ValueError("turn journal upgrade requires a Host write transaction")
     _ = migrate_agent_db(conn)
     actual = object_of(
         conn.execute(
@@ -267,7 +267,7 @@ def upgrade_turn_schema_for_interruption(conn: Connection) -> None:
         raise ValueError("turn journal does not match the supported legacy schema")
     if object_of(conn.execute("PRAGMA foreign_keys").fetchone) != (0,):
         raise ValueError(
-            "turn journal upgrade requires an Owner connection with foreign keys disabled"
+            "turn journal upgrade requires a Host connection with foreign keys disabled"
         )
     _rebuild_turn_journal(conn)
     if object_of(conn.execute("PRAGMA foreign_key_check").fetchone) is not None or object_of(
@@ -412,14 +412,18 @@ def set_running(conn: Connection, inbound: HostInboundFact, *, generation: int) 
     return record
 
 
+# domain-owner-ok: agent_publications stores this prefix; renaming it re-publishes replies
+_REPLY_PUBLICATION_DOMAIN = "meiva.owner-turn.reply.v1"
+
+
 def publication_key(record: HostTurnRecord) -> bytes:
     return sha256(
-        b"meiva.owner-turn.reply.v1\0" + bytes.fromhex(record.inbox_operation_id)
+        _REPLY_PUBLICATION_DOMAIN.encode() + b"\0" + bytes.fromhex(record.inbox_operation_id)
     ).digest()
 
 
 def publication_source_key(record: HostTurnRecord) -> str:
-    return f"meiva.owner-turn.reply.v1:{record.inbox_operation_id}"
+    return f"{_REPLY_PUBLICATION_DOMAIN}:{record.inbox_operation_id}"
 
 
 def has_published_reply(conn: Connection, fact: HostInboundFact, generation: int) -> bool:
@@ -481,7 +485,7 @@ def settle_turn(
         ),
     )
     if cursor.rowcount != 1:
-        raise RuntimeError("owner turn claim no longer matches the journal")
+        raise RuntimeError("host turn claim no longer matches the journal")
     return _with_cancel_request(conn, terminal)
 
 
@@ -510,7 +514,7 @@ def _record(row: object) -> HostTurnRecord:
             if (publication_id is not None) != (
                 result is not None and result.reply_ref is not None
             ):
-                raise ValueError("stored owner turn publication does not match its reply reference")
+                raise ValueError("stored host turn publication does not match its reply reference")
             return HostTurnRecord(
                 inbox_id,
                 operation_id,
@@ -522,7 +526,7 @@ def _record(row: object) -> HostTurnRecord:
                 None if raw_failure is None else HostTurnFailure(raw_failure),
             )
         case _:
-            raise ValueError("malformed owner turn journal row")
+            raise ValueError("malformed host turn journal row")
 
 
 def reserve_steered_turn(
@@ -704,7 +708,7 @@ def _turn_for_fact(
     ):
         raise ValueError("inbox or turn receipt belongs to an uncommitted generation")
     if record is not None and not record.matches(fact.receipt):
-        raise ValueError("owner turn no longer matches its accepted inbox receipt")
+        raise ValueError("host turn no longer matches its accepted inbox receipt")
     if record is not None and record.status is HostTurnStatus.RUNNING:
         steering = steered_foreground(conn, record.inbox_id)
         if steering is not None and not steering[1]:

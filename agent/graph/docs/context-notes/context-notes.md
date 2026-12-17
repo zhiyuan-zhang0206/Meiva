@@ -19,8 +19,8 @@ without splicing into it.
 
 Notes tell the agent what changed and what to do, in its own terms.
 
-A local Native invocation supplies `NativeOwnerPrompt` alongside its admitted
-inbox. The owner provides the workspace, label and reader for open questions.
+A local Native invocation supplies `NativeHostPrompt` alongside its admitted
+inbox. The host provides the workspace, label and reader for open questions.
 The same native graph renders framework and plugin notes, detects filesystem
 skill drift, and rereads questions when compaction rebuilds the window. An eval
 without an admitted inbox keeps the prompt-only head. The hosted runtime

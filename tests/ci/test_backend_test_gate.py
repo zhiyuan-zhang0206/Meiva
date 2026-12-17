@@ -29,7 +29,7 @@ _SHAPES = {
         ("Flaky unit tests (vitest run, serial)", "vitest-flaky"),
     ],
     "e2e": [
-        ("Exercise the Node gateway with its owner process fixtures", "pytest-node"),
+        ("Exercise the Node gateway with its host process fixtures", "pytest-node"),
         ("Exercise browser layout with stubbed gateway responses", "pytest-visual"),
     ],
 }
