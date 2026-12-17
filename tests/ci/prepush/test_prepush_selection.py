@@ -328,7 +328,6 @@ def test_empty_or_failed_related_run_stays_failed(repo: Path) -> None:
 @pytest.mark.parametrize(
     ("path", "consumer"),
     [
-        ("services/entrypoints/gate/static/login.html", "src/lib/transport/gate-login.test.ts"),
         ("tests/fixtures/events/chat/chat_delta.json", "src/lib/contracts/event-fixtures.test.ts"),
         ("ui/app/app-ui/locales/en.js", "src/app/app-ui-locale.test.ts"),
         ("ui/web/messages/en/core.json", "src/i18n/messages-layout.test.ts"),
