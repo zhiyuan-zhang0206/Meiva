@@ -13,6 +13,11 @@ explicit `CLAUDE_CODE_OAUTH_TOKEN` from the process environment and neither
 provider adopts an ambient API key. Network proxy settings use the explicit
 environment passed to the session. Custom provider endpoints and trust
 configuration belong in the provider profile or configured executable.
+When the turn carries Meiva SDK tools, the launch also names the SDK
+interpreter, the host SDK socket and `MEIVA_HOME` set to the host home, so a
+`meiva` process started from the provider's shell resolves the host home rather
+than the `~/.meiva` its provider `HOME` would imply. A tools launch without a
+host home is refused.
 
 ## Chat steering
 
