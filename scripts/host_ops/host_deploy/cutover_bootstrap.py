@@ -156,13 +156,19 @@ rollback() {{
   done
   restart_host
 }}
+if [ -n "$CFG" ] && ! {{ cp -p "$CB/$CFG" "$H/$CFG.new" && cat "$S/$CFG" > "$H/$CFG.new" \
+&& mv -f "$H/$CFG.new" "$H/$CFG"; }}; then
+  cp -p "$CB/$CFG" "$H/$CFG"; finish false "could not install the new $CFG; nothing was activated"
+fi
+# The staged release imports the Agent registry into host.db before it serves (host-registry.md).
+if ! ( cd "$H/releases/$R" && ./.venv/bin/python -m scripts.host_ops.host_deploy host registry \
+import --home "$H" ) > "$H/state/deploy-runs/cutover-$R.registry-import.log" 2>&1; then
+  [ -n "$CFG" ] && cp -p "$CB/$CFG" "$H/$CFG"
+  finish false "registry import failed; nothing was activated"
+fi
 install -m 755 "$S/node_entry.py" "$S/web_entry.py" "$H/bin/"
 [ -n "$OLD" ] && flip previous "$OLD"
 flip current "releases/$R"
-if [ -n "$CFG" ] && ! {{ cp -p "$CB/$CFG" "$H/$CFG.new" && cat "$S/$CFG" > "$H/$CFG.new" \
-&& mv -f "$H/$CFG.new" "$H/$CFG"; }}; then
-  rollback; finish false "could not install the new $CFG; rolled back"
-fi
 UH={user_home}
 {{ mkdir -p "$UH/.local/bin" && ln -sfn "$H/current/bin/meiva" "$UH/.local/bin/meiva.new" \
 && mv -f -h "$UH/.local/bin/meiva.new" "$UH/.local/bin/meiva"; }} || true

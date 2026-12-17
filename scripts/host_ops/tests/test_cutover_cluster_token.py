@@ -196,3 +196,28 @@ def test_cutover_refuses_a_config_that_changed_since_the_plan(tmp_path: Path) ->
     assert (home / "host.json").read_text(encoding="utf-8") == '{"node":"edited"}'
     assert (home / "current").readlink() == Path("releases/rel-old")
     assert not log.exists()
+
+
+@pytest.mark.requires_host("darwin")
+def test_registry_import_runs_before_activation_and_its_failure_activates_nothing(
+    tmp_path: Path,
+) -> None:
+    original = json.dumps(_CONFIG).encode()
+    home, script = _cutover(tmp_path, original)
+    fake, log = _fake_tools(tmp_path, healthy_sha="a" * 40)
+    env = {**os.environ, "PATH": f"{fake}:/usr/bin:/bin"}
+    ok = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
+    assert ok.returncode == 0, ok.stderr
+    args = (home / "registry-import.args").read_text(encoding="utf-8").splitlines()
+    assert args == [f"-m scripts.host_ops.host_deploy host registry import --home {home}"]
+
+    (home / "current").unlink()
+    (home / "current").symlink_to("releases/rel-old")
+    _ = (home / "host.json").write_bytes(original)
+    _ = (home / "registry-import.args.fail").write_text("", encoding="utf-8")
+    log.unlink()
+    failed = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
+    assert failed.returncode != 0
+    assert (home / "host.json").read_bytes() == original
+    assert (home / "current").readlink() == Path("releases/rel-old")
+    assert not log.exists()
