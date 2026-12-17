@@ -855,6 +855,12 @@ root = "meiva_builtins/features/memory/tests"
 root = "meiva_builtins/features/to_user/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "meiva_builtins/plugins/meiva_usage/probes/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "meiva_builtins/plugins/meiva_usage/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/skills/coordination/meiva-chatroom/tests"
 
 [[tool.pyright.executionEnvironments]]

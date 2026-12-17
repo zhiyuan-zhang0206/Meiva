@@ -28,6 +28,7 @@ meiva_builtins/features/code
 meiva_builtins/features/fleet
 meiva_builtins/features/memory
 meiva_builtins/features/to_user
+meiva_builtins/plugins/meiva_usage
 meiva_builtins/skills/coordination
 meiva_builtins/skills/platform/meiva-self-evolution
 ops
