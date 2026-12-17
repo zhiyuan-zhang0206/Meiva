@@ -19,7 +19,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -684,34 +684,14 @@ def run_cutover(
 ) -> dict[str, object]:
     """`token_peers` are further cluster hosts whose held cluster token must be reused."""
     sha, rid, record = resolve_release(repo, ref)
-    bundle: Path | None = None
-    if apply:
-        out_dir = Path(tempfile.mkdtemp(prefix="cutover-"))
-        staged = stage_controller_git_bundles(
-            repo,
-            out_dir,
-            release_id=rid,
-            commit_sha=sha,
-            release_record=record,
-            base_release_id=None,
-            out_dir=out_dir,
-            run=_local_run,
-        )
-        bundle = staged.full.path
-
+    bundle = _stage_bundle(repo, sha, rid, record) if apply else None
     planned = {t.name: _planned(t, ops_factory(t, ssh_config), services) for t in targets}
-    token: str | None = None
-    if apply:
-        configs = [(ops, plan.host_config) for ops, plan in planned.values()]
-        for peer in (t for t in token_peers if t.name not in planned):
-            peer_ops = ops_factory(peer, ssh_config)
-            configs.append((peer_ops, plan_config_files(peer_ops.read, peer.host_home)[0]))
-        token = _provision_token(configs)
+    token = _token_for(planned, token_peers, ops_factory, ssh_config) if apply else None
 
     def one(target: FleetHostTarget) -> dict[str, object]:
         ops, plan = planned[target.name]
         row = plan.report()
-        if apply and bundle is not None:
+        if bundle is not None:
             row["apply"] = apply_target(
                 ops,
                 target,
@@ -732,6 +712,34 @@ def run_cutover(
             done = {name: fut.result() for name, fut in futures.items()}
     rows = [done[t.name] if t.name in done else one(t) for t in targets]
     return {"mode": "apply" if apply else "dry-run", "sha": sha, "release_id": rid, "targets": rows}
+
+
+def _stage_bundle(repo: Path, sha: str, rid: str, record: ReleaseRecord) -> Path:
+    out_dir = Path(tempfile.mkdtemp(prefix="cutover-"))
+    staged = stage_controller_git_bundles(
+        repo,
+        out_dir,
+        release_id=rid,
+        commit_sha=sha,
+        release_record=record,
+        base_release_id=None,
+        out_dir=out_dir,
+        run=_local_run,
+    )
+    return staged.full.path
+
+
+def _token_for(
+    planned: Mapping[str, tuple[Ops, TargetPlan]],
+    token_peers: Sequence[FleetHostTarget],
+    ops_factory: Callable[[FleetHostTarget, str | None], Ops],
+    ssh_config: str | None,
+) -> str:
+    configs = [(ops, plan.host_config) for ops, plan in planned.values()]
+    for peer in (t for t in token_peers if t.name not in planned):
+        peer_ops = ops_factory(peer, ssh_config)
+        configs.append((peer_ops, plan_config_files(peer_ops.read, peer.host_home)[0]))
+    return _provision_token(configs)
 
 
 def _planned(

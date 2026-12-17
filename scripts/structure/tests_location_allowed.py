@@ -256,6 +256,10 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "reads the CI secret-scanning policy: ci.yml, .gitleaks.toml, .gitguardian.yml, .pre-commit-config.yaml",
     ),
+    "tests/scripts/test_ci_native_classify.py": (
+        "contract",
+        "runs the native classify step of .github/workflows/ci.yml over scratch repositories",
+    ),
     "tests/scripts/test_ci_test_selection.py": (
         "contract",
         "reads the test-selection wiring of .github/workflows/ci.yml",
