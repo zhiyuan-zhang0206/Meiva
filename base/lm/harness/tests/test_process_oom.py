@@ -10,14 +10,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
-from base.lm.harness.antigravity import AgySession, AntigravityConfig
+from base.lm.harness.antigravity import AntigravityConfig
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.claude import BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.codex import CodexConfig
-from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.process import (
     ChildProbe,
     PsutilChildProbe,
@@ -26,7 +24,6 @@ from base.lm.harness.process import (
 )
 from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session.acp.transport import AcpTransport
-from base.lm.harness.wiring import open_session
 
 SLEEPER = Path(__file__).with_name("sleeper.py")
 
@@ -97,53 +94,6 @@ def test_harness_configs_validate_oom_score_adj(tmp_path: Path) -> None:
             _ = CodexConfig(cwd=tmp_path, oom_score_adj=invalid)
         with pytest.raises(ValueError, match="oom_score_adj"):
             _ = BridgeConfig(cwd=tmp_path, oom_score_adj=invalid)
-
-
-def test_open_session_forwards_oom_score_adj_to_all_three_adapters(tmp_path: Path) -> None:
-    registry = FileSessionRegistry(tmp_path / "sessions")
-    clock = system_clock()
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    for name in ("claude", "codex", "agy"):
-        script = fake_bin / name
-        _ = script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        script.chmod(0o755)
-    env = {"PATH": str(fake_bin), "HOME": str(tmp_path)}
-
-    claude = open_session(
-        Harness.CLAUDE_CODE,
-        agent_id=1,
-        cwd=tmp_path,
-        registry=registry,
-        environ=env,
-        clock=clock,
-        oom_score_adj=800,
-    )
-    codex = open_session(
-        Harness.CODEX,
-        agent_id=2,
-        cwd=tmp_path,
-        registry=registry,
-        environ=env,
-        clock=clock,
-        oom_score_adj=500,
-    )
-    agy = open_session(
-        Harness.ANTIGRAVITY,
-        agent_id=3,
-        cwd=tmp_path,
-        registry=registry,
-        environ=env,
-        clock=clock,
-        oom_score_adj=800,
-    )
-
-    assert isinstance(claude, ClaudeSession)
-    assert claude.config.oom_score_adj == 800
-    assert isinstance(codex, CodexSession)
-    assert codex.config.oom_score_adj == 500
-    assert isinstance(agy, AgySession)
-    assert agy.config.oom_score_adj == 800
 
 
 async def _wait_for_descendant(

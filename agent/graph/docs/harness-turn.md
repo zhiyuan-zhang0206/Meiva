@@ -1,9 +1,10 @@
 # Harness turn
 
-The hosted external path is `AgentHost → drive_external → run_external_turn → HarnessBridge`.
+The hosted external path runs through the host's runner-owned turn
+(`services/agent_runner/agent_host/invocation/provider/host_turn.py`; see
+[runner-owned external turns](../../../base/lm/harness/docs/host-turn.md)).
 AgentHost admits each wake with the current placement and runtime write lease, then owns
-control and turn settlement. The provider bridge owns the CLI process and a single event
-pump, including events that start a Host wake with an empty inbox. Native graph and saver
+control and turn settlement. The provider session owns the CLI process. Native graph and saver
 construction happens at the first Native turn.
 
 The shared foreground loop and read notifications live under `agent/runtime/external/`.
@@ -62,28 +63,15 @@ Retirement also ends work still running inside that CLI.
 
 Codex and Antigravity use the same record-read path ([the plan](../../../future/agent/transcript-timeline-source.md)).
 
-## The bridge
+## The provider session
 
-`bridge.py` holds one adapter session per runtime (`AgentRuntime.harness_bridge`),
-closing on eviction, `drop_agent` or host shutdown. Resumed sessions reuse the id
+The host holds one adapter session per runtime, closing on eviction, `drop_agent` or host
+shutdown. Resumed sessions reuse the id
 in `FileSessionRegistry`.
 
-- `bridge_for` builds the handoff and gives each adapter the registry, which
-  keeps one record per harness. The handoff is co-delivered once on the
-  first turn of a fresh session; `HarnessBridge` tracks delivery per active session
-  so later `set_handoff` calls on a warm or resumed session never re-prepend the
-  handoff document. `_build_grounded_handoff` also saves the document to
-  `meiva_instructions.md` in the agent's workspace and ends the message with a pointer
-  to it (see [the handoff document](../../../base/lm/harness/docs/handoff.md)); after
-  a compaction the bridge puts a short reminder in front of the next turn's input.
-- The launch handoff includes [harness-specific conduct](system-prompt/framework-sections.md).
-  Codex gets guidance on owning the user’s goal and communicating decisions. Antigravity
-  receives evidence calibration when its configured catalog model is Gemini.
-- `deliver(inputs)` ensures the session, puts the handoff (first input of a fresh session) or the
-  compaction reminder (first input after the CLI compacted) in front of the first input, and hands the
-  batch over; `subscribe()` returns the session's events from now on, so a caller subscribes first. The
-  bridge never waits for a turn: the hosted driver reads events and decides. Inbound text omits per-turn visibility
-  injection; a reply that breaks the contract triggers a correction input inside the same invocation.
+- There is no startup handoff document. External CLIs learn Meiva through the built-in
+  skills the host syncs into each provider home
+  (`services/agent_runner/agent_host/invocation/external/harness_skills.py`).
 - A session that faults or closes mid-turn retires itself and raises a fatal stream
   abort; the next inbound opens a fresh resumed session from the registry. Only a
   failure that names this turn ends it, and a session failure ends it as a closed

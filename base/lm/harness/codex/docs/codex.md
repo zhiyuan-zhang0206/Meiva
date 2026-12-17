@@ -45,7 +45,7 @@ directly: the uniform surface is this adapter, not a shared wire protocol.
 | `config.py` | `CodexConfig` and the command line |
 | `auth.py` | the credential environment the child receives: which variables are removed, and the explicit opt-in that keeps them |
 
-`events.py`, `handoff.py`, `process.py` and `registry.py` are the shared bridge
+`events.py`, `process.py` and `registry.py` are the shared harness
 modules; this package does not restate them.
 
 ## Notification mapping

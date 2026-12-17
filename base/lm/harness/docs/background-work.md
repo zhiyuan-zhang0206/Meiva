@@ -37,7 +37,7 @@ Stopping a turn does not close the CLI. The executor offers the stop to the adap
 CLI's interrupted result. The process, its background Bash and its async sub-agents keep running,
 and their reports still arrive as `harness_turn` rows.
 
-Every close ends in `HarnessSessions._close` → `HarnessBridge.close`. The adapter reads
+Every close ends in the adapter's `close()`. The adapter reads
 its CLI's stream in its own read loop for as long as the session lives, idle or not; what
 no turn of ours owns can be a turn the CLI began itself (below). For Codex, unowned reports go to the sink
 (`UnsolicitedOutput`) and wakes the agent as a `system:harness` inbound. Claude's background-task report
@@ -73,34 +73,18 @@ The session writes its pending list to its `SessionRecord` (`background`, in the
 per-(agent, harness) file) whenever the set changes. After a process is gone — a host
 restart, an update, a same-harness restart, a forced eviction, an Antigravity respawn, a
 switch away and back — the next session reads the list back as lost
-(`take_lost_background`), and `HarnessBridge._opening_input` prepends one system note to
-the first input, listing each item by its description. An Antigravity input waiting
-for a timer can span an ACP process replacement. Its opening context is prepared
-after the new process loads the conversation and before the prompt is written,
-so it carries work lost during that wait. The bridge retries the note when the
-opening input is refused and clears it on `InputInContext`. Items already expired
-when they are discovered are left out. Work known to be pending when the adapter
-retires a process stays reportable past its former deadline. The agent decides
-whether to recreate anything. The note is the outermost
-part of the opening input: it comes before the handoff (or the compaction reminder), which comes
-before the input's own text, and after a restart that text can be the graph's resume note for a
-reconciled input (`reconciled-resume-…`, see `delivery.md`).
+(`take_lost_background`), once. Items already expired when they are discovered are left out.
+Work known to be pending when the adapter retires a process stays reportable past its former
+deadline. `lost_work_note` renders the list as one system note; the agent decides whether to
+recreate anything.
 
 ## Turns the CLI starts itself
 
 A turn the CLI starts while the agent is idle (a fired timer, a finished background task; recorded for a
-background `Bash` and an async sub-agent) is observed as
-`TurnStarted(origin=HARNESS)` and presented like any other turn, not relayed as an inbound message. The
-event pump (`pump.py`) keeps that turn's events from its start until a subscriber has read its
-`TurnStarted`, and calls the owner's `own_turn` (the host's wake for the agent). The claim finds no inbox
-row but sees `bridge.has_unpresented_turn` and enters a graph run; its subscription is primed with the
-turn's events so far, so the turn's text and tools reach the timeline as they would for an input's turn,
-with any native task notice projected from the transcript. Antigravity supplies the notice and reply record
-offsets so the graph can deliver a completed native reply even when its live reader already passed the row. A turn that
-begins while a run is subscribed is read by that run and never replayed to a later one: the same turn is
-presented once, however it straddles a run's start or end. The revival of a queued input of ours has its
-own timeline entry (the input's). The reply follows the same visibility prefix
-rule as any reply.
+background `Bash` and an async sub-agent) is observed as `TurnStarted(origin=HARNESS)`, not relayed as an
+inbound message. The host proves it from the record and publishes it as a host turn
+([details](../claude/docs/background-tasks.md#outliving-a-host-turn)). The reply follows the same
+visibility prefix rule as any reply.
 
 ## Records, migration and transfer
 

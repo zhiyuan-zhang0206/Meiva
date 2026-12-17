@@ -1,7 +1,7 @@
 # Fleet collaboration
 
-The Fleet feature contributes collaboration guidance to native agent prompts and external
-harness handoffs. Core `meiva.agents` owns the agent directory, messaging and lifecycle.
+The Fleet feature contributes collaboration guidance to native agent prompts; external
+CLIs receive Meiva guidance through the built-in skills synced into their homes. Core `meiva.agents` owns the agent directory, messaging and lifecycle.
 Core `meiva.ui.ask` delivers questions and keeps them open until the user answers or closes them.
 
 ## Coordination
