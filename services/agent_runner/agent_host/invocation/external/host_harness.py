@@ -4,11 +4,11 @@ import asyncio
 import base64
 from collections.abc import AsyncGenerator, Callable, Generator, Mapping
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from sqlite3 import Error as SQLiteError
-from uuid import UUID, uuid5
+from uuid import UUID
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
@@ -57,9 +57,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnResult,
 )
-from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
-    AgyBackgroundRecord,
-)
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyHostRecord,
     read_agy_input_timestamp,
@@ -77,7 +74,6 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
     read_codex_reply_with_work,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
-    HostAgyResident,
     HostHarnessConfig,
     HostHarnessOutcome,
     ProviderChatSteering,
@@ -91,6 +87,7 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 from .host_agy_background import HostAgyBackground
+from .host_agy_residents import HostAgyResidents
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
 from .host_record import (
@@ -112,13 +109,6 @@ from .reply import public_reply, public_reply_blocks
 from .resident_policy import ResidentPolicy
 
 # meiva:link base/lm/harness/docs/host-turn.md
-
-
-@dataclass(frozen=True, slots=True)
-class _Resident:
-    generation: int
-    writer: UUID
-    process: HostAgyResident
 
 
 def _require_completed(result: HostHarnessOutcome, resume: str | None) -> None:
@@ -159,25 +149,32 @@ class HostHarnessAdapter:
         self._register_tools = register_tools
         self._background = background
         self._load_skills = load_skills
-        self._residents: dict[UUID, _Resident] = {}
         self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
-        self._provider_tasks: asyncio.TaskGroup | None = None
         self._fence = WriterFence(writes) if fence is None else fence
         self._cli = HostResidents(
             writes, clock, policy=resident_policy, record_writer=self._fence.record
+        )
+        self._agy = (
+            None
+            if background is None
+            else HostAgyResidents(
+                writes, clock, background, self._fence.record, policy=resident_policy
+            )
         )
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:
         async with self._cli.closing(), asyncio.TaskGroup() as tasks:
-            self._provider_tasks = tasks
             self._cli.bind(tasks)
+            if self._agy is not None:
+                self._agy.bind(tasks)
             try:
                 yield
             finally:
                 await self.close()
-                self._provider_tasks = None
                 self._cli.bind(None)
+                if self._agy is not None:
+                    self._agy.bind(None)
 
     def register_birth(self, agent: UUID, config: HostHarnessConfig) -> None:
         if agent in self._configs:
@@ -415,12 +412,12 @@ class HostHarnessAdapter:
         draft: VisibleDraft | None,
         work: ProviderWorkSteps,
     ) -> HostHarnessOutcome:
-        if config.harness is Harness.ANTIGRAVITY and self._background is not None:
-            drafts = ProviderReplyDrafts(config.harness, draft)
-            return await self._run_resident(
-                request, config, input, resume, self._background, drafts=drafts, work=work
-            )
         agent, steering = request.inbound.receipt.agent, self._steering(request, config)
+        if config.harness is Harness.ANTIGRAVITY and self._agy is not None:
+            drafts = ProviderReplyDrafts(config.harness, draft)
+            return await self._agy.run(
+                request, config, input, resume, drafts=drafts, work=work, steering=steering
+            )
         if config.harness in (Harness.CLAUDE_CODE, Harness.CODEX):
             return await self._cli.run(
                 agent,
@@ -457,101 +454,35 @@ class HostHarnessAdapter:
             if current is not None and current[1] is session:
                 _ = self._active_sessions.pop(agent, None)
 
-    async def _run_resident(
-        self,
-        request: HostTurnInput,
-        config: HostHarnessConfig,
-        input: HarnessInput,
-        resume: str | None,
-        background: HostAgyBackground,
-        *,
-        drafts: ProviderReplyDrafts | None,
-        work: ProviderWorkSteps,
-    ) -> HostHarnessOutcome:
-        agent = request.inbound.receipt.agent
-        resident = self._residents.get(agent)
-        if resident is None:
-            if self._provider_tasks is None:
-                raise RuntimeError("Antigravity provider task group is not running")
-            writer = uuid5(agent, request.inbound.receipt.inbox_operation_id)
-
-            async def publish(proof: AgyBackgroundRecord) -> None:
-                await asyncio.to_thread(
-                    background.publish,
-                    agent,
-                    request.generation,
-                    writer,
-                    proof,
-                    prefixed=config.user_delivery_mode == "prefix",
-                )
-
-            process = HostAgyResident(config, resume, self._clock, publish, self._provider_tasks)
-            await self._reserve_writer(background, agent, request.generation, writer)
-            resident = self._residents[agent] = _Resident(request.generation, writer, process)
-        await asyncio.to_thread(self._fence.record, agent, await resident.process.open())
-        if not await asyncio.to_thread(
-            background.writable, agent, request.generation, resident.writer
-        ):
-            raise HostTurnNotSubmittedError("Agent cannot submit to the resident provider")
-        result = await resident.process.turn(
-            input,
-            tools=config.tools,
-            drafts=drafts,
-            work=work,
-            steering=self._steering(request, config),
-        )
-        if result.status in ("not_submitted", "auth_failed"):
-            await self.retire(agent)
-        return result
-
-    async def _reserve_writer(
-        self, background: HostAgyBackground, agent: UUID, generation: int, writer: UUID
-    ) -> None:
-        async with asyncio.TaskGroup() as tasks:
-            reservation = tasks.create_task(
-                asyncio.to_thread(background.reserve, agent, generation, writer)
-            )
-            try:
-                await asyncio.shield(reservation)
-            except asyncio.CancelledError:
-                await reservation
-                await asyncio.to_thread(background.retired, agent, generation, writer)
-                raise
-
     def interrupt(self, agent: UUID) -> bool:
         """Ask the agent's resident CLI to end its turn in band; False leaves the turn to cancel."""
-        return self._cli.interrupt(agent)
+        return self._cli.interrupt(agent) or (self._agy is not None and self._agy.interrupt(agent))
 
     def stopped_work(self, agent: UUID) -> tuple[str, ...]:
         """The background work a stop ended under the agent's turn, taken once for its note."""
-        return self._cli.stopped_work(agent)
+        if stopped := self._cli.stopped_work(agent):
+            return stopped
+        return () if self._agy is None else self._agy.stopped_work(agent)
 
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
         if resident := self._cli.schedule_work(agent, generation):
             return resident
-        now = self._clock.now().timestamp()
-        resident = self._residents.get(agent)
-        if resident is not None and resident.generation == generation:
-            return tuple(item for item in resident.process.schedule_work() if item.pending_at(now))
+        if self._agy is not None and (agy := self._agy.schedule_work(agent, generation)):
+            return agy
         active = self._active_sessions.get(agent)
         if active is not None and active[0] == generation:
-            return active[1].background_work().pending_at(now).items
+            return active[1].background_work().pending_at(self._clock.now().timestamp()).items
         return ()
 
     async def quiesce_frozen(self, agent: UUID) -> None:
         await self._cli.quiesce(agent)
-        resident = self._residents.get(agent)
-        if self._background is None or resident is None or resident.process.has_background_work:
-            return
-        if not await asyncio.to_thread(
-            self._background.writable, agent, resident.generation, resident.writer
-        ):
-            await self.retire(agent)
+        if self._agy is not None:
+            await self._agy.quiesce(agent)
 
     async def quiesce_frozen_residents(self) -> None:
         await self._cli.sweep()
-        for agent in tuple(self._residents):
-            await self.quiesce_frozen(agent)
+        if self._agy is not None:
+            await self._agy.sweep()
 
     async def retire(self, agent: UUID) -> None:
         _ = await self._retire(agent)
@@ -559,21 +490,7 @@ class HostHarnessAdapter:
     async def _retire(self, agent: UUID) -> bool:
         """Close the Agent's resident providers; True when no resident writer may survive."""
         await self._cli.retire(agent)
-        resident = self._residents.pop(agent, None)
-        if self._background is None or resident is None:
-            return True
-        isolated, unconfirmed = await resident.process.close()
-        if isolated:
-            await asyncio.to_thread(
-                self._background.retired,
-                agent,
-                resident.generation,
-                resident.writer,
-                unconfirmed=unconfirmed,
-            )
-        else:
-            logger.warning("Antigravity provider writer isolation could not be confirmed")
-        return isolated
+        return True if self._agy is None else await self._agy.retire(agent)
 
     async def isolate_writer(self, agent: UUID) -> bool:
         """Writer isolation before a live recovery: retire residents, reap recorded processes."""
@@ -589,15 +506,15 @@ class HostHarnessAdapter:
 
     async def close(self) -> None:
         await self._cli.close()
-        for agent in tuple(self._residents):
-            try:
-                await self.retire(agent)
-            except (OSError, ValueError, RuntimeError):
-                logger.opt(exception=True).warning("Could not retire Antigravity provider writer")
+        if self._agy is not None:
+            await self._agy.close()
+
+    def _agy_holds(self, agent: UUID) -> bool:
+        return self._agy is not None and agent in self._agy
 
     def recover_startup(self, agent: UUID) -> bool:
         config = self._configs.get(agent)
-        if config is None or config.harness is not Harness.ANTIGRAVITY or agent in self._residents:
+        if config is None or config.harness is not Harness.ANTIGRAVITY or self._agy_holds(agent):
             return False
         background = self._background or HostAgyBackground(self._writes, self._clock.now, {})
         return background.retire_stale_writer(agent)
@@ -626,11 +543,11 @@ class HostHarnessAdapter:
             decided_at=decided_at,
             session_id=session_id,
         )
-        if not dry_run and agent in self._residents:
+        if not dry_run and self._agy_holds(agent):
             await self.retire(agent)
 
         def verify_isolation(request: AgyTurnInterruption) -> str:
-            if not dry_run and agent in self._residents:
+            if not dry_run and self._agy_holds(agent):
                 raise ValueError("Antigravity resident is still active in this process")
             return agy_isolation_digest(
                 request.agent,

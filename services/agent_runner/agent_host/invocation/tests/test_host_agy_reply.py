@@ -35,6 +35,7 @@ from services.agent_runner.agent_host.invocation.external.host_agy_background im
     HostAgyBackground,
 )
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
@@ -573,3 +574,39 @@ def test_startup_recovery_preserves_frozen_transfer_writer_fence(tmp_path: Path)
     assert restarted.recover_startup(AGENT) is False
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert provider_writer_pending(conn)
+
+
+async def test_an_idle_antigravity_process_closes_after_its_ttl_and_releases_its_writer(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = _configured(home)
+    (home / "multi-step").unlink()
+    clock = clock_over(ManualTimers())
+    background = HostAgyBackground(writes, clock.now, {AGENT: home})
+    adapter = HostHarnessAdapter(
+        {AGENT: config},
+        writes,
+        clock=clock,
+        background=background,
+        resident_policy=ResidentPolicy(idle_ttl_seconds=0.0),
+    )
+    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now)
+    sender = OriginPrincipal(f"agent:{OTHER_AGENT}")
+
+    async def answered(text: str) -> HostTurnRecord:
+        _ = writes.accept(InboundRequest(AGENT, 0, sender, OperationKey(text), "chat", text))
+        record = await executor.run_next(AGENT)
+        assert record is not None and record.status is HostTurnStatus.COMPLETED, record
+        return record
+
+    async with asyncio.timeout(10), adapter.resident_scope():
+        first = await answered("first input")
+        await asyncio.sleep(0.01)
+        await adapter.quiesce_frozen_residents()
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            assert not provider_writer_pending(conn), "the idle process released its writer"
+        second = await answered("second input")
+        assert first.result is not None and second.result is not None
+        assert second.result.session_id == first.result.session_id
+    assert len((home / "launches").read_text().splitlines()) == 2, "the next input reopened it"

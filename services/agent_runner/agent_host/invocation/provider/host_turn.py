@@ -373,6 +373,10 @@ class HostAgyResident:
         self._unconfirmed_background = 0
         self._unconfirmed_isolation = False
         self._registration = ProcessSDKRegistration()
+        self._submitted = False
+        # Set by an in-band interrupt the CLI confirmed: the turn settles interrupted and the
+        # process keeps its background work.
+        self._interrupted: str | None = None
 
     async def _serve(self) -> None:
         background: TurnStarted | None = None
@@ -431,7 +435,7 @@ class HostAgyResident:
         def prepare(entry: HarnessInput) -> HarnessInput:
             nonlocal submitted
             self._registration.follow(tools, self._session.cli_pid)
-            submitted = True
+            submitted = self._submitted = True
             return _agy_sdk_input(entry, tools, display_to_user=self._display_to_user)
 
         try:
@@ -451,12 +455,14 @@ class HostAgyResident:
                     "not_submitted", self._identity, "Antigravity already has a foreground input"
                 )
             events = asyncio.Queue[BridgeEvent]()
-            self._wanted = events
+            self._wanted, self._submitted, self._interrupted = events, False, None
             await self._session.deliver_with_opening((input,), prepare=prepare)
             outcome = await observed.wait(
                 self._session, input.key, self._identity, events=queued_events(events)
             )
-            foreground_settled = outcome.status in ("completed", "unsealed_stop")
+            if self._interrupted is not None and outcome.status != "completed":
+                outcome = replace(outcome, status="interrupted", detail=self._interrupted)
+            foreground_settled = outcome.status in ("completed", "unsealed_stop", "interrupted")
             return outcome
         except asyncio.CancelledError:
             if submitted:
@@ -473,6 +479,47 @@ class HostAgyResident:
                 self._unconfirmed_isolation = True
             if events is not None:
                 self._wanted = None
+
+    @property
+    def in_turn(self) -> bool:
+        return self._wanted is not None
+
+    @property
+    def submitted(self) -> bool:
+        """The input of the turn now running, or of the last one, reached the process."""
+        return self._submitted
+
+    @property
+    def interruptible(self) -> bool:
+        return (
+            self._wanted is not None
+            and self._submitted
+            and self._task is not None
+            and not self._task.done()
+        )
+
+    # meiva:note
+    # The in-band interrupt: ACP `session/cancel`. Its `cancelled` result confirms the interrupt,
+    # ends the turn's foreground tools and keeps the process, with its timers and detached tasks,
+    # for the next prompt (recorded in the Antigravity bridge docs). Only a confirmed cancel
+    # settles the turn interrupted; False leaves the caller to close the process.
+    # meiva:link base/lm/harness/antigravity/docs/antigravity.md
+    async def interrupt(self, seconds: float) -> bool:
+        self._interrupted = "The turn was interrupted in the agent's Antigravity process"
+        try:
+            async with asyncio.timeout(seconds):
+                report = await self._session.interrupt()
+        except Exception as error:
+            logger.opt(exception=error).warning("Antigravity did not settle the interrupt")
+            report = None
+        if report is None or report.turn_id is None or report.settled is False:
+            self._unconfirmed_isolation = True
+            return False
+        return True
+
+    def interrupt_closes(self, detail: str) -> None:
+        """The interrupt fell back to closing the process: the turn says so when it ends."""
+        self._interrupted = detail
 
     async def open(self) -> int | None:  # the CLI pid, recorded before any input is submitted
         if self._task is None:
@@ -505,6 +552,10 @@ class HostAgyResident:
     def schedule_work(self) -> tuple[BackgroundItem, ...]:
         if self._task is None or self._task.done():
             return ()
+        return self._session.background_work().items
+
+    def open_work(self) -> tuple[BackgroundItem, ...]:
+        """What the process still runs, read in any state: closing it now would stop this."""
         return self._session.background_work().items
 
     @property
