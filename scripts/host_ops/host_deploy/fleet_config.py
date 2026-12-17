@@ -12,7 +12,7 @@ from typing import Final, Protocol
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     read_config,
@@ -45,6 +45,7 @@ _ALLOWED_HOST_KEYS: Final[frozenset[str]] = frozenset(
         "drain_timeout_s",
         "force",
         "backup_host_db",
+        "single_origin",
         "extra_path",
         *_REQUIRED_STR_KEYS,
     }
@@ -55,6 +56,32 @@ class Runner(Protocol):
     def __call__(
         self, argv: Sequence[str], stdin: bytes | None = None, /
     ) -> tuple[int, str, str]: ...
+
+
+_LABEL_RE = re.compile(r"[A-Za-z0-9._-]+")
+
+
+@dataclass(frozen=True, slots=True)
+class CloudflaredTarget:
+    """The public tunnel a host runs; every hostname routes to the single-origin port."""
+
+    bin: str
+    tunnel: str
+    credentials_file: str
+    hostnames: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SingleOriginTarget:
+    """Opt-in single-origin front door: the Agent Host browser port serves web and API alike.
+
+    The web server stays on loopback at `web_port`; `cloudflared` (when set) is the only public
+    ingress and points at `browser_port`; `retire_labels` are launchd jobs of the old split
+    routing that the `retire` phase removes once the new ingress is confirmed.
+    """
+
+    cloudflared: CloudflaredTarget | None = None
+    retire_labels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +105,7 @@ class FleetHostTarget:
     node_name: str | None = None
     drain_timeout_s: float = 120.0
     force: bool = False
+    single_origin: SingleOriginTarget | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +190,50 @@ def _require_bool(value: object, *, field: str) -> bool:
     return value
 
 
+def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
+    if not is_object_dict(cf):
+        raise ValueError(f"{prefix} must be a JSON object")
+    if unknown := sorted(set(cf) - {"bin", "tunnel", "credentials_file", "hostnames"}):
+        raise ValueError(f"Unknown keys in {prefix}: {', '.join(unknown)}")
+    names = cf.get("hostnames")
+    if not is_object_list(names) or not names:
+        raise ValueError(f"{prefix}.hostnames must be a non-empty list")
+    parsed = CloudflaredTarget(
+        bin=_require_non_empty_str(cf.get("bin"), field=f"{prefix}.bin"),
+        tunnel=_require_non_empty_str(cf.get("tunnel"), field=f"{prefix}.tunnel"),
+        credentials_file=_require_non_empty_str(
+            cf.get("credentials_file"), field=f"{prefix}.credentials_file"
+        ),
+        hostnames=tuple(_require_non_empty_str(n, field=f"{prefix}.hostnames") for n in names),
+    )
+    if bad := [v for v in (parsed.tunnel, *parsed.hostnames) if not _LABEL_RE.fullmatch(v)]:
+        raise ValueError(f"{prefix} has unsafe values: {', '.join(bad)}")
+    return parsed
+
+
+def _parse_retire_labels(labels: object, *, prefix: str) -> tuple[str, ...]:
+    if not is_object_list(labels):
+        raise TypeError(f"{prefix} must be a list")
+    retire = tuple(_require_non_empty_str(v, field=prefix) for v in labels)
+    if bad := [v for v in retire if not _LABEL_RE.fullmatch(v)]:
+        raise ValueError(f"{prefix} has unsafe labels: {', '.join(bad)}")
+    return retire
+
+
+def _parse_single_origin(raw: object, *, prefix: str) -> SingleOriginTarget:
+    if not is_object_dict(raw):
+        raise ValueError(f"{prefix} must be a JSON object")
+    if unknown := sorted(set(raw) - {"cloudflared", "retire_labels"}):
+        raise ValueError(f"Unknown keys in {prefix}: {', '.join(unknown)}")
+    cf = raw.get("cloudflared")
+    return SingleOriginTarget(
+        cloudflared=None if cf is None else _parse_cloudflared(cf, prefix=f"{prefix}.cloudflared"),
+        retire_labels=_parse_retire_labels(
+            raw.get("retire_labels", []), prefix=f"{prefix}.retire_labels"
+        ),
+    )
+
+
 def _parse_host_target(host_key: str, raw: object) -> FleetHostTarget:
     if not is_object_dict(raw):
         raise ValueError(f"hosts[{host_key!r}] must be a JSON object")
@@ -223,6 +295,11 @@ def _parse_host_target(host_key: str, raw: object) -> FleetHostTarget:
         node_name=_opt("node_name"),
         drain_timeout_s=_timeout("drain_timeout_s", 120.0),
         force=_require_bool(raw.get("force", False), field=f"{prefix}.force"),
+        single_origin=(
+            None
+            if raw.get("single_origin") is None
+            else _parse_single_origin(raw["single_origin"], prefix=f"{prefix}.single_origin")
+        ),
     )
 
 
