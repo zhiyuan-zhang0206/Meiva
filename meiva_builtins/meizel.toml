@@ -1,4 +1,4 @@
-exports = ["features", "plugins", "skills"]
+exports = ["features", "skills"]
 
 [uses]
 "tests" = ["skills"]

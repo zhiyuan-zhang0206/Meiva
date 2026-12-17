@@ -1,4 +1,0 @@
-exports = ["meiva_usage"]
-
-[purity]
-"__init__.py" = "strict"
