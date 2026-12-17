@@ -164,6 +164,7 @@ def test_pools_hit_miss_server_file_rewrite_and_gc(tmp_path: Path) -> None:
     expected = str((r2 / "ui" / "web").resolve())
     assert server["appDir"] == expected and server["config"]["outputFileTracingRoot"] == expected
     assert (r2 / "ui/web/node_modules").resolve() == (r1 / "ui/web/node_modules").resolve()
+    assert (r2 / "ui/web/node_modules").resolve().name == "node_modules"
     r3 = _web_release(tmp_path / "rel", "r3", "v2")
     assert shared_pools.ensure_web_build(host, r3, pnpm_bin="pnpm", run=run) is False
     assert len(list((host / "shared/web-builds").iterdir())) == 2

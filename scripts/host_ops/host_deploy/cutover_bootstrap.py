@@ -51,9 +51,10 @@ def run(args, env, /, *, cwd=None):
     p = subprocess.run(args, env=env, cwd=cwd, capture_output=True, text=True, check=False)
     return p.returncode, p.stdout + p.stderr
 home, rel, pnpm = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-node, port = Path(sys.argv[4]), int(sys.argv[5])
-ensure_shared_node_modules(home, rel, pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port)
-ensure_web_build(home, rel, pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port)
+node, port, extra = Path(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
+kw = dict(pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port, extra_path=extra)
+ensure_shared_node_modules(home, rel, **kw)
+ensure_web_build(home, rel, **kw)
 """
 
 _MATERIALIZE_SH: Final[str] = """\
@@ -348,7 +349,7 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
         (
             "web pools",
             f"{env} {gateway} .venv/bin/python -c {q(_POOLS_PY)} {q(h)} {q(release)} "
-            f"{q(target.pnpm_bin)} {q(target.node_bin)} {target.browser_port}",
+            f"{q(target.pnpm_bin)} {q(target.node_bin)} {target.browser_port} {q(target.extra_path)}",
         ),
         ("backend preflight", f"PYTHONPATH={q(release)} .venv/bin/python -c {q(preflight)}"),
     )
