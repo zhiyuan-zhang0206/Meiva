@@ -104,9 +104,9 @@ that drifted from its recorded hash is restored from the checkout and reported a
 `converge_file_overwritten`, because the checkout owns this tree; the webhook URL
 is a Grafana-native `$__env{MEIVA_ALERTS_WEBHOOK_URL}` reference resolved from
 the process env).
-The contact point posts to the gateway's alert webhook — loopback
-`127.0.0.1:8000` when the observatory is local, the gateway's reachable
-address when `MEIVA_OBSERVABILITY_URL` points at a remote station. The gateway keeps no
+The contact point posts to the alert webhook named by `MEIVA_ALERTS_WEBHOOK_URL`. With none
+configured it targets the discard port `127.0.0.1:9`: nothing receives, and every attempt is a
+visible failure on the contact point (not a silent drop). The gateway keeps no
 alert state: Grafana is the one truth, and the Web UI badge reads it live.
 
 ## Rules
@@ -425,8 +425,8 @@ silent-pipeline rule leaves an empty query in the OK state. The separate
 Rules evaluate in Grafana, and Grafana's embedded Alertmanager owns the alert state: what is
 firing, silenced or recovering. The policy (`contact.yml`) is the one place merging and repetition
 are decided: instances of one rule are one group (`group_by: [alertname]`, 30s wait, 5m
-interval, 4h repeat). The built-in policy has one receiver, the gateway's `POST /api/alerts`,
-which stores nothing: every alert is acknowledged and dropped. The
+interval, 4h repeat). The built-in policy has one receiver, the webhook above; until a receiver is configured its
+deliveries fail visibly. The
 direct Telegram contact point is retired, and no external Bot API delivery path remains.
 
 The gateway keeps no copy of alert state. `GET /api/alerts/firing` counts active, unsilenced,

@@ -1,5 +1,5 @@
-# Alert state lives in Grafana. The one receiver here is the gateway webhook, which keeps nothing:
-# every alert is acknowledged and dropped. To notify an agent, add the agent receiver of
+# Alert state lives in Grafana. The one receiver here is the webhook of MEIVA_ALERTS_WEBHOOK_URL;
+# unset, it is the not-configured discard target and every delivery fails visibly. To notify an agent, add the agent receiver of
 # `contact.agent.example.yml` as a site policy. Retired direct receivers are tombstoned.
 apiVersion: 1
 contactPoints:

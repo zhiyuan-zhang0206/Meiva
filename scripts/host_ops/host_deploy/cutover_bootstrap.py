@@ -20,7 +20,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -32,12 +32,15 @@ from services.agent_runner.host_deploy.git_store import (
     stage_controller_git_bundles,
 )
 from services.agent_runner.host_deploy.plist import (
+    BINARY_KINDS,
     SIDECAR_MODULES,
     render_sidecar_plist,
     validate_clean_plist,
 )
 
 from .fleet_config import FleetHostTarget, load_fleet_config
+from .fleet_services import FleetServices, wanted_kinds
+from .sidecar_units import LGTM_KINDS, lgtm_refusal, recipe_for, shell_probe
 
 SIDECAR_HEALTH_PORT: Final[int] = 18281
 _DRAIN_REFUSED: Final[int] = 6
@@ -170,6 +173,7 @@ class SidecarPlan:
     retire: tuple[str, ...]
     changed: bool
     rendered: bytes = field(repr=False)
+    blocked: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +193,7 @@ class TargetPlan:
                 "daemon_args": list(c.daemon_args),
                 "retire": list(c.retire),
                 "changed": c.changed,
+                "blocked": c.blocked,
             }
             for c in self.sidecars
         ]
@@ -263,6 +268,14 @@ def extract_daemon_args(prog: Sequence[str]) -> list[str]:
     return []
 
 
+def unit_args(kind: str, prog: Sequence[str]) -> list[str]:
+    """Daemon arguments of a legacy or canonical plist; a binary unit's own argv when it has no wrapper."""
+    wrapped = extract_daemon_args(prog)
+    if kind in BINARY_KINDS and "--" not in prog:
+        return list(prog)
+    return wrapped
+
+
 def match_sidecar(filename: str, node: str) -> tuple[str, bool] | None:
     """`(kind, is_legacy)` for exactly the managed sidecar plists; anything else is untouchable."""
     for kind in SIDECAR_MODULES:
@@ -309,7 +322,8 @@ def _plan_sidecar(
     old = variants.get("canonical") or variants["legacy"]
     env = {k: v for k, v in _env_of(old).items() if k not in _STRIPPED_ENV}
     env["PYTHONPATH"] = str(host_home / "current")
-    args = extract_daemon_args(_strs(old.get("ProgramArguments")))
+    args = unit_args(kind, _strs(old.get("ProgramArguments")))
+    kept_cwd = old.get("WorkingDirectory") if kind in BINARY_KINDS else None
     rendered = render_sidecar_plist(
         host_home=host_home,
         user_home=home,
@@ -320,6 +334,7 @@ def _plan_sidecar(
         daemon_args=args,
         extra_path=target.extra_path,
         extra_env=env,
+        working_directory=Path(kept_cwd) if isinstance(kept_cwd, str) else None,
     )
     retire = (f"io.meiva.metaharness.sidecar.{kind}.plist",) if "legacy" in variants else ()
     label = f"io.meiva.host.{node}.sidecar.{kind}"
@@ -349,11 +364,66 @@ def _check_host(ops: Ops, target: FleetHostTarget, agents: str) -> tuple[bool | 
     return True, None
 
 
-def plan_target(ops: Ops, target: FleetHostTarget) -> TargetPlan:
+def _new_sidecar(
+    ops: Ops,
+    target: FleetHostTarget,
+    home: Path,
+    kind: str,
+    services: FleetServices,
+) -> SidecarPlan:
+    """A wanted sidecar the host has no plist for: rendered from the fleet config, or blocked."""
+    node, host_home = target.node_name or target.name, Path(target.host_home)
+    recipe = recipe_for(
+        kind,
+        node,
+        host_home,
+        services,
+        station=services.lgtm_host == target.name,
+        probe=shell_probe(lambda cmd: ops.sh(cmd)[0]),
+    )
+    env = {**recipe.env, "PYTHONPATH": str(host_home / "current")}
+    rendered = render_sidecar_plist(
+        host_home=host_home,
+        user_home=home,
+        entry_script=host_home / "bin" / "node_entry.py",
+        python_bin=Path(target.python_bin),
+        node_name=node,
+        kind=kind,
+        daemon_args=recipe.args,
+        extra_path=target.extra_path,
+        extra_env=env,
+        working_directory=recipe.working_directory,
+    )
+    blocked = f"missing on the host: {', '.join(recipe.missing)}" if recipe.missing else None
+    return SidecarPlan(
+        kind=kind,
+        new_label=f"io.meiva.host.{node}.sidecar.{kind}",
+        daemon_args=recipe.args,
+        retire=(),
+        changed=True,
+        rendered=rendered,
+        blocked=blocked,
+    )
+
+
+def plan_target(
+    ops: Ops, target: FleetHostTarget, services: FleetServices | None = None
+) -> TargetPlan:
+    services = FleetServices() if services is None else services
     home = Path(ops.user_home())
     agents = f"{home}/Library/LaunchAgents"
     found = _discover(ops, agents, target.node_name or target.name)
-    sidecars = tuple(_plan_sidecar(target, home, k, v) for k, v in sorted(found.items()))
+    refusal = lgtm_refusal(services, target.name, set(found))
+    planned = {k: _plan_sidecar(target, home, k, v) for k, v in found.items()}
+    if refusal is not None:
+        planned = {
+            k: replace(p, blocked=refusal) if k in LGTM_KINDS else p for k, p in planned.items()
+        }
+    wanted = wanted_kinds(services, target.name) if services != FleetServices() else ()
+    for kind in wanted:
+        if kind not in planned:
+            planned[kind] = _new_sidecar(ops, target, home, kind, services)
+    sidecars = tuple(planned[k] for k in sorted(planned))
     clean, error = _check_host(ops, target, agents)
     web = _plan_web(ops, target, agents)
     return TargetPlan(target.name, sidecars, target.web_label, web, clean, error)
@@ -489,6 +559,8 @@ def apply_target(
     bundle: Path,
     detached_local: bool,
 ) -> dict[str, object]:
+    if blocked := [f"{c.kind}: {c.blocked}" for c in plan.sidecars if c.blocked]:
+        raise RuntimeError("sidecars blocked; nothing was changed: " + "; ".join(blocked))
     h, stage = target.host_home, f"{target.host_home}/state/deploy-staging/cutover-{rid}"
     installs = _stage(ops, plan, stage, bundle)
     _build_release(ops, target, stage, rid)
@@ -525,6 +597,7 @@ def run_cutover(
     ssh_config: str | None = None,
     detached_local: bool = False,
     ops_factory: Callable[[FleetHostTarget, str | None], Ops] = Ops,
+    services: FleetServices | None = None,
 ) -> dict[str, object]:
     sha, rid, record = resolve_release(repo, ref)
     bundle: Path | None = None
@@ -544,7 +617,7 @@ def run_cutover(
 
     def one(target: FleetHostTarget) -> dict[str, object]:
         ops = ops_factory(target, ssh_config)
-        plan = plan_target(ops, target)
+        plan = plan_target(ops, target, services)
         row = plan.report()
         if apply and bundle is not None:
             row["apply"] = apply_target(
@@ -584,7 +657,8 @@ def main(argv: Sequence[str]) -> int:
     _ = mode.add_argument("--dry-run", dest="apply", action="store_false")
     _ = parser.add_argument("--detached-local", action="store_true")
     args = parser.parse_args(list(argv), namespace=_Args())
-    hosts = load_fleet_config(args.config.expanduser()).hosts
+    fleet = load_fleet_config(args.config.expanduser())
+    hosts = fleet.hosts
     names = args.targets.split(",") if args.targets else list(hosts)
     if unknown := [n for n in names if n not in hosts]:
         parser.error(f"unknown targets: {', '.join(unknown)}")
@@ -595,6 +669,7 @@ def main(argv: Sequence[str]) -> int:
         apply=args.apply,
         ssh_config=args.ssh_config,
         detached_local=args.detached_local,
+        services=fleet.services,
     )
     print(json.dumps(report, indent=2))
     return 0

@@ -1,7 +1,9 @@
 exports = ["__init__.py", "cli.py", "contracts.py", "cutover_bootstrap.py", "deploy_report.py", "fleet.py", "fleet_config.py", "launchd.py", "node_deploy.py", "node_entry.py", "plist.py", "web_entry.py"]
 
 [uses]
-"cutover_bootstrap.py" = ["fleet_config.py"]
+"cutover_bootstrap.py" = ["fleet_config.py", "fleet_services.py", "sidecar_units.py"]
+"fleet_config.py" = ["fleet_services.py"]
+"sidecar_units.py" = ["fleet_services.py"]
 "__init__.py" = ["contracts.py", "fleet.py", "node_deploy.py", "plist.py"]
 "__main__.py" = ["cli.py"]
 "cli.py" = ["contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "node_deploy.py"]

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from cli.commands.observability.plans.lgtm.render import (
+    FALLBACK_ALERTS_WEBHOOK_URL,
     NativeRenderValues,
     ReadSurface,
     env_divergences,
@@ -97,12 +98,14 @@ def test_the_webhook_url_is_shell_quoted_so_its_path_stays_literal_data() -> Non
 
 
 @pytest.mark.parametrize("blank", ["", "   "])
-def test_a_blank_webhook_url_renders_the_loopback_receiver_never_an_empty_value(blank: str) -> None:
+def test_a_blank_webhook_url_renders_the_not_configured_target_never_an_empty_value(
+    blank: str,
+) -> None:
     rendered = render_config(
         "runtime.env", "W={{ALERTS_WEBHOOK_URL}}\n", values(alerts_webhook_url=blank)
     )
 
-    assert rendered == "W=http://127.0.0.1:8000/api/alerts\n"
+    assert rendered == f"W={FALLBACK_ALERTS_WEBHOOK_URL}\n"
 
 
 def test_prometheus_scrapes_the_host_port_form_of_the_telemetry_read_urls() -> None:
@@ -182,15 +185,15 @@ def webhook(*, gateway_url: str, port: int, remote: bool, host: str = "10.0.0.10
 @pytest.mark.parametrize(
     ("remote", "gateway_url", "port", "expected"),
     [
-        (False, "", 8000, "http://127.0.0.1:8000/api/alerts"),
-        (False, "http://gateway.test:20016", 20016, "http://127.0.0.1:20016/api/alerts"),
+        (False, "", 8000, ""),
+        (False, "http://gateway.test:20016", 20016, ""),
         (True, "http://gateway.test:20016", 8000, "http://gateway.test:20016/api/alerts"),
         (True, "https://gateway.test/meiva/", 8000, "https://gateway.test/meiva/api/alerts"),
         (True, "http://[::1]:20016", 8000, "http://[::1]:20016/api/alerts"),
         (True, "", 20016, "http://10.0.0.10:20016/api/alerts"),
     ],
 )
-def test_the_webhook_is_loopback_locally_and_the_reachable_gateway_for_a_remote_observatory(
+def test_the_webhook_is_empty_locally_and_the_reachable_gateway_for_a_remote_observatory(
     remote: bool, gateway_url: str, port: int, expected: str
 ) -> None:
     assert webhook(gateway_url=gateway_url, port=port, remote=remote).url == expected
@@ -210,11 +213,8 @@ def test_a_machine_host_in_ipv6_form_is_bracketed_in_the_fallback_webhook() -> N
     )
 
 
-def test_a_blank_machine_host_falls_back_to_the_loopback_receiver() -> None:
-    assert (
-        webhook(gateway_url="", port=8000, remote=True, host=" ").url
-        == "http://127.0.0.1:8000/api/alerts"
-    )
+def test_a_blank_machine_host_yields_no_webhook() -> None:
+    assert webhook(gateway_url="", port=8000, remote=True, host=" ").url == ""
 
 
 @pytest.mark.parametrize(

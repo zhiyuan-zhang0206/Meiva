@@ -71,8 +71,12 @@ class NativeRenderValues:
 
 # meiva:note
 # Grafana refuses to provision a webhook contact point whose url is empty, and then restarts in a
-# loop. An unset webhook URL therefore renders as the loopback gateway receiver, never as "".
-FALLBACK_ALERTS_WEBHOOK_URL = "http://127.0.0.1:8000/api/alerts"
+# loop. An unset webhook URL therefore renders as this explicit "no receiver configured" target:
+# the discard port on loopback, where nothing listens. Alerts are not delivered anywhere, and
+# every attempt fails loudly - the `meiva-alerts-webhook` contact point shows the delivery error
+# in Grafana and `grafana_alerting_notifications_failed_total` counts it - instead of being
+# acknowledged by a receiver that does not exist.
+FALLBACK_ALERTS_WEBHOOK_URL = "http://127.0.0.1:9/alerts-receiver-not-configured"
 
 
 def _substitutions(values: NativeRenderValues) -> dict[str, str]:
