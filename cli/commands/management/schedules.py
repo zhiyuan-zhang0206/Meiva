@@ -58,7 +58,7 @@ def schedule_target(key: str) -> HostScheduleTarget:
         raise ValueError(f"schedule key {key!r} is not host:scope:scope_agent:id")
     host, scope, agent, schedule_id = parts
     match scope:
-        case "machine" | "local_agent" | "external":
+        case "machine" | "local_agent":
             return HostScheduleTarget(
                 host=host,
                 scope=scope,

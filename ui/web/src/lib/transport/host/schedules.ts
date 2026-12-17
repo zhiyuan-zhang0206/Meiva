@@ -71,7 +71,7 @@ function asNullableInstant(value: unknown): string | null {
 }
 
 function asScope(value: unknown): NodeScheduleScope {
-  if (value === "machine" || value === "local_agent" || value === "external") return value;
+  if (value === "machine" || value === "local_agent") return value;
   return invalid();
 }
 

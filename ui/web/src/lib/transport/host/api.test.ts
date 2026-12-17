@@ -202,7 +202,7 @@ describe("Node Schedules adapter", () => {
     expect(stopped.enabled).toBe(false);
     await expect(api.nodeSchedules.start(target)).resolves.toMatchObject({ id: 1 });
     await expect(api.nodeSchedules.runNow(target)).resolves.toMatchObject({ id: 1 });
-    await expect(api.nodeSchedules.delete({ ...target, scope: "external" })).resolves.toEqual({ status: "deleted" });
+    await expect(api.nodeSchedules.delete(target)).resolves.toEqual({ status: "deleted" });
     await expect(api.nodeSchedules.runs(target)).resolves.toHaveLength(1);
     await expect(api.nodeSchedules.logs(target)).resolves.toEqual({ source: "latest", lines: ["ok"] });
 

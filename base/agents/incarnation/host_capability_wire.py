@@ -47,7 +47,6 @@ class CreateSchedule(_Wire):
     timeout_seconds: Annotated[int, Field(ge=1, le=86_400)] = 600
     description: Annotated[str, Field(max_length=4096)] | None = None
     enabled: bool = True
-    machine: Annotated[str, Field(min_length=1, max_length=256)] | None = None
 
 
 class ManageSchedule(_Wire):

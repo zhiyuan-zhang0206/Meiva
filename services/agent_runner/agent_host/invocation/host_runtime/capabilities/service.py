@@ -35,7 +35,7 @@ from ..host_db import (
     ExternalAgentStore,
     append_sync_event,
 )
-from .decisions import ScheduleSpec, require_local_machine, schedule_target
+from .decisions import ScheduleSpec, schedule_target
 from .memory import SemanticMemory, search_memory, semantic_search
 from .reads import ancestor_path, memory_fetch_count
 from .schedule_rows import new_message_schedule, schedule_wire
@@ -131,7 +131,6 @@ class HostCapabilityService:
         self, spec: ScheduleSpec, *, creator: UUID | None, external: str | None = None
     ) -> dict[str, object]:
         def run() -> dict[str, object]:
-            require_local_machine(spec, self._local_node)
             target = self._target_agent(schedule_target(spec, creator))
             created_by = (
                 f"agent:{creator}"

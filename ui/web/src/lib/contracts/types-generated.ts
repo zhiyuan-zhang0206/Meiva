@@ -414,7 +414,7 @@ export interface components {
             placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
             placement_reason?: string | null;
         };
-        HostScheduleScope: "machine" | "local_agent" | "external";
+        HostScheduleScope: "machine" | "local_agent";
         HostScheduleScopeIssue: {
             host: string;
             scope: components["schemas"]["HostScheduleScope"];

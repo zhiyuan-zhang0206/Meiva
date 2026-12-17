@@ -13,7 +13,7 @@ type TriggerKind = Literal["at", "cron", "every"]
 
 type DeclarativeTriggerKind = Literal["at", "cron", "every"]
 
-type HostScheduleScope = Literal["machine", "local_agent", "external"]
+type HostScheduleScope = Literal["machine", "local_agent"]
 
 
 class ScheduleSummary(BaseModel):
