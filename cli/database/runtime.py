@@ -273,7 +273,7 @@ class CommandRuntime:
             pid=os.getpid(),
             home=home,
             machine=ConfiguredMachineIdentity(lambda: _general(environment)),
-            helper=helper_for(host.platform, home=home),
+            helper=helper_for(host.platform, home=home, port=lambda: _helper_port(environment)),
             host=host,
             session=UserSession.current(),
             timers=SYSTEM_TIMERS,
@@ -287,6 +287,12 @@ class CommandRuntime:
             scratch=SYSTEM_SCRATCH,
             suppress_local_otlp=suppress_local_otlp,
         )
+
+
+def _helper_port(environment: BootedEnvironment) -> int:
+    from base.config.domains.services.settings import ServiceSettings
+
+    return ServiceSettings.from_environment(dict(environment())).permissions_helper_port
 
 
 def _general(environment: BootedEnvironment) -> MachineFields:

@@ -40,7 +40,8 @@ from loguru import logger
 from mcp import ClientSession
 from mcp.types import CallToolResult, ListToolsResult
 
-from base.config import settings
+from base.config.domains.sandbox import SandboxSettings
+from base.config.domains.services.settings import ServiceSettings
 from base.host.boundary.fields import (
     typed_optional_int_field,
     typed_optional_object_field,
@@ -48,6 +49,7 @@ from base.host.boundary.fields import (
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.boot_actions import boot_process_environment
 from base.host.remote_hosts import has_remote_hosts
 from base.host.system.hostport import Host
 from base.host.system.probes import display_available
@@ -581,17 +583,21 @@ async def run_daemon(
 
 
 # meiva:note
-# The daemon's composition root: the settings and host facts it reads once, as the value every later function takes. A setting changed while the daemon runs takes effect at the next daemon start.
+# The daemon's composition root: the settings and host facts it reads once, as the value every later function takes. They come from the environment the daemon booted for `home` (the home's `.env` under the env-authority pass), never from process-global settings. A setting changed while the daemon runs takes effect at the next daemon start.
 def daemon_config_from_process() -> DaemonConfig:
-    project_root = settings.services.project_root
+    home = meiva_home()
+    env = boot_process_environment(home)
+    services = ServiceSettings.from_environment(env)
+    sandbox = SandboxSettings.from_environment(env)
+    project_root = services.project_root
     return DaemonConfig(
-        connect_timeout_seconds=settings.sandbox.mcp_connect_timeout_seconds,
+        connect_timeout_seconds=sandbox.mcp_connect_timeout_seconds,
         display_available=display_available(host=Host.system(environ=os.environ)),
-        home=meiva_home(),
+        home=home,
         project_root=project_root
         if project_root is not None
         else Path(__file__).resolve().parents[2],
-        browser_cdp_port=settings.services.browser_cdp_port,
+        browser_cdp_port=services.browser_cdp_port,
         pid=os.getpid(),
     )
 
