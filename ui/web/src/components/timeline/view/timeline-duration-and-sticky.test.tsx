@@ -527,7 +527,7 @@ describe("detail-block duration display", () => {
     );
     const pending = screen.getByTestId("pending-live-activity-window");
     expect(pending.textContent).toBe("Working for 1s");
-    expect(pending.querySelector("svg")).toBeTruthy();
+    expect(pending.querySelector("[data-testid=working-ring]")).toBeTruthy();
     expect(pending.querySelector(".animate-spin")).toBeNull();
   });
 

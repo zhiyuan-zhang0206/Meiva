@@ -50,6 +50,9 @@ describe("AgentStepsCard", () => {
     expect(screen.getByTestId("agent-steps")).toBeTruthy();
     expect(screen.getByText("Step 1")).toBeTruthy();
     expect(screen.getByText("Step 2")).toBeTruthy();
+    const rings = screen.getByTestId("agent-steps-list").querySelectorAll("[data-testid=working-ring]");
+    expect(rings).toHaveLength(1);
+    expect(rings[0].closest("li")?.getAttribute("data-step-status")).toBe("in_progress");
     expect(screen.getByText(/Waiting for CI/)).toBeTruthy();
     const list = screen.getByTestId("agent-steps-list");
     expect(list.getAttribute("data-scrollable")).toBe("false");
@@ -104,5 +107,18 @@ describe("AgentStepsCard", () => {
     expect(panel?.hidden).toBe(false);
     expect(screen.getByText("Step 1").closest("li")?.dataset.stepStatus).toBe("done");
     expect(screen.getByText("Step 2")).toBeTruthy();
+  });
+
+  it("draws the working ring on the in-progress row inside the scrollable viewport", () => {
+    renderCard({
+      steps: Array.from({ length: 8 }, (_, i) => makeStep(i + 1, i === 6 ? "in_progress" : "done")),
+      updated_at: "2026-12-15T09:05:00Z",
+      max_visible_items: 6,
+    });
+    const viewport = screen.getByTestId("agent-steps-viewport");
+    const rings = screen.getAllByTestId("working-ring");
+    expect(rings).toHaveLength(1);
+    expect(viewport.contains(rings[0])).toBe(true);
+    expect(rings[0].closest("li")?.dataset.stepStatus).toBe("in_progress");
   });
 });

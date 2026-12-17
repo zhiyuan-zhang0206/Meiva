@@ -1,7 +1,7 @@
 # Stop, restart, and resume a cluster
 
 The legacy cluster lifecycle CLI, with its stop, restart and start verbs and their
-shell-session, browser, extras, infrastructure and service-selection choices, was retired.
+shell-session, browser, extras, infrastructure and service selection choices, was retired.
 What runs in production is the agent host, and its planned restart belongs to the agent-host
 deployer, `python -m scripts.host_ops.host_deploy` (flags in
 `scripts/host_ops/host_deploy/cli.py`). Its `host` commands act on **one host's home**;

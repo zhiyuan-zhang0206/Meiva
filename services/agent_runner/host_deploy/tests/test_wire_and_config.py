@@ -90,9 +90,8 @@ def test_release_announcement_verification_skew_and_replay(tmp_path: Path) -> No
         cluster=CLUSTER,
         release_id=f"rel-{_COMMIT[:10]}",
         commit_sha=_COMMIT,
-        backend_tar_sha256=_DIGEST,
-        backend_tar_bytes=1024,
-        components=("backend",),
+        bundle_sha256=_DIGEST,
+        bundle_bytes=1024,
         source_node="air",
         issued_at_ms=now_ms,
         expires_at_ms=now_ms + 60_000,
@@ -195,7 +194,6 @@ def test_deploy_action_verification() -> None:
         target_node="mini",
         action="activate",
         release_id=f"rel-{_COMMIT[:10]}",
-        components=("backend", "web"),
         source_node="air",
         issued_at_ms=now_ms,
         nonce="act-nonce-0001",
@@ -223,3 +221,32 @@ def test_deploy_action_verification() -> None:
             clock=lambda: now,
             replay_cache=ReplayCache(),
         )
+
+
+def _delta_ann(
+    *, bundle_bytes: int = 10, delta_bytes: int = 0, delta: bool = False, base: str | None = None
+) -> ReleaseAnnouncement:
+    return ReleaseAnnouncement(
+        cluster=CLUSTER,
+        release_id="rel-d",
+        commit_sha=_COMMIT,
+        bundle_sha256=_DIGEST,
+        bundle_bytes=bundle_bytes,
+        delta_bundle_sha256=_DIGEST if delta else None,
+        delta_bundle_bytes=delta_bytes,
+        base_release_id=base,
+        source_node="air",
+        issued_at_ms=1,
+        expires_at_ms=2,
+        nonce="nonce-00000002",
+    )
+
+
+def test_release_announcement_delta_requires_bytes_and_base() -> None:
+    assert _delta_ann(delta=True, delta_bytes=3, base="rel-b").base_release_id == "rel-b"
+    with pytest.raises(ValueError, match="delta bundle requires"):
+        _ = _delta_ann(delta=True, base="rel-b")
+    with pytest.raises(ValueError, match="delta bundle requires"):
+        _ = _delta_ann(delta=True, delta_bytes=3)
+    with pytest.raises(ValueError, match="greater than 0"):
+        _ = _delta_ann(bundle_bytes=0)

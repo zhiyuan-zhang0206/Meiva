@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from sqlite3 import Error as SQLiteError
@@ -32,10 +32,12 @@ from ..config import NodeConfig
 from .operator_activity import OperatorActivity
 from .operator_roster import (
     OperatorWorkersPeer,
+    ReadExternalRosterRows,
     ReadRemoteWorkerObservations,
     ReadWorkerObservations,
     build_operator_workers,
     collect_roster,
+    external_roster_roots,
     visible_roster,
 )
 from .operator_wire import (
@@ -50,6 +52,7 @@ from .operator_wire import (
     OperatorQuery,
     OperatorReply,
     ScopedOperatorCall,
+    WorkerObservation,
     live_operations,
     operator_permission,
     permits_operator_payload,
@@ -121,6 +124,7 @@ class OperatorRelay:
     roster_deadline: float = 3.5
     remote_children: ReadRemoteWorkerObservations | None = None
     peer_nodes: frozenset[str] = frozenset()
+    external_rows: ReadExternalRosterRows | None = None
 
     def _bound_scope(
         self, grant: OperatorPeerGrant, target: PlacementPrefix, action: OperatorQuery
@@ -339,10 +343,31 @@ class OperatorRelay:
             incomplete_nodes=sorted(incomplete),
             outcome="ok",
         )
-        payload: dict[str, object] = {"agents": visible_roster(current, local_children)}
+        external, external_children = await self._external_roster()
+        payload: dict[str, object] = {
+            "agents": visible_roster(
+                current, (*local_children, *external_children), external_agents=external
+            )
+        }
         if incomplete:
             payload["incomplete_nodes"] = sorted(incomplete)
         return 200, canonical_json(payload), _JSON_CONTENT
+
+    async def _external_roster(
+        self,
+    ) -> tuple[tuple[Mapping[str, object], ...], tuple[WorkerObservation, ...]]:
+        if self.external_rows is None:
+            return (), ()
+        try:
+            rows = tuple(await asyncio.to_thread(self.external_rows))
+            roots = external_roster_roots(rows)
+            if not roots:
+                return rows, ()
+            async with asyncio.timeout(self.roster_deadline):
+                return rows, await self.local_children(*roots, membership_verified=False)
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError, TimeoutError):
+            _RELAY_LOG.debug("External roster rows unavailable for the live roster")
+            return (), ()
 
     async def _activity(
         self, grant: OperatorPeerGrant, trust: ClusterTrust, target: PlacementPrefix
@@ -515,6 +540,7 @@ def configure_operator_relay(
     exchange: AgentMessagePeerExchange | None,
     now: Callable[[], datetime],
     remote_children: ReadRemoteWorkerObservations | None = None,
+    external_rows: ReadExternalRosterRows | None = None,
 ) -> OperatorRelay | None:
     if not config.operator_peer_grants:
         return None
@@ -543,6 +569,7 @@ def configure_operator_relay(
         activity.children,
         remote_children=remote_children,
         peer_nodes=peer_nodes,
+        external_rows=external_rows,
     )
 
 
@@ -555,6 +582,7 @@ def configure_operator_peers(
     *,
     exchange: AgentMessagePeerExchange | None,
     now: Callable[[], datetime],
+    external_rows: ReadExternalRosterRows | None = None,
 ) -> tuple[OperatorWorkersPeer | None, OperatorRelay | None]:
     workers = build_operator_workers(config.node, activity, exchange)
     relay = configure_operator_relay(
@@ -566,6 +594,7 @@ def configure_operator_peers(
         exchange=exchange,
         now=now,
         remote_children=None if workers is None else workers.query,
+        external_rows=external_rows,
     )
     return workers, relay
 

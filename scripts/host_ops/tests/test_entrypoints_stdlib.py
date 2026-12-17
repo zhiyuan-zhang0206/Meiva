@@ -1,0 +1,81 @@
+"""Entrypoints launchd runs with the bare toolchain Python must import nothing outside the stdlib."""
+
+from __future__ import annotations
+
+import ast
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_DEPLOY = Path(__file__).resolve().parents[1] / "host_deploy"
+_ENTRIES = ("node_entry.py", "web_entry.py")
+
+
+def _imported_roots(path: Path) -> set[str]:
+    roots: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            roots.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"{path.name}: relative import"
+            roots.add((node.module or "").split(".")[0])
+    return roots
+
+
+@pytest.mark.parametrize("entry", _ENTRIES)
+def test_entry_imports_only_stdlib(entry: str) -> None:
+    extra = _imported_roots(_DEPLOY / entry) - set(sys.stdlib_module_names)
+    assert not extra, f"{entry} imports non-stdlib modules: {sorted(extra)}"
+
+
+@pytest.mark.parametrize("entry", _ENTRIES)
+def test_entry_starts_isolated_without_pythonpath(entry: str, tmp_path: Path) -> None:
+    copy = tmp_path / entry
+    _ = shutil.copy2(_DEPLOY / entry, copy)
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", str(copy), "--help"],
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+def test_node_entry_resolves_without_repo_imports(tmp_path: Path) -> None:
+    from scripts.host_ops.host_deploy.node_entry import resolve_entry_target
+
+    release = tmp_path / "releases" / "r1"
+    module_dir = (
+        release / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime"
+    )
+    module_dir.mkdir(parents=True)
+    python = release / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    _ = python.write_text("", encoding="utf-8")
+    (tmp_path / "current").symlink_to(release)
+    _ = (tmp_path / "node.json").write_text("{}", encoding="utf-8")
+    _python, cmd, _root = resolve_entry_target(tmp_path)
+    assert str((tmp_path / "node.json").resolve()) in cmd
+
+
+def test_web_entry_ignores_source_tree_without_build(tmp_path: Path) -> None:
+    from scripts.host_ops.host_deploy.web_entry import resolve_web_target
+
+    (tmp_path / "current" / "ui" / "web").mkdir(parents=True)
+    fallback = tmp_path / "web" / "releases" / "old"
+    (fallback / ".next").mkdir(parents=True)
+    _ = (fallback / ".next" / "BUILD_ID").write_text("b", encoding="utf-8")
+    next_cli = fallback / "node_modules" / "next" / "dist" / "bin" / "next"
+    next_cli.parent.mkdir(parents=True)
+    _ = next_cli.write_text("", encoding="utf-8")
+    (tmp_path / "web" / "current").symlink_to(fallback)
+    node = tmp_path / "node"
+    _ = node.write_text("", encoding="utf-8")
+    node.chmod(0o755)
+    _python, _cmd, web_root, _id = resolve_web_target(tmp_path, node_bin=node)
+    assert web_root == fallback.resolve()

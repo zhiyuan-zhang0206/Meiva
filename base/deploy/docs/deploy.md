@@ -6,7 +6,6 @@ Its component nodes describe the current contracts and implementation.
 ## Documented components
 
 - [Home Lifecycle Mutex](../lifecycle/docs/home_lifecycle_locks.md) — Home Lifecycle Mutex.
-- [Explicit service selection](../lifecycle/docs/service-selection.md) — Explicit per-start service selection.
 - [Collector artifact download](../release/docs/collector-artifact.md) — Collector artifact download.
 - Schema Migrations (baseline + deltas) — Schema Migrations (baseline + deltas).
 - Schema reset generations — Schema reset generations.
