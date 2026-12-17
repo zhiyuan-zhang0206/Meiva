@@ -14,6 +14,7 @@ from agent.graph.tests.prompt.skill_support import write_skill
 from agent.preparation.prompt.capabilities import McpServer
 from agent.preparation.prompt.live import read_mcp_servers, read_skills, read_view, skill_view
 from base.config.tests.configuration import defaults, fixture_slices
+from base.packages.tests.builtin_skills import installed_names
 from base.paths import meiva_home, skills_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
@@ -28,9 +29,9 @@ def _install_skill(name: str) -> None:
 
 def test_every_skill_folder_is_read_and_staging_residue_is_not() -> None:
     _install_skill("alpha")
-    write_skill(skills_dir(meiva_home()), ".stray.new", "stray", "sync staging residue")
+    write_skill(skills_dir(meiva_home()), ".stray.new", "stray", "staging residue")
 
-    assert [s["name"] for s in read_skills((), home=meiva_home(), environ=ENVIRON)] == ["alpha"]
+    assert installed_names(read_skills((), home=meiva_home(), environ=ENVIRON)) == ["alpha"]
 
 
 def test_a_disabled_skills_surface_is_not_read() -> None:
@@ -54,7 +55,7 @@ def test_the_view_carries_the_configured_lists_and_the_catalog() -> None:
 
     assert (view.inject, view.expand) == (("*",), ("alpha",))
     assert "watcher" in view.disabled
-    assert [s["name"] for s in view.skills] == ["alpha"]
+    assert installed_names(view.skills) == ["alpha"]
 
 
 def test_unresolved_inject_names_warn_each_time_the_view_is_read(
@@ -103,8 +104,8 @@ def test_the_readers_look_under_the_home_they_are_handed(tmp_path: Path) -> None
         encoding="utf-8",
     )
 
-    assert [s["name"] for s in read_skills((), home=other, environ=ENVIRON)] == ["alpha"]
-    assert read_skills((), home=meiva_home(), environ=ENVIRON) == ()
+    assert installed_names(read_skills((), home=other, environ=ENVIRON)) == ["alpha"]
+    assert installed_names(read_skills((), home=meiva_home(), environ=ENVIRON)) == []
     handed = {m.name: m.description for m in read_mcp_servers((), home=other)}
     assert handed["fs"] == "files"
     assert "fs" not in {m.name for m in read_mcp_servers((), home=meiva_home())}

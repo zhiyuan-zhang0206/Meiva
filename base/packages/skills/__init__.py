@@ -1,11 +1,12 @@
 from base.packages.skills.index_plan import SkillFile, SkillFormatError, parse_skill_frontmatter
 from base.packages.skills.package_scan import scan_package
 from base.packages.skills.project_roots import git_root, project_skill_roots
-from base.packages.skills.skill_tree import scan_tree, skills_in
+from base.packages.skills.skill_tree import builtin_skill_dirs, scan_tree, skills_in
 
 __all__ = [
     "SkillFile",
     "SkillFormatError",
+    "builtin_skill_dirs",
     "git_root",
     "parse_skill_frontmatter",
     "project_skill_roots",

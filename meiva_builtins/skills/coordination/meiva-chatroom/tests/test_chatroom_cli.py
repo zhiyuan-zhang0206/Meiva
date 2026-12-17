@@ -414,7 +414,7 @@ def test_remote_post_sends_the_body_over_stdin_and_wakes_from_here(
     assert ack_argv[-1].endswith("ack-cursors --room /r/o.md --ack 8902:5") and ack_stdin == ""
     assert argv[:6] == ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "main-mini"]
     assert argv[6] == (
-        'python3 "$HOME/.meiva/skills/meiva-chatroom/scripts/room.py" post --room /r/o.md '
+        'python3 "$HOME/.meiva/host/current/meiva_builtins/skills/coordination/meiva-chatroom/scripts/room.py" post --room /r/o.md '
         "--from 8901 --stdin --plan-only --mention 8902 --caller 8901"
     )
     assert stdin == body
@@ -440,9 +440,9 @@ def test_remote_room_end_to_end_through_a_loopback_ssh(
 ) -> None:
     rec = Recorder()
     rec.fake_home = tmp_path / "home"
-    skills = rec.fake_home / ".meiva" / "skills"
-    skills.mkdir(parents=True)
-    (skills / "meiva-chatroom").symlink_to(SKILL_DIR)
+    release_skills = rec.fake_home / ".meiva/host/current/meiva_builtins/skills/coordination"
+    release_skills.mkdir(parents=True)
+    (release_skills / "meiva-chatroom").symlink_to(SKILL_DIR)
     md = tmp_path / "ws" / "rooms" / "topic.md"
     spec = f"ubuntu:{md}"
     client = {"machine": "macbook", "caller": 8903}
@@ -535,9 +535,9 @@ def test_a_failed_wake_keeps_the_cursor_over_a_remote_room_too(
 ) -> None:
     rec = Recorder()
     rec.fake_home = tmp_path / "home"
-    skills = rec.fake_home / ".meiva" / "skills"
-    skills.mkdir(parents=True)
-    (skills / "meiva-chatroom").symlink_to(SKILL_DIR)
+    release_skills = rec.fake_home / ".meiva/host/current/meiva_builtins/skills/coordination"
+    release_skills.mkdir(parents=True)
+    (release_skills / "meiva-chatroom").symlink_to(SKILL_DIR)
     md = tmp_path / "ws" / "rooms" / "topic.md"
     spec = f"ubuntu:{md}"
     client = {"machine": "macbook", "caller": 8903}

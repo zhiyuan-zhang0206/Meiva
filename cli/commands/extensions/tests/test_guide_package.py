@@ -1,38 +1,18 @@
 from __future__ import annotations
 
 import re
-import shutil
 from pathlib import Path
 
 import pytest
 
 import meiva.skills
-from cli.commands.extensions.skills_sync import converge_skills
-from cli.commands.extensions.tests.support.source_bindings import PROD_ELSEWHERE
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
 REPO = Path(__file__).resolve().parents[4]
 GUIDE = REPO / "meiva_builtins" / "skills" / "platform" / "meiva-guide"
 
 
-def _repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "repo"
-    for name in ("meiva-guide",):
-        shutil.copytree(
-            REPO / "meiva_builtins" / "skills" / "platform" / name,
-            repo / "meiva_builtins" / "skills" / "platform" / name,
-        )
-    shutil.copytree(
-        REPO / "meiva_builtins" / "skills" / "practice" / "meiva-workflow",
-        repo / "meiva_builtins" / "skills" / "practice" / "meiva-workflow",
-    )
-    return repo
-
-
-def test_converged_namespaces_load_real_task_instructions(tmp_path: Path, unit_home: Path) -> None:
-    repo = _repo(tmp_path)
-    converge_skills(repo, unit_home, PROD_ELSEWHERE)
-
+def test_builtin_namespaces_load_real_task_instructions() -> None:
     root_body = (Path(meiva.skills.meiva_guide.path) / "SKILL.md").read_text(encoding="utf-8")
     assert "meiva agents send" in root_body
 

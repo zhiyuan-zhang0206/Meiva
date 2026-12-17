@@ -199,9 +199,8 @@ def gateway_memory_dir(*, roles: frozenset[str], home: Path) -> Path:
 
 
 def skills_dir(home: Path) -> Path:
-    """Per-unit skill load dir (`<home>/skills`) — the single directory the
-    skill scanner reads; repo + built-in feature skills are converged into it. Pure: a
-    writer creates it."""
+    """User-added skills (`<home>/skills`). Built-in skills load from the code tree
+    (`base.packages.skills.builtin_skill_dirs`), never from here. Pure: a writer creates it."""
     return home / "skills"
 
 

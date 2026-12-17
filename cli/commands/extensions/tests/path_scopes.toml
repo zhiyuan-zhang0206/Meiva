@@ -9,5 +9,4 @@
     "test_guide_package.py",
     "test_mcp.py",
     "test_mcp_enable.py",
-    "test_skills_sync.py"
 ]

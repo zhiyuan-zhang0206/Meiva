@@ -37,10 +37,14 @@ from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
+from base.packages.tests.builtin_skills import builtin_identifiers
 from base.paths import meiva_home
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
 ENVIRON = dict(os.environ)
+# The code tree's built-in skills sit in every live catalog; the assertions below name only the
+# skills each test installs.
+BUILTINS = builtin_identifiers()
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "1042"}}
 
@@ -118,7 +122,7 @@ def test_drift_reports_only_what_appeared_since_the_snapshot(skills_dir: Path) -
     snapshot = indexed_skill_identifiers(
         skill_view(_slices().prompt, home=meiva_home(), environ=ENVIRON)
     )
-    assert snapshot == {"alpha"}
+    assert snapshot - BUILTINS == {"alpha"}
 
     _install(skills_dir, "beta", "Beta desc")
 
@@ -127,7 +131,7 @@ def test_drift_reports_only_what_appeared_since_the_snapshot(skills_dir: Path) -
         skill_view(_slices().prompt, home=meiva_home(), environ=ENVIRON),
     )
     assert [s["name"] for s in drift.added] == ["beta"]
-    assert drift.identifiers == {"alpha", "beta"}
+    assert drift.identifiers - BUILTINS == {"alpha", "beta"}
 
 
 def test_drift_is_empty_when_the_catalog_has_not_moved(skills_dir: Path) -> None:
@@ -155,7 +159,7 @@ def test_uninstall_leaves_the_snapshot_so_a_reinstall_announces_again(
         skill_view(_slices().prompt, home=meiva_home(), environ=ENVIRON),
     )
     assert after_removal.added == []
-    assert after_removal.identifiers == set()
+    assert after_removal.identifiers == BUILTINS
 
     _install(skills_dir, "alpha", "Alpha desc")
     assert [
@@ -198,7 +202,8 @@ async def test_hook_advances_the_snapshot_so_one_install_is_named_once(skills_di
     update = await _run_hook(snapshot)
     assert update is not None
     advanced = _snapshot(update).indexed
-    assert advanced == {"alpha", "beta"}
+    assert advanced is not None
+    assert advanced - BUILTINS == {"alpha", "beta"}
 
     assert await _run_hook(advanced) is None
 
@@ -226,7 +231,7 @@ async def test_no_snapshot_adopts_the_live_catalog_without_announcing_it(skills_
 
     assert update is not None
     assert "messages" not in update
-    assert _snapshot(update).indexed == {"alpha", "beta"}
+    assert _snapshot(update).indexed == {"alpha", "beta"} | BUILTINS
 
 
 async def test_a_bulk_install_is_capped_with_a_counted_tail(skills_dir: Path) -> None:
@@ -237,7 +242,7 @@ async def test_a_bulk_install_is_capped_with_a_counted_tail(skills_dir: Path) ->
     for i in range(NEW_SKILLS_MAX_ENTRIES + extra):
         _install(skills_dir, f"skill-{i:02d}", f"Desc {i}")
 
-    update = await _run_hook(set())
+    update = await _run_hook(set(BUILTINS))
 
     assert update is not None
     (note,) = _notes(update)
@@ -251,7 +256,7 @@ async def test_a_bulk_install_is_capped_with_a_counted_tail(skills_dir: Path) ->
     # are never named later — the tail's pointer is what covers them.
     indexed = _snapshot(update).indexed
     assert indexed is not None
-    assert len(indexed) == NEW_SKILLS_MAX_ENTRIES + extra
+    assert len(indexed - BUILTINS) == NEW_SKILLS_MAX_ENTRIES + extra
 
 
 # ── the two turns that write nothing ──

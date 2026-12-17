@@ -147,8 +147,8 @@ def claim(claimed: dict[tuple[str, ...], str], attr_path: tuple[str, ...], src: 
     if prev is not None and prev != src:
         raise SkillNameCollision(
             f"skill path {'.'.join(attr_path)!r} is claimed by both {prev} and {src} — "
-            "dash and underscore are the same name (base/packages/skills/names.py). "
-            "Rename one; dash is canonical."
+            "one name holds one skill folder, and dash and underscore are the same name "
+            "(base/packages/skills/names.py). Rename or remove one; dash is canonical."
         )
     claimed[attr_path] = src
 
