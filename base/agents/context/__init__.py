@@ -44,14 +44,13 @@ import random
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Sized
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, Self
+from typing import TYPE_CHECKING, Self
 
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.observation.turn_progress import TurnProgress
-from base.agents.sdk.capture import SdkCaptureOwner
 from base.agents.sdk.operation_ids import OperationIds
 from base.agents.sdk.tally import SdkCallTally
 from base.api_contracts.agent_contract import Harness
@@ -67,7 +66,6 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
 
 __all__ = [
-    "ContextCaptureOwner",
     "MeivaContext",
     "NativeHostPrompt",
     "agent_id_from_config",
@@ -83,13 +81,6 @@ if TYPE_CHECKING:
     from base.agents.questions.model import OpenQuestion
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
-    from base.telemetry.delivery.receipts import Event
-
-
-# meiva:note
-# The exclusive attachment owning admission and direct local audit capture.
-class ContextCaptureOwner(SdkCaptureOwner, Protocol):
-    def capture_local_event(self, event: Event) -> Event: ...
 
 
 def agent_id_from_config(
@@ -342,9 +333,6 @@ class MeivaContext:
     # meiva:note
     # A child rebuilds its write sequence from the original execution identity on replay.
     operation_ids: OperationIds | None = None
-
-    sdk_capture: ContextCaptureOwner | None = None
-    """This exclusive attachment's capture owner; calls retain independent admissions."""
 
     # meiva:note
     # Outside a replayable execution, each call starts a fresh write.

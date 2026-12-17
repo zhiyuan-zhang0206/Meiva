@@ -40,7 +40,6 @@ from dataclasses import dataclass
 from types import ModuleType
 from typing import TypeGuard, assert_never
 
-from base.agents.sdk.capture import SdkCaptureOwner
 from base.agents.sdk.tally import SdkCallTally
 from base.agents.sdk.telemetry import run_metered, run_metered_async
 from base.api_contracts.agent_contract import EventSink
@@ -79,7 +78,6 @@ def _caller(
 ) -> tuple[
     dict[str, object],
     SdkCallTally | None,
-    SdkCaptureOwner | None,
     Callable[[], EventSink] | None,
     Callable[[], str] | None,
 ]:
@@ -91,11 +89,10 @@ def _caller(
         None if installation is None else installation.external_caller,
     )
     if bound is None:
-        return identity, None, None, None if clients is None else clients.event_pipeline, None
+        return identity, None, None if clients is None else clients.event_pipeline, None
     return (
         identity,
         bound.sdk_calls,
-        bound.sdk_capture,
         bound.clients.event_pipeline,
         None if bound.machine is None else bound.machine.name,
     )
@@ -122,7 +119,7 @@ def make_recorder(
 
     @functools.wraps(original)
     def recorder(*args: object, **kwargs: object) -> object:
-        identity, tally, capture_owner, call_producer, machine_reader = _caller(clients)
+        identity, tally, call_producer, machine_reader = _caller(clients)
         return run_metered(
             fq,
             original,
@@ -130,7 +127,6 @@ def make_recorder(
             kwargs,
             identity=identity,
             tally=tally,
-            capture_owner=capture_owner,
             sampling_owner=sampling,
             producer=call_producer,
             machine_reader=machine_reader,
@@ -140,7 +136,7 @@ def make_recorder(
 
         @functools.wraps(original)
         async def async_recorder(*args: object, **kwargs: object) -> object:
-            identity, tally, capture_owner, call_producer, machine_reader = _caller(clients)
+            identity, tally, call_producer, machine_reader = _caller(clients)
             return await run_metered_async(
                 fq,
                 original,
@@ -148,7 +144,6 @@ def make_recorder(
                 kwargs,
                 identity=identity,
                 tally=tally,
-                capture_owner=capture_owner,
                 sampling_owner=sampling,
                 producer=call_producer,
                 machine_reader=machine_reader,
@@ -176,7 +171,7 @@ def make_mcp_recorder(
 
     @functools.wraps(original)
     def recorder(source: object, server: str, tool: str, *args: object, **kwargs: object) -> object:
-        identity, tally, capture_owner, call_producer, machine_reader = _caller(clients)
+        identity, tally, call_producer, machine_reader = _caller(clients)
         return run_metered(
             mcp_call_name(server, tool),
             original,
@@ -184,7 +179,6 @@ def make_mcp_recorder(
             kwargs,
             identity=identity,
             tally=tally,
-            capture_owner=capture_owner,
             sampling_owner=sampling,
             producer=call_producer,
             machine_reader=machine_reader,

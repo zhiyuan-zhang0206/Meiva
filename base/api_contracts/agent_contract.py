@@ -587,22 +587,6 @@ class EventSink(Protocol):
 
 
 # meiva:note
-# One call's retained receipt admission, released after its final event.
-class SdkCaptureAdmission(Protocol):
-    # meiva:note
-    # Append an eligible event to this call's original receipt.
-    def capture(self, event: Event) -> Event: ...
-
-    def capture_failed(self) -> None:
-        """Fence the original receipt after an event could not be captured."""
-        ...
-
-    def release(self) -> None:
-        """Release admitted work and seal only when its original owner drains."""
-        ...
-
-
-# meiva:note
 # Deferred publication of a settled turn's fatal failure diagnostics.
 class TurnFailureReport(Protocol):
     def __call__(self) -> Awaitable[None]: ...
