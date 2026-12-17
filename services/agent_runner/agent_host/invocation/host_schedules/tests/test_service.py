@@ -6,7 +6,7 @@ import sys
 import time
 from collections.abc import Generator, Iterable
 from contextlib import AbstractContextManager, closing, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -23,6 +23,8 @@ from services.agent_runner.agent_host.invocation.host_schedules.contracts import
     HOST_SCHEDULES_RUNS_PATH,
     HOST_SCHEDULES_START_PATH,
     HOST_SCHEDULES_STOP_PATH,
+    HostSchedulePeerRequest,
+    HostSchedulesSnapshot,
     entry_of,
 )
 from services.agent_runner.agent_host.invocation.host_schedules.engine import (
@@ -220,3 +222,42 @@ def test_every_reason_a_schedule_does_not_fire_is_visible(
         paused=paused,
     )
     assert (entry.status, entry.last_error) == (status, error)
+
+
+def _alias(agent: UUID) -> int | None:
+    return 405 if agent == _OWNER else None
+
+
+async def test_a_scope_that_cannot_be_listed_is_listed_as_an_issue(
+    service: HostSchedulesService, tmp_path: Path
+) -> None:
+    (tmp_path / str(_OWNER)).mkdir()
+    _ = (tmp_path / str(_OWNER) / "agent.db").write_bytes(b"")
+    (tmp_path / f"{_OWNER}.db").mkdir()  # what the engine opens for _OWNER: unreadable
+    failed = UUID(int=7)
+    listing = replace(
+        service,
+        agents=lambda: (_OWNER,),
+        agent_alias=_alias,
+        import_failures=lambda: ((failed, "bad trigger"),),
+        undelivered=lambda: ((_OWNER, 2),),
+    )
+
+    status, raw, _ = await listing.execute_local_peer(HostSchedulePeerRequest(action="list"))
+
+    snapshot = HostSchedulesSnapshot.model_validate_json(raw)
+    assert status == 200 and [entry.name for entry in snapshot.schedules] == ["report"]
+    issues = [(i.scope_agent, i.agent_id, i.reason) for i in snapshot.unavailable_scopes]
+    machine = issues.pop()
+    assert machine == (
+        None,
+        None,
+        "node messages not delivered yet (the node outbox retries): 2 to an agent",
+    )
+    assert issues[0] == (
+        str(failed),
+        None,
+        "legacy schedules not imported: bad trigger; repair agent.db and restart the host",
+    )
+    assert issues[1][:2] == (str(_OWNER), 405)
+    assert issues[1][2].startswith("schedules are unreadable:")

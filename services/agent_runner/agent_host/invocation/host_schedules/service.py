@@ -33,6 +33,7 @@ from .contracts import (
     HostScheduleLogsQuery,
     HostSchedulePeerRequest,
     HostScheduleRunsQuery,
+    HostScheduleScopeIssue,
     HostSchedulesSnapshot,
     HostScheduleTarget,
     RouteAnswer,
@@ -51,6 +52,8 @@ from .store import ScheduleRow
 _log = logging.getLogger(__name__)
 
 type _AgentDbStamp = tuple[int, int, int, int]
+type ImportFailures = Callable[[], Sequence[tuple[UUID, str]]]
+type Undelivered = Callable[[], Sequence[tuple[UUID, int]]]
 type _AgentCacheKey = tuple[_AgentDbStamp, int | None]
 
 
@@ -68,11 +71,27 @@ def _agent_db_stamp(agent_state_dir: Path, agent: UUID) -> _AgentDbStamp | None:
     return (db_stat.st_mtime_ns, db_stat.st_size, wal[0], wal[1])
 
 
+def _no_import_failures() -> Sequence[tuple[UUID, str]]:
+    return ()
+
+
+def _nothing_undelivered() -> Sequence[tuple[UUID, int]]:
+    return ()
+
+
+@dataclass(slots=True)
+class _Local:
+    entries: list[HostScheduleEntry] = field(default_factory=list[HostScheduleEntry])
+    issues: list[HostScheduleScopeIssue] = field(default_factory=list[HostScheduleScopeIssue])
+
+
 # meiva:note
 # The CLI and web front end of the schedule engine: the host's own schedules (scope `machine`),
 # the schedules of the agents it runs (`local_agent`), and a target on another member forwarded
 # over the peer exchange. Every change goes to `HostScheduleEngine`, the only writer. The scope
-# `external` no longer exists on a host; a target naming it is unknown.
+# `external` no longer exists on a host; a target naming it is unknown. A scope whose schedules
+# cannot be listed (an `agent.db` the first start could not import, or one unreadable now) is
+# listed as an issue with its reason, never left out silently.
 @dataclass(frozen=True, slots=True)
 class HostSchedulesService:
     node: str
@@ -84,6 +103,8 @@ class HostSchedulesService:
     agents: Callable[[], Sequence[UUID]]
     agent_alias: Callable[[UUID], int | None]
     peer: HostSchedulesPeer | None = None
+    import_failures: ImportFailures = _no_import_failures
+    undelivered: Undelivered = _nothing_undelivered
     _agent_cache: dict[UUID, tuple[_AgentCacheKey, tuple[HostScheduleEntry, ...]]] = field(
         default_factory=dict, repr=False, compare=False
     )
@@ -110,6 +131,8 @@ class HostSchedulesService:
             agents=self.agents,
             agent_alias=self.agent_alias,
             peer=peer,
+            import_failures=self.import_failures,
+            undelivered=self.undelivered,
             _agent_cache=self._agent_cache,
             _cache_lock=self._cache_lock,
         )
@@ -181,33 +204,27 @@ class HostSchedulesService:
         names = self._peer_names(trust)
         local_task = self._read_local_entries()
         if self.peer is None or not names:
-            local_entries = await local_task
+            local = await local_task
             unavailable = tuple(names) if self.peer is None else ()
-            return json_reply(
-                200,
-                HostSchedulesSnapshot(
-                    observed_at=self.clock(),
-                    schedules=self._sorted(local_entries),
-                    unavailable_nodes=unavailable,
-                ),
-            )
+            return json_reply(200, self._snapshot(local, unavailable))
         peer_tasks = [self.peer.list_schedules(node) for node in names]
-        local_entries, remote_results = await asyncio.gather(
-            local_task, asyncio.gather(*peer_tasks)
-        )
-        combined = list(local_entries)
+        local, remote_results = await asyncio.gather(local_task, asyncio.gather(*peer_tasks))
         unavailable_nodes: list[str] = []
         for node, remote in zip(names, remote_results, strict=True):
             if remote is None:
                 unavailable_nodes.append(node)
             else:
-                combined.extend(remote.schedules)
-        return json_reply(
-            200,
-            HostSchedulesSnapshot(
-                observed_at=self.clock(),
-                schedules=self._sorted(combined),
-                unavailable_nodes=tuple(sorted(unavailable_nodes)),
+                local.entries.extend(remote.schedules)
+                local.issues.extend(remote.unavailable_scopes)
+        return json_reply(200, self._snapshot(local, tuple(sorted(unavailable_nodes))))
+
+    def _snapshot(self, local: _Local, unavailable: tuple[str, ...]) -> HostSchedulesSnapshot:
+        return HostSchedulesSnapshot(
+            observed_at=self.clock(),
+            schedules=self._sorted(local.entries),
+            unavailable_nodes=unavailable,
+            unavailable_scopes=tuple(
+                sorted(local.issues, key=lambda i: (i.host, i.scope, i.scope_agent or ""))
             ),
         )
 
@@ -216,11 +233,7 @@ class HostSchedulesService:
 
     async def execute_local_peer(self, request: HostSchedulePeerRequest) -> RouteAnswer:
         if request.action == "list":
-            entries = await self._read_local_entries()
-            return json_reply(
-                200,
-                HostSchedulesSnapshot(observed_at=self.clock(), schedules=self._sorted(entries)),
-            )
+            return json_reply(200, self._snapshot(await self._read_local_entries(), ()))
         return await self._execute_local_target(request)
 
     async def _dispatch(self, request: HostSchedulePeerRequest) -> RouteAnswer:
@@ -237,17 +250,46 @@ class HostSchedulesService:
             return json_reply(503, {"error": f"host {target.host!r} is unreachable"})
         return await self.peer.forward(target.host, request)
 
-    async def _read_local_entries(self) -> list[HostScheduleEntry]:
+    async def _read_local_entries(self) -> _Local:
         return await asyncio.to_thread(self._read_local)
 
-    def _read_local(self) -> list[HostScheduleEntry]:
-        out: list[HostScheduleEntry] = []
+    def _read_local(self) -> _Local:
+        local = _Local()
         try:
-            out.extend(self._entries(None, None))
-        except (SQLiteError, OSError) as exc:
+            local.entries.extend(self._entries(None, None))
+            failures = tuple(self.import_failures())
+            waiting = tuple(self.undelivered())
+        except (SQLiteError, OSError, NotCurrentHostError) as exc:
             _log.warning("Node schedules are unreadable: %s", exc)
-        out.extend(self._read_local_agent_entries())
-        return out
+            local.issues.append(self._issue(None, f"node schedules are unreadable: {exc}"))
+            failures, waiting = (), ()
+        if waiting:
+            local.issues.append(self._issue(None, self._undelivered_reason(waiting)))
+        for agent, error in failures:
+            reason = f"legacy schedules not imported: {error}; repair agent.db and restart the host"
+            local.issues.append(self._issue(agent, reason))
+        self._read_local_agent_entries(local)
+        return local
+
+    # meiva:note
+    # Node schedule messages the node outbox has not delivered yet (a target host down, or an
+    # agent no host reports): listed so a message that never arrives is not silent.
+    def _undelivered_reason(self, waiting: Sequence[tuple[UUID, int]]) -> str:
+        parts = [
+            f"{count} to agent {self.agent_alias(target) or target}" for target, count in waiting
+        ]
+        return "node messages not delivered yet (the node outbox retries): " + ", ".join(parts)
+
+    def _issue(self, scope: ScheduleScope, reason: str) -> HostScheduleScopeIssue:
+        if scope is None:
+            return HostScheduleScopeIssue(host=self.node, scope="machine", reason=reason)
+        return HostScheduleScopeIssue(
+            host=self.node,
+            scope="local_agent",
+            scope_agent=str(scope),
+            agent_id=self.agent_alias(scope),
+            reason=reason,
+        )
 
     def _entries(self, scope: ScheduleScope, alias: int | None) -> tuple[HostScheduleEntry, ...]:
         rows, running = self.engine.snapshot(scope)
@@ -275,7 +317,7 @@ class HostSchedulesService:
         except ValueError:
             return None
 
-    def _read_local_agent_entries(self) -> list[HostScheduleEntry]:
+    def _read_local_agent_entries(self, local: _Local) -> None:
         active_agents = sorted(self.agents(), key=str)
         active_set = set(active_agents)
         hits: dict[UUID, tuple[HostScheduleEntry, ...]] = {}
@@ -303,17 +345,17 @@ class HostSchedulesService:
         for agent_uuid, alias, stamp in misses:
             try:
                 entries = self._entries(agent_uuid, alias)
-            except (NotCurrentHostError, SQLiteError, OSError):
+            except (NotCurrentHostError, SQLiteError, OSError) as exc:
+                _log.warning("Schedules of agent %s are unreadable: %s", agent_uuid, exc)
+                local.issues.append(self._issue(agent_uuid, f"schedules are unreadable: {exc}"))
                 continue
             fresh_stamp = _agent_db_stamp(self.agent_state_dir, agent_uuid) or stamp
             with self._cache_lock:
                 self._agent_cache[agent_uuid] = ((fresh_stamp, alias), entries)
             hits[agent_uuid] = entries
-        out: list[HostScheduleEntry] = []
         for agent_uuid in active_agents:
             if agent_uuid in hits:
-                out.extend(hits[agent_uuid])
-        return out
+                local.entries.extend(hits[agent_uuid])
 
     @staticmethod
     def _scope(target: HostScheduleTarget) -> ScheduleScope:

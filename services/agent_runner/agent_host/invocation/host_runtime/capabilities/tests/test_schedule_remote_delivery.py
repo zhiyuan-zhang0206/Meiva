@@ -169,9 +169,11 @@ async def test_a_node_message_schedule_reaches_a_remote_agent_through_the_peer(
     row = engine.create(None, _message(AGENT, "arbitrate", "machine-schedule:mini"))
 
     _ = engine.tick()
+    assert mini.node_pending() == ((AGENT, 1),)
     async with _peer(air) as exchange:
         assert await mini.dispatch_pending(NODE_OUTBOX, exchange) == 1
         assert await mini.dispatch_pending(NODE_OUTBOX, exchange) == 0
+    assert mini.node_pending() == ()
 
     assert _inbox(air, AGENT) == [("machine-schedule:mini", "arbitrate")]
     assert engine.read(None, row.id).last_error is None

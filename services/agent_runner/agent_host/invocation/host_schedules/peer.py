@@ -46,8 +46,10 @@ class HostSchedulesPeer:
                     node, HOST_SCHEDULES_PEER_PATH, payload, limit=_PEER_REPLY_LIMIT
                 )
             snapshot = HostSchedulesSnapshot.model_validate_json(raw)
-            if snapshot.unavailable_nodes or any(
-                entry.host != node for entry in snapshot.schedules
+            if (
+                snapshot.unavailable_nodes
+                or any(entry.host != node for entry in snapshot.schedules)
+                or any(issue.host != node for issue in snapshot.unavailable_scopes)
             ):
                 raise PeerContractError("Schedules reply names an unexpected host")
         except (OSError, ValueError, TimeoutError):

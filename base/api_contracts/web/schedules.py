@@ -152,12 +152,26 @@ class HostScheduleEntry(BaseModel):
     placement_reason: str | None = None
 
 
+# A scope of a host whose schedules are not listed, with the reason: an `agent.db` the first
+# start could not import, or one the host cannot read now. Each is visible here rather than
+# silently missing from the list.
+class HostScheduleScopeIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    host: str
+    scope: HostScheduleScope
+    scope_agent: str | None = None
+    agent_id: int | None = None
+    reason: Annotated[str, Field(min_length=1)]
+
+
 class HostSchedulesSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     observed_at: AwareDatetime
     schedules: tuple[HostScheduleEntry, ...]
     unavailable_nodes: tuple[str, ...] = ()
+    unavailable_scopes: tuple[HostScheduleScopeIssue, ...] = ()
 
 
 class HostScheduleTarget(BaseModel):

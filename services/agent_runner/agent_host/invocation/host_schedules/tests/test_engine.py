@@ -223,6 +223,19 @@ def test_a_script_runs_in_its_directory_and_settles_by_exit_status(rig: _Rig) ->
     assert run.error == "exit status 3"
 
 
+def test_a_failed_run_shows_what_its_script_printed(rig: _Rig) -> None:
+    script = "print('loading arbiter')\nimport memory_arbiter_from_a_deleted_plugin\n"
+    row = rig.engine.create(None, _script(script))
+    assert _settle(rig, row.id) is RunState.FAILED
+
+    with rig.databases.node_transaction(write=False) as conn:
+        [run] = recent_runs(conn, row.id, limit=1)
+    assert run.error is not None and run.error.startswith("exit status 1: ")
+    assert "loading arbiter" in run.error
+    assert run.error.splitlines()[-1].startswith("ModuleNotFoundError")
+    assert rig.engine.read(None, row.id).last_error == run.error
+
+
 def test_a_builtin_reference_without_release_code_is_refused(rig: _Rig) -> None:
     builtin = NewSchedule(
         name="c9",

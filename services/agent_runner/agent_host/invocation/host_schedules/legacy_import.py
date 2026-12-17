@@ -33,7 +33,9 @@ from .store import (
 # database is copied beside itself (`<db>.pre-schedule-import`) and imported in one transaction
 # that also drops its legacy tables; `host.db` goes last, so its legacy tables are the marker
 # that an import is still due. Rolling back is manual: stop the host and restore the copies.
-# A database that cannot be imported is left as it was and logged; its rows are not lost.
+# An `agent.db` that cannot be imported is left as it was: its agent and the reason are recorded
+# in `host.db` (`schedule_import_failures`), `meiva schedules ls` shows them, and every later
+# start tries that database again, so the fix is to repair it and restart the host.
 # This module is deleted once every host has imported.
 # meiva:link docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md
 
@@ -63,7 +65,24 @@ _NODE_LEGACY: Final[tuple[str, ...]] = (
 _RETIRED_NAMES: Final[frozenset[str]] = frozenset({"meiva_usage:codex-user"})
 
 
+_FAILURES: Final = "schedule_import_failures"
+_FAILURES_SCHEMA: Final = (
+    "CREATE TABLE IF NOT EXISTS schedule_import_failures (agent_uuid TEXT PRIMARY KEY, "
+    "error TEXT NOT NULL CHECK (error <> ''), failed_at TEXT NOT NULL)"
+)
+_REASON_LIMIT: Final = 500
+
+
 class LegacyImportError(ValueError): ...
+
+
+# meiva:note
+# What a host start still has to import: everything, while `host.db` holds a legacy table, or
+# only the `agent.db` files an earlier start could not import.
+@dataclass(frozen=True, slots=True)
+class PendingImport:
+    first: bool
+    failed: frozenset[UUID]
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,9 +106,56 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
     return {str(row_values(row)[0]) for row in object_sequence(rows)}
 
 
-def import_due(host_db: Path) -> bool:
+def _failures(conn: sqlite3.Connection) -> tuple[tuple[UUID, str], ...]:
+    if _FAILURES not in _tables(conn):
+        return ()
+    rows = conn.execute(
+        "SELECT agent_uuid, error FROM schedule_import_failures ORDER BY agent_uuid"
+    )
+    found: list[tuple[UUID, str]] = []
+    for row in object_sequence(rows.fetchall()):
+        agent, error = row_values(row)
+        found.append((UUID(_text(agent)), _text(error)))
+    return tuple(found)
+
+
+def pending_import(host_db: Path) -> PendingImport | None:
     with read_transaction(host_db, timeout_s=30.0) as conn:
-        return bool(_tables(conn) & set(_NODE_LEGACY))
+        first = bool(_tables(conn) & set(_NODE_LEGACY))
+        failed = frozenset(agent for agent, _ in _failures(conn))
+    return PendingImport(first, failed) if first or failed else None
+
+
+def read_import_failures(host_db: Path) -> tuple[tuple[UUID, str], ...]:
+    """Each agent whose legacy schedules a host start could not import, with the reason."""
+    with read_transaction(host_db, timeout_s=30.0) as conn:
+        return _failures(conn)
+
+
+def _record_failures(
+    conn: sqlite3.Connection,
+    attempted: Iterable[UUID],
+    failures: Mapping[UUID, str],
+    now: datetime,
+) -> None:
+    _ = conn.execute(_FAILURES_SCHEMA)
+    for agent in attempted:
+        if agent not in failures:
+            _ = conn.execute(
+                "DELETE FROM schedule_import_failures WHERE agent_uuid = ?", (str(agent),)
+            )
+    for agent, error in failures.items():
+        _ = conn.execute(
+            "INSERT INTO schedule_import_failures (agent_uuid, error, failed_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(agent_uuid) DO UPDATE SET error = excluded.error, "
+            "failed_at = excluded.failed_at",
+            (str(agent), error, now.isoformat()),
+        )
+
+
+def _reason(exc: Exception) -> str:
+    text = " ".join(str(exc).split()) or type(exc).__name__
+    return text[:_REASON_LIMIT]
 
 
 def _text(value: object) -> str:
@@ -326,6 +392,7 @@ def _import_agent(database: Path, agent: UUID, *, darwin: bool, now: datetime) -
 def _import_node(
     database: Path,
     node: str,
+    agents: tuple[frozenset[UUID], Mapping[UUID, str]],
     *,
     legacy_workspace: Path | None,
     work_root: Path,
@@ -356,7 +423,28 @@ def _import_node(
             _insert(conn, row, schedule_id=None, now=now)
             imported += 1
         _drop(conn, _NODE_LEGACY)
+        _record_failures(conn, agents[0], agents[1], now)
         return imported
+
+
+def _import_agents(
+    agents: Iterable[tuple[UUID, Path]], *, darwin: bool, now: datetime
+) -> tuple[frozenset[UUID], dict[UUID, str]]:
+    attempted: set[UUID] = set()
+    failures: dict[UUID, str] = {}
+    for agent, database in agents:
+        attempted.add(agent)
+        if not database.is_file():
+            continue
+        try:
+            count = _import_agent(database, agent, darwin=darwin, now=now)
+        except (LegacyImportError, ValueError, sqlite3.Error) as exc:
+            failures[agent] = _reason(exc)
+            _log.error("Schedules of agent %s were not imported; left as they were: %s", agent, exc)
+            continue
+        if count:
+            _log.info("Imported %d schedules of agent %s", count, agent)
+    return frozenset(attempted), failures
 
 
 def import_legacy_schedules(
@@ -369,19 +457,16 @@ def import_legacy_schedules(
     darwin: bool,
     now: datetime,
 ) -> None:
-    for agent, database in agents:
-        if not database.is_file():
-            continue
-        try:
-            count = _import_agent(database, agent, darwin=darwin, now=now)
-        except (LegacyImportError, ValueError, sqlite3.Error) as exc:
-            _log.error("Schedules of agent %s were not imported; left as they were: %s", agent, exc)
-            continue
-        if count:
-            _log.info("Imported %d schedules of agent %s", count, agent)
+    outcome = _import_agents(agents, darwin=darwin, now=now)
+    pending = pending_import(host_db)
+    if pending is None or not pending.first:
+        with write_transaction(host_db, darwin=darwin, timeout_s=30.0) as conn:
+            _record_failures(conn, outcome[0], outcome[1], now)
+        return
     count = _import_node(
         host_db,
         node,
+        outcome,
         legacy_workspace=legacy_workspace,
         work_root=work_root,
         darwin=darwin,

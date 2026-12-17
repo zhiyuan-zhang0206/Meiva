@@ -51,7 +51,7 @@ function target(id: number): NodeScheduleTarget {
 }
 
 function snapshot(schedules: ScheduleSummary[]): NodeSchedulesSnapshot {
-  return { observed_at: "2026-06-29T09:00:00Z", schedules, unavailable_nodes: [] };
+  return { observed_at: "2026-06-29T09:00:00Z", schedules, unavailable_nodes: [], unavailable_scopes: [] };
 }
 
 const FULL: ScheduleView = {
@@ -442,6 +442,15 @@ describe("Node mode multi-host schedules", () => {
         observed_at: "2026-12-15T10:00:00Z",
         schedules: [airMachine, miniMachine, miniExternal],
         unavailable_nodes: ["orphan-node"],
+        unavailable_scopes: [
+          {
+            host: "laptop-air",
+            scope: "local_agent",
+            scope_agent: "019b0000-0000-7000-8000-000000000001",
+            agent_id: 1609,
+            reason: "legacy schedules not imported: bad trigger",
+          },
+        ],
       }),
       get: vi.fn(),
       start: vi.fn().mockResolvedValue(airMachine),
@@ -466,7 +475,10 @@ describe("Node mode multi-host schedules", () => {
     await screen.findByText("air-machine-job");
     expect(screen.getByText("mini-machine-job")).toBeTruthy();
     expect(screen.getByText("mini-external-job")).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain("orphan-node");
+    const statuses = screen.getAllByRole("status").map((node) => node.textContent);
+    expect(statuses[0]).toContain("orphan-node");
+    expect(statuses[1]).toContain("laptop-air #1");
+    expect(statuses[1]).toContain("legacy schedules not imported: bad trigger");
 
     const airRow = screen.getByText("air-machine-job").closest("tr")!;
     const miniRow = screen.getByText("mini-machine-job").closest("tr")!;

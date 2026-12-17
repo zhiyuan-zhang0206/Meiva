@@ -78,10 +78,13 @@ export type ScheduleSummary = Schemas["ScheduleSummary"] & {
   readonly scope_agent: string | null;
 };
 
+export type NodeScheduleScopeIssue = Schemas["HostScheduleScopeIssue"];
+
 export interface NodeSchedulesSnapshot {
   readonly observed_at: string;
   readonly schedules: readonly ScheduleSummary[];
   readonly unavailable_nodes: readonly string[];
+  readonly unavailable_scopes: readonly NodeScheduleScopeIssue[];
 }
 
 export type ScheduleView = Schemas["ScheduleView"];

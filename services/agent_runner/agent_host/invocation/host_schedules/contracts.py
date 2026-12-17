@@ -21,6 +21,9 @@ from base.api_contracts.web.schedules import (
     HostScheduleScope as HostScheduleScope,
 )
 from base.api_contracts.web.schedules import (
+    HostScheduleScopeIssue as HostScheduleScopeIssue,
+)
+from base.api_contracts.web.schedules import (
     HostSchedulesSnapshot as HostSchedulesSnapshot,
 )
 from base.api_contracts.web.schedules import (

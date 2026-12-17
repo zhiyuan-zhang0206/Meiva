@@ -61,15 +61,37 @@ def test_the_listing_prints_the_key_every_other_verb_takes(
 ) -> None:
     snapshot = {
         "observed_at": "2026-12-16T00:00:00Z",
-        "schedules": [_ENTRY],
+        "schedules": [
+            _ENTRY,
+            {
+                **_ENTRY,
+                "schedule_key": f"ubuntu:local_agent:{_AGENT}:8",
+                "id": 8,
+                "last_error": "exit status 1: Traceback\nModuleNotFoundError: No module named 'x'",
+            },
+        ],
         "unavailable_nodes": ["mac"],
+        "unavailable_scopes": [
+            {
+                "host": "air",
+                "scope": "local_agent",
+                "scope_agent": "019b0000-0000-7000-8000-000000000001",
+                "agent_id": 405,
+                "reason": "legacy schedules not imported: bad trigger",
+            }
+        ],
     }
     rc, seen = _run(["ls"], lambda _r: httpx.Response(200, json=snapshot))
     assert rc == 0
     assert [(r.method, r.url.path, r.url.query) for r in seen] == [("GET", "/api/schedules", b"")]
     out, err = capsys.readouterr()
-    assert out.splitlines()[1].split("\t")[0] == _ENTRY["schedule_key"]
+    rows = [line.split("\t") for line in out.splitlines()[1:3]]
+    assert [(row[0], row[-1]) for row in rows] == [
+        (_ENTRY["schedule_key"], "-"),
+        (f"ubuntu:local_agent:{_AGENT}:8", "ModuleNotFoundError: No module named 'x'"),
+    ]
     assert "unreachable: mac" in err
+    assert "air an agent not listed: legacy schedules not imported: bad trigger" in err
 
 
 def test_a_key_round_trips_into_the_gateway_target(capsys: pytest.CaptureFixture[str]) -> None:
