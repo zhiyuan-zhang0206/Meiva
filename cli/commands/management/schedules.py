@@ -1,9 +1,9 @@
 # meiva:note
 # `meiva schedules` is a thin client of the Node gateway's /api/schedules surface
 # (services/agent_runner/browser_http/schedules.py). Every schedule is addressed by the key the
-# listing prints, `host:scope:scope_agent:id`, which is the Node's own `schedule_key`; the gateway
-# forwards each verb to the host that owns the schedule. Creating or editing a schedule is the
-# host's declarative definition, not a verb here.
+# listing prints, the Node's own `schedule_key`; the shared contract owns its format and parse
+# (`HostScheduleTarget.from_key`), and the gateway forwards each verb to the host that owns it.
+# Creating or editing a schedule is the host's declarative definition, not a verb here.
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
 
 import httpx
 from pydantic import TypeAdapter, ValidationError
@@ -47,31 +46,6 @@ type _Verb = Literal["ls", "get", "start", "stop", "run-now", "delete", "runs", 
 
 class _RefusedError(Exception):
     pass
-
-
-# meiva:note
-# Parse the `host:scope:scope_agent:id` key the listing prints. The host is split off last, so a
-# host name is never cut by the three fields that follow it.
-def schedule_target(key: str) -> HostScheduleTarget:
-    parts = key.rsplit(":", 3)
-    if len(parts) != 4 or not parts[3].isdecimal():
-        raise ValueError(f"schedule key {key!r} is not host:scope:scope_agent:id")
-    host, scope, agent, schedule_id = parts
-    match scope:
-        case "machine" | "local_agent":
-            return HostScheduleTarget(
-                host=host,
-                scope=scope,
-                id=int(schedule_id),
-                scope_agent=UUID(agent) if agent else None,
-            )
-        case _:
-            raise ValueError(f"schedule key {key!r} names an unknown scope {scope!r}")
-
-
-def schedule_key(target: HostScheduleTarget) -> str:
-    agent = "" if target.scope_agent is None else str(target.scope_agent)
-    return f"{target.host}:{target.scope}:{agent}:{target.id}"
 
 
 def _params(target: HostScheduleTarget, **extra: int) -> dict[str, str | int]:
@@ -155,7 +129,7 @@ def _get(client: httpx.Client, target: HostScheduleTarget) -> None:
 def _control(client: httpx.Client, target: HostScheduleTarget, verb: _Control) -> None:
     resp = _checked(client.post(f"{_SCHEDULES}/{verb}", json=target.model_dump(mode="json")))
     if verb == "delete":
-        print(f"deleted {schedule_key(target)}")
+        print(f"deleted {target.key}")
         return
     print_schedule(HostScheduleEntry.model_validate_json(resp.content))
 
@@ -206,18 +180,18 @@ def _command(args: argparse.Namespace, verb: _Verb) -> Callable[[httpx.Client], 
         case "ls":
             return _ls
         case "get":
-            target = schedule_target(options(args, _Keyed).key)
+            target = HostScheduleTarget.from_key(options(args, _Keyed).key)
             return lambda client: _get(client, target)
         case "start" | "stop" | "run-now" | "delete":
-            target = schedule_target(options(args, _Keyed).key)
+            target = HostScheduleTarget.from_key(options(args, _Keyed).key)
             return lambda client: _control(client, target, verb)
         case "runs":
             runs = options(args, _RunsOptions)
-            target = schedule_target(runs.key)
+            target = HostScheduleTarget.from_key(runs.key)
             return lambda client: _runs(client, target, runs.limit)
         case "logs":
             logs = options(args, _LogsOptions)
-            target = schedule_target(logs.key)
+            target = HostScheduleTarget.from_key(logs.key)
             return lambda client: _logs(client, target, logs.lines)
 
 
