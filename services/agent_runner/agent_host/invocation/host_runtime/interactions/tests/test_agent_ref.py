@@ -1,7 +1,7 @@
 import json
 from uuid import UUID
 
-from ..agent_ref import with_agent_refs
+from ..operator_routing.agent_ref import with_agent_refs
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000405")
 

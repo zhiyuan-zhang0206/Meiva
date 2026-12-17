@@ -34,7 +34,7 @@ from .web_proxy import install_web_proxy
 
 type CallHost = Callable[[str, dict[str, object]], Awaitable[Response]]
 type RequestedGeneration = Annotated[int | None, Query(ge=0, le=MAX_SEQ)]
-# An agent by UUID or by its number: the host resolves the number (`interactions/agent_ref.py`).
+# An agent by UUID or by its number: the host resolves the number (`interactions/operator_routing/agent_ref.py`).
 type AgentRef = UUID7 | LegacyAgentAlias
 # The Agent being opened, by alias or UUID: listed even when it is a hidden worker.
 type LiveRosterFocus = Annotated[

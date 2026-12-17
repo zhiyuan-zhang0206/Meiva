@@ -601,7 +601,7 @@ reports `404` or `409` otherwise, so a moved Agent is looked up again.
 
 A caller that names only the Agent (the CLI, or `GET /api/agents/{uuid}/questions` and
 `/steps` without `?generation=`) leaves the owner and the generation to the host
-(`interactions/current_placement.py`): an External MCP Agent answers from the bridge,
+(`interactions/operator_routing/current_placement.py`): an External MCP Agent answers from the bridge,
 an Agent another Node hosts is forwarded with the generation the directory holds, and
 a local Agent is served at its current local placement generation. When a peer refuses
 such a call because the directory's generation is stale, nothing was applied there, so

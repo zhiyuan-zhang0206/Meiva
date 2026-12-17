@@ -59,8 +59,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 
 from .config import ManagedBirthFacts, NodeConfig, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history, read_verified_directory_facts
-from .interactions.agent_ref import with_agent_refs
-from .interactions.current_placement import CurrentPlacement
 from .interactions.external_http import (
     ExternalHttpBridge,
     handle_external_http_action,
@@ -84,6 +82,9 @@ from .interactions.operator_contracts import (
     operator_json,
     operator_receipt,
 )
+from .interactions.operator_routing.agent_ref import with_agent_refs
+from .interactions.operator_routing.current_placement import CurrentPlacement
+from .interactions.operator_routing.settle_route import reconcile_route, settle_route
 from .interactions.prior_timeline import (
     prior_timeline_fields,
     prior_window_page,
@@ -91,7 +92,6 @@ from .interactions.prior_timeline import (
 )
 from .interactions.questions import HostQuestions, apply_operator_questions
 from .interactions.quote_admission import valid_host_quote
-from .interactions.settle_route import reconcile_route, settle_route
 from .interactions.steps import HostSteps, apply_operator_steps
 from .interactions.timeline_turn import (
     SenderLookup,

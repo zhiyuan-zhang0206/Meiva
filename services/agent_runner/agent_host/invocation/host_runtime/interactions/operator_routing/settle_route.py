@@ -17,8 +17,13 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from .operator_contracts import JSONAnswer, OperatorReconcileTurn, OperatorSettleTurn, operator_json
-from .timeline_turn import reconcile_operator_turn
+from ..operator_contracts import (
+    JSONAnswer,
+    OperatorReconcileTurn,
+    OperatorSettleTurn,
+    operator_json,
+)
+from ..timeline_turn import reconcile_operator_turn
 
 
 async def settle_route(
