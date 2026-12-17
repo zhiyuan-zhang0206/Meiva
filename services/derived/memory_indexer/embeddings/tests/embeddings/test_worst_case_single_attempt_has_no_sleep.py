@@ -12,7 +12,6 @@ import pytest
 
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
-from base.config import ConfigBoot
 from base.host.net.resilience import ExponentialBackoff, Policy
 from base.lm.catalog import ModelCatalog
 from services.derived.memory_indexer.embeddings import factory, gemini
@@ -43,9 +42,8 @@ def _now() -> datetime:
     return datetime(2026, 8, 17, tzinfo=UTC)
 
 
-def test_factory_default_is_gemini(model_catalog: ModelCatalog) -> None:
-    name = ConfigBoot().view.services.embedding_backend
-    assert name == "gemini"
+def test_factory_builds_gemini(model_catalog: ModelCatalog) -> None:
+    name = "gemini"
     assert isinstance(
         factory.get_provider(
             name,

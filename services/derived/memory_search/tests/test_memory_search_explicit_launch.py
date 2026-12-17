@@ -1,4 +1,4 @@
-"""The explicit CLI launch builds its config from flags and serves with no `ConfigBoot`."""
+"""The explicit CLI launch builds its config from flags and serves."""
 
 from __future__ import annotations
 

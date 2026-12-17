@@ -3,7 +3,6 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from base.config import ConfigBoot
 from services.derived.memory_indexer.backends import factory
 from services.derived.memory_indexer.backends.base import KIND_DESC, pk_of
 from services.derived.memory_indexer.backends.numpy import NumPyBackend
@@ -24,20 +23,6 @@ def test_factory_and_probe_registries_stay_in_sync() -> None:
     from services.derived.memory_indexer.backends import probe
 
     assert set(factory.BACKENDS) == set(probe.PROBES)
-
-
-def test_factory_default_is_numpy() -> None:
-    services = ConfigBoot().view.services
-    assert services.memory_search_backend == "numpy"
-    assert isinstance(
-        factory.get_backend(
-            services.memory_search_backend,
-            dim=_DIM,
-            fingerprint=_FP,
-            uri=services.memory_search_uri,
-        ),
-        NumPyBackend,
-    )
 
 
 @pytest.mark.parametrize(("name", "backend_class"), [("numpy", NumPyBackend)])

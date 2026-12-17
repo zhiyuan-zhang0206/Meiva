@@ -1,12 +1,11 @@
 # Memory-indexer entry configuration ownership
 
-The service entry retains its prepared `ConfigBoot` and resolved unit runtime
-path. Endpoint and pidfile operations borrow those inputs through
-`ServiceEndpoints.from_boot`; each original lookup reads the same live view.
-The work and logging database factory calls `db_config_from_boot` at each
-handle creation and retains the entry's gate and lazy machine host reader.
-Schema checks, health-before-pool ordering and shutdown stay at their original
-boundaries.
+The service entry is the explicit launch: every input comes from its flags
+(`services/derived/memory_indexer/cli.py`; defaults derive from `--home`) and the
+API keys from the process environment. `host_deploy` renders those flags from the
+fleet config (`scripts/host_ops/host_deploy/fleet_services.py`); there is no
+configuration owner and no remote configuration fetch. The pidfile and health port
+come from the flag-built `ServiceEndpoint`.
 
 `run` reads the provider and backend inputs (`MemoryIndexerInputs`) once and passes
 the values down; the watched memory root is a value `main` hands to `run`, resolved

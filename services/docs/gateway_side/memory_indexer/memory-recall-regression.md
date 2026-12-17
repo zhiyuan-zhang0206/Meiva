@@ -48,10 +48,12 @@ for case in load_cases():
 Then:
 
 ```bash
-.venv/bin/python -m services.derived.memory_indexer.recall_regression --results /tmp/recall.json
+.venv/bin/python -m services.derived.memory_indexer.recall_regression --results /tmp/recall.json \
+    --threshold 0.72 --cap 3
 ```
 
-`--threshold` / `--cap` override the config, for judging a run taken under a different setting.
+`--threshold` / `--cap` are required: pass the agent config's `memory_recall_inject_threshold`
+and `memory_recall_inject_max`, or the setting the run was taken under.
 
 ## Reading the pair
 

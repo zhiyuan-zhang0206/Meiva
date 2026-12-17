@@ -5,7 +5,7 @@
 # first half up and the second half down; a change that moves both the same way has not been
 # judged. The precision half carries scores on both sides of every step it might be asked to take,
 # so the next cut down cannot report "recall up, precision unchanged" by arithmetic alone.
-# The ranking threshold and cap come from the agent config the entry hands in, never copied here.
+# The ranking threshold and cap are named on the command line, never copied here.
 # meiva:link services/docs/gateway_side/memory_indexer/memory-recall-regression.md
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.config import ConfigBoot
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.options import options
 from base.host.boundary.untyped import object_of
@@ -66,20 +65,15 @@ class Outcome:
         return "held" if self.rank <= (self.case.baseline_rank or 0) else "slipped"
 
 
-def injection_policy(config: ConfigBoot) -> tuple[float, int]:
-    memory = config.view.agent
-    return memory.memory_recall_inject_threshold, memory.memory_recall_inject_max
-
-
 # meiva:note
 # The command line, parsed: the results file, the fixture to evaluate against, and the optional
-# overrides of the agent config's injection threshold and cap.
+# injection threshold and cap the agent config holds.
 @dataclass(frozen=True)
 class _Arguments:
     results: Path
     cases: Path
-    threshold: float | None
-    cap: int | None
+    threshold: float
+    cap: int
 
 
 def _text(value: object) -> str:
@@ -213,7 +207,7 @@ def _ranked_from(entry: object) -> list[tuple[str, float]]:
     return ranked
 
 
-def main(argv: Sequence[str], *, config: ConfigBoot) -> int:
+def main(argv: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Compare a fresh passive-recall run against the recorded 2026-10-18 baseline. "
@@ -228,15 +222,16 @@ def main(argv: Sequence[str], *, config: ConfigBoot) -> int:
         "--cases", type=Path, default=CASES_PATH, help="fixture to evaluate against"
     )
     parser.add_argument(
-        "--threshold", type=float, default=None, help="defaults to the agent config"
+        "--threshold",
+        type=float,
+        required=True,
+        help="the agent config's memory_recall_inject_threshold",
     )
-    parser.add_argument("--cap", type=int, default=None, help="defaults to the agent config")
+    parser.add_argument(
+        "--cap", type=int, required=True, help="the agent config's memory_recall_inject_max"
+    )
     args = options(parser.parse_args(argv), _Arguments)
-    threshold, cap = injection_policy(config)
-    if args.threshold is not None:
-        threshold = args.threshold
-    if args.cap is not None:
-        cap = args.cap
+    threshold, cap = args.threshold, args.cap
 
     payload = object_of(json.loads, args.results.read_text(encoding="utf-8"))
     if not is_object_dict(payload):
@@ -257,6 +252,4 @@ def main(argv: Sequence[str], *, config: ConfigBoot) -> int:
 
 
 if __name__ == "__main__":
-    boot = ConfigBoot()
-    boot.boot()
-    sys.exit(main(sys.argv[1:], config=boot))
+    sys.exit(main(sys.argv[1:]))
