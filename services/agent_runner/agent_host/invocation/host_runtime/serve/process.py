@@ -21,6 +21,7 @@ from services.agent_runner.tailscale_keeper.keeper import health_extra
 
 from ...agent_message_delivery import AgentMessageDelivery
 from ...external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
+from ...external.host_residents import CliTurnObserver
 from ...host_boot import HostLocalBoot
 from ...host_local import HostLocalWrites
 from ...host_schedules import HostScheduleEngine
@@ -174,6 +175,18 @@ def _host_turns(
     return turns, provider_roster, quiesce
 
 
+def _cli_turn_observer(usage: HostUsageServices, watch: LiveChatWatch | None) -> CliTurnObserver:
+    """Record a CLI turn's usage and move the live timeline head; runs off the event loop."""
+    loop = asyncio.get_running_loop()
+
+    def observe(agent: UUID, generation: int, result: HostTurnResult, after: int) -> None:
+        usage.usage_ledger.record_cli_turn(agent, result, after)
+        if watch is not None:
+            _ = loop.call_soon_threadsafe(watch.publish, agent, generation, TimelineHead())
+
+    return observe
+
+
 async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> None:
     home = instance.home
     managed = await asyncio.to_thread(
@@ -324,6 +337,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         turns, provider_roster, quiesce = _host_turns(
             writes, process, home, active, harness, sdk, watch, usage
         )
+        harness.cli_turn_observers.append(_cli_turn_observer(usage, watch))
         for agent in active:
             _ = await asyncio.to_thread(turns.recover_startup, agent)
         await _run_live_services(
@@ -489,7 +503,6 @@ async def _run_live_services(
             process.euid,
             config.history_reference_receipts(),
             config.blocked_history_receipts(),
-            harness.background,
             aliases=provisioned.aliases,
             managed_births=usage.births,
             lookup_number=None if birth_service is None else birth_service.lookup,

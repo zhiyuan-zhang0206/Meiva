@@ -6,7 +6,7 @@ import { groupTimelineSegments } from "@/components/timeline/model/segments";
 
 import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 
-import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, livePendingMessages } from "./timeline";
+import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, liveEntries, livePendingMessages } from "./timeline";
 
 const agent = "0190a000-0000-7000-8000-000000000001";
 const prior = [
@@ -342,6 +342,32 @@ it("renders proactive external display_to_user entries without an empty user bub
   });
   expect(latestEntrySuggestions([display])).toEqual(["Ship to prod", "Wait"]);
   expect(latestEntrySuggestions([display, { ...fresh, inbox_id: 31, status: "running", reply: null }])).toBeUndefined();
+});
+
+it("renders a turn the CLI ran by itself after the row it follows, keyed by its publication", () => {
+  const cli: LiveTurn = {
+    inbox_id: 1,
+    generation: 0,
+    status: "completed",
+    input: "",
+    input_source: "other",
+    reply: "Background task done.",
+    reply_created_at: "2026-12-18T08:05:00Z",
+    publication_id_decimal: "9",
+    entry_kind: "cli_turn",
+  };
+  const entries = liveEntries([
+    { entries: [cli, fresh], next_before_id: null },
+    { entries: [{ ...cli, reply: "Stale." }], next_before_id: null },
+  ]);
+  expect(entries).toEqual([fresh, cli]);
+  const items = currentTimelineItems(undefined, entries, "Unavailable", agent);
+  expect(items.map(({ item_id, kind, payload }) => [item_id, kind, payload])).toEqual([
+    [`host-live:${agent}:0:1:0`, "inbound_chat", "New question"],
+    [`host-live:${agent}:0:1:1`, "agent_chat", "New answer"],
+    [`host-live:${agent}:0:pub:9:1`, "agent_chat", "Background task done."],
+  ]);
+  expect(items[2].runtimeQuoteEligible).toBe(false);
 });
 
 it("infers steered cohorts when a legacy backend omits foreground_inbox_id on running turns", () => {

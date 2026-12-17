@@ -11,7 +11,7 @@ import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { completeLiveSend, preserveLiveSend, RetryTextMismatch } from "./send";
-import { currentLiveTurn, currentTimelineItems, hostFiles, latestEntrySuggestions, livePendingMessages } from "./timeline";
+import { currentLiveTurn, currentTimelineItems, hostFiles, latestEntrySuggestions, liveEntries, livePendingMessages } from "./timeline";
 import { draftTimelineItems, useLiveStream } from "./use-live-stream";
 
 function savedSend(journal: PendingSendIO | null, agent: string) {
@@ -184,11 +184,7 @@ export function useLiveConversation(
 
   const scopedData = timeline.data;
   const available = !timeline.isError && scopedData !== undefined;
-  const entries = useMemo(() =>
-    Array.from(new Map(scopedData?.pages.toReversed().flatMap((page) =>
-      page.entries.toReversed().map((entry) => [entry.inbox_id, entry] as const)
-    )).values()).sort((left, right) => left.inbox_id - right.inbox_id),
-  [scopedData]);
+  const entries = useMemo(() => liveEntries(scopedData?.pages ?? []), [scopedData]);
   const settledInboxes = useMemo(() => new Set(entries.flatMap((entry) =>
     (entry.status === "running" || entry.status === "received") && entry.reply === null ? [] : [String(entry.inbox_id)]
   )), [entries]);

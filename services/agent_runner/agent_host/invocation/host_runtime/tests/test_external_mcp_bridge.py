@@ -361,7 +361,6 @@ def _browser_client(bridge: HostExternalMcpBridge) -> httpx.AsyncClient:
         os.geteuid(),
         {},
         {},
-        None,
         aliases=bridge.aliases,
         external_bridge=bridge,
     )

@@ -105,13 +105,10 @@ class ExternalHarnessHandoff(BaseModel):
 
 
 # meiva:note
-# A turn the provider CLI ran by itself (its answer to finished background work or a fired timer).
-# The host writes it to the inbox under its own principal with the record proof as payload; the
-# executor admits it in order and settles it from that proof without delivering anything to the
-# provider, so it shows on the timeline as a turn with no input.
-# meiva:link base/lm/harness/claude/docs/background-tasks.md
-HARNESS_TURN_KIND = "harness_turn"
-HARNESS_TURN_PRINCIPAL = "harness"
+# The inbox kind a turn of the CLI's own was written under before such turns left the inbox
+# (`settlement/cli_turns.py`). A row of this kind that a host turn settled stays on the timeline as
+# history; one that none did is never admitted and is not shown.
+LEGACY_HARNESS_TURN_KIND = "harness_turn"
 
 
 @dataclass(frozen=True, slots=True)

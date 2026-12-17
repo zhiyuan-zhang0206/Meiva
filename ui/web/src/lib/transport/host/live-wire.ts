@@ -56,7 +56,7 @@ export interface LiveTurn {
   readonly started_at?: string | null;
   readonly ended_at?: string | null;
   readonly work_items?: readonly LiveWorkItem[];
-  readonly entry_kind?: "turn" | "display_to_user";
+  readonly entry_kind?: "turn" | "display_to_user" | "cli_turn";
   readonly display_id?: number;
   readonly suggestions?: readonly string[];
 }
@@ -283,7 +283,7 @@ function utcMessageInstant(value: unknown): value is string {
 }
 
 function turn(value: unknown): value is LiveTurn {
-  return record(value) && integer(value.inbox_id, 1) &&
+  return record(value) && integer(value.inbox_id, value.entry_kind === "cli_turn" ? 0 : 1) &&
     (value.inbox_id_decimal === undefined || value.inbox_id_decimal === String(value.inbox_id)) &&
     (value.foreground_inbox_id === undefined || integer(value.foreground_inbox_id, 1)) &&
     integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
@@ -305,7 +305,8 @@ function turn(value: unknown): value is LiveTurn {
     (value.ended_at == null || utcMessageInstant(value.ended_at)) &&
     (value.work_items === undefined || workItems(value.work_items)) &&
     (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isChatAttachment))) &&
-    (value.entry_kind === undefined || value.entry_kind === "turn" || value.entry_kind === "display_to_user") &&
+    (value.entry_kind === undefined || value.entry_kind === "turn" || value.entry_kind === "display_to_user" ||
+      (value.entry_kind === "cli_turn" && positiveInt64(value.publication_id_decimal))) &&
     (value.display_id === undefined || integer(value.display_id, 1)) &&
     (value.suggestions === undefined || (Array.isArray(value.suggestions) && value.suggestions.every((s: unknown) => typeof s === "string")));
 }

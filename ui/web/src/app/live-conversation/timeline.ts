@@ -2,6 +2,26 @@ import type { AgentUuid, BackendTimelineItem, HostQuote, PendingChatMessage } fr
 import { agentSource } from "@/lib/format/inbound-source";
 import type { LiveChatAgent, LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/host/live-wire";
 
+// meiva:note
+// A turn the agent's CLI ran by itself shares the inbox id of the row it follows; its publication
+// names it. Entries are keyed and ordered by these, the CLI turn right after its row.
+function liveEntryKey(entry: LiveTurn): string {
+  return entry.entry_kind === "cli_turn" ? `pub:${entry.publication_id_decimal ?? ""}` : String(entry.inbox_id);
+}
+
+function compareLiveEntries(left: LiveTurn, right: LiveTurn): number {
+  const place = (entry: LiveTurn) => entry.entry_kind === "cli_turn" ? 1 : 0;
+  return left.inbox_id - right.inbox_id || place(left) - place(right) ||
+    Number(left.publication_id_decimal ?? 0) - Number(right.publication_id_decimal ?? 0);
+}
+
+/** The entries of the loaded pages, oldest first, each once; the newest page's copy wins. */
+export function liveEntries(pages: readonly LiveTimelinePage[]): LiveTurn[] {
+  return Array.from(new Map(pages.toReversed().flatMap((page) =>
+    page.entries.toReversed().map((entry) => [liveEntryKey(entry), entry] as const)
+  )).values()).sort(compareLiveEntries);
+}
+
 function earlierMessages(terminal: LiveTimelinePage | undefined, pages: readonly LiveTimelinePage[]) {
   const seen = new Set<string>();
   const result: PriorChatMessage[] = [];
@@ -87,8 +107,11 @@ function workTimeMs(item: LiveWorkItem): number | null {
   return parseIsoMs(item.started_at ?? item.created_at ?? item.ended_at);
 }
 
+// A turn the agent's CLI ran by itself has no inbox row of its own: its publication names it.
 function liveOrigin(agent: AgentUuid, entry: LiveTurn): string {
-  return `host-live:${agent}:${entry.generation}:${entry.inbox_id}`;
+  return entry.entry_kind === "cli_turn"
+    ? `host-live:${agent}:${entry.generation}:pub:${entry.publication_id_decimal ?? ""}`
+    : `host-live:${agent}:${entry.generation}:${entry.inbox_id}`;
 }
 
 function makeInputItem(
@@ -158,7 +181,8 @@ function makeReplyItem(
       source: null,
       inbound_id: null,
       user_facing: true,
-      runtimeQuoteEligible: true,
+      // The host admits a quote by the reply's inbox row; a CLI turn has none.
+      runtimeQuoteEligible: replyEntry.entry_kind !== "cli_turn",
     };
   }
   if (unavailableEntry) {
@@ -225,7 +249,7 @@ function renderSingleEntry(entry: LiveTurn, unavailable: string, agent: AgentUui
     startedAt: entry.started_at ?? null,
     endedAt: entry.ended_at ?? null,
   };
-  const displayOnly = entry.entry_kind === "display_to_user" ||
+  const displayOnly = entry.entry_kind === "display_to_user" || entry.entry_kind === "cli_turn" ||
     (entry.input === "" && entry.reply !== null && entry.input_source !== "operator");
   const input = displayOnly ? null : makeInputItem(entry, agent, hostWorkTurn);
   const settled = entry.status === "completed" && entry.reply !== null;
@@ -383,6 +407,7 @@ function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
   const roots = new Map<number, number>();
   const activeRootByGen = new Map<number, { id: number; running: boolean; endedMs: number | null }>();
   for (const entry of entries) {
+    if (entry.entry_kind === "cli_turn") continue;
     let rootId = entry.foreground_inbox_id;
     if (rootId === undefined) {
       const prev = activeRootByGen.get(entry.generation);
@@ -421,7 +446,9 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
   const roots = resolveCohortRoots(visible);
   const cohorts = new Map<string, LiveTurn[]>();
   for (const entry of visible) {
-    const key = `${entry.generation}:${roots.get(entry.inbox_id) ?? entry.inbox_id}`;
+    const key = entry.entry_kind === "cli_turn"
+      ? liveEntryKey(entry)
+      : `${entry.generation}:${roots.get(entry.inbox_id) ?? entry.inbox_id}`;
     const group = cohorts.get(key);
     if (group) group.push(entry);
     else cohorts.set(key, [entry]);

@@ -26,7 +26,7 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 
-from .claude_record import ClaudeHostRecord, ClaudeHostRecordError, prove_harness_turn
+from .claude_record import ClaudeHostRecord, ClaudeHostRecordError, prove_cli_turns
 from .foreground import (
     ClaudeRateLimitObserver,
     HostHarnessOutcome,
@@ -50,8 +50,8 @@ RESIDENT_UNAVAILABLE = "Claude resident session is unavailable"
 
 
 # meiva:note
-# Handed each turn the CLI ran by itself, proved from the record, to settle it as a host turn.
-type ReportHarnessTurn = Callable[[ClaudeHostRecord], Awaitable[None]]
+# Handed each turn the CLI ran by itself, proved from the record, to put it on the agent's timeline.
+type ReportCliTurn = Callable[[ClaudeHostRecord], Awaitable[None]]
 
 
 # meiva:note
@@ -63,10 +63,9 @@ type ReportHarnessTurn = Callable[[ClaudeHostRecord], Awaitable[None]]
 # tool boundary, and the input then settles from that turn's record (the floor the resident held
 # before the turn, `absorbed`), or runs it as the next turn, proved from the floor captured before
 # the delivery. The CLI answers finished work and fired timers in turns of its own that no input
-# started; each one that took no input of ours is proved from the record span after the floor the
-# resident held before it and settled as a host turn of the agent's timeline, never handed back to
-# the agent as an input. The process ends only when the host closes it
-# (`HostClaudeResidents` holds that policy) or when the CLI dies: a dead CLI ends the resident at
+# started; each one that took no input of ours is proved from the record by its opening row once it
+# closes and written to the agent's timeline as a CLI turn, never handed back to the agent as an
+# input. The process ends only when the host closes it (`HostResidents` holds that policy) or when the CLI dies: a dead CLI ends the resident at
 # once, so its work stops counting and the next input starts a fresh CLI on the same record.
 # meiva:link base/lm/harness/claude/docs/background-tasks.md
 class HostClaudeResident:
@@ -82,7 +81,7 @@ class HostClaudeResident:
         identity: object,
         provider_home: Path,
         workspace: Path,
-        report: ReportHarnessTurn,
+        report: ReportCliTurn,
         ended: Callable[[HostClaudeResident], None],
     ) -> None:
         self._session, self.session_id, self.generation = session, session_id, generation
@@ -93,7 +92,10 @@ class HostClaudeResident:
         self._wanted: asyncio.Queue[BridgeEvent] | None = None
         self._own_turns: dict[str, ClaudeRecordFloor | None] = {}
         self._idle_floor: ClaudeRecordFloor | None = None
-        self._delivered: frozenset[str] = frozenset()
+        # Where the record ended when this CLI began, and the turns of its own already reported: only
+        # turns after that point are this process's own.
+        self._since = 0
+        self._reported: set[str] = set()
         self._changed = asyncio.Event()
         self._registration = ProcessSDKRegistration()
         self._ended = False
@@ -110,6 +112,7 @@ class HostClaudeResident:
             await self._session.start(resume=None if self._fresh else self.session_id)
             _ = opened_identity(self._session, self.session_id)
             await self._settle_floor()
+            self._since = 0 if self._idle_floor is None else self._idle_floor.offset
         except Exception as error:
             logger.opt(exception=error).warning("Claude resident CLI did not start")
             self._ended = True
@@ -206,8 +209,8 @@ class HostClaudeResident:
             self._absorbed = (self._own_turns.pop(event.turn_id),)
         own = turn_id in self._own_turns
         if isinstance(event, TurnCompleted) and own:
-            floor = self._own_turns.pop(event.turn_id)
-            await self._settle_own(floor, event)
+            _ = self._own_turns.pop(event.turn_id)
+            await self._settle_own(event)
         elif self._wanted is not None and not own:
             self._wanted.put_nowait(event)
         if isinstance(event, TurnCompleted):
@@ -220,22 +223,25 @@ class HostClaudeResident:
         )
         self._idle_floor = floor if isinstance(floor, ClaudeRecordFloor) else None
 
-    async def _settle_own(self, floor: ClaudeRecordFloor | None, completed: TurnCompleted) -> None:
+    async def _settle_own(self, completed: TurnCompleted) -> None:
         if completed.is_error or completed.interrupted:
             logger.warning("Claude turn of its own in session {} did not complete", self.session_id)
+            return
         try:
-            record = await asyncio.to_thread(
-                prove_harness_turn,
+            records = await asyncio.to_thread(
+                prove_cli_turns,
                 self._home,
                 self._workspace,
                 self.session_id,
-                floor=floor,
-                delivered=self._delivered,
+                since=self._since,
+                known=frozenset(self._reported),
             )
-        except ClaudeHostRecordError as error:
+        except (ClaudeHostRecordError, OSError, ValueError) as error:
             logger.warning("Claude turn of its own has no proved record: {}", error)
             return
-        await self._report(record)
+        for record in records:
+            await self._report(record)
+            self._reported.add(record.turn_id)
 
     async def turn(
         self,
@@ -296,7 +302,6 @@ class HostClaudeResident:
         def prepare(entry: HarnessInput) -> HarnessInput:
             nonlocal submitted
             self._registration.follow(tools, self._session.cli_pid)
-            self._delivered = frozenset({key_uuid(entry.key)})
             submitted = self._submitted = True
             return entry
 
@@ -345,7 +350,7 @@ def claude_resident(
     generation: int,
     identity: object,
     live_reply: bool,
-    report: ReportHarnessTurn,
+    report: ReportCliTurn,
     ended: Callable[[HostClaudeResident], None],
 ) -> HostClaudeResident | HostHarnessOutcome:
     """A CLI for `resume`, or for the fresh session `input_key` names; an outcome refuses it."""

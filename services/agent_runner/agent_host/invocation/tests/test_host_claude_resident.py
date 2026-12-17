@@ -15,6 +15,7 @@ import pytest
 
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -47,6 +48,10 @@ from services.agent_runner.agent_host.invocation.provider.claude_record import C
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
+from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
+    CliTurn,
+    read_cli_turns,
+)
 
 _STOPPED = "Background work that was still running stopped"
 _OWN_TURN = "a turn the CLI started by itself is running"
@@ -113,6 +118,19 @@ class _Host:
 
     def release(self, name: str) -> None:
         (_record_dir(self.config) / name).touch()
+
+    def cli_turns(self) -> tuple[CliTurn, ...]:
+        with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            return read_cli_turns(conn, low=0, high=MAX_SEQ)
+
+    async def cli_turn(self, count: int = 1) -> CliTurn:
+        """Waits until the timeline holds `count` turns the CLI ran by itself; the newest of them."""
+        while len(turns := self.cli_turns()) < count:
+            await asyncio.sleep(0.02)
+        return turns[-1]
+
+    def kinds(self) -> list[str]:
+        return [kind for _, kind, _ in self.inbounds()]
 
 
 def _activate(home: Path, wake: _Wake) -> HostLocalWrites:
@@ -196,10 +214,11 @@ async def _background_work_answers(
 ) -> None:
     """Release the held background work; the CLI's own answer is a turn of its own."""
     host.release(release)
-    report = await host.next()
-    assert report.result is not None and report.result.session_id == session
-    assert await host.reply(report) == answer, "the CLI's own answer is a turn of its own"
-    assert host.inbounds()[-1] == ("harness", "harness_turn", "")
+    report = await host.cli_turn()
+    assert report.result.session_id == session
+    reply = await host.adapter.read_reply(AGENT, report.result)
+    assert reply == answer, "the CLI's own answer is a turn of its own"
+    assert host.kinds() == ["chat", "chat"], "a turn of the CLI's own is no inbox row"
     assert all(principal != "system" for principal, _, _ in host.inbounds())
     while host.adapter.schedule_work(AGENT, first.generation):
         await asyncio.sleep(0.05)
@@ -246,10 +265,19 @@ async def test_a_scheduled_wakeup_fires_after_its_turn_settled(tmp_path: Path) -
         kinds = [item.kind for item in host.adapter.schedule_work(AGENT, first.generation)]
         assert kinds == [BackgroundKind.WAKEUP]
         host.release("release-wakeup-fixture")
-        fired = await host.next()
-        assert await host.reply(fired) == "wakeup fired"
-        assert [kind for _, kind, _ in host.inbounds()] == ["chat", "harness_turn"]
+        fired = await host.cli_turn()
+        assert await host.adapter.read_reply(AGENT, fired.result) == "wakeup fired"
+        assert (fired.after_inbox_id, host.kinds()) == (first.inbox_id, ["chat"])
+        await _the_cli_turn_is_the_last_message(host)
         assert len(host.pids()) == 1
+
+
+async def _the_cli_turn_is_the_last_message(host: _Host) -> None:
+    executor = HostTurnExecutor(
+        host.writes, host.adapter.run_turn, system_clock().now, host.adapter.read_reply
+    )
+    latest = await executor.read_latest_reply(AGENT, authorize=lambda _trust, _state: None)
+    assert latest == "wakeup fired", "the newest publication is the last message"
 
 
 async def test_an_input_racing_the_cli_s_own_turn_is_proved_on_its_own(tmp_path: Path) -> None:
@@ -269,10 +297,10 @@ async def test_an_input_racing_the_cli_s_own_turn_is_proved_on_its_own(tmp_path:
         host.release("release-answer-fixture")
         raced = await racing
         assert (await host.reply(raced)).endswith(": racing input")
-        own = await host.next()
-        assert await host.reply(own) == "held background done"
-        assert own.inbox_id > raced.inbox_id > first.inbox_id
-        assert [kind for _, kind, _ in host.inbounds()] == ["chat", "chat", "harness_turn"]
+        own = await host.cli_turn()
+        assert await host.adapter.read_reply(AGENT, own.result) == "held background done"
+        assert own.after_inbox_id in (first.inbox_id, raced.inbox_id)
+        assert host.kinds() == ["chat", "chat"]
         assert len(host.pids()) == 1
 
 
@@ -300,8 +328,8 @@ async def test_an_input_the_cli_joins_to_its_own_turn_settles_from_that_turn(
         assert joined.result.session_id == first.result.session_id
         proof = ClaudeHostRecord.model_validate_json(joined.result.evidence_ref)
         assert (proof.origin, proof.input_keys) == ("harness", (joined.inbox_operation_id,))
-        kinds = [kind for _, kind, _ in host.inbounds()]
-        assert kinds == ["chat", "chat"], "the turn that answered the input is not reported again"
+        assert host.kinds() == ["chat", "chat"]
+        assert not host.cli_turns(), "the turn that answered the input is not reported again"
 
         host.accept("after the joined input")
         after = await host.next()
@@ -327,9 +355,9 @@ async def test_an_interrupt_ends_the_turn_in_band_and_keeps_the_cli_and_its_work
         assert host.adapter.schedule_work(AGENT, first.generation), "and its background work"
 
         host.release("release-background-fixture")
-        report = await host.next()
-        assert await host.reply(report) == "background fixture done"
-        assert host.inbounds()[-1] == ("harness", "harness_turn", "")
+        report = await host.cli_turn()
+        assert await host.adapter.read_reply(AGENT, report.result) == "background fixture done"
+        assert host.kinds() == ["chat", "chat"]
         host.accept("after the interrupt")
         after = await host.next()
         assert (await host.reply(after)).endswith(": after the interrupt")

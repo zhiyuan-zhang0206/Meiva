@@ -1,4 +1,4 @@
-"""The host proves a turn the Claude CLI started by itself from the record it appended."""
+"""The host proves a turn the Claude CLI started by itself from its record."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from loguru import logger
 
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import (
@@ -18,10 +17,10 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeHostRecord,
     ClaudeHostRecordError,
+    cli_turn_id,
     consumed_claude_inputs,
-    harness_turn_id,
     prove_absorbed_turn,
-    prove_harness_turn,
+    prove_cli_turns,
     read_host_reply,
 )
 
@@ -64,74 +63,50 @@ def _floor(home: Path) -> ClaudeRecordFloor:
     return floor
 
 
-def test_the_cli_s_own_turn_is_proved_after_the_settled_floor(tmp_path: Path) -> None:
+def _notification(uuid: str, prompt: str) -> dict[str, object]:
+    row = _row("user", uuid, "<task-notification>done</task-notification>")
+    return row | {"promptId": prompt, "origin": {"kind": "task-notification"}}
+
+
+def test_the_cli_s_own_turn_is_proved_by_its_opening_row(tmp_path: Path) -> None:
+    # No floor is held: a resident that restarted proves the turn from the record alone.
     _ = _record(tmp_path, _row("user", "in-1", "hello"), _row("assistant", "out-1", "hi"))
-    floor = _floor(tmp_path)
+    opening = _record(tmp_path).stat().st_size
     _ = _record(
         tmp_path,
+        _notification("note-1", "p-own"),
         _row("assistant", "side", "sub-agent noise", sidechain=True),
         _row("assistant", "own-1", "background done"),
     )
 
-    proof = prove_harness_turn(tmp_path, WORKSPACE, SESSION, floor=floor)
+    (proof,) = prove_cli_turns(tmp_path, WORKSPACE, SESSION, since=0)
 
     assert proof.origin == "harness" and proof.stop_id == "own-1"
-    assert proof.turn_id == harness_turn_id(SESSION, floor.offset)
+    assert (proof.start, proof.turn_id) == (opening, cli_turn_id(SESSION, "p-own"))
     assert ClaudeHostRecord.model_validate_json(proof.model_dump_json()) == proof
     assert read_host_reply(tmp_path, WORKSPACE, proof) == "background done"
+    assert prove_cli_turns(tmp_path, WORKSPACE, SESSION, since=opening + 1) == (), (
+        "a turn before the CLI process began is not its own to report"
+    )
 
 
-def test_a_delivered_input_is_never_proved_as_the_cli_s_own_turn(tmp_path: Path) -> None:
-    _ = _record(tmp_path, _row("assistant", "out-0", "ready"))
-    floor = _floor(tmp_path)
-    _ = _record(tmp_path, _row("user", "delivered", "racing"), _row("assistant", "out-1", "ok"))
+def test_a_turn_of_its_own_read_after_the_next_input_ran_is_still_proved(tmp_path: Path) -> None:
+    _ = _record(tmp_path, _notification("note-1", "p-own"), _row("assistant", "own-1", "done"))
+    _ = _record(tmp_path, _row("user", "in-1", "hello"), _row("assistant", "out-1", "hi"))
 
-    with pytest.raises(ClaudeHostRecordError, match="delivered input"):
-        _ = prove_harness_turn(
-            tmp_path, WORKSPACE, SESSION, floor=floor, delivered=frozenset({"delivered"})
-        )
+    (proof,) = prove_cli_turns(tmp_path, WORKSPACE, SESSION, since=0)
+
+    assert read_host_reply(tmp_path, WORKSPACE, proof) == "done"
+    known = {proof.turn_id}
+    assert prove_cli_turns(tmp_path, WORKSPACE, SESSION, since=0, known=known) == ()
 
 
-def test_an_unclosed_turn_has_no_proof(tmp_path: Path) -> None:
-    _ = _record(tmp_path, _row("assistant", "out-0", "ready"))
-    floor = _floor(tmp_path)
+def test_only_closed_turns_of_its_own_are_proved(tmp_path: Path) -> None:
+    _ = _record(tmp_path, _row("user", "in-1", "hello"), _row("assistant", "out-1", "hi"))
+    _ = _record(tmp_path, _notification("note-1", "p-own"))
     _ = _record(tmp_path, _row("assistant", "side", "still working", sidechain=True))
 
-    with pytest.raises(ClaudeHostRecordError, match="does not close"):
-        _ = prove_harness_turn(tmp_path, WORKSPACE, SESSION, floor=floor)
-
-
-def _shadow_events(sink: list[str]) -> int:
-    return sum("claude_ledger_shadow_mismatch" in line for line in sink)
-
-
-def test_the_record_ledger_agrees_with_a_proved_task_notification_turn(tmp_path: Path) -> None:
-    _ = _record(tmp_path, _row("user", "in-1", "hello"), _row("assistant", "out-1", "hi"))
-    floor = _floor(tmp_path)
-    opening = _row("user", "note-1", "<task-notification>done</task-notification>")
-    opening |= {"promptId": "p-own", "origin": {"kind": "task-notification"}}
-    _ = _record(tmp_path, opening, _row("assistant", "own-1", "background done"))
-    sink: list[str] = []
-    handle = logger.add(lambda message: sink.append(str(message.record["extra"])), level="WARNING")
-    try:
-        _ = prove_harness_turn(tmp_path, WORKSPACE, SESSION, floor=floor)
-    finally:
-        logger.remove(handle)
-    assert _shadow_events(sink) == 0
-
-
-def test_the_record_ledger_reports_a_proved_turn_it_cannot_see(tmp_path: Path) -> None:
-    _ = _record(tmp_path, _row("user", "in-1", "hello"), _row("assistant", "out-1", "hi"))
-    floor = _floor(tmp_path)
-    _ = _record(tmp_path, _row("assistant", "own-1", "no opening row"))
-    sink: list[str] = []
-    handle = logger.add(lambda message: sink.append(str(message.record["extra"])), level="WARNING")
-    try:
-        proof = prove_harness_turn(tmp_path, WORKSPACE, SESSION, floor=floor)
-    finally:
-        logger.remove(handle)
-    assert proof.stop_id == "own-1"
-    assert _shadow_events(sink) == 1
+    assert prove_cli_turns(tmp_path, WORKSPACE, SESSION, since=0) == ()
 
 
 def _absorbed_rows(key: str) -> list[dict[str, object]]:
@@ -157,14 +132,13 @@ def test_an_input_the_cli_joined_to_its_own_turn_is_proved_from_that_turn(
     proof = prove_absorbed_turn(tmp_path, WORKSPACE, SESSION, "joined", floor=floor)
 
     assert (proof.origin, proof.input_keys) == ("harness", ("joined",))
-    assert proof.turn_id == harness_turn_id(SESSION, floor.offset)
+    assert proof.turn_id == cli_turn_id(SESSION, str(rows[opening]["promptId"]))
     assert proof.stop_id == rows[-1]["uuid"], "the closing message's text row closes the span"
     assert read_host_reply(tmp_path, WORKSPACE, proof) == "INTERLEAVED"
 
 
 def test_the_cli_s_own_turn_closes_with_its_closing_message_s_last_block(tmp_path: Path) -> None:
-    _ = _record(tmp_path, _row("assistant", "out-0", "ready"))
-    floor = _floor(tmp_path)
+    _ = _record(tmp_path, _row("assistant", "out-0", "ready"), _notification("note-1", "p-own"))
     text = _row("assistant", "own-text", "done")
     block = {"type": "thinking", "thinking": ""}
     thinking = _row("assistant", "own-think", "") | {
@@ -173,7 +147,7 @@ def test_the_cli_s_own_turn_closes_with_its_closing_message_s_last_block(tmp_pat
     }
     _ = _record(tmp_path, thinking, text)
 
-    proof = prove_harness_turn(tmp_path, WORKSPACE, SESSION, floor=floor)
+    (proof,) = prove_cli_turns(tmp_path, WORKSPACE, SESSION, since=0)
 
     assert proof.stop_id == "own-text"
     assert read_host_reply(tmp_path, WORKSPACE, proof) == "done"
