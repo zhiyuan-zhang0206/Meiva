@@ -72,7 +72,6 @@ from .interactions.operator_contracts import (
     OperatorCancelTurn,
     OperatorHistory,
     OperatorReadTurn,
-    OperatorReconcileTurn,
     OperatorResolveAlias,
     OperatorScopedWatch,
     OperatorSubmit,
@@ -89,10 +88,10 @@ from .interactions.prior_timeline import (
 )
 from .interactions.questions import HostQuestions, apply_operator_questions
 from .interactions.quote_admission import valid_host_quote
+from .interactions.settle_route import reconcile_route, settle_route
 from .interactions.steps import HostSteps, apply_operator_steps
 from .interactions.timeline_turn import (
     SenderLookup,
-    reconcile_operator_turn,
     render_timeline_entries,
     render_turn,
 )
@@ -241,7 +240,20 @@ class LocalRoutes:
             ),
         }
         if self.prove_reconciliation is not None or self.interrupt_reconciliation is not None:
-            routes["POST", "/host-local/reconcile"] = _errors(self.reconcile_turn)
+            routes["POST", "/host-local/reconcile"] = _errors(
+                partial(
+                    reconcile_route,
+                    self.turns,
+                    self.agents,
+                    self.require_agent,
+                    self.local_principal.value,
+                    self.prove_reconciliation,
+                    self.interrupt_reconciliation,
+                )
+            )
+        routes["POST", "/host-local/settle"] = _errors(
+            partial(settle_route, self.turns, self.require_agent)
+        )
         if delivery is not None:
             routes["POST", "/host-local/send"] = _errors(partial(self.send, delivery=delivery))
         return routes
@@ -545,19 +557,6 @@ class LocalRoutes:
         response = await render_turn(self.turns, agent, turn)
         status = 503 if response.get("reply_unavailable") else 200
         return _json(status, response)
-
-    async def reconcile_turn(self, body: bytes) -> JSONAnswer:
-        query = OperatorReconcileTurn.model_validate_json(body)
-        agent = self.require_agent(query.agent)
-        return await reconcile_operator_turn(
-            self.turns,
-            self.agents[agent],
-            agent,
-            self.local_principal.value,
-            query,
-            prove=self.prove_reconciliation,
-            interrupt=self.interrupt_reconciliation,
-        )
 
     async def cancel_turn(self, body: bytes) -> JSONAnswer:
         return self._commit_cancel(OperatorCancelTurn.model_validate_json(body))

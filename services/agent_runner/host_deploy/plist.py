@@ -36,6 +36,9 @@ SIDECAR_MODULES: Final[dict[str, str]] = {
     "browser": "services.desktop.browser.daemon",
     "browser-mcp": "services.desktop.browser.mcp_daemon",
     "computer-mcp": "services.desktop.computer.mcp_daemon",
+    "embeddinggemma": "services.derived.embeddinggemma.daemon",
+    "memory-indexer": "services.derived.memory_indexer.daemon",
+    "memory-search": "services.derived.memory_search.daemon",
     "pty-sessions": "services.agent_runner.pty_sessions.daemon",
 }
 
@@ -394,6 +397,23 @@ MANAGED_SERVICES: Final[tuple[ManagedService, ...]] = (
     ManagedService("browser", ("services/desktop/browser/", *_SHARED_BACKEND)),
     ManagedService("browser-mcp", ("services/desktop/browser/", *_SHARED_BACKEND)),
     ManagedService("computer-mcp", ("services/desktop/computer/", *_SHARED_BACKEND)),
+    ManagedService("embeddinggemma", ("services/derived/embeddinggemma/", *_SHARED_BACKEND)),
+    # meiva:note
+    # The memory indexer and search service import the embedding provider modules, so a change
+    # there restarts them too.
+    ManagedService(
+        "memory-indexer",
+        ("services/derived/memory_indexer/", "services/derived/embeddinggemma/", *_SHARED_BACKEND),
+    ),
+    ManagedService(
+        "memory-search",
+        (
+            "services/derived/memory_search/",
+            "services/derived/memory_indexer/embeddings/",
+            "services/derived/embeddinggemma/",
+            *_SHARED_BACKEND,
+        ),
+    ),
     ManagedService("pty-sessions", ("services/agent_runner/pty_sessions/", *_SHARED_BACKEND)),
 )
 

@@ -42,8 +42,8 @@ from .interactions.activity import (
     run_initial_usage_sync,
 )
 from .interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
-from .interactions.external_mcp_ops import HostDeliverFn
 from .interactions.host_shells import HostShells
+from .interactions.mcp_ops.external_mcp_ops import HostDeliverFn, semantic_memory
 from .interactions.questions import HostQuestions
 from .interactions.runtime_overrides import (
     RUNTIME_PATH,
@@ -532,6 +532,7 @@ async def _run_live_services(
             memory_root=vault_memory_root(home, process.user_home),
             memory_search_uri=config.memory_search_uri,
         )
+        mcp_bridge.memory_semantic = semantic_memory(process.environ, config.memory_search_uri)
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         if sdk is not None:
             sdk.register_external_bridge(mcp_bridge)
@@ -587,6 +588,7 @@ async def _run_live_services(
             operator_activity,
             exchange=None if peer is None else peer.exchange,
             now=process.clock.now,
+            external_rows=partial(mcp_bridge.list_node_roster, live=True),
         )
 
         async def read_usage(raw: bytes) -> tuple[int, bytes, str]:

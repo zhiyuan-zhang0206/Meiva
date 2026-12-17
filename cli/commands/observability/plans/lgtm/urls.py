@@ -76,8 +76,10 @@ def alerts_webhook(
             or gateway.fragment
         ):
             raise ValueError("Grafana alert webhook requires a credential-free gateway base URL")
-    else:
+    elif machine_host.strip():
         base = f"http://{host_port(machine_host, gateway_port)}"
+    else:
+        return AlertWebhook(f"http://127.0.0.1:{gateway_port}/api/alerts", None)
     notice = (
         "lgtm native: alert webhook will point at the gateway's reachable "
         f"address {base} — this presumes a REMOTE observatory "

@@ -49,6 +49,7 @@ from .launchd import (
     graceful_restart_launchd_service,
     is_launchd_service_running,
 )
+from .meiva_entry import point_path_entry
 from .node_deploy import (
     HttpPost,
     count_running_turns,
@@ -280,6 +281,10 @@ class _Activation:
         if prior is not None:
             atomic_symlink(layout.previous_link, prior)
         atomic_symlink(layout.current_link, release_dir)
+        try:
+            _ = point_path_entry(Path(spec.user_home), layout.current_link)
+        except OSError:
+            _log.warning("Could not point the PATH meiva entry at current", exc_info=True)
         try:
             extra.update(self.verify(restarted, installed))
             status, message = "active", f"Activated release {spec.release_id}"

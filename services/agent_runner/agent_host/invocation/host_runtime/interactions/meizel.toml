@@ -1,10 +1,10 @@
-exports = ["activity.py", "external_http.py", "external_mcp_bridge.py", "external_mcp_ops.py", "file_routes.py", "operator_contracts.py", "host_shells.py", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides.py", "sdk_contracts.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
+exports = ["activity.py", "external_http.py", "external_mcp_bridge.py", "mcp_ops", "file_routes.py", "operator_contracts.py", "host_shells.py", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides.py", "sdk_contracts.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
 
 [uses]
 "activity.py" = ["runtime_overrides.py", "usage_ledger.py"]
-"external_host_state.py" = ["external_http.py", "external_mcp_ops.py", "quote_admission.py"]
+"external_host_state.py" = ["external_http.py", "mcp_ops", "quote_admission.py"]
 "external_http.py" = ["operator_contracts.py", "quote_admission.py"]
-"external_mcp_bridge.py" = ["external_host_state.py", "external_http.py", "external_mcp_ops.py", "external_oauth.py", "quote_admission.py"]
+"external_mcp_bridge.py" = ["external_host_state.py", "external_http.py", "mcp_ops", "quote_admission.py"]
 "file_routes.py" = ["linked_reply.py", "operator_contracts.py", "quote_admission.py"]
 "prior_timeline.py" = ["operator_contracts.py"]
 "questions.py" = ["operator_contracts.py"]

@@ -31,6 +31,7 @@ from services.agent_runner.host_deploy.git_store import (
     release_ref,
     stage_controller_git_bundles,
 )
+from services.agent_runner.host_deploy.meiva_entry import LAUNCHER
 from services.agent_runner.host_deploy.plist import (
     SIDECAR_MODULES,
     render_sidecar_plist,
@@ -40,6 +41,7 @@ from services.agent_runner.host_deploy.plist import (
 from .fleet_config import FleetHostTarget, load_fleet_config
 
 SIDECAR_HEALTH_PORT: Final[int] = 18281
+_DRAIN_REFUSED: Final[int] = 6
 _HERE: Final[Path] = Path(__file__).resolve().parent
 
 _POOLS_PY: Final[str] = """\
@@ -57,6 +59,37 @@ ensure_shared_node_modules(home, rel, **kw)
 ensure_web_build(home, rel, **kw)
 """
 
+# Exit codes: 0 drained, 3 still running on a host that will settle them on SIGTERM, 6 still running
+# on a host that cannot (no quiesce route), anything else: host unreachable.
+_DRAIN_PY: Final[str] = """\
+import json, sys, time, urllib.error, urllib.request
+from pathlib import Path
+from services.agent_runner.agent_host.invocation.host_runtime.config import (
+    read_config, read_local_token)
+from services.agent_runner.host_deploy.contracts import resolve_host_config_path
+from services.agent_runner.host_deploy.node_deploy import count_running_turns
+home, wait = Path(sys.argv[1]), float(sys.argv[2])
+config = resolve_host_config_path(home)
+cfg = read_config(config, home=home)
+head = {"Authorization": "Bearer " + read_local_token(cfg.local_token_file, home=home)}
+req = urllib.request.Request(
+    f"http://127.0.0.1:{cfg.port}/host-local/quiesce",
+    json.dumps({"timeout_s": wait}).encode(), head)
+try:
+    body = json.load(urllib.request.urlopen(req, timeout=wait + 10))
+except urllib.error.HTTPError as err:
+    if err.code != 404:
+        sys.exit(5)
+    end = time.monotonic() + wait
+    while count_running_turns(home, config) > 0 and time.monotonic() < end:
+        time.sleep(1)
+    sys.exit(6 if count_running_turns(home, config) > 0 else 0)
+except OSError:
+    sys.exit(5)
+print(json.dumps(body))
+sys.exit(0 if body.get("drained") else 3)
+"""
+
 _MATERIALIZE_SH: Final[str] = """\
 set -eu
 H={home}; R={rid}; REF={ref}; G="$H/deploy.git"
@@ -72,30 +105,51 @@ H={home}; R={rid}; S={stage}; A={agents}; U=$(id -u); B="$H/state/backups/cutove
 OUT="$H/state/deploy-runs/cutover-$R.json"; mkdir -p "$H/state/deploy-runs" "$B" "$H/bin"
 finish() {{ printf '{{"ok":%s,"release_id":"%s","detail":"%s"}}\\n' "$1" "$R" "$2" > "$OUT"; \
 [ "$1" = true ]; exit $?; }}
-reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true
-  launchctl bootstrap "gui/$U" "$A/$1.plist" && launchctl kickstart -k "gui/$U/$1"; }}
+boot() {{ for _ in 1 2 3 4 5; do launchctl bootstrap "gui/$U" "$A/$1.plist" && break; sleep 1; done
+  launchctl kickstart -k "gui/$U/$1"; }}
+reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true; sleep 1; boot "$1"; }}
+restart_host() {{
+  pid=$(launchctl list | awk -v l={host_label} '$3==l && $1!="-" {{print $1}}')
+  if [ -n "$pid" ]; then launchctl kill SIGTERM "gui/$U/{host_label}"
+    for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    kill -0 "$pid" 2>/dev/null && launchctl kickstart -k "gui/$U/{host_label}"
+  fi
+  launchctl kickstart "gui/$U/{host_label}" >/dev/null 2>&1 || true; }}
+restart() {{ if launchctl print "gui/$U/$1" >/dev/null 2>&1; then launchctl kickstart -k "gui/$U/$1"
+  else boot "$1"; fi; }}
 BB="$H/state/backups/cutover-$R/bin"; mkdir -p "$BB"
 for f in {backup_files}; do [ -f "$A/$f" ] && cp -p "$A/$f" "$B/$f"; done
 for e in node_entry.py web_entry.py; do [ -f "$H/bin/$e" ] && cp -p "$H/bin/$e" "$BB/$e"; done
 NEWF=""; for f in {install_files}; do [ -f "$A/$f" ] || NEWF="$NEWF $f"; done
-[ -d "$H/current" ] && [ ! -L "$H/current" ] && finish false "current is a real directory"
+[ -d "$H/current" ] && [ ! -L "$H/current" ] && {{ restart_host; finish false "current is a real directory"; }}
 OLD=$(readlink "$H/current" 2>/dev/null || true); OLD_PREV=$(readlink "$H/previous" 2>/dev/null || true)
 flip() {{ ln -sfn "$2" "$H/$1.new" && mv -f -h "$H/$1.new" "$H/$1"; }}
 rollback() {{
   [ -n "$OLD" ] && flip current "$OLD"; [ -n "$OLD_PREV" ] && flip previous "$OLD_PREV"
   for e in node_entry.py web_entry.py; do [ -f "$BB/$e" ] && cp -p "$BB/$e" "$H/bin/$e"; done
   for f in $NEWF; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; rm -f "$A/$f"; done
-  for f in {backup_files}; do [ -f "$B/$f" ] && cp -p "$B/$f" "$A/$f" && reload "${{f%.plist}}"; done
-  launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
+  RESTORED=" "
+  for f in {backup_files}; do
+    [ -f "$B/$f" ] && cp -p "$B/$f" "$A/$f" && reload "${{f%.plist}}" && RESTORED="$RESTORED${{f%.plist}} "
+  done
+  for l in {reload_labels}; do
+    case "$RESTORED" in *" $l "*) ;; *) [ -f "$A/$l.plist" ] && restart "$l";; esac
+  done
+  restart_host
 }}
 install -m 755 "$S/node_entry.py" "$S/web_entry.py" "$H/bin/"
 [ -n "$OLD" ] && flip previous "$OLD"
 flip current "releases/$R"
+UH={user_home}
+{{ mkdir -p "$UH/.local/bin" && ln -sfn "$H/current/bin/meiva" "$UH/.local/bin/meiva.new" \
+&& mv -f -h "$UH/.local/bin/meiva.new" "$UH/.local/bin/meiva"; }} || true
 for f in {retired_files}; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; \
 rm -f "$A/$f"; done
 for f in {install_files}; do cp "$S/plists/$f" "$A/$f"; done
-for l in {reload_labels}; do reload "$l"; done
-launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
+for l in {reload_labels}; do
+  case " {install_labels} " in *" $l "*) reload "$l";; *) restart "$l";; esac
+done
+restart_host
 ok=false
 for _ in $(seq 1 {tries}); do
   curl -fsS "http://127.0.0.1:{sidecar_port}/healthz" >/dev/null 2>&1 \
@@ -338,6 +392,22 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
     return installs
 
 
+def _drain_host(ops: Ops, target: FleetHostTarget, release: str) -> int:
+    """Quiesce the running host and wait for its turns; refuse when they could not be settled."""
+    q, wait = shlex.quote, target.drain_timeout_s
+    py = f"PYTHONPATH={q(release)} {release}/.venv/bin/python"
+    rc, out = ops.sh(
+        f"cd {q(release)} && MEIVA_CONFIG_FETCH=skip {py} -c {q(_DRAIN_PY)} "
+        f"{q(target.host_home)} {wait}"
+    )
+    if rc == _DRAIN_REFUSED:
+        raise RuntimeError(
+            "host has running turns and no quiesce route; nothing was changed: "
+            + out.decode(errors="replace")[-200:]
+        )
+    return rc
+
+
 def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> None:
     q, h = shlex.quote, target.host_home
     release, py = f"{h}/releases/{rid}", shlex.quote(target.python_bin)
@@ -376,6 +446,8 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
     )
     for what, cmd in steps:
         ops.require(f"cd {q(release)} && {cmd}", what)
+    ops.write(f"{release}/bin/meiva", LAUNCHER.encode())
+    ops.require(f"chmod 755 {q(release)}/bin/meiva", "meiva entry")
 
 
 def _cutover_script(
@@ -385,18 +457,21 @@ def _cutover_script(
     agents: str,
     sha: str,
     rid: str,
+    user_home: str,
 ) -> str:
     q, h = shlex.quote, target.host_home
     retired = [name for c in plan.sidecars for name in c.retire]
     reloads = [c.new_label for c in plan.sidecars] + ([plan.web_label] if plan.web_label else [])
     return _CUTOVER_SH.format(
         home=q(h),
+        user_home=q(user_home),
         rid=q(rid),
         stage=q(f"{h}/state/deploy-staging/cutover-{rid}"),
         agents=q(agents),
         backup_files=" ".join(q(n) for n in [*installs, *retired]),
         retired_files=" ".join(q(n) for n in retired),
         install_files=" ".join(q(n) for n in installs),
+        install_labels=" ".join(n.removesuffix(".plist") for n in installs),
         reload_labels=" ".join(q(n) for n in reloads),
         host_label=q(target.host_label),
         tries=max(1, int(target.health_timeout_s / 2)),
@@ -405,7 +480,7 @@ def _cutover_script(
         web_check=(
             ""
             if target.web_label is None
-            else "  && [ \"$(curl -s -o /dev/null -w '%{{http_code}}' "
+            else "  && [ \"$(curl -s -o /dev/null -w '%{http_code}' "
             f'http://127.0.0.1:{target.web_port}/login)" = 200 ] \\\n'
         ),
         sha=q(sha),
@@ -425,9 +500,12 @@ def apply_target(
     h, stage = target.host_home, f"{target.host_home}/state/deploy-staging/cutover-{rid}"
     installs = _stage(ops, plan, stage, bundle)
     _build_release(ops, target, stage, rid)
-    agents = f"{ops.user_home()}/Library/LaunchAgents"
+    drain_code = _drain_host(ops, target, f"{target.host_home}/releases/{rid}")
+    user_home = ops.user_home()
+    agents = f"{user_home}/Library/LaunchAgents"
     script_path = f"{stage}/cutover.sh"
-    ops.write(script_path, _cutover_script(target, plan, list(installs), agents, sha, rid).encode())
+    script = _cutover_script(target, plan, list(installs), agents, sha, rid, user_home)
+    ops.write(script_path, script.encode())
     outcome = f"{h}/state/deploy-runs/cutover-{rid}.json"
     if detached_local and target.ssh_target is None:
         _ = subprocess.Popen(  # noqa: S603
@@ -437,10 +515,15 @@ def apply_target(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        return {"detached": True, "outcome_path": outcome}
+        return {"detached": True, "outcome_path": outcome, "drain_exit": drain_code}
     rc, _out = ops.sh(f"sh {shlex.quote(script_path)}")
     raw = ops.read(outcome)
-    return {"detached": False, "ok": rc == 0, "outcome": raw.decode() if raw else None}
+    return {
+        "detached": False,
+        "ok": rc == 0,
+        "drain_exit": drain_code,
+        "outcome": raw.decode() if raw else None,
+    }
 
 
 def run_cutover(

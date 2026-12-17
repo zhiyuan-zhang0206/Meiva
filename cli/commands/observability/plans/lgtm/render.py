@@ -22,6 +22,7 @@ from cli.commands.observability.plans.url_parts import UrlParts
 
 __all__ = [
     "CONFIG_TEMPLATES",
+    "FALLBACK_ALERTS_WEBHOOK_URL",
     "NativeRenderValues",
     "ReadSurface",
     "env_divergences",
@@ -68,7 +69,14 @@ class NativeRenderValues:
     grafana_port: int
 
 
+# meiva:note
+# Grafana refuses to provision a webhook contact point whose url is empty, and then restarts in a
+# loop. An unset webhook URL therefore renders as the loopback gateway receiver, never as "".
+FALLBACK_ALERTS_WEBHOOK_URL = "http://127.0.0.1:8000/api/alerts"
+
+
 def _substitutions(values: NativeRenderValues) -> dict[str, str]:
+    webhook_url = values.alerts_webhook_url.strip() or FALLBACK_ALERTS_WEBHOOK_URL
     return {
         "MEIVA_HOME": values.meiva_home,
         "LGTM_STORAGE_DIR": values.storage_dir,
@@ -85,7 +93,7 @@ def _substitutions(values: NativeRenderValues) -> dict[str, str]:
         "TEMPO_DATA_PATH": json.dumps(f"{values.storage_dir}/tempo", ensure_ascii=False)[1:-1],
         "LOKI_URL": values.loki_url,
         "PROMETHEUS_URL": values.prometheus_url,
-        "ALERTS_WEBHOOK_URL": shlex.quote(values.alerts_webhook_url),
+        "ALERTS_WEBHOOK_URL": shlex.quote(webhook_url),
         "ALERTS_WEBHOOK_TOKEN": shlex.quote(values.alerts_webhook_token),
         "REPO": values.repo,
         "lgtm_grafana_listen_host": values.grafana_listen_host,

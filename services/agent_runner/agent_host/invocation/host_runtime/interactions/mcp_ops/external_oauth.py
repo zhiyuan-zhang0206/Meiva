@@ -6,7 +6,7 @@ from sqlite3 import Connection
 
 from services.agent_runner.external_mcp import OAuthClientInfo
 
-from ..host_db import ExternalAgentStore
+from ...host_db import ExternalAgentStore
 
 
 class HostOAuthMixin:

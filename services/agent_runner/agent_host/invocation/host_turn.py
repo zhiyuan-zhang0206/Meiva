@@ -223,7 +223,7 @@ class HostTurnExecutor:
                 del self._executions[agent]
                 if self.on_turn_finished is not None:
                     self.on_turn_finished()
-        settled = self._settle(agent, running, terminal, steering)
+        settled = self._settle(agent, running, terminal, steering, execution)
         emit_turn(self.writes.node.local_node, agent, turn_input, settled, started, self.now())
         await self._observe_activity(agent, settled)
         self._notify_timeline(agent, running.generation)
@@ -234,7 +234,6 @@ class HostTurnExecutor:
         return len(self._executions)
 
     def cancel_for_shutdown(self) -> None:
-        """Interrupt every running turn so it settles as FAILED/INTERRUPTED, not left running."""
         for execution in tuple(self._executions.values()):
             execution.shutdown_cancelling = True
             _ = execution.task.cancel()
@@ -308,8 +307,7 @@ class HostTurnExecutor:
         return record
 
     def signal_cancel(self, agent: UUID, record: HostTurnRecord) -> None:
-        execution = self._executions.get(agent)
-        if execution is not None:
+        if (execution := self._executions.get(agent)) is not None:
             execution.signal_cancel(record)
 
     def interrupt_with_reason(
@@ -386,7 +384,7 @@ class HostTurnExecutor:
                     status=HostTurnStatus.RECONCILIATION_REQUIRED,
                     failure_reason=HostTurnFailure.DAEMON_RESTART,
                 ),
-                self._finish,
+                self.finish,
             )
         if self.observe_activity is not None:
             self.observe_activity(agent, recovered)
@@ -432,7 +430,7 @@ class HostTurnExecutor:
                 )
             )
             settled = finish_steered_group(
-                conn, current, terminal, self._finish, settle_unconfirmed_interrupted=True
+                conn, current, terminal, self.finish, settle_unconfirmed_interrupted=True
             )
         if self.observe_activity is not None:
             self.observe_activity(agent, settled)
@@ -474,7 +472,7 @@ class HostTurnExecutor:
                 terminal = replace(
                     current, status=HostTurnStatus.COMPLETED, result=result, failure_reason=None
                 )
-            settled = finish_steered_group(conn, current, terminal, self._finish)
+            settled = finish_steered_group(conn, current, terminal, self.finish)
         self.record_external_settlement(agent, settled)
         return settled
 
@@ -677,6 +675,7 @@ class HostTurnExecutor:
         running: HostTurnRecord,
         terminal: HostTurnRecord,
         steering: HostChatSteering | None,
+        execution: _TurnExecution,
     ) -> HostTurnRecord:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if state.placement.generation != running.generation:
@@ -700,8 +699,9 @@ class HostTurnExecutor:
                 conn,
                 running,
                 terminal,
-                self._finish,
+                self.finish,
                 None if steering is None else steering.results,
+                settle_unconfirmed_interrupted=execution.shutdown_cancelling,
             )
 
     def _steering(
@@ -767,9 +767,9 @@ class HostTurnExecutor:
             raise ValueError("Native checkpoint requires a Native turn result")
         claim = require_running_claim(conn, request)
         terminal = replace(claim, status=HostTurnStatus.COMPLETED, result=result)
-        _ = self._finish(conn, claim, terminal)
+        _ = self.finish(conn, claim, terminal)
 
-    def _finish(
+    def finish(
         self, conn: Connection, claim: HostTurnRecord, record: HostTurnRecord
     ) -> HostTurnRecord:
         now = self.now()
