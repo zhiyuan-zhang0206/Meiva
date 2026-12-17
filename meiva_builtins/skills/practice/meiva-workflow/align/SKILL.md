@@ -1,17 +1,41 @@
 ---
 name: align
-description: "Aligns intent and calibrates human and agent understanding against evidence. Use when an unresolved preference, assumption, or knowledge gap changes the work."
+description: "Aligns the agent's model of human intent and ambition, and both parties' models of reality, with their ground truth. Use when an unresolved purpose, preference, assumption, or knowledge gap changes the work."
 ---
 
-# Align — Intent, Understanding, and Reality
+# Align — Intent and Reality
 
-Align has three responsibilities:
+Align means aligning mental models, against two different truths. Keep them
+separate so neither swallows the other.
 
-| Relationship | What can need correction | What helps |
-|---|---|---|
-| Agent and human intent | A misunderstood purpose, preference, trade-off, or authority boundary | Existing instructions, a concrete choice, or a brief clarification |
-| Human understanding and reality | An incomplete or mistaken model of the problem or system | Inspectable observations, contrasts, counterexamples, and experience |
-| Agent understanding and reality | An unsupported assumption, stale knowledge, or mistaken interpretation | Direct investigation, independent evidence, and testing a prediction |
+| Target | Compared with | Authoritative source | What helps |
+|---|---|---|---|
+| 1. The agent's belief about human intent | Actual human intent | The human | Existing instructions, a concrete choice, or a brief clarification |
+| 2. The human's and the agent's beliefs about reality | Actual reality, and each other | Primary observations, not agreement | Inspectable observations, contrasts, counterexamples, direct investigation, and testing a prediction |
+
+## Target 1: Intent
+
+The ground truth lives in the human: the underlying purpose (why), the ambition
+and appetite for change (for example, a minimal local adjustment versus a deeper
+structural redesign), value trade-offs and priorities, and authority boundaries.
+When a request leaves purpose or ambition open and plausible interpretations lead
+to very different plans, silently guessing one end of that spectrum closes
+planning around an unconfirmed target.
+
+Infer what existing context already settles. When an unresolved intent or
+ambition fork would materially change the approach, surface that choice
+explicitly (contrasting the main options with a grounded recommendation where
+useful) instead of silently picking a default.
+
+## Target 2: Reality and the Plan
+
+Reality and primary observations are the ground truth; neither human agreement nor
+agent confidence establishes a fact. Inside Plan <-> Review Plan and
+Execute <-> Evaluate, the agent first aligns its own model with reality through
+primary records, cheap probes, and critique. At Align on the Plan, which gates
+Plan -> Execute on consequential work, and throughout calibration, it brings
+inspectable evidence, contrasts, and the converged mechanism so that both human
+and agent models are corrected against reality before execution.
 
 Calibration is part of Align throughout the work. There is no separate
 Calibrate stage to finish first. The objective is enough shared understanding
@@ -21,8 +45,8 @@ Use [Understanding Loop](references/understanding-loop.md) when the human
 should finish able to predict, explain and judge the subject themselves; it
 sets that depth target and the shape of each evidence segment.
 
-Human preferences and permission are authoritative within the task; factual
-beliefs are claims to investigate. Evidence can challenge "this cannot be done
+Human preferences, ambition, and permission are authoritative within the task;
+factual beliefs are claims to investigate. Evidence can challenge "this cannot be done
 locally" without overruling "these records must stay on this device." Human agreement
 and agreement among agents do not establish a fact.
 
@@ -43,6 +67,15 @@ Ask human-only choices directly. When a question is needed, explain what
 depends on it and offer a supported recommendation. Present a real trade-off,
 not a leading question designed to obtain agreement. Existing authorization
 persists; a written alignment note creates no new approval gate.
+
+## Align on the Plan
+
+For consequential or non-trivial work, Align is the human-agent checkpoint between
+a converged Plan (after the agent's own Plan <-> Review Plan loop) and Execute.
+Bring the converged mechanism and its evidence rather than a raw first draft, and
+offer scope and tempo calibration in both directions, including slowing down or
+widening scope when an upstream change pays off, rather than pressing toward
+execution. Settled atomic tasks need no such checkpoint.
 
 ## Spend Attention Where Understanding Can Change
 

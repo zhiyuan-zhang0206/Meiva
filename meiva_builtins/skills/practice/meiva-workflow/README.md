@@ -24,12 +24,16 @@ the agent. Existing consent is not reopened at phase boundaries.
 ## Guides and composition
 
 The nested guides are `capability-timescale`, `align`, `define-goal`, `plan`, and `evaluate`.
-`align` owns alignment with human intent and calibration of human and agent
-understanding against reality. `evaluate` owns evidence selection, human trace
+`align` owns alignment of mental models against two distinct truths: the agent's belief about human intent (purpose, ambition, priorities, authority) and both parties' beliefs about reality. `evaluate` owns evidence selection, human trace
 review, judge calibration, comparisons, and feedback into both understanding
 and the work. It separates discovery samples from measurement samples and
 requires evidence beyond confidence or agreement to claim improved understanding.
-These capabilities interleave; they are not sequential approval stages.
+These capabilities interleave; they are not sequential approval stages. The work
+lifecycle is Plan (with an internal Plan <-> Review Plan loop) -> Execute <-> Evaluate
+-> Review; Align is an orthogonal human-agent checkpoint, most visible on the
+converged Plan before Execute for consequential work. Stage heuristics (meta-question,
+bidirectional scope and tempo, collapse before optimizing, existing primitives,
+coupled measures, cheap probes, interruption closure) are cues, not a checklist.
 
 Tracer bullets are a general Workflow principle: start with a small real path
 through outcome and feedback when a critical assumption or integration is
@@ -76,7 +80,7 @@ results, handing off, or revising remaining work.
 ## Owners
 
 - [Workflow](SKILL.md) owns strategy and capability selection.
-- [Align](align/SKILL.md) owns three-way alignment, including calibration.
+- [Align](align/SKILL.md) owns alignment of intent and of reality, including calibration.
 - [Capability–Timescale](capability-timescale/SKILL.md) owns capability evidence and implications for feasible commitments and pace.
 - [Define Goal](define-goal/SKILL.md) owns outcomes and stopping conditions.
 - [Plan](plan/SKILL.md) owns explicit dependencies, coordination, and checkpoints.
