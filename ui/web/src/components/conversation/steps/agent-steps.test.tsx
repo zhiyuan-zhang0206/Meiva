@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { AgentStepsSnapshot, StepItem } from "@/lib/contracts/types";
 import { AgentStepsCard } from "./agent-steps";
@@ -56,10 +56,10 @@ describe("AgentStepsCard", () => {
     expect(screen.getByText(/Waiting for CI/)).toBeTruthy();
     const list = screen.getByTestId("agent-steps-list");
     expect(list.getAttribute("data-scrollable")).toBe("false");
-    expect(list.style.maxHeight).toBe("");
+    expect(screen.queryByTestId("agent-steps-viewport")).toBeNull();
   });
 
-  it("enables internal scrolling when steps exceed max_visible_items", () => {
+  it("enables internal scrolling when steps exceed max_visible_items", async () => {
     renderCard({
       steps: Array.from({ length: 8 }, (_, i) => makeStep(i + 1, i === 6 ? "in_progress" : "done")),
       updated_at: "2026-12-15T09:05:00Z",
@@ -67,6 +67,58 @@ describe("AgentStepsCard", () => {
     });
     const list = screen.getByTestId("agent-steps-list");
     expect(list.getAttribute("data-scrollable")).toBe("true");
-    expect(list.style.maxHeight).toBe("12rem");
+    const viewport = screen.getByTestId("agent-steps-viewport");
+    const area = viewport.closest<HTMLElement>('[data-slot="scroll-area"]');
+    expect(viewport.contains(list)).toBe(true);
+    expect(area?.style.getPropertyValue("--agent-steps-max-height")).toBe("12rem");
+
+    vi.useFakeTimers();
+    try {
+      const track = area?.querySelector('[data-slot="scroll-area-scrollbar"]');
+      expect(track?.getAttribute("data-visible")).toBe("false");
+      fireEvent.scroll(viewport);
+      expect(track?.getAttribute("data-visible")).toBe("true");
+      await act(() => vi.advanceTimersByTimeAsync(800));
+      expect(track?.getAttribute("data-visible")).toBe("false");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("can collapse and reopen without losing updates received while collapsed", () => {
+    const snapshot = { steps: [makeStep(1)], updated_at: null, max_visible_items: 6 };
+    const { rerender } = renderCard(snapshot);
+    const toggle = screen.getByRole("button", { name: "Progress steps" });
+    const panel = document.getElementById(toggle.getAttribute("aria-controls")!);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(panel?.hidden).toBe(true);
+    rerender(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <AgentStepsCard snapshot={{ ...snapshot, steps: [makeStep(1, "done"), makeStep(2)] }} />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByRole("list")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(panel?.hidden).toBe(false);
+    expect(screen.getByText("Step 1").closest("li")?.dataset.stepStatus).toBe("done");
+    expect(screen.getByText("Step 2")).toBeTruthy();
+  });
+
+  it("draws the working ring on the in-progress row inside the scrollable viewport", () => {
+    renderCard({
+      steps: Array.from({ length: 8 }, (_, i) => makeStep(i + 1, i === 6 ? "in_progress" : "done")),
+      updated_at: "2026-12-15T09:05:00Z",
+      max_visible_items: 6,
+    });
+    const viewport = screen.getByTestId("agent-steps-viewport");
+    const rings = screen.getAllByTestId("working-ring");
+    expect(rings).toHaveLength(1);
+    expect(viewport.contains(rings[0])).toBe(true);
+    expect(rings[0].closest("li")?.dataset.stepStatus).toBe("in_progress");
   });
 });
