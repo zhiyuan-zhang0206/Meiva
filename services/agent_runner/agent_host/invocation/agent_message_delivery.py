@@ -20,6 +20,7 @@ from base.agents.inbox.host_write import (
     PrincipalNotAuthorizedError,
     StaleHostRouteError,
     UnprovenFutureHostError,
+    machine_schedule_principal,
     request_digest,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
@@ -32,6 +33,7 @@ from base.host.boundary.untyped import object_of, object_sequence
 
 from .agent_message_wire import (
     INBOX_ACCEPT,
+    INBOX_ACCEPT_NODE,
     INBOX_ACK,
     MAX_AGENT_MESSAGE_BODY_BYTES,
     AckBody,
@@ -40,10 +42,16 @@ from .agent_message_wire import (
 )
 from .host_local import HostLocalWrites
 
+# The outbox of the node itself, in `host.db`: what a node schedule sends. Its messages carry the
+# principal `machine-schedule:<node>`, which a receiving host derives from the member that sent
+# the packet, never from the packet.
+NODE_OUTBOX = None
+type OutboxSource = UUID | None
+
 
 @dataclass(frozen=True, slots=True)
 class QueuedAgentMessage:
-    source: UUID
+    source: OutboxSource
     target: UUID
     operation_key: OperationKey
     receipt: DeliveryReceipt | None
@@ -51,12 +59,13 @@ class QueuedAgentMessage:
 
 @dataclass(frozen=True, slots=True)
 class AgentMessage:
-    source: UUID
+    source: OutboxSource
     target: UUID
     operation_key: OperationKey
     kind: str
     content: str
     payload_json: str | None
+    principal: OriginPrincipal
 
     def as_peer_inbound(self, generation: int) -> PeerInbound:
         return PeerInbound(
@@ -72,7 +81,7 @@ class AgentMessage:
         return InboundRequest(
             self.target,
             0,
-            OriginPrincipal(f"agent:{self.source}"),
+            self.principal,
             self.operation_key,
             self.kind,
             self.content,
@@ -162,7 +171,9 @@ def has_pending_messages(conn: Connection) -> bool:
     )
 
 
-def pending_batch(conn: Connection, source: UUID, *, limit: int) -> list[AgentMessage]:
+def pending_batch(
+    conn: Connection, source: OutboxSource, principal: OriginPrincipal, *, limit: int
+) -> list[AgentMessage]:
     rows = conn.execute(
         """
         SELECT operation_key, target, kind, content, payload_json, digest
@@ -171,7 +182,9 @@ def pending_batch(conn: Connection, source: UUID, *, limit: int) -> list[AgentMe
         """,
         (limit,),
     )
-    messages = [_pending_message(source, row) for row in object_sequence(rows.fetchall())]
+    messages = [
+        _pending_message(source, principal, row) for row in object_sequence(rows.fetchall())
+    ]
     if messages:
         _ = conn.executemany(
             """
@@ -203,7 +216,7 @@ def settle_message(
     return result.rowcount == 1
 
 
-def _pending_message(source: UUID, row: object) -> AgentMessage:
+def _pending_message(source: OutboxSource, principal: OriginPrincipal, row: object) -> AgentMessage:
     match row:
         case (
             str() as key,
@@ -214,7 +227,13 @@ def _pending_message(source: UUID, row: object) -> AgentMessage:
             str() as digest,
         ):
             message = AgentMessage(
-                source, parse_agent_uuid(target), OperationKey(key), kind, content, payload
+                source,
+                parse_agent_uuid(target),
+                OperationKey(key),
+                kind,
+                content,
+                payload,
+                principal,
             )
             if request_digest(message.request()) == digest:
                 return message
@@ -262,7 +281,7 @@ class AgentMessageBatch:
 @dataclass(frozen=True, slots=True)
 class AgentMessageDelivery:
     writes: HostLocalWrites
-    wake_outbox: Callable[[UUID], None] | None = None
+    wake_outbox: Callable[[OutboxSource], None] | None = None
     locator: AgentLocator | None = None
 
     def enqueue(
@@ -276,14 +295,38 @@ class AgentMessageDelivery:
         payload_json: str | None = None,
         authorize_source: Callable[[Connection, int], None] | None = None,
     ) -> QueuedAgentMessage:
+        agent = parse_agent_uuid(source)
         message = AgentMessage(
-            parse_agent_uuid(source),
+            agent,
             parse_agent_uuid(target),
             operation_key,
             kind,
             content,
             payload_json,
+            OriginPrincipal(f"agent:{agent}"),
         )
+        return self._enqueue(message, authorize_source)
+
+    def enqueue_from_node(
+        self, target: UUID, operation_key: OperationKey, content: str, *, kind: str = "chat"
+    ) -> QueuedAgentMessage:
+        """Queue a node schedule's message in the node outbox, for a local or remote Agent."""
+        message = AgentMessage(
+            NODE_OUTBOX,
+            parse_agent_uuid(target),
+            operation_key,
+            kind,
+            content,
+            None,
+            self._principal(NODE_OUTBOX),
+        )
+        return self._enqueue(message, None)
+
+    def _enqueue(
+        self,
+        message: AgentMessage,
+        authorize_source: Callable[[Connection, int], None] | None,
+    ) -> QueuedAgentMessage:
         _ = message.as_peer_inbound(MAX_SEQ).body()
         with self._source_transaction(message.source) as (conn, _, generation):
             if authorize_source is not None:
@@ -293,18 +336,25 @@ class AgentMessageDelivery:
             self.wake_outbox(queued.source)
         return queued
 
+    def _principal(self, source: OutboxSource) -> OriginPrincipal:
+        if source is None:
+            return machine_schedule_principal(self.writes.node.local_node)
+        return OriginPrincipal(f"agent:{source}")
+
     async def dispatch_pending(
-        self, source: UUID, exchange: PeerMessageExchange, *, limit: int = 32
+        self, source: OutboxSource, exchange: PeerMessageExchange, *, limit: int = 32
     ) -> int:
         return (await self.dispatch_batch(source, exchange, limit=limit)).settled
 
     async def dispatch_batch(
-        self, source: UUID, exchange: PeerMessageExchange, *, limit: int
+        self, source: OutboxSource, exchange: PeerMessageExchange, *, limit: int
     ) -> AgentMessageBatch:
         if type(limit) is not int or not 1 <= limit <= 256:
             raise ValueError("agent message dispatch limit must be between 1 and 256")
         try:
-            messages = await asyncio.to_thread(self._pending, parse_agent_uuid(source), limit)
+            messages = await asyncio.to_thread(
+                self._pending, None if source is None else parse_agent_uuid(source), limit
+            )
         except (AgentFrozenError, NotCurrentHostError):
             return AgentMessageBatch(0, 0)
         settled = 0
@@ -356,10 +406,17 @@ class AgentMessageDelivery:
         """Accept one message for an Agent this node hosts; the peer route admitted the sender."""
         if len(packet.body) > MAX_AGENT_MESSAGE_BODY_BYTES:
             raise PeerContractError("agent message exceeds the peer body limit")
-        if packet.action != INBOX_ACCEPT:
-            raise PeerContractError("agent message peer request has an unknown action")
         inbound = PeerInbound.model_validate_json(packet.body)
-        request = inbound.inbound(OriginPrincipal(f"agent:{parse_agent_uuid(packet.agent)}"))
+        if packet.action == INBOX_ACCEPT:
+            principal = OriginPrincipal(f"agent:{parse_agent_uuid(packet.agent)}")
+        elif packet.action == INBOX_ACCEPT_NODE:
+            # A node schedule of the member that sent the packet; it names the target as `agent`.
+            if str(packet.agent) != inbound.agent:
+                raise PeerContractError("node message packet names another target")
+            principal = machine_schedule_principal(packet.sender)
+        else:
+            raise PeerContractError("agent message peer request has an unknown action")
+        request = inbound.inbound(principal)
         if self.local_home(request.agent) is None:
             raise NotCurrentHostError("agent message recipient is not hosted on this node")
         receipt = self.writes.accept(request).receipt
@@ -373,20 +430,21 @@ class AgentMessageDelivery:
             self.writes.node.local_node, packet.sender, request.agent, INBOX_ACK, body
         )
 
-    def _pending(self, source: UUID, limit: int) -> list[AgentMessage]:
+    def _pending(self, source: OutboxSource, limit: int) -> list[AgentMessage]:
         with self._source_transaction(source, write=False) as (conn, _, _):
             if not has_pending_messages(conn):
                 return []
         with self._source_transaction(source) as (conn, _, _):
-            return pending_batch(conn, source, limit=limit)
+            return pending_batch(conn, source, self._principal(source), limit=limit)
 
     def _prepare(self, message: AgentMessage, home: AgentHome) -> AgentMessagePacket:
         with self._source_transaction(message.source, write=False) as (_, trust, _):
             _ = trust.require_active(home.node)
         body = message.as_peer_inbound(home.generation).body()
-        return AgentMessagePacket(
-            self.writes.node.local_node, home.node, message.source, INBOX_ACCEPT, body
-        )
+        local = self.writes.node.local_node
+        if message.source is None:
+            return AgentMessagePacket(local, home.node, message.target, INBOX_ACCEPT_NODE, body)
+        return AgentMessagePacket(local, home.node, message.source, INBOX_ACCEPT, body)
 
     def _settle_ack(
         self, message: AgentMessage, attempt: AgentMessagePacket, reply: AgentMessagePacket
@@ -420,8 +478,12 @@ class AgentMessageDelivery:
 
     @contextmanager
     def _source_transaction(
-        self, source: UUID, *, write: bool = True
+        self, source: OutboxSource, *, write: bool = True
     ) -> Generator[tuple[Connection, ClusterTrust, int]]:
+        if source is None:
+            with self._node_transaction(write=write) as found:
+                yield found
+            return
         with self.writes.node.commit_gate:
             trust = self.writes.read_membership_snapshot()
             database = self._database(source)
@@ -444,6 +506,21 @@ class AgentMessageDelivery:
                 if write:
                     install_outbox(conn)
                 yield conn, trust, state.placement.generation
+
+    @contextmanager
+    def _node_transaction(self, *, write: bool) -> Generator[tuple[Connection, ClusterTrust, int]]:
+        node = self.writes.node
+        with node.commit_gate:
+            trust = self.writes.read_membership_snapshot()
+            transaction = (
+                self._write(node.node_database)
+                if write
+                else read_transaction(node.node_database, timeout_s=node.timeout_s)
+            )
+            with transaction as conn:
+                if write:
+                    install_outbox(conn)
+                yield conn, trust, 0
 
     def _database(self, agent: UUID) -> Path:
         database = self.writes.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"

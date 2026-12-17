@@ -8,14 +8,16 @@ from datetime import datetime
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
-from uuid import UUID
 
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.native_process.loaded_commit import LoadedCommit
-from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
+from services.agent_runner.agent_host.invocation.agent_message_delivery import (
+    AgentMessageDelivery,
+    OutboxSource,
+)
 from services.agent_runner.agent_host.invocation.agent_message_http import (
     AGENT_MESSAGE_PEER_PATH,
     MAX_AGENT_MESSAGE_PACKET_BYTES,
@@ -85,7 +87,7 @@ async def start_peer_worker(
     home: Path,
     *,
     owner_uid: int,
-    wake_outbox: Callable[[UUID], None],
+    wake_outbox: Callable[[OutboxSource], None],
     timeout_s: float = 5.0,
     nonce: Callable[[], str] | None = None,
     clock: Callable[[], datetime] | None = None,

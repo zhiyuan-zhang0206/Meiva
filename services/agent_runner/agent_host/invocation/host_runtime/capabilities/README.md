@@ -55,10 +55,10 @@ and calls the service.
 
 - A schedule created over the socket belongs to the calling agent: it is an
   agent schedule in the caller's own `agent.db`, and the target defaults to the
-  caller. A `/mcp` caller has no agent of its own, so it names a local target and
-  the schedule is a node schedule in `host.db`. The engine fires both. A target
-  that is an external agent, or (for a node schedule) an agent another host runs,
-  is refused when the schedule is created.
+  caller. A `/mcp` caller has no agent of its own, so it names a target and the
+  schedule is a node schedule in `host.db`. The engine fires both, to a local or
+  a remote target. A target that is an external agent is refused when the
+  schedule is created.
 - A caller lists, reads and manages only its own scope: the calling agent's
   schedules over the socket, the node's over `/mcp`. `machine` may name only this
   host. Without a `timezone` a schedule takes the host's system zone, and creation

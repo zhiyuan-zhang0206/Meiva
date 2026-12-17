@@ -116,10 +116,12 @@ class HostScheduleDatabases:
 
 
 # meiva:note
-# Where a fire's message goes. An AgentSchedule enqueues into its owner's outbox, which delivers
-# to a local or remote agent. A NodeSchedule is accepted by the local target as
-# `machine-schedule:<node>`; a target another host serves is refused, so the schedule records
-# the refusal as its `last_error`.
+# Where a fire's message goes, on the path agent-to-agent messages take. An AgentSchedule
+# enqueues into its owner's outbox; a NodeSchedule (and a node schedule script's send) into the
+# node's own outbox in `host.db`, as `machine-schedule:<node>`. Either outbox delivers to a local
+# agent here or to the host that runs a remote one, once per operation key. A host without
+# message delivery (no peers and no managed agents) accepts a node message for a local agent
+# directly and refuses any other target, which the schedule records as its `last_error`.
 @dataclass(frozen=True, slots=True)
 class HostScheduleSink:
     writes: HostLocalWrites
@@ -131,12 +133,14 @@ class HostScheduleSink:
         _ = self.delivery.enqueue(owner, target, OperationKey(key), content, kind="chat")
 
     def from_node(self, target: UUID, key: str, content: str) -> None:
+        if self.delivery is not None:
+            _ = self.delivery.enqueue_from_node(target, OperationKey(key), content)
+            return
         node = self.writes.node.local_node
         _, route, _ = self.writes.read_route_snapshot(target)
         if route.host_node != node:
             raise NotCurrentHostError(
-                f"agent {target} is hosted on {route.host_node}; a node schedule only reaches "
-                f"agents on {node}"
+                f"agent {target} is hosted on {route.host_node}; this host has no peer delivery"
             )
         _ = self.writes.accept(
             InboundRequest(

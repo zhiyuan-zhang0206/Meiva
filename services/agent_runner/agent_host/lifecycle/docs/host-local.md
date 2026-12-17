@@ -789,13 +789,14 @@ schedule.
 
 - **Where schedules live.** An Agent's schedule is a row in that Agent's `agent.db`; it only sends
   a message from the Agent and travels with it. A node schedule is a row in `state/host.db`; it
-  sends a message to a local Agent as `machine-schedule:<node>` or runs a Python script. The
+  sends a message to any Agent as `machine-schedule:<node>` or runs a Python script. The
   engine is the only writer. The CLI, the web Schedules view, `/mcp` and `meiva.schedules` all
   call it.
 - **Firing.** A fire hands the message to its target, then advances the cursor. A catch-up after
   downtime fires one slot, not every missed one. A refused fire (a frozen or inactive target)
-  becomes the schedule's `last_error`; the next slot fires as usual. A node message reaches only
-  an Agent this host runs; a target another host runs is refused the same way.
+  becomes the schedule's `last_error`; the next slot fires as usual. A message goes through the
+  owner's outbox (the node outbox in `host.db` for a node schedule or a script's send), which
+  delivers it to the target's host, local or remote, once per slot.
 - **Scripts.** A node script runs with the interpreter that started the host, in
   `state/node-schedules/<id>/`, with the host's allowlisted schedule environment and `TZ` set to
   the schedule's zone (`MEIVA_SCHEDULE_ID` names the schedule). A run never outlives the host: a

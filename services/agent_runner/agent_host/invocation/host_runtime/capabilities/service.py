@@ -126,15 +126,13 @@ class HostCapabilityService:
     # meiva:note
     # An agent's schedule is stored in its own `agent.db` and delivers a message from the agent.
     # A caller with no `agent.db` (an `/mcp` identity) creates a node schedule, which delivers as
-    # `machine-schedule:<node>` and so only reaches an agent this host runs.
+    # `machine-schedule:<node>` through the node outbox to a local or remote agent.
     async def create_schedule(
         self, spec: ScheduleSpec, *, creator: UUID | None, external: str | None = None
     ) -> dict[str, object]:
         def run() -> dict[str, object]:
             require_local_machine(spec, self._local_node)
-            target = self._target_agent(
-                schedule_target(spec, creator), node_schedule=creator is None
-            )
+            target = self._target_agent(schedule_target(spec, creator))
             created_by = (
                 f"agent:{creator}"
                 if creator is not None
@@ -164,7 +162,7 @@ class HostCapabilityService:
             removed=removed,
         )
 
-    def _target_agent(self, target: int | str, *, node_schedule: bool) -> UUID:
+    def _target_agent(self, target: int | str) -> UUID:
         resolved = self._routing.resolve_target(target)
         if resolved is None:
             raise LookupError(f"Unknown target agent: {target}")
@@ -172,8 +170,6 @@ class HostCapabilityService:
             raise ValueError(  # noqa: TRY004 - a refused request, not a type fault
                 "an external agent cannot be the target of a schedule"
             )
-        if node_schedule and resolved not in self._local_agents:
-            raise ValueError("a node schedule only reaches an agent this host runs")
         return resolved
 
     async def list_schedules(self, caller: UUID | None) -> list[dict[str, object]]:

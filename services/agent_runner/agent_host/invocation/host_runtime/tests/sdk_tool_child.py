@@ -58,8 +58,8 @@ def main() -> None:
             action = line.strip()
             if action == "identity":
                 reply = str(client.identity().agent)
-            elif action == "schedule-send":
-                client.send_from_schedule(42, "tick")
+            elif action.startswith("schedule-send"):
+                client.send_from_schedule(43 if action.endswith("-remote") else 42, "tick")
                 reply = "accepted"
             elif action == "spawn-flexible":
                 reply = str(

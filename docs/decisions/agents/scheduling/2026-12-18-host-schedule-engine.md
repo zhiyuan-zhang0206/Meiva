@@ -43,8 +43,12 @@ constraints: the system timezone is the authority and a schedule carries its own
     with the agent and is fenced by the agent's custody gate.
   - A `NodeSchedule` lives in `host.db` and delivers a message or runs a script, either a
     release built-in or the script text stored on the row (an imported or operator-created script).
-  - A message fire is one commit in the owner's `agent.db`: the outbox row, under the key
-    `schedule:<owner>:<id>:<slot>`, and the cursor advance together.
+  - A message fire is an outbox row under the key `schedule:<owner>:<id>:<slot>`: an
+    `AgentSchedule` queues in its owner's outbox, a `NodeSchedule` (and a schedule script's
+    `send_message`) in the node outbox in `host.db`, as `machine-schedule:<node>`. Either outbox
+    delivers to the target's host, local or remote, once per key (2026-12-18 hotfix: a node
+    schedule first refused remote targets, which broke live schedules that message agents on
+    another host).
   - A refused or failed fire skips that slot and becomes the schedule's `last_error`; it is not
     retried and it never stops a schedule.
   - A schedule is enabled (with a next fire) or stopped. Deleting or cancelling removes the row,
