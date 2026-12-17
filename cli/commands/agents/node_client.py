@@ -47,6 +47,7 @@ class _Agent(TypedDict):
     harness: str
     node: str
     alias: NotRequired[LegacyAgentAlias]
+    display_to_user: NotRequired[bool]
 
 
 class _Roster(TypedDict):
@@ -82,7 +83,7 @@ class _Connection:
 @dataclass(frozen=True)
 class _ListOptions:
     query: str
-    limit: int
+    limit: int | None
 
 
 @dataclass(frozen=True)
@@ -184,10 +185,10 @@ def _usable_token(path: Path) -> Path | None:
 
 
 def _list(client: httpx.Client, opts: _ListOptions) -> None:
-    if not 1 <= opts.limit <= 200:
-        raise ValueError("Node agent list --limit must be between 1 and 200")
+    if opts.limit is not None and opts.limit < 1:
+        raise ValueError("Node agent list --limit must be at least 1")
     response = client.get(_AGENTS).raise_for_status()
-    print("alias\tuuid\tnode\tharness")
+    print("alias\tuuid\tnode\tharness\tvisible")
     roster = _ROSTER.validate_json(response.content, strict=True)
     rows = [
         (
@@ -195,13 +196,20 @@ def _list(client: httpx.Client, opts: _ListOptions) -> None:
             row["agent"],
             row["node"],
             row["harness"],
+            "yes" if row.get("display_to_user", True) else "no",
         )
         for row in roster["agents"]
     ]
     query = opts.query.casefold()
     selected = [row for row in rows if query in "\t".join(map(str, row)).casefold()]
-    for row in selected[: opts.limit]:
+    shown = selected if opts.limit is None else selected[: opts.limit]
+    for row in shown:
         print(*row, sep="\t")
+    if len(shown) < len(selected):
+        print(
+            f"{len(selected) - len(shown)} more agents; raise --limit or narrow --query",
+            file=sys.stderr,
+        )
 
 
 def _timeline(client: httpx.Client, opts: _TimelineOptions) -> None:

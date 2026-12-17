@@ -322,7 +322,7 @@ The Node gateway uses this token on its internal requests.
 
 | Route | Fields | Committed result |
 | --- | --- | --- |
-| `/host-local/roster` | Empty object | Active Agent UUIDs, owning node and placement generation, plus any configured local archive UUIDs |
+| `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number and visibility, plus any configured local archive UUIDs |
 | `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
 | `/host-local/cancel` | `agent`, decimal string `inbox_id`, optional `generation` pin | The target turn's status and durable `cancel_requested` flag |
@@ -333,6 +333,8 @@ The Node gateway uses this token on its internal requests.
 The roster is a best-effort discovery view. Agents without a readable local
 placement are omitted. Each returned placement reflects the committed state of
 that Agent when read, and operator commands resolve current custody independently.
+An Agent's number resolves on every operator route for the same set of Agents,
+so a hidden Codex worker answers to its number as it does to its UUID.
 
 The live Chat roster expands subagent activity with one signed membership
 snapshot per local batch. Each child contributes activity from its own committed
