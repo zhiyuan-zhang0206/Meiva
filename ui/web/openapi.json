@@ -339,28 +339,6 @@
         "title": "AdvanceChatSeen",
         "type": "object"
       },
-      "AdvancePublicationSeen": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "const": "advance_seen",
-            "title": "Action",
-            "type": "string"
-          },
-          "up_to_id": {
-            "maximum": 9223372036854775807,
-            "minimum": 1,
-            "title": "Up To Id",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "action",
-          "up_to_id"
-        ],
-        "title": "AdvancePublicationSeen",
-        "type": "object"
-      },
       "AgentAvailability": {
         "description": "Dispatch/admission evidence, never proof of first-message completion.",
         "properties": {
@@ -1866,27 +1844,6 @@
           "observed_revision"
         ],
         "title": "ClearChatUnread",
-        "type": "object"
-      },
-      "ClearPublicationUnread": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "const": "clear",
-            "title": "Action",
-            "type": "string"
-          },
-          "observed_revision": {
-            "pattern": "^[1-9][0-9]{0,18}$",
-            "title": "Observed Revision",
-            "type": "string"
-          }
-        },
-        "required": [
-          "action",
-          "observed_revision"
-        ],
-        "title": "ClearPublicationUnread",
         "type": "object"
       },
       "ClusterPanel": {
@@ -4370,36 +4327,6 @@
         "title": "MarkChatUnread",
         "type": "object"
       },
-      "MarkPublicationUnread": {
-        "additionalProperties": false,
-        "properties": {
-          "action": {
-            "const": "mark",
-            "title": "Action",
-            "type": "string"
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "title": "MarkPublicationUnread",
-        "type": "object"
-      },
-      "MarkSeen": {
-        "additionalProperties": false,
-        "properties": {
-          "up_to_id": {
-            "minimum": 1,
-            "title": "Up To Id",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "up_to_id"
-        ],
-        "title": "MarkSeen",
-        "type": "object"
-      },
       "MeivaWorker": {
         "properties": {
           "id": {
@@ -5090,57 +5017,6 @@
           "created_at"
         ],
         "title": "PendingInbound",
-        "type": "object"
-      },
-      "PublicationReadQueued": {
-        "properties": {
-          "state": {
-            "const": "queued",
-            "default": "queued",
-            "title": "State",
-            "type": "string"
-          },
-          "operation_key": {
-            "title": "Operation Key",
-            "type": "string"
-          }
-        },
-        "required": [
-          "operation_key"
-        ],
-        "title": "PublicationReadQueued",
-        "type": "object"
-      },
-      "PublicationReadResult": {
-        "properties": {
-          "state": {
-            "const": "applied",
-            "default": "applied",
-            "title": "State",
-            "type": "string"
-          },
-          "seen_id": {
-            "title": "Seen Id",
-            "type": "integer"
-          },
-          "manual_unread_revision": {
-            "anyOf": [
-              {
-                "pattern": "^[1-9][0-9]{0,18}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Manual Unread Revision"
-          }
-        },
-        "required": [
-          "seen_id",
-          "manual_unread_revision"
-        ],
-        "title": "PublicationReadResult",
         "type": "object"
       },
       "QuestionAnswer": {
@@ -7679,25 +7555,6 @@
         "title": "SdkCall",
         "type": "object"
       },
-      "SeenResult": {
-        "additionalProperties": false,
-        "properties": {
-          "seen_id": {
-            "title": "Seen Id",
-            "type": "integer"
-          },
-          "advanced": {
-            "title": "Advanced",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "seen_id",
-          "advanced"
-        ],
-        "title": "SeenResult",
-        "type": "object"
-      },
       "ServiceItem": {
         "description": "Online status of a single daemon.",
         "properties": {
@@ -9109,102 +8966,6 @@
         ],
         "title": "UserDeliveryMode",
         "type": "string"
-      },
-      "UserMessage": {
-        "additionalProperties": false,
-        "properties": {
-          "content": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content"
-          },
-          "suggestions": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Suggestions",
-            "type": "array"
-          },
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "agent_id": {
-            "title": "Agent Id",
-            "type": "integer"
-          },
-          "mode": {
-            "$ref": "#/components/schemas/UserDeliveryMode"
-          },
-          "source_key": {
-            "title": "Source Key",
-            "type": "string"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "seen": {
-            "title": "Seen",
-            "type": "boolean"
-          },
-          "body_state": {
-            "anyOf": [
-              {
-                "const": "temporarily_unavailable",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Body State"
-          }
-        },
-        "required": [
-          "content",
-          "suggestions",
-          "id",
-          "agent_id",
-          "mode",
-          "source_key",
-          "created_at",
-          "seen"
-        ],
-        "title": "UserMessage",
-        "type": "object"
-      },
-      "UserMessageFeed": {
-        "properties": {
-          "mode": {
-            "$ref": "#/components/schemas/UserDeliveryMode"
-          },
-          "seen_id": {
-            "title": "Seen Id",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/UserMessage"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "mode",
-          "seen_id",
-          "items"
-        ],
-        "title": "UserMessageFeed",
-        "type": "object"
       },
       "WorkerObservation": {
         "additionalProperties": false,

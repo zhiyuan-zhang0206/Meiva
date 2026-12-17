@@ -25,7 +25,6 @@ export const RECONNECT_QUERY_KEYS: readonly (readonly unknown[])[] = [
   AGENT_DIRECTORY_QUERY_KEY,
   AGENT_DETAIL_QUERY_KEY,
   ["to-user"],
-  ["user-messages"],
   QUESTIONS_QUERY_KEY,
   ATTENTION_COUNTS_KEY,
 ];
@@ -98,10 +97,6 @@ export function foldAgainstCache(
   invalidations.push(...foldAgents(ev).invalidations);
   if (ev.role === "agent_updated" || ev.role === "question_asked" || ev.role === "question_resolved") {
     invalidations.push({ key: ATTENTION_COUNTS_KEY });
-  }
-
-  if (ev.role === "agent_updated") {
-    invalidations.push({ key: ["user-messages", ev.agent_id] });
   }
 
   if (ev.role === "to_user_changed") {

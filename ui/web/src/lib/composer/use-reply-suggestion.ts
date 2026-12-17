@@ -59,8 +59,7 @@ export function useReplySuggestion({ agentId, status, busy, items, enabled }: Pa
     !last.partial
       ? `${agentId}:${last.item_id}`
       : null;
-  const explicitPrompt = Boolean(last?.userDelivery?.suggestions.length);
-  const eligible = enabled && visible && ((!busy && status === "idling") || explicitPrompt) && turnKey !== null;
+  const eligible = enabled && visible && !busy && status === "idling" && turnKey !== null;
 
   useEffect(() => {
     // `eligible` already implies a turn key (TypeScript narrows through the alias).

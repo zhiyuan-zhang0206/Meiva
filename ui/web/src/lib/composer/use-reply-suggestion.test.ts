@@ -369,18 +369,9 @@ describe("useReplySuggestion", () => {
 });
 
 
-it("offers a reply for a publication with suggestions during work and removes it when suggestions clear", async () => {
-  const publication = { id: 4, agent_id: 7, mode: "prefix" as const, source_key: "assistant:message-4:0.0",
-    content: "Choose scope", suggestions: ["Small scope"],
-    created_at: "2026-11-06T00:00:00Z", seen: false };
-  const working: Props = { ...idle, busy: true, status: "running",
-    items: [item("agent_chat", "publication:4", { userDelivery: publication })] };
-  const { result, rerender } = renderHook((props: Props) => useReplySuggestion(props), { wrapper, initialProps: working });
+it("does not ask while the agent is working", async () => {
+  const working: Props = { ...idle, busy: true, status: "running", items: [item("agent_chat", "2.0")] };
+  renderHook((props: Props) => useReplySuggestion(props), { wrapper, initialProps: working });
   await elapse(REPLY_SUGGESTION_DELAY_MS);
-  await vi.waitFor(() => expect(pending).toHaveLength(1));
-  await settle({ suggestions: ["Small scope"], reason: null, offer_id: 12 });
-  await vi.waitFor(() => expect(result.current?.offer_id).toBe(12));
-  rerender({ ...working, items: [item("agent_chat", "publication:4", {
-    userDelivery: { ...publication, suggestions: [] } })] });
-  expect(result.current).toBeNull();
+  expect(pending).toHaveLength(0);
 });

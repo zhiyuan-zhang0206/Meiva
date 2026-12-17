@@ -167,29 +167,15 @@ so a pending question shows only on its agent's row and in the question bar abov
 agent's composer.
 The hover card names the same state with the same mark.
 
-What the dot means is one number per agent: the **seen position**, the newest delivery
-id (`agent_publications.id`) the reader has seen, stored on the server
-(`agent_publication_seen`, monotonic, never per record). Unread is "a delivery lies past it".
-Once the conversation has opened at its reading position in a visible page, its
-fetched deliveries count as seen. Deliveries arriving while it stays open and
-visible are seen on arrival. A hidden page sees nothing, and its return starts a new
-look. The open, visible agent is `readingAgentId` in the UI store, so its row shows no
-dot at all and a delivery arriving under the reader's eyes never lights it up.
-A question still shows.
-
-`useSeenPosition` (`lib/context/use-seen-position.ts`) runs each look: it waits for a
-user-messages feed fetched since the look began, keeps the cursor that feed carried
-(`seen_id`, the position on entry), and asks the timeline to reveal the first delivery
-past it (`TimelineView` `reveal`). The timeline uses its
-[unread placement](timeline-view/sticky-scroll.md) on entry. When the delivery
-is outside the loaded rows, the feed hook looks for it in up to five older
-pages and otherwise uses the oldest unseen item it has. Once opening placement
-is visible, the hook advances to the highest delivery ID from the page's
-feed. The feed and write use the same identity from an authorized card.
-A Node roster requires a UUID. The current PostgreSQL gateway uses the
-agent's numeric ID. A failed advance is
-retried after 1 s, 3 s and 9 s, then waits for the next trigger (a newer record or a
-refetched feed).
+A live row's dot comes from the host's chat view (`chat_view.unread` and
+`manual_unread_revision` on the live roster row). The host keeps one seen position
+per conversation: for a host-owned agent the newest `agent_publications` id, for a
+personal or external agent the newest `external_agent_replies` id that its MCP
+`display_to_user` wrote. The browser moves it, marks a row unread and clears a
+manual mark only through `POST /api/agents/{agent}/view` (`live-tree.tsx`,
+`app/live-conversation`). The open, visible agent is `readingAgentId` in the UI
+store (`useReadingAgent`, `lib/context/use-reading-agent.ts`), so its row shows no
+dot while the reader is in it. A question still shows.
 Rows keep timestamps in the hover card. Labels truncate with a single-line
 ellipsis (`truncate`) so long names and deep
 tree indents never wrap or vary row height. On fine pointers (`!useCoarsePointer()`),
