@@ -5,8 +5,6 @@
 # `.env` a mapping.
 
 
-import json
-
 import pytest
 
 from base.host.env import bootstrap
@@ -82,28 +80,3 @@ def test_a_launcher_profile_outside_the_vocabulary_is_refused_before_a_credentia
         bootstrap.launcher_context(env)
     with pytest.raises(ValueError, match="not a known process profile"):
         bootstrap.launch_facts(env, env_file={})
-
-
-def test_plugin_cluster_config_values_pick_one_plugin_out_of_the_packet() -> None:
-    from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
-
-    packet = json.dumps({"fleet": {"cadence": "daily"}})
-    env = {PLUGIN_CLUSTER_CONFIG_ENV: packet}
-    assert bootstrap.cluster_plugin_config_values(env, "fleet") == {"cadence": "daily"}
-    assert bootstrap.cluster_plugin_config_values(env, "other") is None
-    assert bootstrap.cluster_plugin_config_values({}, "fleet") is None
-
-
-@pytest.mark.parametrize("packet", ["[]", json.dumps({"fleet": []})])
-def test_plugin_cluster_config_values_refuse_a_non_object(packet: str) -> None:
-    from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
-
-    with pytest.raises(TypeError, match="JSON object"):
-        bootstrap.cluster_plugin_config_values({PLUGIN_CLUSTER_CONFIG_ENV: packet}, "fleet")
-
-
-def test_service_plugin_config_packet_is_the_launchers_env_value() -> None:
-    from base.host.env.registry import SERVICE_PLUGIN_CONFIG_ENV
-
-    assert bootstrap.service_plugin_config_packet({SERVICE_PLUGIN_CONFIG_ENV: "{}"}) == "{}"
-    assert bootstrap.service_plugin_config_packet({}) is None

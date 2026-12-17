@@ -43,19 +43,6 @@ class DataPlaneSettings(EnvSettings):
         },
     )
 
-    events_channel: str = Field(
-        title="Redis event channel",
-        default="meiva:events",
-        alias="MEIVA_EVENTS_CHANNEL",
-        description="Redis pub/sub channel name for cluster events.",
-        json_schema_extra={
-            "restart_required": "",
-            "writable": False,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     cluster_secret: str = Field(
         title="Cluster secret",
         default="",

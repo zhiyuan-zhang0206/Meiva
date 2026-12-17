@@ -1,7 +1,6 @@
 exports = ["default_fields.py", "lm", "model_catalog.py"]
 
 [uses]
-"bootstrap" = ["lm"]
 "conftest.py" = ["model_catalog.py"]
 "lm" = ["default_fields.py", "model_catalog.py"]
 "providers" = ["default_fields.py", "lm", "model_catalog.py"]

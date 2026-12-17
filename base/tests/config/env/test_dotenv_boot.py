@@ -228,13 +228,13 @@ def test_enforce_drops_every_undeclared_derived_key(tmp_path: Path) -> None:
     # The absent-key drop is general, not pgbouncer-only: any DERIVED
     # data-plane key this unit's .env does not declare is removed from the
     # environment, so a sibling cluster's value sourced into the shell
-    # (MEIVA_APP_PORT / MEIVA_EVENTS_CHANNEL / ...) cannot stand in a pure runner's
+    # (MEIVA_APP_PORT / MEIVA_BROWSER_CDP_PORT / ...) cannot stand in a pure runner's
     # process. The gateway's bootstrap fetch re-injects the real values at
     # Settings build. (The host-scoped identity keys — MEIVA_GATEWAY_URL, the
     # health ports — are exempt.)
     env = {
         "MEIVA_APP_PORT": "3001",
-        "MEIVA_EVENTS_CHANNEL": "meiva:events:leaked",
+        "MEIVA_BROWSER_CDP_PORT": "19222",
         "MEIVA_MEMORY_SEARCH_PORT": "19531",
     }
     dotenv_boot.enforce_cluster_env_authority(env, _home(tmp_path))
@@ -266,19 +266,19 @@ def test_enforce_keeps_placeholder_url_over_a_declaring_env_file(tmp_path: Path)
     # about the placeholder, not about disabling the authority pass.
     env = {
         "MEIVA_DB_URL": dotenv_boot.PLACEHOLDER_DB_URL,
-        "MEIVA_EVENTS_CHANNEL": "leaked-from-a-sibling",
+        "MEIVA_BROWSER_CDP_PORT": "19999",
     }
     home = _home(
         tmp_path,
         "MEIVA_DB_URL=postgresql://someone_else@127.0.0.1:5433/not_ours\n"
-        "MEIVA_EVENTS_CHANNEL=meiva:thisunit:events\n"
+        "MEIVA_BROWSER_CDP_PORT=19333\n"
         "MEIVA_AGENT_HOST_HEALTH_PORT=18035\n",
     )
 
     dotenv_boot.enforce_cluster_env_authority(env, home)
 
     assert env["MEIVA_DB_URL"] == dotenv_boot.PLACEHOLDER_DB_URL
-    assert env["MEIVA_EVENTS_CHANNEL"] == "meiva:thisunit:events", (
+    assert env["MEIVA_BROWSER_CDP_PORT"] == "19333", (
         "the authority pass must still force every other declared cluster key"
     )
 

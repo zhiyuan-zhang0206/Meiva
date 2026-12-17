@@ -198,7 +198,7 @@ def facade_exports() -> dict[str, object]:
         env_override_values,
         get_config_metadata,
     )
-    from base.config.service_read import bootstrap_config_values, current_field_values
+    from base.config.service_read import current_field_values
 
     fields = _config_registry.fields()
     return {
@@ -212,7 +212,6 @@ def facade_exports() -> dict[str, object]:
         "ConfigFieldMeta": ConfigFieldMeta,
         "CONFIG_UNCHANGED_SENTINEL": CONFIG_UNCHANGED_SENTINEL,
         "current_field_values": current_field_values,
-        "bootstrap_config_values": bootstrap_config_values,
         # The sub-model classes the facade used to import (tests and the
         # config-service read paths reach them through base.config).
         "AgentSettings": AgentSettings,

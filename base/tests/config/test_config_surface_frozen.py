@@ -12,13 +12,11 @@ import pytest
 
 from base import config
 from base.config.service_read import ConfigAuthority
-from base.lm.catalog import ModelCatalog
 
 # Critical aliases whose exact spelling IS the user-facing `.env` contract — a
 # rename here silently breaks every deployed `.env`, a first start's materialization, and
 # the config PUT. Spot-check across domains.
 _FROZEN_ALIASES = {
-    "events_channel": "MEIVA_EVENTS_CHANNEL",
     "cluster_secret": "MEIVA_CLUSTER_SECRET",
     "labeler_model": "MEIVA_LABELER_MODEL",
     "deepseek_api_key": "DEEPSEEK_API_KEY",
@@ -64,23 +62,6 @@ def test_flat_dump_keys_are_leaf_names_no_domain_nesting(authority: ConfigAuthor
         "gateway_port",
     ):
         assert name in dump
-
-
-@pytest.mark.usefixtures("served_gateway_home")
-def test_bootstrap_payload_keys_are_modeled_or_enabled_plugin_aliases(
-    authority: ConfigAuthority, model_catalog: ModelCatalog
-) -> None:
-    """Bootstrap serves Settings, enabled-provider keys and the plugin policy carrier."""
-    from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
-
-    served = authority.bootstrap_config_values(
-        provider_key_envs=(binding.key_env for binding in model_catalog.bindings.values()),
-        plugin_cluster_config="",
-    )
-    valid = {config.field_alias(name) for name in config.BOOTSTRAP_FIELDS}
-    valid |= {binding.key_env for binding in model_catalog.bindings.values()}
-    valid.add(PLUGIN_CLUSTER_CONFIG_ENV)
-    assert set(served) <= valid
 
 
 def test_overlay_flat_key_resolves_to_owning_submodel() -> None:

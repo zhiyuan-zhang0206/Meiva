@@ -201,7 +201,6 @@ class TestConsumptionMatrixDeclarations:
             "MEIVA_MEMORY_SEARCH_URI",
             "MEIVA_BROWSER_CDP_PORT",
             "MEIVA_PERMISSIONS_HELPER_PORT",
-            "MEIVA_EVENTS_CHANNEL",
         } | set(health_port_env_aliases().values())
         assert derived_env_keys() == expected
 

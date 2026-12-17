@@ -7,13 +7,11 @@ caller.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeGuard
 
-from base.host.boundary.untyped import object_of
 from base.host.env.boot_policy import serve_flag
 from base.host.env.process_profile import (
     MEIVA_PROCESS_PROFILE_ENV,
@@ -144,39 +142,6 @@ def deliver_unit_authority(env: MutableMapping[str, str], *, home: Path) -> EnvB
     env[_GENERATION_ENV] = str(capability.generation.number)
     env[_API_TOKEN_ENV] = capability.api.token
     return EnvBootResult()
-
-
-def service_plugin_config_packet(env: Mapping[str, str]) -> str | None:
-    """The launcher's fixed plugin config snapshot for this service generation.
-
-    Separate from cluster bootstrap: a later bootstrap fetch must not replace
-    the values captured by this unit's manifest and gate.
-    """
-    from base.host.env.registry import SERVICE_PLUGIN_CONFIG_ENV
-
-    return env.get(SERVICE_PLUGIN_CONFIG_ENV)
-
-
-def cluster_plugin_config_values(env: Mapping[str, str], plugin: str) -> dict[str, object] | None:
-    """One plugin's cluster projection from the existing bootstrap payload.
-
-    This carrier never contains host fields or service birth snapshots. Schema
-    admission belongs to the declared plugin class at its composition boundary.
-    """
-    from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
-
-    packet = env.get(PLUGIN_CLUSTER_CONFIG_ENV)
-    if packet is None:
-        return None
-    raw = object_of(json.loads, packet)
-    if not _is_object_dict(raw):
-        raise TypeError("plugin cluster config must be a JSON object")
-    if plugin not in raw:
-        return None
-    values = raw[plugin]
-    if not _is_object_dict(values):
-        raise TypeError(f"plugin cluster config {plugin!r} must be a JSON object")
-    return values
 
 
 # meiva:note

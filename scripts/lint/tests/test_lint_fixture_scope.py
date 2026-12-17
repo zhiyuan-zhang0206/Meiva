@@ -31,10 +31,10 @@ def test_session_scoped_settings_attribute_write_is_flagged() -> None:
     src = (
         '@pytest.fixture(scope="session")\n'
         "def _channel():\n"
-        "    settings.data_plane.events_channel = 'x'\n"
+        "    settings.data_plane.redis_url = 'x'\n"
         "    yield\n"
     )
-    assert "settings.data_plane.events_channel" in _findings(src)[0]
+    assert "settings.data_plane.redis_url" in _findings(src)[0]
 
 
 def test_environ_pop_is_flagged_although_it_is_a_method_call_not_an_assignment() -> None:

@@ -12,7 +12,6 @@ from collections.abc import Mapping
 
 __all__ = [
     "PLACEHOLDER_DB_URL",
-    "PLUGIN_CLUSTER_CONFIG_ENV",
     "serve_flag",
 ]
 
@@ -23,8 +22,6 @@ __all__ = [
 # fails loudly instead of silently hitting a database a host `.env` points at.
 # base/db.connect() detects it and raises an actionable error.
 PLACEHOLDER_DB_URL = "postgresql://no-cluster@127.0.0.1:1/run-meiva-start-first"
-
-PLUGIN_CLUSTER_CONFIG_ENV = "MEIVA_PLUGIN_CLUSTER_CONFIG"
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 

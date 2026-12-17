@@ -21,12 +21,6 @@ from urllib.parse import urlsplit, urlunsplit
 
 from base.cluster.machine import MachineIdentityReader, MachineNameMissing
 from base.cluster.record import ClusterRecord
-from base.cluster.transport_encryption import (
-    inbound_channel as inbound_channel,
-)
-from base.cluster.transport_encryption import (
-    redis_channel_prefix as redis_channel_prefix,
-)
 from base.host.env.registry import REDIS_PASSWORD_ENV, health_port_env_aliases
 from base.host.net.url_secret import redacted_url, url_with_userinfo
 
@@ -314,7 +308,6 @@ def derive_env(rec: ClusterRecord, *, cluster_secret: str) -> dict[str, str]:
         "MEIVA_MEMORY_SEARCH_URI": f"http://127.0.0.1:{p['memory_search']}",
         "MEIVA_BROWSER_CDP_PORT": str(p["browser"]),
         "MEIVA_PERMISSIONS_HELPER_PORT": str(p["permissions_helper"]),
-        "MEIVA_EVENTS_CHANNEL": "meiva:events",
     }
     # The health-port services are a subset of the closed ClusterPorts keys.
     if not _is_port_map(p):

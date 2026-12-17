@@ -13,18 +13,6 @@ import sys
 mode = sys.argv[1]
 if mode == "import":
     import base.config  # noqa: F401  # pyright: ignore[reportUnusedImport]
-elif mode == "events_channel":
-    import base.config as c
-
-    sys.stdout.write(f"{c.settings.data_plane.events_channel}\n")
-elif mode == "respawn":
-    import base.config as c
-
-    sys.stdout.write(
-        f"{c.settings.data_plane.events_channel}\n"
-        f"{os.environ['DEEPSEEK_API_KEY']}\n"
-        f"{os.environ['MEIVA_HOME']}\n"
-    )
 elif mode == "skip_defers_prepare":
     import base.config as c
     from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL

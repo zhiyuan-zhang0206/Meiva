@@ -41,8 +41,6 @@ def test_derive_env_ports_and_urls(tmp_path: Path):
     assert env["MEIVA_GATEWAY_URL"] == "http://localhost:18000"
     assert env["MEIVA_GATEWAY_HEALTH_URL"] == "http://localhost:18000/api/health"
     assert env["MEIVA_FRONTEND_HEALTHCHECK_URL"] == "http://localhost:18001"
-    # channels are fixed (single per-cluster redis, no neighbour to prefix away from)
-    assert env["MEIVA_EVENTS_CHANNEL"] == "meiva:events"
 
 
 def test_derive_env_refuses_an_empty_cluster_secret(tmp_path: Path):
