@@ -12,6 +12,10 @@ from base.packages.tests.composer_inputs import CommandInputs
 from base.paths import meiva_home
 
 
+def _on(_domain: str, _field: str) -> object:
+    return True
+
+
 @pytest.fixture
 def command_inputs(tmp_path: Path) -> CommandInputs:
     config = ConfigBoot()
@@ -104,14 +108,14 @@ def test_discover_sorted_by_name(tmp_path: Path, command_inputs: CommandInputs):
 def test_builtin_commands_discoverable():
     names = {
         c["name"]
-        for c in CommandCatalog.system(skills=list, home=meiva_home(), environ={}).discover()
+        for c in CommandCatalog.system(skills=list, home=meiva_home(), read_field=_on).discover()
     }
     assert {"recap", "compact"} <= names
     assert "plan" not in names
 
 
 def test_removed_builtin_plan_passes_through():
-    commands = CommandCatalog.system(skills=list, home=meiva_home(), environ={}).discover()
+    commands = CommandCatalog.system(skills=list, home=meiva_home(), read_field=_on).discover()
     assert composer_commands.expand_command("/plan the migration", commands) == (
         "/plan the migration"
     )
@@ -290,7 +294,7 @@ def test_catalog_plain_text_does_not_read_skills(content: str):
     def unavailable_skills() -> Sequence[Skill]:
         raise OSError("Skill registry is unavailable")
 
-    catalog = CommandCatalog.system(skills=unavailable_skills, home=meiva_home(), environ={})
+    catalog = CommandCatalog.system(skills=unavailable_skills, home=meiva_home(), read_field=_on)
     assert catalog.expand(content) == content
 
 
@@ -304,7 +308,7 @@ def test_catalog_plain_text_does_not_read_command_files(tmp_path: Path):
         "path": str(tmp_path),
         "namespace": (),
     }
-    catalog = CommandCatalog.system(skills=lambda: [skill], home=meiva_home(), environ={})
+    catalog = CommandCatalog.system(skills=lambda: [skill], home=meiva_home(), read_field=_on)
     assert catalog.expand("just chatting") == "just chatting"
     with pytest.raises(UnicodeDecodeError):
         catalog.expand("/local:bad")
@@ -319,7 +323,7 @@ def test_catalog_reads_command_files_afresh(tmp_path: Path):
         "path": str(tmp_path),
         "namespace": (),
     }
-    catalog = CommandCatalog.system(skills=lambda: [skill], home=meiva_home(), environ={})
+    catalog = CommandCatalog.system(skills=lambda: [skill], home=meiva_home(), read_field=_on)
     assert catalog.expand("/local:recap") == "Command /local:recap:\nFirst version."
     _write(commands_dir, "recap.md", "Second version.")
     assert catalog.expand("/local:recap") == "Command /local:recap:\nSecond version."
@@ -327,7 +331,7 @@ def test_catalog_reads_command_files_afresh(tmp_path: Path):
 
 def test_the_catalog_reads_its_skill_source_on_every_call():
     installed: list[Skill] = []
-    catalog = CommandCatalog.system(skills=lambda: installed, home=meiva_home(), environ={})
+    catalog = CommandCatalog.system(skills=lambda: installed, home=meiva_home(), read_field=_on)
 
     def skill_commands() -> list[str]:
         return [c["name"] for c in catalog.discover() if c["skill_target"] is not None]
@@ -487,30 +491,31 @@ def test_expand_for_external_reads_skill_md_and_strips_frontmatter(
     assert "Additional message: check" in chained
 
 
-def test_system_catalog_reads_the_enabled_flag_from_the_handed_environment(tmp_path: Path):
-    off = CommandCatalog.system(skills=list, home=tmp_path, environ={"MEIVA_COMMANDS_ENABLED": "0"})
-    assert off.discover() == []
-    assert off.expand("/recap") == "/recap"
-    on = CommandCatalog.system(skills=list, home=tmp_path, environ={})
+def test_system_catalog_reads_the_enabled_flag_through_the_handed_reader(tmp_path: Path):
+    asked: list[tuple[str, str]] = []
+
+    def off(domain: str, field: str) -> object:
+        asked.append((domain, field))
+        return False
+
+    catalog = CommandCatalog.system(skills=list, home=tmp_path, read_field=off)
+    assert catalog.discover() == []
+    assert catalog.expand("/recap") == "/recap"
+    assert asked == [("agent", "commands_enabled"), ("agent", "commands_enabled")]
+    on = CommandCatalog.system(skills=list, home=tmp_path, read_field=_on)
     assert {"recap", "compact"} <= {c["name"] for c in on.discover()}
 
 
-def test_system_catalog_reads_the_cluster_env_file_live_and_the_environment_wins(tmp_path: Path):
-    (tmp_path / ".env").write_text("MEIVA_COMMANDS_ENABLED=0\n")
-    catalog = CommandCatalog.system(skills=list, home=tmp_path, environ={})
-    assert catalog.discover() == []
-    (tmp_path / ".env").write_text("MEIVA_COMMANDS_ENABLED=1\n")
+def test_system_catalog_never_reads_a_home_env_file(tmp_path: Path):
+    _ = (tmp_path / ".env").write_text("MEIVA_COMMANDS_ENABLED=0\n")
+    catalog = CommandCatalog.system(skills=list, home=tmp_path, read_field=_on)
     assert catalog.discover() != []
-    (tmp_path / ".env").write_text("MEIVA_COMMANDS_ENABLED=0\n")
-    forced = CommandCatalog.system(
-        skills=list, home=tmp_path, environ={"MEIVA_COMMANDS_ENABLED": "1"}
-    )
-    assert forced.discover() != []
 
 
-def test_system_catalog_rejects_an_unparsable_enabled_flag(tmp_path: Path):
-    catalog = CommandCatalog.system(
-        skills=list, home=tmp_path, environ={"MEIVA_COMMANDS_ENABLED": "maybe"}
-    )
+def test_system_catalog_propagates_a_reader_failure(tmp_path: Path):
+    def broken(_domain: str, _field: str) -> object:
+        raise ValueError("MEIVA_COMMANDS_ENABLED is not a boolean")
+
+    catalog = CommandCatalog.system(skills=list, home=tmp_path, read_field=broken)
     with pytest.raises(ValueError):
-        catalog.discover()
+        _ = catalog.discover()

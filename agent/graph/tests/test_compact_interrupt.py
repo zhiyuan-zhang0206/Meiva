@@ -105,7 +105,9 @@ def _runtime(
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
-        commands=CommandCatalog.system(skills=list, home=meiva_home(), environ={}),
+        commands=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ),
     )
     host_ctx = as_native_host(ctx, resolve_meiva_home())
     return Runtime(context=replace(host_ctx, claim_native_inbox=claim))

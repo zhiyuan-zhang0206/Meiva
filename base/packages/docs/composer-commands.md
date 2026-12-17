@@ -15,11 +15,12 @@ break unrelated chat. The pure `expand_command` function retains the same
 text rule for callers that already hold a catalog. Command discovery remains
 live: caching it would hide installations and file edits from a running process.
 
-The enabled setting is read from the environment the catalog's root hands in
-(`CommandCatalog.system(..., environ=...)`) layered over the cluster `.env` file
-(read live, process environment wins), through the `agent.commands_enabled` field
-reader; it defaults to enabled when neither names `MEIVA_COMMANDS_ENABLED`. An
-unparsable value fails rather than defaulting.
+The enabled setting is the `agent.commands_enabled` field, read through the
+reader the catalog's root hands in (`CommandCatalog.system(..., read_field=...)`).
+That reader is built from the root's launch facts: a native agent passes its
+slices' `read`, an external harness root a reader over the environment the host
+launched it with. No `.env` file is read. An unparsable value fails rather than
+defaulting.
 
 ## Discovery and names
 
@@ -72,7 +73,7 @@ sender attribution, so the expansion must not inject a human-specific actor.
 
 `CommandCatalog` requires its skill reader and a `CommandEnvironment` that owns
 live enabled state and command sources. `CommandCatalog.system(...)` supplies
-the process profile reader and canonical path resolvers without reading either
+the caller's field reader and canonical path resolvers without reading either
 at construction. Plain text returns before those reads; disabled discovery
 returns before skills or source directories are read. Enabled discovery resolves
 sources after reading its active skills, so the existing live-install behavior
@@ -84,4 +85,4 @@ and the supplied skills; `discover_commands` retains the same precedence and
 sorting. Tests bind an independent `ConfigBoot` and real directories to the
 same environment interface, so changing that owner's enabled state remains
 observable after catalog construction without changing process-wide settings.
-System roots continue to use the profile-aware enabled reader described above.
+System roots pass the launch-fact reader described above.
