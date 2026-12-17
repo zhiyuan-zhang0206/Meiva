@@ -19,7 +19,7 @@
 # The boot functions work on the environment mapping they are given (`os.environ` at
 # the one composition root, `base.config._lite.ConfigBoot`) and on a `home` path; a test
 # passes a dict and a `tmp_path`. This module reads no process state itself: the operations
-# that touch the process (`apply_process_timezone`, `skip_config_fetch`, `enter_scratch_home`)
+# that touch the process (`apply_process_timezone`, `enter_scratch_home`)
 # live in `base.host.env.boot_actions`.
 #
 # Callers:
@@ -341,22 +341,16 @@ def _drop_undeclared(
 # watchdog whose own env was inherited from a sibling cluster's context — already carries
 # another cluster's value, `.env` cannot correct it, so the session-env allowlist
 # (`child_env`, base/host/env/registry.py) copies the wrong value into the service's session and
-# it binds another cluster's port. Re-read the file values and set them authoritatively. On a
-# pure agent-runner this runs BEFORE the gateway config fetch
-# (`base.host.env.bootstrap.inject_config_from_gateway`, at Settings build), so a stale cluster fact
-# a pre-cutover `.env` still materializes is pushed here and then overridden by the fetched
-# value — migration-tolerant by construction.
+# it binds another cluster's port. Re-read the file values and set them authoritatively.
 #
 # The complementary treatment is general: a cluster-scope alias this unit's own `.env` does
 # NOT declare is DROPPED from the environment. The drop covers every cluster-scope alias key
 # (base/host/env/registry.py — the field registry's cluster-pinned AND cluster-default aliases,
 # 163 keys): a pure agent-runner's `.env` carries no cluster data-plane keys (MEIVA_DB_URL /
-# MEIVA_REDIS_URL / MEIVA_APP_PORT / ... — they come from the gateway's /api/bootstrap at
-# Settings build), so an inherited value — a sibling cluster's .env sourced into the shell,
+# MEIVA_REDIS_URL / MEIVA_APP_PORT / ...), so an inherited value — a sibling cluster's .env sourced into the shell,
 # e.g. prod's MEIVA_APP_PORT=3001 — would otherwise stand and leak into every child process
-# (pytest, agent shells, scripts) and could be dialed by mistake. Dropping it lets bootstrap
-# inject the real value (runner) or the field default apply (a gateway whose .env
-# deliberately omits a key).
+# (pytest, agent shells, scripts) and could be dialed by mistake. Dropping it lets the field
+# default apply.
 #
 # One pair of undeclared keys is NOT dropped, in one context: the launcher-injected
 # data-plane projections an agent-launched tree carries — the runner DB projection
@@ -374,8 +368,7 @@ def _drop_undeclared(
 #
 # Host-scope keys are never in the cluster set (their scope=host fields are per-box facts
 # with no bootstrap source: a not-yet-started runner or the test suites supply them from the
-# environment alone — MEIVA_GATEWAY_URL / MEIVA_CLUSTER_SECRET etc. — and popping them would
-# silently un-configure the fetch). The per-unit health ports and the placeholder DB URL are
+# environment alone — MEIVA_GATEWAY_URL / MEIVA_CLUSTER_SECRET etc.). The per-unit health ports and the placeholder DB URL are
 # likewise outside the cluster set: the e2e suite states its dynamic block via env only, and a
 # process tree carrying the placeholder keeps it, so popping it would replace the named
 # refusal with a no-default Settings failure.
@@ -394,8 +387,7 @@ def _drop_undeclared(
 # config source stays local-bare, and the leaked flag can never reach an agent runner or
 # agent process again. The host-scoped gateway URL key (MEIVA_GATEWAY_URL) stays exempt for the
 # same reason as the host-scope keys above: a remote unit's first start writes it to
-# `.env`, but a not-yet-started runner and the test suites supply it from the environment alone, and
-# dropping that would silently un-configure the fetch.
+# `.env`, but a not-yet-started runner and the test suites supply it from the environment alone.
 def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> EnvBootResult:
     # The force/drop families come from the env registry's projections
     # (base/host/env/registry.py): cluster-scope and machine-identity aliases
@@ -416,7 +408,7 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
     # - MEIVA_TIMEZONE: a gateway-hosted child (the schedule runner) receives it
     #   from the gateway's spawn env, the cluster's timezone authority; dropping
     #   it fell back to America/Los_Angeles and schedule #3 fired at PT midnight
-    #   (2026-08-21). A pure runner re-injects it from /api/bootstrap anyway;
+    #   (2026-08-21);
     # - the tempo URLs: converge bakes them into rendered artifacts while
     #   session children receive host-scope facts by forward, so a stale parent
     #   re-rendered the old target (2026-09-14, up{job="tempo"}=0 for ~14 min;
@@ -452,8 +444,7 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
 
     # Gateway profile: drop agent-runner capability keys. They pull agent
     # modules, plugin registrations and API keys into the gateway (+11MB
-    # resident) and, by env forwarding, its daemon sessions; /api/bootstrap reads
-    # the .env FILE (base.host.env.dotenv_file.read_env_aliases), so it is unaffected.
+    # resident) and, by env forwarding, its daemon sessions.
     if _is_gateway_process(env):
         for key in agent_runner_cluster_aliases():
             env.pop(key, None)

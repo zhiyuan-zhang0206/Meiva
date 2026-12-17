@@ -42,8 +42,8 @@ def _isolated_owner_environment(tmp_path: Path) -> Iterator[None]:
         time.tzset()
 
 
-def test_constructor_and_skip_boot_do_not_deliver_environment() -> None:
-    owner = ConfigBoot(environment={"MEIVA_CONFIG_FETCH": "skip", "MEIVA_CONFIG_BOOT": "eager"})
+def test_constructor_and_deferred_boot_do_not_deliver_environment() -> None:
+    owner = ConfigBoot(environment={})
     owner.boot()
     assert not owner.boot_state()["prepared"]
     assert not owner.is_full()
@@ -55,7 +55,6 @@ def test_read_only_owners_keep_delivered_values_through_parallel_eager_builds() 
         [sys.executable, str(_CHILD), "read_only_owners"],
         env={
             **os.environ,
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_LABELER_MODEL": "delivered-model",
             "MEIVA_TIMEZONE": "Asia/Tokyo",
             "MEIVA_MESSAGE_TIMESTAMPS": "false",
@@ -110,26 +109,13 @@ def _run_owner_child(home: Path, other: Path, *, scenario: str, **pins: str) -> 
 
 
 # meiva:note
-# A bare `python -c "import meiva; ..."` run inside another checkout loads that checkout's code
-# (`sys.path[0]` is the working directory), so the home's ledger refuses the delivery. An owner
-# created after the boot read only the credential-free URL the refusal left in the environment
-# and reported "no database login was delivered by this process's startup entry".
-def test_a_later_owner_captures_the_process_boots_refusal(tmp_path: Path) -> None:
+# `import base.config` prepares no process owner, so a later owner's dotenv pass is the
+# process's first delivery. Its refusal is the only precise one there is, and it used to be
+# dropped in favour of the ledger read's generic message.
+def test_a_deferred_process_keeps_the_dotenv_refusal(tmp_path: Path) -> None:
     other = tmp_path / "other"
     other.mkdir()
-    _run_owner_child(_refused_home(tmp_path / "home"), other, scenario="refused_home")
-
-
-# meiva:note
-# A settings-lite process (`MEIVA_CONFIG_FETCH=skip`) prepares no process owner, so a later
-# owner's dotenv pass is the process's first delivery. Its refusal is the only precise one there
-# is, and it used to be dropped in favour of the ledger read's generic message.
-def test_a_settings_lite_process_keeps_the_dotenv_refusal(tmp_path: Path) -> None:
-    other = tmp_path / "other"
-    other.mkdir()
-    _run_owner_child(
-        _refused_home(tmp_path / "home"), other, scenario="dotenv", MEIVA_CONFIG_FETCH="skip"
-    )
+    _run_owner_child(_refused_home(tmp_path / "home"), other, scenario="dotenv")
 
 
 def test_process_entry_still_delivers_its_home_environment(tmp_path: Path) -> None:
@@ -276,12 +262,12 @@ def test_same_thread_build_reads_lite_without_recursive_build_and_retries_failur
 
 
 @pytest.mark.parametrize("probe", ["profile", "has_domain"])
-def test_skip_boot_profile_probes_prepare_without_full_build(tmp_path: Path, probe: str) -> None:
+def test_deferred_boot_profile_probes_prepare_without_full_build(
+    tmp_path: Path, probe: str
+) -> None:
     owner = ConfigBoot(
         environment={
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
-            "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         }
     )
@@ -306,7 +292,6 @@ def test_skip_agent_profile_selects_deferred_authority_for_other_domains(
     owner = ConfigBoot(
         environment={
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_PROCESS_PROFILE": "agent",
         }
     )

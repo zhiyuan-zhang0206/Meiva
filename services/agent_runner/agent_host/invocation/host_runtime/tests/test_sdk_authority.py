@@ -239,7 +239,7 @@ async def _tool_process(path: Path) -> AsyncGenerator[asyncio.subprocess.Process
         str(OTHER_AGENT),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
-        env={"PATH": os.defpath, "MEIVA_HOME": str(path.parent), "MEIVA_CONFIG_FETCH": "skip"},
+        env={"PATH": os.defpath, "MEIVA_HOME": str(path.parent)},
     )
     try:
         yield process

@@ -35,7 +35,6 @@ def test_service_entry_imports_httpx_in_a_fresh_process(entry: str, tmp_path: Pa
     env = {key: value for key, value in os.environ.items() if not key.startswith("MEIVA_")}
     env.update(
         MEIVA_HOME=str(home),
-        MEIVA_CONFIG_FETCH="skip",
         MEIVA_PROCESS_PROFILE=profile,
     )
     proc = subprocess.run(  # noqa: S603 — fixed argv, sys.executable is trusted

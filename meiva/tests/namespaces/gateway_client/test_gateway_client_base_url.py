@@ -296,7 +296,7 @@ def test_get_adapter_refuses_ambient_shared_host_but_accepts_its_explicit_contex
     import sys
 
     env = {key: value for key, value in os.environ.items() if key != "MEIVA_AGENT_ID"}
-    env.update(MEIVA_HOME=str(tmp_path), MEIVA_CONFIG_FETCH="skip")
+    env.update(MEIVA_HOME=str(tmp_path))
     result = subprocess.run(  # noqa: S603 — fixed interpreter and local contract probe
         [sys.executable, "-I", str(Path(__file__).with_name("child_get_context.py"))],
         env=env,

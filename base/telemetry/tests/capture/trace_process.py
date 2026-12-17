@@ -8,7 +8,6 @@ def run_trace_scenario(home: Path, scenario: str, *, lifecycle: bool = False) ->
     env = {
         "HOME": str(home),
         "MEIVA_HOME": str(home),
-        "MEIVA_CONFIG_FETCH": "skip",
         "MEIVA_CONFIG_BOOT": "eager",
         "MEIVA_PROCESS_PROFILE": "agent",
     }

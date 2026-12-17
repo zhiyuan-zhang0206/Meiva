@@ -1,6 +1,5 @@
 # meiva:note
-# The operations that change this process itself: its timezone, its config-fetch marker and
-# its home. Each is for a program's top level and nothing else calls them; they are the only
+# The operations that change this process itself: its timezone and its home. Each is for a program's top level and nothing else calls them; they are the only
 # code in `base.host.env` that writes `os.environ` or the process clock directly, so this module
 # is the root of that kind. `dotenv_boot` works on the mapping it is given and never imports it.
 # A later step can make each function take the mapping and let the program entries pass
@@ -13,7 +12,7 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-__all__ = ["apply_process_timezone", "enter_scratch_home", "skip_config_fetch"]
+__all__ = ["apply_process_timezone", "enter_scratch_home"]
 
 
 # meiva:note
@@ -39,25 +38,12 @@ def apply_process_timezone(name: str | None) -> None:
 
 
 # meiva:note
-# Keep this process from fetching cluster configuration from a gateway.
-#
-# For a tool that must keep the real home (it reads this machine's own state) but
-# has no business asking a gateway for anything: the config boot then stays
-# settings-lite and dials nothing. Call it before the tool's first application
-# import, as a program only (see `enter_scratch_home`).
-def skip_config_fetch() -> None:
-    from base.host.env.bootstrap import CONFIG_FETCH_ENV, CONFIG_FETCH_SKIP
-
-    os.environ[CONFIG_FETCH_ENV] = CONFIG_FETCH_SKIP
-
-
-# meiva:note
 # Point this process tree at a fresh temporary home, whatever its environment carries.
 #
 # For a script that imports application code but must not touch the host's
 # cluster (the scripts git hooks launch): it sets `MEIVA_HOME` to a new
-# private directory and `MEIVA_CONFIG_FETCH=skip`, so nothing in the tree
-# resolves `~/.meiva`, reads another home's `.env` or dials a gateway. Call it
+# private directory, so nothing in the tree resolves `~/.meiva` or reads another
+# home's `.env`. Call it
 # before the tool's first application import, and only when the tool runs as a
 # program (`if __name__ == "__main__":`): every descendant inherits the home,
 # so a module that enters one while being imported replaces the importing
@@ -81,6 +67,5 @@ def enter_scratch_home() -> Path:
 
     home = Path(tempfile.mkdtemp(prefix="meiva-scratch-home-"))
     os.environ["MEIVA_HOME"] = str(home)
-    skip_config_fetch()
     atexit.register(shutil.rmtree, home, ignore_errors=True)
     return home

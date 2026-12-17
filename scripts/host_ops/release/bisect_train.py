@@ -156,7 +156,6 @@ def _run_probe(worktree: Path, pytest_python: Path, pytest_target: str) -> int:
                 "PYTEST_XDIST_WORKER",
                 f"PYTHONPATH={worktree_cwd}",
                 f"MEIVA_HOME={home}",
-                "MEIVA_CONFIG_FETCH=skip",
                 str(pytest_python),
                 "-m",
                 "pytest",

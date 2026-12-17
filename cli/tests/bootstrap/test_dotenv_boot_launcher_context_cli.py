@@ -45,7 +45,6 @@ def test_cli_entry_records_launcher_profile_through_the_authority_pass(
     env = {
         "HOME": str(user_home),
         "MEIVA_HOME": str(home),
-        "MEIVA_CONFIG_FETCH": "skip",
         "PATH": "/usr/bin:/bin",
         "MEIVA_APP_PORT": "3001",
     }

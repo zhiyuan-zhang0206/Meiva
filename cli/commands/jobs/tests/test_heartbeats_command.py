@@ -21,7 +21,6 @@ def _run(home: Path, *, machine_name: str | None) -> subprocess.CompletedProcess
     env = {
         **os.environ,
         "MEIVA_HOME": str(home),
-        "MEIVA_CONFIG_FETCH": "skip",
     }
     # meiva:note
     # The profile is a launcher's declaration that this process is an agent, a gateway or a

@@ -22,7 +22,7 @@ from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import GatewayAccess, MachineNameMissing
 from base.cluster.machine.boot import gateway_access_from_boot
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import CONFIG_FETCH_ENV, ConfigBoot
+from base.config import ConfigBoot
 from base.host.env.agent_env import MEIVA_HOME_ENV
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
@@ -736,17 +736,14 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
 def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path]:
     if home is not None:
         resolved = home.expanduser().resolve()
-        config = ConfigBoot(
-            environment={**os.environ, MEIVA_HOME_ENV: str(resolved), CONFIG_FETCH_ENV: "skip"}
-        )
+        config = ConfigBoot(environment={**os.environ, MEIVA_HOME_ENV: str(resolved)})
         config.boot()
         return config, resolved
-    env = dict(os.environ)
-    if not env.get("MEIVA_DB_URL") and CONFIG_FETCH_ENV not in env:
-        env[CONFIG_FETCH_ENV] = "skip"
-        config = ConfigBoot(environment=env)
-    else:
-        config = ConfigBoot()
+    config = (
+        ConfigBoot(environment=dict(os.environ))
+        if not os.environ.get("MEIVA_DB_URL")
+        else ConfigBoot()
+    )
     config.boot()
     return config, meiva_home()
 

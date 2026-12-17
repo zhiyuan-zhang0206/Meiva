@@ -23,7 +23,6 @@ def _run(tmp_path: Path, *process: str, launched: bool) -> dict[str, object]:
             **{key: value for key, value in os.environ.items() if not key.startswith("MEIVA_")},
             "PYTHONPATH": str(_ROOT),
             "MEIVA_HOME": str(home),
-            "MEIVA_CONFIG_FETCH": "skip",
             **(_LAUNCHED if launched else {}),
         },
         cwd=_ROOT,

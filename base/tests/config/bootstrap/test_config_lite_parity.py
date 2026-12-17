@@ -48,7 +48,6 @@ def _run_child(home: Path) -> list[dict[str, Any]]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("MEIVA_")}
     env.pop("VIRTUAL_ENV", None)
     env["MEIVA_HOME"] = str(home)
-    env["MEIVA_CONFIG_FETCH"] = "skip"
     env["PARITY_CASES"] = json.dumps(_CASES)
     proc = subprocess.run(  # noqa: S603 — fixed argv, sys.executable owns the child
         [sys.executable, "-B", str(_CHILD)],

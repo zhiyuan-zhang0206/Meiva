@@ -314,7 +314,6 @@ def native_graphs(
         return {}
     environment = {
         **environ,
-        "MEIVA_CONFIG_FETCH": "skip",
         "MEIVA_MACHINE_NAME": config.node,
         "MEIVA_GATEWAY_URL": _DISCONNECTED_GATEWAY,
         "MEIVA_TIMEZONE": "UTC",

@@ -108,7 +108,7 @@ tree (or runs inside the Docker verification boundary). Left unset, the home is
 `~/.meiva`, and on a host that runs production that is production:
 
 ```bash
-export MEIVA_HOME="$(mktemp -d)" MEIVA_CONFIG_FETCH=skip   # a throwaway home: no .env, no config fetch
+export MEIVA_HOME="$(mktemp -d)"   # a throwaway home: no .env
 ```
 
 Code enforces this in one place only, where the convention is sure to be broken by

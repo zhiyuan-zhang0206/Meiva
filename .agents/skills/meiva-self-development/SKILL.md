@@ -21,7 +21,7 @@ development worktree from production. Do not edit, reset, switch branches,
 reinstall packages, or reload modules in a running production tree.
 
 Run any script, test or subagent that imports application code with a temporary
-`MEIVA_HOME` (`export MEIVA_HOME="$(mktemp -d)" MEIVA_CONFIG_FETCH=skip`).
+`MEIVA_HOME` (`export MEIVA_HOME="$(mktemp -d)"`).
 Unset, the home is `~/.meiva`, which on a host
 that also runs production is production (`docs/conventions/dev-setup.md`).
 

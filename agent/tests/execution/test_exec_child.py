@@ -164,7 +164,6 @@ raise ValueError('boom')
 
 def test_boot_config_failure_writes_crashed_envelope(tmp_path: Path) -> None:
     launcher_env = os.environ.copy()
-    launcher_env.pop("MEIVA_CONFIG_FETCH", None)
     launcher_env["MEIVA_CONFIG_BOOT"] = "eager"
     launcher_env["MEIVA_DB_URL"] = "postgresql://meiva_runner@127.0.0.1:1/x"
     expected_env = launcher_env.copy()
@@ -198,8 +197,8 @@ def test_boot_config_failure_writes_crashed_envelope(tmp_path: Path) -> None:
 
 def test_lite_boot_config_failure_writes_crashed_envelope(tmp_path: Path) -> None:
     launcher_env = os.environ.copy()
-    launcher_env.pop("MEIVA_CONFIG_BOOT", None)
-    launcher_env.pop("MEIVA_CONFIG_FETCH", None)
+    # An eager boot builds the configuration at import, so a bad value fails before user code.
+    launcher_env["MEIVA_CONFIG_BOOT"] = "eager"
     expected_env = launcher_env.copy()
     home = tmp_path / "home"
     home.mkdir()

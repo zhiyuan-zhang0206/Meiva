@@ -107,7 +107,6 @@ def _tracker(tmp_path: Path, *args: str, timeout: float = 30.0) -> ModelTracker:
         env={
             "PYTHONPATH": str(tmp_path),
             "MEIVA_HOME": str(tmp_path / "home"),
-            "MEIVA_CONFIG_FETCH": "skip",
         },
         report_dir=report_dir,
         timeout=timeout,

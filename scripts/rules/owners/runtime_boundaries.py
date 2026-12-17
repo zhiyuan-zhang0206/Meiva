@@ -3,7 +3,6 @@
 import ast
 import re
 from collections.abc import Iterable, Iterator, Mapping
-from pathlib import PurePosixPath
 from string import Formatter
 
 from meizel.api import Fact, lint_common
@@ -414,42 +413,3 @@ def ledger_writer_access(tree: ast.Module, _roots: tuple[str, ...]) -> list[int]
         for node in ast.walk(tree)
         if isinstance(node, ast.Attribute) and node.attr == "write_usage_row"
     )
-
-
-_MIRROR_NAMES = frozenset({"bootstrap-mirror.json", "bootstrap-mirror-enrolled"})
-
-
-def _path_tail(node: ast.expr, bindings: _Bindings) -> str | None:
-    node = _bound_value(node, bindings)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return _path_tail(node.right, bindings)
-    if isinstance(node, ast.Call) and node.args:
-        name = _call_name(node.func)
-        if name in {"Path", "PurePath", "join", "joinpath", "with_name"}:
-            return _path_tail(node.args[-1], bindings)
-        if name == "with_suffix" and isinstance(node.func, ast.Attribute):
-            stem = _path_tail(node.func.value, bindings)
-            suffix = _text(node.args[0], bindings)
-            if stem and suffix == ".json":
-                return PurePosixPath(stem).with_suffix(suffix).name
-    text = _text(node, bindings)
-    return PurePosixPath(text).name if text else None
-
-
-def mirror_paths(tree: ast.Module, _roots: tuple[str, ...]) -> list[int]:
-    literals = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Constant)
-        and isinstance(node.value, str)
-        and "bootstrap-mirror" in node.value
-    ]
-    lines = {node.lineno for node in literals if _path_tail(node, {}) in _MIRROR_NAMES}
-    if literals and not lines:
-        lines.update(
-            node.lineno
-            for node, bindings in _scoped_nodes(tree, {})
-            if isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call))
-            and _path_tail(node, bindings) in _MIRROR_NAMES
-        )
-    return sorted(lines)

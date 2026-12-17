@@ -18,7 +18,6 @@ def run_billing(home: Path, scenario: str, path: str, cached: str) -> None:
         env={
             "HOME": str(home),
             "MEIVA_HOME": str(home),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         },
@@ -36,7 +35,6 @@ def run_fail_fast(home: Path, error: str, provider_cause: str) -> None:
         env={
             "HOME": str(home),
             "MEIVA_HOME": str(home),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         },

@@ -14,7 +14,7 @@ _PROBE = Path(__file__).with_name("child_sessions_probe.py")
 
 def _run_probe(home: Path, *, agent_id: int | None) -> str:
     env = {k: v for k, v in os.environ.items() if k not in ("MEIVA_AGENT_ID", HOST_SDK_SOCKET_ENV)}
-    env.update(MEIVA_HOME=str(home), MEIVA_CONFIG_FETCH="skip")
+    env.update(MEIVA_HOME=str(home))
     if agent_id is not None:
         env["MEIVA_AGENT_ID"] = str(agent_id)
     result = subprocess.run(  # noqa: S603 — fixed interpreter and probe script

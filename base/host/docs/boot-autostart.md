@@ -41,10 +41,7 @@ Only ONE boot-ordering hazard was handled inside the start itself: a routable
 bind address not up yet when this cluster's Postgres, PgBouncer or Linux Redis starts
 (the start waited for the reachable address before binding Postgres; PgBouncer and
 authenticated Linux Redis used the same wait).
-macOS Redis remains loopback-only. That covers a LOCAL address only. An enrolled agent-runner's
-start also depends on a REMOTE gateway — its Settings build fetches
-`GET /api/bootstrap` (`base.host.env.bootstrap`) — and on a VPN-joined runner that
-interface comes up after the boot job fires. This module used to assert the
+macOS Redis remains loopback-only. That covers a LOCAL address only. This module used to assert the
 hazard class was already handled and emit a fire-once job; the retry above is
 what actually covers it.
 
