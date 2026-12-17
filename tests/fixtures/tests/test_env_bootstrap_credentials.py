@@ -149,10 +149,10 @@ def test_a_child_that_arrives_with_the_suites_sentinels_reports_no_survivor() ->
     assert set(report["outcome"].values()) == {"replaced"}, report
 
 
-def test_identity_markers_are_scrubbed_but_a_child_can_supply_its_own_handle() -> None:
+def test_identity_markers_are_scrubbed() -> None:
     names = ("MEIVA_AGENT_ID", "MEIVA_HARNESS_HANDLE")
     result = run_bounded(
-        [sys.executable, str(_PROBE), *names, "--inject-harness"],
+        [sys.executable, str(_PROBE), *names],
         env={**os.environ, **{name: "invented-" + name for name in names}},
         capture_output=True,
         text=True,
@@ -161,7 +161,6 @@ def test_identity_markers_are_scrubbed_but_a_child_can_supply_its_own_handle() -
     assert result.returncode == 0, result.stdout + result.stderr
     report = json.loads(result.stdout)
     assert report["outcome"] == dict.fromkeys(names, "absent")
-    assert report["injected_harness_error"] == "HarnessAttachError"
 
 
 # meiva:note

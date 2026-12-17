@@ -21,7 +21,7 @@ socket, takes a lock or writes a file creates the directory.
 
 The helpers that make a directory or sit on the home itself (`logs_dir`,
 `permissions_helper_app_dir`, `vault_dir`, `gateway_vault_dir`, `memory_dir`, `gateway_memory_dir`, `workspaces_root`,
-`workspace_dir`, `uploads_dir`, `harness_sessions_dir`, `harness_registrations_dir`) take a
+`workspace_dir`, `uploads_dir`, `harness_sessions_dir`) take a
 required **keyword form** `H(*, home)`: the absolute home is created owner-only (0700, as `meiva_home()` creates the
 ambient one) and the helper derives from it, reading no environment; a relative home is refused,
 and a call without `home=` is a `TypeError`. `workspace_dir`, `logs_dir` and

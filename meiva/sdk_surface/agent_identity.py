@@ -1,7 +1,6 @@
 """Identity derived from the SDK's local context or an explicit host context.
 
-The execution child, launched script and exclusive external attachment initialize
-``meiva.context``. Host code passes its own ``MeivaContext``; native turn metadata is
+The execution child and a launched script initialize ``meiva.context``. Host code passes its own ``MeivaContext``; native turn metadata is
 never an SDK identity source. Borrowed leases are validated on each identity use.
 """
 
@@ -9,10 +8,8 @@ from __future__ import annotations
 
 from base.agents.context.identity import AgentIdentity
 from base.api_contracts.agent_contract import Harness
-from base.host.boundary.untyped import object_of
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.process_context import MeivaContext
-from meiva.sdk_surface.pure.caller.harness_plan import harness_name
 from meiva.sdk_surface.pure.caller.identity_plan import (
     ActorFacts,
     CallerFacts,
@@ -48,9 +45,8 @@ def is_launched_child() -> bool:
 
 
 # meiva:note
-# The harness this process runs under: read here, decided by `identity_plan.harness_name`, so the
-# rule stays under purity analysis while the read does not. When no context is bound, a recorded
-# load/attach failure propagates instead of silently falling back to the native harness name.
+# The harness this process runs under, as the bound context names it. When no context is bound, a
+# recorded load failure propagates instead of silently falling back to the native harness name.
 def process_harness_name() -> str:
     resolved = process_context.ambient_context()
     if resolved is None:
@@ -58,15 +54,7 @@ def process_harness_name() -> str:
 
         sdk_disable.raise_load_failure()
         return Harness.MEIVA.value
-    capture = resolved.sdk_capture
-    registration = None if capture is None else object_of(getattr, capture, "_registration", None)
-    return harness_name(
-        resolved.harness,
-        capture_handle=None if capture is None else object_of(getattr, capture, "handle", None),
-        registration_harness=None
-        if registration is None
-        else object_of(getattr, registration, "harness", None),
-    )
+    return resolved.harness.value
 
 
 def validate_external_identity(context: MeivaContext | None = None) -> int | None:

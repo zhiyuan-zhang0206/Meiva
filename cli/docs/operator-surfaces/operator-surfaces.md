@@ -82,16 +82,6 @@ default `~/.meiva/host`), then in `~/.meiva-node`, and then on mounted macOS
 cutover volumes. Choose an explicit home if several mounted Node homes are
 available. Commands use the legacy runtime when no local token is found.
 
-## Harness attachment
-
-- `meiva harness exec [--file PATH] [--handle H] [--agent-id N] [--session-id S]`: run one
-  Python file (or stdin as `-`) inside a provider-harness attachment, so the script's
-  `meiva.*` calls carry the agent identity the bridge registered. The handle defaults to
-  `$MEIVA_HARNESS_HANDLE`, which is how the bridge hands it to the child; nothing is
-  written to the workspace. The process holds one identity, so the script's first identity read
-  reuses this attachment instead of nesting a second
-  ([harness attach](../../../meiva/self/harness/docs/harness-attach.md)).
-
 ## Local and package operations
 
 - `meiva pty freeze/status/resume`: host-wide PTY allocation gate.

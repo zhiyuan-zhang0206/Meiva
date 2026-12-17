@@ -71,9 +71,7 @@ def __getattr__(name: str) -> object:
         # the name from the AnnAssign + PEP 224 docstring above — a bare value
         # routes through the doc-carrying constant renderer there.
         import meiva.sdk_surface.agent_identity
-        from meiva.self.harness import ensure_identity
 
-        ensure_identity()
         return meiva.sdk_surface.agent_identity.agent_id()
     if name == "AGENT_UUID":
         host = attachment_transport.node_host_client()
@@ -85,25 +83,16 @@ def __getattr__(name: str) -> object:
 
 
 # meiva:note
-# Refuse `action` when the harness this process runs under is not the native one, judged on the
-# bound context, then on an attached capture's registration. The decision is `lifecycle_plans`.
+# Refuse `action` when the harness the bound context names is not the native one ("meiva" when
+# none is bound). The decision is `identity_plan.native_harness_refusal`.
 def _assert_native_self_action(action: str) -> None:
     from meiva.sdk_surface import sdk_disable
+    from meiva.sdk_surface.pure.caller.identity_plan import native_harness_refusal
 
     ctx = process_context.ambient_context()
     if ctx is None:
         sdk_disable.raise_load_failure()
-    capture = None if ctx is None else ctx.sdk_capture
-    refused = lifecycle_plans.harness_refusal(
-        action,
-        lifecycle_plans.HarnessFacts(
-            context_harness="meiva" if ctx is None else ctx.harness.value,
-            capture_attached=getattr(capture, "handle", None) is not None,
-            capture_registered_harness=getattr(
-                getattr(capture, "_registration", None), "harness", None
-            ),
-        ),
-    )
+    refused = native_harness_refusal("meiva" if ctx is None else ctx.harness.value, action)
     if refused is not None:
         raise RuntimeError(refused)
 

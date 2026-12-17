@@ -162,31 +162,26 @@ class ModelHelpProfile:
     # meiva:note
     # The profile of a process that reports this harness, model and user-delivery mode. Reading
     # those facts is the caller's job (`help_entry.current_profile`); what they mean is decided
-    # here: an SDK capture handle under the native harness is an external attach too, a process
-    # that cannot name its model hides the harness-gated and delivery-gated members rather than
-    # guessing one, and no facts at all is the empty profile a bare `import meiva` sees.
+    # here: a process that cannot name its model hides the harness-gated and delivery-gated
+    # members rather than guessing one, and no facts at all is the empty profile a bare
+    # `import meiva` sees.
     @classmethod
     def for_process(
         cls,
         *,
         harness: Harness,
-        external_attach: bool,
         model_setting: str | None,
         catalog: ModelCatalog | None,
     ) -> "ModelHelpProfile":
-        is_external = external_attach or harness is not Harness.MEIVA
         if model_setting is None or catalog is None:
-            harness_hidden = HARNESS_HIDDEN_SELF_MEMBERS if is_external else frozenset[str]()
+            harness_hidden = (
+                HARNESS_HIDDEN_SELF_MEMBERS if harness is not Harness.MEIVA else frozenset[str]()
+            )
             return cls(hidden_members=harness_hidden)
-        resolved = (
-            harness
-            if harness is not Harness.MEIVA
-            else (Harness.CLAUDE_CODE if is_external else Harness.MEIVA)
-        )
         return cls.for_model(
             running_model(model_setting, catalog=catalog),
             catalog=catalog,
-            harness=resolved,
+            harness=harness,
         )
 
 

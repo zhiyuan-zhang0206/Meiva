@@ -88,7 +88,7 @@ def outside_exec_turn(name: str) -> PluginStateOutsideTurnError:
 
 def outside_process(name: str) -> ContextOutsideProcessError:
     return ContextOutsideProcessError(
-        f"meiva.{name} requires an execution child, launched script or external attachment; "
+        f"meiva.{name} requires an execution child or launched script; "
         "host code uses the context its caller supplied"
     )
 
