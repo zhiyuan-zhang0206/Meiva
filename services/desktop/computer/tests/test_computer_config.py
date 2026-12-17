@@ -16,9 +16,9 @@ from services.desktop.computer.config import (
 
 def test_the_slice_carries_the_value_of_every_field() -> None:
     default_config = from_daemon_settings(DaemonSettings.from_environment({}))
-    defaults = DaemonSettings.from_environment({})
+    defaults = DaemonSettings.from_environment({}).model_dump()
     for name, value in dataclasses.asdict(default_config).items():
-        assert value == getattr(defaults, name), name
+        assert value == defaults[name], name
     overrides = {
         "computer_use_lease_s": "7.5",
         "computer_use_session_idle_s": "3.25",

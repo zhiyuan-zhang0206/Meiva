@@ -18,9 +18,8 @@ import sys
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
-from typing import cast
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 BASELINE = "scripts/lint/baseline/config_plane.json"
 
@@ -52,7 +51,7 @@ _ENV_FILE_BOOT_CALLEES = frozenset(
 _EXCLUDED_PREFIXES = ("base/config/", "future/")
 
 
-def _governed(path: str) -> bool:
+def governed(path: str) -> bool:
     if not path.endswith(".py") or path.startswith(_EXCLUDED_PREFIXES):
         return False
     parts = path.split("/")
@@ -135,7 +134,7 @@ def measure(repo_root: Path) -> dict[str, dict[str, int]]:
     for path in sorted(
         _git(repo_root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
     ):
-        if not path or not _governed(path) or not (repo_root / path).is_file():
+        if not path or not governed(path) or not (repo_root / path).is_file():
             continue
         source = (repo_root / path).read_text(encoding="utf-8")
         for kind, count in findings_in_source(source).items():
@@ -143,9 +142,9 @@ def measure(repo_root: Path) -> dict[str, dict[str, int]]:
     return measured
 
 
-def _parse_baseline(text: str, where: str) -> dict[str, dict[str, int]]:
-    raw = cast("object", json.loads(text))
-    table = cast("dict[object, object]", raw) if isinstance(raw, dict) else {}
+def parse_baseline(text: str, where: str) -> dict[str, dict[str, int]]:
+    raw: object = json.loads(text)  # pyright: ignore[reportAny]
+    table: dict[object, object] = dict(raw.items()) if isinstance(raw, dict) else {}  # pyright: ignore[reportUnknownArgumentType]
     if set(table) != set(KINDS):
         raise ValueError(f"{where}: the baseline must name exactly the kinds {list(KINDS)}")
     parsed: dict[str, dict[str, int]] = {}
@@ -155,9 +154,9 @@ def _parse_baseline(text: str, where: str) -> dict[str, dict[str, int]]:
 
 
 def _parse_sites(value: object, where: str) -> dict[str, int]:
-    entries = cast("dict[object, object]", value) if isinstance(value, dict) else None
-    if entries is None:
-        raise ValueError(f"{where} must map paths to positive counts")
+    if not isinstance(value, dict):
+        raise TypeError(f"{where} must map paths to positive counts")
+    entries: dict[object, object] = dict(value.items())  # pyright: ignore[reportUnknownArgumentType]
     sites: dict[str, int] = {}
     for path, count in entries.items():
         if not isinstance(path, str) or not isinstance(count, int) or count <= 0:
@@ -220,11 +219,11 @@ def _comparison_baseline(repo_root: Path, base_ref: str | None) -> dict[str, dic
     listed = _git(repo_root, "ls-tree", "--name-only", commit, "--", BASELINE).strip()
     if not listed:
         return None
-    return _parse_baseline(_git(repo_root, "show", f"{commit}:{BASELINE}"), f"{commit}:{BASELINE}")
+    return parse_baseline(_git(repo_root, "show", f"{commit}:{BASELINE}"), f"{commit}:{BASELINE}")
 
 
 def main(argv: list[str], *, repo_root: Path | None = None, base_ref: str | None = None) -> int:
-    root = _REPO_ROOT if repo_root is None else repo_root
+    root = REPO_ROOT if repo_root is None else repo_root
     unknown = [argument for argument in argv if argument != "--write-baseline"]
     if unknown:
         print(
@@ -235,7 +234,7 @@ def main(argv: list[str], *, repo_root: Path | None = None, base_ref: str | None
     path = root / BASELINE
     if "--write-baseline" in argv:
         _ = path.write_text(_render(measured), encoding="utf-8")
-    baseline = _parse_baseline(path.read_text(encoding="utf-8"), BASELINE)
+    baseline = parse_baseline(path.read_text(encoding="utf-8"), BASELINE)
     problems = tree_problems(measured, baseline)
     base = _comparison_baseline(root, base_ref)
     if base is not None:

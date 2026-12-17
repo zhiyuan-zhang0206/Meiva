@@ -76,7 +76,7 @@ def _fake_launchctl(tmp_path: Path, *, keeper_reports: bool) -> tuple[Path, Path
 def test_the_plist_runs_the_keeper_every_thirty_seconds_in_the_gui_session(tmp_path: Path) -> None:
     target = _target(tmp_path)
     plan = plan_target(_LocalOps(tmp_path, tmp_path), target)
-    payload = plistlib.loads(plan.plist)  # pyright: ignore[reportAny]
+    payload = plistlib.loads(plan.plist)
     assert plan.label == _LABEL == payload["Label"]
     assert payload["StartInterval"] == 30 and payload["RunAtLoad"] is True
     assert "KeepAlive" not in payload

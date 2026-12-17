@@ -59,12 +59,12 @@ def test_each_kind_of_reader_is_counted() -> None:
 
 
 def test_the_package_itself_tests_and_plans_are_not_governed() -> None:
-    assert not _lint._governed("base/config/_lite.py")
-    assert not _lint._governed("future/plan.py")
-    assert not _lint._governed("cli/tests/helpers.py")
-    assert not _lint._governed("cli/test_x.py")
-    assert not _lint._governed("conftest.py")
-    assert _lint._governed("cli/database/runtime.py")
+    assert not _lint.governed("base/config/_lite.py")
+    assert not _lint.governed("future/plan.py")
+    assert not _lint.governed("cli/tests/helpers.py")
+    assert not _lint.governed("cli/test_x.py")
+    assert not _lint.governed("conftest.py")
+    assert _lint.governed("cli/database/runtime.py")
 
 
 def test_a_tree_matching_its_baseline_passes(tmp_path: Path) -> None:
@@ -92,7 +92,7 @@ def test_an_unrecorded_shrink_fails_until_the_baseline_is_rewritten(tmp_path: Pa
     _ = (root / "svc/a.py").write_text("x = 1\n", encoding="utf-8")
     assert _lint.main([], repo_root=root, base_ref="HEAD") == 1
     assert _lint.main(["--write-baseline"], repo_root=root, base_ref="HEAD") == 0
-    recorded = _lint._parse_baseline((root / _lint.BASELINE).read_text(encoding="utf-8"), "test")
+    recorded = _lint.parse_baseline((root / _lint.BASELINE).read_text(encoding="utf-8"), "test")
     assert recorded["base-config-import"] == {}
 
 
@@ -120,8 +120,8 @@ def test_the_baseline_names_exactly_the_kinds(tmp_path: Path) -> None:
 
 
 def test_the_repository_baseline_matches_the_tree() -> None:
-    measured = _lint.measure(_lint._REPO_ROOT)
-    baseline = _lint._parse_baseline(
-        (_lint._REPO_ROOT / _lint.BASELINE).read_text(encoding="utf-8"), _lint.BASELINE
+    measured = _lint.measure(_lint.REPO_ROOT)
+    baseline = _lint.parse_baseline(
+        (_lint.REPO_ROOT / _lint.BASELINE).read_text(encoding="utf-8"), _lint.BASELINE
     )
     assert _lint.tree_problems(measured, baseline) == []

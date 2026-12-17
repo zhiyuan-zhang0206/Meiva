@@ -15,7 +15,7 @@ exports = ["engine.py", "host_local.py", "operator_recover.py", "run_custody.py"
 "occurrence_consumer.py" = "strict"
 
 [roots]
-"runner.py" = { kinds = ["clock", "cwd", "environ", "home", "pid", "settings", "argv"], why = "Service or operator process entry boots configuration before composing its resources; the declarative single-round arm captures its fixed schedule workspace and inherited launch environment once before spawning run.py; it captures process identity, clock, configuration and payload argv once; it also reads its command line (argv) once, as the process entry" }
+"runner.py" = { kinds = ["clock", "cwd", "environ", "home", "pid", "argv"], why = "Service or operator process entry boots configuration before composing its resources; the declarative single-round arm captures its fixed schedule workspace and inherited launch environment once before spawning run.py; it captures process identity, clock, configuration and payload argv once; it also reads its command line (argv) once, as the process entry" }
 
 [debt.ambient-read]
 "engine.py#argv sys.argv" = { count = 3, owner = "#5816", until = "waits for a subprocess-only payload entry: runpy shares process argv so the payload boundary supplies direct-script arguments and restores the runner arguments in finally" }
