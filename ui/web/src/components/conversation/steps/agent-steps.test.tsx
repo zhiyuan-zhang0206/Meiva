@@ -124,6 +124,34 @@ describe("AgentStepsCard", () => {
     }
   });
 
+  it("shows no tooltips: no title attribute, SVG title or tooltip element anywhere in the card, hover included", () => {
+    renderCard({
+      steps: [
+        makeStep(1, "done"), makeStep(2, "in_progress"), makeStep(3, "blocked", "Waiting for CI"),
+        makeStep(4, "pending"), makeStep(5, "skipped"), makeStep(6), makeStep(7),
+      ],
+      updated_at: null,
+      max_visible_items: 6,
+    });
+    const card = screen.getByTestId("agent-steps");
+    const toggle = screen.getByTestId("agent-steps-toggle");
+    const noTooltips = () => {
+      expect(card.querySelectorAll("[title]")).toHaveLength(0);
+      expect(card.querySelectorAll("svg title")).toHaveLength(0);
+      expect(card.querySelectorAll('[role="tooltip"], [data-slot*="tooltip"], [data-radix-tooltip-content]')).toHaveLength(0);
+      expect(document.querySelectorAll('[role="tooltip"], [data-slot*="tooltip"]')).toHaveLength(0);
+    };
+    noTooltips();
+    for (const el of [toggle, screen.getByText("Step 1"), screen.getByText(/Waiting for CI/), ...card.querySelectorAll("svg")]) {
+      fireEvent.pointerEnter(el);
+      fireEvent.mouseOver(el);
+      fireEvent.focus(el);
+    }
+    noTooltips();
+    // The toggle stays named for assistive tech without a tooltip.
+    expect(toggle.getAttribute("aria-label")).toBe("Progress steps");
+  });
+
   it("can collapse and reopen without losing updates received while collapsed", () => {
     const snapshot = { steps: [makeStep(1)], updated_at: null, max_visible_items: 6 };
     const { rerender } = renderCard(snapshot);
