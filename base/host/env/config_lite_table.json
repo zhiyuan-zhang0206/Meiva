@@ -1500,9 +1500,5 @@
     "zhipu_api_key"
   ],
   "required_fields": [],
-  "builtin_cluster_config_fields": {
-    "meiva_usage": [
-      "collectors"
-    ]
-  }
+  "builtin_cluster_config_fields": {}
 }
