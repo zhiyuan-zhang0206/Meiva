@@ -16,8 +16,11 @@ exports = ["__init__.py", "contracts.py"]
 "updater.py" = ["config.py", "contracts.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "node_deploy.py", "web_deploy.py"]
 "web_deploy.py" = ["config.py", "contracts.py", "fs_ops.py", "launchd.py", "plist.py"]
 "wire.py" = ["fs_ops.py"]
-"services.py" = []
-"tests" = ["config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "peer_client.py", "peer_routes.py", "plist.py", "services.py", "staging.py", "updater.py", "wire.py"]
+"git_store.py" = ["contracts.py"]
+"shared_pools.py" = ["contracts.py", "deploy_inputs.py"]
+"tests" = ["config.py", "contracts.py", "deploy_inputs.py", "deploy_prune.py", "deploy_timings.py", "fs_ops.py", "launchd.py", "peer_client.py", "peer_routes.py", "git_store.py", "plist.py", "shared_pools.py", "staging.py", "updater.py", "wire.py"]
 
 [roots]
+"git_store.py" = { kinds = ["environ"], why = "git needs the process environment plus an alternate-object path and a throwaway index to build a release commit without touching the source checkout" }
+"shared_pools.py" = { kinds = ["environ", "pid", "platform"], why = "pool builds run uv and pnpm under the process environment, stage into pid-unique temp dirs before an atomic rename, and clone .next with copy-on-write on Darwin" }
 "updater.py" = { kinds = ["argv", "clock", "environ"], why = "transient launchd updater CLI parses --spec, reads UTC wall clock/monotonic timers for activation deadlines, and seeds minimal child PATH when run by launchd" }

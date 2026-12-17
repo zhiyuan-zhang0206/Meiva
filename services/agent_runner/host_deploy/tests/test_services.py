@@ -1,4 +1,4 @@
-from services.agent_runner.host_deploy.services import RELEASE_MARKER, affected_services
+from services.agent_runner.host_deploy.plist import RELEASE_MARKER, affected_services
 
 _ALL = {"host", "web", "browser", "browser-mcp", "computer-mcp", "pty-sessions"}
 

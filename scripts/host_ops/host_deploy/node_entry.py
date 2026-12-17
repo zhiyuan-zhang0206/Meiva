@@ -8,12 +8,15 @@ from pathlib import Path
 
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
+HOST_RUNTIME_MODULE = "services.agent_runner.agent_host.invocation.host_runtime"
+
 
 def resolve_entry_target(
     home: Path,
     *,
     config: Path | None = None,
     extra_args: Sequence[str] = (),
+    module: str = HOST_RUNTIME_MODULE,
 ) -> tuple[Path, list[str], Path]:
     resolved_home = home.resolve()
     current_dir = resolved_home / "current"
@@ -22,26 +25,32 @@ def resolve_entry_target(
     release_root = current_dir.resolve()
     source_link = release_root / "source"
     source_root = source_link.resolve() if source_link.exists() else release_root
-    if not (
-        source_root / "services" / "agent_runner" / "agent_host" / "invocation" / "host_runtime"
-    ).is_dir():
+    if (
+        not (source_root / Path(*module.split("."))).with_suffix(".py").is_file()
+        and not (source_root / Path(*module.split("."))).is_dir()
+    ):
         raise FileNotFoundError(f"Release source directory is invalid: {source_root}")
     venv_python = release_root / ".venv" / "bin" / "python"
     if not venv_python.exists():
         venv_python = source_root / ".venv" / "bin" / "python"
     if not venv_python.exists():
         raise FileNotFoundError(f"Release virtualenv python not found under {release_root}")
-    config_path = resolve_host_config_path(resolved_home) if config is None else config.resolve()
-    cmd = [
-        str(venv_python),
-        "-m",
-        "services.agent_runner.agent_host.invocation.host_runtime",
-        "--home",
-        str(resolved_home),
-        "--config",
-        str(config_path),
-        *extra_args,
-    ]
+    if module == HOST_RUNTIME_MODULE:
+        config_path = (
+            resolve_host_config_path(resolved_home) if config is None else config.resolve()
+        )
+        cmd = [
+            str(venv_python),
+            "-m",
+            module,
+            "--home",
+            str(resolved_home),
+            "--config",
+            str(config_path),
+            *extra_args,
+        ]
+    else:
+        cmd = [str(venv_python), "-m", module, *extra_args]
     return venv_python, cmd, source_root
 
 
@@ -61,6 +70,7 @@ def build_entry_env(
 class _EntryArgs(argparse.Namespace):
     home: Path
     config: Path | None
+    module: str
 
 
 def main(argv: Sequence[str]) -> None:
@@ -69,12 +79,13 @@ def main(argv: Sequence[str]) -> None:
     )
     _ = parser.add_argument("--home", type=Path, default=Path.home() / ".meiva" / "host")
     _ = parser.add_argument("--config", type=Path, default=None)
+    _ = parser.add_argument("--module", default=HOST_RUNTIME_MODULE)
     args = _EntryArgs()
     _namespace, remaining = parser.parse_known_args(list(argv), namespace=args)
     if remaining and remaining[0] == "--":
         remaining = remaining[1:]
     python_bin, cmd, source_root = resolve_entry_target(
-        args.home, config=args.config, extra_args=remaining
+        args.home, config=args.config, extra_args=remaining, module=args.module
     )
     env = build_entry_env(os.environ, source_root=source_root, home=args.home)
     os.execve(str(python_bin), cmd, env)  # noqa: S606 - explicit validated release venv python
