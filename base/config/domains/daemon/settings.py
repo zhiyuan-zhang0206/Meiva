@@ -4,13 +4,11 @@ from pydantic import Field, field_validator
 from pydantic_core import PydanticCustomError
 
 from base.config.base import EnvSettings
-from base.config.domains.daemon.attention_fields import AttentionFields
 from base.config.domains.daemon.personal_dream_fields import PersonalDreamFields
 from base.config.domains.daemon.workspace_hygiene_fields import WorkspaceHygieneFields
 
 
 class DaemonSettings(
-    AttentionFields,
     PersonalDreamFields,
     WorkspaceHygieneFields,
     EnvSettings,
