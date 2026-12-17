@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from base.api_contracts.agent_contract import Harness
+from base.log import logger
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostProviderStatus,
     HostTurnResult,
@@ -14,6 +15,7 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
 )
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeHostRecord,
+    consumed_claude_inputs,
     harness_turn_id,
     prove_absorbed_turn,
     prove_host_turn,
@@ -105,6 +107,25 @@ def verified_result(
         provider_status=provider_status,
         input_keys=outcome.input_keys if len(outcome.input_keys) > 1 else (),
     )
+
+
+def consumed_record_inputs(
+    config: HostHarnessConfig | None, previous: HostTurnResult | None, keys: tuple[str, ...]
+) -> frozenset[str] | None:
+    """Which inputs the agent's Claude record shows consumed; None when no record answers."""
+    if config is None or config.harness is not Harness.CLAUDE_CODE or previous is None:
+        return None
+    if previous.harness != config.harness.value:
+        return None
+    try:
+        return consumed_claude_inputs(
+            config.provider_home, config.workspace, previous.session_id, keys
+        )
+    except (OSError, ValueError):
+        logger.opt(exception=True).warning(
+            "Claude record {} could not be read", previous.session_id
+        )
+        return None
 
 
 def harness_turn_result(config: HostHarnessConfig, evidence_json: str) -> HostTurnResult:
