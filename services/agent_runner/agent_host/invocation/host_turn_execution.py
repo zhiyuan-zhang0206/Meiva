@@ -14,7 +14,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 # harness may take the request in band: it asks the provider to end the turn and keeps the process,
 # so a Claude CLI keeps its background work, and the turn settles from what the provider reports.
 # Only when the harness does not take it is the turn's task cancelled.
-# meiva:link base/lm/harness/docs/owner-turn.md
+# meiva:link base/lm/harness/docs/host-turn.md
 @dataclass(slots=True)
 class TurnExecution[T]:
     inbox_id: int
