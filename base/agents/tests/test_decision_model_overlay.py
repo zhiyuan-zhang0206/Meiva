@@ -97,9 +97,7 @@ def test_fast_acknowledgement_overlay_inherits_or_overrides_strict_booleans(
     from base.config.tests.configuration import defaults
     from base.host.env.agent_slices import AgentSlices
 
-    assert resolve_overlay_targets({"fast_acknowledgement": enabled}) == {
-        "fast_acknowledgement": (None, "fast_acknowledgement")
-    }
+    assert resolve_overlay_targets({"fast_acknowledgement": enabled}) == ("fast_acknowledgement",)
     validate_config_overlay(
         {"fast_acknowledgement": enabled},
         models=model_catalog.models,

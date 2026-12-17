@@ -472,20 +472,6 @@ def builtin_exec_surface() -> object:
     return factory()
 
 
-def _install_exec_sdk(config: object) -> None:
-    import meiva
-    from base.config import ConfigBoot
-    from meiva.boot import initialize_context
-    from meiva.sdk_surface.installation import SdkSurface
-
-    surface = builtin_exec_surface()
-    if not isinstance(surface, SdkSurface):
-        raise TypeError("exec_surface() must return an SdkSurface")
-    if not isinstance(config, ConfigBoot):
-        raise TypeError("the child's SDK needs its booted ConfigBoot")
-    initialize_context(meiva.context, config=config, clients=meiva.context.clients, sdk=surface)
-
-
 def run_child(
     request_path: str,
     result_path: str,
@@ -526,6 +512,8 @@ def run_child(
 
     framework_overlay_applied = apply_framework_overlay(overlay, config=config)
     import meiva
+    from meiva.boot import initialize_context
+    from meiva.sdk_surface.installation import require_surface
 
     init_logger(
         request.agent_id,
@@ -535,18 +523,20 @@ def run_child(
         home=home,
         deployed_sha=deployed_sha,
     )
-    _install_exec_sdk(config)
+    initialize_context(
+        meiva.context,
+        config=config,
+        clients=meiva.context.clients,
+        sdk=require_surface(builtin_exec_surface()),
+    )
+    from agent.process_boot import apply_per_agent_eval_isolation, apply_per_agent_sdk_disable
     from meiva.sdk_surface import settings as sdk_settings
 
     def read_agent_default(_domain: str, field: str) -> object:
         return sdk_settings.config_authority().service_field_value(field)
 
     if framework_overlay_applied:
-        from agent.process_boot import apply_per_agent_sdk_disable
-
         apply_per_agent_sdk_disable(default_reader=read_agent_default)
-
-    from agent.process_boot import apply_per_agent_eval_isolation
 
     apply_per_agent_eval_isolation(
         agent_id=request.agent_id,

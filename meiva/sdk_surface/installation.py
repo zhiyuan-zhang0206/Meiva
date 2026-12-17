@@ -71,6 +71,13 @@ class SdkSurface:
 NO_SURFACE = SdkSurface()
 
 
+def require_surface(value: object) -> SdkSurface:
+    """The value a composition root hands over by module name, checked to be an `SdkSurface`."""
+    if not isinstance(value, SdkSurface):
+        raise TypeError(f"expected an SdkSurface, got {type(value).__name__}")
+    return value
+
+
 # meiva:note
 # What one applied piece of an SDK installation did to the process, as data: the installer's
 # ledger of reversals. Uninstalling reads the ledger newest-first and reverses each record

@@ -1030,11 +1030,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "agent/extensions"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "agent/turn"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -1295,16 +1290,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_cloudflared/tests"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_cloudflared"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/features/code"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -1321,16 +1306,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/features/self_evolution"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_tailscale/tests"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_tailscale"
 reportAny = "error"
 reportExplicitAny = "error"
 
