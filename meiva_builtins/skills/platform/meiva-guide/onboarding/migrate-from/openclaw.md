@@ -18,7 +18,7 @@ control plane for sessions, tools, events and channel connections.
 | Channels (WhatsApp, Telegram, Slack, Discord, Signal, iMessage, …) with pairing (`openclaw pairing approve`) | Platform dialog + `meiva.ui.ask` | Meiva is not a chat bot for your messenger. The interaction surface is the platform UI/dialog plus the notice queue; no per-channel pairing exists because there are no channels. |
 | Sessions (per sender / workspace; DMs share the main session) | Agent conversations and workspace handoff notes | |
 | Agents (multi-agent routing) | Peer agent fleet (`meiva.agents.spawn`), delegation via messages and tasks | |
-| Skills / tools / plugins (ClawHub) | `meiva skill install` (Agent Skills standard), `meiva plugins`, MCP via `meiva mcp` | Skills already in SKILL.md form install directly; anything else needs porting to SKILL.md or an MCP server covering the same tool. |
+| Skills / tools / plugins (ClawHub) | a skill directory under `$MEIVA_HOME/skills/` (Agent Skills standard), MCP via `meiva mcp` | Skills already in SKILL.md form copy in directly; anything else needs porting to SKILL.md or an MCP server covering the same tool. |
 | Cron / webhooks | `meiva schedules` (declarative triggers) | |
 | Config `~/.openclaw/openclaw.json` (JSON5: channels, messages, providers, security) | No single equivalent — host settings live in the home's `.env` and each agent host's `node.json` | |
 | Control UI (`openclaw dashboard`, :18789) | Platform fleet view; per-report files via `meiva.ui.publish` | |

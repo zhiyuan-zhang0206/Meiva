@@ -12,7 +12,7 @@ tasks #2915 / #3267).
   string every gate compares, so it always exists on every checkout-mode
   machine, advances by itself, and needs no release process.
 - **Display form:** `YYYY.M.D+g<short-sha>` (`host_version_display`) — for
-  humans only: `meiva packages status`, log lines. Gates never see the suffix.
+  humans only: log lines. Gates never see the suffix.
 - **Fallback:** a checkout-less runtime (wheel install) falls back to
   `[project].version` in `pyproject.toml`, the repository's single product
   version, bumped only at a release milestone. It never selects the gate version

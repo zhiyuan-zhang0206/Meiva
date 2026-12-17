@@ -6,7 +6,6 @@ import random
 import re
 import shutil
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -45,7 +44,7 @@ def _repo(tmp_path: Path) -> Path:
 
 def test_converged_namespaces_load_real_task_instructions(tmp_path: Path, unit_home: Path) -> None:
     repo = _repo(tmp_path)
-    converge_skills(repo, unit_home, binding=PROD_ELSEWHERE, now=datetime.now(UTC))
+    converge_skills(repo, unit_home, PROD_ELSEWHERE)
 
     root_body = (Path(meiva.skills.meiva_guide.path) / "SKILL.md").read_text(encoding="utf-8")
     assert "meiva agents send" in root_body
@@ -57,7 +56,6 @@ def test_converged_namespaces_load_real_task_instructions(tmp_path: Path, unit_h
         (guide.operations, "Alert review"),
         (guide.modification_layers, "L4"),
         (guide.packages.install, "Find candidates"),
-        (guide.plugins.develop, "plugin.py"),
         (guide.schedules, "One round per wake"),
         (guide.external_agents, "External Harness Agents"),
         (meiva.skills.meiva_workflow.capability_timescale, "Gather evidence"),

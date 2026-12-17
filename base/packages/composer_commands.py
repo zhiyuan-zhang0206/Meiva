@@ -10,25 +10,9 @@ from base.host.runtime_interpreter import external_plugin_read_root
 from base.log import logger
 from base.packages.docs.frontmatter import FrontmatterError, parse_frontmatter
 from base.packages.plugins.flags import read_declared_flag
-from base.packages.skills import scan_tree
 from base.packages.skills.names import display_name, match_key
-from base.packages.skills.tree import Skill, flatten, identifier, target
-from base.paths import repo_plugins_dir, repo_root, skills_dir
-
-
-# meiva:link base/packages/docs/composer-commands.md
-def load_skill_names(
-    provider_roots: Sequence[Path] = (), *, home: Path, environ: Mapping[str, str]
-) -> list[Skill]:
-    from base.packages.extensions.install_registry import loadable_skill_names
-
-    return flatten(
-        scan_tree(
-            skills_dir(home),
-            loadable_skill_names(home=home, environ=environ),
-            provider_roots,
-        )
-    )
+from base.packages.skills.tree import Skill, identifier, target
+from base.paths import repo_plugins_dir, repo_root
 
 
 # meiva:link base/packages/docs/composer-commands.md

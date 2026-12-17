@@ -226,8 +226,8 @@ for the full surface.
 | `meiva logs` | rotate and retain local service and native log files |
 | `meiva agents` | read, message and answer agents (ls / timeline / send / questions / answer / configure) |
 | `meiva schedules` | declarative schedules (single-round timed jobs agents create and own) |
-| `meiva skill install <src>` | install Agent Skills from a git URL or local path |
-| `meiva plugins` / `meiva mcp` | manage plugins and MCP servers |
+| `meiva skill update` / `meiva skill scan` | update the built-in skills in the load dir; run the supply-chain scan |
+| `meiva mcp` | manage MCP servers |
 | `meiva memory` | shared memory pool operations |
 
 ---
@@ -258,7 +258,7 @@ the agent graph topology are in the OKF knowledge graph, rooted at
 [`docs/README.md`](README.md).
 
 **No terminal UI, by design.** The Next.js console above is the only
-supervision surface — plus chat channels (e.g. X, via `meiva mcp install`)
+supervision surface — plus chat channels (e.g. X, via an MCP server)
 for talking to individual agents. An always-on fleet's state (many concurrent
 agents and the spawn/fork/message graph) doesn't compress into a
 terminal's single-pane model without losing most of what supervision needs;

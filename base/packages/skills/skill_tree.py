@@ -14,11 +14,11 @@ from base.packages.skills.tree_builder import SkillIndexBuilder
 
 
 # meiva:link meiva/skills/README.md
-def scan_tree(skills_root: Path, gate: set[str] | None, provider_roots: Sequence[Path]) -> Tree:
+def scan_tree(skills_root: Path, provider_roots: Sequence[Path]) -> Tree:
     builder = SkillIndexBuilder()
-    builder.mount(skills_root, gate, SkillIndex.cached([skills_root]).entries)
+    builder.mount(skills_root, SkillIndex.cached([skills_root]).entries)
     for root in provider_roots:
-        builder.mount(root, None, SkillIndex.cached([root]).entries)
+        builder.mount(root, SkillIndex.cached([root]).entries)
     return builder.tree
 
 
@@ -26,5 +26,5 @@ def scan_tree(skills_root: Path, gate: set[str] | None, provider_roots: Sequence
 def skills_in(roots: list[Path]) -> list[Skill]:
     builder = SkillIndexBuilder()
     for root in roots:
-        builder.mount(root, None, SkillIndex.cached([root]).entries)
+        builder.mount(root, SkillIndex.cached([root]).entries)
     return flatten(builder.tree)

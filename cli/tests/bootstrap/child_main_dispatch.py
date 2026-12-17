@@ -79,8 +79,7 @@ def _parse_real_subcommands() -> None:
         "cli.commands.extensions",
         "cli.commands.extensions.parsers",
         "cli.commands.extensions.parsers.mcp",
-        "cli.commands.extensions.parsers.packages",
-        "cli.commands.extensions.parsers.plugins",
+        "cli.commands.extensions.parsers.skill",
     }, loaded
 
 

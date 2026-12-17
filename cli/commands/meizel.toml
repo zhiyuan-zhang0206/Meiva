@@ -4,7 +4,7 @@ exports = ["agents", "extensions", "firewall", "harness.py", "host_render", "job
 "firewall" = ["host_render"]
 "jobs" = []
 "management" = ["agents"]
-"extensions" = ["duration.py", "host_render"]
+"extensions" = ["host_render"]
 "observability" = ["host_render"]
 "tests" = [ "extensions", "permissions.py"]
 
@@ -13,4 +13,3 @@ exports = ["agents", "extensions", "firewall", "harness.py", "host_render", "job
 
 [purity]
 "__init__.py" = "strict"
-"duration.py" = "strict"

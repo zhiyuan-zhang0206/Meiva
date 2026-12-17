@@ -1,7 +1,7 @@
 # Plugin System
 
 ## What It Is
-Plugins are Meiva's primary extension mechanism—inserting custom behavior into the agent runtime through multiple injection points. Each plugin is a directory containing a `plugin.py` entry point, loaded at agent process startup by `load_extensions()`. A plugin may use every injection surface at once; `agent/extensions/catalog.py:SURFACES` is the enumeration, and `meiva plugins inspect` renders it.
+Plugins are Meiva's primary extension mechanism—inserting custom behavior into the agent runtime through multiple injection points. Each plugin is a directory containing a `plugin.py` entry point, loaded at agent process startup by `load_extensions()`. A plugin may use every injection surface at once; `agent/extensions/catalog.py:SURFACES` is the enumeration,.
 
 ## Core Responsibilities
 
@@ -20,7 +20,7 @@ System prompt sections and context notes are declared, not registered: `contribu
 A plugin's `plugin.py` declares `sdk_namespaces` / `sdk_expansions` / `sdk_wraps` / `skill_sources` in `contribute()`. Its pure `default_config.py` may declare one frozen `config` class and the non-sensitive Core `flags` it reads; `configuration_declaration` admits both using the generated boot-lite field and sensitivity indexes, without importing full Settings, the SDK or installing the plugin; the framework installs them into the `meiva` module in one place (`meiva/sdk_surface/install.py`) — [Plugin Declared Contributions](declared-contributions.md).
 
 ## The surface catalog + attribution
-Each declaration derives attribution records (`PluginContributions.as_records`): which surface, what identifier (spelled as `meiva-plugin.json` declares it), which plugin — the registry entry names it. `agent/extensions/catalog.py:SURFACES` enumerates the injection surfaces, each carrying the live signature of its declaration type. `meiva plugins inspect` renders both halves, and `declared_vs_registered` is the read-only form of the manifest gate. [The verb](../../cli/commands/extensions/packages/docs/packages.md). What actually FIRED is the runtime half, keyed by the same triple: [Plugin Activation Telemetry](activation-telemetry.md).
+Each declaration derives attribution records (`PluginContributions.as_records`): which surface, what identifier (spelled as `meiva-plugin.json` declares it), which plugin — the registry entry names it. `agent/extensions/catalog.py:SURFACES` enumerates the injection surfaces, each carrying the live signature of its declaration type. `declared_vs_registered` is the read-only form of the manifest gate. What actually FIRED is the runtime half, keyed by the same triple: [Plugin Activation Telemetry](activation-telemetry.md).
 
 ## Key Dependencies
 - [Agent Graph (LangGraph Execution Graph)](../../agent/graph/docs/graph.md) — hook container nodes call `make_hook_runner` at graph build time
@@ -33,7 +33,7 @@ Each declaration derives attribution records (`PluginContributions.as_records`):
 - `meiva/sdk_surface/extensions.py:load_extensions()` — imports plugins according to the enabled set, builds the gated registry from their faces' `contribute()` and installs its SDK surface (which binds configs). A plugin's optional `agent_runtime.py` face loads on the full form only ([Plugin Faces — SDK Surface and Agent Runtime](module-loading/two-faces.md)); the daemon calls it at host boot. Import mechanics, load order and reload semantics: [Plugin Module Loading](module-loading/module-loading.md).
 - `agent/graph/_build.py:build_graph()` — at build time hands each hook container its hooks
 - `agent/state.py:build_agent_state()` — at build time merges all plugins' state fields
-- `agent/extensions/catalog.py:build_catalog()` — loads this machine's enabled plugins and reads back what they declared (`meiva plugins inspect`)
+- `agent/extensions/catalog.py:build_catalog()` — loads this machine's enabled plugins and reads back what they declared
 
 ## Built-in Plugins
 | Plugin | Responsibility |

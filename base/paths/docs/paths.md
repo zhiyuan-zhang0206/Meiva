@@ -12,7 +12,7 @@ helpers below create an explicit one. The composition root of a process calls it
 passes the result down.
 
 A helper takes one of two forms. The **pure form** `H(home)` (`skills_dir`,
-`mcps_dir`, `logs_path`, `install_registry_path`, `running_sha_path`, `launch_failures_path`, the run
+`logs_path`, `running_sha_path`, `launch_failures_path`, the run
 tree — `run_dir`, `exec_run_dir`, `root_run_dir`, `root_manifests_path`, the chrome, computer,
 permissions-helper and MCP-daemon sockets,
 and the `otel_collector_*` paths) derives a path from the home it is handed: it reads no
@@ -60,11 +60,8 @@ $MEIVA_HOME/
 ├── uploads/<agent_id>/         # gateway staging of received upload bytes (never the agent's copy)
 ├── chrome-profile/             # the shared headed Chrome's dedicated profile
 ├── plugins_config.json         # per-machine plugin enable state
-├── installed.json              # install registry (skills / plugins / MCP packages)
-├── installed.json.lock         # serializes registry rewrites across processes (never the registry)
 ├── mcp.json  mcp_enabled.json  # machine MCP server defs + per-host enable overlay
-├── skills/<name>/SKILL.md      # the single skill load dir (gated by the registry)
-├── mcps/<name>/                # installed MCP packages, each with its own .venv
+├── skills/<name>/SKILL.md      # the single skill load dir (every top-level dir loads)
 ├── plugins/<name>/plugin.py    # externally installed plugins
 └── deploy-state.*.lock         # home lifecycle mutexes (+ .holder.json diagnostics)
 ```
@@ -78,7 +75,7 @@ only itself.
 
 ## Notes
 
-- **`.env` / `installed.json` lock discipline** (sibling file locks at every door, leaves stay leaves, atomic save vs lost update): [Path Lock Discipline](lock-discipline.md).
+- **`.env` lock discipline** (sibling file locks at every door, leaves stay leaves): [Path Lock Discipline](lock-discipline.md).
 - `workspaces_path()` owns the `workspaces` path segment (`workspaces_root()` and `workspace_path()` derive from it); `workspace_dir`,
   `meiva_code`'s fork cwd re-homing and the
   agent-runner's to_user watcher all derive from it in both directions (build a

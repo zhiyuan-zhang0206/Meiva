@@ -20,7 +20,7 @@ one-shot `codex exec` runs, cloud tasks, and a GitHub Action. It reads
 | `approval_policy` (`untrusted` / `on-request` / `never`) | No approval-policy engine. Onboarding records the user's gates as the feedback kind memory; irreversible actions raise `meiva.ui.ask(...)` | |
 | `sandbox_mode` (`read-only` / `workspace-write` / `danger-full-access`) | No sandbox modes. `execute_code` runs in the agent's process and `meiva.shell` on the bare host — for untrusted work, delegate to an agent on a disposable machine or a container you stand up | Choose the machine, not the sandbox mode. |
 | MCP (`[mcp_servers]` in config.toml) | Same MCP standard; `meiva mcp` per machine | |
-| Skills (`SKILL.md`) | Same standard — `meiva skill install <git-url-or-path>` | |
+| Skills (`SKILL.md`) | Same standard — copy the skill directory into `$MEIVA_HOME/skills/` (`meiva skill scan` first) | |
 | Project trust (`[projects."<abs>"] trust_level`) | N/A — agents run under your platform account; no per-project trust prompts | |
 | Cloud tasks (`codex --cloud`) | Multi-machine cluster: `meiva.agents.spawn(..., machine="<name>", config_overlay=...)` | |
 | GitHub Action | No equivalent shipped — Meiva's automation path is declarative schedules; CI stays CI, agents do the agentic work | |
@@ -32,8 +32,8 @@ token setup: `docs/conventions/extensions/mcp-client-access.md`).
 
 ## Migration steps
 
-1. **Port skills and MCP servers.** SKILL.md skills install directly
-   (`meiva skill install`); each `[mcp_servers.<name>]` entry re-registers on
+1. **Port skills and MCP servers.** SKILL.md skills copy in directly
+   (into `$MEIVA_HOME/skills/`); each `[mcp_servers.<name>]` entry re-registers on
    the machine that has the tools (`meiva mcp add`).
 2. **Move AGENTS.md as-is** — Meiva reads the same file. Project-agnostic rules
    (how to work with you) go to the memory pool as the feedback kind.

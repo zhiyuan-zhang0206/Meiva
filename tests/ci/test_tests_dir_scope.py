@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from meizel.api import framework_dirs, lint_common, roles_at, source_tree
+from meizel.api import framework_dirs, lint_common, roles_at
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
@@ -94,19 +94,6 @@ def test_async_lint_helper_names_are_not_kept_alive_by_a_test(
         )
         == []
     )
-
-
-def test_plugin_wrap_lint_exempts_a_plugins_own_tests(tmp_path: Path) -> None:
-    from scripts.lint.plugins import no_plugin_wrap as lint
-
-    body = "import meiva\n\nmeiva.files.read = lambda: None\n"
-    stub = _write(tmp_path, "meiva_builtins/plugins/p/tests/test_plugin.py", body)
-    reads = source_tree(tmp_path)
-    assert lint.main([], reads=reads, repo_root=tmp_path) == 0
-    assert lint.main([str(stub)], reads=reads, repo_root=tmp_path) == 0
-
-    _write(tmp_path, "meiva_builtins/plugins/p/plugin.py", body)
-    assert lint.main([], reads=reads, repo_root=tmp_path) == 1
 
 
 def test_fixture_scope_lint_default_scan_reaches_a_package_tests_directory(

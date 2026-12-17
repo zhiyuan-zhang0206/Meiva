@@ -51,11 +51,10 @@ checkout, not the installed skill copy. For a deployment, that source is
 | Troubleshoot: what happened to an agent, machine or service around a time; a stuck or misbehaving agent; follow a trace id (events, Loki, Tempo, metrics from any machine, then local logs) | [troubleshooting](troubleshooting/SKILL.md) |
 | Check health, triage alerts, diagnose failures, or recover infrastructure | [operations](operations/SKILL.md) |
 | Decide where a change belongs and how it takes effect (L1–L4) | [modification-layers](modification-layers/SKILL.md) |
-| Understand skills/plugins or manage installed packages | [packages](packages/SKILL.md) |
-| Find skills, plugins, or MCP providers; compare, install, and verify a capability | [packages.install](packages/install/SKILL.md) |
+| Understand skills or manage the skills load dir | [packages](packages/SKILL.md) |
+| Find skills or MCP providers; compare, add, and verify a capability | [packages.install](packages/install/SKILL.md) |
 | Add, inspect, or remove MCP servers | [mcp](mcp/SKILL.md) |
 | Drive a local or remote desktop via `computer_use` or `chrome` (`meiva computer list` + `host=`) | [mcp](mcp/SKILL.md#cross-machine-computer-use) |
-| Understand Meiva plugins or develop a native plugin | [plugins](plugins/SKILL.md), then [plugins.develop](plugins/develop/SKILL.md) |
 | Inspect, message, create, or manage agents, commands, and config overlays | [agents](agents/SKILL.md) |
 | Choose a model for an agent | [models](models/SKILL.md) |
 | Read cluster data (audit, telemetry, inbox, tasks, schedules, costs), including a read-only database query | [cluster-data](cluster-data/SKILL.md) |

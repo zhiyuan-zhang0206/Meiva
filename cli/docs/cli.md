@@ -52,4 +52,4 @@ See [fresh executable and embedded entry points](entry.md).
 ## Notes
 
 - Bare `meiva` = `~/.local/bin/meiva`, a plain link to the production checkout's `.venv/bin/meiva`; it acts on `MEIVA_HOME`, else `~/.meiva`, like every CLI. A checkout's own `.venv/bin/meiva` runs that checkout's code, including directly in worktrees.
-- Children: [CLI Command Modules](../commands/docs/commands.md) (the module split) · [Package Commands (plugins / skill / mcp / packages)](../commands/extensions/packages/docs/packages.md) (the plugins / skill / mcp package surface).
+- Children: [CLI Command Modules](../commands/docs/commands.md) (the module split) · [Extension Commands (skill / mcp / memory)](../commands/extensions/docs/extensions.md) (the skill / mcp / memory surface).

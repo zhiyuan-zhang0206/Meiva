@@ -7,7 +7,7 @@ The config face declares one frozen Pydantic model. Its full authority image
 lives at `$MEIVA_HOME/configs/<plugin>/config.json`. Reading a missing image can
 use declared defaults; binding creates that initial image. Existing malformed
 data and schema drift raise their explicit errors, without repair or fallback.
-`meiva plugins update` owns schema reconciliation.
+Schema reconciliation is `plugin_config_admin.update_all_disk_images`.
 
 The plugin loader selects one home and supplies a required `PluginConfigImages`
 owner with its load result. The SDK installer receives that owner; it neither
@@ -72,7 +72,7 @@ result independently, so one invalid image does not prevent unrelated merges.
 
 ## Schema reconciliation
 
-`meiva plugins update` merges the disk image to the declared schema: new fields take their class defaults, removed fields are dropped so the strict equality check in the disk reader keeps passing — a stale field would make every spawn raise SchemaDriftError — and an incompatible type change raises InvalidConfigData for manual migration. An aligned image is a no-op; a missing image receives the defaults.
+`update_all_disk_images` merges the disk image to the declared schema: new fields take their class defaults, removed fields are dropped so the strict equality check in the disk reader keeps passing — a stale field would make every spawn raise SchemaDriftError — and an incompatible type change raises InvalidConfigData for manual migration. An aligned image is a no-op; a missing image receives the defaults.
 
 ## Overlay admission
 

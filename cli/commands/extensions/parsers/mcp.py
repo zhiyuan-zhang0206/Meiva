@@ -30,14 +30,6 @@ class _McpAddOptions:
 
 
 @dataclass(frozen=True)
-class _McpInstallOptions:
-    source: str
-    ref: str | None
-    path: str | None
-    env: Sequence[str]
-
-
-@dataclass(frozen=True)
 class _MemorySearchOptions:
     query: str
     limit: int
@@ -69,8 +61,7 @@ def _h_mcp_list(args: argparse.Namespace) -> int:
     from cli.commands.extensions.mcp import cmd_mcp_list
     from cli.database.runtime import runtime_of
 
-    runtime = runtime_of(args)
-    return cmd_mcp_list(home=runtime.home, user_home=runtime.session.user_home)
+    return cmd_mcp_list(home=runtime_of(args).home)
 
 
 def _h_mcp_remove(args: argparse.Namespace) -> int:
@@ -92,56 +83,6 @@ def _h_mcp_disable(args: argparse.Namespace) -> int:
     from cli.database.runtime import runtime_of
 
     return cmd_mcp_disable(name=options(args, _McpName).name, home=runtime_of(args).home)
-
-
-def _h_mcp_install(args: argparse.Namespace) -> int:
-    from base.paths.expand import expand_home
-    from cli.commands.extensions.mcp import UvBuild, cmd_mcp_install
-    from cli.database.runtime import runtime_of
-
-    opts = options(args, _McpInstallOptions)
-    runtime = runtime_of(args)
-    # meiva:note
-    # `source` is what the person typed: a leading `~` names the home this invocation read, and a
-    # `~someone/...` spelling names another account's home, which this command refuses to guess.
-    try:
-        source = str(expand_home(opts.source, user_home=runtime.session.user_home))
-    except ValueError as exc:
-        print(f"[meiva mcp install] {exc}", file=sys.stderr)
-        return 1
-
-    return cmd_mcp_install(
-        source=source,
-        ref=opts.ref,
-        path=opts.path,
-        env_pairs=list(opts.env),
-        uv=UvBuild(host=runtime.host, caller_environ=runtime.config.process_environment()),
-        home=runtime.home,
-        now=runtime.clock.now(),
-        scratch=runtime.scratch,
-    )
-
-
-def _h_mcp_uninstall(args: argparse.Namespace) -> int:
-    from cli.commands.extensions.mcp import cmd_mcp_uninstall
-    from cli.database.runtime import runtime_of
-
-    return cmd_mcp_uninstall(name=options(args, _McpName).name, home=runtime_of(args).home)
-
-
-def _h_mcp_upgrade(args: argparse.Namespace) -> int:
-    from cli.commands.extensions.mcp import UvBuild, cmd_mcp_upgrade
-    from cli.database.runtime import runtime_of
-
-    runtime = runtime_of(args)
-    return cmd_mcp_upgrade(
-        options(args, _McpName).name,
-        uv=UvBuild(host=runtime.host, caller_environ=runtime.config.process_environment()),
-        home=runtime.home,
-        now=runtime.clock.now(),
-        user_home=runtime.session.user_home,
-        scratch=runtime.scratch,
-    )
 
 
 def _h_memory_refresh(args: argparse.Namespace) -> int:
@@ -211,39 +152,10 @@ def _env_pair(value: str) -> str:
 
 
 def add_mcp_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    # `meiva mcp` — manage MCP servers: install/uninstall out-of-core packages
-    # (under $MEIVA_HOME/mcps/) and edit the machine config ($MEIVA_HOME/mcp.json,
-    # the cross-vendor `mcpServers` shape Claude Code / Codex also consume).
+    # `meiva mcp` — manage MCP servers: edit the machine config ($MEIVA_HOME/mcp.json, the
+    # cross-vendor `mcpServers` shape Claude Code / Codex also consume) and toggle servers.
     mcp_p = sub.add_parser("mcp", help="manage MCP servers")
     mcp_sub = mcp_p.add_subparsers(dest="mcp_cmd", required=True)
-
-    mcp_install_p = mcp_sub.add_parser(
-        "install", help="install a standalone MCP package from a git URL or local dir"
-    )
-    mcp_install_p.add_argument("source", help="git URL or local directory of the MCP package")
-    mcp_install_p.add_argument(
-        "--path", default=None, help="subdirectory of the source holding the package"
-    )
-    mcp_install_p.add_argument(
-        "--ref", default=None, help="git tag/commit/branch to pin (git sources)"
-    )
-    mcp_install_p.add_argument(
-        "--env",
-        action="append",
-        default=[],
-        type=_env_pair,
-        help="KEY=VALUE injected into the installed copy's env, e.g. a bot token "
-        "the package itself must not ship (repeatable)",
-    )
-    mcp_install_p.set_defaults(func=_h_mcp_install)
-
-    mcp_uninstall_p = mcp_sub.add_parser("uninstall", help="remove an installed MCP package")
-    mcp_uninstall_p.add_argument("name", help="installed MCP server name to remove")
-    mcp_uninstall_p.set_defaults(func=_h_mcp_uninstall)
-
-    mcp_upgrade_p = mcp_sub.add_parser("upgrade", help="re-fetch an installed MCP package")
-    mcp_upgrade_p.add_argument("name", help="installed MCP server name to upgrade")
-    mcp_upgrade_p.set_defaults(func=_h_mcp_upgrade)
 
     mcp_add_p = mcp_sub.add_parser(
         "add",

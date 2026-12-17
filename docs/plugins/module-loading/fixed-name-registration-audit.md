@@ -41,7 +41,7 @@ caller can currently cause.
   process — under the import lock at `import meiva`, otherwise through the load-attempt
   marker), `services/agent_runner/agent_host/lifecycle/configuration.py:91`
   `load_installation` (host boot, before it serves), and `agent/extensions/catalog.py:289`
-  `build_catalog` (reached only from `meiva plugins …`; `cli/commands/extensions/parsers/plugins.py:69`).
+  `build_catalog` (reached from no command since the plugin CLI was retired).
   No op handler, gateway request or turn path loads a plugin: the ops dispatcher's own
   `config_read` / `config_write` reach `config_face`, not this loader. Of two overlapping loads
   that a new entry could cause, the second either binds a second module object (both passed the

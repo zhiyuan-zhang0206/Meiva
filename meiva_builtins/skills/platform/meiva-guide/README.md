@@ -22,11 +22,11 @@ sub-skills carry executable procedures and their bundled resources.
 - `operations`: health, incident triage, diagnosis, and recovery.
 - `modification-layers`: route L1 installation, L2 skill edits, L3 native plugin
   development, and L4 kernel contributions; built-in changes are L4.
-- `packages` / `packages.install`: installed-package mechanics and the full
-  discovery, approval, installation, verification, and judgment flow. The
+- `packages` / `packages.install`: the skills load dir and the full
+  discovery, approval, addition, verification, and judgment flow. The
   install skill's `references/sources.md` owns the shared map of skill
   publishers, MCP directories and providers, and prompt sources.
-- `mcp`, `plugins` / `plugins.develop`: MCP management and native plugin development.
+- `mcp`: MCP management.
 - `agents`, `models`: agent concepts, configuration, and model choice.
 - `cluster-data`: reading audit, telemetry, inbox, task, schedule and cost data through
   the supported entries, and read-only queries through `MEIVA_DB_URL` where none exists.

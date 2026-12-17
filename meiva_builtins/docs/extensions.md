@@ -8,7 +8,7 @@ The three systems are decoupled — plugins don't need skills, skills don't depe
 ## Core Responsibilities
 - **Plugin system**: modifies agent runtime behavior via graph-edge hooks (before_llm / before_exec / after_exec), SDK namespace registration, system prompt injection, and state field extension; additionally, it can **register an ops background service** — a plugin provides `plugins/<name>/services.py` exposing `services(*, home) -> tuple[ServiceSpec,...]`; `services/supervision/roster/plugin_services.py:plugin_services()` discovers by plugin code **existence** and folds into the single-source `build_services()` roster (session name conflicts fail-fast). The watchdog covers this too. "Plugin declares, ops discovers", no reverse dependency on plugin domain code. Note that this discovery path **only looks at code presence, not agent-side plugin enable/disable** (the roster is machine-side; the service's own switch uses `ServiceSpec.gate` reading explicit settings).
 - **Skill system**: markdown instruction packages loaded on demand — agents read the full SKILL.md at the path `meiva.help(meiva.skills.<path>)` shows
-- **MCP integration**: calls external MCP tool servers via `meiva.mcps.<server>.<tool>()`; the server set is a four-layer merge of **built-in `<repo>/meiva_builtins/mcps/*` (chrome) + plugin `.mcp.json` + installed `$MEIVA_HOME/mcps/*` (external packages installed via `meiva mcp install`, e.g., x) + per-machine `mcpServers` JSON** (`meiva/mcps/config.py`) — machine file is an override/enable-disable layer, not the sole source
+- **MCP integration**: calls external MCP tool servers via `meiva.mcps.<server>.<tool>()`; the server set is a three-layer merge of **built-in `<repo>/meiva_builtins/mcps/*` (chrome) + plugin `.mcp.json` + per-machine `mcpServers` JSON** (`meiva/mcps/config.py`) — machine file is an override/enable-disable layer, not the sole source
 
 ## Key Dependencies
 - [Agent Graph (LangGraph Execution Graph)](../../agent/graph/docs/graph.md) — plugin hook container nodes reside in the execution graph
@@ -23,7 +23,7 @@ The three systems are decoupled — plugins don't need skills, skills don't depe
 - `base/packages/plugins/config_registration.py:bind_plugin_config()` — binds a declared Config image into the SDK installer's owned mapping; `Installation.configs` supplies agent views.
 - `base/packages/plugins/extensions.py:PluginContributions` — hooks, state, sections and notes a plugin declares
 - `agent/state.py:plugin_state_schema()` — state field validation
-- `agent/extensions/catalog.py:SURFACES` — the enumeration of every plugin injection surface, with each entry point's live signature; `meiva plugins inspect` renders it beside what each installed plugin actually registered ([Plugin System](../../docs/plugins/plugins.md))
+- `agent/extensions/catalog.py:SURFACES` — the enumeration of every plugin injection surface, with each entry point's live signature; it lists what each plugin may register ([Plugin System](../../docs/plugins/plugins.md))
 - `meiva/skills/__init__.py` — skill loading and help() rendering
 - `meiva/mcps/__init__.py` — MCP client interface
 

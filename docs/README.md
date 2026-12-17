@@ -17,7 +17,7 @@ Index of Meiva's package and domain documentation. Each package documents its de
 | [.github](../.github/README.md) | GitHub Actions surface — backend/frontend/e2e and shell CI, cluster/app releases, issue + PR templates |
 | [Plugin System](plugins/plugins.md) | Plugin system — extension mechanism that can carry skills / MCP servers |
 | [Skill System](skills/skills.md) | Skills — pure markdown instruction bundles, lazily loaded by agents on demand |
-| [MCP Integrations](mcps/mcps.md) | MCP integration — built-in chrome + external servers installed via `meiva mcp install` (e.g., x), invoked via daemon subprocesses |
+| [MCP Integrations](mcps/mcps.md) | MCP integration — built-in chrome + external servers from the machine config (e.g., x), invoked via daemon subprocesses |
 | [Test Suite](../tests/docs/tests.md) | Test suite — pytest unit / integration / e2e tests covering all modules |
 | [Scripts](../scripts/docs/scripts.md) | Operations scripts — lint / build / install / provision / CI / release toolset |
 | [meizel/ — Locality Rules](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/docs/meizel.md) | Locality rules — shared lint scope, file and directory budgets, Python language restrictions |
