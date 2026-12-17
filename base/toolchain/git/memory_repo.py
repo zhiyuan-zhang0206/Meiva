@@ -6,10 +6,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx
-
-from base.cluster.machine import GatewayAccess, MachineIdentityReader
-from base.host.boundary.fields import optional_str_field
+from base.cluster.machine import MachineIdentityReader
 from base.host.boundary.process import stderr_text, stdout_text
 from base.host.proc import run_bounded
 
@@ -24,11 +21,6 @@ _DEFAULT_GITIGNORE = """\
 
 
 class MemoryRemoteMissing(RuntimeError):  # noqa: N818
-    # meiva:link base/toolchain/git/docs/memory-repo.md
-    pass
-
-
-class MemoryPoolBootstrapFailed(RuntimeError):  # noqa: N818
     # meiva:link base/toolchain/git/docs/memory-repo.md
     pass
 
@@ -118,101 +110,6 @@ def _strip_remotes(cwd: Path) -> None:
         run_git("remote", "remove", name, cwd=cwd)
 
 
-POOL_SNAPSHOT_MAX_BYTES = 256 * 1024 * 1024
-_POOL_FETCH_TIMEOUT_S = 120.0
-
-
-def _stream_pool(
-    client: httpx.Client,
-    url: str,
-    headers: dict[str, str],
-    *,
-    max_bytes: int = POOL_SNAPSHOT_MAX_BYTES,
-) -> tuple[str | None, bytes]:
-    # meiva:link base/toolchain/git/docs/memory-repo.md
-    with client.stream("GET", url, headers=headers) as resp:
-        if resp.status_code != 200:
-            raise MemoryPoolBootstrapFailed(f"GET {url} -> HTTP {resp.status_code}")
-        declared = optional_str_field(resp.headers, "Content-Length")
-        if declared and int(declared) > max_bytes:
-            raise MemoryPoolBootstrapFailed(
-                f"pool snapshot declared at {declared} bytes, over the {max_bytes}-byte cap"
-            )
-        buf = bytearray()
-        for chunk in resp.iter_bytes():
-            buf += chunk
-            if len(buf) > max_bytes:
-                raise MemoryPoolBootstrapFailed(f"pool snapshot exceeds the {max_bytes}-byte cap")
-        head = optional_str_field(resp.headers, "X-Pool-Head")
-        return head, bytes(buf)
-
-
-def download_pool_snapshot(
-    url: str, headers: dict[str, str], *, max_bytes: int = POOL_SNAPSHOT_MAX_BYTES
-) -> tuple[str | None, bytes]:
-    # meiva:link base/toolchain/git/docs/memory-repo.md
-    try:
-        with httpx.Client(timeout=_POOL_FETCH_TIMEOUT_S) as client:
-            return _stream_pool(client, url, headers, max_bytes=max_bytes)
-    except httpx.HTTPError as e:
-        raise MemoryPoolBootstrapFailed(f"GET {url} failed: {e}") from e
-
-
-def bootstrap_from_gateway(*, target: Path, branch: str, access: GatewayAccess) -> None:
-    # meiva:link base/toolchain/git/docs/memory-repo.md
-    import shutil
-    import tempfile
-
-    from base.cluster.machine import gateway_api_base, gateway_auth_headers
-
-    try:
-        base = gateway_api_base(access.gateway_url)
-    except Exception as e:
-        raise MemoryPoolBootstrapFailed(f"gateway URL unavailable: {e}") from e
-    url = f"{base}/api/memory/pool"
-    head, bundle_bytes = download_pool_snapshot(url, gateway_auth_headers(access))
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_dir = Path(tempfile.mkdtemp(prefix=".memory-bootstrap-", dir=str(target.parent)))
-    try:
-        checkout_dir = _unpack_bundle(bundle_bytes, head, tmp_dir, branch=branch)
-        if target.exists():
-            shutil.rmtree(target, ignore_errors=True)
-        checkout_dir.replace(target)
-    except MemoryPoolBootstrapFailed:
-        raise
-    except (subprocess.CalledProcessError, OSError) as e:
-        raise MemoryPoolBootstrapFailed(f"pool bootstrap failed: {e}") from e
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-
-
-def _unpack_bundle(bundle_bytes: bytes, head: str | None, tmp_dir: Path, *, branch: str) -> Path:
-    # meiva:link base/toolchain/git/docs/memory-repo.md
-    bundle_path = tmp_dir / "pool.bundle"
-    bundle_path.write_bytes(bundle_bytes)
-    checkout_dir = tmp_dir / "pool"
-    result = run_bounded(
-        ["git", "clone", "-q", str(bundle_path), str(checkout_dir)],
-        timeout=GIT_TIMEOUT_S,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise MemoryPoolBootstrapFailed(
-            f"git clone from bundle failed: {stderr_text(result).strip()[:200]}"
-        )
-    if head:
-        actual = run_git("rev-parse", "HEAD", cwd=checkout_dir)
-        if actual != head:
-            raise MemoryPoolBootstrapFailed(
-                f"bundle HEAD {actual} does not match the advertised pool HEAD {head}"
-            )
-
-    run_git("remote", "remove", "origin", cwd=checkout_dir)
-    run_git("checkout", "-q", "-b", branch, cwd=checkout_dir)
-    return checkout_dir
-
-
 @dataclass(frozen=True)
 class RepoStatus:
     # meiva:link base/toolchain/git/docs/memory-repo.md
@@ -224,19 +121,10 @@ class RepoStatus:
     last_fetch: str
 
 
-def reconcile_initialized(
-    *, root: Path, branch: str, keep_local: bool, allow_main_switch: bool
-) -> None:
+def reconcile_initialized(*, root: Path, branch: str, keep_local: bool) -> None:
     # meiva:link base/toolchain/git/docs/memory-repo.md
     current = run_git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
     if current != branch:
-        if allow_main_switch:
-            if not keep_local:
-                run_git("fetch", "origin", "main", cwd=root)
-            run_git("checkout", "main", cwd=root)
-            if keep_local:
-                _strip_remotes(root)
-            return
         raise MemoryBranchMismatch(
             f"{root} is already a git repo but on branch {current!r}, expected {branch!r}. "
             f"Manually switch: `git -C {root} checkout {branch}` "

@@ -28,7 +28,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.cluster.machine import GatewayAccess, MachineIdentityReader
+from base.cluster.machine import MachineIdentityReader
 from base.host.boundary.untyped import object_of
 from base.log import logger
 from base.packages.memory_config import MemoryConfig, read_memory_config
@@ -37,14 +37,12 @@ from base.packages.memory_config import MemoryConfig, read_memory_config
 # meiva:note
 # What `meiva memory init` hands the scaffold: the values it used to read from the process settings
 # itself, read once by the command that runs it. It holds the Meiva home the checkouts sit under,
-# the two memory provisioning settings, and how to reach the gateway when a runner bootstraps its
-# pool from it.
+# the two memory provisioning settings.
 @dataclass(frozen=True)
 class MemoryInitFacts:
     home: Path
     memory_keep_local: bool
     memory_remote: str
-    gateway: GatewayAccess
 
 
 _TEMPLATE_DIR = Path(__file__).parent / "template"
@@ -100,9 +98,6 @@ def _initialize_authoring(
     # reads the process settings.
     # meiva:link meiva_builtins/features/memory/docs/memory-pool-scaffold.md
     from base.toolchain.git.memory_repo import (
-        MemoryPoolBootstrapFailed,
-        MemoryRemoteMissing,
-        bootstrap_from_gateway,
         branch_name,
         init,
         init_local_repo,
@@ -114,35 +109,13 @@ def _initialize_authoring(
     branch = branch_name(machine=machine)
     keep_local = facts.memory_keep_local
     if is_initialized(root=target):
-        reconcile_initialized(
-            root=target,
-            branch=branch,
-            keep_local=keep_local,
-            allow_main_switch="gateway" in machine.role() and "agent-runner" not in machine.role(),
-        )
+        reconcile_initialized(root=target, branch=branch, keep_local=keep_local)
         return
     if keep_local:
         init_local_repo(branch, target)
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        remote = memory_remote(facts.memory_remote)
-    except MemoryRemoteMissing:
-        if "agent-runner" in machine.role() and "gateway" not in machine.role():
-            try:
-                bootstrap_from_gateway(target=target, branch=branch, access=facts.gateway)
-            except MemoryPoolBootstrapFailed as error:
-                raise MemoryRemoteMissing(
-                    "memory remote not configured and the gateway pool snapshot "
-                    f"fetch failed ({error}). Set MEIVA_MEMORY_REMOTE for the GitHub sync "
-                    "path, fix the gateway URL / cluster secret, or set "
-                    "MEIVA_MEMORY_KEEP_LOCAL=true "
-                    "to run an explicitly local-only pool."
-                ) from error
-            return
-        init_local_repo(branch, target)
-        return
-    init(root=target, branch=branch, remote=remote)
+    init(root=target, branch=branch, remote=memory_remote(facts.memory_remote))
 
 
 def _ensure_memory_repo(
@@ -165,60 +138,6 @@ def _ensure_memory_repo(
             _classify_git_init_error(_stderr_text(error), error.returncode)
         ) from error
     print("    memory pool ready")
-
-
-def _initialize_gateway(*, facts: MemoryInitFacts, target: Path) -> None:
-    # meiva:note
-    # The consolidated checkout's provisioning inputs are the `facts` the command read.
-    # meiva:link meiva_builtins/features/memory/docs/memory-pool-scaffold.md
-    from base.toolchain.git.memory_repo import (
-        MemoryRemoteMissing,
-        init,
-        init_local_repo,
-        is_initialized,
-        memory_remote,
-        reconcile_initialized,
-    )
-
-    keep_local = facts.memory_keep_local
-    if is_initialized(root=target):
-        reconcile_initialized(
-            root=target, branch="main", keep_local=keep_local, allow_main_switch=True
-        )
-        return
-    if keep_local:
-        init_local_repo("main", target)
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        remote = memory_remote(facts.memory_remote)
-    except MemoryRemoteMissing:
-        init_local_repo("main", target)
-        return
-    init(root=target, branch="main", remote=remote)
-
-
-def _ensure_gateway_memory_repo(
-    *, machine: MachineIdentityReader, facts: MemoryInitFacts, target: Path
-) -> None:
-    # meiva:note
-    # Provision the captured consolidated target only for a gateway-capable unit.
-    # meiva:link meiva_builtins/features/memory/docs/memory-pool-scaffold.md
-    from base.toolchain.git.memory_repo import is_initialized
-
-    if "gateway" not in machine.role():
-        return
-    if is_initialized(root=target):
-        _initialize_gateway(facts=facts, target=target)
-        return
-    print(f"    first-time setup: clone gateway memory pool -> {target} on branch 'main'")
-    try:
-        _initialize_gateway(facts=facts, target=target)
-    except subprocess.CalledProcessError as error:
-        raise RuntimeError(
-            _classify_git_init_error(_stderr_text(error), error.returncode)
-        ) from error
-    print("    gateway memory pool ready")
 
 
 # meiva:note
@@ -289,37 +208,27 @@ def _reject_root_notes(roots: set[Path]) -> None:
 
 
 def scaffold(*, machine: MachineIdentityReader, facts: MemoryInitFacts) -> None:
-    """Bring this cluster's memory pool up during explicit initialization.
+    """Bring this host's memory pool up during explicit initialization.
 
-    Three things, in order: the agent-runner's authoring checkout, the gateway's
-    consolidated one (gateway-capable units only), and the template laid down
-    inside the authoring checkout.
+    Two things, in order: the authoring checkout, then the template laid down inside it.
 
     It is here because the pool is this plugin's, end to end: disable the plugin
     and no checkout is created, no template is laid down, and no memory note
     reaches an agent's context.
     """
-    from base.paths import gateway_vault_dir, vault_dir
+    from base.paths import vault_dir
 
     pool = vault_dir(home=facts.home)
     legacy = facts.home / "memory"
-    legacy_gateway = facts.home / "gateway" / "memory"
-    if (legacy.exists() and not pool.exists()) or (
-        "gateway" in machine.role()
-        and legacy_gateway.exists()
-        and not gateway_vault_dir(roles=machine.role(), home=facts.home).exists()
-    ):
+    if legacy.exists() and not pool.exists():
         raise RuntimeError(
             "Legacy memory checkout found. Preserve its working tree and unpublished branches; "
             "explicitly migrate the checkout to vault/ and move shared notes into vault/memory/ "
             "before running meiva memory init. No files were moved."
         )
-    consolidated = gateway_vault_dir(roles=machine.role(), home=facts.home)
-    roots = {pool, consolidated} if "gateway" in machine.role() else {pool}
-    _reject_root_notes(roots)
+    _reject_root_notes({pool})
     _ensure_memory_repo(machine=machine, facts=facts, target=pool)
-    _ensure_gateway_memory_repo(machine=machine, facts=facts, target=consolidated)
-    _reject_root_notes(roots)
+    _reject_root_notes({pool})
     if not (pool / ".git").is_dir():
         # The bring-up above declined and said why (no remote, wrong branch).
         logger.debug("[memory-scaffold] {} is not a git checkout, skipping", pool)
@@ -327,9 +236,8 @@ def scaffold(*, machine: MachineIdentityReader, facts: MemoryInitFacts) -> None:
 
     written = _copy_template_into(pool)
     config = read_memory_config(home=facts.home)
-    for root in roots:
-        (root / "memory").mkdir(exist_ok=True)
-        configure_lfs(root, config=config)
+    (pool / "memory").mkdir(exist_ok=True)
+    configure_lfs(pool, config=config)
     armed = _arm_hooks(pool)
     if written:
         print(f"    seeded: {', '.join(written)}")

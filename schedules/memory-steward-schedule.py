@@ -50,7 +50,7 @@ CONSOLIDATION_JOB = (
     "y per night: `git -C ~/.meiva/vault worktree remove --force $W; git -C ~/.meiva/vault w"
     "orktree prune; rm -rf $(dirname $W)`, merge any remaining review PRs whose `validate` che"
     "ck is green and whose author is not the merger (writing the collector snapshot — each fac"
-    "e's HEAD + dirty count — into the PR body first), and run `meiva memory refresh`"
+    "e's HEAD + dirty count — into the PR body first)"
 )
 HEALTH_JOB = "Daily health check — OKF, size, dedup, stale"
 

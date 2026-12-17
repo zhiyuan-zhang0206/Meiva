@@ -17,7 +17,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.options import options
 from base.host.boundary.untyped import object_of
 from base.paths.home import resolve_meiva_home
-from meiva_builtins.features.memory.pool_ops import pool_dir, refresh_index, repo_slug
+from meiva_builtins.features.memory.pool_ops import pool_dir, repo_slug
 
 # meiva:note
 # The pool gate is the `validate` check; a PR without it is never merged.
@@ -233,19 +233,7 @@ def main() -> int:
         f"\n  {verb}: {len(merged) if apply_changes else len(numbers) - len(skipped)}  "
         f"skipped: {len(skipped)}"
     )
-    rc = 1 if skipped else 0
-
-    if merged:
-        try:
-            refresh_index()
-        except (SystemExit, OSError):
-            print(
-                "  ✗ post-merge refresh FAILED — the index is stale until it succeeds; "
-                "run `meiva memory refresh` manually once the gateway is reachable",
-                file=sys.stderr,
-            )
-            rc = 1
-    return rc
+    return 1 if skipped else 0
 
 
 if __name__ == "__main__":

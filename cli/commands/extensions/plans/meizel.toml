@@ -1,9 +1,8 @@
-exports = ["mcp_server_spec.py", "memory_search.py"]
+exports = ["mcp_server_spec.py"]
 
 [uses]
-"tests" = ["mcp_server_spec.py", "memory_search.py"]
+"tests" = ["mcp_server_spec.py"]
 
 [purity]
 "__init__.py" = "strict"
 "mcp_server_spec.py" = "strict"
-"memory_search.py" = "strict"

@@ -215,7 +215,6 @@ def dispatch_parsed(
     producer_factory: ProducerFactory,
 ) -> int:
     home = declared.resolve()
-    from base.cluster.machine import MachineRoleInvalid
     from base.paths.private_dir import ensure_private_dir
 
     # meiva:note
@@ -230,9 +229,6 @@ def dispatch_parsed(
         return _invoke(args)
     except ValidationError as exc:
         return print_settings_load_failure(exc)
-    except MachineRoleInvalid as exc:
-        print(f"✗ meiva: {exc}", file=sys.stderr)
-        return 1
     finally:
         # meiva:note
         # A quiet verb's first batch can otherwise reach OTLP only in atexit,

@@ -132,7 +132,7 @@ _HANDLERS: tuple[tuple[list[str], types.ModuleType, str], ...] = (
     (["skill", "scan", "x"], _skill, "_h_skill_scan"),
     (["agents", "--node-config", "node.json", "ls"], _agents, "_h_node"),
     (["agents", "--node-config", "node.json", "send", "1", "hi"], _agents, "_h_node"),
-    (["memory", "search", "context"], _mcp, "h_memory_search"),
+    (["memory", "init"], _mcp, "h_memory_init"),
     (["logs", "retention"], _logs, "_h_logs_retention"),
     (["logs", "rotate"], _logs, "_h_logs_rotate"),
 )

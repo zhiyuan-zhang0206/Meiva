@@ -13,8 +13,7 @@ from typing import TextIO
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig, Timers
 from base.clock.ids import new_uuid
-from base.cluster.machine.configured import ConfiguredMachineIdentity, MachineFields
-from base.config import ConfigBoot
+from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.host.boundary.options import attribute
 from base.host.env.boot_actions import boot_process_environment
 from base.host.env.port_table import FIXED_PORTS
@@ -23,6 +22,7 @@ from base.host.system.hostport import Host
 from base.paths import repo_root
 from base.paths.scratch import SYSTEM_SCRATCH, ScratchSpace
 from base.sessions.helperproc import helper_for
+from cli.database.host_node import HostNodeSource
 
 __all__ = [
     "BootedEnvironment",
@@ -30,7 +30,6 @@ __all__ = [
     "OsRandom",
     "Terminal",
     "UserSession",
-    "delivered_config",
     "runtime_of",
 ]
 
@@ -98,19 +97,6 @@ class Terminal:
 
 
 # meiva:note
-# The configuration owner with this process's startup delivery captured, once.
-#
-# An owner that was not prepared yet captures the delivery the process already made at startup
-# instead of delivering it a second time (a second gateway fetch on a pure runner); a prepared
-# owner already holds it. A command that hands its owner to code that reads configuration calls
-# this at the verb's door.
-def delivered_config(config: ConfigBoot) -> ConfigBoot:
-    if not config.prepared:
-        config.read_process_environment()
-    return config
-
-
-# meiva:note
 # This invocation's environment, booted for its home at the first ask and kept: the home's `.env`
 # loaded under the env-authority pass (`boot_process_environment`). A command that reads no
 # configuration never asks, so `create` stays free of configuration reads; a test hands in a
@@ -134,10 +120,6 @@ class BootedEnvironment:
 class CommandRuntime:
     """Keep one lazy identity through dispatch and embedded lifecycle legs."""
 
-    # meiva:note
-    # The configuration owner the extension commands still read; the other commands read
-    # `environment`. It goes with the extension commands' move.
-    config: ConfigBoot
     environment: BootedEnvironment
     # meiva:note
     # This process's id, read once where the command is composed; the lifecycle lock and journal
@@ -148,6 +130,8 @@ class CommandRuntime:
     # same value for the init/start site and creates the directory: the runtime only holds it, so
     # nothing below the entry names the home a second way.
     home: Path
+    # meiva:note
+    # The machine this invocation acts for, named by its host's `host.json` (`host_node.py`).
     machine: ConfiguredMachineIdentity
     # meiva:note
     # The permissions-helper factory, or None on a platform that has no helper (Linux). None is
@@ -243,20 +227,21 @@ class CommandRuntime:
     # asks it to find or run something.
     @classmethod
     def create(cls, home: Path, *, suppress_local_otlp: bool = False) -> CommandRuntime:
-        config = ConfigBoot()
         environment = BootedEnvironment(home)
         host = Host.system(environ=os.environ)
+        session = UserSession.current()
         return cls(
-            config=config,
             environment=environment,
             pid=os.getpid(),
             home=home,
-            machine=ConfiguredMachineIdentity(lambda: _general(environment)),
+            machine=ConfiguredMachineIdentity(
+                HostNodeSource(host.environ, user_home=session.user_home)
+            ),
             helper=helper_for(
                 host.platform, home=home, port=lambda: FIXED_PORTS["permissions_helper"]
             ),
             host=host,
-            session=UserSession.current(),
+            session=session,
             timers=SYSTEM_TIMERS,
             rng=_new_rng(),
             secure_rng=random.SystemRandom(),
@@ -268,12 +253,6 @@ class CommandRuntime:
             scratch=SYSTEM_SCRATCH,
             suppress_local_otlp=suppress_local_otlp,
         )
-
-
-def _general(environment: BootedEnvironment) -> MachineFields:
-    from base.config.domains.general import GeneralSettings
-
-    return GeneralSettings.from_environment(dict(environment()))
 
 
 # meiva:note

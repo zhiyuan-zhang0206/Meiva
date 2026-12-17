@@ -1,37 +1,35 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
-import httpx
-
-from base.cluster.machine import (
-    GatewayAccess,
-    MachineIdentityReader,
-    gateway_api_base,
-    gateway_auth_headers,
-)
-from base.cluster.machine.boot import gateway_access_from_boot
-from base.config import ConfigBoot
-from base.host.net.http_dial import post as dial_post
-from base.toolchain.git.memory_repo import MemoryBranchMismatch
-from cli.boundary.json_body import response_object, response_value
-from cli.commands.extensions.plans.memory_search import render_results, search_body
+from base.cluster.machine import MachineIdentityReader
+from base.toolchain.git.memory_repo import MemoryBranchMismatch, MemoryRemoteMissing
 from meiva_builtins.features.memory.setup import MemoryInitFacts, scaffold
 
-_TIMEOUT_S = 30.0
+_TRUE = frozenset({"1", "true", "yes", "on"})
+_FALSE = frozenset({"", "0", "false", "no", "off"})
+
+
+def _flag(environ: Mapping[str, str], name: str) -> bool:
+    value = environ.get(name, "").strip().lower()
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    raise ValueError(f"{name} must be a boolean (true/false), got {environ[name]!r}")
 
 
 # meiva:note
-# The values the memory scaffold provisions from, read once from the command's configuration owner
-# and its home: the memory provisioning settings and how to reach the gateway.
-def scaffold_facts(config: ConfigBoot, *, home: Path) -> MemoryInitFacts:
-    general = config.view.general
+# The values the memory scaffold provisions from, read once from the command's environment (the
+# process environment with the home's `.env` loaded) and its home: the two memory provisioning
+# settings, `MEIVA_MEMORY_KEEP_LOCAL` and `MEIVA_MEMORY_REMOTE`.
+def scaffold_facts(environ: Mapping[str, str], *, home: Path) -> MemoryInitFacts:
     return MemoryInitFacts(
         home=home,
-        memory_keep_local=general.memory_keep_local,
-        memory_remote=general.memory_remote,
-        gateway=gateway_access_from_boot(config),
+        memory_keep_local=_flag(environ, "MEIVA_MEMORY_KEEP_LOCAL"),
+        memory_remote=environ.get("MEIVA_MEMORY_REMOTE", ""),
     )
 
 
@@ -45,48 +43,8 @@ def cmd_memory_init(*, machine: MachineIdentityReader, facts: MemoryInitFacts) -
     print("  · meiva_memory")
     try:
         scaffold(machine=machine, facts=facts)
-    except MemoryBranchMismatch as exc:
+    except (MemoryBranchMismatch, MemoryRemoteMissing) as exc:
         print(f"  ✗ {exc}", file=sys.stderr)
         return 1
     print("scaffolded: meiva_memory")
-    return 0
-
-
-def _refresh_checkout(access: GatewayAccess) -> None:
-    url = f"{gateway_api_base(access.gateway_url)}/api/memory/refresh"
-    try:
-        resp = dial_post(url, timeout=_TIMEOUT_S, headers=gateway_auth_headers(access))
-        resp.raise_for_status()
-        data = response_object(resp)
-        print(f"  gateway checkout HEAD: {data['head']}")
-        print("  semantic index updates on the next indexer patrol.")
-    except httpx.HTTPError as exc:
-        print(f"  ✗ refresh failed: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
-
-
-def cmd_memory_refresh(*, access: GatewayAccess) -> int:
-    print("refreshing gateway memory checkout...")
-    _refresh_checkout(access)
-    return 0
-
-
-# meiva:note
-# Search gateway memory while keeping paths relative to its memory root.
-#
-# The request body and the rendering of the answer are `plans.memory_search`; this shell
-# dials the gateway with the caller's `access`, echoes the gateway's error text on a refusal
-# and prints the rendering. A refusal still raises `httpx.HTTPStatusError` after its text.
-def cmd_memory_search(query: str, *, limit: int, json_output: bool, access: GatewayAccess) -> int:
-    url = f"{gateway_api_base(access.gateway_url)}/api/memory/search"
-    resp = dial_post(
-        url,
-        json=search_body(query, limit),
-        timeout=_TIMEOUT_S,
-        headers=gateway_auth_headers(access),
-    )
-    if resp.status_code >= 400:
-        print(resp.text, file=sys.stderr)
-    resp.raise_for_status()
-    print(render_results(response_value(resp), json_output=json_output))
     return 0
