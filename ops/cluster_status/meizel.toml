@@ -1,5 +1,6 @@
 [uses]
 "__init__.py" = ["model.py", "report.py", "sessions.py"]
+"listing.py" = ["model.py"]
 "report.py" = ["model.py"]
 "sessions.py" = ["listing.py", "model.py", "shell_plans.py"]
 "shell_plans.py" = ["model.py"]

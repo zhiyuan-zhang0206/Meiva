@@ -1,4 +1,4 @@
-exports = ["harness_models.py", "model_id.py", "overlay_columns.py", "overlay_validation.py"]
+exports = ["harness_models.py", "overlay_columns.py", "overlay_validation.py"]
 
 [uses]
 "harness_models.py" = ["model_id.py"]

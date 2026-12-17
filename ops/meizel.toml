@@ -1,8 +1,4 @@
-exports = ["cluster_status", "rpc_schemas", "tests"]
-
-[uses]
-"cluster_status" = ["rpc_schemas"]
-"tests" = ["rpc_schemas"]
+exports = ["cluster_status"]
 
 [purity]
 "__init__.py" = "strict"

@@ -11,8 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from base.api_contracts.agent_contract import ShellKillMode
-from ops.cluster_status.model import AGENT_SHELL_RE
-from ops.rpc_schemas import SessionInfo, ShellInfo
+from ops.cluster_status.model import AGENT_SHELL_RE, SessionInfo, ShellInfo
 
 __all__ = [
     "ListedShell",

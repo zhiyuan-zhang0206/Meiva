@@ -292,16 +292,9 @@ export interface components {
             description: string;
             instruction_hint: string;
         };
-        CompactAgentResponse: {
-            inbound_id: number;
-        };
         ConfigFieldWriteResult: {
             ok: boolean;
             reason?: string | null;
-        };
-        ConfigNormalization: {
-            requested: string;
-            resolved: string;
         };
         ConfigWriteResult: {
             applied: boolean;
@@ -477,10 +470,6 @@ export interface components {
             placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
             placement_reason?: string | null;
         };
-        InterruptAgentResponse: {
-            status: components["schemas"]["InterruptResult"];
-        };
-        InterruptResult: "interrupted" | "not_running";
         LiveGeneration: number;
         LiveHostModel: {
             model: components["schemas"]["_DisplayText"];
@@ -808,10 +797,6 @@ export interface components {
             battery_charging?: boolean | null;
             battery_remaining_min?: number | null;
         };
-        RestartAgentResponse: {
-            status: components["schemas"]["RestartResult"];
-        };
-        RestartResult: "enqueued";
         RetryLaunchAccepted: {
             agent_id: number;
             prior_attempt_id: string;
@@ -1077,26 +1062,6 @@ export interface components {
         };
         SkillsView: {
             skills: components["schemas"]["SkillView"][];
-        };
-        SpawnAgentRequest: {
-            prompt?: string | null;
-            spawner: string;
-            display_to_user?: boolean | null;
-            fork_from?: number | null;
-            prompt_source?: string | null;
-            machine?: string | null;
-            config?: {
-                [key: string]: unknown;
-            } | null;
-            label?: string | null;
-        };
-        SpawnedAgent: {
-            id: number;
-            config_normalized?: components["schemas"]["ConfigNormalization"] | null;
-            accepted?: boolean | null;
-            execution_observed?: boolean | null;
-            reason?: components["schemas"]["AvailabilityReason"] | null;
-            observed_at?: string | null;
         };
         StagedFile: {
             file_id: string;

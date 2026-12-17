@@ -10,6 +10,7 @@ import pytest
 
 from base.api_contracts.status import PausedReason
 from base.host.resource.reading import ResourceSample
+from ops.cluster_status.model import AgentSessionGroup, SessionInfo
 from ops.cluster_status.report import (
     ClusterStatus,
     DbSnapshot,
@@ -19,7 +20,6 @@ from ops.cluster_status.report import (
     serving_gate_reason,
     unavailable_db_snapshot,
 )
-from ops.rpc_schemas import AgentSessionGroup, SessionInfo
 
 _RESOURCE = ResourceSample(
     ts=1.0,

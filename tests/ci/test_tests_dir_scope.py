@@ -274,7 +274,7 @@ def _hook_selects(hook_id: str, path: str) -> bool:
         ("types-codegen-fresh", "gateway/agents/tests/test_x.py", False),
         ("types-codegen-fresh", "base/api_contracts/contracts.py", True),
         ("types-codegen-fresh", "base/api_contracts/tests/test_contracts.py", False),
-        ("types-codegen-fresh", "ops/rpc_schemas/tests/test_terminate.py", False),
+        ("types-codegen-fresh", "ops/cluster_status/tests/test_x.py", False),
         ("config-lite-table-fresh", "base/config/base.py", True),
         ("config-lite-table-fresh", "base/config/tests/test_config.py", False),
         ("lint-pyright-test-environments", "base/packages/tests/test_x.py", True),

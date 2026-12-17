@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import pytest
 
 from base.api_contracts.agent_contract import ShellKillMode
+from ops.cluster_status.model import SessionInfo, ShellInfo
 from ops.cluster_status.shell_plans import (
     ListedShell,
     confirm_kill_all,
@@ -17,7 +18,6 @@ from ops.cluster_status.shell_plans import (
     kill_one_result,
     listed_shells,
 )
-from ops.rpc_schemas import SessionInfo, ShellInfo
 
 
 def _sessions(*names: str) -> list[SessionInfo]:

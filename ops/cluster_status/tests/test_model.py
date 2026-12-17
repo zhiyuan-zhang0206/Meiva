@@ -8,12 +8,12 @@ import pytest
 
 from ops.cluster_status.model import (
     SchemaReadFailure,
+    SessionInfo,
     classify,
     count_agent_shells,
     group_agent_sessions,
     read_failure_mismatch,
 )
-from ops.rpc_schemas import SessionInfo
 
 
 @pytest.mark.parametrize(
