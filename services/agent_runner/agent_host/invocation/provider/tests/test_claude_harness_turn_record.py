@@ -18,6 +18,7 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeHostRecord,
     ClaudeHostRecordError,
+    consumed_claude_inputs,
     harness_turn_id,
     prove_absorbed_turn,
     prove_harness_turn,
@@ -188,3 +189,16 @@ def test_an_input_is_not_proved_from_a_turn_it_did_not_join(tmp_path: Path) -> N
     _ = _record(tmp_path, _row("user", "later", "hello"), _row("assistant", "later-out", "hi"))
     with pytest.raises(ClaudeHostRecordError, match="own turn taking this input"):
         _ = prove_absorbed_turn(tmp_path, WORKSPACE, SESSION, "joined", floor=floor)
+
+
+def test_the_record_names_the_inputs_the_cli_took_as_a_row_or_merged(tmp_path: Path) -> None:
+    merged, typed, never = "merged-key", "typed-key", "never-key"
+    _ = _record(tmp_path, *_absorbed_rows(merged), _row("user", key_uuid(typed), "typed"))
+    consumed = consumed_claude_inputs(tmp_path, WORKSPACE, SESSION, (merged, typed, never))
+    assert consumed == {merged, typed}
+    assert (
+        consumed_claude_inputs(
+            tmp_path, WORKSPACE, "0" * 8 + "-0000-4000-8000-" + "0" * 12, (merged,)
+        )
+        == frozenset()
+    )

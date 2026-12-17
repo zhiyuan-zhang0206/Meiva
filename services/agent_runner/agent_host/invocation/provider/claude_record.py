@@ -23,6 +23,11 @@ from base.lm.harness.claude.transcript.output_evidence import (
     read_record_span,
 )
 from base.lm.harness.claude.transcript.parse import ParseState, parse_row
+from base.lm.harness.claude.transcript.window import (
+    input_wire_ids,
+    merged_input_wire_ids,
+    transcript_path,
+)
 from base.lm.harness.session.evidence.model import (
     ConfirmedOutput,
     Indeterminate,
@@ -35,7 +40,7 @@ from base.lm.harness.session.transcript.entries import (
     TurnEnd,
 )
 from base.lm.harness.session.transcript.projection import LedgerStatus, LedgerTurn
-from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES, RecordFile
 from base.log import logger
 
 from .work_record import project_work_record
@@ -195,6 +200,23 @@ def prove_absorbed_turn(
         end=start + stop.end,
         digest=sha256(data[: stop.end]).hexdigest(),
     )
+
+
+# meiva:note
+# Which of `keys` the CLI took, read from the tail of the session's record (decision 2026-12-18, rule
+# 3): an input is consumed when its uuid is a user row's, or a merged `queued_command`'s
+# `source_uuid`. A session with no record consumed nothing. The tail holds the running turn, which
+# is where an input steered into it can appear.
+def consumed_claude_inputs(
+    home: Path, workspace: Path, session: str, keys: Sequence[str]
+) -> frozenset[str]:
+    path = transcript_path(home, workspace, session)
+    if path is None:
+        return frozenset()
+    record = RecordFile(path)
+    rows = record.rows_before(record.complete_end(), MAX_BLOCK_BYTES).rows
+    seen = {*input_wire_ids(rows), *merged_input_wire_ids(rows)}
+    return frozenset(key for key in keys if key_uuid(key) in seen)
 
 
 def _own_turn(rows: Sequence[RecordRow], input_key: str) -> LedgerTurn:

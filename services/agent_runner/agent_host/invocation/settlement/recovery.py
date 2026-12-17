@@ -16,8 +16,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from sqlite3 import Connection
 from uuid import UUID
 
@@ -40,10 +43,17 @@ from base.native_process.runtime_incarnation import (
     CheckpointSeal,
     RowDisposition,
 )
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_native_stop import has_native_admission
 from services.agent_runner.agent_host.invocation.host_turn_claims import uncertain_turn
+from services.agent_runner.agent_host.invocation.host_turn_store import (
+    release_steered_turn,
+    steered_foreground,
+    steered_turns,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
+    HostTurnInput,
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
@@ -198,6 +208,68 @@ def note_turn_stop(
     else:
         key = f"host-turn-stopped:{settled.inbox_operation_id}"
         stage_stop_note(conn, agent, settled.generation, interrupted=None, lost=lost, key=key)
+
+
+# meiva:note
+# Redelivery after the CLI is gone (decision 2026-12-18, rule 3): an input steered into a turn whose
+# CLI process is now gone was consumed only if the record shows it, as a user row or a merged
+# `queued_command`. One the record lacks never reached the model (the CLI loses its unconsumed queue
+# when it dies), so its reservation is released and admission delivers it again in inbox order. One
+# the record shows settles with its turn and is never sent twice. `consumed` returns None when the
+# record cannot be read; the inputs then settle with their turn, as before.
+type ConsumedInputs = Callable[
+    [UUID, HostTurnResult | None, tuple[str, ...]], frozenset[str] | None
+]
+
+
+async def release_unconsumed(
+    writes: HostLocalWrites,
+    root: HostTurnRecord,
+    turn_input: HostTurnInput,
+    consumed: ConsumedInputs | None,
+) -> None:
+    """Release the steered inputs of a turn whose CLI is gone that its record shows unconsumed."""
+    if consumed is None:
+        return
+    agent = turn_input.inbound.receipt.agent
+    _ = await asyncio.to_thread(
+        _release_unconsumed, writes, agent, root, partial(consumed, agent, turn_input.previous)
+    )
+
+
+def _release_unconsumed(
+    writes: HostLocalWrites,
+    agent: UUID,
+    root: HostTurnRecord,
+    consumed: Callable[[tuple[str, ...]], frozenset[str] | None],
+) -> tuple[int, ...]:
+    with writes.local_turn_transaction(agent, write=False) as (conn, _):
+        pending = tuple(
+            turn
+            for turn in steered_turns(conn, root.inbox_id)
+            if turn.status is HostTurnStatus.RUNNING
+            and (binding := steered_foreground(conn, turn.inbox_id)) is not None
+            and not binding[1]
+        )
+    if not pending:
+        return ()
+    seen = consumed(tuple(turn.inbox_operation_id for turn in pending))
+    if seen is None:
+        return ()
+    unseen = tuple(turn for turn in pending if turn.inbox_operation_id not in seen)
+    if not unseen:
+        return ()
+    with writes.local_turn_transaction(agent, write=True) as (conn, state):
+        if state.placement.generation != root.generation:
+            return ()
+        for turn in unseen:
+            release_steered_turn(conn, turn)
+    logger.info(
+        "Released {} steered input(s) of inbox #{} the record shows unconsumed",
+        len(unseen),
+        root.inbox_id,
+    )
+    return tuple(turn.inbox_id for turn in unseen)
 
 
 def _note_chain(interrupted: DeliveryReceipt, operation_id: str) -> tuple[int, str]:

@@ -89,10 +89,12 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
 from services.agent_runner.agent_host.invocation.settlement.recovery import (
+    ConsumedInputs,
     interrupted,
     native_admission_seal,
     note_turn_stop,
     quarantine,
+    release_unconsumed,
     unreadable,
 )
 from services.agent_runner.agent_host.invocation.settlement.replay import (
@@ -155,6 +157,7 @@ class HostTurnExecutor:
     prove_completion: CompletionProof | None = field(default=None, kw_only=True)
     # The background work a stop ended under the turn, for the one note its settlement writes.
     stopped_work: Callable[[UUID], tuple[str, ...]] | None = field(default=None, kw_only=True)
+    consumed_inputs: ConsumedInputs | None = field(default=None, kw_only=True)
     _executions: dict[UUID, TurnExecution[_Terminal]] = field(
         default_factory=dict[UUID, TurnExecution[_Terminal]], init=False, compare=False
     )
@@ -197,6 +200,8 @@ class HostTurnExecutor:
                 del self._executions[agent]
                 if self.on_turn_finished is not None:
                     self.on_turn_finished()
+        if isolated:
+            await release_unconsumed(self.writes, running, turn_input, self.consumed_inputs)
         settled = self._settle(agent, running, terminal, steering, execution, isolated=isolated)
         emit_turn(self.writes.node.local_node, agent, turn_input, settled, started, self.now())
         await self._observe_activity(agent, settled)

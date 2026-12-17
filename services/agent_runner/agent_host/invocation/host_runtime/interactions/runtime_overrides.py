@@ -23,6 +23,7 @@ from services.agent_runner.agent_host.invocation.external.host_agy_background im
     HostAgyBackground,
 )
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_record import consumed_record_inputs
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -318,6 +319,11 @@ class RuntimeHarnesses:
 
     def stopped_work(self, agent: UUID) -> tuple[str, ...]:
         return self._adapter(agent).stopped_work(agent)
+
+    def consumed_inputs(
+        self, agent: UUID, previous: HostTurnResult | None, keys: tuple[str, ...]
+    ) -> frozenset[str] | None:
+        return consumed_record_inputs(self.settings.get(agent), previous, keys)
 
     async def quiesce_frozen_residents(self) -> None:
         for adapter in (self.initial, *(rev.adapter for rev in self.revisions.values())):

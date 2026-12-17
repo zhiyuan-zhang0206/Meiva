@@ -37,7 +37,13 @@ at a turn boundary stays with the same provider process and event reader.
 A provider answer receives one publication after the attributed inputs in
 that provider turn. The sealed record verifies the sequence of receipts. An
 unconfirmed submission holds the inbox for reconciliation after interruption
-or daemon restart.
+or daemon restart. Once a Claude turn's CLI is gone (a shutdown, an isolated
+writer), the record decides each unconfirmed steered input
+(`release_unconsumed` in `invocation/settlement/recovery.py`, reading
+`consumed_claude_inputs`): one whose uuid is a user row or a merged
+`queued_command` settles with its turn, one the record lacks is released and
+delivered again in inbox order, and an unreadable record leaves it to settle
+with its turn.
 
 ## Claude Code
 
