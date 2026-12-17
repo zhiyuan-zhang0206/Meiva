@@ -1,4 +1,4 @@
-exports = ["host_agy_background.py", "host_commands.py", "host_harness.py", "host_record.py", "host_turn_interruption.py"]
+exports = ["host_agy_background.py", "host_claude_resident.py", "host_commands.py", "host_harness.py", "host_record.py", "host_turn_interruption.py"]
 
 [uses]
 "host_agy_background.py" = ["reply.py"]
