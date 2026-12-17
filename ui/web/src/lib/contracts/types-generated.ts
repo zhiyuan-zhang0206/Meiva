@@ -325,7 +325,6 @@ export interface components {
             estimated: boolean;
             children?: components["schemas"]["ContextSection"][];
         };
-        DeclarativeTriggerKind: "at" | "cron" | "every";
         DeliveryStatus: {
             batch_id: string;
             state: "pending" | "accepted" | "hold";
@@ -393,17 +392,14 @@ export interface components {
             id: number;
             name: string;
             description?: string | null;
-            command: string;
+            action: "message" | "script";
             enabled: boolean;
             status: string;
             last_error?: string | null;
             created_at?: string | null;
             updated_at?: string | null;
-            machine: string;
             agent_id?: number | null;
             created_by_agent_id?: number | null;
-            plugin_name?: string | null;
-            managed: boolean;
             trigger_kind: components["schemas"]["TriggerKind"];
             run_at?: string | null;
             cron_expr?: string | null;
@@ -411,8 +407,6 @@ export interface components {
             timezone: string;
             timeout_seconds: number;
             next_launch_at?: string | null;
-            placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
-            placement_reason?: string | null;
         };
         HostScheduleScope: "machine" | "local_agent";
         HostScheduleScopeIssue: {
@@ -467,8 +461,6 @@ export interface components {
             host_agent_id?: number | null;
             created_by_agent_id?: number | null;
             machine: string;
-            placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
-            placement_reason?: string | null;
         };
         LiveGeneration: number;
         LiveHostModel: {
@@ -922,24 +914,6 @@ export interface components {
             text: string;
             created_at?: string | null;
         };
-        ScheduleCreate: {
-            name: string;
-            trigger_kind: components["schemas"]["DeclarativeTriggerKind"];
-            script?: string | null;
-            message?: string | null;
-            target_agent_id?: number | null;
-            run_at?: string | null;
-            cron_expr?: string | null;
-            interval_seconds?: number | null;
-            timezone?: string | null;
-            timeout_seconds: number;
-            command: string;
-            description?: string | null;
-            enabled: boolean;
-            machine?: string | null;
-            host_agent_id?: number | null;
-            created_by_agent_id?: number | null;
-        };
         ScheduleLogsView: {
             source: string;
             lines: string[];
@@ -951,67 +925,6 @@ export interface components {
             agent_id: number | null;
             note: string | null;
             scheduled_for?: string | null;
-        };
-        ScheduleSummary: {
-            id: number;
-            name: string;
-            description: string | null;
-            command: string;
-            enabled: boolean;
-            status: string;
-            last_error: string | null;
-            created_at: string;
-            updated_at: string;
-            machine: string;
-            host_plugin?: string | null;
-            host_agent_id?: number | null;
-            created_by_agent_id?: number | null;
-            managed: boolean;
-            trigger_kind: components["schemas"]["TriggerKind"];
-            run_at?: string | null;
-            cron_expr?: string | null;
-            interval_seconds?: number | null;
-            timezone: string;
-            timeout_seconds: number;
-            next_launch_at?: string | null;
-            placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
-            placement_reason?: string | null;
-        };
-        ScheduleUpdate: {
-            name?: string | null;
-            script?: string | null;
-            command?: string | null;
-            description?: string | null;
-            enabled?: boolean | null;
-            machine?: string | null;
-            host_agent_id?: number | null;
-            timeout_seconds?: number | null;
-        };
-        ScheduleView: {
-            id: number;
-            name: string;
-            description: string | null;
-            command: string;
-            enabled: boolean;
-            status: string;
-            last_error: string | null;
-            created_at: string;
-            updated_at: string;
-            machine: string;
-            host_plugin?: string | null;
-            host_agent_id?: number | null;
-            created_by_agent_id?: number | null;
-            managed: boolean;
-            trigger_kind: components["schemas"]["TriggerKind"];
-            run_at?: string | null;
-            cron_expr?: string | null;
-            interval_seconds?: number | null;
-            timezone: string;
-            timeout_seconds: number;
-            next_launch_at?: string | null;
-            placement_status: "ok" | "unregistered" | "paused" | "stopped" | "offline";
-            placement_reason?: string | null;
-            script: string;
         };
         SchemaMismatchStatus: {
             kind: "schema-ahead-of-code" | "schema-behind-code" | "divergent" | "invalid-migration-layout" | "unavailable";

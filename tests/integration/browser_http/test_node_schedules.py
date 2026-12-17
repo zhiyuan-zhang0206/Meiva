@@ -240,9 +240,9 @@ async def _run_node_schedules_scenario(
             (host, name, False) for host in ("air", "mini") for name in _BUILTINS
         )
         rows = [r for r in listed if r["name"] not in _BUILTINS]
-        assert [(r["host"], r["scope"], r["id"], r["name"], r["managed"]) for r in rows] == [
-            ("air", "machine", 1, "air-machine-job", True),
-            ("mini", "machine", 1, "mini-machine-job", True),
+        assert [(r["host"], r["scope"], r["id"], r["name"], r["action"]) for r in rows] == [
+            ("air", "machine", 1, "air-machine-job", "script"),
+            ("mini", "machine", 1, "mini-machine-job", "script"),
         ]
         assert len({str(r["schedule_key"]) for r in rows}) == 2
 
