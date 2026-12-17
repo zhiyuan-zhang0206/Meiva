@@ -9,12 +9,6 @@ event-specific exemption, rejecting stale exemptions. Branch/tag/activity
 filters alone do not qualify. Schedules and other event kinds are outside
 that guard.
 
-## `workflows/attribution-gate.yml`
-
-The job comments when a Meiva pull request is missing agent attribution.
-`tests/harness/test_attribution_gate_workflow.py` covers the shell:
-[the attribution gate](attribution-gate.md).
-
 ## `workflows/ci-rerun.yml`
 
 A failed or cap-cancelled completed CI run can dispatch one rerun of its failed
