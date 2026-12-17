@@ -541,9 +541,45 @@ def _own_turn(
     answer: str,
     origin: dict[str, object] | None,
     hold: Path | None = None,
+    *,
+    wake_prompt: str | None = None,
 ) -> None:
-    """A turn the CLI runs by itself: content and a result with no echoed user message."""
+    """A turn the CLI runs by itself: content and a result with no echoed user message.
+
+    Like Claude Code 2.1.322, the record opens it with a `user` row never sent on stdout: one that
+    carries the CLI's own `origin` (a `<task-notification>` for a finished background task), or,
+    for a fired timer, an `isMeta` row with `turnOrigin` `scheduled` holding the timer's prompt.
+    """
     _emit({"type": "system", "subtype": "init", "session_id": session, "cwd": str(Path.cwd())})
+    parent, _ = _previous_turns(record)
+    if origin is not None:
+        opening = dict(
+            common,
+            type="user",
+            uuid=f"opening-{name}",
+            parentUuid=parent,
+            promptId=f"prompt-{name}",
+            origin=origin,
+            message={"role": "user", "content": f"<task-notification>{name}</task-notification>"},
+            timestamp=datetime.now(UTC).isoformat(),
+        )
+        _append(record, opening)
+        parent = opening["uuid"]
+    elif wake_prompt is not None:
+        opening = dict(
+            common,
+            type="user",
+            uuid=f"opening-{name}",
+            parentUuid=parent,
+            promptId=f"prompt-{name}",
+            isMeta=True,
+            turnOrigin="scheduled",
+            wakeupSource="loop_wakeup",
+            message={"role": "user", "content": wake_prompt},
+            timestamp=datetime.now(UTC).isoformat(),
+        )
+        _append(record, opening)
+        parent = opening["uuid"]
     message = {
         "role": "assistant",
         "id": f"msg-{name}",
@@ -551,7 +587,6 @@ def _own_turn(
         "stop_reason": "end_turn",
         "content": [{"type": "text", "text": answer}],
     }
-    parent, _ = _previous_turns(record)
     row = dict(common, type="assistant", uuid=name, parentUuid=parent)
     _append(record, dict(row, message=message, timestamp=datetime.now(UTC).isoformat()))
     _emit({"type": "assistant", "message": message, "session_id": session})
@@ -648,7 +683,15 @@ def _schedule_wakeup(record: Path, common: dict[str, object], session: str) -> N
 
     def fire() -> None:
         if _wait_for(record.parent / "release-wakeup-fixture"):
-            _own_turn(record, common, session, "wakeup-fixture", "wakeup fired", None)
+            _own_turn(
+                record,
+                common,
+                session,
+                "wakeup-fixture",
+                "wakeup fired",
+                None,
+                wake_prompt="WAKE fired",
+            )
 
     threading.Thread(target=fire, daemon=True).start()
 

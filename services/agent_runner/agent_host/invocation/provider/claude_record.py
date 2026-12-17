@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.claude.delivery import key_uuid
+from base.lm.harness.claude.transcript.ledger import claude_ledger
 from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeRecordFloor,
     LocatorMiss,
@@ -32,7 +33,9 @@ from base.lm.harness.session.transcript.entries import (
     AgentText,
     TurnEnd,
 )
+from base.lm.harness.session.transcript.projection import LedgerStatus
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
+from base.log import logger
 
 from .work_record import project_work_record
 
@@ -95,6 +98,7 @@ def prove_host_turn(
             "Claude record does not prove this turn's input and closing row"
         )
     start = floor.offset if floor is not None else 0
+    _shadow_ledger(data[: stop.end], session, input_keys or (input_key,), harness=False)
     return ClaudeHostRecord(
         session_id=session,
         turn_id=observed.input_row.uuid,
@@ -141,6 +145,7 @@ def prove_harness_turn(
             stop = fields.get("uuid")
             if not isinstance(stop, str) or not stop:
                 raise ClaudeHostRecordError("Claude closing row has no identity")
+            _shadow_ledger(data[: row.end], session, (), harness=True)
             return ClaudeHostRecord(
                 origin="harness",
                 session_id=session,
@@ -151,6 +156,39 @@ def prove_harness_turn(
                 digest=sha256(data[: row.end]).hexdigest(),
             )
     raise ClaudeHostRecordError("Claude record does not close the turn of its own")
+
+
+# meiva:note
+# Shadow check of the record ledger against the proof (decision 2026-12-18): the ledger folded from
+# the same span must show one turn that consumed exactly the inputs the proof names (none for a turn
+# the CLI ran by itself), closed as completed. It only logs: the proof still decides, and a ledger that
+# cannot be read is a logged gap, never a failed proof.
+# meiva:link docs/decisions/2026-12-18-external-cli-owns-its-truth.md
+def _shadow_ledger(span: bytes, session: str, inputs: tuple[str, ...], *, harness: bool) -> None:
+    rows = jsonl_rows(span)
+    if isinstance(rows, Indeterminate):
+        logger.warning("Claude record ledger could not decode a proved span of {}", session)
+        return
+    try:
+        ledger = claude_ledger(((row.offset, row.fields) for row in rows), inputs)
+    except (ValueError, TypeError, KeyError):
+        logger.opt(exception=True).warning("Claude record ledger could not read a proved span")
+        return
+    turn = next((turn for turn in ledger.turns if turn.inputs == inputs), None)
+    agrees = turn is not None and turn.status is LedgerStatus.COMPLETED and not ledger.redelivered
+    if not agrees:
+        logger.warning(
+            "[{label}] {body}",
+            label="ledger",
+            event="claude_ledger_shadow_mismatch",
+            body=f"Claude record ledger disagrees with the proof of session {session}",
+            session_id=session,
+            harness_turn=harness,
+            proved_inputs=list(inputs),
+            ledger_turns=[
+                (item.origin.value, list(item.inputs), item.status.value) for item in ledger.turns
+            ],
+        )
 
 
 def _ends_turn(row: RecordRow, session: str) -> bool:

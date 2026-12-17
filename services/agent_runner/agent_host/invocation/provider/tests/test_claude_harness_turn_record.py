@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from loguru import logger
 
 from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeRecordFloor,
@@ -88,3 +89,36 @@ def test_an_unclosed_turn_has_no_proof(tmp_path: Path) -> None:
 
     with pytest.raises(ClaudeHostRecordError, match="does not close"):
         _ = prove_harness_turn(tmp_path, WORKSPACE, SESSION, floor=floor)
+
+
+def _shadow_events(sink: list[str]) -> int:
+    return sum("claude_ledger_shadow_mismatch" in line for line in sink)
+
+
+def test_the_record_ledger_agrees_with_a_proved_task_notification_turn(tmp_path: Path) -> None:
+    _ = _record(tmp_path, _row("user", "in-1", "hello"), _row("assistant", "out-1", "hi"))
+    floor = _floor(tmp_path)
+    opening = _row("user", "note-1", "<task-notification>done</task-notification>")
+    opening |= {"promptId": "p-own", "origin": {"kind": "task-notification"}}
+    _ = _record(tmp_path, opening, _row("assistant", "own-1", "background done"))
+    sink: list[str] = []
+    handle = logger.add(lambda message: sink.append(str(message.record["extra"])), level="WARNING")
+    try:
+        _ = prove_harness_turn(tmp_path, WORKSPACE, SESSION, floor=floor)
+    finally:
+        logger.remove(handle)
+    assert _shadow_events(sink) == 0
+
+
+def test_the_record_ledger_reports_a_proved_turn_it_cannot_see(tmp_path: Path) -> None:
+    _ = _record(tmp_path, _row("user", "in-1", "hello"), _row("assistant", "out-1", "hi"))
+    floor = _floor(tmp_path)
+    _ = _record(tmp_path, _row("assistant", "own-1", "no opening row"))
+    sink: list[str] = []
+    handle = logger.add(lambda message: sink.append(str(message.record["extra"])), level="WARNING")
+    try:
+        proof = prove_harness_turn(tmp_path, WORKSPACE, SESSION, floor=floor)
+    finally:
+        logger.remove(handle)
+    assert proof.stop_id == "own-1"
+    assert _shadow_events(sink) == 1

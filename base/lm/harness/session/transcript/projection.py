@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from enum import StrEnum
 
 from base.lm.harness.events import HarnessCause, TurnOrigin, Usage
 from base.lm.harness.session.transcript.drafts import (
@@ -11,6 +12,7 @@ from base.lm.harness.session.transcript.drafts import (
     MatchBasis,
     MessageUsage,
     Projection,
+    Redelivery,
     SentInput,
     TimelineDraft,
     TurnClosed,
@@ -435,6 +437,7 @@ class Projector:
             self._draft(entry, DraftKind.INBOUND_CHAT, entry.text, _Extra(source="unmatched"))
             return
         if basis is None:
+            self._out.redelivered.append(Redelivery(sent.key, turn, entry.key))
             return
         self._out.deliveries.append(
             Delivery(sent.key, basis, entry.joined_running_turn, turn, entry.key)
@@ -562,6 +565,7 @@ class _Out:
         self.closed: list[TurnClosed] = []
         self.anomalies: list[AnomalyReport] = []
         self.usage: list[MessageUsage] = []
+        self.redelivered: list[Redelivery] = []
 
     def freeze(self) -> Projection:
         return Projection(
@@ -572,6 +576,7 @@ class _Out:
             turns_closed=tuple(self.closed),
             anomalies=tuple(self.anomalies),
             usage=tuple(self.usage),
+            redelivered=tuple(self.redelivered),
         )
 
 
@@ -585,3 +590,116 @@ class _Extra:
     exec_ms: int | None = None
     complete: bool = True
     block: str | None = None
+
+
+# The turn ledger (external harness CLIs own their truth).
+# meiva:link docs/decisions/2026-12-18-external-cli-owns-its-truth.md
+
+
+class LedgerStatus(StrEnum):
+    OPEN = "open"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    INTERRUPTED = "interrupted"
+
+
+_CLOSED = frozenset({LedgerStatus.COMPLETED, LedgerStatus.FAILED, LedgerStatus.INTERRUPTED})
+LEDGER_TURNS_LIMIT = 1_024
+
+
+# meiva:note
+# One turn as the CLI's record states it. `inputs` are the keys of our inputs the record shows the turn
+# consumed, in record order: the one that opened it and every one the CLI absorbed into it, whatever
+# opened the turn (one of our inputs, or the CLI itself over a finished background task or a timer).
+# `superseded` is True when the turn is INTERRUPTED only because the record began another turn
+# before closing it (a CLI killed mid-turn and resumed); a closing row read later still settles it.
+@dataclass(frozen=True, slots=True)
+class LedgerTurn:
+    turn: str
+    origin: TurnOrigin
+    cause: HarnessCause | None
+    inputs: tuple[str, ...] = ()
+    status: LedgerStatus = LedgerStatus.OPEN
+    closed_at: int | None = None
+    superseded: bool = False
+
+
+# meiva:note
+# The turns of a CLI conversation and the inputs each consumed, folded from the record projection, so
+# the record stays the only source. It does no I/O. It keeps the latest `LEDGER_TURNS_LIMIT` turns: a caller
+# that asks which inputs are still pending names only the inputs sent since the record position it
+# started folding from. `redelivered` are inputs the record shows a second time (the CLI ran one of our
+# inputs again), an alert for whoever delivered it; they are not attributed to any turn.
+@dataclass(frozen=True, slots=True)
+class TurnLedger:
+    turns: tuple[LedgerTurn, ...] = ()
+    redelivered: tuple[Redelivery, ...] = ()
+
+    @property
+    def consumed(self) -> frozenset[str]:
+        return frozenset(key for turn in self.turns for key in turn.inputs)
+
+    @property
+    def open_turn(self) -> LedgerTurn | None:
+        last = self.turns[-1] if self.turns else None
+        return last if last is not None and last.status is LedgerStatus.OPEN else None
+
+    def turn_of(self, input_key: str) -> LedgerTurn | None:
+        return next((turn for turn in self.turns if input_key in turn.inputs), None)
+
+    def pending(self, sent_keys: Iterable[str]) -> tuple[str, ...]:
+        """The inputs, in the order given, that the record shows no turn consumed."""
+        consumed = self.consumed
+        return tuple(key for key in sent_keys if key not in consumed)
+
+    def fold(self, projection: Projection) -> TurnLedger:
+        turns = {turn.turn: turn for turn in self.turns}
+        order = [turn.turn for turn in self.turns]
+        for observed in projection.turns_observed:
+            current = turns.get(observed.turn)
+            if current is None:
+                _supersede(turns, order)
+                order.append(observed.turn)
+                turns[observed.turn] = LedgerTurn(observed.turn, observed.origin, observed.cause)
+            else:
+                turns[observed.turn] = replace(
+                    current, origin=observed.origin, cause=observed.cause
+                )
+        for delivery in projection.deliveries:
+            name = delivery.turn if delivery.turn in turns else (order[-1] if order else None)
+            if name is None:
+                raise ValueError("A delivery precedes every turn of the record")
+            turn = turns[name]
+            turns[name] = replace(turn, inputs=(*turn.inputs, delivery.input_key))
+        for closed in projection.turns_closed:
+            turn = turns.get(closed.turn)
+            if turn is None:
+                continue
+            if turn.status in _CLOSED and not turn.superseded:
+                continue
+            status = LedgerStatus(closed.reason)
+            if status is LedgerStatus.OPEN:
+                raise ValueError("A closed turn cannot be open")
+            turns[closed.turn] = replace(
+                turn, status=status, closed_at=closed.offset, superseded=False
+            )
+        kept = order[-LEDGER_TURNS_LIMIT:]
+        return TurnLedger(
+            tuple(turns[name] for name in kept), (*self.redelivered, *projection.redelivered)
+        )
+
+    def settled(self, *, writer_alive: bool) -> TurnLedger:
+        """The ledger once no process can still write the record: an open turn was interrupted."""
+        open_turn = self.open_turn
+        if writer_alive or open_turn is None:
+            return self
+        ended = replace(open_turn, status=LedgerStatus.INTERRUPTED)
+        return replace(self, turns=(*self.turns[:-1], ended))
+
+
+def _supersede(turns: dict[str, LedgerTurn], order: Sequence[str]) -> None:
+    if not order:
+        return
+    last = turns[order[-1]]
+    if last.status is LedgerStatus.OPEN:
+        turns[last.turn] = replace(last, status=LedgerStatus.INTERRUPTED, superseded=True)
