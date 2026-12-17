@@ -72,7 +72,7 @@ def test_transport_source_preserves_usage_payload_source() -> None:
 def test_gateway_boot_retains_process_generation_evidence(unit_home: Path) -> None:
     result = run_bounded(
         [sys.executable, str(_GATEWAY_BOOT_CHILD), "loaded-commit"],
-        env={**os.environ, "MEIVA_HOME": str(unit_home), "MEIVA_CONFIG_FETCH": "skip"},
+        env={**os.environ, "MEIVA_HOME": str(unit_home)},
         capture_output=True,
         text=True,
         timeout=15,
@@ -92,7 +92,7 @@ def test_gateway_boot_retains_process_generation_evidence(unit_home: Path) -> No
 def test_owned_gateway_boot_uses_loaded_image_and_original_producer(unit_home: Path) -> None:
     result = run_bounded(
         [sys.executable, str(_GATEWAY_BOOT_CHILD), "owned-image"],
-        env={**os.environ, "MEIVA_HOME": str(unit_home), "MEIVA_CONFIG_FETCH": "skip"},
+        env={**os.environ, "MEIVA_HOME": str(unit_home)},
         capture_output=True,
         text=True,
         timeout=15,

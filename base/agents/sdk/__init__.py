@@ -9,13 +9,11 @@ import random
 import threading
 from collections.abc import Generator, Mapping
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from pydantic import BaseModel, Field
-
-from base.host.env.boot_policy import BootstrapFetch
 
 
 # meiva:note
@@ -26,19 +24,10 @@ class SamplingPolicy(BaseModel):
 
 
 # meiva:note
-# `env` is the live process environment: whole-value reprs of it land in logs.
-# loguru renders a failing line's variables on every `logger.opt(exception=True)`
-# call unless the sink passes `diagnose=False`; a bare SDK process uses loguru's
-# default stderr sink, which keeps `diagnose=True`. A frame holding this object would otherwise
-# print the entire environment, credentials included.
-# The value stays usable (the mapping is still the field); only its repr is gone.
+# Where a sampling owner reads its policy from (the home's `.env`) and how often.
 @dataclass(frozen=True)
 class SamplingSource:
-    env: Mapping[str, str] = field(repr=False)
     env_path: Path
-    tuning: BootstrapFetch = field(
-        default_factory=lambda: BootstrapFetch(timeout_s=2.0, attempts=1)
-    )
     refresh_seconds: float = 5.0
 
     def __post_init__(self) -> None:

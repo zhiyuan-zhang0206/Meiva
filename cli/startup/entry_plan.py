@@ -47,7 +47,7 @@ def normalize_profile_env(environ: MutableMapping[str, str]) -> None:
 
 
 # meiva:note
-# Whether a CLI invocation with `args_in` opts out of the gateway config fetch.
+# Whether a CLI invocation with `args_in` is a lite maintenance verb.
 def uses_lite_config(args_in: Sequence[str]) -> bool:
     if tuple(args_in[:2]) == ("harness", "status"):
         return True

@@ -38,7 +38,6 @@ sqlite-connect-owners = "names"
 usage-ledger-insert-owners = "names"
 usage-ledger-reprice-owners = "names"
 usage-ledger-writer-owners = "names"
-bootstrap-mirror-owners = "names"
 
 [sections.turn-scoped-config]
 scan-dirs = "names"
@@ -376,7 +375,6 @@ sqlite-connect-owners = ["base/db/sqlite/write.py"]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = []
 usage-ledger-writer-owners = ["base/lm/usage/__init__.py", "base/lm/usage/receipt.py"]
-bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
 
 [single-owner.sqlite-connect]
 "base/lm/usage/receipt.py" = "legacy usage receipt spool owns its separate file and lock until authority storage cutover"

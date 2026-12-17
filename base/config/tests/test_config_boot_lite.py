@@ -195,17 +195,6 @@ def test_eager_escape_boots_full_at_import(_isolated_boot_home: Path) -> None:
     assert proc.stdout.startswith("EAGER full Settings "), proc.stdout
 
 
-def test_config_fetch_skip_wins_over_eager(_isolated_boot_home: Path) -> None:
-    proc = _spawn(
-        _CHILD,
-        "config_fetch_skip_wins_over_eager",
-        default_home=_isolated_boot_home,
-        env={"MEIVA_CONFIG_BOOT": "eager", "MEIVA_CONFIG_FETCH": "skip"},
-    )
-    assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.startswith("SKIPWIN lite False"), proc.stdout
-
-
 def test_dotenv_boot_mode_is_not_honored(tmp_path: Path) -> None:
     """`MEIVA_CONFIG_BOOT` is read from the PROCESS environment only: a value
     living in the unit `.env` is loaded later (inside prepare) and cannot flip

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 from collections.abc import Callable, Generator, Mapping, MutableMapping
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
@@ -32,15 +31,10 @@ from base.config.profiles import PROCESS_PROFILES, profile_domain_error
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import host_sdk_socket_from
 from base.host.env.boot_actions import apply_process_timezone
-from base.host.env.boot_policy import BootstrapFetch
 from base.host.env.bootstrap import (
-    CONFIG_FETCH_ENV,
-    CONFIG_FETCH_SKIP,
     LaunchFacts,
     config_source_is_local,
-    inject_config_from_gateway,
     launch_facts,
-    should_fetch_from_gateway,
 )
 from base.host.env.config_lite_table import (
     FIELD_ALIASES,
@@ -66,10 +60,8 @@ _FULL = "full"
 # Internal invariant (an earlier task exception inventory): bound for a read
 # waiting on another thread's in-flight eager build. Not config: the wait runs
 # before the config chain exists (reading a field would itself trigger the
-# upgrade), and the value is fixed at 3x the bootstrap fetch bound
-# (base/host/env/bootstrap.py _FETCH_TIMEOUT_S = 10s) -- the slowest legitimate
-# segment of a build. A slower build degrades to the retryable
-# ConfigBuildWaitTimeoutError, so no operator knob is warranted.
+# upgrade). A slower build degrades to the retryable ConfigBuildWaitTimeoutError,
+# so no operator knob is warranted.
 BUILD_WAIT_TIMEOUT_SECONDS = 30.0
 
 # The one upgrade lock: prepare, the build, and the install run under it.
@@ -226,9 +218,8 @@ def _require_local_fields(env: Mapping[str, str]) -> None:
     A field with no default (the data-plane URLs) is filled from the unit's
     `.env` or the process env; with neither, the eager boot raised a pydantic
     "Field required" at construction. The boot-lite boot must keep that
-    fail-fast at the same point — the check is local-branch-only by design: a
-    runner's values arrive from the gateway fetch (validated after it), and
-    skip/bare processes get placeholders.
+    fail-fast at the same point — the check is local-branch-only by design: every
+    other process gets placeholders.
     """
     missing = [name for name in sorted(REQUIRED_FIELDS) if env.get(FIELD_ALIASES[name]) is None]
     if missing:
@@ -242,7 +233,7 @@ def _require_local_fields(env: Mapping[str, str]) -> None:
 
 def _plant_placeholders(env: dict[str, str] | os._Environ[str]) -> None:
     """Plant never-dialed placeholders for the required data-plane URLs so a
-    construction succeeds without a gateway fetch. A value already in env/.env
+    construction succeeds without them. A value already in env/.env
     is left alone — the placeholder only fills the nothing-at-all case."""
     env.setdefault("MEIVA_DB_URL", PLACEHOLDER_DB_URL)
     env.setdefault("MEIVA_REDIS_URL", _LITE_REDIS_URL)
@@ -426,7 +417,9 @@ class ConfigBoot:
 
     def _check_domain_allowed(self, domain: str) -> None:
         """The lite half of the profile fail-fast (the eager half lives in
-        `Settings.__getattr__`; both raise the same message)."""
+        `Settings.__getattr__`; both raise the same message). The profile is
+        read by `prepare`, so an overlay write before the first read prepares."""
+        self.prepare()
         profile = self.profile
         if profile is not None and domain not in PROCESS_PROFILES[profile]:
             raise profile_domain_error(profile, domain)
@@ -479,16 +472,14 @@ class ConfigBoot:
     def prepare(self) -> None:
         """Make the boot-lite state resolvable — once per process.
 
-        Runs at the `base.config` import tail for every non-skip process (the
-        settings-lite maintenance verbs keep their deferred load) and at the first
-        config read for a skip process. Mirrors the eager boot's env work exactly:
+        Runs at the first config read (the `base.config` import itself stays
+        deferred, so a broken `.env` never blocks an import). Mirrors the eager
+        boot's env work exactly:
 
         1. `load_meiva_env()` — the `.env` load + the env-authority force/drop pass;
         2. the config-source decision: a local unit must hold its required
-           data-plane values (W1 check), a configured pure runner fetches
-           `GET /api/bootstrap` (the same import-time fetch, and the same
-           BootstrapFetchError when the gateway is unreachable), everything else
-           gets the never-dialed placeholders so a later construction succeeds;
+           data-plane values (W1 check); everything else gets the never-dialed
+           placeholders so a later construction succeeds;
         3. every boot-path field that is present in the environment parses and
            validates now — the import-time fail-fast for `LITE_FIELDS`;
         4. the cluster clock is applied (`apply_cluster_timezone`).
@@ -531,12 +522,6 @@ class ConfigBoot:
         env_file = read_env_aliases(env_file_path(home))
         if config_source_is_local(target_env, env_file=env_file):
             _require_local_fields(target_env)
-        elif target_env.get(CONFIG_FETCH_ENV) == CONFIG_FETCH_SKIP:
-            _plant_placeholders(target_env)
-        elif should_fetch_from_gateway(target_env, env_file=env_file):
-            self.env_boot = inject_config_from_gateway(
-                target_env, home=home, now=time.time(), tuning=BootstrapFetch()
-            )
         else:
             _plant_placeholders(target_env)
 
@@ -644,21 +629,13 @@ class ConfigBoot:
         return self.upgrade("ensure_eager()")
 
     def boot(self) -> None:
-        """The `base.config` import tail: prepare, or go eager now.
+        """The `base.config` import tail: stay deferred, or go eager now.
 
-        `MEIVA_CONFIG_BOOT=eager` is the operator's instant rollback to the eager
-        boot; any other explicit value is a typo and fails fast rather than
-        silently booting lite.
-
-        Precedence when both `MEIVA_CONFIG_FETCH=skip` and `MEIVA_CONFIG_BOOT=eager`
-        are set: skip wins and the process stays boot-lite. This is deliberate.
-        `cli.main` sets skip for the settings-lite maintenance verbs (stop, status,
-        the config verbs) so they stay usable while the gateway is down or the
-        `.env` is broken; the operator's rollback flag may sit in the same unit
-        environment, and honouring it there would make the repair tool fail on
-        exactly the fault it exists to repair (#3621 / 405 ruling). A caller that
-        needs the eager chain regardless, such as the test session, calls
-        `ensure_eager()` instead of relying on the flag."""
+        The default is the deferred load: nothing is read until the first config
+        read prepares this owner, so a broken `.env` never blocks an import (the
+        repair tools import this package too). `MEIVA_CONFIG_BOOT=eager` constructs
+        the whole chain now; any other explicit value is a typo and fails fast
+        rather than silently booting lite."""
         target_env = os.environ if self.environment is None else self.environment
         if host_sdk_socket_from(target_env) and not (
             target_env.get("MEIVA_HOME") or target_env.get(MEIVA_PROCESS_PROFILE_ENV)
@@ -674,16 +651,8 @@ class ConfigBoot:
                 f"{BOOT_MODE_ENV}={mode!r} is not a known boot mode; must be {BOOT_MODE_EAGER!r} "
                 f"or unset (the unset default is the lazy boot-lite chain)"
             )
-        if target_env.get(CONFIG_FETCH_ENV) == CONFIG_FETCH_SKIP:
-            # skip wins over eager: a settings-lite maintenance verb must stay
-            # repairable (a broken .env must not be able to block the tool that
-            # fixes it), even when the operator's rollback flag sits in the unit
-            # environment (#3621 / 405 ruling).
-            return
         if mode == BOOT_MODE_EAGER:
             self.upgrade(f"{BOOT_MODE_ENV}={BOOT_MODE_EAGER}")
-        else:
-            self.prepare()
 
     def is_full(self) -> bool:
         """Whether this process has upgraded to the eager config chain."""

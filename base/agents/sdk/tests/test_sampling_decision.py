@@ -111,7 +111,6 @@ def test_the_process_owner_keeps_the_generator_its_root_gave_it(
     owner = process_sampling_owner(rng, environ=environ)
     try:
         assert owner.rng is rng
-        assert owner.source.env is environ
         assert owner.value.sampling_enabled is True
         assert owner.value.sample_every == 7
     finally:

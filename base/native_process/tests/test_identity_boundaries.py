@@ -55,7 +55,7 @@ def test_native_imports_keep_kernel_observation_local(case: str, tmp_path: Path)
             str(Path(__file__).resolve().parents[3]),
             case,
         ],
-        env={"HOME": str(tmp_path), "MEIVA_HOME": str(tmp_path), "MEIVA_CONFIG_FETCH": "skip"},
+        env={"HOME": str(tmp_path), "MEIVA_HOME": str(tmp_path)},
         capture_output=True,
         text=True,
         timeout=30,

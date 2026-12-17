@@ -27,7 +27,6 @@ def test_provider_keys_only_read_dotenv_when_one_is_absent(tmp_path: Path, key_s
         text=True,
         env={
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
             **live,

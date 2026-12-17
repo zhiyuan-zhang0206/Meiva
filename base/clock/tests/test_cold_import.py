@@ -12,7 +12,7 @@ def test_clock_capabilities_stay_cold_until_the_settings_factory_runs(tmp_path: 
     untouched_home = tmp_path / "unadmitted"
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-I", "-B", str(child)],
-        env={**os.environ, "MEIVA_HOME": str(untouched_home), "MEIVA_CONFIG_FETCH": "skip"},
+        env={**os.environ, "MEIVA_HOME": str(untouched_home)},
         capture_output=True,
         text=True,
         timeout=20,

@@ -31,7 +31,7 @@ from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_boot
 from base.cluster.machine import MachineNameMissing
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import CONFIG_FETCH_ENV, ConfigBoot, settings
+from base.config import ConfigBoot, settings
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import MEIVA_HOME_ENV
 from base.host.permissions_helper.client import PermissionsHelperError
@@ -637,13 +637,11 @@ def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
 def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path]:
     if home is not None:
         resolved = home.expanduser().resolve()
-        env = {**os.environ, MEIVA_HOME_ENV: str(resolved), CONFIG_FETCH_ENV: "skip"}
+        env = {**os.environ, MEIVA_HOME_ENV: str(resolved)}
         config = ConfigBoot(environment=env)
         config.boot()
         return config, resolved
-    env = dict(os.environ)
-    _ = env.setdefault(CONFIG_FETCH_ENV, "skip")
-    config = ConfigBoot(environment=env)
+    config = ConfigBoot(environment=dict(os.environ))
     config.boot()
     return config, meiva_home().resolve()
 

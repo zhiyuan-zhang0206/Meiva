@@ -32,7 +32,6 @@ def _run_fresh_daemon_import(tmp_path: Path, *args: str) -> subprocess.Completed
     )
     env = os.environ.copy()
     env["MEIVA_HOME"] = str(tmp_path)
-    env["MEIVA_CONFIG_FETCH"] = "skip"
     env.pop("MEIVA_PROCESS_PROFILE", None)
     env.pop("MEIVA_AGENT_ID", None)
     return subprocess.run(  # noqa: S603 — fixed interpreter and repository-owned code

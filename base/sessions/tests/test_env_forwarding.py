@@ -104,7 +104,6 @@ def test_forward_env_dict_drops_cluster_scope() -> None:
             "MEIVA_DB_URL": "postgresql://x/db",
             "MEIVA_REDIS_URL": "redis://x/0",
             "DEEPSEEK_API_KEY": "sk-x",
-            "MEIVA_CONFIG_FETCH": "skip",
             "PATH": "/usr/bin",
         }
     )
@@ -114,7 +113,6 @@ def test_forward_env_dict_drops_cluster_scope() -> None:
     assert "MEIVA_DB_URL" not in env
     assert "MEIVA_REDIS_URL" not in env
     assert "DEEPSEEK_API_KEY" not in env
-    assert "MEIVA_CONFIG_FETCH" not in env
     assert "MEIVA_CONFIG_SOURCE" not in env
 
 

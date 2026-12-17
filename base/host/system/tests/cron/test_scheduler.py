@@ -439,7 +439,6 @@ def _child(scenario: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
         "HOME": str(home),
         "MEIVA_HOME": str(home / ".meiva"),
         "PATH": "/usr/bin:/bin",
-        "MEIVA_CONFIG_FETCH": "skip",
         "XPC_SERVICE_NAME": "com.meiva.health-probe" if scenario == "deferred" else "0",
     }
     result = subprocess.run(  # noqa: S603

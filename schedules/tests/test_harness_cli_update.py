@@ -229,7 +229,6 @@ def test_harness_cli_update_schedule_once_flag(tmp_path: Path) -> None:
         env={
             **os.environ,
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_MACHINE_NAME": "runner-test",
         },
         capture_output=True,

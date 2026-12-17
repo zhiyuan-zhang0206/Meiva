@@ -59,15 +59,10 @@ def _run(scenario: str, *, env_disable: str | None = None) -> tuple[int, str, st
 
 
 def _pass_through_env() -> dict[str, str]:
-    """Settings requires DB / Redis URLs at import time — forward from the test env.
-
-    MEIVA_CONFIG_FETCH=skip rides along too: without it the subprocess is a pure
-    agent-runner (no serve flag) and its Settings import would fetch from a
-    gateway (the suite pins the skip so no test process ever does).
-    """
+    """Settings requires DB / Redis URLs at import time — forward from the test env."""
     import os
 
-    forward = ("MEIVA_DB_URL", "MEIVA_REDIS_URL", "MEIVA_CONFIG_FETCH")
+    forward = ("MEIVA_DB_URL", "MEIVA_REDIS_URL")
     return {k: os.environ[k] for k in forward if k in os.environ}
 
 

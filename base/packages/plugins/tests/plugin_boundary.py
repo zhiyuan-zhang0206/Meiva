@@ -19,7 +19,6 @@ def run_boundary(case: str, *, home: Path, env: Mapping[str, str], args: Sequenc
         env={
             "PATH": os.defpath,
             "MEIVA_HOME": str(home),
-            "MEIVA_CONFIG_FETCH": "skip",
             **env,
         },
         capture_output=True,

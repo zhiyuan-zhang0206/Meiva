@@ -161,7 +161,6 @@ def test_a_second_service_refuses_to_start_over_a_live_one(
     env = {
         "MEIVA_HOME": str(pty_service.home),
         "PATH": "/usr/bin:/bin",
-        "MEIVA_CONFIG_FETCH": "skip",
     }
     result = subprocess.run(
         [sys.executable, "-m", "services.agent_runner.pty_sessions.daemon"],

@@ -32,7 +32,7 @@ def _child(
             str(source),
             str(profile_dir(home)),
         ],
-        env={**os.environ, "MEIVA_HOME": str(home), "MEIVA_CONFIG_FETCH": "skip"},
+        env={**os.environ, "MEIVA_HOME": str(home)},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

@@ -1,4 +1,4 @@
-"""Live SDK-event sampling, refreshed without network I/O on the SDK call path."""
+"""Live SDK-event sampling, refreshed from the home's `.env` off the SDK call path."""
 
 from __future__ import annotations
 
@@ -33,38 +33,13 @@ from base.log import guard_default_logging, logger
 
 
 # meiva:note
-# One read of the cluster's SDK sampling policy from `source`: the `.env` file when this
-# process's config source is local, the gateway otherwise. A process the meiva root delivered no
-# machine API token to (`delivered_token` is None — a launchd job, a one-off script, a smoke
-# harness) reads the file instead of dialing: a bearer-less request can only ever be answered
-# 401, and that rejection says nothing about this process's configuration. A token that IS
-# present buys no such fallback — a rejected one is a real credential failure and stays fatal,
-# so a revoked token cannot hide behind the file. The file is read again on each call so an edit
-# reaches a running process within one refresh.
+# One read of the cluster's SDK sampling policy from `source`: the home's `.env` file, read again
+# on each call so an edit reaches a running process within one refresh. There is no remote
+# configuration source.
 def read_policy(source: SamplingSource) -> SamplingPolicy:
-    guard_default_logging()
-    from base.host.env.bootstrap import (
-        config_source_is_local,
-        fetch_bootstrap_config,
-        should_fetch_from_gateway,
-    )
     from base.host.env.dotenv_file import read_env_aliases
-    from base.host.net.auth import delivered_token
 
-    env = source.env
-    env_file = read_env_aliases(source.env_path)
-    token = delivered_token(env)
-    if (
-        token is None
-        or config_source_is_local(env, env_file=env_file)
-        or not should_fetch_from_gateway(env, env_file=env_file)
-    ):
-        aliases = env_file
-    else:
-        aliases = fetch_bootstrap_config(
-            env["MEIVA_GATEWAY_URL"], bearer=token, tuning=source.tuning
-        )
-    return policy_from_aliases(aliases)
+    return policy_from_aliases(read_env_aliases(source.env_path))
 
 
 class _Refresh:
@@ -203,37 +178,17 @@ class SamplingPolicyOwner:
 
     def refresh(self) -> None:
         guard_default_logging()
-        transient_errors: tuple[type[Exception], ...] = ()
-        status_error = None
         try:
-            import httpx
-
-            transient_errors = (
-                httpx.TimeoutException,
-                httpx.NetworkError,
-                httpx.RemoteProtocolError,
-            )
-            status_error = httpx.HTTPStatusError
             value = read_policy(self.source)
             with self.lock:
                 self.value = value
                 self.error = None
         except Exception as exc:
-            expected = isinstance(exc, transient_errors) or (
-                status_error is not None
-                and isinstance(exc, status_error)
-                and exc.response.status_code == 429
+            with self.lock:
+                self.error = (exc, exc.__traceback__)
+            logger.bind(_no_emitter=True).opt(exception=True).error(
+                "SDK sampling config refresh failed; SDK calls will reject the invalid policy",
             )
-            if expected:
-                logger.bind(_no_emitter=True).opt(exception=True).warning(
-                    "SDK sampling config fetch unavailable; retaining the last valid policy",
-                )
-            else:
-                with self.lock:
-                    self.error = (exc, exc.__traceback__)
-                logger.bind(_no_emitter=True).opt(exception=True).error(
-                    "SDK sampling config refresh failed; SDK calls will reject the invalid policy",
-                )
         finally:
             with self.lock:
                 self.next_refresh = time.monotonic() + self.source.refresh_seconds
@@ -252,6 +207,6 @@ def process_sampling_owner(
 
     return SamplingPolicyOwner(
         initial=policy_from_aliases(environ),
-        source=SamplingSource(env=environ, env_path=process_env_file()),
+        source=SamplingSource(env_path=process_env_file()),
         rng=rng,
     )

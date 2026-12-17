@@ -17,14 +17,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-# meiva:note
-# Ensure settings-lite so we can import config without a real .env
-os.environ["MEIVA_CONFIG_FETCH"] = (
-    # meiva:note
-    # assignment, not setdefault: a setdefault would silently keep an inherited value (the login-shell .env leak class) instead of pinning settings-lite
-    "skip"
-)
-
 
 def _fields() -> dict[str, dict[str, object]]:
     # meiva:note

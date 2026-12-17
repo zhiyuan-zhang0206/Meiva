@@ -159,7 +159,6 @@ def test_settings_reads_env_profile_marker() -> None:
     boot = config.ConfigBoot(
         environment={
             config.MEIVA_PROCESS_PROFILE_ENV: "gateway",
-            "MEIVA_CONFIG_FETCH": "skip",
         }
     )
     s = boot.ensure_eager()

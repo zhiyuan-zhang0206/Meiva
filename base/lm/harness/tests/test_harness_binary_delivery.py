@@ -82,9 +82,7 @@ def test_meiva_python_imports_installed_sdk_from_a_foreign_checkout(
     code = 'import meiva, os; print(meiva.__file__, "PYTHONSAFEPATH" in os.environ)'
     script = tmp_path / "probe.py"
     script.write_text(code)
-    environment = wiring.session_environ(
-        {"HOME": str(tmp_path), "MEIVA_HOME": str(tmp_path), "MEIVA_CONFIG_FETCH": "skip"}
-    )
+    environment = wiring.session_environ({"HOME": str(tmp_path), "MEIVA_HOME": str(tmp_path)})
     environment["PATH"] = str(tmp_path)
     args = [str(script)] if script_mode else ["-c", code]
 

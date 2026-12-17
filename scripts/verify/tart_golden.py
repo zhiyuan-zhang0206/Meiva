@@ -87,8 +87,7 @@ TCC_DB = "/Library/Application Support/com.apple.TCC/TCC.db"
 GRANTED = {"kTCCServiceScreenCapture": 2, "kTCCServiceAccessibility": 2}
 
 HELPER = guest_script(
-    f'cd "{GUEST_SOURCE}" && MEIVA_CONFIG_FETCH=skip '
-    ".venv/bin/python scripts/ci/helper_smoke/signing_smoke.py converge"
+    f'cd "{GUEST_SOURCE}" && .venv/bin/python scripts/ci/helper_smoke/signing_smoke.py converge'
 )
 # Restart the helper through launchd: its job label names the home, so read it from the
 # LaunchAgent the converge wrote.
@@ -142,7 +141,7 @@ except Exception as error:
 print("RECORD " + json.dumps(record))
 """
 VERIFY = guest_script(
-    f"cd \"{GUEST_SOURCE}\" && MEIVA_CONFIG_FETCH=skip .venv/bin/python - <<'PY'\n"
+    f"cd \"{GUEST_SOURCE}\" && .venv/bin/python - <<'PY'\n"
     + VERIFY_PY.replace("@TCC_DB@", TCC_DB).replace("@BUNDLE_ID@", BUNDLE_ID)
     + "PY\n"
 )

@@ -136,7 +136,6 @@ def _daemon_env(home: Path, bin_dir: Path, chrome: _ChromeFake, mode: str) -> di
         }
     )
     for key in (
-        "MEIVA_CONFIG_FETCH",
         "MEIVA_GATEWAY_URL",
         "MEIVA_CLUSTER",
     ):

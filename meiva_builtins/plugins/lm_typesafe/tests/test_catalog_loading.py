@@ -23,7 +23,6 @@ def test_catalog_uses_exact_home_freezes_images_and_recovers_after_bad_config(
         text=True,
         env={
             "MEIVA_HOME": str(tmp_path / "ambient"),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_MACHINE_SERVE_GATEWAY": "true",
             "MEIVA_MACHINE_SERVE_AGENT_RUNNER": "false",
         },
@@ -49,21 +48,7 @@ def _run_bootstrap_child(tmp_path: Path, mode: str, delivery: dict[str, str]) ->
 
 
 def test_bare_scratch_home_needs_no_projection(tmp_path: Path) -> None:
-    _run_bootstrap_child(tmp_path, "scratch", {"MEIVA_CONFIG_FETCH": "skip"})
-
-
-@pytest.mark.parametrize("skip", [False, True])
-def test_enrolled_runner_rejects_missing_projection(tmp_path: Path, skip: bool) -> None:
-    delivery = {
-        "MEIVA_MACHINE_SERVE_AGENT_RUNNER": "true",
-        "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
-    }
-    (tmp_path / ".env").write_text(
-        "MEIVA_MACHINE_SERVE_AGENT_RUNNER=true\nMEIVA_GATEWAY_URL=http://127.0.0.1:1\n"
-    )
-    if skip:
-        delivery["MEIVA_CONFIG_FETCH"] = "skip"
-    _run_bootstrap_child(tmp_path, "missing", delivery)
+    _run_bootstrap_child(tmp_path, "scratch", {})
 
 
 @pytest.mark.parametrize("mode", ["valid", "malformed", "bad-fields", "bad-values"])
@@ -105,7 +90,6 @@ def test_runner_consumes_real_schema_owned_projection(tmp_path: Path, mode: str)
         runner_home,
         mode,
         {
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_MACHINE_SERVE_AGENT_RUNNER": "true",
             "MEIVA_GATEWAY_URL": "http://127.0.0.1:1",
             PLUGIN_CLUSTER_CONFIG_ENV: packet,

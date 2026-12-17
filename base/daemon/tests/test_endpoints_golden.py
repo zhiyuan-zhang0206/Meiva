@@ -46,7 +46,6 @@ def _rows(
         env={
             "PATH": os.defpath,
             "MEIVA_HOME": str(home),
-            "MEIVA_CONFIG_FETCH": "skip",
             **(extra_env or {}),
             **{aliases[name]: str(port) for name, port in overrides.items()},
         },

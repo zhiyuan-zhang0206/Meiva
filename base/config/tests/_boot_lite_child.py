@@ -44,18 +44,12 @@ def eager_escape_boots_full_at_import() -> None:
     )
 
 
-def config_fetch_skip_wins_over_eager() -> None:
-    import base.config as c
-
-    st = c.boot_state()
-    emit("SKIPWIN", st["mode"], st["prepared"])
-
-
 def dotenv_boot_mode_is_not_honored() -> None:
     import os
 
     import base.config as c
 
+    _ = c.settings.general.machine_name
     emit("DOTENV", c.boot_state()["mode"], os.environ.get("MEIVA_CONFIG_BOOT"))
 
 
@@ -64,7 +58,9 @@ def present(value: object) -> bool:
 
 
 def import_config() -> None:
-    import base.config  # noqa: F401  # pyright: ignore[reportUnusedImport]
+    import base.config as c
+
+    _ = c.settings.general.machine_name
 
 
 def overlay_writes_stay_pending_and_never_upgrade() -> None:
@@ -447,9 +443,6 @@ def current_facade_resolves_after_upgrade() -> None:
     lite_served = [
         "load_meiva_env",
         "config_source_is_local",
-        "should_fetch_from_gateway",
-        "CONFIG_FETCH_ENV",
-        "CONFIG_FETCH_SKIP",
         "refresh_data_plane_settings",
         "FIELD_REFS",
         "FIELD_INFOS",
@@ -600,7 +593,6 @@ def module_attribute_read_waits_then_serves() -> None:
 SCENARIOS = {
     "default_boot_is_lite_and_pydantic_settings_free": default_boot_is_lite_and_pydantic_settings_free,
     "eager_escape_boots_full_at_import": eager_escape_boots_full_at_import,
-    "config_fetch_skip_wins_over_eager": config_fetch_skip_wins_over_eager,
     "dotenv_boot_mode_is_not_honored": dotenv_boot_mode_is_not_honored,
     "import_config": import_config,
     "overlay_writes_stay_pending_and_never_upgrade": overlay_writes_stay_pending_and_never_upgrade,

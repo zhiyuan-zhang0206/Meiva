@@ -382,12 +382,12 @@ def test_dispatch_boot_crash_reports_not_executed(
     agent must read "code was NOT executed", never "(no output)"."""
     from agent.graph.exec._result import ExecChildError
 
-    exc = ExecChildError("BootstrapFetchError", "could not fetch cluster config", "tb")
+    exc = ExecChildError("RuntimeError", "could not read the host bootstrap", "tb")
     halted, text = _dispatch(_boot_crash(exc, False), limits, output_now)
     assert halted is False
     assert "Code execution output" in text
     assert "the code was NOT executed" in text
-    assert "BootstrapFetchError: could not fetch cluster config" in text
+    assert "RuntimeError: could not read the host bootstrap" in text
     assert "(no output)" not in text
 
 
@@ -415,11 +415,11 @@ def test_dispatch_boot_crash_emits_the_boot_failed_event(
     exec_child_boot_failed event the alert rule reads; the unknown case does not."""
     from agent.graph.exec._result import ExecChildError
 
-    boot_exc = ExecChildError("BootstrapFetchError", "down", None)
+    boot_exc = ExecChildError("RuntimeError", "down", None)
     _dispatch(_boot_crash(boot_exc, False), limits, output_now, agent_id=42)
     (boot,) = loguru_records.extras(event="exec_child_boot_failed", level="WARNING")
     assert boot["agent_id"] == 42
-    assert boot["exc_type"] == "BootstrapFetchError"
+    assert boot["exc_type"] == "RuntimeError"
     assert boot["exc_msg"] == "down"
 
     loguru_records.clear()

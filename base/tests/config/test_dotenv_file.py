@@ -99,7 +99,7 @@ def test_snapshot_filename_stamps_the_host_clock(tmp_path: Path) -> None:
 
     original_tz = os.environ.get("TZ")
     try:
-        owner = ConfigBoot(environment={"MEIVA_CONFIG_FETCH": "skip", "MEIVA_TIMEZONE": _HOST_ZONE})
+        owner = ConfigBoot(environment={"MEIVA_TIMEZONE": _HOST_ZONE})
         apply_cluster_timezone(owner)
         env = tmp_path / ".env"
         env.write_text("SECRET=abc\n")

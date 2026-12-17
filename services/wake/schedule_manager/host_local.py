@@ -474,7 +474,6 @@ class HostScheduleRunner[Host: UUID | str]:
         if isinstance(host_key, UUID):
             env["MEIVA_HOST_AGENT_UUID"] = str(host_key)
         env.update(
-            MEIVA_CONFIG_FETCH="skip",
             MEIVA_SCHEDULE_ID=key.schedule_id,
             MEIVA_SCHEDULED_FOR=key.nominal_fire_at_iso,
         )

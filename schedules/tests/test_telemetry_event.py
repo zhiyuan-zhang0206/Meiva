@@ -18,7 +18,7 @@ def test_the_event_is_emitted_once_process_logging_is_open(tmp_path: Path) -> No
     entry_home = tmp_path / "entry-home"
     child = run_bounded(
         [sys.executable, "-I", str(_CHILD), "schedule-probe", str(entry_home)],
-        env={**os.environ, "MEIVA_HOME": str(tmp_path / "ambient"), "MEIVA_CONFIG_FETCH": "skip"},
+        env={**os.environ, "MEIVA_HOME": str(tmp_path / "ambient")},
         cwd=Path(__file__).resolve().parents[2],
         capture_output=True,
         text=True,

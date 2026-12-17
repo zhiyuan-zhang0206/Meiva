@@ -34,6 +34,7 @@ from services.agent_runner.host_deploy.git_store import (
 from services.agent_runner.host_deploy.meiva_entry import LAUNCHER
 from services.agent_runner.host_deploy.plist import (
     BINARY_KINDS,
+    ROLLBACK_ENV,
     SIDECAR_MODULES,
     render_sidecar_plist,
     validate_clean_plist,
@@ -306,7 +307,7 @@ def _env_of(plist: dict[str, object]) -> dict[str, str]:
     return {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
 
 
-_STRIPPED_ENV: Final[frozenset[str]] = frozenset({"HOME", "PATH", "MEIVA_CONFIG_FETCH"})
+_STRIPPED_ENV: Final[frozenset[str]] = frozenset({"HOME", "PATH", *ROLLBACK_ENV})
 
 
 def _discover(
@@ -473,10 +474,7 @@ def drain_host(ops: Ops, target: FleetHostTarget, release: str) -> int:
     """Quiesce the running host and wait for its turns; refuse when they could not be settled."""
     q, wait = shlex.quote, target.drain_timeout_s
     py = f"PYTHONPATH={q(release)} {release}/.venv/bin/python"
-    rc, out = ops.sh(
-        f"cd {q(release)} && MEIVA_CONFIG_FETCH=skip {py} -c {q(_DRAIN_PY)} "
-        f"{q(target.host_home)} {wait}"
-    )
+    rc, out = ops.sh(f"cd {q(release)} && {py} -c {q(_DRAIN_PY)} {q(target.host_home)} {wait}")
     if rc == _DRAIN_REFUSED:
         raise RuntimeError(
             "host has running turns and no quiesce route; nothing was changed: "
@@ -516,9 +514,7 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
         ),
         (
             "backend preflight",
-            # Same environment as node_deploy's preflight: no gateway/mirror fetch.
-            f"MEIVA_CONFIG_FETCH=skip MEIVA_HOME={q(h)} PYTHONPATH={q(release)} "
-            f".venv/bin/python -c {q(preflight)}",
+            f"MEIVA_HOME={q(h)} PYTHONPATH={q(release)} .venv/bin/python -c {q(preflight)}",
         ),
     )
     for what, cmd in steps:

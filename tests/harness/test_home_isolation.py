@@ -47,17 +47,3 @@ def test_gateway_url_is_not_the_real_one() -> None:
     the suite pins rather than merely "not the real value".
     """
     assert os.environ["MEIVA_GATEWAY_URL"] == "http://test-gateway.invalid:8000"
-
-
-# meiva:note
-# No import-time fetch to a live gateway.
-#
-# The config source is role-derived (MEIVA_CONFIG_SOURCE is gone): this test
-# process is agent-runner-only, so without the suite's pin its Settings build
-# would call `inject_config_from_gateway()` and make a real authenticated GET
-# to whatever gateway URL leaked into the env — at import, before any fixture
-# exists, so no fixture can reach it. The suite
-# pins MEIVA_CONFIG_FETCH=skip in the env_bootstrap env block; asserting it here is
-# the guard that the pin stays.
-def test_config_fetch_is_skipped() -> None:
-    assert os.environ.get("MEIVA_CONFIG_FETCH") == "skip"

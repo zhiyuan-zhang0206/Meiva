@@ -63,7 +63,7 @@ def resolve_agent_plugin_pins(
 
 
 # meiva:note
-# A missing plugin cluster projection raises InvalidConfigData only when the plugin declares cluster fields and the unit expects a fetch: not config_source_is_local() and should_fetch_from_gateway(). A unit whose config source is local composes from its own authority image - for the gateway-capable unit that owns its image, a missing packet is its normal state. A present projection must equal the declared cluster fields exactly (SchemaDriftError) and the composed model must validate (InvalidConfigData); a local-source unit keeps its own values.
+# A missing plugin cluster projection leaves the plugin's own config: there is no remote configuration source to expect one from. A present projection must equal the declared cluster fields exactly (SchemaDriftError) and the composed model must validate (InvalidConfigData); a local-source unit keeps its own values.
 # meiva:link base/packages/plugins/docs/plugin-config/config-view.md
 def with_cluster_policy[C: BaseModel](
     plugin: str,
@@ -76,7 +76,6 @@ def with_cluster_policy[C: BaseModel](
     from base.host.env.bootstrap import (
         cluster_plugin_config_values,
         config_source_is_local,
-        should_fetch_from_gateway,
     )
     from base.host.env.dotenv_file import process_env_file, read_env_aliases
     from base.host.env.registry import process_environment
@@ -94,12 +93,6 @@ def with_cluster_policy[C: BaseModel](
     }
     projection = cluster_plugin_config_values(effective_env, plugin)
     if projection is None:
-        if (
-            cluster_fields
-            and not config_source_is_local(effective_env, env_file=effective_env_file)
-            and should_fetch_from_gateway(effective_env, env_file=effective_env_file)
-        ):
-            raise InvalidConfigData(f"bootstrap lacks cluster config for plugin {plugin!r}")
         return config
     if set(projection) != cluster_fields:
         raise SchemaDriftError(

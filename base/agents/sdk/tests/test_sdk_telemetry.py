@@ -20,12 +20,10 @@ from base.agents.sdk.call_policy import SamplingPolicy
 from base.agents.sdk.tally import SdkCallTally
 from base.agents.sdk.tests.sampling_owners import (
     fixed_sampling_owner,
-    gateway_sampling_owner,
     sampling_owner_failing_to_read,
     sampling_owner_serving,
 )
 from base.clock.tests.seeded_rng import seeded_rng
-from base.host.net.tests.local_http import serve_json
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 
@@ -383,12 +381,8 @@ def test_two_alternating_functions_are_each_sampled(
     assert tally.snapshot() == {"files.read": 1000, "files.write": 1000}
 
 
-def _invalid_policy_owner(
-    failure: str, directory: Path, gateway_url: str
-) -> call_policy.SamplingPolicyOwner:
+def _invalid_policy_owner(failure: str, directory: Path) -> call_policy.SamplingPolicyOwner:
     env_path = directory / ".env"
-    if failure == "auth":
-        return gateway_sampling_owner(gateway_url, env_path)
     if failure == "schema":
         owner = sampling_owner_serving(SamplingPolicy(), env_path)
         env_path.write_text("MEIVA_SDK_CALL_SAMPLE_EVERY=0\n")
@@ -397,15 +391,14 @@ def _invalid_policy_owner(
 
 
 @pytest.mark.parametrize("async_call", [False, True])
-@pytest.mark.parametrize("failure", ["auth", "schema", "unreadable"])
+@pytest.mark.parametrize("failure", ["schema", "unreadable"])
 async def test_invalid_policy_blocks_sdk_side_effects(
     tmp_path: Path,
     async_call: bool,
     failure: str,
 ) -> None:
-    with serve_json({}, status=401) as gateway:
-        sampling_owner = _invalid_policy_owner(failure, tmp_path, gateway.url)
-        sampling_owner.refresh()
+    sampling_owner = _invalid_policy_owner(failure, tmp_path)
+    sampling_owner.refresh()
     calls: list[str] = []
 
     def body() -> None:
@@ -415,7 +408,6 @@ async def test_invalid_policy_blocks_sdk_side_effects(
         body()
 
     error = {
-        "auth": httpx.HTTPStatusError,
         "schema": ValidationError,
         "unreadable": UnicodeDecodeError,
     }[failure]

@@ -37,18 +37,17 @@
 
 # meiva:note
 # Boot-lite boot
-# `import base.config` does NOT construct `Settings`. It prepares the boot-lite
-# state — the `.env` load, the config-source decision, fail-fast validation of the
-# boot-path fields, the cluster clock — and serves reads from the generated static
-# index (`base/host/env/config_lite_table.py`) through `settings`. The first touch of
-# anything outside that surface upgrades the process to the eager chain
-# (`base/config/_lite.py` holds the state machine, `base/config/_full.py` the
-# assembly) exactly once; overlay writes made before the upgrade are replayed onto
-# the singleton. `MEIVA_CONFIG_BOOT=eager` (read at import) restores the eager boot,
-# and `ensure_eager()` is the explicit entry point for processes that must
-# construct every domain at boot. Settings-lite maintenance verbs
-# (`MEIVA_CONFIG_FETCH=skip`) keep their deferred load — a broken `.env` stays
-# repairable.
+# `import base.config` does NOT construct `Settings` and reads nothing. The first
+# config read prepares the boot-lite state — the `.env` load, the config-source
+# decision, fail-fast validation of the boot-path fields, the cluster clock — and
+# serves reads from the generated static index (`base/host/env/config_lite_table.py`)
+# through `settings`. The first touch of anything outside that surface upgrades the
+# process to the eager chain (`base/config/_lite.py` holds the state machine,
+# `base/config/_full.py` the assembly) exactly once; overlay writes made before the
+# upgrade are replayed onto the singleton. `MEIVA_CONFIG_BOOT=eager` (read at import)
+# restores the eager boot, and `ensure_eager()` is the explicit entry point for
+# processes that must construct every domain at boot. The deferred load keeps a broken
+# `.env` repairable: importing this package never fails on it.
 # meiva:link base/docs/configuration/configuration.md
 
 # meiva:note
@@ -178,19 +177,10 @@ from base.config.profiles import (
 )
 from base.host.boundary.untyped import object_mapping
 from base.host.env.bootstrap import (
-    CONFIG_FETCH_ENV as CONFIG_FETCH_ENV,
-)
-from base.host.env.bootstrap import (
-    CONFIG_FETCH_SKIP as CONFIG_FETCH_SKIP,
-)
-from base.host.env.bootstrap import (
     LaunchFacts as LaunchFacts,
 )
 from base.host.env.bootstrap import (
     config_source_is_local as config_source_is_local,
-)
-from base.host.env.bootstrap import (
-    should_fetch_from_gateway as should_fetch_from_gateway,
 )
 from base.host.env.config_lite_table import (
     FIELD_ALIASES,
@@ -347,14 +337,11 @@ def per_agent_field_names() -> set[str]:
 
 # ── Cluster timezone — one clock for the whole cluster ──
 #
-# rule: the timezone is a cluster-level setting; every agent
-# runner pulls it from the gateway and must NOT fall back to its own machine's
-# OS timezone (a runner whose OS zone was never switched exposed the
-# mismatch). ``MEIVA_TIMEZONE`` (scope ``cluster-pinned``) already travels
-# gateway -> runner: a pure agent-runner fetches it from ``GET /api/bootstrap``
-# at every process start and the gateway unit keeps it in its own ``.env``, so
-# a process that has the value in its environment holds the *authoritative*
-# cluster timezone. The two helpers below are the one place that turns that
+# rule: the timezone is a cluster-level setting and must NOT
+# fall back to the machine's OS timezone (a host whose OS zone was never
+# switched exposed the mismatch). ``MEIVA_TIMEZONE`` (scope ``cluster-pinned``)
+# lives in each unit's own ``.env`` or launch environment, so a process that has
+# the value in its environment holds the *authoritative* cluster timezone. The two helpers below are the one place that turns that
 # value into a wall clock. The lite path resolves the value through the
 # ``settings`` view (the boot-path index carries the timezone fields).
 
@@ -364,7 +351,7 @@ def cluster_tz_name(owner: ConfigBoot | None = None) -> str | None:
     holds none.
 
     Authoritative means ``settings.general.timezone`` was explicitly set at
-    boot (env / unit ``.env`` / bootstrap fetch), not the silent
+    boot (env / unit ``.env``), not the silent
     ``America/Los_Angeles`` field default. ``None`` is the *host-zone
     fallback signal*: display paths render machine-local
     (``dt.astimezone(None)``), which is the documented degradation of a
@@ -403,8 +390,8 @@ def apply_cluster_timezone(owner: ConfigBoot | None = None) -> None:
     """Apply the cluster timezone to this process's wall clock.
 
     Sets ``os.environ["TZ"]`` and calls ``time.tzset()`` when the process
-    holds an authoritative ``MEIVA_TIMEZONE`` (the gateway unit's ``.env``, a
-    runner's bootstrap fetch, a schedule runner's pinned spawn env). After
+    holds an authoritative ``MEIVA_TIMEZONE`` (the unit's ``.env``, a schedule
+    runner's pinned spawn env). After
     this, every naive local-time read — ``datetime.now()``, no-arg
     ``.astimezone()``, loguru's ``{time}`` stamp, ``time.localtime()``, and
     children inheriting the env — follows the cluster clock. Before this
@@ -496,7 +483,6 @@ def __getattr__(name: str) -> object:
 
 # ── The boot tail ──
 #
-# Prepare the boot-lite state (or go eager now with `MEIVA_CONFIG_BOOT=eager`).
-# A settings-lite process (`MEIVA_CONFIG_FETCH=skip`) degrades to the deferred
-# load: nothing happens until the first config read.
+# Stay deferred until the first config read (or go eager now with
+# `MEIVA_CONFIG_BOOT=eager`).
 _lite.boot(globals(), apply_cluster_timezone)

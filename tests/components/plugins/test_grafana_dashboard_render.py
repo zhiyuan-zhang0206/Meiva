@@ -439,12 +439,11 @@ def test_render_is_deterministic_and_environment_independent(
     """Same specs, same bytes — twice in-process, and once more in a
     subprocess with a scrubbed environment (the #3339/#2456 lesson).
 
-    The scrub drops everything except ``PATH``, ``MEIVA_HOME`` and
-    ``MEIVA_CONFIG_FETCH=skip``, and the last two must be given explicitly.
-    ``MEIVA_HOME`` is the session's isolated test home: without it the child
-    falls back to ``~/.meiva`` (via the passwd entry, even with no ``HOME``) and
-    boots against the operator's production ``.env``. ``MEIVA_CONFIG_FETCH=skip``
-    keeps that boot offline, so it never asks a gateway for config.
+    The scrub drops everything except ``PATH`` and ``MEIVA_HOME``, and the
+    home must be given explicitly. ``MEIVA_HOME`` is the session's isolated
+    test home: without it the child falls back to ``~/.meiva`` (via the passwd
+    entry, even with no ``HOME``) and boots against the operator's production
+    ``.env``.
     """
     core_specs, plugin_specs, dashboard = world
     rendered = render_to_json(dashboard)
@@ -458,7 +457,6 @@ def test_render_is_deterministic_and_environment_independent(
         env={
             "PATH": "/usr/bin:/bin",
             "MEIVA_HOME": os.environ["MEIVA_HOME"],
-            "MEIVA_CONFIG_FETCH": "skip",
         },
         check=True,
     )

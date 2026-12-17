@@ -16,12 +16,6 @@ _EXPLICIT_BEARER = "explicit-operator-api-bearer-00000001"
 _CAPABILITY_BEARER = "runner-capability-api-bearer-00000001"
 
 
-def _dispatched_fetch_env(argv: list[str], *, home: Path) -> str | None:
-    env: dict[str, str] = {}
-    cli_main.opt_into_lite_config(argv, environ=env, home=home)
-    return env.get("MEIVA_CONFIG_FETCH")
-
-
 def _install_runner_capability(home: Path, *, token: str) -> None:
     resolved = home.resolve()
     resolved.mkdir(parents=True, exist_ok=True)
@@ -47,10 +41,6 @@ def _install_runner_capability(home: Path, *, token: str) -> None:
         unit.unit_capability_path(resolved),
         (capability.model_dump_json() + "\n").encode(),
     )
-
-
-def test_pty_stays_settings_lite(tmp_path: Path) -> None:
-    assert _dispatched_fetch_env(["pty", "status"], home=tmp_path) == "skip"
 
 
 @pytest.mark.parametrize(

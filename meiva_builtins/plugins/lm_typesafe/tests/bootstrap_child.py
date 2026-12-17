@@ -8,7 +8,6 @@ from pathlib import Path
 
 import httpx
 
-from base.host.env.bootstrap import BootstrapFetchError
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.decision.call import decide
 from base.packages.plugin_providers import build_model_catalog
@@ -25,8 +24,6 @@ def require_rejected_projection(home: Path, mode: str) -> None:
         build_model_catalog(home=home)
     except json.JSONDecodeError:
         assert mode == "malformed"
-    except BootstrapFetchError:
-        assert mode == "missing"
     except (InvalidConfigData, SchemaDriftError) as exc:
         assert mode != "malformed"
         assert "lm_typesafe" in str(exc) or "plugin cluster config" in str(exc)
@@ -37,7 +34,7 @@ def require_rejected_projection(home: Path, mode: str) -> None:
 async def verify() -> None:
     home = Path(sys.argv[1])
     mode = sys.argv[2]
-    if mode in {"missing", "malformed", "bad-fields", "bad-values"}:
+    if mode in {"malformed", "bad-fields", "bad-values"}:
         require_rejected_projection(home, mode)
         return
     selected = build_model_catalog(home=home)

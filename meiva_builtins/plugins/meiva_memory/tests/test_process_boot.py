@@ -21,7 +21,6 @@ def _run(scenario: str, *args: str) -> tuple[int, str, str]:
                 "PATH": "/usr/bin:/bin",
                 "HOME": home,
                 "MEIVA_HOME": home,
-                "MEIVA_CONFIG_FETCH": "skip",
                 **_settings_env(),
             },
             check=False,

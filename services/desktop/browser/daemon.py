@@ -38,7 +38,7 @@ from loguru import logger
 
 from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_boot
-from base.config import CONFIG_FETCH_ENV, ConfigBoot
+from base.config import ConfigBoot
 from base.host.env.agent_env import MEIVA_HOME_ENV
 from base.host.system.hostport import Host
 from base.host.system.probes import browser_incapability, resolve_chrome_binary
@@ -346,16 +346,15 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
 def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path]:
     if home is not None:
         resolved = home.expanduser().resolve()
-        env = {**os.environ, MEIVA_HOME_ENV: str(resolved), CONFIG_FETCH_ENV: "skip"}
+        env = {**os.environ, MEIVA_HOME_ENV: str(resolved)}
         config = ConfigBoot(environment=env)
         config.boot()
         return config, resolved
-    env = dict(os.environ)
-    if not env.get("MEIVA_DB_URL") and CONFIG_FETCH_ENV not in env:
-        env[CONFIG_FETCH_ENV] = "skip"
-        config = ConfigBoot(environment=env)
-    else:
-        config = ConfigBoot()
+    config = (
+        ConfigBoot(environment=dict(os.environ))
+        if not os.environ.get("MEIVA_DB_URL")
+        else ConfigBoot()
+    )
     config.boot()
     return config, meiva_home()
 

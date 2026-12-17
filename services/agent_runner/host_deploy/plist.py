@@ -29,6 +29,14 @@ _DISALLOWED_STAGING_SEGMENTS: frozenset[str] = frozenset(
 )
 
 
+# meiva:note
+# Read only by releases older than the config-fetch retirement: the current code has no remote
+# configuration fetch and ignores it. A rollback flips `current` without re-rendering this unit,
+# so an older release booting under it must still find its fetch opt-out. Delete once every host
+# runs a release without the fetch.
+ROLLBACK_ENV: dict[str, str] = {"MEIVA_CONFIG_FETCH": "skip"}
+
+
 def host_plist_label(node_name: str) -> str:
     return f"io.meiva.host.{validate_node_name(node_name)}"
 
@@ -193,7 +201,7 @@ def render_host_plist(
         "HOME": str(user_home.resolve()),
         "PATH": extra_path,
         "MEIVA_HOME": str((resolved_home if meiva_home is None else meiva_home).resolve()),
-        "MEIVA_CONFIG_FETCH": "skip",
+        **ROLLBACK_ENV,
     }
     if extra_env:
         env_vars.update(extra_env)
@@ -302,7 +310,7 @@ def render_deploy_plist(
         "HOME": str(user_home.resolve()),
         "PATH": extra_path,
         "MEIVA_HOME": str(resolved_home),
-        "MEIVA_CONFIG_FETCH": "skip",
+        **ROLLBACK_ENV,
         "PYTHONPATH": str(source_root.resolve()),
     }
     payload: dict[str, object] = {
@@ -345,7 +353,7 @@ def render_sidecar_plist(
         "HOME": str(user_home.resolve()),
         "PATH": extra_path,
         "MEIVA_HOME": str(resolved_home),
-        "MEIVA_CONFIG_FETCH": "skip",
+        **ROLLBACK_ENV,
     }
     if extra_env:
         env_vars.update(extra_env)

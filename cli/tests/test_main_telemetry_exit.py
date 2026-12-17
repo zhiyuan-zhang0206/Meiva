@@ -58,7 +58,6 @@ def test_cli_first_event_reaches_otlp_before_exit(
     env = {key: value for key, value in os.environ.items() if not key.startswith("MEIVA_")}
     env.update(
         MEIVA_HOME=str(tmp_path / "home"),
-        MEIVA_CONFIG_FETCH="skip",
         MEIVA_TELEMETRY_OTLP_ENABLED="true",
         MEIVA_TELEMETRY_OTLP_ENDPOINT=f"http://127.0.0.1:{server.server_address[1]}",
     )

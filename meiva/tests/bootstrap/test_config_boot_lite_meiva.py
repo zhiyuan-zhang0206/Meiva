@@ -35,7 +35,7 @@ def _spawn(
 def test_import_meiva_stays_lite(tmp_path: Path) -> None:
     proc = _spawn(
         "config_lite",
-        env={"MEIVA_HOME": str(tmp_path), "MEIVA_CONFIG_FETCH": "skip"},
+        env={"MEIVA_HOME": str(tmp_path)},
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.startswith("MEIVA lite 0 False False"), proc.stdout

@@ -25,7 +25,7 @@ def roster_models() -> tuple[str, ...]:
             timeout=60,
             capture_output=True,
             text=True,
-            env={"MEIVA_HOME": home, "MEIVA_CONFIG_FETCH": "skip"},
+            env={"MEIVA_HOME": home},
         )
     assert result.returncode == 0, result.stdout + result.stderr
     return TypeAdapter(tuple[str, ...]).validate_json(result.stdout)
@@ -70,7 +70,6 @@ def run_case(home: Path, case: str, keys: dict[str, str], *arguments: str) -> No
         text=True,
         env={
             "MEIVA_HOME": str(home),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent"
             if legacy or case.startswith("thinking_")

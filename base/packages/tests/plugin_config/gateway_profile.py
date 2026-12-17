@@ -22,7 +22,6 @@ def run_gateway_profile(*, home: Path, case: Literal["declaring-model", "validat
         env={
             "PATH": os.defpath,
             "MEIVA_HOME": str(home),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_PROCESS_PROFILE": "gateway",
         },
         capture_output=True,

@@ -135,7 +135,6 @@ def run_backend_preflight(
         "PATH": path_env,
         "HOME": str(user_home.resolve()),
         "MEIVA_HOME": str(meiva_home),
-        "MEIVA_CONFIG_FETCH": "skip",
         "PYTHONPATH": str(resolved_source),
     }
     code, output = run_subprocess(

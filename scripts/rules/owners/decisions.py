@@ -167,12 +167,6 @@ def _runtime_state_decisions(policy: allowances.Policy) -> dict[str, Decision]:
             fix="submit usage receipts through the service-owned staging runtime",
             why="the native accounting emitter and the receipt delivery worker own ledger writes",
         ),
-        "bootstrap-mirror": Decision(
-            owners=_state_owners(policy, "bootstrap-mirror-owners"),
-            find=runtime_boundaries.mirror_paths,
-            fix="use stage_config_mirror or read_config_mirror in base/host/env/bootstrap.py",
-            why="one owner verifies the signed, host-bound envelope before changing local state",
-        ),
     }
 
 
