@@ -140,8 +140,8 @@ class HostHarnessAdapter:
         self._residents: dict[UUID, _Resident] = {}
         self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
         self._provider_tasks: asyncio.TaskGroup | None = None
-        self._claude = HostClaudeResidents(writes, clock)
         self._fence = WriterFence(writes) if fence is None else fence
+        self._claude = HostClaudeResidents(writes, clock, record_writer=self._fence.record)
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:

@@ -91,8 +91,10 @@ class HostClaudeResidents:
         *,
         policy: ResidentPolicy | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        record_writer: Callable[[UUID, int | None], None] | None = None,
     ) -> None:
         self._writes, self._clock = writes, clock
+        self._record_writer = record_writer
         self._policy = policy or ResidentPolicy()
         self._monotonic = monotonic
         self._live: dict[UUID, HostClaudeResident] = {}
@@ -126,6 +128,8 @@ class HostClaudeResidents:
                 opened = await self._resident(agent, generation, config, input, resume, draft)
                 if isinstance(opened, HostHarnessOutcome):
                     return opened
+                if self._record_writer is not None:
+                    await asyncio.to_thread(self._record_writer, agent, opened.pid)
                 outcome = await self._turn(agent, opened, config, input, draft, work, steering)
                 if outcome.status == "completed":
                     return outcome
