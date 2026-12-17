@@ -587,6 +587,7 @@ async def _run_live_services(
             operator_activity,
             exchange=None if peer is None else peer.exchange,
             now=process.clock.now,
+            external_rows=partial(mcp_bridge.list_node_roster, live=True),
         )
 
         async def read_usage(raw: bytes) -> tuple[int, bytes, str]:

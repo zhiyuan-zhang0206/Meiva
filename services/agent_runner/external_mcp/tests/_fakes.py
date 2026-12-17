@@ -137,7 +137,7 @@ class MemoryBackend:
     def __init__(self, hub: EventHub) -> None:
         self.hub = hub
         self.subs: list[dict[str, object]] = []
-        self.spawned: list[dict[str, object]] = []
+        self.spawned: list[tuple[dict[str, object], str]] = []
         self.agents_by_uuid: dict[str, dict[str, object]] = {}
         self.client_names: dict[str, str] = {}
         self.principals: dict[str, str] = {}
@@ -471,8 +471,8 @@ class MemoryBackend:
             "operation_key": operation_key,
         }
 
-    async def spawn_agent(self, params: Mapping[str, object]) -> dict[str, object]:
-        self.spawned.append(dict(params))
+    async def spawn_agent(self, params: Mapping[str, object], *, spawner: str) -> dict[str, object]:
+        self.spawned.append((dict(params), spawner))
         return {
             "alias": 406,
             "model": params.get("model"),

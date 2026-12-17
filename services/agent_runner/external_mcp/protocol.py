@@ -134,7 +134,9 @@ class ClusterMcpBackend(Protocol):
         operation_key: str | None = None,
     ) -> dict[str, object]: ...
 
-    async def spawn_agent(self, params: Mapping[str, object]) -> dict[str, object]: ...
+    async def spawn_agent(
+        self, params: Mapping[str, object], *, spawner: str
+    ) -> dict[str, object]: ...
 
     async def interrupt_agent(
         self, target: int | str, *, message: str | None = None, operation_key: str | None = None
@@ -464,7 +466,8 @@ class McpService:
             _ = McpArgs.req_str(args, "model")
             _ = McpArgs.opt_bool(args, "display_to_user")
             _ = McpArgs.opt_target(args, "fork_from")
-            return await self.backend.spawn_agent(args)
+            caller_uuid = await self._require_caller_uuid(ctx)
+            return await self.backend.spawn_agent(args, spawner=caller_uuid)
         if name == "interrupt_agent":
             return await self.backend.interrupt_agent(
                 McpArgs.target(args, "agent"),
