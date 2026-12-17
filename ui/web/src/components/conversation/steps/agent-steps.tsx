@@ -1,8 +1,10 @@
 "use client";
 
-import { CheckCircle2, Circle, MinusCircle, PauseCircle } from "lucide-react";
+import { CheckCircle2, ChevronUp, Circle, MinusCircle, PauseCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef } from "react";
+import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
+
+import { ScrollArea } from "@/components/ui/scroll-area";
 
 import { WorkingRing } from "@/components/ui/working-ring";
 import type { AgentStepsSnapshot, StepItem } from "@/lib/contracts/types";
@@ -32,6 +34,8 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
   maxWidthCss?: string;
 }) {
   const t = useTranslations("toUser");
+  const [expanded, setExpanded] = useState(true);
+  const contentId = useId();
   const activeRowRef = useRef<HTMLLIElement>(null);
   const steps = snapshot?.steps ?? [];
   const maxVisible = snapshot?.max_visible_items ?? DEFAULT_MAX_VISIBLE_ITEMS;
@@ -40,64 +44,91 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
 
   useEffect(() => {
     const row = activeRowRef.current;
-    if (focusIndex >= 0 && steps.length > maxVisible && row && typeof row.scrollIntoView === "function") {
+    if (expanded && focusIndex >= 0 && steps.length > maxVisible && row && typeof row.scrollIntoView === "function") {
       row.scrollIntoView({ block: "nearest" });
     }
-  }, [focusIndex, steps.length, maxVisible, snapshot?.updated_at]);
+  }, [expanded, focusIndex, steps.length, maxVisible, snapshot?.updated_at]);
 
   if (steps.length === 0) return null;
 
   const scrollable = steps.length > maxVisible;
   const maxHeightCss = `${maxVisible * ROW_HEIGHT_REM}rem`;
 
+  const list = (
+    <ol
+      data-testid="agent-steps-list"
+      data-scrollable={scrollable ? "true" : "false"}
+      className="divide-y divide-border/40 px-3 py-1.5"
+    >
+      {steps.map((step, index) => (
+        <li
+          key={`${index}:${step.title}`}
+          ref={index === focusIndex ? activeRowRef : undefined}
+          data-step-status={step.status}
+          className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
+        >
+          <StepIcon status={step.status} />
+          <div className={cn("items-baseline gap-1.5 truncate", FLEX_1, MIN_W_0, FLEX)}>
+            <span
+              className={cn(
+                "truncate",
+                step.status === "in_progress" && "font-medium text-foreground",
+                step.status === "done" && "text-muted-foreground",
+                step.status === "blocked" && "font-medium text-foreground",
+                step.status === "pending" && "text-foreground/80",
+                step.status === "skipped" && "text-muted-foreground/70 line-through",
+              )}
+              title={step.title}
+            >
+              {step.title}
+            </span>
+            {step.status === "blocked" && step.blocked_reason ? (
+              <span
+                className="truncate text-xs text-amber-700 dark:text-amber-300"
+                title={step.blocked_reason}
+              >
+                · {t("stepsBlockedPrefix")} {step.blocked_reason}
+              </span>
+            ) : null}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+
   return (
     <section
       data-testid="agent-steps"
+      data-steps-panel={expanded ? "open" : "closed"}
       aria-label={t("stepsLabel")}
       className="pointer-events-auto mx-auto w-full px-4 pb-2"
       style={maxWidthCss ? { maxWidth: maxWidthCss } : undefined}
     >
       <div className="rounded-xl border border-border/80 bg-background/95 shadow-xs">
-        <ol
-          data-testid="agent-steps-list"
-          data-scrollable={scrollable ? "true" : "false"}
-          className={cn("divide-y divide-border/40 px-3 py-1.5", scrollable && "overflow-y-auto")}
-          style={scrollable ? { maxHeight: maxHeightCss } : undefined}
-        >
-          {steps.map((step, index) => (
-            <li
-              key={`${index}:${step.title}`}
-              ref={index === focusIndex ? activeRowRef : undefined}
-              data-step-status={step.status}
-              className={cn("min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]", FLEX)}
+        <div id={contentId} hidden={!expanded}>
+          {expanded && (scrollable ? (
+            <ScrollArea
+              viewportTestId="agent-steps-viewport"
+              viewportClassName="max-h-[var(--agent-steps-max-height)] overscroll-y-contain"
+              style={{ "--agent-steps-max-height": maxHeightCss } as CSSProperties}
             >
-              <StepIcon status={step.status} />
-              <div className={cn("items-baseline gap-1.5 truncate", FLEX_1, MIN_W_0, FLEX)}>
-                <span
-                  className={cn(
-                    "truncate",
-                    step.status === "in_progress" && "font-medium text-foreground",
-                    step.status === "done" && "text-muted-foreground",
-                    step.status === "blocked" && "font-medium text-foreground",
-                    step.status === "pending" && "text-foreground/80",
-                    step.status === "skipped" && "text-muted-foreground/70 line-through",
-                  )}
-                  title={step.title}
-                >
-                  {step.title}
-                </span>
-                {step.status === "blocked" && step.blocked_reason ? (
-                  <span
-                    className="truncate text-xs text-amber-700 dark:text-amber-300"
-                    title={step.blocked_reason}
-                  >
-                    · {t("stepsBlockedPrefix")} {step.blocked_reason}
-                  </span>
-                ) : null}
-              </div>
-            </li>
-          ))}
-        </ol>
+              {list}
+            </ScrollArea>
+          ) : list)}
+        </div>
+        <button
+          type="button"
+          aria-controls={contentId}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((open) => !open)}
+          className={cn(
+            "m-1.5 h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2",
+            FLEX,
+          )}
+        >
+          <ChevronUp aria-hidden className={cn("size-4", expanded && "rotate-180")} />
+          <span>{t("stepsLabel")}</span>
+        </button>
       </div>
     </section>
   );
