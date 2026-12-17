@@ -17,7 +17,7 @@
 # - ``cli.commands.agents.impersonation_parsers`` — external sessions and relays
 # - ``logs`` — local log rotation and retention
 # - ``jobs`` — the heartbeat expectation set of the generated OS jobs
-# - ``cli.commands.extensions.parsers`` — plugins, skill, MCP, memory and packages
+# - ``cli.commands.extensions.parsers`` — skill, MCP and memory
 # - ``management`` — schedules
 
 from __future__ import annotations
@@ -28,8 +28,7 @@ from typing import TypeGuard
 
 from cli.commands.agents.parsers import add_agents_parser, node_connection, select_node_mode
 from cli.commands.extensions.parsers.mcp import add_mcp_parser, add_memory_parser
-from cli.commands.extensions.parsers.packages import add_packages_parser
-from cli.commands.extensions.parsers.plugins import add_plugins_parser, add_skill_parser
+from cli.commands.extensions.parsers.skill import add_skill_parser
 from cli.parsers.computer import add_computer_parser
 from cli.parsers.firewall import add_firewall_parser
 from cli.parsers.harness import add_harness_parser
@@ -63,11 +62,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_logs_parser(sub)
     add_agents_parser(sub)
     add_schedules_parser(sub)
-    add_plugins_parser(sub)
     add_skill_parser(sub)
     add_mcp_parser(sub)
     add_memory_parser(sub)
-    add_packages_parser(sub)
 
     return parser
 

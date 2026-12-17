@@ -38,7 +38,6 @@ from scripts.lint.diagnostics import (
     loguru_format,
     time_bomb,
 )
-from scripts.lint.plugins import no_plugin_wrap
 from scripts.rules.language import no_script_sibling_imports
 from scripts.rules.owners import clock_lattice, clock_lattice_cli
 from scripts.rules.state import no_os_environ, turn_scoped_config
@@ -121,10 +120,6 @@ class Case:
     judges_whole_tree: bool = False
     # How to call `module.main` when the rule takes its application inputs injected.
     call: Callable[..., int] | None = None
-    # meiva:note
-    # A strict rule takes the checkout's reads from its entry, so the driver hands it a tree over
-    # the scratch repository exactly as `*_cli.py` hands it one over this checkout.
-    needs_tree: bool = False
 
     def clean(self) -> str:
         return self.clean_path or str(
@@ -181,12 +176,6 @@ CASES = [
             scan_dirs=select_packages(roles_at(_REPO_ROOT), "application", "tooling"),
             lattice=clock_lattice.Lattice((), {}, frozenset()),
         ),
-    ),
-    Case(
-        no_plugin_wrap,
-        "meiva_builtins/plugins/demo/plugin.py",
-        "meiva.files.read = my_read\n",
-        needs_tree=True,
     ),
     Case(
         fixture_scope,
@@ -281,8 +270,7 @@ def test_only_judges_exactly_the_changed_files(case: Case, fake_repo: Path) -> N
         subprocess.run(["git", "add", "--", "."], cwd=fake_repo, check=True)
 
     call = case.call or lint.main
-    reads = {"reads": source_tree(fake_repo)} if case.needs_tree else {}
-    main: Callable[[list[str]], int] = partial(call, repo_root=fake_repo, **reads)
+    main: Callable[[list[str]], int] = partial(call, repo_root=fake_repo)
     assert main([]) == 1, "the sample must be a violation the full scan reports"
     assert main(["--only", case.bad_path]) == 1, "a changed file gets the full scan's verdict"
     # meiva:note

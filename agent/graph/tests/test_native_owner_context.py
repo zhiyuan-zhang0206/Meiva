@@ -20,8 +20,6 @@ from base.api_contracts.question import QuestionType, TextQuestion
 from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
-from base.packages.extensions import install_registry
-from base.packages.extensions.install_registry import InstalledPackage
 from base.packages.plugins.extensions import ContextNote, ExtensionRegistry, PluginContributions
 from base.paths import skills_dir
 
@@ -100,7 +98,6 @@ async def test_native_owner_establishes_and_rebuilds_the_standing_head(tmp_path:
         "---\nname: late-skill\ndescription: Late capability\n---\n\nBODY\n",
         encoding="utf-8",
     )
-    install_registry.register(InstalledPackage(name="late-skill", type="skill"), home=home)
     drift = framework_hooks()["before_turn"][-1]
     update = await drift(AgentState.model_validate(established), runtime, config)
     assert update is not None

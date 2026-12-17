@@ -1,149 +1,36 @@
 # meiva:note
-# `meiva skill` subcommands — install into, and toggle entries in, the skills load dir.
+# `meiva skill` subcommands — update and inspect the skills load dir.
 #
-# installed (the dir exists under `$MEIVA_HOME/skills/`) and enabled (the skill
-# scanner loads it) are orthogonal: the scanner loads only directories the
-# install registry tracks as enabled, so a hand-copied dir is invisible until
-# registered and a disabled one stays on disk but out of every agent's tree.
+# Every top-level directory of `$MEIVA_HOME/skills/` loads; there is no install registry. The
+# sources of the built-in skills are `<repo>/meiva_builtins/skills/` and the built-in feature
+# skill dirs (`cli/commands/extensions/skills_sync.py`).
 #
-# - `install <src>`    — install Agent Skills standard skill package(s) from a git
-#   URL or a local directory (layout detection in `skill_package.py`).
-# - `enable <name>` / `disable <name>` — flip the registry toggle (any tracked
-#   package: converged repo/plugin skills, user installs, plugin namespaces).
-# - `register <name>`  — start tracking a dir already under `$MEIVA_HOME/skills/`
-#   as a user package (origin="user", so converge never touches it).
-# - `scan <name-or-path>` — re-run the supply-chain scan and print the report.
-#
-# Everything arriving through `install` / `register` is third-party content, so
-# it goes through `base.packages.skills.scan` first: a critical finding refuses the
-# install outright and `--accept-risk` is the recorded override. An installed
-# package is trusted: there are no tiers.
-#
-# Removing a package is `meiva plugins uninstall`; `meiva plugins install` is the
-# sibling entry point for a Claude Code *plugin* bundle (agents / commands /
-# `.mcp.json`, of which skills are one part). The converge that populates the
-# load dir from repo + plugin sources is `cli/commands/extensions/skills_sync.py`.
+# - `update [name ...]` — replace the load-dir copies of the checkout's built-in skills with their
+#   sources (a differing local copy is replaced and reported).
+# - `scan <name-or-path>` — run the supply-chain scan over a skill directory and print the report.
 
 from __future__ import annotations
 
-import subprocess
 import sys
-from collections.abc import Mapping
-from datetime import datetime
 from pathlib import Path
 
-from base.cluster.machine import MachineIdentityReader
-from base.config import ConfigBoot
-from base.host.boundary.process import stderr_text
-from base.packages.extensions import install_registry as reg
-from base.paths.scratch import ScratchSpace
 from cli.commands.extensions.plans.source_binding import SourceBinding
-from cli.commands.extensions.skill_package import ExtensionGateway
-from cli.commands.extensions.skills_sync import Source
-
-_REFUSAL_ADVICE = (
-    "  Refusing to install. Read the package yourself — these patterns are how a\n"
-    "  malicious skill reaches your credentials, and the report above says where.\n"
-    "  If you have read it and still want it, re-run with --accept-risk (the\n"
-    "  accepted rule ids are recorded)."
+from cli.commands.extensions.skill_tree import differing_paths, preserved_subpaths, tree_hash
+from cli.commands.extensions.skills_sync import (
+    Source,
+    assert_repo_source_bound,
+    copy_tree,
+    iter_sources,
 )
 
 
-def cmd_skill_install(
-    source: str,
-    ref: str | None,
-    path: str | None,
-    *,
-    accept_risk: bool = False,
-    update_mode: str | None = None,
-    check_every: str | None = None,
-    gateway: ExtensionGateway,
-    machine: MachineIdentityReader,
-    home: Path,
-    now: datetime,
-    environ: Mapping[str, str],
-    scratch: ScratchSpace,
-) -> int:
-    """`meiva skill install <git-url-or-local-path> [--ref REF] [--path SUBDIR]
-    [--accept-risk] [--update-mode auto|notify|off] [--check-every DUR]` —
-    install Agent Skills standard skill package(s) into `$MEIVA_HOME/skills/`.
-
-    The source is used as published: a bare skill folder, a repo of skills under
-    `skills/` or `.claude/skills/`, or a pile of skill folders all install
-    unmodified. A local path is read in place (never moved), so a skill tree
-    that lives in a checkout can be installed straight from it.
-
-    Every package is scanned first (`base.packages.skills.scan`). A critical finding
-    aborts the whole install with the report; `--accept-risk` overrides it and
-    records which rules were waived.
-    """
-    from cli.commands.duration import parse_duration
-
-    from ._pkg_source import TEMP_PREFIX, SourcePathNotFoundError, acquire_source
-    from .skill_package import SkillPackageError, SkillScanRefused, discover, install
-
-    try:
-        interval = parse_duration(check_every) if check_every else None
-    except ValueError as exc:
-        print(f"[meiva skill install] {exc}", file=sys.stderr)
-        return 1
-    with scratch.make(prefix=TEMP_PREFIX) as staging:
-        try:
-            acquired = acquire_source(source, ref, parent=staging)
-        except (subprocess.CalledProcessError, SourcePathNotFoundError) as e:
-            detail = (
-                stderr_text(e).strip() if isinstance(e, subprocess.CalledProcessError) else str(e)
-            )
-            print(f"[meiva skill install] {detail}", file=sys.stderr)
-            return 1
-        root = acquired.root / path if path else acquired.root
-        if not root.is_dir():
-            print(f"[meiva skill install] path '{path}' not found in source.", file=sys.stderr)
-            return 1
-        from cli.commands.extensions._manifest_gate import gate_refuses
-
-        if gate_refuses(root, command="skill install", environ=environ):
-            return 1
-
-        try:
-            packages = discover(root)
-            results = install(
-                packages,
-                source=source,
-                path=path,
-                ref=ref,
-                accept_risk=accept_risk,
-                update_mode=update_mode,
-                check_every=interval,
-                gateway=gateway,
-                machine=machine,
-                home=home,
-                now=now,
-            )
-        except SkillScanRefused as e:
-            print("[meiva skill install] security scan found critical patterns:", file=sys.stderr)
-            print(e.report, file=sys.stderr)
-            print(_REFUSAL_ADVICE, file=sys.stderr)
-            return 1
-        except SkillPackageError as e:
-            print(f"[meiva skill install] {e}", file=sys.stderr)
-            return 1
-        for pkg, (dest, report) in zip(packages, results, strict=True):
-            print(f"[meiva skill install] installed skill '{pkg.name}' -> {dest}")
-            print(report)
-        print("  active on the next skill scan; no restart needed.")
-        return 0
-
-
 # meiva:note
-# `meiva skill scan <name-or-path>` — print the supply-chain scan report for
-#     an installed package or any directory on disk.
+# `meiva skill scan <name-or-path>` — print the supply-chain scan report for a skill directory
+# under the load dir or anywhere on disk.
 #
-#     The way to re-scan an installed package after the rule table grows. Exit code 2 on
-#     critical findings, so a caller can gate on it; 0 when only notices remain.
+#     Exit code 2 on critical findings, so a caller can gate on it; 0 when only notices remain.
 def cmd_skill_scan(target: str, *, home: Path) -> int:
     from base import paths
-    from base.packages.extensions import install_registry
     from base.packages.skills import scan, scan_package
 
     root = Path(target)
@@ -156,409 +43,37 @@ def cmd_skill_scan(target: str, *, home: Path) -> int:
         )
         return 1
     findings = scan_package(root)
-    entry = install_registry.get(root.name, home=home)
     print(f"[meiva skill scan] {root}")
     print(scan.render(findings, package=root.name))
-    if entry is not None and entry.accepted_findings:
-        print(f"  previously accepted: {', '.join(entry.accepted_findings)}")
     return 2 if scan.criticals(findings) else 0
 
 
-def cmd_skill_enable(name: str, *, home: Path) -> int:
-    """`meiva skill enable <name>` — surface a tracked package to the skill scanner."""
-    return _set_enabled(name, enabled=True, home=home)
-
-
-def cmd_skill_disable(name: str, *, home: Path) -> int:
-    """`meiva skill disable <name>` — hide a tracked package (stays on disk)."""
-    return _set_enabled(name, enabled=False, home=home)
-
-
-def _set_enabled(name: str, *, enabled: bool, home: Path) -> int:
-    from base.packages.extensions import install_registry
-    from base.packages.skills.names import find
-
-    verb = "enable" if enabled else "disable"
-    with install_registry.mutate(home=home) as registry:
-        # The typed name is inbound: fold it onto the row's real spelling so the
-        # canonical dash form works against a registry row still written with
-        # underscores (and vice versa).
-        tracked = find(name, (p.name for p in registry.packages))
-        entry = next((p for p in registry.packages if p.name == tracked), None)
-        if entry is None:
-            known = ", ".join(sorted(p.name for p in registry.packages)) or "(none)"
-            print(
-                f"[meiva skill {verb}] '{name}' is not tracked (known: {known}). "
-                f"An untracked dir under the skills dir needs `meiva skill register {name}` first.",
-                file=sys.stderr,
-            )
-            return 1
-        entry.enabled = enabled
-    print(f"[meiva skill {verb}] {name} {verb}d.")
-    print("  takes effect on the next skill scan; no restart needed.")
-    return 0
-
-
-def cmd_skill_register(name: str, *, accept_risk: bool = False, home: Path, now: datetime) -> int:
-    """`meiva skill register <name> [--accept-risk]` — track
-    `$MEIVA_HOME/skills/<name>/` as a user package so the scanner loads it. The
-    dir must already exist and every SKILL.md inside must parse (fail here, not
-    in every agent's scan).
-
-    A hand-copied dir is third-party content that never passed the install gate,
-    so it is scanned here — otherwise `cp -r && meiva skill register` would be the
-    way around every check `meiva skill install` makes.
-    """
-    from base import paths
-    from base.packages.extensions import install_registry
-    from base.packages.skills import SkillFormatError
-    from base.packages.skills import parse_skill_frontmatter as _parse_frontmatter
-    from base.packages.skills.names import find
-
-    from .skill_package import SkillScanRefused, scan_report
-
-    # `name` is both a registry key and a path segment, so it has to become the
-    # directory's REAL spelling before either use: the caller may type the
-    # canonical dash form at a directory that is still `foo_bar/` on disk.
-    skills_root = paths.skills_dir(home)
-    on_disk = (
-        find(name, (p.name for p in skills_root.iterdir() if p.is_dir()))
-        if skills_root.is_dir()
-        else None
-    )
-    d = skills_root / (on_disk or name)
-    if not d.is_dir():
-        print(f"[meiva skill register] no dir at {d}.", file=sys.stderr)
-        return 1
-    name = d.name
-    if install_registry.get(name, home=home) is not None:
-        print(
-            f"[meiva skill register] '{name}' is already tracked; "
-            f"`meiva skill enable {name}` if it is disabled.",
-            file=sys.stderr,
-        )
-        return 1
-    skill_mds = sorted(d.rglob("SKILL.md"))
-    if not skill_mds:
-        print(f"[meiva skill register] no SKILL.md anywhere under {d}.", file=sys.stderr)
-        return 1
-    for skill_md in skill_mds:
-        try:
-            _parse_frontmatter(skill_md.read_text(encoding="utf-8"))
-        except SkillFormatError as e:
-            print(f"[meiva skill register] bad {skill_md}: {e}", file=sys.stderr)
-            return 1
-    try:
-        report, accepted = scan_report(d, name, accept_risk=accept_risk)
-    except SkillScanRefused as e:
-        print("[meiva skill register] security scan found critical patterns:", file=sys.stderr)
-        print(e.report, file=sys.stderr)
-        print(_REFUSAL_ADVICE.replace("install", "register"), file=sys.stderr)
-        return 1
-    stamp = now.isoformat(timespec="seconds")
-    install_registry.register(
-        install_registry.InstalledPackage(
-            name=name,
-            type="skill",
-            installed_at=stamp,
-            updated_at=stamp,
-            scanned_at=stamp,
-            accepted_findings=accepted,
-        ),
-        home=home,
-    )
-    print(f"[meiva skill register] '{name}' registered (origin=user).")
-    print(report)
-    print("  active on the next skill scan; no restart needed.")
-    return 0
-
-
-# ─── update / upgrade (R5 design, an earlier task) ───────────────────────────────
-
-
-def _repo_native_sources(repo: Path, *, home: Path) -> list[Source]:
-    """The repo-native skill sources of the running checkout (builtin skills
-    from `meiva_builtins/skills/` and builtin-plugin skills) — the set `meiva
-    skill update` syncs. `.agents/skills/` project skills are excluded (they
-    reach agents through the project-local mount, not the load dir; issue
-    #146). Installed-plugin skills are excluded too (they update via
-    `meiva plugins upgrade`)."""
-    from cli.commands.extensions.skills_sync import iter_sources
-
-    sources, _conflicts = iter_sources(repo, home=home)
-    return [s for s in sources if s.bootstrap_only]
-
-
-def _land_repo_copy(
-    s: Source,
-    skills_root: Path,
-    registry: reg.Registry,
-    now: str,
-    *,
-    overwrite: bool,
-) -> str:
-    """Land / overwrite `skills_root/<name>` from the source and (re)track it
-    as repo-native. Returns the package name (the caller files it under the
-    outcome it already knows)."""
-    from base.packages.extensions.install_registry import InstalledPackage, tree_hash
-    from cli.commands.extensions.skills_sync import copy_tree
-
-    dest = skills_root / s.name
-    if not dest.exists() or overwrite:
-        copy_tree(s.src, dest)
-    entry = next((p for p in registry.packages if p.name == s.name), None)
-    if entry is None:
-        entry = InstalledPackage(name=s.name, type="skill", installed_at=now)
-        registry.packages.append(entry)
-    entry.origin = s.origin
-    entry.origin_path = str(s.src)
-    entry.source = None
-    entry.path = None
-    entry.ref = None
-    entry.content_hash = tree_hash(s.src)
-    entry.updated_at = now
-    if entry.installed_at is None:
-        entry.installed_at = now
-    return s.name
-
-
-def _adopt_user_residue(
-    s: Source,
-    skills_root: Path,
-    registry: reg.Registry,
-    now: str,
-    entry: reg.InstalledPackage,
-    dest: Path,
-    src_hash: str,
-    skip: frozenset[tuple[str, ...]],
-    *,
-    landed: list[str],
-    updated: list[str],
-    unchanged: list[str],
-    replaced: list[str],
-) -> None:
-    """Hand-installed residue of a repo skill: adopt it, or converge it to the source."""
-    from base.packages.extensions.install_registry import tree_hash
-
-    # Hand-installed residue of this repo skill (the pre-converge way
-    # to get project skills into the load dir was a manual
-    # `skill install --path .agents/skills/<name>`). This only fires
-    # for names that are still repo-native sources (builtins / plugin
-    # skills); `.agents/skills`-only skills are no longer sources
-    # and a hand-installed copy of one stays user-origin.
-    # Adopt it.
-    if not dest.exists():
-        landed.append(_land_repo_copy(s, skills_root, registry, now, overwrite=False))
-        return
-    if tree_hash(dest, skip_subtrees=skip) == src_hash:
-        entry.origin = s.origin
-        entry.origin_path = str(s.src)
-        entry.source = None
-        entry.path = None
-        entry.ref = None
-        entry.content_hash = src_hash
-        entry.updated_at = now
-        unchanged.append(s.name)
-    else:
-        replaced.append(
-            f"'{s.name}': local copy differed from the repo source; repo version landed"
-        )
-        updated.append(_land_repo_copy(s, skills_root, registry, now, overwrite=True))
-    return
-
-
-def _update_tracked(
-    s: Source,
-    skills_root: Path,
-    registry: reg.Registry,
-    now: str,
-    entry: reg.InstalledPackage,
-    dest: Path,
-    src_hash: str,
-    skip: frozenset[tuple[str, ...]],
-    *,
-    updated: list[str],
-    unchanged: list[str],
-    replaced: list[str],
-) -> None:
-    """Tracked repo-native (or builtin-plugin) entry: the update path."""
-    from base.packages.extensions.install_registry import tree_hash
-
-    dest_hash = tree_hash(dest, skip_subtrees=skip)
-    if dest_hash == src_hash:
-        # Content is current; re-anchor a stale recorded source (e.g. a row
-        # written from a deleted worktree — audit 02 #15).
-        if entry.origin_path != str(s.src):
-            entry.origin_path, entry.updated_at = str(s.src), now
-        unchanged.append(s.name)
-        return
-    if dest_hash != entry.content_hash:
-        names = reg.differing_paths(dest, s.src, skip_subtrees=skip)
-        replaced.append(f"'{s.name}': local copy differed; replaced (differs: {names})")
-    updated.append(_land_repo_copy(s, skills_root, registry, now, overwrite=True))
-
-
-def _update_one(
-    s: Source,
-    skills_root: Path,
-    registry: reg.Registry,
-    now: str,
-    *,
-    config: ConfigBoot,
-    landed: list[str],
-    updated: list[str],
-    unchanged: list[str],
-    replaced: list[str],
-    skipped: list[str],
-) -> None:
-    """Bring one repo-native skill in line with its source (the per-package
-    update decision table of `cmd_skill_update`)."""
-    from base.packages.extensions.install_registry import tree_hash
-
-    dest = skills_root / s.name
-    src_hash = tree_hash(s.src)
-    skip = reg.preserved_subpaths(dest)
-    entry = next((p for p in registry.packages if p.name == s.name), None)
-    if entry is not None:
-        policy = reg.resolved_policy(entry, defaults_reader=lambda: config.view.packages)
-        if policy.channel == "core" and policy.mode != "off":
-            # Channel-managed (design §5.7-1; an earlier task): the content
-            # channel (`meiva packages refresh`) owns this package's revision —
-            # applying the checkout's copy here could downgrade a revision the
-            # channel already applied. An explicit `mode=off` keeps this path.
-            skipped.append(s.name)
-            return
-
-    if entry is not None and entry.origin == "user":
-        if entry.source and entry.source.startswith(
-            (".agents/skills/", ".claude/skills/", ".meiva/skills/")
-        ):
-            _adopt_user_residue(
-                s,
-                skills_root,
-                registry,
-                now,
-                entry,
-                dest,
-                src_hash,
-                skip,
-                landed=landed,
-                updated=updated,
-                unchanged=unchanged,
-                replaced=replaced,
-            )
-            return
-        # A genuinely third-party or hand-registered package: converge shadows
-        # it, and so does update.
-        print(f"[meiva skill update] '{s.name}' is a user-installed package; not updated.")
-        return
-
-    if not dest.exists():
-        landed.append(_land_repo_copy(s, skills_root, registry, now, overwrite=False))
-        return
-    if entry is None:
-        if tree_hash(dest, skip_subtrees=skip) == src_hash:
-            # Lost registry row: adopt byte-identical copies (converge's
-            # self-heal), warn on differing ones.
-            _land_repo_copy(s, skills_root, registry, now, overwrite=False)
-            unchanged.append(s.name)
-        else:
-            print(
-                f"[meiva skill update] '{s.name}': untracked dir {dest} shadows the repo "
-                f"source (content differs); not updated (`meiva skill register {s.name}` "
-                f"to keep yours).",
-                file=sys.stderr,
-            )
-        return
-
-    _update_tracked(
-        s,
-        skills_root,
-        registry,
-        now,
-        entry,
-        dest,
-        src_hash,
-        skip,
-        updated=updated,
-        unchanged=unchanged,
-        replaced=replaced,
-    )
-
-
-def _selected_sources(repo: Path, names: list[str] | None, *, home: Path) -> list[Source]:
-    """The repo-native sources to sync: all of them, or the named ones (unknown names warn)."""
-    sources = _repo_native_sources(repo, home=home)
+def _selected_sources(repo: Path, names: list[str] | None) -> list[Source]:
+    """The sources to sync: all of them, or the named ones (unknown names warn)."""
+    sources, _conflicts = iter_sources(repo)
     if names:
         wanted = set(names)
         sources = [s for s in sources if s.name in wanted]
-        missing = wanted - {s.name for s in sources}
-        for m in sorted(missing):
+        for missing in sorted(wanted - {s.name for s in sources}):
             print(
-                f"[meiva skill update] '{m}' is not a repo-native skill of this checkout "
-                f"(repo/plugin builtins are; a user install would be "
-                f"`meiva skill upgrade {m}`).",
+                f"[meiva skill update] '{missing}' is not a built-in skill of this checkout.",
                 file=sys.stderr,
             )
     return sources
 
 
-def _report_update(
-    skills_root: Path,
-    *,
-    landed: list[str],
-    updated: list[str],
-    unchanged: list[str],
-    replaced: list[str],
-    skipped: list[str],
-) -> int:
-    if skipped:
-        print(
-            f"[meiva skill update] {len(skipped)} channel-managed package(s) skipped — "
-            "`meiva packages refresh` owns their updates (see `meiva packages status`)."
-        )
-    for name in landed:
-        print(f"[meiva skill update] landed '{name}' -> {skills_root / name}")
-    for name in updated:
-        print(f"[meiva skill update] updated '{name}'")
-    for name in unchanged:
-        print(f"[meiva skill update] '{name}' up to date")
-    for note in replaced:
-        print(f"[meiva skill update] note: {note}")
-    print("  active on the next skill scan; no restart needed.")
-    return 0
-
-
 # meiva:note
-# `meiva skill update [name ...]` — bring repo-native skills (from this checkout) into the load
-# dir.
+# `meiva skill update [name ...]` — bring the checkout's built-in skills into the load dir.
 #
-# The explicit update for repo-native skills (R5 ruling: converge only lands missing copies, never
-# updates). Per package:
-#
-# - copy absent -> landed + tracked (origin=repo)
-# - copy matches source -> nothing to do
-# - copy matches registry content_hash (no local edits) -> updated to the source
-# - copy differs from the recorded hash -> converged to the source and reported (a differing
-#   local copy is never kept)
-# - user-origin residue of a repo skill (installed by hand from the project skill dirs before
-#   converge knew the source) -> adopted as repo when content matches, converged (and reported)
-#   otherwise
-#
-# `repo` is the checkout whose sources to sync from; `binding` says which home is the prod home and
-# whether a worktree checkout may sync into it.
+# Per skill: copy absent -> landed; copy matches the source -> up to date; copy differs -> replaced
+# with the source and reported (a differing local copy is never kept; subtrees a local adapter
+# protects with a `.preserved` marker ride along). `repo` is the checkout whose sources to sync
+# from; `binding` says which home is the prod home and whether a worktree checkout may sync into
+# it.
 def cmd_skill_update(
-    names: list[str] | None,
-    *,
-    config: ConfigBoot,
-    repo: Path,
-    binding: SourceBinding,
-    home: Path,
-    now: datetime,
+    names: list[str] | None, *, repo: Path, binding: SourceBinding, home: Path
 ) -> int:
     from base import paths
-    from base.packages.extensions import install_registry as reg
-    from cli.commands.extensions.skills_sync import assert_repo_source_bound
 
     try:
         assert_repo_source_bound(repo, home, binding)
@@ -566,120 +81,20 @@ def cmd_skill_update(
         print(f"[meiva skill update] {e}", file=sys.stderr)
         return 1
 
-    sources = _selected_sources(repo, names, home=home)
     skills_root = paths.skills_dir(home)
     skills_root.mkdir(parents=True, exist_ok=True)
-    stamp = now.isoformat(timespec="seconds")
-    landed: list[str] = []
-    updated: list[str] = []
-    unchanged: list[str] = []
-    replaced: list[str] = []
-    skipped: list[str] = []
-    with reg.mutate(home=home) as registry:
-        for s in sources:
-            _update_one(
-                s,
-                skills_root,
-                registry,
-                stamp,
-                config=config,
-                landed=landed,
-                updated=updated,
-                unchanged=unchanged,
-                replaced=replaced,
-                skipped=skipped,
-            )
-    return _report_update(
-        skills_root,
-        landed=landed,
-        updated=updated,
-        unchanged=unchanged,
-        replaced=replaced,
-        skipped=skipped,
-    )
-
-
-def cmd_skill_upgrade(
-    name: str, *, home: Path, now: datetime, user_home: Path, scratch: ScratchSpace
-) -> int:
-    """`meiva skill upgrade <name>` — re-fetch an installed skill package
-    from its recorded git source (a private skills repo and other user
-    installs).
-
-    A locally edited copy (content differs from what the last install/upgrade
-    wrote) is replaced, and the replacement is reported.
-    """
-    import shutil
-    import subprocess
-
-    from base import paths
-    from base.packages.extensions import install_registry
-
-    from ._pkg_source import TEMP_PREFIX, SourcePathNotFoundError, acquire_source
-
-    pkg = install_registry.get(name, home=home)
-    if pkg is None or pkg.type != "skill":
-        print(
-            f"[meiva skill upgrade] '{name}' is not an installed skill package "
-            f"(a repo-native skill updates via `meiva skill update {name}`).",
-            file=sys.stderr,
-        )
-        return 1
-    recorded = pkg.source
-    if recorded is None:
-        print(
-            f"[meiva skill upgrade] '{name}' has no recorded source "
-            f"(a hand-registered local skill is not updatable by design).",
-            file=sys.stderr,
-        )
-        return 1
-
-    dest = paths.skills_dir(home) / name
-    if dest.exists() and install_registry.copy_changed(dest, pkg.installed_hash):
-        print(
-            f"[meiva skill upgrade] note: '{name}' was modified locally; "
-            "replacing it with the fetched source."
-        )
-
-    # meiva:note
-    # `acquire_source` takes a value already placed; `pkg` keeps the recorded text, so the
-    # re-registration below does not migrate a legacy `~/...` row to an absolute path.
-    with scratch.make(prefix=TEMP_PREFIX) as staging:
-        try:
-            acquired = acquire_source(
-                install_registry.placed_source(recorded, user_home=user_home),
-                pkg.ref,
-                parent=staging,
-            )
-        except (subprocess.CalledProcessError, SourcePathNotFoundError) as e:
-            detail = (
-                stderr_text(e).strip() if isinstance(e, subprocess.CalledProcessError) else str(e)
-            )
-            print(f"[meiva skill upgrade] {detail}", file=sys.stderr)
-            return 1
-        pkg_dir = acquired.root / pkg.path if pkg.path else acquired.root
-        if not (pkg_dir / "SKILL.md").is_file():
-            print(
-                "[meiva skill upgrade] source no longer has SKILL.md at the package root; aborting.",
-                file=sys.stderr,
-            )
-            return 1
-        if dest.exists():
-            shutil.rmtree(dest)
-        if acquired.cloned is not None:
-            shutil.rmtree(pkg_dir / ".git", ignore_errors=True)
-            shutil.move(str(pkg_dir), str(dest))
-        else:
-            # A local-path source is read in place (never moved) — install's
-            # contract, which upgrade used to break: moving a local source
-            # relocated the user's own directory out from under them and
-            # deleted its .git. Copy, dropping VCS/venv residue like the clone
-            # path does.
-            shutil.copytree(pkg_dir, dest, ignore=shutil.ignore_patterns(".git", ".venv"))
-
-        pkg.updated_at = now.isoformat(timespec="seconds")
-        pkg.installed_hash = install_registry.tree_hash(dest)
-        install_registry.register(pkg, home=home)
-        print(f"[meiva skill upgrade] re-fetched '{name}' from {pkg.source}.")
-        print("  active on the next skill scan; no restart needed.")
-        return 0
+    for s in _selected_sources(repo, names):
+        dest = skills_root / s.name
+        if not dest.exists():
+            copy_tree(s.src, dest)
+            print(f"[meiva skill update] landed '{s.name}' -> {dest}")
+            continue
+        skip = preserved_subpaths(dest)
+        if tree_hash(dest, skip_subtrees=skip) == tree_hash(s.src):
+            print(f"[meiva skill update] '{s.name}' up to date")
+            continue
+        differs = differing_paths(dest, s.src, skip_subtrees=skip)
+        copy_tree(s.src, dest)
+        print(f"[meiva skill update] updated '{s.name}' (local copy differed: {differs})")
+    print("  active on the next skill scan; no restart needed.")
+    return 0

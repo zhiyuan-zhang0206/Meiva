@@ -371,28 +371,6 @@ repos:
         language: system
         stages: [manual]
 
-      # Ban bare `meiva.x.y = ...` / setattr monkey-patching in plugins — SDK wraps
-      # go through `meiva.extend.wrap` so the stack stays introspectable + reversible.
-      # Deliberate exceptions use an inline `# wrap-ok: <reason>`; see
-      # scripts/lint/plugins/no_plugin_wrap.py header; the entry is no_plugin_wrap_cli.py.
-      - id: lint-no-plugin-wrap
-        name: lint no plugin wrap (force meiva.extend.wrap)
-        entry: .venv/bin/python scripts/lint/plugins/no_plugin_wrap_cli.py --only
-        language: system
-        stages: [manual]
-        types: [python]
-
-      # Hook modules (agent/hooks/, agent_runtime.py faces, any module defining a `Hook`
-      # subclass) may not import `meiva`: hooks run in the agent host and operate on the graph
-      # state they are handed. No exemption; the entry reads the roles, the rule decides; see
-      # scripts/lint/docs/no-meiva-in-hooks.meiva.okf.md.
-      - id: lint-no-meiva-in-hooks
-        name: lint hook modules (no `import meiva`)
-        entry: .venv/bin/python scripts/lint/plugins/no_meiva_in_hooks_cli.py --only
-        language: system
-        stages: [manual]
-        types: [python]
-
       # Agent-visible docstring lint — docstrings in meiva/*.py + plugin namespace
       # modules + plugin.py wrap targets are spliced into the LLM system prompt
       # and must be all English with no framework impl-details. Rules and the

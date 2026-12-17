@@ -52,8 +52,6 @@ from base.lm.provider_api import (
 )
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.extensions import install_registry
-from base.packages.extensions.install_registry import InstalledPackage
 from base.packages.plugins.extensions import EMPTY
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
@@ -164,10 +162,6 @@ def _install(root: Path, name: str, desc: str = "", *, skills: Path) -> None:
     (root / name / "SKILL.md").write_text(
         f"---\nname: {name}\ndescription: {desc or name + ' desc'}\n---\n\nBODY\n",
         encoding="utf-8",
-    )
-    group = root.relative_to(skills).parts
-    install_registry.register(
-        InstalledPackage(name=group[0] if group else name, type="skill"), home=meiva_home()
     )
 
 

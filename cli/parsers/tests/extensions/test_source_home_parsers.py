@@ -13,11 +13,11 @@ import pytest
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 
-_VERBS = ("mcp install", "skill install", "skill scan")
+_VERBS = ("skill scan",)
 
 
 # meiva:note
-# Every verb that takes a package source answers a `~account` spelling the same way: a line on
+# Every verb that takes a skill path answers a `~account` spelling the same way: a line on
 # stderr and exit 1, never an expansion through the password database.
 @pytest.mark.parametrize("verb", _VERBS)
 def test_another_users_home_in_the_source_is_refused(

@@ -1,2 +1,0 @@
-[uses]
-"test_install_registry.py" = ["_mutator_child.py"]

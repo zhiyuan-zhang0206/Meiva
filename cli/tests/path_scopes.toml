@@ -6,27 +6,21 @@
     "test_logs_rotate.py",
     "test_main_dispatch.py",
     "test_main_log_init.py",
-    "test_plugin_scaffold.py",
     "test_pty_commands.py",
 ]
 "base.host.db_authority.tests.generation" = ["."]
 "base.paths.tests.homes" = ["."]
-"base.log.tests.log_records" = [
-    "test_plugin_scaffold.py",
-]
 "meiva.tests.fixtures.sdk" = [
     "bootstrap/test_checkout_guard.py",
     "bootstrap/test_dotenv_boot_launcher_context_cli.py",
     "extensions/test_memory_cmd.py",
     "extensions/test_mirror_profile.py",
     "extensions/test_settings_failure.py",
-    "extensions/test_skill_install.py",
     "test_cli_groups.py",
     "test_lite_verbs.py",
     "test_logs_rotate.py",
     "test_main_dispatch.py",
     "test_main_log_init.py",
     "test_main_telemetry_exit.py",
-    "test_plugin_scaffold.py",
     "test_pty_commands.py",
 ]

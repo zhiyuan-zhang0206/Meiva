@@ -88,9 +88,6 @@ REPO_BLOCKING_HELPERS = {
     "publish_agent_updated_sync",
     "process_provider_keys",
     "write_fields",
-    # the cross-process registry lock (blocks the calling thread while another
-    # process holds it; the gateway reaches it from a sync handler)
-    "mutate",
     # sync ops (subprocess / .env)
     # process / session backends
     "kill_session",

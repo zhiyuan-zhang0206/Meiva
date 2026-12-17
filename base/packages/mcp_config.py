@@ -11,7 +11,7 @@ from base.host.remote_hosts import has_remote_hosts
 from base.host.runtime_interpreter import external_plugin_read_root
 from base.host.system.hostport import Host
 from base.host.system.probes import display_available
-from base.paths import computer_mcp_socket, mcps_dir, repo_root
+from base.paths import computer_mcp_socket, repo_root
 
 
 def _is_object_dict(value: object) -> TypeGuard[dict[object, object]]:
@@ -186,43 +186,13 @@ def builtin_mcp_paths() -> list[Path]:
     return paths
 
 
-def _installed_mcp_paths(*, home: Path) -> list[Path]:
-    from base.packages.extensions.install_registry import installed_mcp_names
-
-    root = mcps_dir(home)
-    if not root.is_dir():
-        return []
-    paths: list[Path] = []
-    for name in sorted(installed_mcp_names(home=home)):
-        mcp_json = root / name / ".mcp.json"
-        if mcp_json.is_file():
-            paths.append(mcp_json)
-    return paths
-
-
-# meiva:link meiva/mcps/docs/mcps.md
-def installed_mcp_dir(name: str, *, home: Path) -> Path | None:
-    from base.packages.extensions.install_registry import installed_mcp_names
-
-    if name not in installed_mcp_names(home=home):
-        return None
-    if name in read_servers(machine_config_path(home=home)):
-        return None
-    d = mcps_dir(home) / name
-    return d if (d / ".mcp.json").is_file() else None
-
-
 # meiva:note
 # Resolves the working directory for spawning `name`'s server by layer: machine and
-# plugin entries return `None` (third-party command line), installed MCPs return
-# `$MEIVA_HOME/mcps/<name>/` (package venv), and built-in MCPs return `repo_root()`.
+# plugin entries return `None` (third-party command line), and built-in MCPs return `repo_root()`.
 # meiva:link meiva/mcps/docs/mcps.md
 def server_cwd(name: str, *, home: Path) -> Path | None:
     if name in read_servers(machine_config_path(home=home)):
         return None
-    installed = installed_mcp_dir(name, home=home)
-    if installed is not None:
-        return installed
     for path in plugin_config_paths(home=home):
         if name in read_servers(path):
             return None
@@ -250,7 +220,7 @@ def plugin_config_paths(*, home: Path) -> list[Path]:
 
 # meiva:note
 # Merges MCP server declarations in layer order (`meiva_builtins/mcps/` < plugin
-# `.mcp.json` < installed `$MEIVA_HOME/mcps/` < `$MEIVA_HOME/mcp.json`) and filters out
+# `.mcp.json` < `$MEIVA_HOME/mcp.json`) and filters out
 # servers disabled in `mcp_enabled.json` unless `include_disabled=True`.
 # meiva:link meiva/mcps/docs/mcps.md
 def load_mcp_config(*, include_disabled: bool = False, home: Path) -> dict[str, dict[str, object]]:
@@ -258,8 +228,6 @@ def load_mcp_config(*, include_disabled: bool = False, home: Path) -> dict[str, 
     for path in builtin_mcp_paths():
         merged.update(read_servers(path))
     for path in plugin_config_paths(home=home):
-        merged.update(read_servers(path))
-    for path in _installed_mcp_paths(home=home):
         merged.update(read_servers(path))
     merged.update(read_servers(machine_config_path(home=home)))
     if include_disabled:

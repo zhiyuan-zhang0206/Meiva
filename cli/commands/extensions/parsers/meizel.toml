@@ -1,4 +1,4 @@
-exports = ["mcp.py", "packages.py", "plugins.py"]
+exports = ["mcp.py", "skill.py"]
 
 [purity]
 "__init__.py" = "strict"

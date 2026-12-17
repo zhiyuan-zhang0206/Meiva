@@ -86,13 +86,6 @@ def run_dir(home: Path) -> Path:
     return home / "run"
 
 
-def install_registry_path(home: Path) -> Path:
-    """Install registry file (`<home>/installed.json`) — records externally
-    installed packages and their enable state. Pure: the path only; the
-    registry module decides read/write."""
-    return home / "installed.json"
-
-
 def plugins_dir(*, home: Path) -> Path:
     """External plugin directory (~/.meiva/plugins/); create if missing."""
     target = _root(home) / "plugins"
@@ -219,18 +212,9 @@ def gateway_memory_dir(*, roles: frozenset[str], home: Path) -> Path:
 
 def skills_dir(home: Path) -> Path:
     """Per-unit skill load dir (`<home>/skills`) — the single directory the
-    skill scanner reads; repo + plugin skills are converged into it. Pure: a
+    skill scanner reads; repo + built-in feature skills are converged into it. Pure: a
     writer creates it."""
     return home / "skills"
-
-
-def mcps_dir(home: Path) -> Path:
-    """Per-unit installed-MCP load dir (`<home>/mcps`) — where `meiva mcp install`
-    lands each installed MCP package (`<name>/` holding its own `.mcp.json` +
-    `pyproject.toml` + `.venv`). The MCP config loader scans each `<name>/.mcp.json`
-    here as its installed layer, gated by the install registry; built-in MCPs stay in
-    the repo's `<repo>/meiva_builtins/mcps/`. Symmetric with `skills_dir(home)` / `plugins_dir()`."""
-    return home / "mcps"
 
 
 # meiva:note

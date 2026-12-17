@@ -1,4 +1,4 @@
-exports = ["activation.py", "config_face.py", "config_registration.py", "config_view.py", "contributions.py", "data_registry.py", "enable_config.py", "extensions.py", "flags.py", "gate.py", "load_report.py", "loading", "manifest.py", "mcp_enabled.py", "plugin_errors.py", "pyproject_mirror.py", "surface", "tests"]
+exports = ["activation.py", "config_face.py", "config_registration.py", "config_view.py", "contributions.py", "data_registry.py", "enable_config.py", "extensions.py", "flags.py", "gate.py", "load_report.py", "loading", "manifest.py", "mcp_enabled.py", "plugin_errors.py", "surface", "tests"]
 
 [uses]
 "__init__.py" = ["plugin_errors.py"]
@@ -13,8 +13,7 @@ exports = ["activation.py", "config_face.py", "config_registration.py", "config_
 "gate.py" = ["extensions.py", "manifest.py"]
 "loading" = ["config_face.py", "enable_config.py", "extensions.py", "gate.py", "load_report.py", "manifest.py"]
 "manifest.py" = ["surface"]
-"pyproject_mirror.py" = ["manifest.py"]
-"tests" = ["config_registration.py", "config_view.py", "enable_config.py", "extensions.py", "flags.py", "gate.py", "load_report.py", "loading", "manifest.py", "mcp_enabled.py", "plugin_errors.py", "pyproject_mirror.py"]
+"tests" = ["config_registration.py", "config_view.py", "enable_config.py", "extensions.py", "flags.py", "gate.py", "load_report.py", "loading", "manifest.py", "mcp_enabled.py", "plugin_errors.py"]
 
 [external]
 "config_face.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"

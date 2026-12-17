@@ -28,8 +28,6 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.config.tests.configuration import defaults, fixture_slices
-from base.packages.extensions import install_registry
-from base.packages.extensions.install_registry import InstalledPackage
 from base.packages.skills.tree import Skill, identifier
 from base.paths import meiva_home, skills_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
@@ -246,7 +244,6 @@ def test_note_skips_a_skill_whose_body_cannot_be_read(tmp_path: Path) -> None:
 def _install_skill(name: str, description: str, body: str) -> None:
     root = skills_dir(meiva_home())
     write_skill(root, name, name, description, body=body)
-    install_registry.register(InstalledPackage(name=name, type="skill"), home=meiva_home())
 
 
 def _clock() -> Clock:

@@ -16,7 +16,6 @@ from scripts.lint.diagnostics import (
     loguru_format,
     time_bomb,
 )
-from scripts.lint.plugins import no_meiva_in_hooks_cli
 from scripts.rules.owners import clock_lattice_cli
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -37,7 +36,6 @@ _FRAMEWORK_DIRS = framework_dirs(roles_at(_REPO_ROOT))
     "scan_dirs",
     [
         clock_lattice_cli.scan_dirs_of(Path(__file__).resolve().parents[3]),
-        no_meiva_in_hooks_cli.SCAN_DIRS,
         no_terminated_writes.SCAN_DIRS,
         hermetic_transactions.SCAN_DIRS,
         logger_add_diagnose.SCAN_DIRS,

@@ -1,5 +1,5 @@
 """`base.packages.plugins.manifest` unit tests — manifest validation, range algebra,
-pyproject mirror check (the S1–S2 contract layer, an earlier task).
+the S1–S2 contract layer, an earlier task.
 
 Spec: `docs/conventions/extensions/plugin-spec-v2.md`.
 """
@@ -12,7 +12,6 @@ import pytest
 
 from base.host.git.host_version_plan import parse_version
 from base.packages.plugins import manifest as pm
-from base.packages.plugins import pyproject_mirror as mirror
 from base.packages.plugins.manifest import ManifestError
 
 ENVIRON = dict(os.environ)
@@ -252,123 +251,6 @@ def test_check_host_engine_refuses_prerelease_without_explicit_opt_in() -> None:
     assert pm.check_host_engine(m, "1.2.3-alpha") == []
 
 
-# ── pyproject mirror ───────────────────────────────────────────────────
-
-
-def _mirror(declared: str | None, py: str | None) -> list[str]:
-    m = _deps({"x": declared} if declared is not None else None)
-    specs = {"x": py} if py is not None else {}
-    return mirror.check_python_packages(m, specs)
-
-
-def test_mirror_ok() -> None:
-    assert _mirror(">=1.27,<2", ">=1.27,<2.0.0") == []
-    assert _mirror(">=1.27,<2", ">=1.30,<2.0") == []
-    assert _mirror(">=1.27,<2", "==1.28.1") == []
-    assert _mirror(">=1.27,<2", "==1.28.*") == []
-    assert _mirror(">=1.27,<2", "~=1.27") == []
-    assert _mirror(">=1.27,<2", ">1.27,<2") == []
-    assert _mirror("<=1.28", "<1.28") == []
-
-
-def test_mirror_unbounded_pyproject_is_1198_shape() -> None:
-    errors = _mirror(">=1.27,<2", ">=1.27.0")
-    assert len(errors) == 1
-    assert "#1198" in errors[0]
-
-
-def test_mirror_reaches_below() -> None:
-    errors = _mirror(">=1.27,<2", ">=1.20,<2")
-    assert len(errors) == 1
-    assert "reaches below" in errors[0]
-
-
-def test_mirror_reaches_above() -> None:
-    errors = _mirror(">=1.27,<2", ">=1.27,<3")
-    assert len(errors) == 1
-    assert "reaches above" in errors[0]
-
-
-def test_mirror_exclusive_boundary() -> None:
-    # py includes the boundary version the declared range excludes
-    assert _mirror(">1.27,<2", ">=1.27,<2") != []
-    assert _mirror("<1.28", "<=1.28") != []
-    # py stricter at the same boundary is fine
-    assert _mirror(">=1.27,<2", ">1.27,<2") == []
-
-
-def test_mirror_missing_sides() -> None:
-    m = _deps({"x": ">=1,<2"})
-    assert mirror.check_python_packages(m, {}) != []  # declared but absent from pyproject
-    m2 = _deps(None)
-    errors = mirror.check_python_packages(m2, {"y": ">=1,<2"})
-    assert errors == []
-    assert mirror.check_python_packages(m2, {}) == []
-
-
-def test_mirror_py_lower_but_declared_unbounded_below() -> None:
-    errors = _mirror("<2", ">=1.27,<2")
-    assert len(errors) == 1
-    assert "constrains the lower end" in errors[0]
-
-
-# ── pyproject dependency extraction ────────────────────────────────────
-
-
-def _write_pyproject(tmp_path: Path, deps: list[str]) -> Path:
-    body = "\n".join(f'"{d}",' for d in deps)
-    (tmp_path / "pyproject.toml").write_text(
-        f'[project]\nname = "x"\nversion = "0.0.0"\ndependencies = [\n{body}\n]\n',
-        encoding="utf-8",
-    )
-    return tmp_path
-
-
-def test_pyproject_dependency_specs(tmp_path: Path) -> None:
-    specs = mirror.pyproject_dependency_specs(
-        _write_pyproject(
-            tmp_path,
-            [
-                "mcp>=1.27,<2.0.0",
-                "requests[security]~=2.32",
-                "pinned==1.2.3",
-                "wild==1.28.*",
-                "bare",
-            ],
-        )
-    )
-    assert specs == {
-        "mcp": ">=1.27,<2.0.0",
-        "requests": "~=2.32",
-        "pinned": "==1.2.3",
-        "wild": "==1.28.*",
-        "bare": "",
-    }
-
-
-def test_pyproject_extras_with_space(tmp_path: Path) -> None:
-    specs = mirror.pyproject_dependency_specs(_write_pyproject(tmp_path, ["mcp [cli] >=1.27,<2"]))
-    assert specs == {"mcp": ">=1.27,<2"}
-
-
-def test_pyproject_rejects_unmirrorable(tmp_path: Path) -> None:
-    with pytest.raises(ManifestError, match="direct-URL"):
-        mirror.pyproject_dependency_specs(_write_pyproject(tmp_path, ["x @ git+https://x/y"]))
-    with pytest.raises(ManifestError, match="environment marker"):
-        mirror.pyproject_dependency_specs(
-            _write_pyproject(tmp_path, ["x>=1; python_version > '3.12'"])
-        )
-    with pytest.raises(ManifestError, match="unsupported clause"):
-        mirror.pyproject_dependency_specs(_write_pyproject(tmp_path, ["x!=1.0"]))
-    with pytest.raises(ManifestError, match="duplicate"):
-        mirror.pyproject_dependency_specs(_write_pyproject(tmp_path, ["x>=1,<2", "x>=1,<3"]))
-
-
-def test_pyproject_missing(tmp_path: Path) -> None:
-    with pytest.raises(ManifestError, match=r"no pyproject\.toml"):
-        mirror.pyproject_dependency_specs(tmp_path)
-
-
 # ── load_manifest ──────────────────────────────────────────────────────
 
 
@@ -410,23 +292,6 @@ def test_load_manifest_roundtrip(tmp_path: Path) -> None:
     assert m is not None
     assert m.name == "acme"
     assert m.dependencies.python_packages == {"mcp": ">=1.27,<2"}
-
-
-def test_mirror_declared_lower_py_none() -> None:
-    errors = _mirror(">=1.27,<=2", "<2")
-    assert len(errors) == 1
-    assert "no lower bound" in errors[0]
-
-
-def test_mirror_tilde_patch_level() -> None:
-    assert _mirror(">=1.27,<1.28", "~=1.27.3") == []
-    assert _mirror(">=1.27,<1.28", "~=1.27") != []  # ~=1.27 allows up to 2.0
-
-
-def test_pyproject_wildcard_major_only(tmp_path: Path) -> None:
-    specs = mirror.pyproject_dependency_specs(_write_pyproject(tmp_path, ["x==1.*"]))
-    assert specs == {"x": "==1.*"}
-    assert _mirror(">=1.0,<2", "==1.*") == []
 
 
 # ── requires_commit (the exactness layer, design §5.5) ──────────────────
