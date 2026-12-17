@@ -28,9 +28,12 @@ rather than duplicate.
 2. **The host routes.** The host authorizes every call and resolves which node owns the agent
    and at which placement generation, relaying to the owner where needed. A route addressed by
    agent alone works for every agent kind: placed on this node, placed on a peer, a hidden
-   worker, or an External MCP agent. A caller may still pin a generation when acting on a newer
-   placement would be wrong, as an open Chat view does. The host then refuses a stale pin rather
-   than retrying it.
+   worker, or an External MCP agent. The placement generation is the host's internal fact: an
+   operator selects an agent by UUID or alias and a turn by inbox id, never by generation. Where
+   the host must not act on a turn from a superseded placement, it checks that itself and
+   answers a clear refusal. Only the web UI's open Chat view still pins the generation it shows,
+   so it never acts on a newer placement than the one on screen; the host refuses a stale pin
+   rather than retrying it.
 3. **Clients are front ends.** A client parses arguments, loads its host-local credential, may
    supply idempotency keys, and formats output. It performs no roster or placement lookups,
    generation resolution or cross-host decisions, and it does not reimplement host business
@@ -38,6 +41,8 @@ rather than duplicate.
 4. **Caller identity is explicit at the service.** Whether a call comes from an operator or an
    agent is explicit in the call that reaches the service (the operator principal or the agent's
    process-scoped SDK subject). A transport never infers it from which socket or port it used.
+   This is the rule for new and changed operations; existing ones converge on it as they are
+   touched.
 
 ## Alternatives rejected
 
@@ -52,7 +57,13 @@ rather than duplicate.
 ## Consequences
 
 - Questions, answers and steps use the same agent-addressed route as timeline and send
-  (`interactions/current_placement.py`), so the CLI lookup is gone. New per-agent operator
+  (`interactions/current_placement.py`), so the CLI lookup is gone. `reconcile`, `settle` and
+  `cancel` take the turn's inbox id without a generation; the host uses the current committed
+  placement and refuses a turn claimed under a superseded one. Whether the host needs
+  placement generations internally at all is a separate topology question, not decided here.
+- Operator routes take an agent by UUID or number, and the host resolves the number
+  (`interactions/agent_ref.py`). The CLI's alias lookup (`/api/agents/aliases/{n}`) and the
+  `aliases` pin in its connection file are deleted; a lookup is not a front-end step. New per-agent operator
   capabilities, such as agent labels, reuse that route instead of adding client lookups.
 - When a peer refuses a forwarded generation-less call because the directory's generation went
   stale, the host refreshes its directory and asks once more. The refusal happens before

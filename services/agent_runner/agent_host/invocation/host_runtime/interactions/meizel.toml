@@ -1,7 +1,8 @@
-exports = ["activity.py", "current_placement.py", "external_http.py", "external_mcp_bridge.py", "file_routes.py", "host_shells.py", "mcp_ops", "operator_contracts.py", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides.py", "sdk_contracts.py", "settle_route.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
+exports = ["activity.py", "agent_ref.py", "current_placement.py", "external_http.py", "external_mcp_bridge.py", "file_routes.py", "host_shells.py", "mcp_ops", "operator_contracts.py", "prior_timeline.py", "questions.py", "quote_admission.py", "runtime_overrides.py", "sdk_contracts.py", "settle_route.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
 
 [uses]
 "activity.py" = ["runtime_overrides.py", "usage_ledger.py"]
+"agent_ref.py" = ["operator_contracts.py"]
 "current_placement.py" = ["external_http.py", "operator_contracts.py"]
 "external_host_state.py" = ["external_http.py", "quote_admission.py"]
 "external_http.py" = ["operator_contracts.py", "quote_admission.py"]
@@ -14,7 +15,7 @@ exports = ["activity.py", "current_placement.py", "external_http.py", "external_
 "settle_route.py" = ["operator_contracts.py", "timeline_turn.py"]
 "steps.py" = ["operator_contracts.py"]
 "timeline_turn.py" = ["operator_contracts.py"]
-"tests" = ["activity.py", "external_http.py", "external_mcp_bridge.py", "linked_reply.py", "quote_admission.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
+"tests" = ["activity.py", "agent_ref.py", "external_http.py", "external_mcp_bridge.py", "linked_reply.py", "quote_admission.py", "steps.py", "timeline_turn.py", "usage_ledger.py"]
 "usage_ledger.py" = ["operator_contracts.py"]
 
 [purity]

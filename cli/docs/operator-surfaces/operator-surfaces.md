@@ -3,7 +3,7 @@
 ## Agent and context commands
 
 - `meiva agents ls/timeline/send`: `ls [--query Q] [--limit N]` prints the agents the Node
-  gateway knows as `alias / uuid / node / harness / generation` columns, filtered by a
+  gateway knows as `alias / uuid / node / harness` columns, filtered by a
   case-insensitive substring of those columns. `timeline ID [--limit N] [--after-id ID]` reads
   the agent's recent conversation as JSON; `--after-id` is the exclusive inbox cursor from a prior
   page. `send ID TEXT` delivers operator chat (`--source user`, the only provenance the gateway
@@ -12,13 +12,16 @@
   recover the original delivery instead of sending twice.
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
   local Agent Host runtime for subsequent turns (`--clear` restores the birth configuration), and
-  `meiva agents reconcile` records turn reconciliation on the local Agent Host.
+  `meiva agents reconcile` / `meiva agents settle` resolve a quarantined turn on the local Agent
+  Host. Both select the turn by agent and `--inbox-id` alone; the host uses the agent's current
+  placement and refuses a turn from a superseded one. No CLI verb takes a placement generation,
+  and `ls`, `timeline` and the `send` receipt print none.
 - `meiva agents questions ID` / `meiva agents answer ID`: both send only the agent's UUID. The
   host finds where the agent lives (this node, another node through its operator relay, or the
   External MCP bridge) and its current placement generation; the CLI reads no roster. An agent
-  no node hosts is the gateway's `404`. The gateway settles all of an agent's
-  open questions in one submission, so `answer` takes one `--answer ID=TEXT` (a numbered reply) or
-  `--skip ID` for every open question of that agent, or `--skip-all`, and posts them with the open
+  no node hosts is the gateway's `404`; `503` means a peer that may host it did not answer. The
+  gateway settles all of an agent's open questions in one submission, so `answer` takes one
+  `--answer ID=TEXT` (a numbered reply) or `--skip ID` for every open question of that agent, or `--skip-all`, and posts them with the open
   set it just read; a partial cover exits 1 without posting, and a changed set (409) prints the
   latest ids and exits 1 with nothing settled. A new submission prints its `--operation-key KEY`
   (a `node-send-v2:` operator key); repeat it with that key to retry.
@@ -45,11 +48,12 @@ current host, so the connection need not follow the agent.
 
 The client reads the Node gateway bearer from the specified regular file with
 mode `0600`. Off-host gateways require HTTPS with a certificate the client
-trusts. The gateway resolves an imported Agent number using the Host's
-verified conversion manifest. Existing connection files may retain an optional
-`aliases` map as a consistency check. A disagreement with the gateway fails
-before the request reaches the Agent. Use a UUID to address an Agent whose
-number is absent from the verified manifest.
+trusts. Every verb takes an agent by number or UUID and sends it as typed; the
+host resolves a number (an imported Agent number through the Host's verified
+conversion manifest) and answers `404` for one it does not list. Use a UUID to
+address an Agent whose number is absent from the manifest. Connection files
+carry only `url` and `token_file`; the former `aliases` map is gone and a file
+that still has it is refused.
 
 ```bash
 meiva agents --node-config /absolute/path/to/connection.json ls

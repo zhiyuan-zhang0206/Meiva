@@ -32,7 +32,6 @@ async def settle_route(
             turns,
             agent,
             int(query.inbox_id),
-            generation=query.generation,
             dry_run=query.dry_run,
         )
     except HostTurnNotFoundError:
@@ -63,6 +62,16 @@ async def reconcile_route(
 ) -> JSONAnswer:
     query = OperatorReconcileTurn.model_validate_json(body)
     agent = require_agent(query.agent)
+    generation = await asyncio.to_thread(_current_generation, turns, agent)
     return await reconcile_operator_turn(
-        turns, agents[agent], agent, operator, query, prove=prove, interrupt=interrupt
+        turns, agents[agent], agent, operator, query, generation, prove=prove, interrupt=interrupt
     )
+
+
+# meiva:note
+# The operator names a turn by agent and inbox id only. The host reads the agent's current
+# committed placement generation itself; a turn claimed under a superseded placement is refused
+# here (409) rather than asking the operator for a generation.
+def _current_generation(turns: HostTurnExecutor, agent: UUID) -> int:
+    with turns.writes.local_turn_transaction(agent, write=False) as (_, state):
+        return state.placement.generation

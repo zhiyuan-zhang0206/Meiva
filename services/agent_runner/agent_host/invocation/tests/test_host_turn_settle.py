@@ -26,7 +26,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
-    HostTurnGenerationMismatchError,
     HostTurnNotFoundError,
 )
 from services.agent_runner.agent_host.invocation.host_turn_settle import settle_unresolved
@@ -86,15 +85,15 @@ async def test_settle_unresolved_frees_a_generation_zero_agent(tmp_path: Path) -
     assert stuck.generation == 0
     queued = writes.accept(_inbound("queued behind the stuck turn")).receipt
 
-    preview = settle_unresolved(turns, AGENT, stuck.inbox_id, generation=0, dry_run=True)
+    preview = settle_unresolved(turns, AGENT, stuck.inbox_id, dry_run=True)
     assert preview.status is HostTurnStatus.FAILED
     assert turns.read(AGENT, stuck.inbox_id) == stuck
 
-    settled = settle_unresolved(turns, AGENT, stuck.inbox_id, generation=0)
+    settled = settle_unresolved(turns, AGENT, stuck.inbox_id)
     assert settled.status is HostTurnStatus.FAILED
     assert settled.failure_reason is HostTurnFailure.INTERRUPTED
     with pytest.raises(LookupError):
-        _ = settle_unresolved(turns, AGENT, stuck.inbox_id, generation=0)
+        _ = settle_unresolved(turns, AGENT, stuck.inbox_id)
 
     claimed: list[int] = []
 
@@ -107,17 +106,15 @@ async def test_settle_unresolved_frees_a_generation_zero_agent(tmp_path: Path) -
     assert claimed == [queued.inbox_id]
 
 
-async def test_settle_unresolved_rejects_wrong_generation_and_unknown_turn(
+async def test_settle_unresolved_rejects_an_unknown_turn(
     tmp_path: Path,
 ) -> None:
     writes = _host(tmp_path.resolve())
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     turns, stuck = await _uncertain_turn(writes)
-    with pytest.raises(HostTurnGenerationMismatchError):
-        _ = settle_unresolved(turns, AGENT, stuck.inbox_id, generation=7)
     with pytest.raises(HostTurnNotFoundError):
-        _ = settle_unresolved(turns, AGENT, stuck.inbox_id + 50, generation=0)
+        _ = settle_unresolved(turns, AGENT, stuck.inbox_id + 50)
     assert turns.read(AGENT, stuck.inbox_id) == stuck
 
 

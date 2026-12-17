@@ -684,6 +684,10 @@ async def _assert_ui_questions_and_displays(
 ) -> None:
     qs = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions?generation=0")
     qid = _ROWS.validate_python(qs["open"])[0]["id"]
+    # Addressed by agent alone (the CLI's shape), an External MCP agent answers from the bridge.
+    assert await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions") == qs
+    unscoped_steps = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/steps")
+    assert unscoped_steps["steps"] == []
     assert isinstance(qid, int)
     ans_path = f"/api/agents/{ext_uuid}/questions/answers?generation=0"
     for status_code, op_key, target_id in ((200, "ans-1", qid), (409, "ans-2", 999999)):

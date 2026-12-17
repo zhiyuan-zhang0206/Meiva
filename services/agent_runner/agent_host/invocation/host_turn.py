@@ -290,9 +290,14 @@ class HostTurnExecutor:
         agent: UUID,
         inbox_id: int,
         *,
-        generation: int,
+        generation: int | None = None,
         authorize: HostScopeCheck | None = None,
     ) -> HostTurnRecord:
+        """Cancel one turn; `generation`, when a caller pins one, must still be the current one.
+
+        Without a pin the turn must belong to the current placement: a turn claimed under a
+        superseded placement is refused rather than asking the caller for a generation.
+        """
         with self.writes.local_turn_transaction(agent, write=True, authorize=authorize) as (
             conn,
             state,
@@ -303,8 +308,9 @@ class HostTurnExecutor:
             if record is None:
                 raise HostTurnNotFoundError("host turn has no matching claim")
             _validate_claim(conn, agent, record, current_generation=state.placement.generation)
-            if generation != record.generation or generation != state.placement.generation:
-                raise HostTurnGenerationMismatchError("host turn belongs to another generation")
+            current = state.placement.generation
+            if record.generation != current or generation not in (None, current):
+                raise HostTurnGenerationMismatchError("host turn belongs to a superseded placement")
             foreground = _foreground_claim(conn, record)
             already_requested = foreground.cancel_requested
             foreground = record_cancel_request(conn, foreground)

@@ -280,7 +280,6 @@ async def test_local_routes_and_status_routes_serve_host_local_only(tmp_path: Pa
         "activity",
         "history",
         "background",
-        "resolve-alias",
         "questions",
         "answer_questions",
         "steps",

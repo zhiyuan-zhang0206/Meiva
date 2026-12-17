@@ -19,22 +19,20 @@ from uuid import UUID
 
 from base.agents.incarnation.identity import parse_agent_uuid
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
-from ..peer.operator_relay import placement_scope
+from ..peer.operator_relay import NOT_HOSTED_HERE, ApplyOperator, placement_scope
 from ..peer.operator_wire import OperatorAction
 from .external_http import ExternalHttpBridge, handle_external_http_action
 from .operator_contracts import OperatorAgentTarget, operator_json
 
 type JSONAnswer = tuple[int, bytes, str]
 type Forward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAnswer | None]]
-type Apply = Callable[[OperatorAction, UUID, int, bytes, HostScopeCheck], Awaitable[JSONAnswer]]
 
 
 @dataclass(frozen=True, slots=True)
 class CurrentPlacement:
     writes: HostLocalWrites
-    apply: Apply
+    apply: ApplyOperator
     require_agent: Callable[[UUID], UUID]
     external_bridge: ExternalHttpBridge | None
     forward: Forward | None
@@ -65,7 +63,7 @@ class CurrentPlacement:
         )
         current = [p.generation for p in placements if p.host_node == local]
         if not current:
-            return operator_json(404, {"error": "agent is not hosted on this node"})
+            return operator_json(404, {"error": NOT_HOSTED_HERE})
         generation = current[0]
         return await self.apply(
             action, agent, generation, raw, placement_scope(local, local, generation)

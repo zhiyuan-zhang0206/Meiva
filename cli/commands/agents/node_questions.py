@@ -6,25 +6,22 @@
 # agent's open set, requires every one to be answered or skipped once, and posts the set it just
 # read. A changed set is the gateway's 409: nothing is settled and the open ids are printed.
 #
-# Both verbs address the agent by UUID alone. The host finds where it lives (this node, another
-# node through its operator relay, or the External MCP bridge) and its current placement
-# generation; the CLI reads no roster.
+# Both verbs address the agent by the UUID or number the operator typed. The host resolves the
+# number and finds where the agent lives (this node, another node through its operator relay, or
+# the External MCP bridge); the CLI reads no roster.
 # meiva:link cli/docs/operator-surfaces/operator-surfaces.md
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, JsonValue
 
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
+from base.api_contracts.idempotency import node_operation_key
 from base.api_contracts.question import parse_question, question_instructions
-
-type ResolveAgent = Callable[[httpx.Client, int | UUID], UUID]
 
 _AGENTS = "/api/agents"
 
@@ -59,13 +56,13 @@ class _Conflict(BaseModel):
     code: str | None = None
 
 
-def _open_questions(client: httpx.Client, agent: UUID) -> list[_Question]:
+def _open_questions(client: httpx.Client, agent: int | UUID) -> list[_Question]:
     response = client.get(f"{_AGENTS}/{agent}/questions").raise_for_status()
     return _Open.model_validate_json(response.content).open
 
 
-def print_questions(client: httpx.Client, resolve: ResolveAgent, opts: QuestionsOptions) -> None:
-    agent = resolve(client, opts.agent_id)
+def print_questions(client: httpx.Client, opts: QuestionsOptions) -> None:
+    agent = opts.agent_id
     questions = _open_questions(client, agent)
     if not questions:
         print("No open questions.")
@@ -104,8 +101,8 @@ def _results(opts: AnswerOptions, open_ids: list[int]) -> list[dict[str, JsonVal
     return replies + [{"id": question_id, "skip": True} for question_id in skips]
 
 
-def answer_questions(client: httpx.Client, resolve: ResolveAgent, opts: AnswerOptions) -> int:
-    agent = resolve(client, opts.agent_id)
+def answer_questions(client: httpx.Client, opts: AnswerOptions) -> int:
+    agent = opts.agent_id
     open_ids = [question.id for question in _open_questions(client, agent)]
     if not open_ids:
         print("No open questions.")
@@ -115,14 +112,20 @@ def answer_questions(client: httpx.Client, resolve: ResolveAgent, opts: AnswerOp
     if key is None:
         if opts.node_operation_id is None:
             raise ValueError("a new submission needs an operation id from the entry")
-        key = f"{NODE_SEND_OPERATION_PREFIX}{opts.node_operation_id}"
+        key = node_operation_key(opts.node_operation_id)
         print(f"meiva agents: retry with --operation-key {key}", file=sys.stderr, flush=True)
     response = client.post(
         f"{_AGENTS}/{agent}/questions/answers",
         json={"operation_key": key, "answers": {"expected_ids": open_ids, "results": results}},
     )
-    conflict = response.status_code == 409
-    if conflict and _Conflict.model_validate_json(response.content).code == "questions_changed":
+    code = (
+        _Conflict.model_validate_json(response.content).code
+        if response.status_code == 409
+        else None
+    )
+    if code == "legacy_operation_fenced":
+        raise ValueError("legacy operation requires reconciliation; keep its original key")
+    if code == "questions_changed":
         latest = [question.id for question in _Open.model_validate_json(response.content).open]
         print(f"meiva agents: the open questions changed, nothing settled; open now: {latest}")
         return 1

@@ -6,7 +6,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
+from base.api_contracts.idempotency import node_operation_key
 from cli.commands.agents.node_questions import (
     AnswerOptions,
     QuestionsOptions,
@@ -14,8 +14,7 @@ from cli.commands.agents.node_questions import (
     print_questions,
 )
 
-_AGENT = UUID("019ef286-a2b1-7f5c-8dda-257d2288b956")
-_NEW_OPERATION = UUID("019ef286-a2b1-7f5c-8dda-257d2288b957")
+_NEW_OPERATION = UUID("2b1c9f2e-3b4d-4e5f-8a6b-1c2d3e4f5a6b")
 _OPEN = {
     "open": [
         {
@@ -36,21 +35,17 @@ _OPEN = {
 }
 
 
-def _resolve(_client: httpx.Client, supplied: int | UUID) -> UUID:
-    assert supplied == 42
-    return _AGENT
-
-
 # meiva:note
-# The CLI sends only the agent UUID: no roster read, no `?generation=`. Finding the agent's host and
+# The CLI sends the agent as the operator typed it (here number 42): no alias lookup, no roster
+# read, no `?generation=`. Finding the agent's host and
 # placement is the host's job (`interactions/current_placement.py`).
 def _client(posted: list[dict[str, object]], *, post_status: int = 200) -> httpx.Client:
     def handle(request: httpx.Request) -> httpx.Response:
         assert request.url.params == httpx.QueryParams(), "the CLI pins no placement"
         if request.method == "GET":
-            assert request.url.path == f"/api/agents/{_AGENT}/questions"
+            assert request.url.path == "/api/agents/42/questions"
             return httpx.Response(200, json=_OPEN)
-        assert request.url.path == f"/api/agents/{_AGENT}/questions/answers"
+        assert request.url.path == "/api/agents/42/questions/answers"
         posted.append(json.loads(request.content))
         if post_status == 409:
             return httpx.Response(409, json={"code": "questions_changed", "open": _OPEN["open"]})
@@ -79,7 +74,7 @@ def _answer(
 def test_questions_print_each_open_question_with_how_to_reply(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    print_questions(_client([]), _resolve, QuestionsOptions(agent_id=42))
+    print_questions(_client([]), QuestionsOptions(agent_id=42))
     out = capsys.readouterr().out
     assert "[1/2] #3 Ship it?" in out
     assert "[2/2] #5 Which branch?" in out
@@ -88,7 +83,7 @@ def test_questions_print_each_open_question_with_how_to_reply(
 
 def test_answer_posts_the_open_set_it_read_with_one_outcome_each() -> None:
     posted: list[dict[str, object]] = []
-    assert answer_questions(_client(posted), _resolve, _answer(answer=["3=yes"], skip=[5])) == 0
+    assert answer_questions(_client(posted), _answer(answer=["3=yes"], skip=[5])) == 0
     assert posted == [
         {
             "operation_key": "op-1",
@@ -102,7 +97,7 @@ def test_answer_posts_the_open_set_it_read_with_one_outcome_each() -> None:
 
 def test_skip_all_skips_every_open_question() -> None:
     posted: list[dict[str, object]] = []
-    assert answer_questions(_client(posted), _resolve, _answer(skip_all=True)) == 0
+    assert answer_questions(_client(posted), _answer(skip_all=True)) == 0
     assert posted[0]["answers"] == {
         "expected_ids": [3, 5],
         "results": [{"id": 3, "skip": True}, {"id": 5, "skip": True}],
@@ -115,7 +110,7 @@ def test_skip_all_skips_every_open_question() -> None:
 def test_an_answer_that_misses_an_open_question_posts_nothing() -> None:
     posted: list[dict[str, object]] = []
     with pytest.raises(ValueError, match="every open question"):
-        _ = answer_questions(_client(posted), _resolve, _answer(answer=["3=yes"]))
+        _ = answer_questions(_client(posted), _answer(answer=["3=yes"]))
     assert posted == []
 
 
@@ -123,7 +118,7 @@ def test_a_changed_open_set_settles_nothing_and_prints_the_new_ids(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     posted: list[dict[str, object]] = []
-    code = answer_questions(_client(posted, post_status=409), _resolve, _answer(skip_all=True))
+    code = answer_questions(_client(posted, post_status=409), _answer(skip_all=True))
     assert code == 1
     assert "open now: [3, 5]" in capsys.readouterr().out
 
@@ -132,9 +127,9 @@ def test_a_new_submission_prints_its_retry_key_before_posting(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     posted: list[dict[str, object]] = []
-    assert answer_questions(_client(posted), _resolve, _answer(skip_all=True, key=None)) == 0
+    assert answer_questions(_client(posted), _answer(skip_all=True, key=None)) == 0
     err = capsys.readouterr().err
     # A new answer is operator chat, so its key carries the Node operator prefix the host admits.
-    key = f"{NODE_SEND_OPERATION_PREFIX}{_NEW_OPERATION}"
+    key = node_operation_key(_NEW_OPERATION)
     assert posted[0]["operation_key"] == key
     assert f"--operation-key {key}" in err

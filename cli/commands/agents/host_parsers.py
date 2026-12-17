@@ -57,9 +57,11 @@ def add_host_parsers(
     )
     reconcile.add_argument("agent_id", type=integer_or_uuid)
     _add_host_config_arg(reconcile)
-    reconcile.add_argument("--inbox-id", type=int, required=True, help="turn inbox id")
     reconcile.add_argument(
-        "--generation", type=int, required=True, help="host placement generation (0 is valid)"
+        "--inbox-id",
+        type=int,
+        required=True,
+        help="turn inbox id; the host checks it belongs to the current placement",
     )
     reconcile.add_argument("--session-id", default=None, help="provider session id")
     reconcile.add_argument("--provider-turn-id", default=None, help="provider turn id")
@@ -73,9 +75,11 @@ def add_host_parsers(
     )
     settle.add_argument("agent_id", type=integer_or_uuid)
     _add_host_config_arg(settle)
-    settle.add_argument("--inbox-id", type=int, required=True, help="turn inbox id")
     settle.add_argument(
-        "--generation", type=int, required=True, help="host placement generation (0 is valid)"
+        "--inbox-id",
+        type=int,
+        required=True,
+        help="turn inbox id; the host checks it belongs to the current placement",
     )
     settle.add_argument("--dry-run", action="store_true", help="validate without recording")
     settle.set_defaults(func=_h_agents_settle)

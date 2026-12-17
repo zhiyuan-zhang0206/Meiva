@@ -384,9 +384,45 @@ async def test_local_questions_are_served_at_the_current_placement(tmp_path: Pat
     open_questions = _JSON_OBJ.validate_json(raw)["open"]
     assert isinstance(open_questions, list)
     assert [question["id"] for question in open_questions] == [1]
+    status, raw, _ = await handlers["POST", "/host-local/steps"](body)
+    assert status == 200
+    assert AgentStepsSnapshot.model_validate_json(raw).steps[0].title == "Collect metrics"
+    key = "node-send-v2:7a1c9f2e-3b4d-4e5f-8a6b-1c2d3e4f5a6c"
+    answer = {"expected_ids": [1], "results": [{"id": 1, "skip": True}]}
+    submission = canonical_json(
+        {"agent": str(_RELAY_AGENT), "operation_key": key, "answers": answer}
+    )
+    status, raw, _ = await handlers["POST", "/host-local/answer_questions"](submission)
+    assert status == 200, raw
+    assert _JSON_OBJ.validate_json(raw)["generation"] == 0
     unknown = canonical_json({"agent": "0190a000-0000-7000-8000-0000000004ff"})
     status, _, _ = await handlers["POST", "/host-local/questions"](unknown)
     assert status == 404
+
+
+# meiva:note
+# An agent this node knows but whose placement lives on another node is never served from the local
+# copy: with no relay to forward to, the answer is "not hosted on this node", not a local read.
+async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -> None:
+    writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
+    routes_a = LocalRoutes(
+        writes_a,
+        HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
+        {_RELAY_AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal(f"operator:{writes_a.node.membership.cluster_id}"),
+        {},
+        0,
+        {},
+        {},
+        questions=HostQuestions(writes_a, lambda: _NOW),
+    )
+    handlers = local_operator_routes(routes_a, None, None)
+    body = canonical_json({"agent": str(_RELAY_AGENT)})
+    status, raw, _ = await handlers["POST", "/host-local/questions"](body)
+    assert (status, _JSON_OBJ.validate_json(raw)) == (
+        404,
+        {"error": "agent is not hosted on this node"},
+    )
 
 
 async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Path) -> None:

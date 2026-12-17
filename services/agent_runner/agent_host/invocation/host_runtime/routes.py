@@ -59,6 +59,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 
 from .config import ManagedBirthFacts, NodeConfig, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history, read_verified_directory_facts
+from .interactions.agent_ref import with_agent_refs
 from .interactions.current_placement import CurrentPlacement
 from .interactions.external_http import (
     ExternalHttpBridge,
@@ -75,7 +76,6 @@ from .interactions.operator_contracts import (
     OperatorCancelTurn,
     OperatorHistory,
     OperatorReadTurn,
-    OperatorResolveAlias,
     OperatorScopedWatch,
     OperatorSubmit,
     OperatorTimelinePage,
@@ -134,7 +134,7 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
     (PriorChatPageUnavailableError, 503, {"error": "prior message page is unavailable"}),
     (HistoryEvidenceUnavailableError, 503, {"error": "migration history evidence is unavailable"}),
     (HostTurnNotFoundError, 404, {"error": "turn has not been claimed"}),
-    (HostTurnGenerationMismatchError, 409, {"error": "turn placement generation has changed"}),
+    (HostTurnGenerationMismatchError, 409, {"error": "turn belongs to a superseded placement"}),
     (
         LegacyOperatorRetryError,
         409,
@@ -220,7 +220,6 @@ class LocalRoutes:
             ),
             ("POST", "/host-local/history"): _errors(self.read_history),
             ("POST", "/host-local/background"): _errors(self.read_background),
-            ("POST", "/host-local/resolve-alias"): _errors(self.resolve_alias),
             ("POST", "/host-local/questions"): _errors(current("questions", OperatorAgentTarget)),
             ("POST", "/host-local/answer_questions"): _errors(
                 current("answer_questions", OperatorAnswerQuestions)
@@ -392,7 +391,7 @@ class LocalRoutes:
                 )
             if action == "cancel":
                 query = OperatorCancelTurn.model_validate_json(raw)
-                if query.agent != agent or query.generation != generation:
+                if query.agent != agent or query.generation not in (None, generation):
                     raise HostTurnGenerationMismatchError("operator cancellation scope changed")
                 return self._commit_cancel(query, authorize=authorize)
             if "watch" in json.loads(raw):
@@ -608,20 +607,19 @@ class LocalRoutes:
 
         return _json(200, await asyncio.to_thread(snapshot))
 
-    async def resolve_alias(self, body: bytes) -> JSONAnswer:
-        query = OperatorResolveAlias.model_validate_json(body)
-        agent = None if self.aliases is None else self.aliases.by_alias.get(query.alias)
+    async def agent_by_alias(self, alias: int) -> UUID | None:
+        agent = None if self.aliases is None else self.aliases.by_alias.get(alias)
         if agent is None and self.lookup_number is not None:
-            agent = await asyncio.to_thread(self.lookup_number, query.alias)
+            agent = await asyncio.to_thread(self.lookup_number, alias)
         if agent is None and self.external_bridge is not None:
-            ext = await asyncio.to_thread(self.external_bridge.resolve_external, query.alias)
+            ext = await asyncio.to_thread(self.external_bridge.resolve_external, alias)
             if ext is not None:
-                return _json(200, {"agent": ext.uuid})
+                return UUID(ext.uuid)
         if agent is None or (
             agent in self.managed_births and not self.managed_births[agent].display_to_user
         ):
-            return _json(404, {"error": "Agent number is unavailable in the operator roster"})
-        return _json(200, {"agent": str(agent)})
+            return None
+        return agent
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         return await self._query_timeline(OperatorTimelinePage.model_validate_json(body))
@@ -749,6 +747,7 @@ def local_operator_routes(
         if relay is None
         else routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster)
     )
+    built = with_agent_refs(built, routes.agent_by_alias)
     return {**built, ("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
 
 

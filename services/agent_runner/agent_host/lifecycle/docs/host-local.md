@@ -127,7 +127,11 @@ registration ends with the turn. The input is never replayed automatically.
 
 Resolve a quarantined turn with `/host-local/reconcile` ("retry parse and adopt
 the reply") or `/host-local/settle` (`meiva agents settle`, "confirm interrupted
-and unlock"), which also covers Native and generation-0 turns.
+and unlock"), which also covers Native and generation-0 turns. Both name the turn by
+Agent and inbox id only: the host reads the current committed placement generation
+and refuses (`409`, "turn belongs to a superseded placement") a turn claimed under an
+earlier one. `cancel` does the same when the caller pins no generation; an open Chat
+view still pins the generation it shows.
 
 ### Per-Agent runtime policy
 
@@ -319,8 +323,9 @@ The Node gateway uses this token on its internal requests.
 | `/host-local/roster` | Empty object | Active Agent UUIDs, owning node and placement generation, plus any configured local archive UUIDs |
 | `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
-| `/host-local/cancel` | `agent`, decimal string `inbox_id`, claim `generation` | The target turn's status and durable `cancel_requested` flag |
-| `/host-local/reconcile` | `agent`, numeric `inbox_id`, claim `generation`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
+| `/host-local/cancel` | `agent`, decimal string `inbox_id`, optional `generation` pin | The target turn's status and durable `cancel_requested` flag |
+| `/host-local/reconcile` | `agent`, numeric `inbox_id`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
+| `/host-local/settle` | `agent`, numeric `inbox_id`, explicit `dry_run` boolean | The turn settled `failed / interrupted`; queued input is released |
 | `/host-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
 
 The roster is a best-effort discovery view. Agents without a readable local

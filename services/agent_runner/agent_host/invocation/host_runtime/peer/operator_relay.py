@@ -93,7 +93,7 @@ _NOT_FOUND: JSONAnswer = (
     b'{"error":"agent is not hosted on any cluster node"}',
     _JSON_CONTENT,
 )
-_NOT_HOSTED_HERE = "agent is not hosted on this node"
+NOT_HOSTED_HERE = "agent is not hosted on this node"
 _PLACEMENT_MOVED = "operator placement has changed"
 _PEER_REFUSED: JSONAnswer = (403, b'{"error":"operator peer refused"}', _JSON_CONTENT)
 _PLACEMENT_CHANGED: JSONAnswer = (
@@ -505,9 +505,9 @@ class OperatorRelay:
         try:
             _, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, call.agent)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _wrapped(404, _NOT_HOSTED_HERE)
+            return _wrapped(404, NOT_HOSTED_HERE)
         if target.host_node != local:
-            return _wrapped(404, _NOT_HOSTED_HERE)
+            return _wrapped(404, NOT_HOSTED_HERE)
         if target.generation != call.generation:
             return _wrapped(409, _PLACEMENT_MOVED)
         status, body, _ = await self.apply(
@@ -534,7 +534,7 @@ class OperatorRelay:
 # asks once more instead of handing the caller a generation it never chose.
 def _stale_route(answer: OperatorReply, expected_generation: int | None) -> bool:
     error = answer.values.get("error")
-    if answer.status == 404 and error == _NOT_HOSTED_HERE:
+    if answer.status == 404 and error == NOT_HOSTED_HERE:
         return True
     return expected_generation is None and answer.status == 409 and error == _PLACEMENT_MOVED
 
