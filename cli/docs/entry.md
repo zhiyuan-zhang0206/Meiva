@@ -31,9 +31,9 @@ gateway request's idempotency key) are read or built once in `create` too, so a 
 reads `Path.home()`, `$SHELL`, `repo_root()`, `sys.stdin`, the wall clock or `uuid`. The entry
 binds the runtime and its telemetry producer on the namespace (`args.runtime`, `args.producer`). `CommandRuntime.helper` is the one
 place the real permissions-helper factory is chosen:
-`base.sessions.helperproc.helper_for(host.platform, home=home)` returns `helper_client` bound
-to the home on macOS, which reads the helper's port only when a code path calls it, and `None`
-on Linux. `None` means only "this platform has no helper" and is never a switch; macOS always
+`base.sessions.helperproc.helper_for(host.platform, home=home, port=...)` returns a factory of
+`helper_client` for the home on macOS, which reads the helper's port (from the booted
+environment's `ServiceSettings`) only when a code path calls it, and `None` on Linux. `None` means only "this platform has no helper" and is never a switch; macOS always
 has one.
 
 The init, start, stop, converge, cluster and auth entries of the legacy cluster lifecycle CLI

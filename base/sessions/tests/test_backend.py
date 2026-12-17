@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from base.clock import SYSTEM_TIMERS
+from base.config.domains.services.settings import ServiceSettings
 from base.host.env.registry import process_environment
 from base.sessions.backend import (
     PosixProcSessionBackend,
@@ -22,28 +23,34 @@ from base.sessions.pty.client import PtyClientConfig
 from base.sessions.pty.tests.pty_service import PtyServiceProcess, service_socket
 from base.sessions.pty.tests.pty_service import pty_service as pty_service
 
+SERVICES = ServiceSettings.from_environment({})
+
 
 def test_get_backend_returns_platform_appropriate_backend(tmp_path: Path):
-    assert isinstance(get_backend(timers=SYSTEM_TIMERS, home=tmp_path), PosixProcSessionBackend)
+    assert isinstance(
+        get_backend(timers=SYSTEM_TIMERS, home=tmp_path, services=SERVICES), PosixProcSessionBackend
+    )
 
 
 def test_get_shell_backend_returns_platform_appropriate_backend(tmp_path: Path):
     shell = get_shell_backend(home=tmp_path)
     assert isinstance(shell, PtySessionBackend)
-    assert not isinstance(get_backend(timers=SYSTEM_TIMERS, home=tmp_path), PtySessionBackend)
+    assert not isinstance(
+        get_backend(timers=SYSTEM_TIMERS, home=tmp_path, services=SERVICES), PtySessionBackend
+    )
 
 
 def test_the_backends_log_under_the_home_they_are_given(tmp_path: Path):
     assert get_shell_backend(home=tmp_path).session_log_path("meiva-x") == (
         tmp_path / "logs" / "meiva-x.out.log"
     )
-    assert get_backend(timers=SYSTEM_TIMERS, home=tmp_path).session_log_path("meiva-x") == (
-        tmp_path / "logs" / "meiva-x.out.log"
-    )
+    assert get_backend(timers=SYSTEM_TIMERS, home=tmp_path, services=SERVICES).session_log_path(
+        "meiva-x"
+    ) == (tmp_path / "logs" / "meiva-x.out.log")
 
 
 def test_get_backend_is_a_session_backend(tmp_path: Path):
-    backend = get_backend(timers=SYSTEM_TIMERS, home=tmp_path)
+    backend = get_backend(timers=SYSTEM_TIMERS, home=tmp_path, services=SERVICES)
     assert isinstance(backend, SessionBackend)
 
 

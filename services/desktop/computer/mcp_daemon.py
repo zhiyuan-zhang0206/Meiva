@@ -31,7 +31,6 @@ from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_general
 from base.cluster.machine import MachineNameMissing
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import settings
 from base.config.domains.daemon.settings import DaemonSettings
 from base.config.domains.general import GeneralSettings
 from base.config.domains.observability.settings import ObservabilitySettings
@@ -59,7 +58,6 @@ from . import session
 from .config import (
     NO_LOCAL_DESKTOP_ERR,
     ComputerUseConfig,
-    DaemonSettingsLike,
     beat_interval_s,
     effective_stall_s,
     from_daemon_settings,
@@ -74,11 +72,6 @@ from .task_sessions import TaskSessionTracker
 # A snapshot PNG can be multi-MB on one line; lift the stream buffer cap well
 # above StreamReader's 64KiB default (same limit as the browser daemon).
 LINE_LIMIT = 64 * 1024 * 1024
-
-
-def computer_use_config(daemon_settings: DaemonSettingsLike | None = None) -> ComputerUseConfig:
-    """The composition root: the one place this package reads `settings`."""
-    return from_daemon_settings(settings.daemon if daemon_settings is None else daemon_settings)
 
 
 # Loop-liveness watchdog: dumps thread stacks and exits(1) if the event loop stalls.
@@ -562,13 +555,12 @@ async def run(
     local_machine: str | None = None,
     user_home: Path | None = None,
     source_sha: str | None = None,
-    config: ComputerUseConfig | None = None,
+    config: ComputerUseConfig,
     audit_store: SqliteAuditStore | None = None,
     darwin_sqlite: bool = False,
 ) -> None:
-    resolved_config = computer_use_config() if config is None else config
     daemon = ComputerMcpDaemon(
-        resolved_config,
+        config,
         sock,
         helper=helper,
         clock=clock,
@@ -594,7 +586,7 @@ async def run(
         )
         logger.info(f"[computer-mcp] listening on {path}")
         watchdog = guard_loop_liveness(
-            asyncio.get_running_loop(), resolved_config.computer_use_loop_stall_s, timers=clock
+            asyncio.get_running_loop(), config.computer_use_loop_stall_s, timers=clock
         )
         stop = asyncio.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -613,7 +605,7 @@ async def run(
             if watchdog.is_alive():
                 dump_and_exit("loop watchdog did not stop within 1.0s")
             await bounded_cleanup(
-                server, daemon._clients, drain_s=resolved_config.computer_use_shutdown_drain_s
+                server, daemon._clients, drain_s=config.computer_use_shutdown_drain_s
             )
             daemon.close()
             with suppress(OSError):
@@ -677,9 +669,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         home=process_home,
     )
     host = Host.system(environ=env)
+    services = ServiceSettings.from_environment(env)
     local_helper: DesktopHelper | None = (
-        helper_client(home=process_home)
-        if ServiceSettings.from_environment(env).permissions_helper_enabled
+        helper_client(home=process_home, port=services.permissions_helper_port)
+        if services.permissions_helper_enabled
         and permissions_helper_incapability(host=host) is None
         else None
     )

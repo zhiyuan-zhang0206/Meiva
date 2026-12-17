@@ -11,8 +11,9 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
-from functools import partial
+from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 import psutil
 
@@ -102,37 +103,40 @@ def _record_reapable(record: SessionRecord) -> tuple[bool, str]:
     return False, "live pid did not satisfy the identity check"
 
 
-def _services_config() -> tuple[int, bool]:
-    from base.config import settings
+# meiva:note
+# The fields of the services configuration that decide how the permissions helper is used. The
+# composition root hands in its `ServiceSettings` (or anything shaped like it); nothing here reads
+# the process-global settings.
+class HelperServices(Protocol):
+    @property
+    def permissions_helper_port(self) -> int: ...
+    @property
+    def permissions_helper_enabled(self) -> bool: ...
+    @property
+    def permissions_helper_spawn(self) -> bool: ...
 
-    services = settings.services
-    return (
-        services.permissions_helper_port,
-        bool(services.permissions_helper_enabled and services.permissions_helper_spawn),
-    )
 
-
-def helper_spawn_configured() -> bool:
-    _, spawn_enabled = _services_config()
-    return spawn_enabled
+def helper_spawn_configured(services: HelperServices) -> bool:
+    return bool(services.permissions_helper_enabled and services.permissions_helper_spawn)
 
 
 # meiva:note
-# The client for this cluster's permissions helper: the composition root's one way to reach it. The socket is keyed by the cluster's helper port, read here once per client, and sits under `home`.
-def helper_client(*, home: Path) -> PermissionsHelperClient:
-    port, _ = _services_config()
+# The client for this cluster's permissions helper: the composition root's one way to reach it. The socket is keyed by the cluster's helper `port` and sits under `home`.
+def helper_client(*, home: Path, port: int) -> PermissionsHelperClient:
     return PermissionsHelperClient(permissions_helper_socket(home, port))
 
 
-def helper_for(platform: Platform, *, home: Path) -> HelperFactory | None:
+def helper_for(platform: Platform, *, home: Path, port: Callable[[], int]) -> HelperFactory | None:
     """The permissions-helper factory a platform runs with, or None where it has no helper.
 
     macOS service ancestry is mandatory there, so darwin always gets the real factory: no
     setting, environment variable or flag turns it off. Linux has no helper and gets None. The
     composition root calls this once; None means only "this platform has no helper" and is never
-    a way to opt out of one."""
+    a way to opt out of one. `port` names the cluster's helper port and is called each time the
+    factory builds a client, so a root that has not read its configuration yet reads it only when
+    a macOS code path asks for a client."""
     if platform.system == "darwin":
-        return partial(helper_client, home=home)
+        return lambda: helper_client(home=home, port=port())
     if platform.system == "linux":
         return None
     raise ValueError(f"no permissions-helper decision for platform {platform.system!r}")

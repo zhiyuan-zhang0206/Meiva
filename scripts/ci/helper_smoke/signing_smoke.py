@@ -9,8 +9,9 @@ from functools import partial
 from pathlib import Path
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.config import settings
+from base.config.domains.services.settings import ServiceSettings
 from base.host.boundary.options import attribute
+from base.host.env.boot_actions import boot_process_environment
 from base.host.system.hostport import Host
 from base.paths import meiva_home
 from base.sessions.helperproc import helper_client
@@ -74,10 +75,11 @@ def install_env() -> lifecycle.InstallEnv:
         ),
         rng=random.SystemRandom(),
     )
+    services = ServiceSettings.from_environment(boot_process_environment(home))
     return lifecycle.InstallEnv(
         build=build,
-        helper_port=settings.services.permissions_helper_port,
-        artifact_dir=settings.services.permissions_helper_artifact_dir,
+        helper_port=services.permissions_helper_port,
+        artifact_dir=services.permissions_helper_artifact_dir,
     )
 
 
@@ -87,7 +89,7 @@ def load_and_ping(app: Path, env: lifecycle.InstallEnv) -> None:
     A bootstrap failure intentionally fails the lane: the hosted runner's user launchd chain is
     part of the production contract being tested.
     """
-    helper = partial(helper_client, home=env.build.home)
+    helper = partial(helper_client, home=env.build.home, port=env.helper_port)
     lifecycle.install_and_load(app, rebuilt=True, helper=helper, env=env)
     if helper().ping()["pong"] is not True:
         raise SystemExit("the helper did not answer the ping")
@@ -113,7 +115,9 @@ def main(argv: list[str]) -> int:
         print(helper_job_label(meiva_home()))
     elif command == "converge":
         env = install_env()
-        lifecycle.converge(helper=partial(helper_client, home=env.build.home), env=env)
+        lifecycle.converge(
+            helper=partial(helper_client, home=env.build.home, port=env.helper_port), env=env
+        )
     else:
         run()
     return 0
