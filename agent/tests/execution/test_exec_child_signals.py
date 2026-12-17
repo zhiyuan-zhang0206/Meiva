@@ -15,8 +15,9 @@ from agent.execution.protocol import (
     read_result,
     write_request,
 )
+from agent.execution.tests.launch import exec_launch
 from agent.tests.execution.test_exec_child import AGENT_ID, child_env
-from meiva.tests.fixtures.pin_agent import exec_context, exec_launch
+from meiva.tests.fixtures.pin_agent import exec_context
 
 
 def _text_stream(stream: IO[str]) -> IO[str]:
