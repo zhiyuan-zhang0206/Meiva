@@ -97,12 +97,9 @@ def _decide(
     now: datetime,
     user_home: Path,
     base_env: Mapping[str, str],
-    is_production: bool,
     locate: Callable[[Path, Mapping[str, str]], str | None],
     run_command: CommandRunner,
 ) -> KeepaliveDecision:
-    if not is_production:
-        return decide_without_run("non_production")
     if base_env.get(OAUTH_TOKEN_ENV):
         return decide_without_run("oauth_token_configured")
     env = {
@@ -141,7 +138,6 @@ def execute_round(
     inputs: ScheduleInputs,
     user_home: Path,
     base_env: Mapping[str, str],
-    is_production: bool,
     locate: Callable[[Path, Mapping[str, str]], str | None],
     run_command: CommandRunner,
 ) -> None:
@@ -149,15 +145,13 @@ def execute_round(
         now=slot,
         user_home=user_home,
         base_env=base_env,
-        is_production=is_production,
         locate=locate,
         run_command=run_command,
     )
     print(f"[{slot.isoformat()}] {PROCESS_NAME}: {decision.log_line}")
     attributes = dict(decision.telemetry_payload)
-    if is_production:
-        attributes.setdefault("login_expiry_timestamp_seconds", 0.0)
-        attributes["slot_timestamp_seconds"] = slot.timestamp()
+    attributes.setdefault("login_expiry_timestamp_seconds", 0.0)
+    attributes["slot_timestamp_seconds"] = slot.timestamp()
     emit_system_event(
         _EVENT_NAME,
         attributes,
