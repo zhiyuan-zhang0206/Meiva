@@ -6,7 +6,6 @@ from base.lm.harness.antigravity.config import (
     AntigravityConfig,
     resolve_antigravity_cli_model,
 )
-from base.lm.harness.antigravity.handoff_rules import SHELL_SEMANTICS, build_handoff
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     antigravity_rpc,
@@ -24,7 +23,6 @@ from base.lm.harness.session import SessionTotals
 
 __all__ = [
     "DEFAULT_MODEL",
-    "SHELL_SEMANTICS",
     "AgySession",
     "AgyTransport",
     "AntigravityConfig",
@@ -35,7 +33,6 @@ __all__ = [
     "TransportClosedError",
     "antigravity_rpc",
     "antigravity_server_from_environment",
-    "build_handoff",
     "discover_antigravity_server",
     "discover_process_antigravity_server",
     "resolve_antigravity_cli_model",
