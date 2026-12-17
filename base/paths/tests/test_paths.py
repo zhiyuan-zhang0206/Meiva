@@ -80,7 +80,6 @@ _DERIVED = [
     (paths.workspaces_root, "workspaces"),
     (partial(paths.workspace_dir, 7), "workspaces/7"),
     (paths.harness_sessions_dir, "harness/sessions"),
-    (paths.harness_registrations_dir, "harness/registrations"),
 ]
 
 

@@ -26,13 +26,6 @@ Interface for executing shell commands. Three modes: one-shot `run()`, backgroun
 - [Agent Sessions](../../../agent/docs/sessions.md) — the session backend is the underlying implementation of sessions
 
 ## Notes
-Background commands started by a native harness shell can be reparented when
-their launcher exits. A borrowed harness handle still in their environment
-cannot attach them once they leave the controller's process tree. Call
-`run_background` from the attached session to start a managed shell with its
-own agent context. SDK calls in it act as the shell's owner with
-`owns_loop=False`. See [Harness attach](../../self/harness/docs/harness-attach.md).
-
 Sessions retain cwd, environment variables, and background processes across commands. Sessions outside the spawning checkout, including paths under its `.worktrees/` or `.claude/worktrees/` sibling-worktree directories, receive the venv-prefixed PATH but omit `VIRTUAL_ENV`, preventing a bare uv command from selecting the spawning checkout's venv. The shell is a login shell (`bash -l -i`), so the user's profile may still reorder PATH; the home rides `MEIVA_HOME` (else `~/.meiva`), which a bare `meiva` (the host's link to the production CLI) reads. A terminal agent has all of its sessions closed deterministically, with the TTL reaper retrying any host-side cleanup failure. Other sessions survive agent, agent-host, and gateway restarts because the machine's `pty-sessions` service holds them; its own `kill`, a shell exit, TTL expiry, an update that closes shell sessions, a restart or crash of that service, or a machine reboot also ends them. Watchers are special sessions and appear in `sessions.list()`. TTL reclamation notifies the owner only when it interrupts a running job; an empty shell's reaping is silent.
 
 The SDK and watchers supply

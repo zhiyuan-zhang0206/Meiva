@@ -7,9 +7,6 @@
 # installation clients outlive an attachment, while bound calls retain the attachment's
 # own clients. A reload must preserve the first-loaded code image and process-context
 # slots instead of relabeling or clearing already-running code.
-#
-# Booting an external process is `meiva/boot_external.py`: the same work whoever borrowed the
-# identity, next to the SDK process bootstrap it builds on.
 # meiva:link meiva/docs/boot-contracts.md
 
 from __future__ import annotations
@@ -47,7 +44,6 @@ from meiva.mcps import McpClients
 from meiva.mcps.config import MCP_CONNECT_TIMEOUT_SECONDS
 from meiva.sdk_surface import meiva_module, process_context
 from meiva.sdk_surface.installation import NO_SURFACE, SdkSurface
-from meiva.sdk_surface.process_context import ContextOutsideProcessError
 from meiva.sdk_surface.pure.plans.load_plan import (
     IdentityFacts,
     LaunchFacts,
@@ -609,39 +605,3 @@ def bind_launched_context() -> MeivaContext | None:
     process_context.bind_context(launched)
     atexit.register(launched.clients.close)
     return launched
-
-
-# meiva:link meiva/self/harness/docs/harness-attach.md
-_HARNESS_HANDLE_ENV = "MEIVA_HARNESS_HANDLE"
-
-
-class HarnessAttachError(ContextOutsideProcessError):
-    pass
-
-
-def harness_failure(exc: BaseException) -> HarnessAttachError:
-    return HarnessAttachError(
-        f"Meiva SDK could not verify this harness session's identity: {exc}. "
-        "Identity-dependent calls such as meiva.agents.spawn and meiva.ui.ask require "
-        "this check before running. In a fresh tool command in the active harness, read "
-        "meiva.self.AGENT_ID to verify recovery before retrying the operation. If the "
-        "check still fails after the harness resumes, report this identity error to "
-        "the operator."
-    )
-
-
-def record_harness_failure(exc: BaseException) -> None:
-    from meiva.sdk_surface import install as _sdk_install
-
-    guard_default_logging()
-    failure = harness_failure(exc)
-    try:
-        _sdk_install.uninstall()
-    except Exception:
-        from base.log import logger
-
-        logger.opt(exception=True).warning("rolling back the failed harness attachment failed")
-    _sdk_install.mark_load_failed(failure)
-    from base.log import logger
-
-    logger.warning(f"harness identity attachment failed: {exc}")

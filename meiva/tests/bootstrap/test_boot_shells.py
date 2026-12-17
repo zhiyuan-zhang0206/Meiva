@@ -1,31 +1,23 @@
 # meiva:note
 # The steps `meiva/boot.py` takes after its plans: the installed-state steps, the missing-name
-# answer, and the two external-process boots. The plans themselves are tables in
+# answer, and the launched context. The plans themselves are tables in
 # `meiva/sdk_surface/tests/test_identity_plan.py`; these tests drive the steps over a real slot value.
 from __future__ import annotations
 
 import json
-import os
 import random
 from pathlib import Path
 
 import pytest
 
-from base.agents.context import MeivaContext
-from base.agents.context.clients import ClientSet
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
-from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.cluster.machine import MachineIdentityReader
 from base.paths.tests.homes import unit_home as unit_home
-from meiva import boot, boot_external
+from meiva import boot
 from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface.installation import Installation, Loading, installed, slot
 from meiva.sdk_surface.pure.plans.load_plan import LoadStep
 from meiva.sdk_surface.tests.installation_holder import held_installation
-from meiva.self.harness.attachment import attachment_clock
 from meiva.tests.bootstrap.probe_runner import run_probe
-
-_CLOCK = Clock(ClockConfig("UTC", "UTC", False), timers=SYSTEM_TIMERS)
 
 
 # meiva:note
@@ -65,20 +57,6 @@ def test_a_missing_name_on_an_installed_process_loads_nothing() -> None:
         assert boot.maybe_load_plugins_for_missing("memory") is False
 
 
-def test_an_owned_boot_carries_the_roots_of_its_environment() -> None:
-    environ = {"MEIVA_MACHINE_NAME": "attach-box"}
-    owned = boot_external.own_external_process(environ)
-    try:
-        assert isinstance(owned, boot_external.OwnedBoot)
-        assert owned.environ is environ
-        assert owned.machine.name() == "attach-box"
-        assert owned.new_context().clients is owned.clients
-        assert owned.new_context().require_machine() is owned.machine
-        assert owned.new_context().require_clock() is owned.clock
-    finally:
-        owned.clients.close()
-
-
 # meiva:note
 # A launched process reads its launch facts, never a setting: the clock follows the system zone
 # (`TZ`), not `MEIVA_TIMEZONE`, and the machine is the node its launcher states.
@@ -98,20 +76,6 @@ def test_a_launched_context_takes_the_system_zone_and_the_stated_node() -> None:
         assert launched.require_machine().name() == "node-a"
     finally:
         launched.clients.close()
-
-
-# meiva:note
-# An attachment draws its identifiers from the operating system's generator and carries the two
-# homes its boot read once, so nothing it runs reads them again.
-def test_an_attachment_context_carries_the_homes_and_the_system_generator_of_its_boot() -> None:
-    owned = boot_external.own_external_process(os.environ)
-    try:
-        context = owned.new_context()
-        assert context.require_user_home() == Path.home()
-        assert context.require_meiva_home() == owned.meiva_home
-        assert isinstance(context.require_rng(), random.SystemRandom)
-    finally:
-        owned.clients.close()
 
 
 # meiva:note
@@ -142,41 +106,6 @@ def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_own
         process_context.unbind_context()
         if previous is not None:
             process_context.bind_context(previous)
-
-
-def test_a_borrowed_boot_takes_the_machine_of_the_bound_context(
-    machine_identity: MachineIdentityReader,
-) -> None:
-    bound = MeivaContext(machine=machine_identity, clients=ClientSet())
-    borrowed = boot_external.borrow_external_process(bound)
-    assert isinstance(borrowed, boot_external.BorrowedBoot)
-    assert borrowed.machine is machine_identity
-
-
-def test_an_attachment_is_dated_by_the_clock_of_what_it_boots_from(
-    machine_identity: MachineIdentityReader,
-) -> None:
-    owned = boot_external.own_external_process(os.environ)
-    try:
-        assert attachment_clock(None, owned) is owned.clock
-    finally:
-        owned.clients.close()
-
-    bound = MeivaContext(
-        machine=machine_identity, clients=ClientSet(), clock_factory=lambda: _CLOCK
-    )
-    assert attachment_clock(bound, boot_external.borrow_external_process(bound)) is _CLOCK
-
-
-def test_a_borrowed_context_without_a_clock_fails_before_an_attachment_exists(
-    machine_identity: MachineIdentityReader,
-) -> None:
-    bound = MeivaContext(machine=machine_identity, clients=ClientSet())
-    borrowed = boot_external.borrow_external_process(bound)
-    with pytest.raises(RuntimeError, match="no clock factory"):
-        attachment_clock(bound, borrowed)
-    with pytest.raises(RuntimeError, match="needs the context it borrows"):
-        attachment_clock(None, borrowed)
 
 
 # meiva:note

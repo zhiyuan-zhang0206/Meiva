@@ -36,9 +36,6 @@ with `meiva.agents.list_agents(query=...)`, and it is stated in the agent's own 
 note at every window establishment. An external harness sets its own label with the host MCP
 `set_label` tool.
 
-## Borrowed harness identity
-An external harness process acts as this agent automatically: the bridge writes one registration row, exports the handle, and the SDK borrows that identity on the process's first read that needs one. See [harness attach](harness/docs/harness-attach.md).
-
 ## Key Dependencies
 - [Agent Lifecycle](../../agent/docs/lifecycle.md) — runtime implementation of restart
 - [Environment Variables](../../agent/docs/env-vars.md) — AGENT_ID environment variable passing

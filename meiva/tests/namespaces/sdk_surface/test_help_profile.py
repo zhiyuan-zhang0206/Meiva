@@ -125,9 +125,7 @@ def test_the_profile_merges_the_capability_gate_with_the_declaration(
 def test_a_process_that_names_no_model_gets_the_empty_profile() -> None:
     from base.api_contracts.agent_contract import Harness
 
-    profile = ModelHelpProfile.for_process(
-        harness=Harness.MEIVA, external_attach=False, model_setting=None, catalog=None
-    )
+    profile = ModelHelpProfile.for_process(harness=Harness.MEIVA, model_setting=None, catalog=None)
     assert profile == ModelHelpProfile()
 
 

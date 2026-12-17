@@ -32,7 +32,6 @@ The decisions of the surface are strict modules under `meiva/sdk_surface/pure/`:
 - [meiva.shell — Shell Operations](../../shell/docs/shell.md) — Shell commands: run() / run_background() (auto-report on completion) + sessions (new / send / capture / kill)
 
 ### Agent Interop
-- [Harness attach](../../self/harness/docs/harness-attach.md) — external process attachment to an agent identity, bound on the first read that needs one
 - [meiva.agents — Agent Interop](../../agents/docs/agents.md) — spawn / send_message / interrupt / get_status / get_last_message / list_agents
 
 ### Tools & External

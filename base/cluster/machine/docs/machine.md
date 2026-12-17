@@ -60,10 +60,7 @@ reading its name/description constructs no features, database or execution state
 Graph turns borrow the host's owner. The execution child reconstructs its own
 owner from its delivered configuration, rather than serializing live caches.
 
-An independent external attachment captures configuration once and owns a fresh
-machine; a borrowed attachment uses the prior context's exact owner. Lease
-validation happens before binding, and detach restores the prior context without
-resetting its caches. Each CLI invocation owns a fresh command identity; a
+Each CLI invocation owns a fresh command identity; a
 successful configuration repair resets that command's owner before the start
 identity check. Durable names and cluster role tokens remain unchanged.
 

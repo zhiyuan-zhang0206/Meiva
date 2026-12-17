@@ -6,12 +6,6 @@ from __future__ import annotations
 
 import pytest
 
-from meiva.sdk_surface.pure.caller.attachability import (
-    BoundIdentity,
-    ProcessFacts,
-    attach_refusal,
-    refuse_unless_attachable,
-)
 from meiva.sdk_surface.pure.caller.identity_plan import (
     ActorFacts,
     CallerFacts,
@@ -126,38 +120,6 @@ def test_the_identity_an_sdk_usage_event_carries(
     borrowed: int | None, own: CallerFacts | None, external: str | None, expected: dict[str, object]
 ) -> None:
     assert usage_identity(borrowed, own, external) == expected
-
-
-# meiva:note
-# --- who may attach ---
-
-
-@pytest.mark.parametrize(
-    ("facts", "message"),
-    [
-        (ProcessFacts(True, False, None), "a native agent runtime cannot attach a harness"),
-        (
-            ProcessFacts(False, False, BoundIdentity(True, 1, False)),
-            "this process already has an external attachment",
-        ),
-        (
-            ProcessFacts(False, False, BoundIdentity(False, 1, True)),
-            "a native agent runtime cannot attach a harness",
-        ),
-        (ProcessFacts(False, True, None), "an exec turn cannot attach a harness"),
-        (ProcessFacts(False, False, BoundIdentity(False, None, True)), None),
-        (ProcessFacts(False, False, None), None),
-    ],
-)
-def test_only_an_ordinary_process_may_borrow_an_identity(
-    facts: ProcessFacts, message: str | None
-) -> None:
-    assert attach_refusal(facts, subject="a harness") == message
-    if message is None:
-        refuse_unless_attachable(facts, subject="a harness")
-    else:
-        with pytest.raises(RuntimeError, match=message):
-            refuse_unless_attachable(facts, subject="a harness")
 
 
 # meiva:note

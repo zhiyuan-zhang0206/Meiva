@@ -22,8 +22,7 @@ Claude Code (`claude_code`), OpenAI Codex (`codex`), and Google Antigravity
 (`antigravity`) run as first-class Meiva agents alongside the built-in `meiva`
 runtime (`Harness` in `base/api_contracts/agent_contract.py`). Each harness
 agent has its own `agent_id`, workspace, timeline, inbox, and full `meiva.*` SDK
-surface (run from its shell with `meiva harness exec`, which reads one Python
-program from standard input or `--file`).
+surface (run from its shell with `"$MEIVA_PYTHON"`).
 
 `agent-host` owns a harness agent's turns (working and idle), mid-turn steering,
 smooth drain, checkpointing, and resume exactly like a native loop's. The
@@ -72,11 +71,10 @@ identity, which the SDK takes from the agent (or attached harness session) that
 calls it. A shell outside Meiva starts one from the console UI. A remote MCP
 client uses the `spawn_agent` tool.
 
-From an attached harness shell, `meiva harness exec` reads the Python program from
-standard input:
+From a harness agent's shell, run the program with `"$MEIVA_PYTHON"`:
 
 ```bash
-meiva harness exec <<'PY'
+"$MEIVA_PYTHON" - <<'PY'
 import meiva
 print(meiva.agents.spawn(
     prompt="<prompt>",
@@ -86,13 +84,10 @@ print(meiva.agents.spawn(
 PY
 ```
 
-A bridge-launched shell may also call the SDK directly with `"$MEIVA_PYTHON"`.
-Identity-dependent operations, including `meiva.ui.ask`, resolve that shell's
-registration lazily on first use. `meiva harness exec` uses the same registration;
-its handle defaults to `MEIVA_HARNESS_HANDLE`. `--agent-id` only checks the expected
-identity. A shell missing that environment cannot acquire identity by naming an
-agent: report the launcher environment failure and keep the question in ordinary
-visible conversation until it is repaired. Never borrow a handle or create a test
+The agent host verifies the calling process and acts as the agent it launched.
+A shell outside a harness agent's process tree cannot acquire an identity by
+naming an agent: report the launcher environment failure and keep the question
+in ordinary visible conversation until it is repaired. Never create a test
 question in the user's persistent queue. There is no public `meiva.attach` call.
 
 ### Steering, supervising, and switching harnesses
