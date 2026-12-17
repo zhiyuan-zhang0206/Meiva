@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
+import sqlite3
+from collections.abc import Callable, Generator, Iterable
+from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,9 +20,12 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import Mana
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
-    ExternalScheduleStore,
     ensure_host_db,
     host_db_connection,
+)
+from services.agent_runner.agent_host.invocation.host_schedules import (
+    HostScheduleEngine,
+    ScriptLaunch,
 )
 
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
@@ -32,24 +37,59 @@ ALIASES = {ROOT: 405, CHILD: 406, GRANDCHILD: 407}
 
 @dataclass
 class RecordedAgents:
-    sent: list[tuple[str, str, str | None]] = field(
-        default_factory=list[tuple[str, str, str | None]]
-    )
-    refuse: bool = False
-
     def resolve(self, target: int | str) -> ExternalAgentRecord | UUID | None:
         if isinstance(target, int):
             return next((agent for agent, alias in ALIASES.items() if alias == target), None)
         return UUID(target)
 
-    async def send(
-        self, to: int | str, content: str, *, from_agent_uuid: str | None, operation_key: str
-    ) -> dict[str, object]:
-        del operation_key
-        if self.refuse:
-            raise RuntimeError("target host unreachable")
-        self.sent.append((str(to), content, from_agent_uuid))
-        return {"delivered": True}
+
+@dataclass
+class RecordedSink:
+    sent: list[tuple[str, UUID, str, str]] = field(default_factory=list[tuple[str, UUID, str, str]])
+
+    def from_agent(self, owner: UUID, target: UUID, key: str, content: str) -> None:
+        self.sent.append((str(owner), target, key, content))
+
+    def from_node(self, target: UUID, key: str, content: str) -> None:
+        self.sent.append(("node", target, key, content))
+
+
+@dataclass
+class _Databases:
+    host_db: Path
+    root: Path
+
+    @contextmanager
+    def _open(self, path: Path) -> Generator[sqlite3.Connection]:
+        with closing(sqlite3.connect(path, autocommit=True)) as conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            yield conn
+            _ = conn.execute("COMMIT")
+
+    def node_transaction(self, *, write: bool) -> AbstractContextManager[sqlite3.Connection]:
+        del write
+        return self._open(self.host_db)
+
+    def agent_transaction(
+        self, agent: UUID, *, write: bool
+    ) -> AbstractContextManager[sqlite3.Connection]:
+        del write
+        return self._open(self.root / f"{agent}.db")
+
+    def active_agents(self) -> Iterable[UUID]:
+        return (ROOT, CHILD)
+
+
+def recorded_schedule_engine(
+    host_db: Path, root: Path, now: Callable[[], datetime]
+) -> HostScheduleEngine:
+    """An engine over `host_db` (agent schedules in `root`) whose fires land in a `RecordedSink`."""
+    return HostScheduleEngine(
+        _Databases(host_db, root),
+        RecordedSink(),
+        ScriptLaunch(Path("python"), root, {}, root / "work"),
+        now,
+    )
 
 
 @dataclass
@@ -57,11 +97,16 @@ class CapabilityHost:
     service: HostCapabilityService
     agents: RecordedAgents
     db: Path
+    engine: HostScheduleEngine
+    sink: RecordedSink
 
 
 def capability_host(tmp_path: Path, *, memory: MemoryAccess | None = None) -> CapabilityHost:
     db = ensure_host_db(tmp_path / "state")
     agents = RecordedAgents()
+    engine = recorded_schedule_engine(db, tmp_path, lambda: NOW)
+    sink = engine.sink
+    assert isinstance(sink, RecordedSink)
 
     def open_db(*, read_only: bool = False) -> AbstractContextManager[Connection]:
         return host_db_connection(db, read_only=read_only)
@@ -72,13 +117,9 @@ def capability_host(tmp_path: Path, *, memory: MemoryAccess | None = None) -> Ca
         now_iso=lambda: "2026-12-17T12:00:00Z",
         local_node="mini",
         agents=ExternalAgentStore(),
-        schedules=ExternalScheduleStore(),
-        routing=CapabilityRouting(
-            agents.resolve,
-            ALIASES.get,
-            lambda: [{"id": 9001, "source": "machine"}],
-            agents.send,
-        ),
+        engine=engine,
+        default_timezone="Asia/Shanghai",
+        routing=CapabilityRouting(agents.resolve, ALIASES.get),
         memory=MemoryAccess(None) if memory is None else memory,
         births={
             CHILD: ManagedBirthFacts(receipt="a" * 64, parent=ROOT, alias=406, label="lead"),
@@ -86,4 +127,4 @@ def capability_host(tmp_path: Path, *, memory: MemoryAccess | None = None) -> Ca
         },
         local_agents={ROOT, CHILD},
     )
-    return CapabilityHost(service, agents, db)
+    return CapabilityHost(service, agents, db, engine, sink)

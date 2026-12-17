@@ -37,6 +37,9 @@ from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    recorded_schedule_engine,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     DirectoryFacts,
@@ -470,6 +473,10 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
 
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(tmp_path / "state"),
+        schedule_engine=recorded_schedule_engine(
+            ensure_host_db(tmp_path / "state"), tmp_path / "state", lambda: now
+        ),
+        default_timezone="UTC",
         local_node="mini",
         darwin=False,
         clock=lambda: now,
@@ -553,6 +560,10 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
 
     mini_bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(tmp_path / "mini" / "state"),
+        schedule_engine=recorded_schedule_engine(
+            ensure_host_db(tmp_path / "mini" / "state"), tmp_path / "mini" / "state", lambda: now
+        ),
+        default_timezone="UTC",
         local_node="mini",
         darwin=False,
         clock=lambda: now,
@@ -608,6 +619,8 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
 
     air_bridge = HostExternalMcpBridge(
         host_db_path=air_db,
+        schedule_engine=recorded_schedule_engine(air_db, air_db.parent, lambda: now),
+        default_timezone="UTC",
         local_node="air",
         darwin=False,
         clock=lambda: now,
@@ -641,6 +654,10 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
 
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(tmp_path / "state"),
+        schedule_engine=recorded_schedule_engine(
+            ensure_host_db(tmp_path / "state"), tmp_path / "state", lambda: now
+        ),
+        default_timezone="UTC",
         local_node="mini",
         darwin=False,
         clock=lambda: now,

@@ -339,8 +339,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "create_schedule",
         "description": (
-            "Create a declarative cluster schedule with trigger_kind ('at', 'cron', or 'every') "
-            "and exactly one payload (message or script). target_agent accepts numeric "
+            "Create a schedule on this host with trigger_kind ('at', 'cron', or 'every') "
+            "that delivers a message to an agent this host runs. target_agent accepts numeric "
             "alias or UUID string (failing with candidate UUIDs if a numeric alias is ambiguous)."
         ),
         "inputSchema": {

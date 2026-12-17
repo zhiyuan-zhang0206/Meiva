@@ -46,7 +46,6 @@ _ENTRIES = [
     ("scripts/content_lint/lint_no_cjk.py", None),
     ("scripts/content_lint/lint_no_domain_owner.py", None),
     ("scripts/content_lint/lint_no_tailnet.py", None),
-    ("scripts/host_ops/recover_schedule_occurrence.py", None),
     ("scripts/hooks/affected_tests.py", None),
     ("scripts/host_ops/guard_editable_venv.py", None),
     ("scripts/host_ops/host_memory_sample.py", None),

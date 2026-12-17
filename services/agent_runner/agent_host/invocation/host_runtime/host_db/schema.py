@@ -5,10 +5,13 @@ from typing import Final, TypeGuard
 
 from base.db.sqlite.agent_migration import migrate_host_db_legacy_owner_schema
 from base.host.boundary.untyped import object_sequence
+from services.agent_runner.agent_host.invocation.host_schedules.store import (
+    install_node_schedule_schema,
+)
 
 from ..registry_store import ensure_registry_schema
 
-HOST_SCHEMA_VERSION: Final[int] = 13
+HOST_SCHEMA_VERSION: Final[int] = 14
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -171,33 +174,6 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     ) STRICT
     """,
     """
-    CREATE TABLE IF NOT EXISTS cluster_schedules (
-        schedule_id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        enabled INTEGER NOT NULL DEFAULT 1,
-        cron_expr TEXT,
-        interval_seconds INTEGER,
-        run_at TEXT,
-        timezone TEXT NOT NULL DEFAULT 'UTC',
-        required_capability TEXT,
-        payload_json TEXT NOT NULL DEFAULT '{}',
-        updated_at TEXT NOT NULL
-    ) STRICT
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS cluster_schedule_runs (
-        schedule_id TEXT NOT NULL,
-        fire_slot TEXT NOT NULL,
-        executor_host TEXT NOT NULL,
-        status TEXT NOT NULL,
-        started_at TEXT NOT NULL,
-        finished_at TEXT,
-        result_json TEXT NOT NULL DEFAULT '{}',
-        updated_at TEXT NOT NULL,
-        PRIMARY KEY (schedule_id, fire_slot)
-    ) STRICT
-    """,
-    """
     CREATE TABLE IF NOT EXISTS operator_attention_spans (
         span_id TEXT PRIMARY KEY,
         source_host TEXT NOT NULL,
@@ -338,32 +314,6 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     ) STRICT
     """,
     """
-    CREATE TABLE IF NOT EXISTS external_schedules (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        description TEXT,
-        trigger_kind TEXT NOT NULL CHECK (trigger_kind IN ('at', 'cron', 'every')),
-        target_agent_uuid TEXT NOT NULL,
-        target_alias INTEGER,
-        creator_agent_uuid TEXT,
-        creator_alias INTEGER,
-        message TEXT NOT NULL,
-        run_at TEXT,
-        cron_expr TEXT,
-        interval_seconds INTEGER,
-        timezone TEXT NOT NULL,
-        timeout_seconds INTEGER NOT NULL,
-        next_launch_at TEXT,
-        enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
-        status TEXT NOT NULL,
-        last_error TEXT,
-        machine TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_external_schedules_due ON external_schedules(enabled, status, next_launch_at)",
-    """
     CREATE TABLE IF NOT EXISTS external_agent_work_steps (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         agent_uuid TEXT NOT NULL,
@@ -483,32 +433,16 @@ def _migrate_external_agents_v5_to_v6(conn: sqlite3.Connection) -> None:
     )
 
 
-def _migrate_external_schedules_v7_to_v8(conn: sqlite3.Connection) -> None:
-    sched_cols = _table_columns(conn, "external_schedules")
-    if "owner_agent_uuid" in sched_cols and "creator_agent_uuid" not in sched_cols:
-        _ = conn.execute(
-            "ALTER TABLE external_schedules RENAME COLUMN owner_agent_uuid TO creator_agent_uuid"
-        )
-    elif "creator_agent_uuid" not in sched_cols:
-        _ = conn.execute("ALTER TABLE external_schedules ADD COLUMN creator_agent_uuid TEXT")
-    if "owner_alias" in sched_cols and "creator_alias" not in sched_cols:
-        _ = conn.execute(
-            "ALTER TABLE external_schedules RENAME COLUMN owner_alias TO creator_alias"
-        )
-    elif "creator_alias" not in sched_cols:
-        _ = conn.execute("ALTER TABLE external_schedules ADD COLUMN creator_alias INTEGER")
-
-
 def ensure_host_schema(
     conn: sqlite3.Connection, *, applied_at: str = "1970-01-01T00:00:00Z"
 ) -> int:
     for statement in _SCHEMA_STATEMENTS:
         _ = conn.execute(statement)
     ensure_registry_schema(conn)
+    install_node_schedule_schema(conn)
     ext_pks = _table_pk_columns(conn, "external_agents")
     if ext_pks.get("alias") == 1 or ext_pks.get("uuid") == 0:
         _migrate_external_agents_v5_to_v6(conn)
-    _migrate_external_schedules_v7_to_v8(conn)
     _ = migrate_host_db_legacy_owner_schema(conn)
     inbox_cols = _table_columns(conn, "external_agent_inbox")
     if "quote_json" not in inbox_cols:

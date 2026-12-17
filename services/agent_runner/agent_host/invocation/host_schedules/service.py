@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Coroutine, Mapping, Sequence
-from contextlib import AbstractContextManager, suppress
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from threading import Lock
-from typing import Literal
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -19,22 +16,7 @@ from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.web.schedules import ScheduleLogsView, ScheduleRunView
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 from base.daemon.health import RouteHandler
-from base.daemon.schedules.host_definition import (
-    read_host_schedule,
-    set_host_schedule_enabled,
-)
-from base.daemon.schedules.host_read import set_schedule_read_enabled
-from base.daemon.schedules.host_read_store import (
-    ScheduleReadUnavailableError,
-    read_recent_schedule_runs,
-)
-from base.daemon.schedules.occurrence import CustodyGate
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.wake.schedule_manager.host_local import (
-    HostScheduleConfigurationError,
-    HostScheduleRunner,
-)
 
 from .contracts import (
     HOST_SCHEDULES_DELETE_PATH,
@@ -46,7 +28,6 @@ from .contracts import (
     HOST_SCHEDULES_START_PATH,
     HOST_SCHEDULES_STOP_PATH,
     JSON_MEDIA,
-    ExternalScheduleBackend,
     HostScheduleAction,
     HostScheduleEntry,
     HostScheduleLogsQuery,
@@ -56,15 +37,16 @@ from .contracts import (
     HostScheduleTarget,
     RouteAnswer,
     ScheduleConflictError,
-    ScheduleHostPort,
+    creator_uuid_of,
     dump_runs_json,
-    format_run_view,
+    entry_of,
     json_reply,
-    read_entries_from_conn,
     read_tail_lines,
-    run_key_for,
+    run_view_of,
 )
+from .engine import LOG_FILE, HostScheduleEngine, ScheduleScope
 from .peer import HostSchedulesPeer
+from .store import ScheduleRow
 
 _log = logging.getLogger(__name__)
 
@@ -86,37 +68,22 @@ def _agent_db_stamp(agent_state_dir: Path, agent: UUID) -> _AgentDbStamp | None:
     return (db_stat.st_mtime_ns, db_stat.st_size, wal[0], wal[1])
 
 
-@dataclass(frozen=True, slots=True)
-class _BoundScope[ScopeKey: UUID | str]:
-    host_port: ScheduleHostPort[ScopeKey]
-    scope_key: ScopeKey
-    scope: Literal["machine", "local_agent"]
-    scope_agent: str | None
-    alias: int | None
-
-    def transaction(self, *, write: bool) -> AbstractContextManager[tuple[Connection, CustodyGate]]:
-        return self.host_port.schedule_transaction(self.scope_key, write=write)
-
-    def state_dir(self) -> Path:
-        return self.host_port.schedule_state(self.scope_key)
-
-
+# meiva:note
+# The CLI and web front end of the schedule engine: the host's own schedules (scope `machine`),
+# the schedules of the agents it runs (`local_agent`), and a target on another member forwarded
+# over the peer exchange. Every change goes to `HostScheduleEngine`, the only writer. The scope
+# `external` no longer exists on a host; a target naming it is unknown.
 @dataclass(frozen=True, slots=True)
 class HostSchedulesService:
     node: str
     read_trust: Callable[[], ClusterTrust]
     clock: Callable[[], datetime]
-    writes: HostLocalWrites
+    engine: HostScheduleEngine
+    agent_state_dir: Path
+    work_root: Path
     agents: Callable[[], Sequence[UUID]]
     agent_alias: Callable[[UUID], int | None]
-    machine_host: ScheduleHostPort[str] | None = None
-    machine_runner: HostScheduleRunner[str] | None = None
-    machine_workspace: Path | None = None
-    agent_runner: HostScheduleRunner[UUID] | None = None
-    agent_workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
-    external: ExternalScheduleBackend | None = None
     peer: HostSchedulesPeer | None = None
-    spawn_task: Callable[[Coroutine[object, object, None]], object] | None = None
     _agent_cache: dict[UUID, tuple[_AgentCacheKey, tuple[HostScheduleEntry, ...]]] = field(
         default_factory=dict, repr=False, compare=False
     )
@@ -137,17 +104,12 @@ class HostSchedulesService:
             node=self.node,
             read_trust=self.read_trust,
             clock=self.clock,
-            writes=self.writes,
+            engine=self.engine,
+            agent_state_dir=self.agent_state_dir,
+            work_root=self.work_root,
             agents=self.agents,
             agent_alias=self.agent_alias,
-            machine_host=self.machine_host,
-            machine_runner=self.machine_runner,
-            machine_workspace=self.machine_workspace,
-            agent_runner=self.agent_runner,
-            agent_workspaces=self.agent_workspaces,
-            external=self.external,
             peer=peer,
-            spawn_task=self.spawn_task,
             _agent_cache=self._agent_cache,
             _cache_lock=self._cache_lock,
         )
@@ -276,41 +238,54 @@ class HostSchedulesService:
         return await self.peer.forward(target.host, request)
 
     async def _read_local_entries(self) -> list[HostScheduleEntry]:
-        entries = await asyncio.to_thread(self._read_local_non_external)
-        if self.external is not None:
-            with suppress(SQLiteError, OSError):
-                entries.extend(await self.external.list_entries())
-        return entries
+        return await asyncio.to_thread(self._read_local)
 
-    def _read_local_non_external(self) -> list[HostScheduleEntry]:
+    def _read_local(self) -> list[HostScheduleEntry]:
         out: list[HostScheduleEntry] = []
-        if self.machine_host is not None:
-            with (
-                suppress(OSError, SQLiteError, ValueError),
-                self.machine_host.schedule_transaction(self.node, write=False) as (conn, custody),
-            ):
-                out.extend(
-                    read_entries_from_conn(
-                        conn,
-                        host=self.node,
-                        scope="machine",
-                        scope_agent=None,
-                        alias=None,
-                        generation=custody.host_generation,
-                        paused=custody.frozen,
-                    )
-                )
+        try:
+            out.extend(self._entries(None, None))
+        except (SQLiteError, OSError) as exc:
+            _log.warning("Node schedules are unreadable: %s", exc)
         out.extend(self._read_local_agent_entries())
         return out
+
+    def _entries(self, scope: ScheduleScope, alias: int | None) -> tuple[HostScheduleEntry, ...]:
+        rows, running = self.engine.snapshot(scope)
+        paused = self.engine.paused(scope)
+        scope_agent = None if scope is None else str(scope)
+        return tuple(
+            entry_of(
+                row,
+                host=self.node,
+                scope_agent=scope_agent,
+                alias=alias,
+                creator_alias=self._creator_alias(row),
+                running=row.id in running,
+                paused=paused,
+            )
+            for row in rows
+        )
+
+    def _creator_alias(self, row: ScheduleRow) -> int | None:
+        creator = creator_uuid_of(row)
+        if creator is None or not row.created_by or not row.created_by.startswith("agent:"):
+            return None
+        try:
+            return self.agent_alias(UUID(creator))
+        except ValueError:
+            return None
 
     def _read_local_agent_entries(self) -> list[HostScheduleEntry]:
         active_agents = sorted(self.agents(), key=str)
         active_set = set(active_agents)
-        state_dir = self.writes.node.agent_state_dir
         hits: dict[UUID, tuple[HostScheduleEntry, ...]] = {}
         misses: list[tuple[UUID, int | None, _AgentDbStamp]] = []
         agent_meta = [
-            (agent_uuid, self.agent_alias(agent_uuid), _agent_db_stamp(state_dir, agent_uuid))
+            (
+                agent_uuid,
+                self.agent_alias(agent_uuid),
+                _agent_db_stamp(self.agent_state_dir, agent_uuid),
+            )
             for agent_uuid in active_agents
         ]
         with self._cache_lock:
@@ -327,21 +302,10 @@ class HostSchedulesService:
                     misses.append((agent_uuid, alias, stamp))
         for agent_uuid, alias, stamp in misses:
             try:
-                with self.writes.schedule_transaction(agent_uuid, write=False) as (conn, custody):
-                    entries = tuple(
-                        read_entries_from_conn(
-                            conn,
-                            host=self.node,
-                            scope="local_agent",
-                            scope_agent=str(agent_uuid),
-                            alias=alias,
-                            generation=custody.host_generation,
-                            paused=custody.frozen,
-                        )
-                    )
+                entries = self._entries(agent_uuid, alias)
             except (NotCurrentHostError, SQLiteError, OSError):
                 continue
-            fresh_stamp = _agent_db_stamp(state_dir, agent_uuid) or stamp
+            fresh_stamp = _agent_db_stamp(self.agent_state_dir, agent_uuid) or stamp
             with self._cache_lock:
                 self._agent_cache[agent_uuid] = ((fresh_stamp, alias), entries)
             hits[agent_uuid] = entries
@@ -351,20 +315,18 @@ class HostSchedulesService:
                 out.extend(hits[agent_uuid])
         return out
 
-    def _scope_binding(self, target: HostScheduleTarget) -> _BoundScope[str] | _BoundScope[UUID]:
+    @staticmethod
+    def _scope(target: HostScheduleTarget) -> ScheduleScope:
+        if target.scope == "external":
+            raise LookupError("this host has no external schedules")
         if target.scope == "machine":
-            if self.machine_host is None:
-                raise LookupError("machine schedules are not configured on this host")
-            return _BoundScope(self.machine_host, self.node, "machine", None, None)
+            return None
         if target.scope_agent is None:
             raise ValueError("local_agent schedules require scope_agent")
-        return _BoundScope(
-            self.writes,
-            target.scope_agent,
-            "local_agent",
-            str(target.scope_agent),
-            self.agent_alias(target.scope_agent),
-        )
+        return target.scope_agent
+
+    def _alias_of(self, scope: ScheduleScope) -> int | None:
+        return None if scope is None else self.agent_alias(scope)
 
     async def _execute_local_target(self, request: HostSchedulePeerRequest) -> RouteAnswer:
         target = request.target
@@ -376,12 +338,7 @@ class HostSchedulesService:
             )
         except LookupError as exc:
             return json_reply(404, {"error": str(exc)})
-        except (
-            ScheduleConflictError,
-            HostScheduleConfigurationError,
-            ScheduleReadUnavailableError,
-            ValueError,
-        ) as exc:
+        except (ScheduleConflictError, ValueError) as exc:
             return json_reply(409, {"error": str(exc)})
         except (NotCurrentHostError, SQLiteError, OSError):
             return json_reply(503, {"error": "local schedule state is unavailable"})
@@ -389,172 +346,58 @@ class HostSchedulesService:
     async def _run_target_action(
         self, action: HostScheduleAction, target: HostScheduleTarget, limit: int, lines: int
     ) -> RouteAnswer:
-        if action == "delete" and target.scope != "external":
-            raise ScheduleConflictError("Only external schedules can be deleted")
-        if target.scope == "external":
-            return await self._run_external_action(action, target.id)
+        scope = self._scope(target)
         if action == "get":
-            return json_reply(200, await asyncio.to_thread(self._read_one_local, target))
+            return json_reply(200, await asyncio.to_thread(self._entry, scope, target.id))
         if action in {"start", "stop"}:
             return json_reply(
                 200,
-                await asyncio.to_thread(self._toggle_local, target, enabled=(action == "start")),
+                await asyncio.to_thread(self._toggle, scope, target.id, enabled=action == "start"),
             )
         if action == "run_now":
-            return json_reply(200, await self._run_now_local(target))
+            _ = await asyncio.to_thread(self.engine.run_now, scope, target.id)
+            return json_reply(200, await asyncio.to_thread(self._entry, scope, target.id))
+        if action == "delete":
+            await asyncio.to_thread(self.engine.delete, scope, target.id)
+            return json_reply(200, {"status": "deleted"})
         if action == "runs":
-            runs = await asyncio.to_thread(self._read_local_runs, target, limit)
-            return 200, dump_runs_json(runs), JSON_MEDIA
+            return (
+                200,
+                dump_runs_json(await asyncio.to_thread(self._runs, scope, target.id, limit)),
+                JSON_MEDIA,
+            )
         if action == "logs":
-            return json_reply(200, await asyncio.to_thread(self._read_local_logs, target, lines))
+            return json_reply(200, await asyncio.to_thread(self._logs, scope, target.id, lines))
         raise ValueError(f"unsupported schedule action: {action}")
 
-    async def _run_external_action(
-        self, action: HostScheduleAction, schedule_id: int
-    ) -> RouteAnswer:
-        if self.external is None:
-            raise LookupError(f"Unknown external schedule_id: {schedule_id}")
-        if action == "get":
-            entry = await self.external.get_entry(schedule_id)
-            if entry is None:
-                raise LookupError(f"Unknown schedule_id: {schedule_id}")
-            return json_reply(200, entry)
-        if action == "runs":
-            if await self.external.get_entry(schedule_id) is None:
-                raise LookupError(f"Unknown schedule_id: {schedule_id}")
-            return 200, b"[]", JSON_MEDIA
-        if action == "logs":
-            if await self.external.get_entry(schedule_id) is None:
-                raise LookupError(f"Unknown schedule_id: {schedule_id}")
-            return json_reply(200, ScheduleLogsView(source="none", lines=[]))
-        action_map: dict[HostScheduleAction, Literal["enable", "disable", "cancel", "run_now"]] = {
-            "start": "enable",
-            "stop": "disable",
-            "delete": "cancel",
-            "run_now": "run_now",
-        }
-        mapped = action_map.get(action)
-        if mapped is None:
-            raise ValueError(f"unsupported external schedule action: {action}")
-        updated = await self.external.manage_entry(schedule_id, mapped)
-        if action == "delete":
-            return json_reply(200, {"status": "deleted"})
-        return json_reply(200, updated)
+    def _entry(self, scope: ScheduleScope, schedule_id: int) -> HostScheduleEntry:
+        for entry in self._entries(scope, self._alias_of(scope)):
+            if entry.id == schedule_id:
+                return entry
+        raise LookupError(f"Unknown schedule_id: {schedule_id}")
 
-    def _read_one_local(self, target: HostScheduleTarget) -> HostScheduleEntry:
-        bound = self._scope_binding(target)
-        with bound.transaction(write=False) as (conn, custody):
-            entries = read_entries_from_conn(
-                conn,
-                host=self.node,
-                scope=bound.scope,
-                scope_agent=bound.scope_agent,
-                alias=bound.alias,
-                generation=custody.host_generation,
-                paused=custody.frozen,
-            )
-            for entry in entries:
-                if entry.id == target.id:
-                    return entry
-        raise LookupError(f"Unknown schedule_id: {target.id}")
+    def _toggle(
+        self, scope: ScheduleScope, schedule_id: int, *, enabled: bool
+    ) -> HostScheduleEntry:
+        _ = self.engine.set_enabled(scope, schedule_id, enabled=enabled)
+        return self._entry(scope, schedule_id)
 
-    def _toggle_local(self, target: HostScheduleTarget, *, enabled: bool) -> HostScheduleEntry:
-        bound = self._scope_binding(target)
-        now = self.clock()
-        with bound.transaction(write=True) as (conn, custody):
-            if not custody.is_host:
-                raise NotCurrentHostError("schedule host is not current")
-            if custody.frozen:
-                raise ScheduleConflictError("schedule host is frozen")
-            definition = read_host_schedule(conn, target.id)
-            if definition is None:
-                raise LookupError(f"Unknown schedule_id: {target.id}")
-            updated = set_host_schedule_enabled(conn, definition, enabled=enabled, now=now)
-            set_schedule_read_enabled(conn, definition, updated, custody.host_generation, now=now)
-            for entry in read_entries_from_conn(
-                conn,
-                host=self.node,
-                scope=bound.scope,
-                scope_agent=bound.scope_agent,
-                alias=bound.alias,
-                generation=custody.host_generation,
-                paused=custody.frozen,
-            ):
-                if entry.id == target.id:
-                    return entry
-        raise LookupError(f"Unknown schedule_id: {target.id}")
-
-    async def _run_now_scope[ScopeKey: str | UUID](
-        self,
-        runner: HostScheduleRunner[ScopeKey] | None,
-        scope_key: ScopeKey,
-        workspace: Path | None,
-        schedule_id: int,
-        not_enabled_msg: str,
-    ) -> None:
-        if runner is None or workspace is None:
-            raise ScheduleConflictError(not_enabled_msg)
-        definition, key, request = await asyncio.to_thread(
-            runner.prepare_run_now, scope_key, workspace, schedule_id
+    def _runs(
+        self, scope: ScheduleScope, schedule_id: int, limit: int
+    ) -> tuple[ScheduleRunView, ...]:
+        _ = self.engine.read(scope, schedule_id)
+        if scope is not None:
+            return ()
+        return tuple(
+            run_view_of(run, alias=None) for run in self.engine.runs(schedule_id, limit=limit)
         )
 
-        async def _exec() -> None:
-            try:
-                _ = await asyncio.to_thread(
-                    runner.execute_run_now, scope_key, definition, key, request
-                )
-            except Exception as exc:
-                _log.warning("Background schedule run_now failed: %s", exc)
-
-        if request is None or self.spawn_task is None:
-            await _exec()
-            return
-        _ = self.spawn_task(_exec())
-
-    async def _run_now_local(self, target: HostScheduleTarget) -> HostScheduleEntry:
-        if target.scope == "machine":
-            await self._run_now_scope(
-                self.machine_runner,
-                self.node,
-                self.machine_workspace,
-                target.id,
-                "machine schedule execution is not enabled on this host",
-            )
-        else:
-            if target.scope_agent is None:
-                raise ValueError("local_agent schedules require scope_agent")
-            await self._run_now_scope(
-                self.agent_runner,
-                target.scope_agent,
-                self.agent_workspaces.get(target.scope_agent),
-                target.id,
-                "local agent schedules are not enabled for this agent",
-            )
-        return await asyncio.to_thread(self._read_one_local, target)
-
-    def _read_local_runs(
-        self, target: HostScheduleTarget, limit: int
-    ) -> tuple[ScheduleRunView, ...]:
-        bound = self._scope_binding(target)
-        with bound.transaction(write=False) as (conn, _custody):
-            if read_host_schedule(conn, target.id) is None:
-                raise LookupError(f"Unknown schedule_id: {target.id}")
-            runs = read_recent_schedule_runs(conn, target.id, limit=limit)
-        return tuple(format_run_view(bound.scope_key, run, alias=bound.alias) for run in runs)
-
-    def _read_local_logs(self, target: HostScheduleTarget, lines: int) -> ScheduleLogsView:
-        bound = self._scope_binding(target)
-        with bound.transaction(write=False) as (conn, _custody):
-            if read_host_schedule(conn, target.id) is None:
-                raise LookupError(f"Unknown schedule_id: {target.id}")
-            recent = read_recent_schedule_runs(conn, target.id, limit=1)
-        if not recent:
+    def _logs(self, scope: ScheduleScope, schedule_id: int, lines: int) -> ScheduleLogsView:
+        _ = self.engine.read(scope, schedule_id)
+        if scope is not None:
             return ScheduleLogsView(source="none", lines=[])
-        run = recent[0]
-        run_key = run_key_for(bound.scope_key, run.schedule_id, run.nominal_fire_at, run.generation)
-        log_path = bound.state_dir() / run_key / "latest.log"
         try:
-            tail = read_tail_lines(log_path, lines=lines)
+            tail = read_tail_lines(self.work_root / str(schedule_id) / LOG_FILE, lines=lines)
         except FileNotFoundError:
             return ScheduleLogsView(source="none", lines=[])
         return ScheduleLogsView(source="latest", lines=tail)

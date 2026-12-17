@@ -522,6 +522,7 @@ class MemoryBackend:
         description: str | None = None,
         enabled: bool = True,
         machine: str | None = None,
+        creator: str | None = None,
     ) -> dict[str, object]:
         sid = self.next_schedule_id
         self.next_schedule_id += 1

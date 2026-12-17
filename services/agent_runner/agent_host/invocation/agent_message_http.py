@@ -130,8 +130,6 @@ class AgentMessagePeerExchange:
 def agent_message_peer_route(
     delivery: AgentMessageDelivery,
     *,
-    additional_receiver: Callable[[AgentMessagePacket], AgentMessagePacket] | None = None,
-    additional_actions: frozenset[str] = frozenset(),
     agent_call: tuple[
         str | frozenset[str], Callable[[AgentMessagePacket], Awaitable[AgentMessagePacket]]
     ]
@@ -149,10 +147,7 @@ def agent_message_peer_route(
             ):
                 reply = await agent_call[1](packet)
             else:
-                receive = delivery.receive
-                if packet.action in additional_actions and additional_receiver is not None:
-                    receive = additional_receiver
-                reply = await asyncio.to_thread(receive, packet)
+                reply = await asyncio.to_thread(delivery.receive, packet)
             return 200, _encode(reply), _JSON
         except (AgentNumberConflictError, OperationKeyConflictError):
             return 409, b'{"error":"agent message operation key conflict"}', _JSON

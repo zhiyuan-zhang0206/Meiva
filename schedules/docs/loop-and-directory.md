@@ -56,6 +56,5 @@ or terminate that agent.
 
 `schedules/tests/test_scripts_entry.py` proves every manifest entry imports from
 a materialized copy and contains no resident driver. Watch tests prove state
-survives separate rounds. `services/wake/schedule_manager/tests/` covers
-single-flight admission, timeout custody, scheduled-slot export, workspace
-locality, process recovery, and single-round argument isolation.
+survives separate rounds. `services/agent_runner/agent_host/invocation/host_schedules/tests/`
+covers the engine's slots, overrun skip, timeout, interruption on restart and the legacy import.

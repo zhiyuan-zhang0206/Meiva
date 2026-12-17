@@ -40,4 +40,3 @@ scripts/verify
 services/agent_runner
 services/derived
 services/desktop
-services/wake

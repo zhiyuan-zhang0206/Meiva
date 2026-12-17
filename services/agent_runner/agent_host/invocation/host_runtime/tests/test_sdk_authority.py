@@ -4,12 +4,11 @@ import os
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
-from typing import Literal
 from uuid import UUID
 
 import pytest
@@ -42,7 +41,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.cluster.authority.peer_contract.trust import PeerContractError
 from base.daemon.http_transport import RouteHandler
-from base.daemon.schedules.occurrence import OccurrenceKey
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -401,12 +399,6 @@ def test_workspace_read_rejects_changed_bytes_and_symlink_components(tmp_path: P
 
 
 class _AgentDirectory:
-    def capabilities(
-        self, owner: str | UUID, slot: OccurrenceKey
-    ) -> frozenset[Literal["agents", "schedules"]]:
-        assert owner is not None and slot.schedule_id
-        return frozenset()
-
     async def read(self, request: HostSDKRead) -> AgentDirectoryRead | HostSDKRefusal:
         assert isinstance(request, ReadAgentDirectory)
         return await self.read_collaborators(request)
@@ -486,6 +478,54 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):
             _ = await processing
+
+
+@dataclass
+class _Slots:
+    running: dict[int, tuple[int, datetime]]
+
+    def running_slot(self, pid: int) -> tuple[int, datetime] | None:
+        return self.running.get(pid)
+
+
+async def test_a_schedule_process_messages_a_local_agent_only_while_the_engine_runs_its_slot(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes = _host(home, pending=False)
+    cut = "a" * 64
+    signed = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
+    aliases = verify_legacy_aliases(
+        writes.read_membership_snapshot(), signed, KEYS["operator"].sign(signed), expected_cut=cut
+    )
+    nominal = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+    slots = _Slots({})
+    sent: list[tuple[UUID, str, str]] = []
+    async with AsyncExitStack() as lifetime:
+        path = host_sdk_socket_path(home, lifetime)
+        sdk = HostSDKServer(
+            path,
+            Path(sys.executable),
+            os.getpid(),
+            writes,
+            None,
+            aliases=aliases,
+            node_send=lambda target, key, content: sent.append((target, key, content)),
+        )
+        sdk.bind_schedules(slots)
+        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
+        caller = await lifetime.enter_async_context(_tool_process(path))
+        await _reject_unauthorized(caller, b"schedule-send")
+        sdk.register_schedule_process(caller.pid, 3, nominal)
+        await _reject_unauthorized(caller, b"schedule-send")
+        # A refused call forgets the process; the engine registers it again on its next run.
+        sdk.register_schedule_process(caller.pid, 3, nominal)
+        slots.running[caller.pid] = (3, nominal)
+        assert await _request(caller, b"schedule-send") == "accepted"
+        assert [(target, content) for target, _key, content in sent] == [(AGENT, "tick")]
+        slots.running.clear()
+        await _reject_unauthorized(caller, b"schedule-send")
+        assert len(sent) == 1
 
 
 async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_and_handoff(

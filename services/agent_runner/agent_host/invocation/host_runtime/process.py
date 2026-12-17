@@ -29,10 +29,21 @@ from ..agent_message_delivery import AgentMessageDelivery
 from ..agent_message_http import unconfigured_exchange
 from ..host_boot import HostLocalBoot
 from ..host_local import HostLocalWrites
+from ..host_schedules import HostScheduleEngine
 from ..host_turn import HostTurnExecutor
 from ..host_turn_types import HostTurnInput, HostTurnResult
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .capabilities.memory import semantic_memory
+from .capabilities.schedule_engine import (
+    HostScheduleDatabases,
+    HostScheduleSink,
+    ScheduleLaunch,
+    build_schedule_service,
+    import_legacy_if_due,
+    run_schedule_engine,
+    script_launch,
+    strip_retired_schedule_config,
+)
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
 from .interactions.activity import (
     HOST_ACTIVITY_PATH,
@@ -71,7 +82,6 @@ from .registry.host_registry import HostRegistry
 from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
 from .sdk.host_sdk import HostSDKServer
 from .sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
-from .sdk.schedules import ScheduleLaunch, machine_schedule_sender, start_host_schedules
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
@@ -110,6 +120,7 @@ class HostProcess:
     user_home: Path = field(kw_only=True)
     config_path: Path | None = None
     system_timezone: str | tzinfo | None = None
+    legacy_schedule_workspace: Path | None = None
 
 
 def _host_turns(
@@ -225,6 +236,18 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         lambda _: {},
     )
     writes = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
+    await asyncio.to_thread(
+        import_legacy_if_due,
+        writes,
+        home=home,
+        legacy_workspace=process.legacy_schedule_workspace,
+        now=process.clock.now(),
+    )
+    await asyncio.to_thread(
+        strip_retired_schedule_config,
+        HostRegistry(home, darwin=process.darwin, now=process.clock.now),
+        process.config_path,
+    )
     runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
     provisioned = await asyncio.to_thread(
@@ -283,7 +306,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             serving,
             process,
             writes,
-            peer,
             home,
             provisioned.aliases,
             delivery,
@@ -305,7 +327,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
                 on_persist_balance=balances.persist_balance,
             ),
             process.clock,
-            sdk.tools if sdk is not None and config.enable_sdk else None,
+            sdk.tools if config.enable_sdk else None,
             serving,
         )
         usage = await asyncio.to_thread(
@@ -428,7 +450,7 @@ async def _run_live_services(
     outbox: QueueWake,
     operator: OriginPrincipal,
     delivery: AgentMessageDelivery | None,
-    sdk: HostSDKServer | None,
+    sdk: HostSDKServer,
     peer: PeerWorker | None,
     harness: RuntimeHarnesses,
     turns: HostTurnExecutor,
@@ -484,6 +506,14 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
+        engine = HostScheduleEngine(
+            HostScheduleDatabases(writes, lambda: tuple(active)),
+            HostScheduleSink(writes, delivery),
+            script_launch(process.schedules, sdk_socket=sdk.path, home=home),
+            process.clock.now,
+            register_process=sdk.register_schedule_process,
+        )
+        sdk.bind_schedules(engine)
         b = process.browser
         mcp_bridge, mcp_router = build_external_mcp_router(
             state_dir=home / "state",
@@ -497,6 +527,10 @@ async def _run_live_services(
             provider_roster=provider_roster,
             aliases=provisioned.aliases,
             turns=turns,
+            schedule_engine=engine,
+            default_timezone=(
+                process.system_timezone if isinstance(process.system_timezone, str) else None
+            ),
             birth_service=birth_service,
             loop=asyncio.get_running_loop(),
             issuer_url=config.external_mcp_issuer_url,
@@ -513,8 +547,7 @@ async def _run_live_services(
             memory_semantic=semantic_memory(process.environ, config.memory_search_uri),
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
-        if sdk is not None:
-            sdk.register_external_bridge(mcp_bridge)
+        sdk.register_external_bridge(mcp_bridge)
         sender_lookup = timeline_sender_lookup(
             config.agents,
             usage.births,
@@ -574,20 +607,15 @@ async def _run_live_services(
         async def read_usage(raw: bytes) -> tuple[int, bytes, str]:
             return await usage.activity.read(raw, turns.running_count)
 
-        sched_http, sched_peer = start_host_schedules(
-            tasks,
+        sched_http, sched_peer = build_schedule_service(
             writes,
-            config,
-            process.schedules,
+            config.node,
+            engine,
+            home,
             process.clock.now,
-            {agent: entry.workspace for agent, entry in harness.settings.items()},
-            stop,
-            delivery=delivery,
-            sdk=sdk,
-            peer=peer,
+            peer,
             agents=lambda: tuple(provider_roster),
             agent_alias=lambda agent: sender_lookup(agent)[1],
-            external_bridge=mcp_bridge,
         )
 
         extra_routes = {
@@ -629,7 +657,7 @@ async def _run_live_services(
             run_initial_usage_sync(usage.usage_sync, usage.usage_ledger.backfill_agent)
         )
         _ = tasks.create_task(mcp_bridge.hub.run_webhook_worker(stop))
-        _ = tasks.create_task(mcp_bridge.run_schedule_loop(stop, poll_s=config.poll_s))
+        _ = tasks.create_task(run_schedule_engine(engine, stop))
         _start_peer_tasks(
             tasks, peer, home, process, stop, op_relay, op_workers, mcp_bridge, sched_peer
         )
@@ -671,8 +699,6 @@ def _start_peer_tasks(
         )
     )
     _ = tasks.create_task(mcp_bridge.run_host_sync(peer, stop))
-    if process.config.machine_schedules is not None:
-        _ = tasks.create_task(peer.machine.reconcile_until_stop(peer.exchange, stop, poll_s=poll_s))
 
 
 async def _start_birth_service(
@@ -706,24 +732,13 @@ async def _start_sdk(
     serving: AsyncExitStack,
     process: HostProcess,
     writes: HostLocalWrites,
-    peer: PeerWorker | None,
     home: Path,
     aliases: LegacyAgentAliases | None,
     delivery: AgentMessageDelivery | None,
     watch: LiveChatWatch | None,
     shells: HostShells,
     steps: HostSteps,
-) -> HostSDKServer | None:
-    targets = process.config.approved_schedule_targets()
-    if not (process.config.enable_sdk or targets):
-        return None
-    if targets and (
-        aliases is None or any(aliases.by_alias.get(item.alias) != item.agent for item in targets)
-    ):
-        raise ValueError("schedule message target differs from the verified legacy alias")
-    sender = machine_schedule_sender(
-        process.config, peer, asyncio.get_running_loop(), timeout_s=_PEER_TIMEOUT_S
-    )
+) -> HostSDKServer:
     authority = HostSDKServer(
         host_sdk_socket_path(home, serving),
         process.schedules.interpreter,
@@ -731,7 +746,6 @@ async def _start_sdk(
         writes,
         delivery,
         aliases,
-        sender,
         None,
         HostQuestions(writes, process.clock.now),
         None
@@ -739,6 +753,7 @@ async def _start_sdk(
         else lambda agent, generation: watch.publish(agent, generation, TimelineHead()),
         shells=shells,
         steps=steps,
+        node_send=HostScheduleSink(writes, delivery).from_node,
     )
     return await serving.enter_async_context(serve_host_sdk(authority, euid=process.euid))
 

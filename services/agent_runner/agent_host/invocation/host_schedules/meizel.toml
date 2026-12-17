@@ -1,12 +1,16 @@
-exports = ["__init__.py", "contracts.py", "peer.py", "service.py"]
+exports = ["__init__.py", "contracts.py", "peer.py", "plan.py", "service.py", "store.py", "triggers.py"]
 
 [uses]
-"__init__.py" = ["contracts.py", "peer.py", "service.py"]
+"__init__.py" = ["contracts.py", "engine.py", "legacy_import.py", "peer.py", "service.py", "store.py"]
+"contracts.py" = ["plan.py", "store.py"]
+"engine.py" = ["plan.py", "store.py", "triggers.py"]
+"legacy_import.py" = ["plan.py", "store.py"]
 "peer.py" = ["contracts.py"]
-"service.py" = ["contracts.py", "peer.py"]
+"service.py" = ["contracts.py", "engine.py", "peer.py", "store.py"]
+"store.py" = ["plan.py"]
 "plan.py" = []
 "triggers.py" = ["plan.py"]
-"tests" = ["contracts.py", "peer.py", "plan.py", "service.py", "triggers.py"]
+"tests" = ["contracts.py", "engine.py", "legacy_import.py", "plan.py", "service.py", "store.py", "triggers.py"]
 
 [purity]
 "plan.py" = "strict"

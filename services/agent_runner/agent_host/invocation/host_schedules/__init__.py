@@ -8,7 +8,6 @@ from .contracts import (
     HOST_SCHEDULES_RUNS_PATH,
     HOST_SCHEDULES_START_PATH,
     HOST_SCHEDULES_STOP_PATH,
-    ExternalScheduleBackend,
     HostScheduleAction,
     HostScheduleEntry,
     HostScheduleLogsQuery,
@@ -17,11 +16,20 @@ from .contracts import (
     HostScheduleScope,
     HostSchedulesSnapshot,
     HostScheduleTarget,
-    ScheduleHostPort,
     format_schedule_key,
 )
+from .engine import (
+    HostScheduleEngine,
+    MessageSink,
+    ScheduleDatabases,
+    ScheduleNotFoundError,
+    ScheduleScope,
+    ScriptLaunch,
+)
+from .legacy_import import import_due, import_legacy_schedules
 from .peer import HostSchedulesPeer
 from .service import HostSchedulesService
+from .store import NewSchedule, ScheduleRow
 
 __all__ = [
     "HOST_SCHEDULES_DELETE_PATH",
@@ -33,8 +41,8 @@ __all__ = [
     "HOST_SCHEDULES_RUN_NOW_PATH",
     "HOST_SCHEDULES_START_PATH",
     "HOST_SCHEDULES_STOP_PATH",
-    "ExternalScheduleBackend",
     "HostScheduleAction",
+    "HostScheduleEngine",
     "HostScheduleEntry",
     "HostScheduleLogsQuery",
     "HostSchedulePeerRequest",
@@ -44,6 +52,14 @@ __all__ = [
     "HostSchedulesPeer",
     "HostSchedulesService",
     "HostSchedulesSnapshot",
-    "ScheduleHostPort",
+    "MessageSink",
+    "NewSchedule",
+    "ScheduleDatabases",
+    "ScheduleNotFoundError",
+    "ScheduleRow",
+    "ScheduleScope",
+    "ScriptLaunch",
     "format_schedule_key",
+    "import_due",
+    "import_legacy_schedules",
 ]

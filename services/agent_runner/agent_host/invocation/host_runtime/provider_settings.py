@@ -187,8 +187,6 @@ def linked_file_policy(
         protected.append(config.peer.node_key_file)
     if config.node_key_file is not None:
         protected.append(config.node_key_file)
-    if schedules := config.machine_schedules:
-        protected.extend((schedules.node_key_file, *schedules.secret_env_files.values()))
     for entry in config.agents:
         if entry.external_handoff is not None:
             provider_roots.append(entry.external_handoff.from_provider_home)
@@ -287,10 +285,7 @@ def select_birth_profile(
 
 def initial_known_principals(config: NodeConfig, operator: OriginPrincipal) -> set[OriginPrincipal]:
     """The fixed non-Agent principals this node admits; every Agent principal is admitted."""
-    known = {operator, OriginPrincipal("system")}
-    if config.machine_schedules is not None:
-        known.add(machine_schedule_principal(config.node))
-    return known
+    return {operator, OriginPrincipal("system"), machine_schedule_principal(config.node)}
 
 
 def resolve_target_machine(raw: str | None, *, local_node: str, peer_nodes: Set[str]) -> str:

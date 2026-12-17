@@ -70,10 +70,10 @@ Each playbook: symptoms, checks, likely causes, response. Sizes and dates are il
 
 - Symptoms: a scheduled job silently missed, a schedule in `error`.
 - Checks: `meiva schedules ls`, `meiva schedules runs <name>`,
-  `meiva schedules logs <name>`; `cluster_schedules` and `cluster_schedule_runs` in
-  `host.db`.
-- Causes: the schedule's host is offline, its runner crashed on a script error, or a
-  stale session from before a rollout.
+  `meiva schedules logs <name>`; `schedules` and `schedule_runs` in `host.db`
+  (an agent's own schedules are in its `agent.db`).
+- Causes: the schedule's host is offline, its script failed (the run is `failed`, or
+  `interrupted` when the host restarted), or its last fire was refused (`last_error`).
 - Response: fix the script or host, then `meiva schedules start <name>` (or `run-now`)
   and confirm the next fire and its downstream effect.
 

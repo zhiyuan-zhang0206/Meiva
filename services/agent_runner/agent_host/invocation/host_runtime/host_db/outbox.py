@@ -17,8 +17,6 @@ SyncKind = Literal[
     "usage_hourly",
     "turn_activity_hourly",
     "subscription_balance",
-    "cluster_schedule",
-    "cluster_schedule_run",
     "attention_span",
     "operator_setting",
     "external_agent",
@@ -560,94 +558,6 @@ def _apply_subscription_balance(
     )
 
 
-def _apply_cluster_schedule(
-    conn: sqlite3.Connection, *, payload: Mapping[str, object], updated_at: str
-) -> None:
-    effective_updated_at = _opt_str(payload, "updated_at") or updated_at
-    _ = conn.execute(
-        """
-        INSERT INTO cluster_schedules (
-            schedule_id,
-            name,
-            enabled,
-            cron_expr,
-            interval_seconds,
-            run_at,
-            timezone,
-            required_capability,
-            payload_json,
-            updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(schedule_id) DO UPDATE SET
-            name = excluded.name,
-            enabled = excluded.enabled,
-            cron_expr = excluded.cron_expr,
-            interval_seconds = excluded.interval_seconds,
-            run_at = excluded.run_at,
-            timezone = excluded.timezone,
-            required_capability = excluded.required_capability,
-            payload_json = excluded.payload_json,
-            updated_at = excluded.updated_at
-        WHERE excluded.updated_at >= cluster_schedules.updated_at
-        """,
-        (
-            _req_str(payload, "schedule_id"),
-            _req_str(payload, "name"),
-            _int_default(payload, "enabled", 1),
-            _opt_str(payload, "cron_expr"),
-            _opt_int(payload, "interval_seconds"),
-            _opt_str(payload, "run_at"),
-            _opt_str(payload, "timezone") or "UTC",
-            _opt_str(payload, "required_capability"),
-            _json_str_field(payload, "payload_json", "{}"),
-            effective_updated_at,
-        ),
-    )
-
-
-def _apply_cluster_schedule_run(
-    conn: sqlite3.Connection,
-    *,
-    peer_host: str,
-    payload: Mapping[str, object],
-    updated_at: str,
-) -> None:
-    effective_updated_at = _opt_str(payload, "updated_at") or updated_at
-    executor_host = _opt_str(payload, "executor_host") or peer_host
-    _ = conn.execute(
-        """
-        INSERT INTO cluster_schedule_runs (
-            schedule_id,
-            fire_slot,
-            executor_host,
-            status,
-            started_at,
-            finished_at,
-            result_json,
-            updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(schedule_id, fire_slot) DO UPDATE SET
-            executor_host = excluded.executor_host,
-            status = excluded.status,
-            started_at = excluded.started_at,
-            finished_at = excluded.finished_at,
-            result_json = excluded.result_json,
-            updated_at = excluded.updated_at
-        WHERE excluded.updated_at >= cluster_schedule_runs.updated_at
-        """,
-        (
-            _req_str(payload, "schedule_id"),
-            _req_str(payload, "fire_slot"),
-            executor_host,
-            _req_str(payload, "status"),
-            _req_str(payload, "started_at"),
-            _opt_str(payload, "finished_at"),
-            _json_str_field(payload, "result_json", "{}"),
-            effective_updated_at,
-        ),
-    )
-
-
 def _apply_attention_span(
     conn: sqlite3.Connection,
     *,
@@ -736,12 +646,6 @@ def apply_peer_sync_batch(
             )
         elif event.kind == "subscription_balance":
             _apply_subscription_balance(
-                conn, peer_host=peer_host, payload=payload, updated_at=event.updated_at
-            )
-        elif event.kind == "cluster_schedule":
-            _apply_cluster_schedule(conn, payload=payload, updated_at=event.updated_at)
-        elif event.kind == "cluster_schedule_run":
-            _apply_cluster_schedule_run(
                 conn, peer_host=peer_host, payload=payload, updated_at=event.updated_at
             )
         elif event.kind == "attention_span":

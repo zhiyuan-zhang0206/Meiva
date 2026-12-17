@@ -10,6 +10,10 @@ from typing import Final
 
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from services.agent_runner.agent_host.invocation.host_schedules.store import (
+    format_instant,
+    read_schedules,
+)
 
 from .external_agents import (
     ExternalAgentRecord,
@@ -17,7 +21,6 @@ from .external_agents import (
     ExternalInboxItem,
     ExternalReplyItem,
 )
-from .external_schedules import ExternalScheduleStore
 from .external_work_steps import ExternalWorkStepItem, utc_iso_or_none
 from .outbox import append_sync_event
 
@@ -222,9 +225,27 @@ def build_external_roster_rows(
     store: ExternalAgentStore, conn: sqlite3.Connection, *, live: bool
 ) -> list[dict[str, object]]:
     schedules_by_agent: dict[str, list[dict[str, object]]] = {}
-    for sched in ExternalScheduleStore().list_schedules(conn):
-        if sched.enabled and sched.status != "cancelled":
-            schedules_by_agent.setdefault(sched.target_agent_uuid, []).append(sched.to_live_wire())
+    for sched in read_schedules(conn):
+        if sched.enabled and sched.target_agent_uuid is not None:
+            schedules_by_agent.setdefault(sched.target_agent_uuid, []).append(
+                {
+                    "source": "platform",
+                    "id": sched.id,
+                    "external_id": None,
+                    "name": sched.name,
+                    "status": "scheduled",
+                    "trigger_kind": sched.trigger.kind,
+                    "cron_expr": sched.trigger.cron_expr,
+                    "interval_seconds": sched.trigger.interval_seconds,
+                    "timezone": sched.trigger.timezone,
+                    "run_at": None
+                    if sched.trigger.run_at is None
+                    else format_instant(sched.trigger.run_at),
+                    "next_launch_at": None
+                    if sched.next_fire_at is None
+                    else format_instant(sched.next_fire_at),
+                }
+            )
     rows: list[dict[str, object]] = []
     for ext in store.list_agents(conn):
         trimmed_label = ext.label.strip()[:256]

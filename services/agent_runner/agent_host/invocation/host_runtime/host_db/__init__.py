@@ -27,7 +27,6 @@ from .external_runtime_state import (
     project_external_subagents,
     update_external_runtime_state,
 )
-from .external_schedules import ExternalScheduleRecord, ExternalScheduleStore
 from .migrate import ensure_host_db, host_db_connection
 from .outbox import (
     DEFAULT_OUTBOX_BATCH_LIMIT,
@@ -96,8 +95,6 @@ __all__ = [
     "ExternalInboxItem",
     "ExternalPendingQuestion",
     "ExternalReplyItem",
-    "ExternalScheduleRecord",
-    "ExternalScheduleStore",
     "ExternalSubscription",
     "ExternalWorkStepItem",
     "HostAttentionService",

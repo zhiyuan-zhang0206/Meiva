@@ -23,18 +23,22 @@ and calls the service.
 
 ## Layout
 
-- `decisions.py` (strict) decides which agent a new schedule targets, which
-  machine it runs on, and how a stored schedule row reads as a
+- `decisions.py` (strict) decides which agent a new schedule targets, that it
+  runs on this host, and how a stored schedule row reads as a
   `meiva.schedules.Schedule`.
+- `schedule_rows.py` builds the row a message schedule is stored as (zone,
+  trigger validation, first fire) and the wire dict a stored row is answered
+  with. It touches the schedule engine's types, so it is not part of the
+  strict decisions.
 - `reads.py` (strict) shapes the memory hits a search answers with and walks the
   birth chain from the recorded birth parents. A cycle, or a chain deeper than
   `BORN_CHAIN_MAX_DEPTH`, raises.
 - `memory.py` is the memory-search sidecar client. It runs semantic search
   (EmbeddingGemma query embedding plus the sidecar's vector index) and the
   sidecar's text search, and falls back to a local Markdown scan of the pool.
-- `service.py` is the effect shell. It reads and writes the host.db
-  `external_schedules` and `external_agents` tables, sends a `run_now` wake
-  through the bridge's message route, and runs the memory search under the
+- `service.py` is the effect shell. It creates, lists and manages schedules
+  through the `HostScheduleEngine`, reads and writes the host.db
+  `external_agents` table, and runs the memory search under the
   caller's deadline. The bridge builds it in `__post_init__` from its own
   handles.
 - `sdk_routes.py` answers the socket requests. It checks the caller's
@@ -42,15 +46,23 @@ and calls the service.
   `memory.search`; the birth chain is ungated), checks that the caller's launch
   is still active, and maps a `LookupError` to the refusal the client turns back
   into one (`unknown_alias`, `schedule_not_found`).
+- `schedule_engine.py` composes the `HostScheduleEngine` inside the host
+  process: its database, delivery and script-launch ports, the engine task, the
+  schedule routes, and the one-time import of the legacy schedule tables and
+  retired schedule keys on the first start after the engine switch.
 
 ## Contract
 
-- A schedule created over the socket belongs to the calling agent: the caller is
-  the creator, and the target defaults to the caller. A `/mcp` caller has no
-  agent of its own, so it names a target. The service stores both kinds in the
-  host's `external_schedules` table, and the bridge's schedule loop fires them.
-- Schedules that a host read from its local schedule directory or machine
-  configuration are read-only here: managing one raises `PermissionError`.
+- A schedule created over the socket belongs to the calling agent: it is an
+  agent schedule in the caller's own `agent.db`, and the target defaults to the
+  caller. A `/mcp` caller has no agent of its own, so it names a local target and
+  the schedule is a node schedule in `host.db`. The engine fires both. A target
+  that is an external agent, or (for a node schedule) an agent another host runs,
+  is refused when the schedule is created.
+- A caller lists, reads and manages only its own scope: the calling agent's
+  schedules over the socket, the node's over `/mcp`. `machine` may name only this
+  host. Without a `timezone` a schedule takes the host's system zone, and creation
+  fails when that zone has no IANA name.
 - A recall search (`purpose="recall"`) is answered from the semantic index only.
   With no semantic index configured it answers no hits, so the recall threshold
   only ever compares similarity scores. An agent's own search

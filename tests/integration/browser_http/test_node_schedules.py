@@ -1,6 +1,7 @@
 import asyncio
+import sqlite3
 from collections.abc import Callable
-from contextlib import AsyncExitStack, suppress
+from contextlib import AsyncExitStack, closing, suppress
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -9,19 +10,12 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.web.schedules import ScheduleLogsView
-from base.cluster.authority.peer_contract.tests.signing import AGENT, CLUSTER, KEYS
-from base.daemon.schedules.host_definition import (
-    HostScheduleDefinition,
-    import_host_schedule,
-    install_host_schedule_schema,
-)
-from base.daemon.schedules.host_read import ScheduleReadSeed, seed_host_schedule_reads
-from base.daemon.schedules.sqlite_store import MachineScheduleScope, install_occurrence_schema
-from base.db.sqlite.write import write_transaction
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    ExternalScheduleStore,
-    ensure_host_db,
-    host_db_connection,
+from base.cluster.authority.peer_contract.tests.signing import KEYS
+from services.agent_runner.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from services.agent_runner.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from services.agent_runner.agent_host.invocation.host_schedules.store import (
+    NewSchedule,
+    insert_schedule,
 )
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
@@ -39,45 +33,28 @@ def _seed_machine_schedule(
     home: Path,
     node: str,
     *,
-    schedule_id: int,
     name: str,
     script: str,
     now: datetime,
-) -> str:
-    defn = HostScheduleDefinition(
-        schedule_id=schedule_id,
-        trigger_kind="cron",
-        script=script,
-        timeout_seconds=30,
-        next_launch_at=datetime(2099, 1, 1, 12, 0, tzinfo=UTC),
-        enabled=True,
-        run_at=None,
-        cron_expr="0 12 * * *",
-        interval_seconds=None,
-        timezone="UTC",
-        secret_env_vars=(),
-    )
-    seed = ScheduleReadSeed(
-        id=schedule_id,
-        name=name,
-        description=f"{node} machine job",
-        enabled=True,
-        status="scheduled",
-        last_error=None,
-        created_at=now - timedelta(days=1),
-        updated_at=now - timedelta(hours=1),
-        created_by_agent_id=None,
-        next_launch_at=defn.next_launch_at,
-    )
-    node_db = home / "state" / "host.db"
-    node_db.parent.mkdir(parents=True, exist_ok=True)
-    with write_transaction(node_db, darwin=False, timeout_s=3.0) as conn:
-        MachineScheduleScope(CLUSTER, node).bind(conn)
-        install_host_schedule_schema(conn)
-        install_occurrence_schema(conn)
-        import_host_schedule(conn, defn)
-        seed_host_schedule_reads(conn, machine=node, host_agent_id=None, generation=0, rows=(seed,))
-    return defn.approval_digest
+) -> None:
+    trigger = ScheduleTrigger(kind="cron", timezone="UTC", cron_expr="0 12 * * *")
+    with closing(sqlite3.connect(ensure_host_db(home / "state", darwin=False))) as conn:
+        _ = insert_schedule(
+            conn,
+            NewSchedule(
+                name=name,
+                description=f"{node} machine job",
+                trigger=trigger,
+                action="script",
+                timeout_seconds=30,
+                next_fire_at=datetime(2099, 1, 1, 12, 0, tzinfo=UTC),
+                created_by=None,
+                script_text=script,
+            ),
+            now=now,
+            created_at=now - timedelta(days=1),
+        )
+        conn.commit()
 
 
 def _host_profile(
@@ -108,28 +85,20 @@ def _host_profile(
         "cluster_token_file": str(token_file),
         "endpoints": dict[str, JsonValue](endpoints),
     }
-    machine_ws = home / "machine-workspace"
-    machine_ws.mkdir()
-    digest = _seed_machine_schedule(
+    _seed_machine_schedule(
         home,
         node,
-        schedule_id=1,
         name=f"{node}-machine-job",
         script=f"print('{node}-schedule-ran-ok')",
         now=now,
     )
-    data["machine_schedules"] = {
-        "workspace": str(machine_ws),
-        "node_key_file": str(key),
-        "script_digests": {"1": digest},
-    }
     _ = config.write_bytes(_PARAMETERS.dump_json(data))
     return config
 
 
 async def _assert_stop_disambiguation(client: httpx.AsyncClient, route: str) -> None:
     stop_res = await client.post(f"{route}/stop", json={"host": "air", "scope": "machine", "id": 1})
-    assert stop_res.status_code == 200
+    assert stop_res.status_code == 200, stop_res.text
     assert _PARAMETERS.validate_json(stop_res.content)["enabled"] is False
     mini_item = await client.get(
         f"{route}/item", params={"host": "mini", "scope": "machine", "id": 1}
@@ -161,15 +130,15 @@ async def _assert_run_now_and_logs(client: httpx.AsyncClient, route: str) -> Non
     assert any("mini-schedule-ran-ok" in line for line in logs_view.lines)
 
 
-async def _assert_delete_rules(client: httpx.AsyncClient, route: str) -> None:
-    del_managed = await client.post(
-        f"{route}/delete", json={"host": "mini", "scope": "machine", "id": 1}
-    )
-    assert del_managed.status_code == 409
+async def _assert_delete_and_unknown_scope(client: httpx.AsyncClient, route: str) -> None:
     del_ext = await client.post(
         f"{route}/delete", json={"host": "mini", "scope": "external", "id": 1}
     )
-    assert del_ext.status_code == 200
+    assert del_ext.status_code == 404
+    del_managed = await client.post(
+        f"{route}/delete", json={"host": "mini", "scope": "machine", "id": 1}
+    )
+    assert del_managed.status_code == 200, del_managed.text
 
 
 class _PortBindConflictError(RuntimeError):
@@ -227,21 +196,6 @@ async def _run_node_schedules_scenario(
         with_agent=False,
         now=now,
     )
-    host_db = ensure_host_db(mini / "state", darwin=False)
-    with host_db_connection(host_db, darwin=False) as conn:
-        _ = ExternalScheduleStore().create_schedule(
-            conn,
-            name="mini-external-job",
-            description="ext",
-            trigger_kind="every",
-            target_agent_uuid=str(AGENT),
-            target_alias=None,
-            message="wake",
-            interval_seconds=120,
-            machine="mini",
-            now=now,
-        )
-
     route = "/api/schedules"
     async with AsyncExitStack() as stack:
         mini_proc = await stack.enter_async_context(
@@ -268,7 +222,7 @@ async def _run_node_schedules_scenario(
             lambda r: (
                 r.status_code == 200
                 and len(_ROWS.validate_python(_PARAMETERS.validate_json(r.content)["schedules"]))
-                == 3
+                == 2
             ),
             watched,
         )
@@ -277,14 +231,13 @@ async def _run_node_schedules_scenario(
         rows = _ROWS.validate_python(payload["schedules"])
         assert [(r["host"], r["scope"], r["id"], r["name"], r["managed"]) for r in rows] == [
             ("air", "machine", 1, "air-machine-job", True),
-            ("mini", "external", 1, "mini-external-job", False),
             ("mini", "machine", 1, "mini-machine-job", True),
         ]
-        assert len({str(r["schedule_key"]) for r in rows}) == 3
+        assert len({str(r["schedule_key"]) for r in rows}) == 2
 
         await _assert_stop_disambiguation(client, route)
         await _assert_run_now_and_logs(client, route)
-        await _assert_delete_rules(client, route)
+        await _assert_delete_and_unknown_scope(client, route)
 
         await air_stack.aclose()
         degraded = await client.get(route)
