@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from typing import Final
 
 import httpx
@@ -151,7 +152,7 @@ def count_running_turns(home: Path, config_path: Path) -> int:
                         "SELECT COUNT(*) FROM host_turns WHERE status = 'running'"
                     ).fetchone
                 )
-        except Exception:
+        except (OSError, SQLiteError):
             continue
         if (
             isinstance(row, tuple)
@@ -718,7 +719,7 @@ def create_activation_backups(
             try:
                 with read_transaction(agent_db, timeout_s=2.0) as conn:
                     needs = agent_db_needs_host_migration(conn)
-            except Exception:
+            except (OSError, SQLiteError):
                 needs = False
             if needs:
                 sqlite_backup(agent_db, backup_dir / agent_db.relative_to(state_dir), darwin=darwin)

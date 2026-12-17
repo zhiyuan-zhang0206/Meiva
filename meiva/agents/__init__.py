@@ -109,7 +109,7 @@ def spawn(
 ) -> int:
     """Start a new agent; does not block.
 
-    The host that runs you creates the agent from your approved child profile.
+    The machine that runs you creates the agent from your approved child profile.
     Pass the same `operation_key` to recover a creation after an uncertain
     response.
 
@@ -120,7 +120,7 @@ def spawn(
     `config_overlay` must supply `llm_model` and may supply `reasoning_effort` and `harness`
     ("meiva", "claude_code", "codex" or "antigravity", default the parent's); any other key is
     refused. Choose the model under shared memory's
-    `meiva/rulings/model/model-and-provider-policy.md`. `fork_from` is refused: the host
+    `meiva/rulings/model/model-and-provider-policy.md`. `fork_from` is refused: the machine
     creates fresh agents only.
     """
     return spawn_impl(
@@ -205,7 +205,7 @@ def send_message(
 
     A Node turn uses a UUID or a verified legacy Agent number and an operation
     key retained across retries.
-    The message is accepted by the host's durable outbox before returning.
+    The message is accepted by the machine's durable outbox before returning.
     A registered Node schedule uses an approved legacy Agent number and returns
     after its local inbox commits the message.
     """
