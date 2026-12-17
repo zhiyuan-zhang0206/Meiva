@@ -178,7 +178,7 @@ async def test_an_unexpected_error_quarantines_only_when_the_writer_survives(
     assert parked is not None and parked.inbox_id == crashed
     assert parked.status is HostTurnStatus.RECONCILIATION_REQUIRED
     assert parked.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
-    settled = settle_unresolved(turns, AGENT, crashed, generation=0)
+    settled = settle_unresolved(turns, AGENT, crashed)
     assert settled.status is HostTurnStatus.FAILED
 
 

@@ -349,18 +349,14 @@ async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_t
     reconcile = routes.build(None)[("POST", "/host-local/reconcile")]
 
     dry_status, dry_raw, _ = await reconcile(
-        json.dumps(
-            {"agent": str(agent), "inbox_id": first, "generation": 0, "dry_run": True}
-        ).encode()
+        json.dumps({"agent": str(agent), "inbox_id": first, "dry_run": True}).encode()
     )
     assert dry_status == 200
     assert json.loads(dry_raw)["status"] == "reconciliation_required"
 
     wakes.clear()
     status, raw, _ = await reconcile(
-        json.dumps(
-            {"agent": str(agent), "inbox_id": first, "generation": 0, "dry_run": False}
-        ).encode()
+        json.dumps({"agent": str(agent), "inbox_id": first, "dry_run": False}).encode()
     )
     assert status == 200
     payload = json.loads(raw)

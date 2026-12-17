@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
 from base.agents.inbox.host_write import (
     AgentFrozenError,
@@ -69,10 +69,11 @@ from .interactions.file_routes import OperatorFiles
 from .interactions.operator_contracts import (
     AgentSend,
     OperatorActivityQuery,
+    OperatorAgentTarget,
+    OperatorAnswerQuestions,
     OperatorCancelTurn,
     OperatorHistory,
     OperatorReadTurn,
-    OperatorResolveAlias,
     OperatorScopedWatch,
     OperatorSubmit,
     OperatorTimelinePage,
@@ -81,6 +82,9 @@ from .interactions.operator_contracts import (
     operator_json,
     operator_receipt,
 )
+from .interactions.operator_routing.agent_ref import with_agent_refs
+from .interactions.operator_routing.current_placement import CurrentPlacement
+from .interactions.operator_routing.settle_route import reconcile_route, settle_route
 from .interactions.prior_timeline import (
     prior_timeline_fields,
     prior_window_page,
@@ -88,7 +92,6 @@ from .interactions.prior_timeline import (
 )
 from .interactions.questions import HostQuestions, apply_operator_questions
 from .interactions.quote_admission import valid_host_quote
-from .interactions.settle_route import reconcile_route, settle_route
 from .interactions.steps import HostSteps, apply_operator_steps
 from .interactions.timeline_turn import (
     SenderLookup,
@@ -111,11 +114,6 @@ _log = logging.getLogger(__name__)
 _json, _receipt = operator_json, operator_receipt
 
 
-class _AgentEnvelope(BaseModel):
-    model_config = ConfigDict(extra="ignore", strict=True)
-    agent: UUID
-
-
 type JSONAnswer = tuple[int, bytes, str]
 type RouteMap = dict[tuple[str, str], RouteHandler]
 type OperatorForward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAnswer | None]]
@@ -136,7 +134,7 @@ _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
     (PriorChatPageUnavailableError, 503, {"error": "prior message page is unavailable"}),
     (HistoryEvidenceUnavailableError, 503, {"error": "migration history evidence is unavailable"}),
     (HostTurnNotFoundError, 404, {"error": "turn has not been claimed"}),
-    (HostTurnGenerationMismatchError, 409, {"error": "turn placement generation has changed"}),
+    (HostTurnGenerationMismatchError, 409, {"error": "turn belongs to a superseded placement"}),
     (
         LegacyOperatorRetryError,
         409,
@@ -202,6 +200,9 @@ class LocalRoutes:
         operator_roster: RouteHandler | None = None,
     ) -> RouteMap:
         activity = partial(dispatch_activity_query, self.usage_activity, self.require_agent)
+        current = CurrentPlacement(
+            self.writes, self.apply_operator, self.require_agent, self.external_bridge, operator
+        ).route
         routes = {
             ("POST", "/host-local/inbox"): self._routed(
                 "send", OperatorSubmit, self.submit, operator
@@ -219,12 +220,11 @@ class LocalRoutes:
             ),
             ("POST", "/host-local/history"): _errors(self.read_history),
             ("POST", "/host-local/background"): _errors(self.read_background),
-            ("POST", "/host-local/resolve-alias"): _errors(self.resolve_alias),
-            ("POST", "/host-local/questions"): _errors(partial(self._external_or_404, "questions")),
+            ("POST", "/host-local/questions"): _errors(current("questions", OperatorAgentTarget)),
             ("POST", "/host-local/answer_questions"): _errors(
-                partial(self._external_or_404, "answer_questions")
+                current("answer_questions", OperatorAnswerQuestions)
             ),
-            ("POST", "/host-local/steps"): _errors(partial(self._external_or_404, "steps")),
+            ("POST", "/host-local/steps"): _errors(current("steps", OperatorAgentTarget)),
             ("POST", "/host-local/commands"): _errors(
                 partial(
                     read_host_commands,
@@ -288,14 +288,6 @@ class LocalRoutes:
 
     async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "operator relay is not configured on this Node"})
-
-    async def _external_or_404(self, action: str, body: bytes) -> JSONAnswer:
-        agent = parse_agent_uuid(_AgentEnvelope.model_validate_json(body).agent)
-        ext = await handle_external_http_action(self.external_bridge, action, agent, body)
-        if ext is not None:
-            return ext
-        _ = self.require_agent(agent)
-        return _json(404, {"error": f"{action} requires a placement generation"})
 
     def scoped_handler(self, relay: OperatorRelay | None) -> RouteHandler:
         base = wrap_scoped_handler(
@@ -399,7 +391,7 @@ class LocalRoutes:
                 )
             if action == "cancel":
                 query = OperatorCancelTurn.model_validate_json(raw)
-                if query.agent != agent or query.generation != generation:
+                if query.agent != agent or query.generation not in (None, generation):
                     raise HostTurnGenerationMismatchError("operator cancellation scope changed")
                 return self._commit_cancel(query, authorize=authorize)
             if "watch" in json.loads(raw):
@@ -615,20 +607,19 @@ class LocalRoutes:
 
         return _json(200, await asyncio.to_thread(snapshot))
 
-    async def resolve_alias(self, body: bytes) -> JSONAnswer:
-        query = OperatorResolveAlias.model_validate_json(body)
-        agent = None if self.aliases is None else self.aliases.by_alias.get(query.alias)
+    async def agent_by_alias(self, alias: int) -> UUID | None:
+        agent = None if self.aliases is None else self.aliases.by_alias.get(alias)
         if agent is None and self.lookup_number is not None:
-            agent = await asyncio.to_thread(self.lookup_number, query.alias)
+            agent = await asyncio.to_thread(self.lookup_number, alias)
         if agent is None and self.external_bridge is not None:
-            ext = await asyncio.to_thread(self.external_bridge.resolve_external, query.alias)
+            ext = await asyncio.to_thread(self.external_bridge.resolve_external, alias)
             if ext is not None:
-                return _json(200, {"agent": ext.uuid})
+                return UUID(ext.uuid)
         if agent is None or (
             agent in self.managed_births and not self.managed_births[agent].display_to_user
         ):
-            return _json(404, {"error": "Agent number is unavailable in the operator roster"})
-        return _json(200, {"agent": str(agent)})
+            return None
+        return agent
 
     async def read_timeline(self, body: bytes) -> JSONAnswer:
         return await self._query_timeline(OperatorTimelinePage.model_validate_json(body))
@@ -756,7 +747,8 @@ def local_operator_routes(
         if relay is None
         else routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster)
     )
-    return {**built, ("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
+    scoped = {("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
+    return with_agent_refs({**built, **scoped}, routes.agent_by_alias)
 
 
 def operator_worker_identities(

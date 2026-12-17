@@ -17,8 +17,13 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from .operator_contracts import JSONAnswer, OperatorReconcileTurn, OperatorSettleTurn, operator_json
-from .timeline_turn import reconcile_operator_turn
+from ..operator_contracts import (
+    JSONAnswer,
+    OperatorReconcileTurn,
+    OperatorSettleTurn,
+    operator_json,
+)
+from ..timeline_turn import reconcile_operator_turn
 
 
 async def settle_route(
@@ -32,7 +37,6 @@ async def settle_route(
             turns,
             agent,
             int(query.inbox_id),
-            generation=query.generation,
             dry_run=query.dry_run,
         )
     except HostTurnNotFoundError:
@@ -63,6 +67,17 @@ async def reconcile_route(
 ) -> JSONAnswer:
     query = OperatorReconcileTurn.model_validate_json(body)
     agent = require_agent(query.agent)
+    generation = await asyncio.to_thread(_current_generation, turns, agent)
     return await reconcile_operator_turn(
-        turns, agents[agent], agent, operator, query, prove=prove, interrupt=interrupt
+        turns, agents[agent], agent, operator, query, generation, prove=prove, interrupt=interrupt
     )
+
+
+# meiva:note
+# The operator names a turn by agent and inbox id only, and a quarantined turn always has an exit:
+# settle and the Codex / Claude Code proof accept the agent's quarantined turn whatever placement
+# claimed it. Only the Antigravity interruption ledger is signed for a placement, so the host
+# reads the current one for it here instead of asking the operator.
+def _current_generation(turns: HostTurnExecutor, agent: UUID) -> int:
+    with turns.writes.local_turn_transaction(agent, write=False) as (_, state):
+        return state.placement.generation

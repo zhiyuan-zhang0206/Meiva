@@ -6,6 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
+import pytest
+
 from base.host.boundary.options import options
 from base.host.boundary.untyped import object_of
 from base.host.host_bootstrap import default_local_token_file
@@ -154,8 +156,6 @@ def test_reconcile_sends_authenticated_host_request(tmp_path: Path) -> None:
                 "405",
                 "--inbox-id",
                 "12",
-                "--generation",
-                "3",
                 "--dry-run",
             )
             _run_agents(
@@ -164,8 +164,6 @@ def test_reconcile_sends_authenticated_host_request(tmp_path: Path) -> None:
                 "405",
                 "--inbox-id",
                 "12",
-                "--generation",
-                "3",
                 "--session-id",
                 "sess-1",
                 "--provider-turn-id",
@@ -178,7 +176,7 @@ def test_reconcile_sends_authenticated_host_request(tmp_path: Path) -> None:
         (
             "/host-local/reconcile",
             "Bearer " + "b" * 40,
-            {"agent": 405, "inbox_id": 12, "generation": 3, "dry_run": True},
+            {"agent": 405, "inbox_id": 12, "dry_run": True},
         ),
         (
             "/host-local/reconcile",
@@ -186,7 +184,6 @@ def test_reconcile_sends_authenticated_host_request(tmp_path: Path) -> None:
             {
                 "agent": 405,
                 "inbox_id": 12,
-                "generation": 3,
                 "dry_run": False,
                 "session_id": "sess-1",
                 "provider_turn_id": "turn-9",
@@ -195,7 +192,7 @@ def test_reconcile_sends_authenticated_host_request(tmp_path: Path) -> None:
     ]
 
 
-def test_settle_accepts_generation_zero_and_posts_to_the_settle_route(tmp_path: Path) -> None:
+def test_settle_posts_the_turn_selector_to_the_settle_route(tmp_path: Path) -> None:
     received: list[tuple[str, object]] = []
 
     class _Handler(BaseHTTPRequestHandler):
@@ -215,48 +212,28 @@ def test_settle_accepts_generation_zero_and_posts_to_the_settle_route(tmp_path: 
         runner.start()
         try:
             _ = (tmp_path / "node.json").write_text(json.dumps({"port": server.server_port}))
-            _run_agents(tmp_path, "settle", "405", "--inbox-id", "12", "--generation", "0")
+            _run_agents(tmp_path, "settle", "405", "--inbox-id", "12")
         finally:
             server.shutdown()
             runner.join(5)
     assert received == [
         (
             "/host-local/settle",
-            {"agent": 405, "inbox_id": 12, "generation": 0, "dry_run": False},
+            {"agent": 405, "inbox_id": 12, "dry_run": False},
         )
     ]
 
 
-def test_reconcile_accepts_generation_zero_and_rejects_negative(tmp_path: Path) -> None:
-    received: list[object] = []
-
-    class _Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            body = self.rfile.read(int(self.headers["Content-Length"]))
-            received.append(object_of(lambda: json.loads(body)))
-            self.send_response(200)
-            self.end_headers()
-            _ = self.wfile.write(b"{}")
-
+# meiva:note
+# The operator selects a turn by agent and inbox id only: the host fills in the current placement
+# generation, so the CLI has no `--generation` flag and sends none.
+def test_reconcile_and_settle_take_no_generation(tmp_path: Path) -> None:
     token_file = default_local_token_file(tmp_path)
-    _ = token_file.write_text("d" * 40)
+    _ = token_file.write_text("e" * 40)
     token_file.chmod(0o600)
-    with ThreadingHTTPServer(("127.0.0.1", 0), _Handler) as server:
-        runner = Thread(target=server.serve_forever)
-        runner.start()
-        try:
-            _ = (tmp_path / "node.json").write_text(json.dumps({"port": server.server_port}))
-            base = ("reconcile", "405", "--inbox-id", "12", "--generation")
-            assert _agents_exit_code(tmp_path, *base, "0", "--dry-run") == 0
-            assert _agents_exit_code(tmp_path, *base, "0") == 0
-            assert _agents_exit_code(tmp_path, *base, "-1") == 1
-        finally:
-            server.shutdown()
-            runner.join(5)
-    assert received == [
-        {"agent": 405, "inbox_id": 12, "generation": 0, "dry_run": True},
-        {"agent": 405, "inbox_id": 12, "generation": 0, "dry_run": False},
-    ]
+    for command in ("reconcile", "settle"):
+        with pytest.raises(SystemExit):
+            _ = _agents_exit_code(tmp_path, command, "405", "--inbox-id", "12", "--generation", "0")
 
 
 def _run_agents(home: Path, command: str, agent_id: str, *flags: str) -> None:

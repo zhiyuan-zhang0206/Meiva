@@ -14,9 +14,8 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.runtime_event import LegacyAgentAlias
 from base.host.boundary.options import options
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
@@ -24,7 +23,13 @@ from base.host.net.auth import bearer_header
 from base.paths.home import home_from_env
 from cli.database.host_node import host_config_in, host_home
 
-from .node_questions import AnswerOptions, QuestionsOptions, answer_questions, print_questions
+from .node_questions import (
+    AnswerOptions,
+    QuestionsOptions,
+    answer_questions,
+    node_operation_key,
+    print_questions,
+)
 
 _AGENTS = "/api/agents"
 _NODE_ERROR = TypeAdapter(dict[str, object])
@@ -35,33 +40,13 @@ class _Config(BaseModel):
 
     url: str
     token_file: Path
-    aliases: dict[str, UUID7] = Field(default_factory=dict)
-
-    def agent(self, client: httpx.Client, supplied: int | UUID) -> UUID:
-        if isinstance(supplied, UUID):
-            return supplied
-        response = client.get(f"{_AGENTS}/aliases/{supplied}")
-        if response.status_code == 404:
-            raise ValueError(f"agent alias {supplied} is absent from the verified Node directory")
-        agent = _RESOLVED_ALIAS.validate_json(response.raise_for_status().content, strict=True)[
-            "agent"
-        ]
-        expected = self.aliases.get(str(supplied))
-        if expected is not None and agent != expected:
-            raise ValueError(f"agent alias {supplied} conflicts with the Node client configuration")
-        return agent
 
 
 class _Agent(TypedDict):
     agent: str
-    generation: int
     harness: str
     node: str
     alias: NotRequired[LegacyAgentAlias]
-
-
-class _ResolvedAlias(TypedDict):
-    agent: UUID7
 
 
 class _Roster(TypedDict):
@@ -75,7 +60,6 @@ class _Timeline(TypedDict):
 
 class _Receipt(TypedDict):
     agent: str
-    generation: int
     operation_key: str
     digest: str
     inbox_id: int
@@ -84,7 +68,6 @@ class _Receipt(TypedDict):
 
 
 _ROSTER = TypeAdapter(_Roster)
-_RESOLVED_ALIAS = TypeAdapter(_ResolvedAlias)
 _TIMELINE = TypeAdapter(_Timeline)
 _RECEIPT = TypeAdapter(_Receipt)
 
@@ -204,7 +187,7 @@ def _list(client: httpx.Client, opts: _ListOptions) -> None:
     if not 1 <= opts.limit <= 200:
         raise ValueError("Node agent list --limit must be between 1 and 200")
     response = client.get(_AGENTS).raise_for_status()
-    print("alias\tuuid\tnode\tharness\tgeneration")
+    print("alias\tuuid\tnode\tharness")
     roster = _ROSTER.validate_json(response.content, strict=True)
     rows = [
         (
@@ -212,7 +195,6 @@ def _list(client: httpx.Client, opts: _ListOptions) -> None:
             row["agent"],
             row["node"],
             row["harness"],
-            row["generation"],
         )
         for row in roster["agents"]
     ]
@@ -222,9 +204,9 @@ def _list(client: httpx.Client, opts: _ListOptions) -> None:
         print(*row, sep="\t")
 
 
-def _timeline(client: httpx.Client, config: _Config, opts: _TimelineOptions) -> None:
+def _timeline(client: httpx.Client, opts: _TimelineOptions) -> None:
     params = {"after_id": opts.after_id, "limit": opts.limit}
-    agent = config.agent(client, opts.agent_id)
+    agent = opts.agent_id
     response = client.get(
         f"{_AGENTS}/{agent}/timeline",
         params={key: val for key, val in params.items() if val is not None},
@@ -233,18 +215,18 @@ def _timeline(client: httpx.Client, config: _Config, opts: _TimelineOptions) -> 
     print(_TIMELINE.dump_json(page).decode())
 
 
-def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
+def _send(client: httpx.Client, opts: _SendOptions) -> None:
     if opts.source != "user":
         raise ValueError("Node sends support --source user for operator chat")
     key = opts.client_message_id
     if opts.node_operation_id is not None:
-        key = f"{NODE_SEND_OPERATION_PREFIX}{opts.node_operation_id}"
+        key = node_operation_key(opts.node_operation_id)
         print(f"meiva agents: retry with --client-message-id {key}", file=sys.stderr, flush=True)
     if key is None:
         raise ValueError(
             "supply --new-operation for a new Node chat or --client-message-id to retry"
         )
-    agent = config.agent(client, opts.agent_id)
+    agent = opts.agent_id
     response = client.post(
         f"{_AGENTS}/{agent}/inbox", json={"operation_key": key, "content": opts.content}
     )
@@ -254,9 +236,9 @@ def _send(client: httpx.Client, config: _Config, opts: _SendOptions) -> None:
             raise ValueError("legacy operation requires reconciliation; keep its original key")
     _ = response.raise_for_status()
     receipt = _RECEIPT.validate_json(response.content, strict=True)
-    if receipt["agent"] != str(agent) or receipt["operation_key"] != key:
+    if receipt["operation_key"] != key:
         raise ValueError("Node gateway returned a receipt for another operation")
-    print(_RECEIPT.dump_json(receipt).decode())
+    print(response.text)
 
 
 def runtime_arguments(argv: list[str], env: Mapping[str, str], *, user_home: Path) -> list[str]:
@@ -354,32 +336,17 @@ class _ReconcileOptions:
     agent_id: int | UUID
     host_config: Path
     inbox_id: int
-    generation: int
     session_id: str | None
     provider_turn_id: str | None
     dry_run: bool
 
 
-def _valid_turn_selector(*, command: str, opts: _ReconcileOptions | _SettleOptions) -> bool:
-    """Mirror the host's turn bounds: inbox id >= 1, placement generation >= 0 (0 is real)."""
-    if opts.inbox_id >= 1 and opts.generation >= 0:
-        return True
-    print(
-        f"meiva agents {command}: --inbox-id must be >= 1 and --generation >= 0",
-        file=sys.stderr,
-    )
-    return False
-
-
 def run_reconcile_command(args: argparse.Namespace) -> int:
     opts = options(args, _ReconcileOptions)
-    if not _valid_turn_selector(command="reconcile", opts=opts):
-        return 1
     agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
     payload: dict[str, object] = {
         "agent": agent,
         "inbox_id": opts.inbox_id,
-        "generation": opts.generation,
         "dry_run": opts.dry_run,
     }
     if opts.session_id is not None:
@@ -399,14 +366,11 @@ class _SettleOptions:
     agent_id: int | UUID
     host_config: Path
     inbox_id: int
-    generation: int
     dry_run: bool
 
 
 def run_settle_command(args: argparse.Namespace) -> int:
     opts = options(args, _SettleOptions)
-    if not _valid_turn_selector(command="settle", opts=opts):
-        return 1
     agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
     return _post_host_local(
         command="settle",
@@ -415,19 +379,13 @@ def run_settle_command(args: argparse.Namespace) -> int:
         payload={
             "agent": agent,
             "inbox_id": opts.inbox_id,
-            "generation": opts.generation,
             "dry_run": opts.dry_run,
         },
     )
 
 
 def _load_config(path: Path) -> _Config:
-    config = _Config.model_validate_json(path.read_bytes())
-    if any(not re.fullmatch(r"[1-9][0-9]*", alias) for alias in config.aliases):
-        raise ValueError("Node aliases must be positive decimal legacy IDs")
-    if len(set(config.aliases.values())) != len(config.aliases):
-        raise ValueError("Node aliases must name distinct agent UUIDs")
-    return config
+    return _Config.model_validate_json(path.read_bytes())
 
 
 def _connection_config(node_config: Path | None, node_token_file: Path | None) -> _Config:
@@ -455,13 +413,13 @@ def run_node_command(args: argparse.Namespace) -> int:
                 case "ls":
                     _list(client, options(args, _ListOptions))
                 case "timeline":
-                    _timeline(client, config, options(args, _TimelineOptions))
+                    _timeline(client, options(args, _TimelineOptions))
                 case "send":
-                    _send(client, config, options(args, _SendOptions))
+                    _send(client, options(args, _SendOptions))
                 case "questions":
-                    print_questions(client, config.agent, options(args, QuestionsOptions))
+                    print_questions(client, options(args, QuestionsOptions))
                 case "answer":
-                    return answer_questions(client, config.agent, options(args, AnswerOptions))
+                    return answer_questions(client, options(args, AnswerOptions))
     except ValidationError:
         print(
             "meiva agents: invalid Node connection configuration or gateway response",

@@ -421,16 +421,10 @@ async def _operator_send(home: Path, agent: str, content: str) -> tuple[int, str
     )
 
 
-async def _assert_untrusted_aliases_refused(path: Path, settings: dict[str, object]) -> None:
-    code, out, error = await _operator_send(path.parent, "999", "unknown alias")
-    assert (code, out) == (1, "")
-    assert "absent from the verified Node directory" in error
-    wrong = {**settings, "aliases": {"42": str(OTHER_AGENT)}}
-    _ = path.write_text(json.dumps(wrong), encoding="utf-8")
-    code, out, error = await _operator_send(path.parent, "42", "untrusted alias mapping")
-    assert (code, out) == (1, "")
-    assert "conflicts with the Node client configuration" in error
-    _ = path.write_text(json.dumps(settings), encoding="utf-8")
+async def _assert_unknown_alias_refused(home: Path) -> None:
+    # The host resolves agent numbers; one it does not list is the gateway's 404, nothing sent.
+    code, out, error = await _operator_send(home, "999", "unknown alias")
+    assert (code, out, error) == (1, "", "meiva agents: Node gateway returned HTTP 404\n")
 
 
 async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
@@ -444,7 +438,6 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
     operator: dict[str, object] = {
         "url": gateway_url,
         "token_file": str(home / "gateway-token"),
-        "aliases": {"42": str(AGENT), "999": str(OTHER_AGENT)},
     }
     _ = operator_file.write_text(json.dumps(operator), encoding="utf-8")
     code, out, error = await _operator_cli(home, "ls")
@@ -460,8 +453,8 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             code, out, error = await _operator_cli(home, "ls", "--query", "42")
             assert (code, error) == (0, "")
-            assert out.splitlines()[-1] == f"42\t{AGENT}\tmini\tclaude_code\t0"
-            await _assert_untrusted_aliases_refused(operator_file, operator)
+            assert out.splitlines()[-1] == f"42\t{AGENT}\tmini\tclaude_code"
+            await _assert_unknown_alias_refused(home)
 
             code, out, error = await _operator_send(home, "42", "first CLI message")
             assert (code, error) == (0, "")

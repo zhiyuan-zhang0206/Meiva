@@ -17,7 +17,7 @@ _HEADERS = {"Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no"
 async def stream_live_chat(
     request: Request,
     call_host: CallHost,
-    agent: UUID,
+    agent: UUID | int,
     generation: int,
     authorized: Callable[[Request], bool],
 ) -> StreamingResponse:

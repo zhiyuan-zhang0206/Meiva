@@ -303,7 +303,7 @@ async def test_operator_live_agents_reports_the_full_capabilities_without_grants
         )
         assert (await client.get("/api/chat/agents")).status_code == 404
         if not legacy_aliases:
-            assert (await client.get("/api/agents/aliases/42")).status_code == 404
+            assert (await client.get("/api/agents/42/timeline")).status_code == 404
         assert (await client.get(f"{_LIVE_TARGET}/timeline?generation=1")).status_code == 409
         assert (
             await _scoped_send(client, operator_key("stale-scope"), "must be refused", generation=1)

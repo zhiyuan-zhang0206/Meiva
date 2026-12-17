@@ -84,6 +84,8 @@ async def test_user_cancel_matches_only_the_explicit_claim_and_host(tmp_path: Pa
     request = turns.request_cancel(AGENT, first, generation=0)
     assert request.status is HostTurnStatus.RUNNING and request.cancel_requested
     assert turns.request_cancel(AGENT, first, generation=0) == request
+    # An operator who names only the turn leaves the placement to the host.
+    assert turns.request_cancel(AGENT, first) == request
     clean_exit.set()
     settled = await processing
     assert settled is not None and settled.cancel_requested and isolations == [AGENT]
@@ -237,15 +239,16 @@ async def test_local_reconciliation_previews_then_settles_without_replay(tmp_pat
         prove_reconciliation=prove,
     )
     route = routes.build(None)["POST", "/host-local/reconcile"]
-    request = {"agent": str(AGENT), "generation": 0, "inbox_id": first, "session_id": session}
+    request: dict[str, object] = {"agent": str(AGENT), "inbox_id": first, "session_id": session}
     status, _, _ = await route(json.dumps({**request, "dry_run": False}).encode())
     assert status == 409
+    # The operator names the turn only; a caller-supplied generation is not part of the request.
     status, _, _ = await route(
         json.dumps(
-            {**request, "generation": 1, "provider_turn_id": "stopped", "dry_run": False}
+            {**request, "generation": 0, "provider_turn_id": "stopped", "dry_run": False}
         ).encode()
     )
-    assert status == 409
+    assert status == 400
     request["provider_turn_id"] = "stopped"
     status, raw, _ = await route(json.dumps({**request, "dry_run": True}).encode())
     assert (status, json.loads(raw)["proven_outcome"], turns.read(AGENT, first)) == (

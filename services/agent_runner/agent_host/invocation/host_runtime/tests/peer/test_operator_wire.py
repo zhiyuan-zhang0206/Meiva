@@ -13,9 +13,11 @@ import httpx
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.ask import AskBatch, AskQuestion
+from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -32,9 +34,13 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
+from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentHome
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
+    HostQuestions,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage_ledger import (
     HostUsageLedgerService,
@@ -69,6 +75,7 @@ from services.agent_runner.browser_http.server import local_route_caller
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
 _RELAY_AGENT = UUID("0190a000-0000-7000-8000-000000000305")
 _JSON_OBJ = TypeAdapter(dict[str, object])
+_OPEN = TypeAdapter(dict[str, list[dict[str, object]]])
 
 
 class _NoWake:
@@ -109,7 +116,7 @@ def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrite
     return writes
 
 
-def _build_remote_host_relay(tmp_path: Path) -> OperatorRelay:
+def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay]:
     writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
     prices = PriceBook(load_archive(), {})
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
@@ -176,6 +183,7 @@ def _build_remote_host_relay(tmp_path: Path) -> OperatorRelay:
         {},
         {},
         steps=HostSteps(writes_b, lambda: _NOW),
+        questions=_asked(writes_b),
         usage_activity=lambda agent, hours, authorize: usage_b.query_activity(
             agent, hours=hours, authorize=authorize
         ),
@@ -183,7 +191,7 @@ def _build_remote_host_relay(tmp_path: Path) -> OperatorRelay:
     activity_b = OperatorActivity(
         writes_b, {_RELAY_AGENT: Harness.CLAUDE_CODE}, None, _no_schedules, {}, {}, lambda _: 0
     )
-    return OperatorRelay(
+    return routes_b, OperatorRelay(
         writes_b,
         routes_b.apply_operator,
         lambda: (_RELAY_AGENT,),
@@ -192,6 +200,15 @@ def _build_remote_host_relay(tmp_path: Path) -> OperatorRelay:
         activity_b.read,
         activity_b.children,
     )
+
+
+def _asked(writes: HostLocalWrites) -> HostQuestions:
+    questions = HostQuestions(writes, lambda: _NOW)
+    batch = AskBatch(
+        questions=[AskQuestion(title="Ship it?", question=TextQuestion(type=QuestionType.TEXT))]
+    )
+    _ = questions.ask(_RELAY_AGENT, batch, OperationKey("ask-1"), lambda _conn, _generation: None)
+    return questions
 
 
 def test_host_model_is_optional_and_preserves_explicit_default_effort() -> None:
@@ -229,8 +246,10 @@ async def _serve_peer(relay: OperatorRelay, request: httpx.Request) -> tuple[int
 
 
 @asynccontextmanager
-async def _relay_http(tmp_path: Path) -> "AsyncGenerator[httpx.AsyncClient]":
-    relay_b = _build_remote_host_relay(tmp_path)
+async def _relay_http(
+    tmp_path: Path, *, stale_home: AgentHome | None = None
+) -> "AsyncGenerator[httpx.AsyncClient]":
+    _, relay_b = _build_remote_host_relay(tmp_path)
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
@@ -255,6 +274,9 @@ async def _relay_http(tmp_path: Path) -> "AsyncGenerator[httpx.AsyncClient]":
             {},
         )
         activity_a = OperatorActivity(writes_a, {}, None, _no_schedules, {}, {}, lambda _: 0)
+        directory = PeerDirectory(exchange, "air", frozenset({"mini"}))
+        if stale_home is not None:
+            directory.homes[_RELAY_AGENT] = stale_home
         relay_a = OperatorRelay(
             writes_a,
             routes_a.apply_operator,
@@ -264,7 +286,7 @@ async def _relay_http(tmp_path: Path) -> "AsyncGenerator[httpx.AsyncClient]":
             activity_a.read,
             activity_a.children,
             peer_nodes=frozenset({"mini"}),
-            directory=PeerDirectory(exchange, "air", frozenset({"mini"})),
+            directory=directory,
         )
         token = "t" * 40
         app = create_browser_app(
@@ -321,7 +343,85 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
         assert r_stale.status_code == 409
 
         r_unscoped = await http.get(f"/api/agents/{_RELAY_AGENT}/steps")
-        assert r_unscoped.status_code == 404
+        assert r_unscoped.status_code == 200
+        assert AgentStepsSnapshot.model_validate_json(r_unscoped.content) == snap
+
+
+# meiva:note
+# The operator names only the agent: the ingress host finds the owning node and its generation in
+# the peer directory, so questions are read and answered without `?generation=` (the CLI's
+# `meiva agents questions` and `answer`). A directory row whose generation went stale is refreshed
+# and retried instead of surfacing a placement conflict the caller cannot resolve.
+@pytest.mark.parametrize(
+    "stale_home", [None, AgentHome("mini", 7)], ids=["fresh-directory", "stale-generation"]
+)
+async def test_cross_node_questions_need_no_generation(
+    tmp_path: Path, stale_home: AgentHome | None
+) -> None:
+    async with _relay_http(tmp_path, stale_home=stale_home) as http:
+        read = await http.get(f"/api/agents/{_RELAY_AGENT}/questions")
+        assert read.status_code == 200
+        open_questions = _OPEN.validate_json(read.content)["open"]
+        assert [question["title"] for question in open_questions] == ["Ship it?"]
+        answers = {"expected_ids": [1], "results": [{"id": 1, "reply": "yes"}]}
+        submission = {
+            "operation_key": "node-send-v2:00000000-0000-4000-8000-00000000f01e",
+            "answers": answers,
+        }
+        settled = await http.post(f"/api/agents/{_RELAY_AGENT}/questions/answers", json=submission)
+        assert settled.status_code == 200, settled.content
+        assert _JSON_OBJ.validate_json(settled.content)["generation"] == 0
+        after = await http.get(f"/api/agents/{_RELAY_AGENT}/questions")
+        assert _JSON_OBJ.validate_json(after.content)["open"] == []
+
+
+async def test_local_questions_are_served_at_the_current_placement(tmp_path: Path) -> None:
+    routes_b, relay_b = _build_remote_host_relay(tmp_path)
+    handlers = local_operator_routes(routes_b, None, relay_b)
+    body = canonical_json({"agent": str(_RELAY_AGENT)})
+    status, raw, _ = await handlers["POST", "/host-local/questions"](body)
+    assert status == 200
+    open_questions = _OPEN.validate_json(raw)["open"]
+    assert [question["id"] for question in open_questions] == [1]
+    status, raw, _ = await handlers["POST", "/host-local/steps"](body)
+    assert status == 200
+    assert AgentStepsSnapshot.model_validate_json(raw).steps[0].title == "Collect metrics"
+    key = "node-send-v2:00000000-0000-4000-8000-00000000f01f"
+    answer = {"expected_ids": [1], "results": [{"id": 1, "skip": True}]}
+    submission = canonical_json(
+        {"agent": str(_RELAY_AGENT), "operation_key": key, "answers": answer}
+    )
+    status, raw, _ = await handlers["POST", "/host-local/answer_questions"](submission)
+    assert status == 200, raw
+    assert _JSON_OBJ.validate_json(raw)["generation"] == 0
+    unknown = canonical_json({"agent": "0190a000-0000-7000-8000-0000000004ff"})
+    status, _, _ = await handlers["POST", "/host-local/questions"](unknown)
+    assert status == 404
+
+
+# meiva:note
+# An agent this node knows but whose placement lives on another node is never served from the local
+# copy: with no relay to forward to, the answer is "not hosted on this node", not a local read.
+async def test_an_agent_placed_elsewhere_is_not_served_locally(tmp_path: Path) -> None:
+    writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
+    routes_a = LocalRoutes(
+        writes_a,
+        HostTurnExecutor(writes_a, _no_execute, lambda: _NOW),
+        {_RELAY_AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal(f"operator:{writes_a.node.membership.cluster_id}"),
+        {},
+        0,
+        {},
+        {},
+        questions=HostQuestions(writes_a, lambda: _NOW),
+    )
+    handlers = local_operator_routes(routes_a, None, None)
+    body = canonical_json({"agent": str(_RELAY_AGENT)})
+    status, raw, _ = await handlers["POST", "/host-local/questions"](body)
+    assert (status, _JSON_OBJ.validate_json(raw)) == (
+        404,
+        {"error": "agent is not hosted on this node"},
+    )
 
 
 async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Path) -> None:

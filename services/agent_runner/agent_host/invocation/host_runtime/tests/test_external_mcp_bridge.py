@@ -681,6 +681,7 @@ async def _assert_ui_questions_and_displays(
 ) -> None:
     qs = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions?generation=0")
     qid = _ROWS.validate_python(qs["open"])[0]["id"]
+    assert await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions") == qs  # no generation
     assert isinstance(qid, int)
     ans_path = f"/api/agents/{ext_uuid}/questions/answers?generation=0"
     for status_code, op_key, target_id in ((200, "ans-1", qid), (409, "ans-2", 999999)):
@@ -744,6 +745,8 @@ async def test_bridge_node_http_routes(tmp_path: Path) -> None:
         )
     async with _browser_client(bridge) as ui:
         pub_id = await _assert_ui_roster_and_inbox(ui, ext_uuid, ext_alias)
+        for query in ("", "?generation=0"):  # the agent's number works where its UUID does
+            assert (await _ui_req(ui, "GET", f"/api/agents/{ext_alias}/questions{query}"))["open"]
         await _assert_ui_questions_and_displays(ui, ext_uuid, pub_id)
 
 
