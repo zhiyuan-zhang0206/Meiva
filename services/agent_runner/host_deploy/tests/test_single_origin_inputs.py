@@ -56,7 +56,7 @@ def test_cloudflared_plist_is_a_keepalive_job_under_the_node_label(tmp_path: Pat
         config_path=tmp_path / "cloudflared" / "config.yml",
         node_name="mini",
     )
-    payload: dict[str, object] = plistlib.loads(raw)  # pyright: ignore[reportAny]
+    payload: dict[str, object] = plistlib.loads(raw)
     assert (
         payload["Label"]
         == cloudflared_plist_label("mini")
