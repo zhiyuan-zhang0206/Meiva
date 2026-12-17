@@ -78,15 +78,11 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
                 step.status === "pending" && "text-foreground/80",
                 step.status === "skipped" && "text-muted-foreground/70 line-through",
               )}
-              title={step.title}
             >
               {step.title}
             </span>
             {step.status === "blocked" && step.blocked_reason ? (
-              <span
-                className="truncate text-xs text-amber-700 dark:text-amber-300"
-                title={step.blocked_reason}
-              >
+              <span className="truncate text-xs text-amber-700 dark:text-amber-300">
                 · {t("stepsBlockedPrefix")} {step.blocked_reason}
               </span>
             ) : null}
@@ -108,6 +104,7 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
         <button
           type="button"
           data-testid="agent-steps-toggle"
+          aria-label={t("stepsLabel")}
           aria-controls={contentId}
           aria-expanded={expanded}
           onClick={() => setExpanded((open) => !open)}
