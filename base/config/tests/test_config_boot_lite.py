@@ -289,7 +289,7 @@ def test_first_error_follows_construction_order(tmp_path: Path) -> None:
     lite_env = _home_with_env(
         lite_home,
         [
-            "MEIVA_DB_POOL_ACQUIRE_TIMEOUT_SECONDS=abc",  # agent domain, early
+            "MEIVA_GATEWAY_MAX_RETRIES=abc",  # gateway domain, early
             "MEIVA_TIMEZONE=Bogus/Zone",  # general domain, later
         ],
     )
@@ -302,7 +302,7 @@ def test_first_error_follows_construction_order(tmp_path: Path) -> None:
     )
     for proc in (lite, eager):
         assert proc.returncode != 0
-        assert "MEIVA_DB_POOL_ACQUIRE_TIMEOUT_SECONDS" in proc.stderr
+        assert "MEIVA_GATEWAY_MAX_RETRIES" in proc.stderr
         assert "MEIVA_TIMEZONE" not in proc.stderr
 
     eager_home = tmp_path / "eager"

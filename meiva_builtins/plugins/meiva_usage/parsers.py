@@ -6,33 +6,22 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
-from decimal import Decimal
 from typing import TypeGuard
 
 from meiva_builtins.plugins.meiva_usage.types import (
-    CostBucketsPage,
     RateWindow,
     UsageProbeError,
-    parse_timestamp,
     parse_timestamp_opt,
 )
 
 __all__ = (
-    "parse_anthropic_cost_report_page",
-    "parse_codex_primary_window",
     "parse_codex_subscription_windows",
-    "parse_openai_costs_page",
     "sanitize_codex_rpc_error",
 )
 
 
 def _is_mapping(val: object) -> TypeGuard[Mapping[str, object]]:
     return isinstance(val, Mapping)
-
-
-def _is_list(val: object) -> TypeGuard[list[object]]:
-    return isinstance(val, list)
 
 
 def _find_codex_limits(payload: Mapping[str, object]) -> Mapping[str, object] | None:
@@ -45,25 +34,6 @@ def _find_codex_limits(payload: Mapping[str, object]) -> Mapping[str, object] | 
     if _is_mapping(rate_limits) and rate_limits.get("limitId") in (None, "codex"):
         return rate_limits
     return None
-
-
-def _find_codex_candidate(payload: Mapping[str, object]) -> Mapping[str, object] | None:
-    limits = _find_codex_limits(payload)
-    if limits is not None:
-        candidate = limits.get("primary")
-        if _is_mapping(candidate):
-            return candidate
-    if "usedPercent" in payload:
-        return payload
-    return None
-
-
-def parse_codex_primary_window(payload: Mapping[str, object]) -> RateWindow:
-    candidate = _find_codex_candidate(payload)
-    if candidate is None:
-        raise UsageProbeError("Codex payload missing primary rate limit window")
-
-    return _parse_codex_window(candidate)
 
 
 def parse_codex_subscription_windows(
@@ -154,102 +124,3 @@ def sanitize_codex_rpc_error(error_payload: object) -> str:
     if len(clean) > 80:
         clean = clean[:77] + "..."
     return clean
-
-
-def _parse_pagination_next_page(payload: Mapping[str, object], provider_name: str) -> str | None:
-    if payload.get("has_more") is True:
-        next_page = payload.get("next_page")
-        if isinstance(next_page, str) and next_page.strip():
-            return next_page.strip()
-        raise UsageProbeError(f"{provider_name} indicated has_more but next_page is missing")
-    return None
-
-
-def _parse_openai_amount(result: object) -> Decimal:
-    if not _is_mapping(result):
-        raise UsageProbeError("Invalid result in OpenAI cost bucket")
-    amount_obj = result.get("amount")
-    if not _is_mapping(amount_obj):
-        raise UsageProbeError("OpenAI cost result missing amount object")
-    val_raw = amount_obj.get("value")
-    if val_raw is None:
-        raise UsageProbeError("OpenAI cost amount missing value")
-    try:
-        amt = Decimal(str(val_raw))
-    except Exception as exc:
-        raise UsageProbeError(f"Invalid OpenAI cost amount value: {val_raw!r}") from exc
-    currency = str(amount_obj.get("currency", "")).strip().lower()
-    if amt > Decimal("0") and currency and currency != "usd":
-        raise UsageProbeError(f"Unsupported currency in OpenAI costs: {currency}")
-    return amt
-
-
-def _parse_openai_bucket(bucket: object, daily_usd: dict[date, Decimal]) -> None:
-    if not _is_mapping(bucket):
-        raise UsageProbeError("Invalid bucket in OpenAI costs data")
-    start_time_raw = bucket.get("start_time")
-    if not isinstance(start_time_raw, (int, float)) or isinstance(start_time_raw, bool):
-        raise UsageProbeError("OpenAI cost bucket missing valid start_time")
-    bucket_date = datetime.fromtimestamp(float(start_time_raw), tz=UTC).date()
-    results = bucket.get("results")
-    if not _is_list(results):
-        raise UsageProbeError("OpenAI cost bucket missing results list")
-    for result in results:
-        daily_usd[bucket_date] = daily_usd.get(bucket_date, Decimal("0")) + _parse_openai_amount(
-            result
-        )
-
-
-def parse_openai_costs_page(payload: Mapping[str, object]) -> CostBucketsPage:
-    data = payload.get("data")
-    if not _is_list(data):
-        raise UsageProbeError("OpenAI costs payload missing data list")
-    daily_usd: dict[date, Decimal] = {}
-    for bucket in data:
-        _parse_openai_bucket(bucket, daily_usd)
-    next_page = _parse_pagination_next_page(payload, "OpenAI costs")
-    return CostBucketsPage(daily_usd=daily_usd, next_page=next_page)
-
-
-def _parse_anthropic_amount(result: object) -> Decimal:
-    if not _is_mapping(result):
-        raise UsageProbeError("Invalid result in Anthropic cost report bucket")
-    amount_raw = result.get("amount")
-    if amount_raw is None:
-        raise UsageProbeError("Anthropic cost result missing amount")
-    try:
-        cents = Decimal(str(amount_raw))
-    except Exception as exc:
-        raise UsageProbeError(f"Invalid Anthropic cost amount value: {amount_raw!r}") from exc
-    currency = str(result.get("currency", "")).strip().lower()
-    dollars = cents / Decimal(100)
-    if dollars > Decimal("0") and currency and currency != "usd":
-        raise UsageProbeError(f"Unsupported currency in Anthropic cost report: {currency}")
-    return dollars
-
-
-def _parse_anthropic_bucket(bucket: object, daily_usd: dict[date, Decimal]) -> None:
-    if not _is_mapping(bucket):
-        raise UsageProbeError("Invalid bucket in Anthropic cost report data")
-    starting_at_raw = bucket.get("starting_at")
-    if not isinstance(starting_at_raw, str) or not starting_at_raw.strip():
-        raise UsageProbeError("Anthropic cost bucket missing starting_at")
-    bucket_date = parse_timestamp(starting_at_raw).date()
-    results = bucket.get("results")
-    if not _is_list(results):
-        raise UsageProbeError("Anthropic cost bucket missing results list")
-    for result in results:
-        daily_usd[bucket_date] = daily_usd.get(bucket_date, Decimal("0")) + _parse_anthropic_amount(
-            result
-        )
-
-
-def parse_anthropic_cost_report_page(payload: Mapping[str, object]) -> CostBucketsPage:
-    data = payload.get("data")
-    if not _is_list(data):
-        raise UsageProbeError("Anthropic cost report missing data list")
-    daily_usd: dict[date, Decimal] = {}
-    for bucket in data:
-        _parse_anthropic_bucket(bucket, daily_usd)
-    next_page = _parse_pagination_next_page(payload, "Anthropic cost report")
-    return CostBucketsPage(daily_usd=daily_usd, next_page=next_page)
