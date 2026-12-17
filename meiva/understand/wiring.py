@@ -1,8 +1,8 @@
 # meiva:note
-# Build the `UnderstandDeps` of this process: its configured models and knobs, the model catalog,
-# the bound agent's workspace and output site. `understand_deps_for` takes the configuration and
-# the process facts as values; `understand_deps` reads them once from this process's SDK
-# installation.
+# Build the `UnderstandDeps` of this process: its models and knobs (module constants: tunables
+# with no operator story), the model catalog, the bound agent's workspace and output site.
+# `understand_deps_for` takes the process facts as values; `understand_deps` reads them once from
+# this process's SDK installation.
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from datetime import datetime
 from pathlib import Path
 
 from base.agents.context import MeivaContext
-from base.config.service_read import ConfigAuthority
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -23,6 +22,18 @@ from meiva.understand.answer import OVERFLOW_DIRNAME, OutputSite, RetryPolicy, U
 from meiva.understand.routing import UnderstandModels
 
 __all__ = ["understand_deps", "understand_deps_for"]
+
+MODELS = UnderstandModels(
+    text="deepseek-flash",
+    image="deepseek-flash",
+    pdf="gemini-3.8-flash",
+    audio="gemini-3.8-flash",
+    video="gemini-3.8-flash",
+)
+MEDIA_RESOLUTION = "high"
+MEDIA_THINKING_LEVEL = "medium"
+TIMEOUT_S = 60.0
+RETRY = RetryPolicy(attempts=1, delay_seconds=2.0, max_delay_seconds=30.0)
 
 
 # meiva:note
@@ -50,7 +61,6 @@ def understand_deps() -> UnderstandDeps:
     else:
         base_dir = files.workspace_base_for(context)
     return understand_deps_for(
-        sdk_settings.config_authority(),
         catalog=sdk_settings.model_catalog(),
         keys=sdk_settings.provider_keys(),
         overrides=sdk_settings.model_overrides(),
@@ -62,7 +72,6 @@ def understand_deps() -> UnderstandDeps:
 
 
 def understand_deps_for(
-    authority: ConfigAuthority,
     *,
     catalog: ModelCatalog,
     keys: ProviderKeys,
@@ -76,23 +85,13 @@ def understand_deps_for(
         catalog=catalog,
         keys=keys,
         overrides=overrides,
-        models=UnderstandModels(
-            text=authority.service_field_value("understand_text_model"),
-            image=authority.service_field_value("understand_image_model"),
-            pdf=authority.service_field_value("understand_pdf_model"),
-            audio=authority.service_field_value("understand_audio_model"),
-            video=authority.service_field_value("understand_video_model"),
-        ),
-        media_resolution=authority.service_field_value("understand_media_resolution"),
-        media_thinking_level=authority.service_field_value("understand_media_thinking_level"),
-        media_base_url=authority.service_field_value("understand_media_base_url"),
-        llm_override=authority.service_field_value("llm_override"),
-        timeout_seconds=authority.service_field_value("llm_invoke_timeout_seconds"),
-        retry=RetryPolicy(
-            attempts=authority.service_field_value("llm_invoke_retry_attempts"),
-            delay_seconds=authority.service_field_value("llm_invoke_retry_delay_seconds"),
-            max_delay_seconds=authority.service_field_value("llm_invoke_retry_max_delay_seconds"),
-        ),
+        models=MODELS,
+        media_resolution=MEDIA_RESOLUTION,
+        media_thinking_level=MEDIA_THINKING_LEVEL,
+        media_base_url=None,
+        llm_override="",
+        timeout_seconds=TIMEOUT_S,
+        retry=RETRY,
         base_dir=base_dir,
         output=output,
         now=now,

@@ -152,7 +152,7 @@ def _gemini_media_build(
 ) -> BuildOptions:
     if settings.resolution not in _MEDIA_RESOLUTION_LEVELS:
         raise UnderstandError(
-            f"invalid MEIVA_UNDERSTAND_MEDIA_RESOLUTION={settings.resolution!r} — "
+            f"invalid MEDIA_RESOLUTION={settings.resolution!r} — "
             f"must be one of {sorted(_MEDIA_RESOLUTION_LEVELS)}"
         )
     thinking_level = settings.thinking_level

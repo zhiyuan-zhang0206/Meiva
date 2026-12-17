@@ -9,16 +9,11 @@ from __future__ import annotations
 import json
 import threading
 import time
-from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import SecretStr
 
-from base.clock.tests.seeded_rng import seeded_rng
-from base.config import Settings
-from base.config.domains.web import WebSettings
-from base.config.service_read import ConfigAuthority
 from meiva.tests.namespaces.web._web_helpers import WAITED_ATTEMPTS, Received, Reply, WebHarness
 from meiva.tests.namespaces.web._web_helpers import loopback as loopback
 from meiva.tests.namespaces.web._web_helpers import web_harness as web_harness
@@ -57,9 +52,8 @@ def _use_deepseek_fetch(harness: WebHarness, **changes: Any) -> None:
 
 
 def test_default_provider_is_unchanged() -> None:
-    web = WebSettings.from_environment({})
-    assert web.web_search_provider == "brave"
-    assert web.web_fetch_reader == "jina"
+    assert search_provider(wiring.SEARCH_PROVIDER) is SearchProvider.BRAVE
+    assert reader_provider(wiring.FETCH_READER) is ReaderProvider.JINA
 
 
 def test_search_posts_the_query_with_the_deepseek_key(web_harness: WebHarness) -> None:
@@ -237,42 +231,3 @@ def test_an_unknown_reader_text_is_refused(text: str) -> None:
 def test_a_provider_that_is_not_text_is_refused() -> None:
     with pytest.raises(ValueError, match="got None"):
         search_provider(None)
-
-
-def _web_authority(tmp_path: Path, **web: Any) -> ConfigAuthority:
-    complete = Settings(profile=None, web=web)
-    return ConfigAuthority(complete, complete, tmp_path / "config.env")
-
-
-def test_search_deps_reads_provider_settings(tmp_path: Path) -> None:
-    authority = _web_authority(
-        tmp_path,
-        web_search_provider="deepseek",
-        web_deepseek_max_results=7,
-        web_deepseek_qps=2.5,
-    )
-
-    deps = wiring.search_deps_for(authority, rng=seeded_rng())
-
-    assert deps.provider is SearchProvider.DEEPSEEK
-    assert deps.deepseek.max_count == 7
-    assert deps.deepseek.qps == 2.5
-
-
-def test_fetch_deps_reads_the_reader_setting(web_harness: WebHarness, tmp_path: Path) -> None:
-    authority = _web_authority(
-        tmp_path,
-        web_fetch_reader="deepseek",
-        web_deepseek_fetch_endpoint="https://fetch.example/deepseek",
-    )
-    deps = wiring.fetch_deps_for(
-        authority,
-        catalog=web_harness.catalog,
-        keys=web_harness.fetch_deps.fetch_model.keys,
-        overrides=web_harness.fetch_deps.fetch_model.overrides,
-        now=web_harness.fetch_deps.fetch_model.now,
-        rng=seeded_rng(),
-    )
-
-    assert deps.reader is ReaderProvider.DEEPSEEK
-    assert deps.deepseek.endpoint == "https://fetch.example/deepseek"

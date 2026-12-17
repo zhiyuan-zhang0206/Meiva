@@ -34,7 +34,7 @@ def _key(api_key: SecretStr | None, error_type: type[WebError]) -> str:
     if api_key is None:
         raise error_type(
             "DEEPSEEK_API_KEY is not set — DeepSeek Search & Fetch uses the same key as the "
-            "deepseek-* models; export it or write it into .env"
+            "deepseek-* models; this process reads it from its launch environment"
         )
     return api_key.get_secret_value()
 

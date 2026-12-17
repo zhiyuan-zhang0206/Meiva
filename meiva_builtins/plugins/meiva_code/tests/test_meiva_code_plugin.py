@@ -22,9 +22,11 @@ from base.packages.plugins.extensions import (
 from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
 from meiva.tests.fixtures.pin_agent import pin_agent
-from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, Script, ScriptedModels
+from meiva.tests.fixtures.scripted_chat_model import Script, ScriptedModels, scripted
+from meiva.understand import wiring as understand_wiring
 from meiva_builtins.plugins.meiva_code.tests.surface_support import (
     authority_with,
+    catalog_answering,
     install_code_surface,
 )
 
@@ -43,17 +45,17 @@ def load_meiva_code_plugin(
 
 
 # meiva:note
-# The surface reinstalled over a configuration whose text-path model for `meiva.understand` is a
-# scripted model: the real provider factory resolves the override, and the script keeps the
-# requests the wrapped core sent to it.
+# The surface reinstalled over a catalog whose binding answers `meiva.understand`'s text model
+# with a scripted model; the script keeps the requests the wrapped core sent to it.
 @pytest.fixture
 def understand_script(
     model_catalog: ModelCatalog, config_authority: ConfigAuthority, scripted_models: ScriptedModels
 ) -> Script:
-    authority = authority_with(config_authority, llm_override=OVERRIDE)
+    model = understand_wiring.MODELS.text
+    catalog = catalog_answering(model_catalog, model, lambda ctx: scripted(ctx.model))
     install.uninstall()
-    install_code_surface(model_catalog, authority)
-    return scripted_models.script(authority.service_field_value("understand_text_model"), "ok")
+    install_code_surface(catalog, config_authority)
+    return scripted_models.script(model, "ok")
 
 
 def make_state_with_cwd(

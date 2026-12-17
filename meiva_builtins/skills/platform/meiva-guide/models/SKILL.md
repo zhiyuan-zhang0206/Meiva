@@ -145,10 +145,10 @@ or Antigravity reads images and files with its CLI's own read tools.)
   model that can receive that file type; the roster entry lists the media types.
 - `meiva.understand(...)` has a separate model answer in text, so your context
   stays small, and it can read types your own model cannot. Each content type
-  (text, image, PDF, audio, video) has its own configured model:
-  `MEIVA_UNDERSTAND_{TEXT,IMAGE,PDF,AUDIO,VIDEO}_MODEL`. Read the current values
-  from the configuration, and the media types a model accepts from
-  `GET /api/models`.
+  (text, image, PDF, audio, video) has its own model, fixed in
+  `meiva/understand/wiring.py` (`MODELS`): `deepseek-flash` for text and images,
+  `gemini-3.8-flash` for PDF, audio and video. Read the media types a model
+  accepts from `GET /api/models`.
 
 ## Don't
 

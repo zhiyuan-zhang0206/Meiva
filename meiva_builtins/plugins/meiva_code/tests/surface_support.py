@@ -1,12 +1,29 @@
+from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
+
+from langchain_core.language_models.chat_models import BaseChatModel
 
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.config.service_read import FIELD_DOMAINS, ConfigAuthority
 from base.lm.catalog import ModelCatalog
+from base.lm.catalog.provider_contract import BuildContext
 from base.packages.plugin_config_images import DiskPluginConfigImages
 from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
 from base.packages.tests.model_catalog import inert_keys
 from base.paths.home import resolve_meiva_home
+
+
+# meiva:note
+# `catalog` with the provider binding that serves `model` rebuilt by `build`: the catalog is the
+# seam a test uses to answer a fixed model (`meiva.understand`'s are module constants) without
+# reaching a provider.
+def catalog_answering(
+    catalog: ModelCatalog, model: str, build: Callable[[BuildContext], BaseChatModel]
+) -> ModelCatalog:
+    prefix = max((p for p in catalog.bindings if model.startswith(p)), key=len)
+    binding = replace(catalog.bindings[prefix], build=build)
+    return replace(catalog, bindings={**catalog.bindings, prefix: binding})
 
 
 def code_registry(*others: tuple[str, PluginContributions]) -> ExtensionRegistry:

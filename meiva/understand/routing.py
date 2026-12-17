@@ -49,10 +49,9 @@ class UnderstandModels:
 
 
 # meiva:note
-# The environment name of the setting that configures `content_type`'s model, the name a
-# refusal points the operator at.
+# The `wiring.MODELS` field that holds `content_type`'s model, the name a refusal points at.
 def model_setting(content_type: str) -> str:
-    return f"MEIVA_UNDERSTAND_{content_type.upper()}_MODEL"
+    return f"MODELS.{content_type}"
 
 
 def _accepted(catalog: ModelCatalog, model: str) -> frozenset[str]:
