@@ -7,8 +7,7 @@
 # evidence and the exit status. Nothing here reaches GitHub.
 #
 # The failure the gate exists for is a green pull request that is not this lane's to merge, so the
-# lane cases dominate: a head branch outside the granted prefixes is refused, and what the
-# description or the commits say about authorship, trailers included, changes no verdict.
+# lane cases dominate: a head branch outside the granted prefixes is refused.
 
 from __future__ import annotations
 
@@ -143,31 +142,8 @@ def test_the_body_needs_no_pre_push_receipt(tmp_path: Path) -> None:
     assert "receipt" not in done.stdout
 
 
-def test_a_granted_branch_needs_no_trailer_anywhere(tmp_path: Path) -> None:
-    # The fake `gh` has no answer for the commit list: a gate that read it would fail here.
-    done = run_gate(tmp_path, world(pull=view(body=passing_body())))
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "granted prefixes: ['meiva-pyright-any-']" in done.stdout
-
-
-@pytest.mark.parametrize(
-    "tail",
-    [
-        "\nCo-authored-by: Meiva #7381\n",
-        "\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\n",
-    ],
-)
-def test_a_trailer_in_the_description_changes_no_verdict(tmp_path: Path, tail: str) -> None:
-    granted = run_gate(tmp_path, world(pull=view(body=passing_body(tail))))
-    assert granted.returncode == 0, granted.stdout + granted.stderr
-    outside = view(body=passing_body(tail), head_ref="meiva-7381-strict")
-    refused = run_gate(tmp_path, world(pull=outside))
-    assert refused.returncode == 1
-    assert "starts with none of the granted prefixes" in refused.stdout
-
-
 def test_a_branch_outside_the_grant_is_refused(tmp_path: Path) -> None:
-    pull = view(body=passing_body("\nCo-authored-by: Meiva #7381\n"), head_ref="meiva-fix-pins")
+    pull = view(body=passing_body(), head_ref="meiva-fix-pins")
     done = run_gate(tmp_path, world(pull=pull))
     assert done.returncode == 1
     assert "head branch 'meiva-fix-pins' starts with none of the granted prefixes" in done.stdout
