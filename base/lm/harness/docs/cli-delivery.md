@@ -7,16 +7,14 @@ allowlist and therefore carries no `PATH`: a bare `codex`/`claude`/`agy` would
 resolve against the OS default (`/usr/bin:/bin:/usr/sbin:/sbin`), so a real spawn
 failed while `which codex` in a shell succeeded. Two rules close that gap.
 
-The environment a session starts from is a required value: the host root builds it once
-(`child_env(process_environment())`) and hands it down as
-`HostPolicy.harness_environ`; `bridge_for`, `open_session` and `session_environ` never fall
-back to the process environment.
+The environment a session starts from is a required value: the host builds it explicitly
+(`_harness_environment` in `services/agent_runner/agent_host/invocation/host_runtime/__main__.py`)
+and hands it to the session, which never falls back to the process environment.
 
-`base/host/env/harness_binaries.py::with_harness_path` rebuilds `PATH` at the
-session delivery point (`wiring.session_environ`): the host's own entries first,
+`base/host/env/harness_binaries.py::with_harness_path` rebuilds `PATH`: the host's own entries first,
 then the directories harness CLIs install into (`~/.local/bin`, `~/.npm-global/bin`,
 `~/.bun/bin`, `~/.claude/local`, `/usr/local/bin`, `/opt/homebrew/bin`), then the
-system dirs. `wiring.session_environ` sets `MEIVA_PYTHON` to the absolute path
+system dirs. `meiva_python_env` sets `MEIVA_PYTHON` to the absolute path
 of `meiva_python.sh` and pins the host's `sys.executable` in
 `MEIVA_PYTHON_EXECUTABLE`. The Claude session allowlist preserves both
 values. Managed SDK shell sessions pin their own interpreter the same way,
@@ -34,9 +32,9 @@ imports available explicitly.
 
 Some remotes must carry no trace of the platform. `MEIVA_ZERO_TRACE_GIT_REMOTES`
 (`GeneralSettings.zero_trace_git_remotes`, host scope, empty by default) names them, and
-every harness session and managed `meiva.shell` session starts with
+every managed `meiva.shell` session starts with
 `base/host/env/harness/bin/git` first on `PATH` (`harness_binaries.with_git_shim`, applied
-in `wiring.session_environ` and `meiva.shell.sessions.session_host`). The setting is a host
+in `meiva.shell.sessions.session_host`). The setting is a host
 scope alias, so the Claude allowlist (`session_child_env_keys()`) carries it and Codex and
 Antigravity pass the whole environment through.
 

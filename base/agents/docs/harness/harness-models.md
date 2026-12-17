@@ -68,7 +68,7 @@ transfer and stored legacy rows resolve an effort they never pinned (see
 `docs/decisions/runtime/config/2026-11-24-explicit-reasoning-effort-no-cluster-default.md`).
 
 The stored `llm_model` and `reasoning_effort` select the execution session.
-The runner passes them through `bridge_for` and `open_session`: Claude receives
+The host passes them to the provider session: Claude receives
 SDK model/effort options; Codex receives them on every `turn/start`, including
 after thread resume; Antigravity resolves `<model>-<effort>`
 (`resolve_antigravity_cli_model`) onto `--model`. External agents use the CLI's

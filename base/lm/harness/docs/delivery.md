@@ -20,7 +20,7 @@ text block (`with_lead_text`). Claude Code takes the blocks as the `content` of 
 recorded accepting several text blocks and alternating images with the echo (`uuid` / `clientId`)
 arriving as usual (`multi_block_input.json` in each adapter's fixtures). Antigravity sends the blocks
 in a single ACP `session/prompt` for both new turns and steers. It prepares the
-bridge's opening text just before submitting the prompt, after any wait for
+caller's opening text just before submitting the prompt, after any wait for
 timer retirement and `session/load`. This lets the input carry work lost while
 it was waiting, under the same acknowledgement contract.
 
@@ -73,20 +73,6 @@ a neighbouring turn, and an input delivered meanwhile is handed to that turn or 
   echo says what became of it; Antigravity attaches new prompt requests to the current foreground turn when one is active.
 - Adapters only translate protocol frames to ledger calls.
 
-## The bridge's event pump
-
-`pump.py` — `EventPump` is the one reader of a session's event stream, and it lives as long as the session
-(the bridge starts it in `ensure()` and stops it when it retires the session), not as long as a turn. It
-hands every event to the bridge's own state (model name, registration, the context-compacted flag) and
-to every current `Subscription`; a subscription sees only what the pump reads after it subscribed, so a
-waiter subscribes before it hands anything to the session, and an event nobody waits for is read and
-dropped instead of queueing inside the session. `HarnessBridge.subscribe()` and
-`HarnessBridge.deliver(inputs)` are the engine's delivery interface: `deliver` ensures the session and puts the
-handoff or compaction reminder on the batch's first input; results come back as events on a
-subscription. The graph's `harness_turn` is the one consumer: it settles each input from `InputInContext`,
-`InputRejected` or `InputLost` and stays until nothing is unsettled and no turn runs
-([foreground input and cancellation](../../../../agent/graph/docs/harness-foreground.md)).
-
 ## Record-read agents (Claude Code, Codex)
 
 For a Claude Code or Codex agent whose timeline is read from the CLI's own record, an input is settled as above, by the stream's
@@ -110,10 +96,9 @@ newline, a process killed mid-write) is skipped, a bad line anywhere else is an 
 is Antigravity's answer for an input absent from both the ACP transcript and the legacy input queue.
 
 The session answers for the session its registry record names, so no CLI has to run:
-`session.reconcile(keys)` (and `HarnessBridge.reconcile`, which also answers for the session it just retired)
-returns one answer per key. A session with no record, or whose record file is gone, raises
+`session.reconcile(keys)` returns one answer per key. A session with no record, or whose record file is gone, raises
 `ReconciliationUnavailableError`: only a record that exists and lacks the key may say `NOT_FOUND`, so the
-caller falls back to its own explicit outcome instead of guessing. `session.adopt(keys)` (bridge `adopt`) puts
+caller falls back to its own explicit outcome instead of guessing. `session.adopt(keys)` puts
 keys the harness will deliver by itself (`PERSISTED_UNDELIVERED`, Antigravity's queue) into the ledger as
 received without handing them to the CLI, so the trajectory facts that follow settle them. What the graph does
 with the answers is in [foreground input and cancellation](../../../../agent/graph/docs/harness-foreground.md).

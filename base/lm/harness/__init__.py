@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from base.lm.harness.bridge import HarnessBridge
 from base.lm.harness.delivery import (
     HarnessInput,
     ImageBlock,
@@ -61,14 +60,6 @@ from base.lm.harness.faults import (
     format_fatal_reason,
     sanitize_error_text,
 )
-from base.lm.harness.handoff import (
-    ClusterFact,
-    ContextRefresh,
-    EntryPoint,
-    Handoff,
-    HarnessContribution,
-    RefreshContext,
-)
 from base.lm.harness.registration import (
     HANDLE_ENV,
     HarnessRegistration,
@@ -101,20 +92,14 @@ __all__ = [
     "BackgroundWork",
     "BackgroundWorkReporting",
     "BridgeEvent",
-    "ClusterFact",
     "ContextCompacted",
-    "ContextRefresh",
-    "EntryPoint",
     "EventSubscription",
     "FileSessionRegistry",
     "ForegroundIdleReporting",
     "ForegroundStallProof",
     "ForegroundStallReporting",
-    "Handoff",
-    "HarnessBridge",
     "HarnessCause",
     "HarnessClosedError",
-    "HarnessContribution",
     "HarnessInput",
     "HarnessNotDeliveredError",
     "HarnessRegistration",
@@ -136,7 +121,6 @@ __all__ = [
     "ReasoningText",
     "Reconciliation",
     "ReconciliationUnavailableError",
-    "RefreshContext",
     "RegistrationStore",
     "SessionBound",
     "SessionClosed",
