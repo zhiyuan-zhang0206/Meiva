@@ -1,7 +1,6 @@
-exports = ["agent_directory.py", "c9_report.py", "debt_sweep.py", "entry.py", "memory_maintenance.py", "model_tracker.py", "telemetry_event.py", "watch", "harness", "attention"]
+exports = ["agent_directory.py", "c9_report.py", "debt_sweep.py", "entry.py", "memory_maintenance.py", "model_tracker.py", "telemetry_event.py", "watch", "harness"]
 
 [uses]
-"attention" = ["entry.py"]
 "harness" = ["entry.py", "telemetry_event.py"]
 "c9_report.py" = ["agent_directory.py", "telemetry_event.py"]
 "debt_sweep.py" = ["agent_directory.py", "telemetry_event.py"]

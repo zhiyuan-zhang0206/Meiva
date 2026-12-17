@@ -14,7 +14,6 @@ from base.agents.inbox.attention.model import (
     segments,
     summarize,
 )
-from base.agents.inbox.attention.texts import SwitchCounts, report_text
 
 T0 = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
 NO_QUIET = QuietHours(0, 0, "UTC")
@@ -142,25 +141,3 @@ def test_equal_hours_mean_no_quiet_hours() -> None:
 def test_invalid_quiet_hours_are_refused() -> None:
     with pytest.raises(ValueError, match=r"0\.\.23"):
         QuietHours(24, 6, "UTC")
-
-
-def _hopping(count: int, *, start: float = 0) -> list[FocusEvent]:
-    return [FocusEvent(_at(start + i), "tab", 1 + i % 2) for i in range(count + 1)]
-
-
-def test_report_text_states_switch_counts_and_recent_days() -> None:
-    spans = segments(_hopping(4), until=_at(10))
-    summary = summarize(spans, [], since=_at(0), until=_at(60), quiet=NO_QUIET)
-    text = report_text(
-        local=_at(60),
-        quiet=NO_QUIET,
-        last_hour=summary,
-        today=summary,
-        switches=SwitchCounts(last_5h=4, last_week=4),
-        previous_days_switches=[10, 30, 20],
-    )
-    assert "Last hour: 4 switches" in text
-    assert "Switches: 4 in the last 5 hours, 4 in the last 7 days." in text
-    assert "median 20 switches a day" in text
-    assert "quota" not in text
-    assert "limit" not in text

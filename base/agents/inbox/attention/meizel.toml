@@ -1,11 +1,9 @@
-exports = ["host_store.py", "model.py", "tests", "texts.py"]
+exports = ["host_store.py", "model.py", "tests"]
 
 [uses]
-"texts.py" = ["model.py"]
 "host_store.py" = ["model.py"]
-"tests" = ["model.py", "texts.py"]
+"tests" = ["model.py"]
 
 [purity]
 "__init__.py" = "strict"
 "model.py" = "strict"
-"texts.py" = "strict"
