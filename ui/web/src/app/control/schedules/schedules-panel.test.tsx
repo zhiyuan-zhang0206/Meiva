@@ -51,7 +51,7 @@ function target(id: number): NodeScheduleTarget {
 }
 
 function snapshot(schedules: ScheduleSummary[]): NodeSchedulesSnapshot {
-  return { observed_at: "2026-06-29T09:00:00Z", schedules, unavailable_nodes: [] };
+  return { observed_at: "2026-06-29T09:00:00Z", schedules, unavailable_nodes: [], unavailable_scopes: [] };
 }
 
 const FULL: ScheduleView = {
