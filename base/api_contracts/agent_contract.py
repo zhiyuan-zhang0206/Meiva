@@ -259,15 +259,6 @@ class ShellKillMode(StrEnum):
     ABSENT = "absent"
 
 
-class RestartResult(StrEnum):
-    ENQUEUED = "enqueued"
-
-
-class InterruptResult(StrEnum):
-    INTERRUPTED = "interrupted"
-    NOT_RUNNING = "not_running"
-
-
 class ErrorReason(StrEnum):
     """Error identifiers on the SDK <-> Gateway HTTP wire.
 
