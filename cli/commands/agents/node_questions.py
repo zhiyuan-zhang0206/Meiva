@@ -5,6 +5,10 @@
 # The gateway settles all of an agent's open questions in one submission, so `answer` reads the
 # agent's open set, requires every one to be answered or skipped once, and posts the set it just
 # read. A changed set is the gateway's 409: nothing is settled and the open ids are printed.
+#
+# The host serves a placed agent's questions only on its placement-scoped route, so both verbs
+# read the agent's current generation from the Node roster and send it as `?generation=`. The
+# unscoped route answers only External MCP agents and refuses every placed agent with a 404.
 # meiva:link cli/docs/operator-surfaces/operator-surfaces.md
 
 from __future__ import annotations
@@ -50,14 +54,35 @@ class _Open(BaseModel):
     open: list[_Question]
 
 
-def _open_questions(client: httpx.Client, agent: UUID) -> list[_Question]:
-    response = client.get(f"{_AGENTS}/{agent}/questions").raise_for_status()
+class _Placement(BaseModel):
+    agent: UUID
+    generation: int
+
+
+class _Roster(BaseModel):
+    agents: list[_Placement]
+
+
+def _generation(client: httpx.Client, agent: UUID) -> int:
+    response = client.get(_AGENTS).raise_for_status()
+    found = [
+        row for row in _Roster.model_validate_json(response.content).agents if row.agent == agent
+    ]
+    if len(found) != 1:
+        raise ValueError(f"agent {agent} is absent from the Node roster")
+    return found[0].generation
+
+
+def _open_questions(client: httpx.Client, agent: UUID, generation: int) -> list[_Question]:
+    response = client.get(
+        f"{_AGENTS}/{agent}/questions", params={"generation": generation}
+    ).raise_for_status()
     return _Open.model_validate_json(response.content).open
 
 
 def print_questions(client: httpx.Client, resolve: ResolveAgent, opts: QuestionsOptions) -> None:
     agent = resolve(client, opts.agent_id)
-    questions = _open_questions(client, agent)
+    questions = _open_questions(client, agent, _generation(client, agent))
     if not questions:
         print("No open questions.")
         return
@@ -97,7 +122,8 @@ def _results(opts: AnswerOptions, open_ids: list[int]) -> list[dict[str, JsonVal
 
 def answer_questions(client: httpx.Client, resolve: ResolveAgent, opts: AnswerOptions) -> int:
     agent = resolve(client, opts.agent_id)
-    open_ids = [question.id for question in _open_questions(client, agent)]
+    generation = _generation(client, agent)
+    open_ids = [question.id for question in _open_questions(client, agent, generation)]
     if not open_ids:
         print("No open questions.")
         return 0
@@ -110,6 +136,7 @@ def answer_questions(client: httpx.Client, resolve: ResolveAgent, opts: AnswerOp
         print(f"meiva agents: retry with --operation-key {key}", file=sys.stderr, flush=True)
     response = client.post(
         f"{_AGENTS}/{agent}/questions/answers",
+        params={"generation": generation},
         json={"operation_key": key, "answers": {"expected_ids": open_ids, "results": results}},
     )
     if response.status_code == 409:
