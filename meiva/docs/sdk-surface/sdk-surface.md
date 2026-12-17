@@ -39,7 +39,7 @@ The decisions of the surface are strict modules under `meiva/sdk_surface/pure/`:
 - [meiva.agents — Agent Interop](../../agents/docs/agents.md) — spawn / send_message / interrupt / get_status / get_last_message / list_agents
 
 ### Tools & External
-- [MCP Server System](../../mcps/docs/mcps.md) — MCP tool servers (determined by config; built-in chrome + servers installed via `meiva mcp install` beyond core)
+- [MCP Server System](../../mcps/docs/mcps.md) — MCP tool servers (determined by config; built-in chrome + servers from the machine config beyond core)
 - [meiva.web — Web Access](../../web/docs/web.md) — Web access: search + fetch (concurrent)
 - [meiva.understand — Multimodal Understanding Primitive](../../understand/README.md) — Multimodal understanding primitive: understand(targets) → list[str], each target carrying prompt + text|paths
 - [schedules](../../schedules/__init__.py) — Declarative at / cron / every triggers with bounded payloads

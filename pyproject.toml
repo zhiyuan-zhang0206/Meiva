@@ -915,9 +915,6 @@ root = "scripts/lint/diagnostics/tests"
 root = "scripts/lint/locks/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "scripts/lint/plugins/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "scripts/lint/tests"
 
 [[tool.pyright.executionEnvironments]]

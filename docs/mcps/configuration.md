@@ -1,12 +1,11 @@
 # MCP Configuration Sources
 
-## The four layers (merged, later overrides earlier)
+## The layers (merged, later overrides earlier)
 1. **Builtin**: `<repo>/meiva_builtins/mcps/<name>/.mcp.json` — shipped with code (currently only `meiva_builtins/mcps/chrome/.mcp.json`)
 2. **Plugin**: a plugin's `.mcp.json`
-3. **Installed**: `$MEIVA_HOME/mcps/<name>/.mcp.json` — self-contained packages via `meiva mcp install` from git URLs or local paths, gated by the install registry (`base/packages/extensions/install_registry.py`, `type="mcp"`)
-4. **Machine**: user-custom `$MEIVA_HOME/mcp.json` — highest priority
+3. **Machine**: user-custom `$MEIVA_HOME/mcp.json` — highest priority
 
-Enable control: `~/.meiva/mcp_enabled.json` — `meiva mcp enable/disable` per-machine toggle across all four layers.
+Enable control: `~/.meiva/mcp_enabled.json` — `meiva mcp enable/disable` per-machine toggle across all three layers.
 
 ## `requires` preconditions
 `.mcp.json` entries may declare an optional `requires` precondition map.

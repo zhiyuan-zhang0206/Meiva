@@ -75,7 +75,7 @@ Runtime facts needed to choose the checkout and operation have component authori
 |---|---|
 | Which home a CLI may operate, and which checkout may operate it | [Paths](../../base/paths/docs/paths.md) |
 | Which checkout supplies the CLI and Python installation | [Python installation](../../cli/docs/python-install.md) |
-| External agent skill ownership and update | [Package commands](../../cli/commands/extensions/packages/docs/packages.md) |
+| External agent skill ownership and update | [Extension commands](../../cli/commands/extensions/docs/extensions.md) |
 | Schedule source, provisioning and stored-script verification | [Schedules](../../schedules/README.md) |
 
 Use the [deployment capability](../../meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md)
@@ -85,8 +85,8 @@ authorize a runtime rollout.
 
 ## $MEIVA_HOME, installed packages, and node capabilities
 
-The `$MEIVA_HOME` directory tree, the `PluginsConfig` / `installed.json` schemas,
-the `meiva plugins` / `meiva skill` / `meiva mcp` command surface, and the
+The `$MEIVA_HOME` directory tree, the `PluginsConfig` schema,
+the `meiva skill` / `meiva mcp` command surface, and the
 capability -> service model are structure, not procedure. They live in the OKF
 nodes of the packages that own the code:
 
@@ -94,8 +94,7 @@ nodes of the packages that own the code:
 |---|---|
 | `$MEIVA_HOME` layout, what derives from the home | `base/paths/docs/paths.md` |
 | plugin enable config (`plugins_config.json`) | `base/packages/plugins/docs/enable_config.md` |
-| `installed.json` schema, installable shapes, the scanner gate | `base/packages/extensions/docs/install_registry/install_registry.md` |
-| `meiva plugins` / `skill` / `mcp` verbs, MCP merge layers, secret channel | `cli/commands/extensions/packages/docs/packages.md` |
+| `meiva skill` / `mcp` verbs, MCP merge layers, secret channel | `cli/commands/extensions/docs/extensions.md` |
 | machine name, capability set, `machines` table, spawn-target 400 invariant | `base/cluster/machine/docs/machine.md` |
 | which services each capability contributes | `services/docs/services.md` |
 

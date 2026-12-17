@@ -1,66 +1,36 @@
 # Skill sources (load-directory sync)
 
-One load directory: `~/.meiva/skills/` (gated by the install registry's enabled
-flag). Converge (`cli/commands/extensions/skills_sync.py`, run by
-`meiva plugins install` and `meiva plugins upgrade` for a plugin; the retired
-legacy cluster lifecycle CLI's start and converge also ran it) syncs two source
-types into it:
+One load directory: `~/.meiva/skills/`. Every top-level directory in it loads,
+except dot-prefixed staging residue (`.<name>.new`, `.<name>.trash`). There is
+no install registry and no enabled flag.
 
-1. **Repo built-in** (origin=repo): `<repo>/meiva_builtins/skills/` →
-   `~/.meiva/skills/<name>/`. Repo-native sources are bootstrap-only:
-   converge lands a missing copy and never updates one (the R5 ruling).
-   Updating an existing copy belongs to the **content channel**
-   (`meiva packages refresh`, registry schema v2): a repo-native row resolves to
-   the `core` channel by default and is refreshed from the checkout's remote on
-   its own cadence — commit objects fetched without ever touching the
-   checkout's working tree. `meiva skill update` and the rollout legs (issue
-   #1289) now SKIP channel-managed packages; `meiva packages policy <name>
-   --update-mode off` opts one back onto the rollout path. A differing local
-   copy is replaced (reported; the old tree stays at `.<name>.prev` for
-   rollback): local copies are derived state (user ruling 2026-10-03).
-2. **Plugin-carried** (origin=plugin): `<repo>/meiva_builtins/plugins/<p>/skills/`
-   and `~/.meiva/plugins/<p>/skills/` → `~/.meiva/skills/<p>/`.
+Converge (`cli/commands/extensions/skills_sync.py`, `converge_skills`) lands two
+source types into it, bootstrap-only (a missing copy is landed; an existing copy
+is never touched, and a copy whose source vanished is not removed):
 
-User-installed packages (origin=user): `meiva skill install` drops directly into
-`~/.meiva/skills/` (untouched by converge); a hand-placed dir needs
-`meiva skill register`.
+1. **Repo built-in**: `<repo>/meiva_builtins/skills/` → `~/.meiva/skills/<name>/`.
+2. **Built-in feature skills**: `<repo>/meiva_builtins/plugins/<p>/skills/` →
+   `~/.meiva/skills/<p>/`.
 
-**The content channel adds two more pieces to this contract** (design §5.5 /
-§5.6; [[cli/commands/extensions/docs/update-policy.md|update policy &
-channels]]):
-
-- the **refresh pass** is the load directory's fourth bulk writer (after
-  converge, `meiva skill update`, and the gateway's skills toggle). It stages
-  swaps the same way converge does (`.<name>.new` → swap; marker-protected
-  subtrees carried; the replaced tree kept at `.<name>.prev` for
-  `meiva packages rollback`), and writes the registry through one `mutate` at
-  the end of the pass;
-- the **runtime host filter**: the skill scan mounts `loadable_skill_names()`
-  — enabled entries whose manifest host contract passes — so a package whose
-  `engines.meiva` / `requires_commit` excludes the running host is dropped from
-  the catalog/index, with the reason visible in `meiva packages status`.
+`meiva skill update` replaces a differing copy (reported; local copies are
+derived state) and lands missing ones. Subtrees holding a `.preserved` marker
+survive replacement. Hand-placed skill directories simply load; run
+`meiva skill scan <dir>` to apply the supply-chain scan first.
 
 **Not converged — the real `.agents/skills/` project skills.** The
 repo-development workflow and Meiva-cluster-operations family (review-contribution,
-meiva-self-development, …) stopped being
-fleet-distributed (issue #146;
-`docs/decisions/runtime/processes/shutdown/2026-08-20-stop-fleet-distributing-kernel-contributor-skills.md`,
-resolving the open point in
-`docs/decisions/extensions/skills/2026-08-19-four-layer-modification-model.md`). A converge pass
-treats them as gone sources: untouched copies they used to land are removed
-and deregistered, so runtime agents' indexes lose the L4 noise. They reach
-agents only through the project-local mount — see
+meiva-self-development, ...) are not fleet-distributed (issue #146;
+`docs/decisions/runtime/processes/shutdown/2026-08-20-stop-fleet-distributing-kernel-contributor-skills.md`).
+They reach agents only through the project-local mount; see
 [Project-local skills](project-local.md).
 
 The external-agent operator bridge is outside this load-directory contract. A
-host-global converge step (`cli/commands/extensions/external_skills.py`, run by
-the retired lifecycle CLI's start) projects the complete `meiva-guide` package into an
-already-present Codex or Claude Code home; it neither registers that copy in
-Meiva's install registry nor restores `.agents/skills/` as an Meiva runtime source.
-See [External-agent operator skill bridge](external-agent-operator-bridge.md).
+host-global converge step (`cli/commands/extensions/external_skills.py`)
+projects the complete `meiva-guide` package into an already-present Codex or
+Claude Code home. See
+[External-agent operator skill bridge](external-agent-operator-bridge.md).
 
-General methodology and user-service skills — `meiva-serious-engineering`,
-`meiva-serious-research`, and `meiva-corp` — are repo built-ins, so this first source lands them in
-the load directory and makes them available to the gateway's command index.
-Their `.agents/skills/` entries are open-standard symlink mirrors, not
-project-skill sources.
+General methodology and user-service skills (`meiva-serious-engineering`,
+`meiva-serious-research`, `meiva-corp`) are repo built-ins, so the first source
+lands them in the load directory. Their `.agents/skills/` entries are
+open-standard symlink mirrors, not project-skill sources.

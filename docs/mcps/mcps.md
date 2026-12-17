@@ -36,14 +36,12 @@ Native vs installed (mirroring skills), the relative-path `.mcp.json` startup fo
 
 ## Entry Points
 - `meiva/mcps/__init__.py` — agent-facing tool invocation interface
-- `meiva/mcps/config.py` — config loading, four-layer merging, `installed_mcp_dir`
+- `meiva/mcps/config.py` — config loading, three-layer merging
 - `meiva/mcps/_oauth.py` — OAuth 2.1 authorization-code + PKCE client builder (browser flow, loopback callback, per-server token storage)
 - `meiva/mcps/_daemon.py` — **shared daemon process main loop** (`python -m services.entrypoints.mcp_daemon`): binds the shared Unix socket (`$MEIVA_HOME/run/mcp_daemon.sock`) and manages every MCP server's session for every agent connection (per-connection isolation + `"shared"` server buckets)
 - `meiva/mcps/_browser.py` — in-daemon line-protocol client for the browser-mcp service (the `"shared": "browser"` chrome path; process-less replacement for `services.desktop.browser.mcp_wrapper`)
 - `agent/mcp_daemon.py` — **no-op daemon handle** kept for boot-path compatibility (the daemon is now a supervised cluster service, never a per-agent child)
 - `cli/commands/extensions/mcp.py` — `meiva mcp install/uninstall/upgrade/ls/add/remove/enable/disable`
-- `cli/commands/extensions/_pkg_source.py` — install source fetching (git URL / local path), shared with `meiva plugins install`
-- `base/packages/extensions/install_registry.py` — install registry (`type="mcp"` rows = installed MCPs)
 - `base/packages/plugins/mcp_enabled.py` — enable/disable configuration management
 - `meiva_builtins/mcps/chrome/.mcp.json` — chrome server definition (`"shared": "browser"` — the daemon dials the browser-mcp service directly; the `services.desktop.browser.mcp_wrapper` stdio bridge is retained only as the declared command for hosts running older daemons); scanned by `meiva/mcps/config.py:builtin_mcp_paths()`
 
@@ -51,7 +49,7 @@ Native vs installed (mirroring skills), the relative-path `.mcp.json` startup fo
 | Server | Type | Purpose | Expand |
 |--------|------|------|------|
 | chrome | native (built-in) | Drive a logged-in Chrome browser: navigation, click, form fill, screenshot, DOM/console reading | [Chrome MCP — native Chrome + chrome-devtools-mcp upstream](../../meiva_builtins/mcps/docs/chrome/chrome.md) |
-| x | installed (`meiva mcp install <repo-url> --env X_BEARER_TOKEN=<token>`) | X (Twitter) search/post/timeline — bridge to X's hosted MCP, tool set determined by X | — |
+| x | machine config (`meiva mcp add`, with `--env X_BEARER_TOKEN=<token>`) | X (Twitter) search/post/timeline — bridge to X's hosted MCP, tool set determined by X | — |
 
 ## Notes
 - MCP is the only mechanism for agents to reach external processes — all other capabilities run in the `execute_code` sandbox

@@ -8,7 +8,7 @@ continuing would guess at the operator's intent:
 - A malformed `plugins_config.json` (state loss, never a silent all-enabled
   fallback).
 - Plugin-config schema drift at install (`bind_plugin_config`; points at
-  `meiva plugins update`).
+  `update_all_disk_images`).
 - A provider registration-contract violation
   (`provider_api.ProviderRegistrationError` — duplicate/nested prefix,
   mismatched model, malformed price data): the flat prefix and model-id maps

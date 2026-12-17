@@ -4,8 +4,8 @@
 > and why it is shaped this way, is
 > [`docs/decisions/runtime/processes/shutdown/2026-07-29-skill-trust-tiers-and-install-scan.md`](../../../docs/decisions/runtime/processes/shutdown/2026-07-29-skill-trust-tiers-and-install-scan.md);
 > the current-state description lives in
-> [`base/packages/extensions/docs/install_registry/install_registry.md`](../../../base/packages/extensions/docs/install_registry/install_registry.md)
-> and [`cli/commands/extensions/packages/docs/packages.md`](../../../cli/commands/extensions/packages/docs/packages.md).
+> the install registry and package commands (both retired; see
+> [`cli/commands/extensions/docs/extensions.md`](../../../cli/commands/extensions/docs/extensions.md)).
 > This doc holds only the open work.
 
 In one line: every package entering `$MEIVA_HOME/skills/` from outside the

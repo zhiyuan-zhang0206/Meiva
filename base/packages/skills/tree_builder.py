@@ -13,6 +13,12 @@ __all__ = ["SkillIndexBuilder"]
 _log = logging.getLogger("base.packages.skills.tree_builder")
 
 
+def _is_staging_residue(rel: tuple[str, ...]) -> bool:
+    """A dot-prefixed top-level folder (`.<name>.new`, `.<name>.trash`) is a sync's staging
+    residue, never a skill."""
+    return bool(rel) and rel[0].startswith(".")
+
+
 # meiva:note
 # Builds the skill namespace tree from the entries of each mount root (the `SkillIndex` entries the
 # caller scanned), resetting `_claimed` per root (so a later provider root can override an earlier
@@ -26,21 +32,20 @@ class SkillIndexBuilder:
         self._claimed: dict[tuple[str, ...], str] = {}
         self._seen_hashes: set[str] = set()
 
-    def mount(self, root: Path, gate: set[str] | None, entries: Sequence[SkillFile]) -> None:
+    def mount(self, root: Path, entries: Sequence[SkillFile]) -> None:
         if not entries:
             return
         self._claimed = {}
-        gate_keys = None if gate is None else {match_key(g) for g in gate}
         for entry in entries:
-            self._mount_folder_skill(root, entry, gate_keys)
-            self._mount_folder_index(root, entry, gate_keys)
+            self._mount_folder_skill(root, entry)
+            self._mount_folder_index(root, entry)
 
-    def _mount_folder_skill(self, root: Path, entry: SkillFile, gate_keys: set[str] | None) -> None:
+    def _mount_folder_skill(self, root: Path, entry: SkillFile) -> None:
         skill_md = entry.skill_md
         if skill_md is None:
             return
         rel = entry.rel
-        if gate_keys is not None and rel and match_key(rel[0]) not in gate_keys:
+        if _is_staging_residue(rel):
             return
         if entry.content_hash is not None:
             if entry.content_hash in self._seen_hashes:
@@ -81,12 +86,12 @@ class SkillIndexBuilder:
             parent[key] = Leaf(skill)
             self._maybe_promote(parent, key, skill, ns)
 
-    def _mount_folder_index(self, root: Path, entry: SkillFile, gate_keys: set[str] | None) -> None:
+    def _mount_folder_index(self, root: Path, entry: SkillFile) -> None:
         index_md = entry.index_md
         if index_md is None:
             return
         rel = entry.rel
-        if not rel or (gate_keys is not None and match_key(rel[0]) not in gate_keys):
+        if not rel or _is_staging_residue(rel):
             return
         if entry.index_text is None:
             return

@@ -13,9 +13,8 @@ unreviewed change through a shortcut that does not exist. The design record is
 
 | Layer | You change | Applies via | Gate-holder |
 |---|---|---|---|
-| **L1 — install** | Add an existing extension: `meiva plugins install <url>`, `meiva skill install <url>`, `meiva mcp install <url>` | Next skill scan / next use — no restart | Deployment owner (install-time supply-chain scan) |
+| **L1 — add** | Add an existing extension: copy a skill directory into `$MEIVA_HOME/skills/` (after `meiva skill scan`), or `meiva mcp add` a server | Next skill scan / next use — no restart | Deployment owner (supply-chain scan) |
 | **L2 — skill edit** | A SKILL.md under `$MEIVA_HOME/skills/` (or a repo/plugin source synced there) | Immediately at the next invocation — skill bodies are read fresh (mtime-cached) each time a skill is loaded | The agent / deployment owner |
-| **L3 — plugin development** | A plugin package (its own repo or `~/.meiva/plugins/<name>/`) | An agent restart — no in-process hot reload (user ruling 2026-08-13) | Deployment owner |
 | **L4 — kernel change** | The Meiva kernel repo itself | PR → CI → human merge → operator deploy (agent-host deployer) | Upstream maintainer + CI |
 
 An operator cluster update belongs to **L4 only** (plus routine version tracking).
@@ -24,8 +23,8 @@ rollout is involved.
 
 ## Routing
 
-- **L1** — the `meiva-guide.packages.install` skill (verified install of skills /
-  plugins / MCP servers).
+- **L1** — the `meiva-guide.packages.install` skill (verified addition of skills /
+  MCP servers).
 - **L2** — edit the SKILL.md; your next invocation of the skill reads the new
   body. Two catch-up delays are deliberate: the system-prompt **index**
   (name + description lines) is a snapshot rebuilt only at compact/spawn, and
@@ -34,9 +33,9 @@ rollout is involved.
   mechanism yet (planned to ride the issue #39 skill-sync event). Skills that
   ship inside the kernel repo (`meiva_builtins/skills/`) are the exception:
   durable edits to them are kernel changes — L4.
-- **L3** — the `meiva-guide.plugins.develop` skill: write locally, apply at your own
-  restart, promote to its own git repo when stable. Builtin plugins
-  (`meiva_builtins/plugins/`) are a kernel-shipped base set and change via L4.
+- **L3** — retired: there is no external plugin layer. Skills and MCP servers are the
+  only extension boundary; built-in features (`meiva_builtins/plugins/`) are a
+  kernel-shipped base set and change via L4.
 - **L4** — file an issue or a PR against the kernel repo. Contributors read
   the `meiva-self-development` skill (the kernel-contributor manual: worktree →
   PR → CI → merge → operator update).

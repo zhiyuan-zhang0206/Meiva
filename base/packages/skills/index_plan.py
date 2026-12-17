@@ -36,7 +36,7 @@ class SkillFormatError(ValueError):
 # meiva:note
 # Parse SKILL.md frontmatter, enforcing the required `name` + `description` fields on top of the
 # shared structural parser. The ONE strict parse behind every skill surface: the index, the CLI
-# skill tooling (cli/commands/extensions/{skill,plugins,skill_package,_claude_code_plugin}.py
+# skill tooling (cli/commands/extensions/skill.py
 # import it as `meiva.skills._parse_frontmatter`), and the repo lint. Raises SkillFormatError on
 # malformed frontmatter or a missing required field.
 def parse_skill_frontmatter(content: str) -> tuple[dict[str, str], str]:

@@ -12,8 +12,6 @@ from agent.state import AgentState
 from base.agents.messages.inbound import ClaimedInbound
 from base.cluster.machine.tests.identity import MachineIdentitySetter
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.packages.extensions import install_registry
-from base.packages.extensions.install_registry import InstalledPackage
 from base.paths import meiva_home, skills_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
@@ -40,8 +38,6 @@ async def test_fork_tail_grafts_delta_skills_from_inbound_payload() -> None:
         "---\nname: extra\ndescription: the extra skill\n---\n\nEXTRA SKILL BODY\n",
         encoding="utf-8",
     )
-
-    install_registry.register(InstalledPackage(name="extra", type="skill"), home=meiva_home())
 
     tid = _TID
     rows = [

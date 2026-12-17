@@ -95,10 +95,9 @@ available. Commands use the legacy runtime when no local token is found.
 - `meiva logs retention`: local, non-recursive managed-log cleanup; legacy global
   14-day fallback or explicit family tiers across service and native archives;
   open handles are excluded.
-- `meiva mcp ...`: isolated environments at `$MEIVA_HOME/mcps/`
+- `meiva mcp add/list/remove/enable/disable`: the machine MCP config and the enable overlay
   ([MCP](../../../meiva/mcps/docs/mcps.md)).
-- `meiva plugins ...`
-- `meiva skill install/update/upgrade/enable/disable/register/scan`
+- `meiva skill update/scan`
 - `meiva schedules ls/get/start/stop/run-now/delete/runs/logs`: a client of the Node gateway's
   `/api/schedules`, connected the same way as `meiva agents`. Every verb but `ls` takes the
   `host:scope:scope_agent:id` key that `ls` prints; `delete` takes external schedules only.

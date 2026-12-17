@@ -81,7 +81,7 @@ the copies are identical because a single snapshot produces all of them.
 
 The external projection writes no Meiva install-registry row. The canonical
 Meiva Guide package separately enters Meiva's load directory through normal skill
-convergence and the core update channel (`meiva packages refresh`); the
+convergence and the deploy tooling; the
 `.agents/skills/meiva-guide` compatibility link points to the same owner. The
 external copy includes its nested skills, scripts, and references.
 Its reading links stay within the published Guide tree, including the single

@@ -14,7 +14,7 @@ frozen declaration.
 - The SDK surface, declared by `plugin.py`: `sdk_namespaces` (`SdkNamespace(name, module, expand)`), `sdk_expansions` (dotted paths promoted into the
   prompt's expanded SDK reference), `sdk_wraps` (`SdkWrap(target, wrapper)`) and `skill_sources`.
 - `config`, declared by the plugin's `default_config.py` (the config face): one frozen BaseModel bound from
-  `~/.meiva/configs/<plugin>/config.json`, schema drift points at `meiva plugins update`.
+  `~/.meiva/configs/<plugin>/config.json`, schema drift points at `update_all_disk_images`.
 - `flags`, also declared by the pure config face: non-sensitive `<domain>.<field>` Core dependencies.
   Config-face admission and SDK installation validate every key. A service reads a dependency through
   `read_declared_flag(key, contributions.flags, read_field)` using that declaration directly, with the field reader its
@@ -36,7 +36,7 @@ once, so a changed plugin set takes effect on the next host start (the plugin di
 in-process swap.
 `build_system_prompt(extensions, slices, agent_id=...)`, `context_notes(extensions, ctx)` and
 `fork_notes(extensions, ctx)` read it. Context-note builders receive the actual turn context,
-including its identity and clients; they never read `meiva.context` in the shared host. The attribution catalog (`meiva plugins inspect`) reads each plugin's declaration records and compares them with the `meiva-plugin.json` contribution keys.
+including its identity and clients; they never read `meiva.context` in the shared host. The attribution catalog (`agent/extensions/catalog.py`) reads each plugin's declaration records and compares them with the `meiva-plugin.json` contribution keys.
 
 System-prompt builders pass their own `ModelCatalog` to every section. Sections never read a host
 SDK Installation. External sections using the old one-argument signature must add the required

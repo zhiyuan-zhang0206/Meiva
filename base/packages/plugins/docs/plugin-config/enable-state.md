@@ -23,8 +23,8 @@ those entries, treat them as disabled and report each name through the required
 reporter on every failed load; recovery never makes an unknown name enabled.
 
 `RETIRED_BUILTIN_PLUGINS` names the built-in plugins a release deleted. Their stale
-entries are dropped and reported like any dangling name, but `meiva plugins verify`
-shows them as a `WARN` rather than a failure; the PR that deletes a built-in plugin
+entries are dropped and reported like any dangling name, but they are
+reported as a warning rather than a failure; the PR that deletes a built-in plugin
 adds its name. Any other missing plugin stays a failure.
 Gateway startup (`plugin_enable.initialize`) also deletes the checkout-shipped registry rows of those names, so a retired plugin leaves the Settings list and the policy cache; an installed extension that reuses such a name is kept.
 

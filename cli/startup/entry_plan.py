@@ -30,7 +30,6 @@ LITE_VERBS = frozenset(
         "logs",
         "mcp",
         "memory",
-        "plugins",
         "skill",
         "permissions",
     }

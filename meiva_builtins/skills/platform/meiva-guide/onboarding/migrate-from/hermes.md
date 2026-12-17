@@ -17,7 +17,7 @@ provider, Mixture-of-Agents presets, and fallback chains.
 | Profiles (`hermes profile`) | Per-spawn `config_overlay` fields | |
 | Sessions (`hermes sessions`, FTS5 cross-session recall) | Agent conversations + memory-pool semantic search (`meiva.memory.search`) | |
 | Memory (agent-curated, periodic nudges) | Shared memory pool + per-agent `memory/`; daily consolidation job (`meiva memory`) | Meiva has no runtime "nudge to persist" loop — memory hygiene is a standing duty written into agent prompts, enforced by scheduled consolidation. |
-| Skills — autonomous creation, self-improvement, Skills Hub (`hermes skills` / `curator`) | Skills are files installed via `meiva skill install`; changing a skill is a PR, not a runtime loop | Honest gap: no autonomous skill creation or in-use self-improvement. The closest relative is the weekly self-evolution pass that mines agent traces and proposes skill edits — reviewed, not autonomous. |
+| Skills — autonomous creation, self-improvement, Skills Hub (`hermes skills` / `curator`) | Skills are files copied into `$MEIVA_HOME/skills/`; changing a skill is a PR, not a runtime loop | Honest gap: no autonomous skill creation or in-use self-improvement. The closest relative is the weekly self-evolution pass that mines agent traces and proposes skill edits — reviewed, not autonomous. |
 | `hermes bundles` (skill groups) | N/A | |
 | SOUL.md persona | System prompt + role-card skills (`be-a-<role>`) | |
 | Channels (CLI, Telegram, Discord, Slack, WhatsApp, Signal, Email, SMS, …) | Platform dialog + `meiva.ui.ask` | Meiva has no messaging channels. |
@@ -31,8 +31,8 @@ provider, Mixture-of-Agents presets, and fallback chains.
 
 ## Migration steps
 
-1. **Port the skills you wrote or installed** — SKILL.md-format ones install
-   with `meiva skill install`. Skills Hermes learned on its own exist only in
+1. **Port the skills you wrote or installed** — SKILL.md-format ones copy into
+   `$MEIVA_HOME/skills/`. Skills Hermes learned on its own exist only in
    its memory; recreate the ones worth keeping as hand-written skills.
 2. **Write the persona as a role card.** SOUL.md → a `be-a-<role>` skill (see
    `skill-creator`), loaded through the spawn's `skills_to_expand_at_start`.

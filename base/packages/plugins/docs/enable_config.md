@@ -56,11 +56,10 @@ file is state loss — none of them gets papered over with a default.
 - The in-process snapshot is taken **at process start**, so editing the config
   does not affect running agents — changes take effect on the next spawn or
   restart.
-- Writers: `set_local_enabled` (behind `meiva plugins enable|disable <name>`) and
+- Writers: `set_local_enabled` and
   the gateway Control page's Plugins section (`GET/PUT /api/inventory`), which
   fans the toggle across the cluster's machines.
 
 ## Key Dependencies
 
 - [Plugin System](../../../../docs/plugins/plugins.md) — the plugin system this config gates
-- [Install Registry (`installed.json`)](../../extensions/docs/install_registry/install_registry.md) — the sibling registry gating *installed* packages

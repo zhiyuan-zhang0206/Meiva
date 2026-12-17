@@ -59,7 +59,7 @@ There is no writer: an agent writes notes with `meiva.files.write` (see [Memory 
 
 - Host `indexer_enabled` in `default_config.py` defaults to true independently
   of `MEIVA_MEMORY_INDEX_INJECT`: disabling prompt injection leaves search available.
-  Run `meiva plugins update` (also in start converge), set it false in
+  Set it false in
   `$MEIVA_HOME/configs/meiva_memory/config.json`, then use normal stop/start to disable
   indexing. Agent overlays cannot change it. Read-only roster/status evaluation
   uses defaults for an absent image without writing; invalid existing data reports

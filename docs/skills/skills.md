@@ -9,9 +9,9 @@ Skills are Meiva's lightest-weight extension mechanism — pure markdown instruc
 - **Preload (full text)**: `settings.agent.skills_to_expand_at_start` (#776, default empty) preloads full SKILL.md text as a system note (same carrier as memory index) at session start and after every compact — for short discipline skills that must take effect from spawn and survive compact (e.g. a role instruction pack); large reference skills stay index-only. Both lists are `per_agent` overridable via spawn/restart config_overlay, and both are `lifecycle: "frozen"` — an agent's skill set is resolved once at its spawn and replayed for its life, so changing the cluster default arms only newly spawned agents, never running ones mid-task. See the `base/config` source notes.
 
 ## Origin Axis: Core Built-in vs Instance Side
-Each skill in the install registry (`base/packages/extensions/install_registry.py`) carries an `origin` (`PackageOrigin`) and, alongside it, a `content_hash` for drift detection (a user-edited converge copy is neither overwritten nor auto-deleted):
-- **core built-in** (`origin=repo` / `plugin`): distributed with Meiva code — `<repo>/meiva_builtins/skills/` or plugin-carried — synced into the load directory by converge. The skills catalog below is all this type (exception: `meiva_memory`, plugin-carried); plugin-carried skill nodes hang under their plugin subtrees — [meiva_fleet](../../meiva_builtins/plugins/meiva_fleet/docs/skills/skills.md) / [meiva_memory](../../meiva_builtins/plugins/meiva_memory/skills/README.md).
-- **instance / marketplace side** (`origin=user`): installed from marketplace / git URL (`source` records origin), or carried by an operator's own private repo; converge does not touch; **not enumerated in this core tree** — an instance-only skill has no node here by construction.
+Skills have two sides:
+- **core built-in** distributed with Meiva code — `<repo>/meiva_builtins/skills/` or plugin-carried — synced into the load directory by converge. The skills catalog below is all this type (exception: `meiva_memory`, plugin-carried); plugin-carried skill nodes hang under their plugin subtrees — [meiva_fleet](../../meiva_builtins/plugins/meiva_fleet/docs/skills/skills.md) / [meiva_memory](../../meiva_builtins/plugins/meiva_memory/skills/README.md).
+- **instance side**: hand-placed in the load directory, or carried by an operator's own private repo; converge does not touch; **not enumerated in this core tree** — an instance-only skill has no node here by construction.
 
 ## Core Built-in Skills
 Every core built-in skill is a self-contained directory under `meiva_builtins/skills/<group>/<name>/` — code and docs live together, and the four source-tree groups (`practice`, `coordination`, `platform`, `integrations`) only keep the parent directory under its entry budget: converge lands each skill at `skills/<name>/`, so a group never reaches a skill's identity. The full catalog, grouped by what each does (communication, ops/scheduling/lifecycle, orchestration, self-improvement, web/media) with one line + a link per skill: [Skills index](../../meiva_builtins/skills/README.md) (`meiva_memory` is plugin-carried, listed under its own plugin subtree instead).
@@ -38,7 +38,6 @@ and instruction navigation from actual runtime behavior.
 
 ## Entry Points
 - `meiva/skills/__init__.py` — scans `~/.meiva/skills/` + provider roots, merges the skill tree; `help()` loads SKILL.md by path
-- `base/packages/extensions/install_registry.py` — per-machine installation/origin/enabled registry
 - `cli/commands/extensions/skills_sync.py` — syncs repo/plugin skills into the load directory
 - `meiva/__init__.py` — integrates skill docs in `help()`
 

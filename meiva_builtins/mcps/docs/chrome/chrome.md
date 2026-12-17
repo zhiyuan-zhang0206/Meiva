@@ -70,7 +70,7 @@ Every page this stack **creates** — an explicit `new_page`, or the auto-create
 - **Cleanup** — a `close_page`, release, or expiry-sweep close drops the page's TTL record with it. A close counts only when the target is gone; otherwise the record stays (original deadline) and the next pass retries.
 
 ## Configuration Layer and Startup Form
-chrome is the **builtin (native) layer** in the four-layer MCP config merge (builtin < plugin < installed < machine, see [MCP Server System](../../../../meiva/mcps/docs/mcps.md)): its definition ships with the code in `mcps/chrome/.mcp.json` and does not enter the install registry (`meiva mcp install` installs self-contained packages at the installed layer, e.g., x).
+chrome is the **builtin (native) layer** in the MCP config merge (builtin < plugin < machine, see [MCP Server System](../../../../meiva/mcps/docs/mcps.md)): its definition ships with the code in `mcps/chrome/.mcp.json`.
 
 Launch is **relative path direct launch** for the declared command, never `uv run` (the latter is a persistent wrapper process, pure overhead under per-agent spawn): command writes a relative interpreter `.venv/bin/python`, and `meiva/mcps/config.py:server_cwd()` determines the spawn cwd per effective layer — built-in **pins to repo root**, so relative paths resolve to the repo venv. Since `"shared": "browser"` the daemon never spawns this command at all — it dials the browser-mcp service socket directly; the command line is retained for compatibility and as documentation of the underlying bridge.
 
@@ -90,4 +90,4 @@ Launch is **relative path direct launch** for the declared command, never `uv ru
 - `services/desktop/browser/mcp_daemon.py` — per-machine shared upstream daemon (`browser-mcp` session)
 
 ## Notes
-- Unlike installed MCPs (**installed** layer, `meiva mcp install <source>` lands in `$MEIVA_HOME/mcps/`, each with its own isolated venv), chrome is the **native/built-in** layer, implemented in the browser service and depending on a shared headed Chrome across agents — hence it spans the two subtrees mcps and services/desktop/browser.
+- Unlike machine-configured MCPs, chrome is the **native/built-in** layer, implemented in the browser service and depending on a shared headed Chrome across agents — hence it spans the two subtrees mcps and services/desktop/browser.

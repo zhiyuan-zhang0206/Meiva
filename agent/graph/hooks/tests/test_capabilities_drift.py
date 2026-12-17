@@ -40,8 +40,6 @@ from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
-from base.packages.extensions import install_registry
-from base.packages.extensions.install_registry import InstalledPackage
 from base.paths import meiva_home
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
@@ -88,7 +86,6 @@ def _install(root: Path, name: str, desc: str) -> None:
     (root / name / "SKILL.md").write_text(
         f"---\nname: {name}\ndescription: {desc}\n---\n\nBODY\n", encoding="utf-8"
     )
-    install_registry.register(InstalledPackage(name=name, type="skill"), home=meiva_home())
 
 
 def _state(indexed: set[str] | None) -> AgentState:

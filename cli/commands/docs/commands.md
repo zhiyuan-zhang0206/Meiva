@@ -26,7 +26,7 @@ subpackages hold the domains, each an independent package door:
   relay is a shell (`impersonation_relay.py`, `impersonation_adapters.py`) around strict
   decisions in `agents/relay/`.
 - `management/` — schedules
-- `extensions/` — plugins, skills, packages, MCP servers, memory; owns
+- `extensions/` — skills, MCP servers, memory; owns
   `materialize.py`, `skills_sync.py` and `external_skills.py`
 - `observability/` — native LGTM desired state, the OTel collector, trace
   shipping, logs; owns `lgtm_native.py` and `otel_collector.py`
@@ -51,4 +51,4 @@ The cross-cutting notes live in [Command package notes](commands-notes.md).
 ## Key Dependencies
 
 - [CLI](../../docs/cli.md) — the CLI domain overview: verbs, cluster identity, idempotent first start
-- [Package Commands (plugins / skill / mcp / packages)](../extensions/packages/docs/packages.md) — the `meiva plugins` / `meiva skill` / `meiva mcp` package surface
+- [Extension Commands (skill / mcp / memory)](../extensions/docs/extensions.md) — the `meiva skill` / `meiva mcp` / `meiva memory` surface

@@ -162,62 +162,16 @@ def test_machine_config_overrides_builtin(unit_home: Path) -> None:
     assert cfg_mod.load_mcp_config(home=unit_home)["chrome"] == {"command": "OVERRIDE"}
 
 
-def _install_mcp(home: Path, name: str, spec: dict[str, Any]) -> Path:
-    from base.packages.extensions import install_registry as reg
-
-    dest = home / "mcps" / name
-    dest.mkdir(parents=True, exist_ok=True)
-    (dest / ".mcp.json").write_text(json.dumps({"mcpServers": {name: spec}}), encoding="utf-8")
-    reg.register(reg.InstalledPackage(name=name, type="mcp"), home=home)
-    return dest
-
-
-def test_installed_mcp_surfaces_when_registered(unit_home: Path) -> None:
-    _install_mcp(unit_home, "acme", {"command": ".venv/bin/python", "args": ["-m", "acme"]})
-    assert "acme" in cfg_mod.load_mcp_config(home=unit_home)
-
-
-def test_installed_mcp_ignored_without_registry_row(unit_home: Path) -> None:
+def test_a_directory_under_the_home_mcps_dir_contributes_no_server(unit_home: Path) -> None:
+    """There is no installed-package layer: `$MEIVA_HOME/mcps/<name>/.mcp.json` is not loaded."""
     _write(unit_home / "mcps" / "stray" / ".mcp.json", {"stray": {"command": "x"}})
     assert "stray" not in cfg_mod.load_mcp_config(home=unit_home)
-
-
-def test_machine_overrides_installed(unit_home: Path) -> None:
-    _install_mcp(unit_home, "acme", {"command": "installed"})
-    _write(unit_home / "mcp.json", {"acme": {"command": "machine"}})
-    assert cfg_mod.load_mcp_config(home=unit_home)["acme"] == {"command": "machine"}
-
-
-def test_installed_overrides_plugin(unit_home: Path) -> None:
-    _write_plugin(unit_home, "plugin", {"acme": {"command": "plugin"}})
-    _install_mcp(unit_home, "acme", {"command": "installed"})
-    assert cfg_mod.load_mcp_config(home=unit_home)["acme"] == {"command": "installed"}
-
-
-def test_installed_mcp_dir_returns_load_dir(unit_home: Path) -> None:
-    dest = _install_mcp(unit_home, "acme", {"command": ".venv/bin/python"})
-    assert cfg_mod.installed_mcp_dir("acme", home=unit_home) == dest
-
-
-def test_installed_mcp_dir_none_for_builtin(unit_home: Path) -> None:
-    assert cfg_mod.installed_mcp_dir("chrome", home=unit_home) is None
-
-
-def test_installed_mcp_dir_none_when_machine_shadows(unit_home: Path) -> None:
-    _install_mcp(unit_home, "acme", {"command": ".venv/bin/python"})
-    _write(unit_home / "mcp.json", {"acme": {"command": "machine"}})
-    assert cfg_mod.installed_mcp_dir("acme", home=unit_home) is None
 
 
 def test_server_cwd_builtin_is_repo_root(unit_home: Path) -> None:
     from base.paths import repo_root
 
     assert cfg_mod.server_cwd("chrome", home=unit_home) == repo_root()
-
-
-def test_server_cwd_installed_is_package_dir(unit_home: Path) -> None:
-    dest = _install_mcp(unit_home, "acme", {"command": ".venv/bin/python"})
-    assert cfg_mod.server_cwd("acme", home=unit_home) == dest
 
 
 def test_server_cwd_machine_entry_is_none(unit_home: Path) -> None:

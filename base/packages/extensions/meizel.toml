@@ -1,8 +1,0 @@
-exports = ["install_registry.py", "registry.py"]
-
-[uses]
-"registry.py" = ["install_registry.py"]
-"tests" = ["install_registry.py", "registry.py"]
-
-[purity]
-"__init__.py" = "strict"

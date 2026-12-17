@@ -67,7 +67,7 @@ first and ask "what changed that made it worth doing".
   cluster must run agents against each other at different trust levels.
 - **Terminal UI (TUI)**: the product surface is the Next.js fleet console
   ([`ui/web/docs/web.md`](../../ui/web/docs/web.md)) plus chat
-  channels (e.g. X, wired through `meiva mcp install`) for talking to
+  channels (e.g. X, wired through an MCP server) for talking to
   individual agents — not a terminal. Meiva is an always-on, multi-agent fleet:
   supervision means seeing which agents exist, their health, the spawn/fork/
   message graph between them across possibly many

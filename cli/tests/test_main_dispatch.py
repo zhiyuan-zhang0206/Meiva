@@ -28,7 +28,7 @@ from cli import main as _main
 from cli import parsers as _parsers
 from cli.commands.agents import parsers as _agents
 from cli.commands.extensions.parsers import mcp as _mcp
-from cli.commands.extensions.parsers import plugins as _plugins
+from cli.commands.extensions.parsers import skill as _skill
 from cli.database import OperatorEventPipeline
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 from cli.parsers import build_parser
@@ -82,7 +82,7 @@ def test_every_leaf_subcommand_binds_a_handler_from_its_parser_module() -> None:
     pointing at a handler name that was renamed or removed (e.g. a stale
     `cli.main` re-export)."""
     leaves = _iter_leaf_parsers(build_parser())
-    assert len(leaves) > 60, "sanity: the walk should reach the whole command surface"
+    assert len(leaves) > 40, "sanity: the walk should reach the whole command surface"
     for leaf in leaves:
         func = leaf.get_default("func")
         assert callable(func), f"{leaf.prog!r} has no callable 'func' bound"
@@ -92,9 +92,7 @@ def test_every_leaf_subcommand_binds_a_handler_from_its_parser_module() -> None:
                 "cli.commands.agents.parsers",
                 "cli.commands.agents.host_parsers",
             }, (leaf.prog, module)
-        elif leaf.prog.startswith(
-            ("meiva mcp ", "meiva memory ", "meiva packages ", "meiva plugins ", "meiva skill ")
-        ):
+        elif leaf.prog.startswith(("meiva mcp ", "meiva memory ", "meiva skill ")):
             assert module.startswith("cli.commands.extensions.parsers."), (leaf.prog, module)
         else:
             assert module.startswith("cli.parsers."), (leaf.prog, module)
@@ -131,8 +129,8 @@ _HANDLERS: tuple[tuple[list[str], types.ModuleType, str], ...] = (
     (["pty", "resume", "generation"], _pty, "_h_pty_resume"),
     (["firewall", "status"], _firewall, "_h_firewall_status"),
     (["firewall", "sync"], _firewall, "_h_firewall_sync"),
-    (["plugins", "update"], _plugins, "_h_plugins_update"),
-    (["plugins", "verify"], _plugins, "_h_plugins_verify"),
+    (["skill", "update"], _skill, "_h_skill_update"),
+    (["skill", "scan", "x"], _skill, "_h_skill_scan"),
     (["agents", "--node-config", "node.json", "ls"], _agents, "_h_node"),
     (["agents", "--node-config", "node.json", "send", "1", "hi"], _agents, "_h_node"),
     (["memory", "search", "context"], _mcp, "h_memory_search"),
