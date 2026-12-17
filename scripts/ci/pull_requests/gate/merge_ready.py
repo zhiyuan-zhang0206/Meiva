@@ -19,8 +19,8 @@
 # assumed -- after a rollout the deployed tree wins, and a deployed tree behind main would judge new
 # pull requests by old rules behind an identical-looking path.
 # meiva:note
-# Grant: $MEIVA_LANE_FILE, else ~/.meiva/gates/lane-agents.txt. That file names which agents may
-# merge, so it stays outside the repository; a missing list fails closed here rather than letting the
+# Grant: $MEIVA_LANE_FILE, else ~/.meiva/gates/lane-branches.txt. That file names the head-branch
+# prefixes whose pull requests may merge, so it stays outside the repository; a missing list fails closed here rather than letting the
 # module decide what an empty grant means.
 import os
 import subprocess
