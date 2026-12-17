@@ -41,8 +41,8 @@ only: method and query restrictions are the host's half (the proxy forwards GET 
 `/api` routes answer 405 to methods they do not declare; see
 `services/agent_runner/browser_http/tests/test_public_method_allowlist.py`). When replacing an httpd
 allowlist, copy its path regexes here;
-`services/agent_runner/host_deploy/tests/test_cloudflared_path_rules.py` holds the macbook-air and
-macmini lists checked against the retired configs.
+`services/agent_runner/host_deploy/tests/test_cloudflared_path_rules.py` holds the two
+public allowlists in use today, checked against the retired configs.
 
 What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
 
@@ -55,11 +55,12 @@ What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
 
 ## Old routing and the old tunnel (retire these)
 
-- `~/.codex/staging` httpd routers: `ingress-a1eae6cf57` on macbook-air (public hostname to
-  `:3000/:8000`), and `chat.local-3000` on every host. List their launchd labels in
-  `retire_labels`; the `retire` phase boots them out and keeps their plists. Retire only after the
-  public hostname works through the new ingress; their `httpd.conf` trees under `~/.codex/staging`
-  are left on disk for rollback and can be deleted by hand later.
+- `~/.codex/staging` httpd routers: a public ingress router (public hostname to `:3000/:8000`)
+  where a host had one, and `chat.local-3000`. List their launchd labels in `retire_labels`; the
+  `retire` phase boots them out and keeps their plists. Retire only after the public hostname
+  works through the new ingress, then delete `~/.codex/staging` and `~/.meiva/source` on every
+  host: nothing reads them once the routers are gone, and the rollback for a failed switch does
+  not need them.
 - The `meiva_cloudflared` plugin (started by `meiva_root`) must not run beside the managed sidecar:
   two connectors on one tunnel split traffic, one of them to the dead httpd route. Stop it before
   the switch and set `cloudflared_enabled=false` in the cluster config so a `meiva_root` restart
