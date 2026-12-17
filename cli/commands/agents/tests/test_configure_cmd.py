@@ -194,6 +194,39 @@ def test_reconcile_sends_authenticated_host_request(tmp_path: Path) -> None:
     ]
 
 
+def test_settle_accepts_generation_zero_and_posts_to_the_settle_route(tmp_path: Path) -> None:
+    received: list[tuple[str, object]] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            received.append((self.path, object_of(lambda: json.loads(body))))
+            self.send_response(200)
+            self.end_headers()
+            _ = self.wfile.write(b"{}")
+
+    token_file = tmp_path / "host-token"
+    _ = token_file.write_text("c" * 40)
+    token_file.chmod(0o600)
+    with ThreadingHTTPServer(("127.0.0.1", 0), _Handler) as server:
+        runner = Thread(target=server.serve_forever)
+        runner.start()
+        try:
+            _ = (tmp_path / "node.json").write_text(
+                json.dumps({"port": server.server_port, "local_token_file": str(token_file)})
+            )
+            _run_agents(tmp_path, "settle", "405", "--inbox-id", "12", "--generation", "0")
+        finally:
+            server.shutdown()
+            runner.join(5)
+    assert received == [
+        (
+            "/host-local/settle",
+            {"agent": 405, "inbox_id": 12, "generation": 0, "dry_run": False},
+        )
+    ]
+
+
 def _run_agents(home: Path, command: str, agent_id: str, *flags: str) -> None:
     connection = node_connection(
         ["agents", command, agent_id, *flags],

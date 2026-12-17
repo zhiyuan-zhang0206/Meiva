@@ -396,6 +396,34 @@ def run_reconcile_command(args: argparse.Namespace) -> int:
     )
 
 
+@dataclass(frozen=True)
+class _SettleOptions:
+    agent_id: int | UUID
+    host_config: Path
+    inbox_id: int
+    generation: int
+    dry_run: bool
+
+
+def run_settle_command(args: argparse.Namespace) -> int:
+    opts = options(args, _SettleOptions)
+    if opts.inbox_id < 1 or opts.generation < 0:
+        print("meiva agents settle: --inbox-id must be >= 1 and --generation >= 0", file=sys.stderr)
+        return 1
+    agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
+    return _post_host_local(
+        command="settle",
+        host_config=opts.host_config,
+        path="/host-local/settle",
+        payload={
+            "agent": agent,
+            "inbox_id": opts.inbox_id,
+            "generation": opts.generation,
+            "dry_run": opts.dry_run,
+        },
+    )
+
+
 def _load_config(path: Path) -> _Config:
     config = _Config.model_validate_json(path.read_bytes())
     if any(not re.fullmatch(r"[1-9][0-9]*", alias) for alias in config.aliases):

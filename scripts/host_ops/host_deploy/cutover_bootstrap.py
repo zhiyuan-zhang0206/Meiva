@@ -40,6 +40,7 @@ from services.agent_runner.host_deploy.plist import (
 from .fleet_config import FleetHostTarget, load_fleet_config
 
 SIDECAR_HEALTH_PORT: Final[int] = 18281
+_DRAIN_REFUSED: Final[int] = 6
 _HERE: Final[Path] = Path(__file__).resolve().parent
 
 _POOLS_PY: Final[str] = """\
@@ -55,6 +56,37 @@ node, port, extra = Path(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
 kw = dict(pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port, extra_path=extra)
 ensure_shared_node_modules(home, rel, **kw)
 ensure_web_build(home, rel, **kw)
+"""
+
+# Exit codes: 0 drained, 3 still running on a host that will settle them on SIGTERM, 6 still running
+# on a host that cannot (no quiesce route), anything else: host unreachable.
+_DRAIN_PY: Final[str] = """\
+import json, sys, time, urllib.error, urllib.request
+from pathlib import Path
+from services.agent_runner.agent_host.invocation.host_runtime.config import (
+    read_config, read_local_token)
+from services.agent_runner.host_deploy.contracts import resolve_host_config_path
+from services.agent_runner.host_deploy.node_deploy import count_running_turns
+home, wait = Path(sys.argv[1]), float(sys.argv[2])
+config = resolve_host_config_path(home)
+cfg = read_config(config, home=home)
+head = {"Authorization": "Bearer " + read_local_token(cfg.local_token_file, home=home)}
+req = urllib.request.Request(
+    f"http://127.0.0.1:{cfg.port}/host-local/quiesce",
+    json.dumps({"timeout_s": wait}).encode(), head)
+try:
+    body = json.load(urllib.request.urlopen(req, timeout=wait + 10))
+except urllib.error.HTTPError as err:
+    if err.code != 404:
+        sys.exit(5)
+    end = time.monotonic() + wait
+    while count_running_turns(home, config) > 0 and time.monotonic() < end:
+        time.sleep(1)
+    sys.exit(6 if count_running_turns(home, config) > 0 else 0)
+except OSError:
+    sys.exit(5)
+print(json.dumps(body))
+sys.exit(0 if body.get("drained") else 3)
 """
 
 _MATERIALIZE_SH: Final[str] = """\
@@ -75,13 +107,20 @@ finish() {{ printf '{{"ok":%s,"release_id":"%s","detail":"%s"}}\\n' "$1" "$R" "$
 boot() {{ for _ in 1 2 3 4 5; do launchctl bootstrap "gui/$U" "$A/$1.plist" && break; sleep 1; done
   launchctl kickstart -k "gui/$U/$1"; }}
 reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true; sleep 1; boot "$1"; }}
+restart_host() {{
+  pid=$(launchctl list | awk -v l={host_label} '$3==l && $1!="-" {{print $1}}')
+  if [ -n "$pid" ]; then launchctl kill SIGTERM "gui/$U/{host_label}"
+    for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+    kill -0 "$pid" 2>/dev/null && launchctl kickstart -k "gui/$U/{host_label}"
+  fi
+  launchctl kickstart "gui/$U/{host_label}" >/dev/null 2>&1 || true; }}
 restart() {{ if launchctl print "gui/$U/$1" >/dev/null 2>&1; then launchctl kickstart -k "gui/$U/$1"
   else boot "$1"; fi; }}
 BB="$H/state/backups/cutover-$R/bin"; mkdir -p "$BB"
 for f in {backup_files}; do [ -f "$A/$f" ] && cp -p "$A/$f" "$B/$f"; done
 for e in node_entry.py web_entry.py; do [ -f "$H/bin/$e" ] && cp -p "$H/bin/$e" "$BB/$e"; done
 NEWF=""; for f in {install_files}; do [ -f "$A/$f" ] || NEWF="$NEWF $f"; done
-[ -d "$H/current" ] && [ ! -L "$H/current" ] && finish false "current is a real directory"
+[ -d "$H/current" ] && [ ! -L "$H/current" ] && {{ restart_host; finish false "current is a real directory"; }}
 OLD=$(readlink "$H/current" 2>/dev/null || true); OLD_PREV=$(readlink "$H/previous" 2>/dev/null || true)
 flip() {{ ln -sfn "$2" "$H/$1.new" && mv -f -h "$H/$1.new" "$H/$1"; }}
 rollback() {{
@@ -95,7 +134,7 @@ rollback() {{
   for l in {reload_labels}; do
     case "$RESTORED" in *" $l "*) ;; *) [ -f "$A/$l.plist" ] && restart "$l";; esac
   done
-  launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
+  restart_host
 }}
 install -m 755 "$S/node_entry.py" "$S/web_entry.py" "$H/bin/"
 [ -n "$OLD" ] && flip previous "$OLD"
@@ -106,7 +145,7 @@ for f in {install_files}; do cp "$S/plists/$f" "$A/$f"; done
 for l in {reload_labels}; do
   case " {install_labels} " in *" $l "*) reload "$l";; *) restart "$l";; esac
 done
-launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
+restart_host
 ok=false
 for _ in $(seq 1 {tries}); do
   curl -fsS "http://127.0.0.1:{sidecar_port}/healthz" >/dev/null 2>&1 \
@@ -349,6 +388,22 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
     return installs
 
 
+def _drain_host(ops: Ops, target: FleetHostTarget, release: str) -> int:
+    """Quiesce the running host and wait for its turns; refuse when they could not be settled."""
+    q, wait = shlex.quote, target.drain_timeout_s
+    py = f"PYTHONPATH={q(release)} {release}/.venv/bin/python"
+    rc, out = ops.sh(
+        f"cd {q(release)} && MEIVA_CONFIG_FETCH=skip {py} -c {q(_DRAIN_PY)} "
+        f"{q(target.host_home)} {wait}"
+    )
+    if rc == _DRAIN_REFUSED:
+        raise RuntimeError(
+            "host has running turns and no quiesce route; nothing was changed: "
+            + out.decode(errors="replace")[-200:]
+        )
+    return rc
+
+
 def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> None:
     q, h = shlex.quote, target.host_home
     release, py = f"{h}/releases/{rid}", shlex.quote(target.python_bin)
@@ -437,6 +492,7 @@ def apply_target(
     h, stage = target.host_home, f"{target.host_home}/state/deploy-staging/cutover-{rid}"
     installs = _stage(ops, plan, stage, bundle)
     _build_release(ops, target, stage, rid)
+    drain_code = _drain_host(ops, target, f"{target.host_home}/releases/{rid}")
     agents = f"{ops.user_home()}/Library/LaunchAgents"
     script_path = f"{stage}/cutover.sh"
     ops.write(script_path, _cutover_script(target, plan, list(installs), agents, sha, rid).encode())
@@ -449,10 +505,15 @@ def apply_target(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        return {"detached": True, "outcome_path": outcome}
+        return {"detached": True, "outcome_path": outcome, "drain_exit": drain_code}
     rc, _out = ops.sh(f"sh {shlex.quote(script_path)}")
     raw = ops.read(outcome)
-    return {"detached": False, "ok": rc == 0, "outcome": raw.decode() if raw else None}
+    return {
+        "detached": False,
+        "ok": rc == 0,
+        "drain_exit": drain_code,
+        "outcome": raw.decode() if raw else None,
+    }
 
 
 def run_cutover(

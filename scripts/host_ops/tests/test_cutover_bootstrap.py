@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from typing import override
 
 import pytest
 from pydantic import TypeAdapter
@@ -14,6 +15,7 @@ from pydantic import TypeAdapter
 from scripts.host_ops.host_deploy.cutover_bootstrap import (
     Ops,
     _cutover_script,  # pyright: ignore[reportPrivateUsage]
+    _drain_host,  # pyright: ignore[reportPrivateUsage]
     extract_daemon_args,
     match_sidecar,
     plan_target,
@@ -284,7 +286,7 @@ def _assert_services_restored(calls: str) -> None:
     assert any(
         "bootstrap" in line and "metaharness.sidecar.browser.plist" in line for line in lines
     )
-    assert lines[-1].startswith("kickstart -k gui/")
+    assert lines[-1].startswith("kickstart gui/")
     assert lines[-1].endswith("io.meiva.host.mini")
 
 
@@ -365,3 +367,33 @@ def test_healthy_cutover_succeeds_and_failed_one_reloads_unchanged_services(
         if line.startswith("bootstrap") and line.endswith("io.meiva.web.mini.plist")
     ]
     assert len(web_boots) == 2
+
+
+class _ScriptedOps(Ops):
+    def __init__(self, target: FleetHostTarget, code: int) -> None:
+        super().__init__(target)
+        self.code: int = code
+        self.scripts: list[str] = []
+
+    @override
+    def sh(self, script: str, stdin: bytes = b"") -> tuple[int, bytes]:
+        self.scripts.append(script)
+        return self.code, b"running"
+
+
+def test_drain_refuses_only_when_turns_cannot_be_settled(tmp_path: Path) -> None:
+    target = _target(tmp_path)
+    for code in (0, 3, 5):
+        ops = _ScriptedOps(target, code)
+        assert _drain_host(ops, target, f"{target.host_home}/releases/rel-x") == code
+        assert "/host-local/quiesce" in ops.scripts[0]
+        assert f"{target.drain_timeout_s}" in ops.scripts[0]
+    with pytest.raises(RuntimeError, match="nothing was changed"):
+        _ = _drain_host(_ScriptedOps(target, 6), target, f"{target.host_home}/releases/rel-x")
+
+
+def test_cutover_script_stops_the_host_gracefully_never_with_kickstart_k(tmp_path: Path) -> None:
+    _unused, script, _agents = _staged_cutover(tmp_path, install_web=False)
+    assert "launchctl kill SIGTERM" in script
+    host_kicks = [line for line in script.splitlines() if "kickstart -k" in line and "host" in line]
+    assert all("kill -0" in line for line in host_kicks)
