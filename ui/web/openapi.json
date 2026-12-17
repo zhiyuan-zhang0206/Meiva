@@ -2899,8 +2899,7 @@
       "HostScheduleScope": {
         "enum": [
           "machine",
-          "local_agent",
-          "external"
+          "local_agent"
         ],
         "type": "string"
       },

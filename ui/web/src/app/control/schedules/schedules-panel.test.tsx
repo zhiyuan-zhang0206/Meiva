@@ -421,13 +421,13 @@ describe("Node mode multi-host schedules", () => {
       machine: "macmini",
       managed: true,
     });
-    const miniExternal = scheduleRow({
+    const miniAgent = scheduleRow({
       id: 1,
-      schedule_key: "macmini:external::1",
+      schedule_key: "macmini:local_agent:019b0000-0000-7000-8000-0000000000aa:1",
       host: "macmini",
-      scope: "external",
-      scope_agent: null,
-      name: "mini-external-job",
+      scope: "local_agent",
+      scope_agent: "019b0000-0000-7000-8000-0000000000aa",
+      name: "mini-agent-job",
       machine: "macmini",
       managed: false,
     });
@@ -440,7 +440,7 @@ describe("Node mode multi-host schedules", () => {
     const nodeSchedules: NodeSchedulesClient = {
       list: vi.fn().mockResolvedValue({
         observed_at: "2026-12-15T10:00:00Z",
-        schedules: [airMachine, miniMachine, miniExternal],
+        schedules: [airMachine, miniMachine, miniAgent],
         unavailable_nodes: ["orphan-node"],
         unavailable_scopes: [
           {
@@ -474,7 +474,7 @@ describe("Node mode multi-host schedules", () => {
 
     await screen.findByText("air-machine-job");
     expect(screen.getByText("mini-machine-job")).toBeTruthy();
-    expect(screen.getByText("mini-external-job")).toBeTruthy();
+    expect(screen.getByText("mini-agent-job")).toBeTruthy();
     const statuses = screen.getAllByRole("status").map((node) => node.textContent);
     expect(statuses[0]).toContain("orphan-node");
     expect(statuses[1]).toContain("macbook-air #1609");
@@ -482,7 +482,7 @@ describe("Node mode multi-host schedules", () => {
 
     const airRow = screen.getByText("air-machine-job").closest("tr")!;
     const miniRow = screen.getByText("mini-machine-job").closest("tr")!;
-    const extRow = screen.getByText("mini-external-job").closest("tr")!;
+    const extRow = screen.getByText("mini-agent-job").closest("tr")!;
 
     expect(within(airRow).getByText("macbook-air")).toBeTruthy();
     expect(within(miniRow).getByText("macmini")).toBeTruthy();
@@ -521,14 +521,14 @@ describe("Node mode multi-host schedules", () => {
       }),
     );
 
-    // Delete external routes to macmini external target
+    // Delete routes to the macmini agent target
     fireEvent.click(within(extRow).getByRole("button", { name: "Delete" }));
     await waitFor(() =>
       expect(deleteMock).toHaveBeenCalledWith({
         host: "macmini",
-        scope: "external",
+        scope: "local_agent",
         id: 1,
-        scope_agent: null,
+        scope_agent: "019b0000-0000-7000-8000-0000000000aa",
       }),
     );
   });

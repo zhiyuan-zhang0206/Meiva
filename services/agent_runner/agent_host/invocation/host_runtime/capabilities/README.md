@@ -60,9 +60,9 @@ and calls the service.
   a remote target. A target that is an external agent is refused when the
   schedule is created.
 - A caller lists, reads and manages only its own scope: the calling agent's
-  schedules over the socket, the node's over `/mcp`. `machine` may name only this
-  host. Without a `timezone` a schedule takes the host's system zone, and creation
-  fails when that zone has no IANA name.
+  schedules over the socket, the node's over `/mcp`. A schedule runs on the host
+  that creates it. Without a `timezone` a schedule takes the host's system zone,
+  and creation fails when that zone has no IANA name.
 - A recall search (`purpose="recall"`) is answered from the semantic index only.
   With no semantic index configured it answers no hits, so the recall threshold
   only ever compares similarity scores. An agent's own search

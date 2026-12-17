@@ -169,11 +169,11 @@ async def test_run_now_records_a_run_with_its_log_and_delete_removes_the_row(
     assert status == 404
 
 
-async def test_the_retired_external_scope_is_unknown(service: HostSchedulesService) -> None:
+async def test_the_retired_external_scope_is_refused(service: HostSchedulesService) -> None:
     status, _body = await _post(
         service, HOST_SCHEDULES_DELETE_PATH, {"host": "mini", "scope": "external", "id": 1}
     )
-    assert status == 404
+    assert status == 400
 
 
 def _row(*, enabled: bool, last_error: str | None = None) -> ScheduleRow:

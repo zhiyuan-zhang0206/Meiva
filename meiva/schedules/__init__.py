@@ -67,7 +67,6 @@ def _create(
     timeout_seconds: int,
     description: str | None,
     enabled: bool,
-    machine: str | None,
 ) -> Schedule:
     request = CreateSchedule(
         name=name,
@@ -81,7 +80,6 @@ def _create(
         timeout_seconds=timeout_seconds,
         description=description,
         enabled=enabled,
-        machine=machine,
     )
     host = attachment_transport.require_node_host_client(_SDK)
     return Schedule.model_validate(host.create_schedule(request))
@@ -97,7 +95,6 @@ def at(
     timeout_seconds: int = 600,
     description: str | None = None,
     enabled: bool = True,
-    machine: str | None = None,
 ) -> Schedule:
     """Create a one-shot schedule; a missed instant fires once after machine recovery.
 
@@ -118,7 +115,6 @@ def at(
         timeout_seconds=timeout_seconds,
         description=description,
         enabled=enabled,
-        machine=machine,
     )
 
 
@@ -132,12 +128,12 @@ def cron(
     timeout_seconds: int = 600,
     description: str | None = None,
     enabled: bool = True,
-    machine: str | None = None,
 ) -> Schedule:
     """Create a cron schedule whose fires never overlap or replay old missed slots.
 
     Each fire delivers `message` to `target_agent_id`, which defaults to you.
-    `timezone` defaults to UTC. You own the schedule.
+    `expression` is read in `timezone`, an IANA name that defaults to your machine's
+    system timezone. You own the schedule.
     """
     return _create(
         name=name,
@@ -151,7 +147,6 @@ def cron(
         timeout_seconds=timeout_seconds,
         description=description,
         enabled=enabled,
-        machine=machine,
     )
 
 
@@ -165,7 +160,6 @@ def every(
     timeout_seconds: int = 600,
     description: str | None = None,
     enabled: bool = True,
-    machine: str | None = None,
 ) -> Schedule:
     """Create a fixed-interval schedule, with at least 30 seconds between fires.
 
@@ -186,7 +180,6 @@ def every(
         timeout_seconds=timeout_seconds,
         description=description,
         enabled=enabled,
-        machine=machine,
     )
 
 

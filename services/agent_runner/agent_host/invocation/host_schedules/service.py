@@ -359,8 +359,6 @@ class HostSchedulesService:
 
     @staticmethod
     def _scope(target: HostScheduleTarget) -> ScheduleScope:
-        if target.scope == "external":
-            raise LookupError("this host has no external schedules")
         if target.scope == "machine":
             return None
         if target.scope_agent is None:

@@ -14,8 +14,8 @@ event delivery before creating another monitor.
 ## Choose a trigger and message
 
 - `at(aware_datetime, ...)`: one fire.
-- `cron("0 3 * * *", ...)`: wall-clock cadence; `timezone` defaults to the
-  configured timezone.
+- `cron("0 3 * * *", ...)`: wall-clock cadence; `timezone` (an IANA name) defaults
+  to your host's system timezone.
 - `every(60, ...)`: fixed interval of at least 30 seconds.
 - `message` is required. It wakes `target_agent_id`, which defaults to the
   agent that creates the schedule. That agent owns the schedule. The target must be an

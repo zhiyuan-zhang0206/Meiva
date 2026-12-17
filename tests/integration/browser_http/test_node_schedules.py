@@ -136,7 +136,8 @@ async def _assert_delete_and_unknown_scope(client: httpx.AsyncClient, route: str
     del_ext = await client.post(
         f"{route}/delete", json={"host": "mini", "scope": "external", "id": 1}
     )
-    assert del_ext.status_code == 404
+    # The retired scope is no longer part of the contract.
+    assert del_ext.status_code == 422
     del_managed = await client.post(
         f"{route}/delete", json={"host": "mini", "scope": "machine", "id": 1}
     )

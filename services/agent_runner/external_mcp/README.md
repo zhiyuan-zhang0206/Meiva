@@ -99,8 +99,10 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
   - Lists cluster machines, online status, and available harnesses.
 - `list_schedules()` / `get_schedule(schedule_id)`
   - Lists declarative schedules or inspects a single schedule by ID.
-- `create_schedule(name, trigger_kind, message?, script?, target_agent?, run_at?, cron_expr?, interval_seconds?, timezone?, timeout_seconds?, description?, enabled?, machine?)`
-  - Creates a declarative `at`, `cron`, or `every` schedule (`interval_seconds >= 30`).
+- `create_schedule(name, trigger_kind, message, target_agent, run_at?, cron_expr?, interval_seconds?, timezone?, timeout_seconds?, description?, enabled?)`
+  - Creates an `at`, `cron`, or `every` node schedule on this host (`interval_seconds >= 30`)
+    that delivers `message` to `target_agent`, local or remote. `timezone` is an IANA name and
+    defaults to the host's system timezone.
 - `manage_schedule(schedule_id, action)`
   - Controls an existing schedule (`enable`, `disable`, `cancel`, `run_now`).
 - `memory_search(query, k?)`
