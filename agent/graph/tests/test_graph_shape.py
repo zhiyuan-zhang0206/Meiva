@@ -98,7 +98,11 @@ async def test_the_built_in_loop_runs_its_native_nodes() -> None:
             SystemMessage(content="prompt"),
             HumanMessage(
                 content="do it",
-                additional_kwargs={"meiva_msg_type": "inbound", "meiva_inbound_id": 7},
+                additional_kwargs={
+                    "meiva_msg_type": "inbound",
+                    "meiva_inbound_id": 7,
+                    "meiva_source": "system",
+                },
             ),
         ],
     )
