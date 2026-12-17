@@ -11,6 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 from cli.commands.observability import inputs
 
-assert inputs.collector_settings_from_boot
+assert inputs.collector_settings_from_environment
 assert "base.config" in sys.modules
 assert "base.config._full" not in sys.modules

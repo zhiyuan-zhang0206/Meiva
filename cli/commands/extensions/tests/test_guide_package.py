@@ -130,7 +130,7 @@ def test_external_guide_preserves_legacy_copies_and_publishes_nested_resources(
         repo=repo,
         meiva_home=meiva_home,
         roles=None,
-        config=command_runtime.config,
+        environment=command_runtime.environment,
         producer=operator_pipeline,
         machine=command_runtime.machine,
         helper=refuse_helper,

@@ -47,6 +47,7 @@ class _RetentionOptions:
 
 
 def _h_logs_retention(args: argparse.Namespace) -> int:
+    from base.config.domains.observability.settings import ObservabilitySettings
     from base.paths import logs_dir
     from cli.commands.observability.logs import cmd_logs_retention
     from cli.database.runtime import runtime_of
@@ -58,7 +59,11 @@ def _h_logs_retention(args: argparse.Namespace) -> int:
         older_than_days=opts.older_than,
         family_days=opts.family_days,
         default_retention_days=(
-            None if explicit else runtime.config.view.observability.log_retention_days
+            None
+            if explicit
+            else ObservabilitySettings.from_environment(
+                dict(runtime.environment())
+            ).log_retention_days
         ),
         dry_run=opts.dry_run,
         logs_path=logs_dir(home=runtime.home),
@@ -89,13 +94,16 @@ def _h_logs_rotate(args: argparse.Namespace) -> int:
 
 
 def _h_logs_maintenance(args: argparse.Namespace) -> int:
+    from base.config.domains.observability.settings import ObservabilitySettings
     from base.paths import logs_dir
     from cli.commands.observability.logs import cmd_logs_maintenance
     from cli.database.runtime import runtime_of
 
     runtime = runtime_of(args)
     return cmd_logs_maintenance(
-        family_days_text=runtime.config.view.observability.log_family_days,
+        family_days_text=ObservabilitySettings.from_environment(
+            dict(runtime.environment())
+        ).log_family_days,
         logs_path=logs_dir(home=runtime.home),
         now=runtime.clock.now(),
     )

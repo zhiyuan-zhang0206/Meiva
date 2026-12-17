@@ -11,18 +11,15 @@ import sys
 from pathlib import Path
 
 import pytest
-from pydantic import SecretStr
 
 from cli.commands.observability.inputs import (
-    lgtm_settings_from_boot,
-    observability_config_from_boot,
+    lgtm_settings_from_environment,
+    observability_config_from_environment,
 )
 from cli.commands.observability.plans.observability_config import (
     GrafanaCredentials,
 )
 from cli.commands.observability.url_split import split_url
-from cli.database.runtime import CommandRuntime
-from cli.database.tests.command_inputs import command_runtime as command_runtime
 
 # meiva:note
 # Fixture values, not credentials: each one is searched for in a repr.
@@ -45,32 +42,29 @@ def test_importing_the_readers_does_not_build_the_eager_configuration(tmp_path: 
     )
 
 
-def test_the_native_lgtm_settings_are_read_from_one_owner(command_runtime: CommandRuntime) -> None:
-    config = command_runtime.config
-    config.set_field("grafana_admin_password", SecretStr(PASSWORD))
-    config.set_field("gateway_url", "https://gateway.example")
-    config.set_field("gateway_port", 8123)
-    config.set_field("lgtm_native_download_attempts", 7)
+def test_the_native_lgtm_settings_are_read_from_one_environment() -> None:
+    env = {
+        "GRAFANA_ADMIN_PASSWORD": PASSWORD,
+        "MEIVA_GATEWAY_URL": "https://gateway.example",
+        "MEIVA_GATEWAY_PORT": "8123",
+        "MEIVA_LGTM_NATIVE_DOWNLOAD_ATTEMPTS": "7",
+    }
 
-    settings = lgtm_settings_from_boot(config)
+    settings = lgtm_settings_from_environment(env)
 
-    assert settings.observability == observability_config_from_boot(config)
+    assert settings.observability == observability_config_from_environment(env)
     assert settings.webhook.gateway_url == "https://gateway.example"
     assert settings.webhook.gateway_port == 8123
     assert settings.credentials == GrafanaCredentials(PASSWORD)
     assert settings.download.attempts == 7
 
 
-def test_the_grafana_password_is_read_out_of_its_secret_wrapper_at_the_boundary(
-    command_runtime: CommandRuntime,
-) -> None:
-    config = command_runtime.config
-    config.set_field("grafana_admin_password", None)
-    assert lgtm_settings_from_boot(config).credentials.admin_password is None
+def test_the_grafana_password_is_read_out_of_its_secret_wrapper_at_the_boundary() -> None:
+    assert lgtm_settings_from_environment({}).credentials.admin_password is None
 
-    config.set_field("grafana_admin_password", SecretStr(PASSWORD))
+    with_password = {"GRAFANA_ADMIN_PASSWORD": PASSWORD}
 
-    assert lgtm_settings_from_boot(config).credentials.admin_password == PASSWORD
+    assert lgtm_settings_from_environment(with_password).credentials.admin_password == PASSWORD
 
 
 def test_no_secret_of_the_settings_reaches_a_repr() -> None:

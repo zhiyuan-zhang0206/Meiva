@@ -68,7 +68,7 @@ def _ctx(
     producer: Callable[[], EventPipeline],
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> converge_host.ConvergeCtx:
-    config, machine = command_config_machine
+    _, machine = command_config_machine
     meiva_home = home / ".meiva"
     (meiva_home / "configs").mkdir(parents=True, exist_ok=True)
     return converge_host.ConvergeCtx(
@@ -76,7 +76,7 @@ def _ctx(
         repo=repo,
         meiva_home=meiva_home,
         roles=None,
-        config=config,
+        environment=dict,
         producer=producer,
         machine=machine,
         helper=refuse_helper,
