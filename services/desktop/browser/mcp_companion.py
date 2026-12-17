@@ -9,7 +9,6 @@ loop and signal handlers stay untouched); the standalone `browser-mcp` entry kee
 from __future__ import annotations
 
 import subprocess
-import sys
 from pathlib import Path
 
 from loguru import logger
@@ -19,9 +18,9 @@ from .shutdown_budget import SHUTDOWN_CEILING_S
 MCP_MODULE = "services.desktop.browser.mcp_daemon"
 
 
-def companion_argv(*, home: Path, cdp_port: int, socket: Path) -> list[str]:
+def companion_argv(*, python: str, home: Path, cdp_port: int, socket: Path) -> list[str]:
     return [
-        sys.executable,
+        python,
         "-m",
         MCP_MODULE,
         "--home",

@@ -36,15 +36,15 @@ def parse_explicit_config(argv: Sequence[str], *, default_home: Path) -> MemoryS
     _ = parser.add_argument("--embedding-backend", default=DEFAULT_EMBEDDING_BACKEND)
     _ = parser.add_argument("--embedding-revision", default=None)
     ns = parser.parse_args(argv, namespace=_Args())
-    home = ns.home.expanduser().resolve()
+    home = ns.home.resolve()
     data_dir, pidfile, port, max_rows = ns.data_dir, ns.pidfile, ns.port, ns.max_batch_rows
     if not 0 < port < 65536:
         parser.error("--port must be in 1..65535")
     if max_rows < 1:
         parser.error("--max-batch-rows must be positive")
     return MemorySearchConfig(
-        memory_search_pidfile=(pidfile or home / "run" / "memory_search.pid").expanduser(),
-        memory_search_data_dir=(data_dir or home / "memory-search").expanduser(),
+        memory_search_pidfile=(pidfile or home / "run" / "memory_search.pid"),
+        memory_search_data_dir=(data_dir or home / "memory-search"),
         memory_search_port=port,
         memory_search_max_batch_rows=max_rows,
         embedding_name=ns.embedding_backend,

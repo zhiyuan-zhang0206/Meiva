@@ -34,7 +34,7 @@ async def test_run_unknown_provider_fails_before_health_server(
     with pytest.raises(SystemExit) as exc:
         await daemon.run(
             inputs=MemoryIndexerInputs.from_boot(boot),
-            endpoint=daemon._endpoint(boot, runtime=tmp_path / "run"),  # pyright: ignore[reportPrivateUsage]
+            endpoint=daemon.service_endpoint(boot, runtime=tmp_path / "run"),
             image=LoadedCommit(Path(), None),
             root=tmp_path / "memory",
             tuning=MemoryIndexerConfig(),

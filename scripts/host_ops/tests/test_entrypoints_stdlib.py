@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -11,7 +10,9 @@ from pathlib import Path
 import pytest
 
 _DEPLOY = Path(__file__).resolve().parents[1] / "host_deploy"
-_ENTRIES = ("node_entry.py", "web_entry.py")
+_NODE_ENTRY = _DEPLOY / "node_entry.py"
+_WEB_ENTRY = _DEPLOY / "web_entry.py"
+_ENTRIES = (_NODE_ENTRY, _WEB_ENTRY)
 
 
 def _imported_roots(path: Path) -> set[str]:
@@ -26,17 +27,26 @@ def _imported_roots(path: Path) -> set[str]:
 
 
 @pytest.mark.parametrize("entry", _ENTRIES)
-def test_entry_imports_only_stdlib(entry: str) -> None:
-    extra = _imported_roots(_DEPLOY / entry) - set(sys.stdlib_module_names)
-    assert not extra, f"{entry} imports non-stdlib modules: {sorted(extra)}"
+def test_entry_imports_only_stdlib(entry: Path) -> None:
+    extra = _imported_roots(entry) - set(sys.stdlib_module_names)
+    assert not extra, f"{entry.name} imports non-stdlib modules: {sorted(extra)}"
 
 
-@pytest.mark.parametrize("entry", _ENTRIES)
-def test_entry_starts_isolated_without_pythonpath(entry: str, tmp_path: Path) -> None:
-    copy = tmp_path / entry
-    _ = shutil.copy2(_DEPLOY / entry, copy)
+def test_node_entry_starts_isolated_without_pythonpath(tmp_path: Path) -> None:
     done = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", str(copy), "--help"],
+        [sys.executable, "-I", str(_NODE_ENTRY), "--help"],
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+def test_web_entry_starts_isolated_without_pythonpath(tmp_path: Path) -> None:
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-I", str(_WEB_ENTRY), "--help"],
         env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
         cwd=tmp_path,
         capture_output=True,

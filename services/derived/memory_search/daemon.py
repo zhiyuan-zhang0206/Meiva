@@ -6,7 +6,7 @@ import os
 import random
 import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import uvicorn
 
@@ -143,8 +143,8 @@ def _main_explicit(config: MemorySearchConfig) -> None:
     _hard_exit(_serve(config))
 
 
-def _main_configured() -> None:
-    boot = ConfigBoot()
+def _main_configured(new_boot: Callable[[], ConfigBoot]) -> None:
+    boot = new_boot()
     boot.boot()
     machine = ConfiguredMachineIdentity(boot)
     process_home = meiva_home().resolve()
@@ -181,14 +181,16 @@ def _main_configured() -> None:
     _hard_exit(code)
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main(
+    argv: Sequence[str] | None = None, *, new_boot: Callable[[], ConfigBoot] = ConfigBoot
+) -> None:
     """Entry point. Any CLI flag selects the explicit launch (no `ConfigBoot`); no flags boots
     the configuration owner: pidfile -> log init -> serve -> cleanup."""
     args = sys.argv[1:] if argv is None else list(argv)
     if args:
         _main_explicit(parse_explicit_config(args, default_home=meiva_home()))
     else:
-        _main_configured()
+        _main_configured(new_boot)
 
 
 if __name__ == "__main__":

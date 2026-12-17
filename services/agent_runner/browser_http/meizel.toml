@@ -14,7 +14,7 @@ exports = [
 "app.py" = ["chat_view.py", "live_chat.py", "live_labels.py", "schedules.py", "session.py", "status.py", "web_proxy.py"]
 "chat_view.py" = ["session.py"]
 "server.py" = ["app.py", "live_labels.py"]
-"tests" = ["session.py", "web_proxy.py"]
+"tests" = ["server.py", "session.py", "web_proxy.py"]
 
 [purity]
 "__init__.py" = "strict"

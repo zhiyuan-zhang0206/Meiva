@@ -174,7 +174,7 @@ class ObservedHostTurn:
                     continue
                 if isinstance(event, TurnCompleted) and event.turn_id == self.turn_id:
                     _ = self._verify_completion(event, expected_session)
-                    outcome = _outcome(
+                    outcome = host_outcome(
                         event, expected_session, self, agy=isinstance(session, AgySession)
                     )
                     self.inputs.insert(0, key)
@@ -261,7 +261,7 @@ class ObservedHostTurn:
         return event
 
 
-def _outcome(
+def host_outcome(
     terminal: TurnCompleted, expected: str, observed: ObservedHostTurn, *, agy: bool
 ) -> HostHarnessOutcome:
     if agy:
