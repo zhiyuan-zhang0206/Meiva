@@ -601,16 +601,14 @@ class LocalRoutes:
                         }
                     )
             if self.external_bridge is not None:
-                agents.extend(self.external_bridge.list_node_roster(live=False))
+                external = self.external_bridge.list_node_roster(live=False)
+                agents.extend({**row, "display_to_user": True} for row in external)
             return {"agents": agents, **({"archived_agents": archived} if archived else {})}
 
         return _json(200, await asyncio.to_thread(snapshot))
 
     async def agent_by_alias(self, alias: int) -> UUID | None:
         agent = None if self.aliases is None else self.aliases.by_alias.get(alias)
-        if agent is None:
-            births = self.managed_births.items()
-            agent = next((uid for uid, birth in births if birth.alias == alias), None)
         if agent is None and self.lookup_number is not None:
             agent = await asyncio.to_thread(self.lookup_number, alias)
         if agent is None and self.external_bridge is not None:

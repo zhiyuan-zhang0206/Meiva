@@ -47,7 +47,7 @@ class _Agent(TypedDict):
     harness: str
     node: str
     alias: NotRequired[LegacyAgentAlias]
-    display_to_user: NotRequired[bool]
+    display_to_user: bool
 
 
 class _Roster(TypedDict):
@@ -196,7 +196,7 @@ def _list(client: httpx.Client, opts: _ListOptions) -> None:
             row["agent"],
             row["node"],
             row["harness"],
-            "yes" if row.get("display_to_user", True) else "no",
+            "yes" if row["display_to_user"] else "no",
         )
         for row in roster["agents"]
     ]
@@ -207,7 +207,7 @@ def _list(client: httpx.Client, opts: _ListOptions) -> None:
         print(*row, sep="\t")
     if len(shown) < len(selected):
         print(
-            f"{len(selected) - len(shown)} more agents; raise --limit or narrow --query",
+            f"{len(selected) - len(shown)} more agent(s); raise --limit or narrow --query",
             file=sys.stderr,
         )
 

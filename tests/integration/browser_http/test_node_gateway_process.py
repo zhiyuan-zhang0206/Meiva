@@ -352,7 +352,13 @@ async def test_node_gateway_cold_boot_resume_and_replay(
             assert denied.status_code == 401
             assert _RECEIPT.validate_json(roster.content) == {
                 "agents": [
-                    {"agent": str(AGENT), "generation": 0, "harness": "claude_code", "node": "mini"}
+                    {
+                        "agent": str(AGENT),
+                        "generation": 0,
+                        "harness": "claude_code",
+                        "node": "mini",
+                        "display_to_user": True,
+                    }
                 ]
             }
             await _assert_empty_usage(web)

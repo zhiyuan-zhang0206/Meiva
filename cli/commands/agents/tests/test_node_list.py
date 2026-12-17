@@ -11,7 +11,14 @@ _CODEX_WORKER = "01a2856e-c88b-77eb-afc3-b0214e15fb9d"
 _NATIVE = "0198c1a0-0000-7000-8000-000000000001"
 _ROSTER = {
     "agents": [
-        {"agent": _NATIVE, "generation": 0, "harness": "meiva", "node": "air", "alias": 7},
+        {
+            "agent": _NATIVE,
+            "generation": 0,
+            "harness": "meiva",
+            "node": "air",
+            "display_to_user": True,
+            "alias": 7,
+        },
         {
             "agent": _CODEX_WORKER,
             "generation": 0,
@@ -51,7 +58,7 @@ def test_ls_says_how_many_agents_a_limit_left_out(capsys: pytest.CaptureFixture[
     _list(_client([]), _ListOptions(query="", limit=1))
     out, err = capsys.readouterr()
     assert out.splitlines()[1:] == [f"7\t{_NATIVE}\tair\tmeiva\tyes"]
-    assert err == "1 more agents; raise --limit or narrow --query\n"
+    assert err == "1 more agent(s); raise --limit or narrow --query\n"
 
 
 def test_timeline_sends_a_codex_worker_number_as_typed(
