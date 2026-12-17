@@ -1,9 +1,7 @@
-# Browser tests
+# End-to-end fakes
 
-The visual tests build and serve the frontend locally. They stub gateway
-responses in Playwright so each test can control the UI state it exercises.
-Run them with `uv run pytest tests/e2e/visual` after installing the frontend
-dependencies and the Playwright Chromium browser.
+The scripted model and port server fakes live under [`fakes`](fakes). The browser layout
+tests were retired with the Postgres/Redis gateway; no Playwright suite runs in CI.
 
 The Node gateway process tests live at
 [`tests/integration/browser_http`](../integration/browser_http).
