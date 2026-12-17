@@ -3,165 +3,53 @@ name: plan
 description: "Turns agreed work into an executable task graph. Use when dependencies, parallelism, or checkpoints need planning before execution."
 ---
 
-# Plan — Make Dependencies and Checkpoints Explicit
+# Plan — Converge the Approach, Dependencies, and Checkpoints
 
-Input: enough shared understanding to act, from a clear requirement or Align.
-Output: an executable plan. Steps should have meaningful outputs and fit the
-available execution context. If working alone, use a task list; if collaboration
-helps, describe responsibilities, dependencies, and how peers exchange results.
-
-For AI-dependent feasibility, approach, resource, or pace assumptions, use
-[capability-timescale](../capability-timescale/SKILL.md) and carry verified
-evidence and uncertainty into the plan.
+Input: enough shared understanding to act, from a clear requirement or [Align](../align/SKILL.md).
+Output: a converged, executable plan ready to align on or execute. For AI-dependent feasibility, approach, resource, or pace assumptions, use [capability-timescale](../capability-timescale/SKILL.md).
 
 ## When Plan Is Needed (and when it isn't)
 
-**Plan is not the default step after Align.** A clear goal with acceptance criteria is enough to start executing directly; an explicit planning pass on top of it is overhead when the path is straightforward.
-
-Use a plan when the user asks for one or making dependencies, checkpoints, or
-coordination explicit improves the work. Scale its depth to the need:
-
-- **Ordered or consequential dependencies:** even a small serial task can need
-  evidence, revision, or authorization before a later step.
-- **Uncertainty that can change the remaining work:** identify the observation
-  and decision before committing to a broad approach.
-- **Duration or collaboration:** keep recovery state and handoffs for work
-  spanning sessions or peers. A few tasks can use short briefs; repeated dispatch
-  can use a dynamic workflow (`meiva.help(meiva.skills.meiva_dynamic_workflow)`).
-
-A short sequence with its key checkpoint is often enough. Continue settled,
-authorized work while planning only what dependencies or uncertainty require.
-
-## Principles
-
-1. **Understand before decomposing.** Don't skip directly to listing steps. Spend time understanding the structure of the problem domain first.
-2. **Every step has clear output and acceptance criteria.** "Change the code" is not a step — "Modify module X so interface Y returns format Z, verified by unit tests" is a step.
-3. **Mark dependencies and parallelizability.** Which steps can run in parallel? Which must be serial? For parallel work this is the whole point of the plan.
-4. **Surface uncertainty.** Explicitly mark what you don't know — "needs investigation to determine approach" is itself a step.
-   When an untested path controls the plan, schedule a
-   [tracer bullet](../references/working-principles.md#tracer-bullets) before
-   broad execution. Its output includes what we learned, not just what we built.
-5. **Match capabilities to the work.** Follow [Capability Matching](../SKILL.md#capability-matching); name useful skills and tools in substantial plans. Short briefs need only the capabilities their peers require.
+**Plan is not mandatory ceremony.** A clear goal with a straightforward path executes directly. Use Plan when requested or when explicit mechanism design, ordered dependencies, uncertainty checkpoints, or multi-agent coordination materially improve the work. Scale down to a few ordered bullets for small serial tasks.
 
 ## Process
 
-### 1. Research existing context
+### 1. Check Intent & Ambition, Then Ground in Primary Reality
 
-Before decomposing, find the relevant artifacts, evidence, existing decisions,
-and comparable work. For repository tasks, read `AGENTS.md` and locate the
-affected code. Investigate only context that can change the plan.
+- **Check intent and ambition ([Align](../align/SKILL.md)).** Distinguish settled instructions from an open ambition bar. When an improvement or design request does not state whether the human wants minimal incremental adjustment or deeper structural simplification — and the two lead to very different plans — do not silently lock onto timid incrementalism. Investigate the primary mechanism far enough to ground the structural-simplification option (or contrast both options with a clear recommendation) so the human can choose their real ambition bar at Align.
+- **Lock language and invariants.** Reuse established domain terms, preserve capabilities and agreements users rely on, avoid unrequested scope or transition scaffolding, and let explicit user authorization prevail over stale rules.
+- **Read primary context, not only summaries.** Locate the actual artifacts, primary records, or executing code that govern the work (for repositories, check `AGENTS.md` and primary modules). Investigate what can change the plan's structure, not only surface telemetry summaries.
 
-### 2. Decompose the task
+### 2. Close the Plan <-> Review Plan Loop (Agent-Internal)
 
-Use MECE (Mutually Exclusive, Collectively Exhaustive) decomposition:
+For any non-trivial problem, treat your first plan idea as a revisable draft — never dump an unreviewed first draft onto the human. Before decomposing fine-grained steps and before Align, run an internal **Review Plan** pass using the relevant [Stage Heuristics](../SKILL.md#stage-heuristics):
 
-1. **Identify sub-goals.** What independent things need to be done to reach the final goal?
-2. **Order by dependency.** What must be done first? What can come later?
-3. **Mark parallelism.** Which sub-goals have no dependencies between them and can proceed in parallel?
-4. **Define output for each step.** A file? A PR? A deployment? A document?
+- **Observations and cheap probes:** Do load-bearing numbers, sizes, rates, and behaviors come from primary records or a quick read-only probe rather than mental models or secondary prose?
+- **Deconstruction and existing primitives:** Read [Deconstruct and Simplify](../../meiva-first-principles/deconstruct-and-simplify/SKILL.md) when redesigning a system, study, or process — can inherited categories, parallel tracks, or multi-step glue collapse into one simpler mechanism built on established primitives or standards?
+- **Non-happy-path closure:** What state does the work land in under mid-flight interruption, cancellation, partial failure, rollback, or missing inputs?
+- **Scope and tempo:** Step back and ask the meta-question — should scope or tempo widen, narrow, or slow down before execution?
 
-### 3. Prioritize and account for resources
+**Bounded Fresh-Context Critic (substantial designs only, never simple or small serial tasks):** Before finalizing a substantial architectural, research-design, or operational-redesign plan, run one synchronous read-only fresh-context critic pass in the current turn using an in-turn subagent/reviewer tool when available (never in the background, and with zero external side effects; this internal critique is part of read-only planning). Give the critic only the problem statement, key measured facts, and draft plan — without your rationale — asking it to challenge inherited categories, reinvented primitives, unverified assumptions or metric blind spots, non-happy-path transitions, and scope/tempo framing. Adjudicate its points with quick read-only checks and fold valid simplifications into the converged plan.
 
-- Identify consequential uncertainty and the dependencies that control useful
-  completion. Prioritize work that resolves them.
-- Account for limited tools, agent capacity, human review, and external waits.
-  Independent work is parallelizable only within those constraints.
-- Estimate durations when requested or needed for an explicit scheduling
-  decision, using Capability–Timescale's evidence and uncertainty. Otherwise
-  record ordering and checkpoints without invented per-step times.
-- When a budget or deadline constrains the plan, name the trade-offs and what
-  can change within the agreed scope.
+Stop iterating once another Review Plan pass no longer changes the structure; keep discarded drafts internal and surface only decisive evidence or contrasts.
 
-### 4. Define checkpoints
+### 3. Decompose, Prioritize, and Set Checkpoints
 
-Set checkpoints where observations could change the remaining work. Use
-[Evaluate](../evaluate/SKILL.md) to choose the evidence and its interpretation;
-the plan records when it will be collected and what decisions depend on it.
-Evaluation can also reveal unplanned checkpoints.
+Once the mechanism is sound, decompose into meaningful steps with clear outputs, verifiable completion evidence, and explicit serial vs. parallel dependencies:
 
-- Choose verification checkpoints that exercise the acceptance criteria. Include
-  independent review when requested or useful; a plan does not make it mandatory.
+- Prioritize steps that resolve consequential uncertainty; schedule a [tracer bullet](../references/working-principles.md#tracer-bullets) when an untested path controls the larger effort.
+- Account for real bottlenecks: tool limits, verification capacity, human review attention, and external waits. Add duration estimates only when requested or required by a scheduling decision, grounded in Capability–Timescale evidence.
+- Match capabilities ([Capability Matching](../SKILL.md#capability-matching)), naming selected skills/tools briefly in substantial plans (and rejected alternatives only when the trade-off matters).
+- Connect important checkpoints to [Evaluate](../evaluate/SKILL.md) criteria (objective checks or anchored qualitative judgments from [Define Goal](../define-goal/SKILL.md)) and state what observation would revise the remaining plan.
 
-### 5. Keep the plan as small as useful
+Keep the plan format proportional: a short ordered list for small work; a compact overview, coupled metrics/criteria, task dependency table, critical path, checkpoints, and open risks/alternatives for substantial coordination.
 
-Use a short ordered list for a small task. The following template is for
-substantial coordination; omit fields that do not help execution. Add time
-estimates only under the conditions above.
+### 4. Align Before Execute
 
-```markdown
-# Execution Plan: [Task Name]
-
-## Overview
-[A paragraph: overall approach, key technical decisions]
-
-## Capabilities
-- Use: [skill or MCP] — [one-line reason]
-- Alternative: [only a rejected capability whose trade-off matters]
-Carry forward material capability decisions from existing context; an Align phase is optional.
-
-## Task Breakdown
-
-Each task node names the skills and MCP tools it depends on in the `Skills / MCP` field.
-Use the table for a substantial plan; a short brief or orchestration script can express the same dependencies without this template.
-
-| # | Task | Skills / MCP | Output and evidence | Depends On | Risk | Priority | Parallelizable |
-|---|------|--------------|---------------------|------------|------|----------|----------------|
-| 1 | ... | ... | ... | - | Low | P0 | - |
-| 2 | ... | ... | ... | #1 | Medium | P0 | - |
-| 3 | ... | ... | ... | #1 | Low | P1 | #2 |
-
-## Critical Path
-[Dependencies, resource limits, and waits that control completion]
-
-## Checkpoints
-1. [After step N]: [what to verify]
-2. [After step M]: [what to verify]
-- [Optional additional review: what question it would answer]
-
-## Risks & Mitigations
-- Risk A (high probability / high impact): [mitigation]
-- Risk B (low probability / high impact): [mitigation]
-
-## Alternatives
-[If there's a Plan B, summarize it]
-```
-
-### 6. Align and confirm
-
-Present the plan when it helps the user steer. Ask only about material choices
-not settled by existing instructions; do not request approval merely because a
-plan was written. Highlight relevant open choices:
-- Key decision points ("I chose approach A over B because…")
-- Uncertainties ("Step 3 needs investigation to determine the approach")
-- Resource or schedule assumptions that affect a requested commitment
-
-Proceed with authorized work and the chosen verification strategy; wait only
-for decisions that dependent work actually needs.
-
-## The Evaluation Connection
-
-Evaluate can run without a plan. When planning is useful, connect each important
-checkpoint to a claim, observable evidence, and a possible change of direction.
-Allocate attention to consequential uncertainty rather than evenly across steps.
-
-Evidence may change the decomposition, criteria, or goal. Revise the remaining
-plan and return to Align for material choices; do not force new observations
-into obsolete acceptance criteria. A checkpoint need not stop independent work
-or create a new approval gate.
-
-If an outcome or stopping condition is still unclear, use
-[Define Goal](../define-goal/SKILL.md). A checkpoint may test an anchored
-qualitative judgment; it need not manufacture a numeric quality threshold.
-
-## Standalone Use
-
-Plan can be used independently with a clear request or enough shared
-understanding. A small serial task may need only a few ordered steps and a
-checkpoint; a clear direct action may need no separate plan.
+When instructions and approach are already settled, proceed directly. When a plan introduces non-trivial design choices, reframes categories, or surfaces an open ambition trade-off, [Align](../align/SKILL.md) is the human-agent checkpoint separating Plan from Execute: present the converged mechanism, coupled observable measures, decisive primary evidence or contrasts, and real scope, ambition, or tempo choices (including whether to widen scope or slow down) so the human builds genuine cognitive understanding before execution begins.
 
 ## Don't
 
-- Don't add a planning phase by default; use it when requested or when explicit dependencies, checkpoints, or coordination help
-- Don't decompose too finely — each step should be a meaningful atomic operation, not "open the file" granularity
-- Don't hide an unresolved dependency or decision inside a step that cannot be verified as a whole
-- Don't hide uncertainty — be honest about what you don't know
+- Don't add a planning ceremony or critic subagent to straightforward tasks.
+- Don't decompose into "open the file" micro-steps or hide unresolved decisions inside unverifiable steps.
+- Don't hide uncertainty or unverified assumptions — label what was not tested.

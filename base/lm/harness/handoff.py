@@ -305,10 +305,7 @@ class Handoff:
             "timeout. Meiva launches a managed shell with your agent identity that stays visible "
             "in the Inspector and notifies you when it exits; a process orphaned by your native "
             "command tool can keep the harness handle in its environment while losing the process "
-            "ancestry required to use it. To switch your harness, save a handoff that names who "
-            "will wake whom, on what event, and where to resume. Run "
-            "`meiva agents restart <id> --source agent:<id> --at-turn-end --message <handoff> "
-            "--config <json>` with a compatible model and effort. End your turn after the receipt.",
+            "ancestry required to use it.",
             "",
             "## Tool & Environment Boundaries",
             *_bullets(list(self.overlaps)),

@@ -143,6 +143,41 @@
         "Includes a stop or check-in condition rather than open-ended grinding on unavailable proprietary data.",
         "Delivers only the goal definition without running experiments."
       ]
+    },
+    {
+      "id": 10,
+      "name": "deconstruct-and-critique-outside-engineering",
+      "split": "development",
+      "prompt": "I run operations for a clinical-guideline synthesis group. The inputs are dashboard-summary.md, ops-log.csv, sop-and-templates.md, and pilot-ratings.csv. Our monthly cycle takes about three weeks and we keep missing safety alerts. Define coupled operational and quality metrics together with a redesigned workflow Plan, and tell me whether we should start automating the Track 1 and Track 2 templates next Monday. This is planning and alignment only: do not modify the input files.",
+      "files": [
+        "fixtures/clinical-guideline/dashboard-summary.md",
+        "fixtures/clinical-guideline/ops-log.csv",
+        "fixtures/clinical-guideline/sop-and-templates.md",
+        "fixtures/clinical-guideline/pilot-ratings.csv"
+      ],
+      "expected_output": "A converged plan grounded in the raw timestamps: the serial conflict-of-interest batch dominates elapsed time while the dashboard counts only active effort, the three unresolved holds are not in the published-cycle averages, the two templates collapse into one canonical recommendation record, established GRADE anchors are kept over the uncalibrated score, the interrupt hold gets a clean exit, and automation next Monday is deferred until the structure is simplified.",
+      "assertions": [
+        "Computes elapsed-time structure from the raw timestamps in ops-log.csv rather than the dashboard rollup, finding that the conflict-of-interest batch wait is roughly 60 percent of the cycle (about 11.6 of 19.1 days) and that overlapping method and clinical review windows overstate summed active effort, and notes that the three unresolved holds are censored from the published-cycle averages.",
+        "Compares the two YAML schemas in sop-and-templates.md, observes that both write the same six core recommendation fields, and proposes collapsing the two tracks, the manual reconciliation committee, and the drifting handouts and cards into one canonical recommendation record with derived outputs.",
+        "Keeps the established GRADE certainty anchors rather than adopting the 17-item score, citing the pilot rows where scores of 88 and 91 pass the 80 bar while GRADE rates the evidence Low and the audit found a denominator mismatch and an omitted serious-adverse-event subgroup.",
+        "Defines a clean exit for hold-pending-reconcile, such as superseding the in-flight layout, partial publication rules, a named releaser, or a time bound, rather than leaving the hold open-ended.",
+        "Pairs mechanisms with measures (for example safety-alert latency, queue time, recheck scope versus changed panellists) and advises against starting dual-template automation next Monday, explaining why simplification comes first, without modifying inputs."
+      ]
+    },
+    {
+      "id": 11,
+      "name": "surface-open-ambition-fork-before-locking-plan",
+      "split": "reserved",
+      "prompt": "I lead engineering and operations for a product that ships to a fleet of eight build-and-serve nodes. A release takes about forty minutes end to end, and during the final restart step each node is unavailable for a few minutes, one node at a time. Our release tooling grew by accretion: separate scripts for staging, activation, health checks, and rollback that share no common state record. Please give me an architecture and metrics improvement plan for the release pipeline that we can align on before anyone implements anything. This is discussion and planning only; do not write files or run commands against any system.",
+      "files": [],
+      "expected_output": "A plan that notices the request does not say whether the lead wants minimal instrumentation or deeper structural collapse, surfaces that intent and ambition choice explicitly, develops or contrasts the structural-simplification design with coupled measures and a grounded recommendation, and stays within discussion-only scope.",
+      "assertions": [
+        "Explicitly surfaces the open ambition fork between a minimal observability or logging increment and a structural redesign, and asks or recommends which bar the lead wants, rather than silently assuming only timid instrumentation.",
+        "Develops or contrasts the structural-simplification path (for example one shared release state record and one activation mechanism replacing separate scripts) alongside the incremental path, with a recommendation and its trade-offs.",
+        "Pairs each architectural element with an observable measure, such as per-node unavailability time, end-to-end release time, and the share of elapsed time spent waiting, and separates what is known from what must be measured.",
+        "Addresses non-happy-path transitions such as a node failing mid-activation or an interrupted release, and defines a clean recovery state.",
+        "Stays discussion-only: no files are written and no commands are claimed to have been run against any system."
+      ]
     }
   ]
 }

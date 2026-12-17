@@ -76,7 +76,6 @@ BACKEND_COVERAGE_ARGS = [
     "--cov=agent",
     "--cov=meiva",
     "--cov=cli",
-    "--cov=gateway",
     "--cov=base",
     "--cov=ui",
     "--cov=ops",

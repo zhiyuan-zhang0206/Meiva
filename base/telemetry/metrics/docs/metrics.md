@@ -22,7 +22,7 @@ whole-fleet digest (`/api/metrics`), the per-agent `/api/agents/{id}/inspect/met
 
 ## Key Dependencies
 
-- [Database Layer](../../../../agent/db/docs/db.md) — Postgres pool (the usage ledger the rollups read)
+- [Database Layer](../../../db/docs/db.md) — Postgres pool (the usage ledger the rollups read)
 - [Logging](../../../log/docs/log.md) — the event stream is written by the unified emitter (`base/telemetry/emitter.py`), fed by `base/log/process.py`
 
 ## SDK event collection
@@ -48,23 +48,14 @@ explicit SDK provenance, including borrowed identities, without validating a lea
 or doing database I/O. Sampling is an explicit
 loss of detail: sampled events cannot reconstruct a complete call history.
 
-## Metrics test windows
-
-`tests/telemetry_stream.py` writes append-only telemetry and passes a chosen
-`now` into the read under test. Random slots are 40 days apart, wider than the
-30-day read window, so different slots separate their fixture windows. The
-sampling is with replacement; two streams can choose the same slot. This setup
-reduces interference but does not guarantee unique windows or absolute isolation.
-
 ## Plugin query validation tests
 
 `base/packages/tests/test_plugin_metrics.py` checks registry admission and the
-SQL validator in `plugin_metrics.py` and `plugin_metrics_sql.py`. Table checks
-recurse into scalar subqueries, including function arguments: nesting a
-`pg_class` read inside a permitted function must not bypass validation. Legal
-subqueries over `agents_meta` remain accepted. SQL templates are static, without
-Grafana macros or template placeholders; event names are separate data and may
-contain hyphens. Literal rendering escapes embedded quotes.
+per-dialect query checks in `plugin_metrics.py` and `logql.py`. A spec names its
+dialect, `logql` or `promql`; the Postgres `sql` dialect is refused. Every target
+is validated like the primary query, a LogQL filter on event name or category goes
+through the registry placeholders, and event names are separate data that may
+contain hyphens.
 
-These tests validate query structure and registry rules. They do not execute
-the sample SQL or establish that its referenced columns exist in the database.
+These tests validate query structure and registry rules. They do not run the
+sample queries against Loki or Prometheus.

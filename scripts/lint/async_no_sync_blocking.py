@@ -1,6 +1,6 @@
 """Lint: no synchronous blocking calls inside `async def` bodies (gateway + ops).
 
-The gateway is a single event loop; one sync psycopg / subprocess /
+The gateway is a single event loop; one sync database / subprocess /
 psutil call in an async handler freezes every other request (the 2026-08-03
 incident: `/api/memory/search` ran a synchronous gemini-embedding on the loop
 and the gateway went unresponsive for hours). This lint makes that class a
@@ -13,7 +13,7 @@ What it flags — any of these inside an `async def` (not inside a nested
   `fetchone` / `fetchall` / `commit` / `rollback` calls
 - known sync DB helpers (`insert_inbound_message`, `get_agent_status`,
   `agent_exists`, `publish_agent_updated_sync`, ...)
-- sync ops (`config_read_op`, `spawn_agent`, ...)
+- sync ops (`spawn_agent`, ...)
 - process/session backends (`kill_session`, `has_session`, `force_kill`,
   `process_alive`, `capture_pane`)
 - filesystem (`shutil.rmtree`, `Path.write_bytes/read_text`, ...)
@@ -59,11 +59,11 @@ from meizel.api import (  # noqa: E402
 
 ROLES = roles_at(_ROOT)
 
-SCAN_DIRS = ("gateway", "ops", *select_packages(ROLES, "standalone"))
+SCAN_DIRS = ("ops", *select_packages(ROLES, "standalone"))
 
 # Sync library/method surfaces that must not appear un-awaited in an async body.
 LIBRARY_BLOCKING_NAMES = {
-    # psycopg surface
+    # DB-API connection surface
     "connection",
     "cursor",
     "execute",
@@ -84,21 +84,14 @@ LIBRARY_BLOCKING_NAMES = {
 # Sync helpers defined in this repo. Every name must still be defined somewhere
 # in `DEFINITION_DIRS` (see `stale_repo_helpers`).
 REPO_BLOCKING_HELPERS = {
-    # DB helpers (sync psycopg on a fresh connection)
-    "insert_inbound_message",
-    "insert_inbound_message_in_transaction",
+    # DB helpers (sync database access on a fresh connection)
     "publish_agent_updated_sync",
-    "agent_exists",
-    "latest_checkpoint_id",
-    "lookup_role",
     "process_provider_keys",
     "write_fields",
     # the cross-process registry lock (blocks the calling thread while another
     # process holds it; the gateway reaches it from a sync handler)
     "mutate",
     # sync ops (subprocess / .env)
-    "config_read_op",
-    "config_write_op",
     # process / session backends
     "kill_session",
     "has_session",

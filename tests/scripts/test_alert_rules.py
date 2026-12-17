@@ -48,9 +48,7 @@ _EXPECTED_UIDS = {
     "meiva-ops-gateway-metrics-silent",
     "meiva-ops-checkpoint-blobs-freshness",
     "meiva-ops-checkpoint-blobs-growth",
-    "meiva-ops-inbound-consumed-unknown",
     "meiva-ops-llm-billing-quota",
-    "meiva-ops-recovery-breaker-halted",
     "meiva-ops-gateway-latency-route-warning",
     "meiva-ops-gateway-latency-route-error",
     "meiva-ops-turn-duration-p95",
@@ -360,27 +358,6 @@ def test_unit_one_gauges_render_with_the_ratio_suffix() -> None:
     }
 
 
-def test_inbound_consumed_unknown_rule_counts_the_event_over_15m() -> None:
-    rules = {r["uid"]: r for r in load_rules()}
-    rule = rules["meiva-ops-inbound-consumed-unknown"]
-    exprs = rule_query_exprs(rule, "loki")
-    assert len(exprs) == 2
-    for expr in exprs:
-        assert "count_over_time" in expr
-        assert 'event_name="inbound_consumed_unknown"' in expr
-        assert "[15m]" in expr
-    assert "(24h)" not in rule["title"]
-    assert "24h" not in rule["annotations"]["summary"]
-    assert rule["for"] == "5m"
-    assert threshold_params(rule) == [[2]]
-    assert rule["labels"] == {
-        "severity": "warning",
-        "ruleUID": "meiva-ops-inbound-consumed-unknown",
-        "metric": "inbound_consumed_unknown",
-        "team": "meiva-ops",
-    }
-
-
 # meiva:note
 # Grafana's alert list and the agent notification show the summary line, so a rule about one agent must name it there. These
 # rules group by the envelope agent id. Grafana renders a label the series lacks as "[no value]",
@@ -414,7 +391,6 @@ def test_a_per_agent_rule_groups_by_and_names_its_agent(uid: str) -> None:
 _AGENT_COUNT_RULES = (
     "meiva-ops-sse-drop-backlog",
     "meiva-ops-delivery-stalled-backlog",
-    "meiva-ops-inbound-consumed-unknown",
 )
 
 
@@ -607,23 +583,3 @@ def test_loki_rule_relative_time_range_matches_logql_window() -> None:
     assert not mismatches, (
         "Loki relativeTimeRange must match LogQL [window] (+ offset): " + "; ".join(mismatches)
     )
-
-
-def test_recovery_breaker_alert_fires_on_a_halt_and_stays_active_with_fleet_samples() -> None:
-    rule = next(r for r in load_rules() if r["uid"] == "meiva-ops-recovery-breaker-halted")
-    (expr,) = rule_query_exprs(rule, "loki")
-    assert expr.startswith("sum(count_over_time(")
-    assert "agent_id" not in expr
-    matcher = re.search(r'event_name=~"([^"]+)"', expr)
-    assert matcher is not None
-    assert matcher.group(1).split("|") == [
-        "recovery_breaker_halt",
-        "harness_turn_stalled",
-        "harness_quota_exhausted",
-        "recovery_breaker_active",
-    ]
-    assert 'category="telemetry" [15m]' in expr
-    assert rule["for"] == "0m"
-    assert rule["labels"]["severity"] == "error"
-    assert rule["labels"]["team"] == "meiva-ops"
-    assert threshold_params(rule) == [[0]]

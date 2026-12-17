@@ -34,7 +34,6 @@ SCRIPT = SELECT["run"].split("<<'PY'\n", 1)[1].removesuffix("PY\n")
 OTHER_CI = {
     "ruff",
     "ruff-format",
-    "lint-migrations",
     "lint-clock-lattice",
     "lint-core-content-manifests",
 }
@@ -404,7 +403,7 @@ def test_codegen_invokes_exactly_the_four_configured_hooks() -> None:
     invoked = [command[9] for command in commands]
     assert set(invoked) == CODEGEN
 
-    assert "SKIP" not in JOB["env"]
+    assert "SKIP" not in JOB.get("env", {})
     assert "SKIP" not in FRESHNESS.get("env", {})
     assert "continue-on-error" not in FRESHNESS
 

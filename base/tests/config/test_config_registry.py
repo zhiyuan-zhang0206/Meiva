@@ -81,6 +81,33 @@ def test_retired_schedule_pty_recovery_knobs_are_unregistered(
         assert env_var not in metadata_envs
 
 
+def test_retired_workspace_transfer_knobs_are_unregistered_and_ignored_in_env(
+    authority: ConfigAuthority,
+    tmp_path: Path,
+) -> None:
+    from base.config import FIELD_INFOS, Settings, get_config_metadata
+    from base.host.env.config_lite_table import FIELD_ALIASES, FIELD_DOMAINS
+
+    retired = (
+        ("max_workspace_bytes", "MEIVA_TRANSFER_MAX_WORKSPACE_BYTES"),
+        ("max_workspace_files", "MEIVA_TRANSFER_MAX_WORKSPACE_FILES"),
+    )
+    metadata_envs = {meta.env_var for meta in get_config_metadata(authority=authority)}
+    for name, env_var in retired:
+        assert name not in FIELD_INFOS
+        assert name not in FIELD_DOMAINS
+        assert name not in FIELD_ALIASES
+        assert env_var not in metadata_envs
+
+    env_file = tmp_path / ".env"
+    _ = env_file.write_text(
+        "MEIVA_TRANSFER_MAX_WORKSPACE_BYTES=1048576\nMEIVA_TRANSFER_MAX_WORKSPACE_FILES=500\n",
+        encoding="utf-8",
+    )
+    loaded = Settings(_env_file=env_file)
+    assert not hasattr(loaded, "transfer")
+
+
 def test_every_field_declares_valid_scope() -> None:
     """Every Settings field must declare an ownership scope in json_schema_extra."""
     from base.config import FIELD_INFOS
@@ -132,7 +159,6 @@ def test_capability_assignment_is_pinned_for_load_bearing_fields(
     cap = {m.name: m.capability for m in get_config_metadata(authority=authority)}
     expected = {
         "gateway_port": "gateway",  # gateway domain default, no override
-        "db_url": "gateway",  # cluster-pinned data-plane field, still gateway-owned
         "exec_timeout_seconds": "agent-runner",
         "ops_concurrency": "agent-runner",  # services domain (default gateway) override
         "host_max_concurrent_turns": "agent-runner",  # daemon domain (default gateway) override
@@ -155,16 +181,6 @@ def test_build_registry_rejects_bad_capability() -> None:
 
     with pytest.raises(RuntimeError, match="capability='gatway'"):
         config_registry.validate_domain_models((("alerts", "Alerts", "AlertsSettings", "gatway"),))
-
-
-def test_identity_fields_are_read_only() -> None:
-    """Cluster-identity connection strings must not be UI-writable (footgun)."""
-    from base.config import FIELD_INFOS
-
-    for name in ("db_url", "redis_url"):
-        extra = FIELD_INFOS[name].json_schema_extra
-        assert isinstance(extra, dict)
-        assert extra["writable"] is False, f"{name} must be writable=False"
 
 
 def test_host_identity_fields_are_read_only() -> None:
@@ -200,7 +216,7 @@ def test_bootstrap_fields_derived_from_scope() -> None:
     assert set(BOOTSTRAP_FIELDS) == derived
     # cluster identity + a behavior knob both present (the intended delta);
     # host / agent fields excluded.
-    assert {"db_url", "labeler_model", "exec_timeout_seconds"} <= set(BOOTSTRAP_FIELDS)
+    assert {"labeler_model", "exec_timeout_seconds"} <= set(BOOTSTRAP_FIELDS)
     assert not ({"db_admin_password", "redis_admin_password"} & set(BOOTSTRAP_FIELDS))
     assert not ({"machine_name", "gateway_pidfile", "sdk_disable"} & set(BOOTSTRAP_FIELDS))
 
@@ -210,7 +226,7 @@ def test_bootstrap_distributes_a_behavior_knob(authority: ConfigAuthority) -> No
     """A non-default agent-behavior knob is now distributed to agent-runners."""
     from base import config as cfg
 
-    authority.env_path.write_text(f"MEIVA_DB_URL={cfg.settings.data_plane.db_url}\n")
+    authority.env_path.write_text("")
     runtime = cfg.settings.model_copy(deep=True)
     runtime.sandbox.exec_timeout_seconds = 123.0
     local_authority = ConfigAuthority(runtime, runtime, authority.env_path)

@@ -18,7 +18,6 @@ SurfaceId = Literal[
     "metrics",
     "providers",
     "decisionProviders",
-    "schedules",
 ]
 
 

@@ -21,22 +21,16 @@ from types import MappingProxyType
 from base.agents.context.clients import ClientSet
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.configuration import clock_config_from_boot
-from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot, get_field, settings
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
-from base.db.config import db_config_from_boot
 from base.deploy.progress_timeout import (
     CRITICAL_SERVICE_SESSIONS,
     NON_CRITICAL_SERVICE_READY_TIMEOUT_S,
     SERVICE_READY_TIMEOUT_S,
 )
-from base.host.exit_codes import hard_exit
 from base.host.proc import CommandRunner
 from base.host.system.hostport import Host
 from base.native_process.child_env import inherited_process_env
-from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.os_platform import Platform
 from base.telemetry import build_pipeline
@@ -52,7 +46,6 @@ from services.supervision.meiva_root.wiring import (
 from services.supervision.meiva_root_glue.diagnostic_probes import (
     ProbeConfig,
     build_diagnostics,
-    database_recovery_probe,
 )
 from services.supervision.meiva_root_glue.diagnostics import (
     Diagnostic,
@@ -61,7 +54,7 @@ from services.supervision.meiva_root_glue.diagnostics import (
     RoundsInputs,
 )
 from services.supervision.roster.composition import build_services, setting
-from services.supervision.roster.field_values import flag, real, text, whole
+from services.supervision.roster.field_values import real, text, whole
 from services.supervision.roster.service_spec import ServiceSpec
 
 _log = logging.getLogger(__name__)
@@ -357,13 +350,6 @@ def probe_config_from_settings(*, home: Path) -> ProbeConfig:
     return ProbeConfig(
         home=home,
         helper_socket=helper_client(home=home).sock_path,
-        redis_url=text(setting("redis_url"), "redis_url"),
-        db_url=text(setting("db_url"), "db_url"),
-        pgbouncer_enabled=flag(setting("pgbouncer_enabled"), "pgbouncer_enabled"),
-        observability_url=text(setting("observability_url"), "observability_url"),
-        observability_otlp_port=whole(
-            setting("observability_otlp_port"), "observability_otlp_port"
-        ),
         gateway_health_url=text(setting("gateway_health_url"), "gateway_health_url"),
         browser_cdp_port=whole(setting("browser_cdp_port"), "browser_cdp_port"),
         browser_profile=profile_dir(home),
@@ -419,18 +405,7 @@ def build_wiring(
     )
     machine = ConfiguredMachineIdentity(config)
     clock = context.clock
-    version = CodeVersion(image)
-    gate = ProcessDbGate(version=version.get, process="meiva-root", end_process=hard_exit)
-
-    def database() -> Database:
-        return Database(
-            db_config_from_boot(config),
-            gate=gate,
-            direct_url=ClusterDirectUrl(machine.host, home=home),
-        )
-
     clients = ClientSet(
-        database=database,
         pipeline_factory=lambda: build_pipeline(
             machine=machine,
             home=home,
@@ -453,8 +428,6 @@ def build_wiring(
     resolved_diagnostics = (
         build_diagnostics(
             requested,
-            database=database,
-            machine=machine,
             config=probe_config_from_settings(home=home) if probe_config is None else probe_config,
             clock=clock,
             macos=Platform.current().system == "darwin",
@@ -473,7 +446,6 @@ def build_wiring(
         context,
         registry,
         health_config=HealthConfig(confirm_live_timeouts=frozenset({"agent-host"})),
-        db_recovery_probe=database_recovery_probe(database),
         rounds=RoundsInputs(
             diagnostics=DiagnosticMonitor(resolved_diagnostics, clock=clock),
             clients=clients,

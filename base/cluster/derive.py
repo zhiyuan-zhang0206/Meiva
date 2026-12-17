@@ -28,7 +28,7 @@ from base.cluster.transport_encryption import (
     redis_channel_prefix as redis_channel_prefix,
 )
 from base.host.env.registry import REDIS_PASSWORD_ENV, health_port_env_aliases
-from base.host.net.url_secret import redacted_url, url_with_port, url_with_userinfo
+from base.host.net.url_secret import redacted_url, url_with_userinfo
 
 # The db / Postgres-role / redis-ACL identifier a newly-born cluster uses. Fixed:
 # every cluster owns its instance (exactly one tenant), so the identifier carries
@@ -289,53 +289,17 @@ def _is_port_map(value: object) -> TypeGuard[dict[str, int]]:
     return isinstance(value, dict)
 
 
-def derive_env(
-    rec: ClusterRecord,
-    *,
-    base_db_url: str,
-    base_redis_url: str,
-    cluster_secret: str,
-    redis_admin_password: str,
-    redis_password: str,
-    pgbouncer_enabled: bool = True,
-) -> dict[str, str]:
+def derive_env(rec: ClusterRecord, *, cluster_secret: str) -> dict[str, str]:
     """Map a cluster record to the env vars a unit needs. Daemons read these via
     settings, so the cluster layer touches no daemon code.
 
     `cluster_secret` is written as `MEIVA_CLUSTER_SECRET`, the control-plane
-    bearer every enrolled runner needs. `MEIVA_DB_URL` is the CREDENTIAL-FREE
-    endpoint (`postgresql://<identity>@host:port/<identity>`): the schema owner
-    is NOLOGIN, and every process dials as a write-generation login its launcher
-    delivers (`base.cluster.authority`), never with a password from `.env`.
-    `MEIVA_REDIS_URL` carries the runtime ACL password. Both URLs carry the fixed
-    `DATA_PLANE_IDENTITY` db/role/ACL user **as data**: every consumer reads the
-    identity back from these URLs; nothing re-derives it from a name. Redis
-    always authenticates, so both Redis passwords are required whatever the
-    bearer. Pub/sub channels are fixed (`meiva:*`).
-
-    `MEIVA_DB_URL` is the ONE access endpoint; `pgbouncer_enabled` decides its port
-    at generation — pooler (default) or direct Postgres. No pgbouncer-port env key."""
+    bearer every enrolled runner needs. Pub/sub channels are fixed (`meiva:*`)."""
     p = rec.ports
     if not cluster_secret:
         raise ValueError("identity requires a cluster secret: the cluster API always authenticates")
-    if not (redis_admin_password and redis_password):
-        raise ValueError(
-            "identity requires explicit data-plane credentials: Redis always "
-            "authenticates with its admin and runtime passwords"
-        )
-    redis_default_password = redis_admin_password
-    runtime_password = redis_password
-    db_url = url_with_userinfo(
-        swap_db(base_db_url, DATA_PLANE_IDENTITY),
-        DATA_PLANE_IDENTITY,
-        "",
-    )
-    if pgbouncer_enabled:
-        db_url = url_with_port(db_url, p["pgbouncer"])
     env = {
         "MEIVA_CLUSTER_SECRET": cluster_secret,
-        "MEIVA_REDIS_ADMIN_PASSWORD": redis_default_password,
-        REDIS_PASSWORD_ENV: runtime_password,
         "MEIVA_GATEWAY_PORT": str(p["gateway"]),
         # A gateway box reaches its OWN gateway over loopback (same-machine call);
         # the address remote agent-runners dial is handed to them out-of-band at
@@ -350,8 +314,6 @@ def derive_env(
         "MEIVA_MEMORY_SEARCH_URI": f"http://127.0.0.1:{p['memory_search']}",
         "MEIVA_BROWSER_CDP_PORT": str(p["browser"]),
         "MEIVA_PERMISSIONS_HELPER_PORT": str(p["permissions_helper"]),
-        "MEIVA_DB_URL": db_url,
-        "MEIVA_REDIS_URL": url_with_userinfo(base_redis_url, DATA_PLANE_IDENTITY, runtime_password),
         "MEIVA_EVENTS_CHANNEL": "meiva:events",
     }
     # The health-port services are a subset of the closed ClusterPorts keys.

@@ -21,7 +21,6 @@ from agent.graph.llm.tests.llm_support import (
 )
 from agent.state import AgentState
 from base.agents.tests.langgraph_views import command_update
-from base.db.code_version_gate import ProcessDbGate
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.lm.catalog import ModelCatalog
@@ -63,14 +62,14 @@ def _config_with_thread() -> RunnableConfig:
 # meiva:note
 # The model fails; the finally path uses logger.opt(exception=True) so that record["exception"] is not None, allowing downstream _event_sink to inject the traceback.
 async def test_turn_end_ok_false_record_carries_exception(
-    loguru_records: LogRecords, model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    loguru_records: LogRecords, model_catalog: ModelCatalog
 ) -> None:
     model = ScriptedModel(scripts=[[RuntimeError("simulated LLM timeout 39s")]])
 
     with pytest.raises(RuntimeError, match="simulated LLM timeout"):
         await llm_attempt(
             _STATE,
-            llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate),
+            llm_runtime(model, model_catalog=model_catalog),
             _config_with_thread(),
             Attempt(1, time.time()),
         )
@@ -94,7 +93,7 @@ async def test_turn_end_ok_false_record_carries_exception(
 # (`agent/graph/claim/turn_end.py`), which is the only place that knows whether the turn
 # ended there; that is why it carries `turn_end_held_seconds` and no line yet.
 async def test_turn_end_ok_true_record_no_exception(
-    loguru_records: LogRecords, model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    loguru_records: LogRecords, model_catalog: ModelCatalog
 ) -> None:
     """Normal path ok=True: uses logger.info without exc_info, record["exception"] is None,
     payload must not bloat with traceback/exception_* fields."""
@@ -102,7 +101,7 @@ async def test_turn_end_ok_true_record_no_exception(
 
     result = await llm_node(
         _STATE,
-        llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate),
+        llm_runtime(model, model_catalog=model_catalog),
         _config_with_thread(),
         rng=_rng(),
     )
@@ -116,13 +115,13 @@ async def test_turn_end_ok_true_record_no_exception(
 # meiva:note
 # A tool call keeps the turn going, so that attempt's record is not the turn's end.
 async def test_turn_end_ok_true_record_emitted_when_the_loop_continues(
-    loguru_records: LogRecords, model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    loguru_records: LogRecords, model_catalog: ModelCatalog
 ) -> None:
     model = ScriptedModel(scripts=[[tool_call_chunk()]])
 
     result = await llm_node(
         _STATE,
-        llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate),
+        llm_runtime(model, model_catalog=model_catalog),
         _config_with_thread(),
         rng=_rng(),
     )
@@ -135,7 +134,7 @@ async def test_turn_end_ok_true_record_emitted_when_the_loop_continues(
 
 
 async def test_llm_node_stamps_meiva_non_human_wake_only_when_state_non_human_wake(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    model_catalog: ModelCatalog,
 ) -> None:
     model = ScriptedModel(scripts=[[end_turn_chunk("internal ack")]])
     bg_state = AgentState(
@@ -146,7 +145,7 @@ async def test_llm_node_stamps_meiva_non_human_wake_only_when_state_non_human_wa
 
     result = await llm_node(
         bg_state,
-        llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate),
+        llm_runtime(model, model_catalog=model_catalog),
         _config_with_thread(),
         rng=_rng(),
     )
@@ -166,10 +165,10 @@ async def test_llm_node_stamps_meiva_non_human_wake_only_when_state_non_human_wa
     ],
 )
 async def test_relaxed_visibility_prefixes_halt_without_correction(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate, valid_text: str
+    model_catalog: ModelCatalog, valid_text: str
 ) -> None:
     model = ScriptedModel(scripts=[[end_turn_chunk(valid_text)]])
-    runtime = llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate)
+    runtime = llm_runtime(model, model_catalog=model_catalog)
     result = await llm_node(_STATE, runtime, _config_with_thread(), rng=_rng())
     assert result.goto == "claim"
     assert command_update(result)["halted"] is True
@@ -177,13 +176,13 @@ async def test_relaxed_visibility_prefixes_halt_without_correction(
 
 
 async def test_an_unmarked_reply_to_a_non_human_wake_halts_without_correction(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate
+    model_catalog: ModelCatalog,
 ) -> None:
     model = ScriptedModel(scripts=[[end_turn_chunk("Unmarked.")]])
     bg_state = AgentState(
         messages=[HumanMessage(content="[agent:8] done")], halted=False, non_human_wake=True
     )
-    runtime = llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate)
+    runtime = llm_runtime(model, model_catalog=model_catalog)
     result = await llm_node(bg_state, runtime, _config_with_thread(), rng=_rng())
     assert result.goto == "claim"
     assert command_update(result)["halted"] is True
@@ -195,10 +194,10 @@ async def test_an_unmarked_reply_to_a_non_human_wake_halts_without_correction(
     [("MEIVA_DISPLAY_TO_USER\nHere is the answer.", 0), ("Still unmarked.", 1)],
 )
 async def test_invalid_final_reply_gets_one_immediate_correction(
-    model_catalog: ModelCatalog, database_gate: ProcessDbGate, retry_text: str, note_count: int
+    model_catalog: ModelCatalog, retry_text: str, note_count: int
 ) -> None:
     model = ScriptedModel(scripts=[[end_turn_chunk("Unmarked.")], [end_turn_chunk(retry_text)]])
-    runtime = llm_runtime(model, model_catalog=model_catalog, database_gate=database_gate)
+    runtime = llm_runtime(model, model_catalog=model_catalog)
     result = await llm_node(_STATE, runtime, _config_with_thread(), rng=_rng())
     assert result.goto == "before_turn"
     reply, note = command_messages(result)

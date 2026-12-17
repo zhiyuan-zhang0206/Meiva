@@ -7,19 +7,19 @@ coordination. Its design rationale is recorded in
 | Responsibility | Current implementation |
 |---|---|
 | Service specification | not in `ops`: the service roster, its `ServiceSpec` contract and gating live in `services/supervision/roster/` (the supervised services own their own declarations) |
-| Observation and status | `ops/cluster_status/` (host snapshot and the persistent-shell operations, `schema_mismatch` diagnosis) |
+| Observation and status | `ops/cluster_status/` (host snapshot and the persistent-shell operations) |
 | Shell close notices | `ops/pty_close_notices/` (`notice` and `delivery_plan` decide which closed sessions notify which live owners; the shell writes the batch in one transaction) |
 | Plugin and MCP inventory | `ops/inventory/` (`toggles` judges the all-or-nothing toggle request; the shell reads the host and writes the toggles) |
 | Private production files | `ops/private_files/` (read-only verifier of the registered files; `verdicts` and `report` judge and render what the shell found) |
 | Agent lifecycle | `ops/agents/` (birth and wake); `ops/lifecycle/` (lifecycle RPC ops) |
 | RPC | `ops/rpc_schemas/` (wire vocabulary); `ops/cluster/rpc.py` (gateway client) and `ops/cluster/rpc_plans.py` (its decisions) |
-| Op clusters the ops server dispatches | `ops/lifecycle/`, `ops/cluster/operations.py`, `ops/host_config.py`, `ops/inventory/` |
+| Op clusters the ops server dispatches | `ops/lifecycle/`, `ops/cluster/operations.py`, `ops/inventory/` |
 | Stop and restart | the agent host settles its own running turns on SIGTERM (the legacy cluster lifecycle CLI that orchestrated stop and restart was retired) |
 
 Each package door is the module it grew from; `ops.agents`,
 `ops.rpc_schemas` and `ops.cluster.operations_status`
 kept their import paths. Module names never repeat the package name, so the
-op clusters read `ops.lifecycle`, `ops.cluster.operations.operations`, `ops.host_config`
+op clusters read `ops.lifecycle`, `ops.cluster.operations.operations`
 and `ops.inventory`. `ops/private_files/` owns the private-file
 verifier and its manifest.
 Its operator entry point remains `python -m ops.private_files`.
@@ -82,24 +82,10 @@ A missing DB snapshot cannot claim ready. The responding
 ops process SHA and source checkout SHA remain read-only status metadata;
 these fields do not certify every sibling daemon's running code.
 
-`ops/cluster_status/schema_mismatch.py` compares the applied migration set
-with the running image's required set. Wheel runtimes use installed SQL metadata without Git.
-The status contract contains the diagnosis kind, machine and detail; it has no
-Git-pin category, watchdog counters or held-service projection. Ordinary stop
-remains independent of this read-only schema diagnosis. Invalid database catalogs or image migration layouts
-report `invalid-migration-layout`; query and connection failures report
-`unavailable`. Only a successful comparison of equal sets returns no diagnosis.
-The batched host snapshot also reports an unavailable comparison when its shared
-database read fails, without retrying through another connection.
-
 ### Host snapshot shape
 
-`ops/cluster_status/__init__.py` is the snapshot's shell and the package's composition
-root for the ambient reads it needs: it reads this host's facts once (the daemon pidfile, the
-session listing, the central-database snapshot, the resource sample, the serving gate, the
-checkout HEAD, the root supervisor, the cluster clock) and hands them as a frozen `StatusFacts`
-to `report.assemble_status`, which decides what the snapshot says: the three capability flags,
-the session counts and agent groups, and the `paused` verdict with its reason. `listing`
+`report.assemble_status` takes a frozen `StatusFacts` and decides what the snapshot says: the three
+capability flags, the session counts and agent groups, and the `paused` verdict with its reason. `listing`
 turns what the session backends listed into session rows at one given instant;
 `shell_plans` picks an agent's shells out of a listing, picks what an owner-level kill-all
 targets (every shell below the cutoff) and judges a kill's outcome;

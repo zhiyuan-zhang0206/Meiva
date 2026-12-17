@@ -8,9 +8,15 @@ from agent.state import BaseAgentState
 from base.agents.context import MeivaContext
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 
-__all__ = ["AgentGraph", "flush_checkpoint"]
+__all__ = ["CHECKPOINT_INTERVAL_KEY", "AgentGraph", "flush_checkpoint"]
 
 AgentGraph = CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, BaseAgentState]
+
+# meiva:note
+# The turn's own checkpoint interval rides the graph's invoke config under this key: LangGraph
+# hands that config to every checkpoint write of the run, and the `__` prefix keeps it out of the
+# checkpoint metadata the saver derives from the config. A Native settlement forces it to 1.
+CHECKPOINT_INTERVAL_KEY = "__meiva_checkpoint_interval"
 
 
 # meiva:note

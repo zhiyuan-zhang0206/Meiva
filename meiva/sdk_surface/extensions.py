@@ -170,13 +170,5 @@ def _sdk_usage_ledger(
     clients: ClientSet,
     machine: MachineIdentityReader,
 ) -> UsageLedger | None:
-    from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL
-
-    if not clients.has_database or config.view.data_plane.db_url in ("", PLACEHOLDER_DB_URL):
-        return None
-    from base.db.config import db_config_from_boot
-    from base.db.usage_ledger import bind_usage_ledger
-
-    if db_config_from_boot(config).db_authority_refusal is not None:
-        return None
-    return bind_usage_ledger(clients.database, machine.name, home)
+    del home, config, clients, machine
+    return None

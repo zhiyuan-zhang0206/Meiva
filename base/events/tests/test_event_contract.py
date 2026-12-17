@@ -33,7 +33,6 @@ def test_tier_for_applies_priority_rules_and_unknown_fallback() -> None:
     assert tier_for("spawn", "audit", "info") == "business"
     assert tier_for("spawn", "audit", "warning") == "anomaly"
     assert tier_for("status_change", "audit", "info") == "business"
-    assert tier_for("status_change", "telemetry", "info") == "noise"
     assert tier_for("node_exit", "telemetry", "info") == "noise"
     assert tier_for("llm_usage", "telemetry", "info") == "observation"
     assert tier_for("otlp_backend_disabled", "telemetry", "info") == "anomaly"
@@ -50,12 +49,6 @@ def test_retired_silent_idle_rows_use_historical_event_tiers() -> None:
 def test_tier_for_fails_fast_when_a_registered_event_lacks_a_tier() -> None:
     with pytest.raises(KeyError):
         tier_for("llm_usage", "telemetry", "info", tiers={})
-
-
-def test_dual_category_status_change() -> None:
-    spec = EVENTS["status_change"]
-    assert spec.category == "telemetry"
-    assert "audit" in spec.extra_categories
 
 
 def test_root_restart_payloads_name_the_evidence() -> None:
@@ -147,7 +140,6 @@ _DECLARED_PAYLOAD_KEYS = {
     ),
     "sse_drop": ("kind", "n"),
     "spawn": ("machine", "fork_from", "fork_checkpoint"),
-    "agent_spawned": ("spawner", "forked_from"),
     "sdk_call": ("fn", "duration", "sample_rate", "detail"),
     "node_exit": ("count", "nodes"),
     "heartbeat_paused": ("duration_s",),
@@ -158,17 +150,6 @@ _DECLARED_PAYLOAD_KEYS = {
     "heartbeat_backoff_reset": ("previous_level", "reason"),
     "delivery_stalled": ("inbound_id", "age_s"),
     "db_pool_restore_timeout": ("name", "budget_ms", "elapsed_ms", "ended_by"),
-    "db_pool_acquire_slow": (
-        "name",
-        "elapsed",
-        "slot_wait_ms",
-        "check_ms",
-        "check_attempts",
-        "pool_size",
-        "pool_available",
-        "requests_waiting",
-        "connections_errors",
-    ),
     "otlp_backend_disabled": ("reason", "endpoint"),
     "otlp_backend_recovered": ("endpoint", "disabled_s"),
     "log": ("msg",),
@@ -193,18 +174,3 @@ def test_computer_session_events_registered_as_audit() -> None:
     end = EVENTS["computer_session_end"]
     assert end.category == "audit"
     assert end.payload is ComputerSessionEnd
-
-
-def test_recovery_breaker_alert_events_are_routed_to_loki() -> None:
-    events = (
-        "recovery_breaker_halt",
-        "harness_turn_stalled",
-        "harness_quota_exhausted",
-        "recovery_breaker_active",
-    )
-    for name in events:
-        spec = EVENTS[name]
-        assert spec.category == "telemetry"
-        assert spec.destination == "events"
-        assert spec.tier == "anomaly"
-    assert payload_keys("recovery_breaker_active") == ("count",)

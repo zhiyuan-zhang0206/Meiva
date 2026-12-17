@@ -7,10 +7,9 @@ import { Eye, EyeOff, Mail } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useMemo } from "react";
 
-import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
+import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, AgentRowWorkingSlot, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { activeLiveSubagents, RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
-import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import {
   liveConversationAddress,
   liveConversationLabel,
@@ -143,7 +142,6 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, !link);
   const view = link?.chat_view;
   const working = link?.status === "running";
-  const titleRef = useSyncedShimmer(working);
   const mayHide = view && link.capabilities?.set_chat_visibility;
   const mayMark = view && link.capabilities?.mark_chat_unread;
   const hasUnread = view?.unread ?? false;
@@ -183,10 +181,7 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       onMouseLeave={onMouseLeave}
                       className={cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1")}
                     >
-                      <span
-                        ref={titleRef}
-                        className={cn("truncate", MIN_W_0, working && "agent-title-working", view?.hidden && "opacity-60")}
-                      >
+                      <span className={cn("truncate", MIN_W_0, view?.hidden && "opacity-60")}>
                         {label}
                       </span>
                       {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
@@ -202,13 +197,14 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       onInspectActivity(address, link.agent, section);
                     }} />
                   )}
+                  <AgentRowWorkingSlot working={working} />
                   {hasUnread && (
                     <span
                       role="img"
                       aria-label={unreadLabel}
                       title={unreadLabel}
                       data-testid="attention-bar"
-                      className="pointer-events-none absolute right-[10px] top-1/2 h-3.5 w-[2.5px] -translate-y-1/2 rounded-full bg-meiva-sunset-orange"
+                      className={cn(ATTENTION_BAR_CLASS, "bg-meiva-sunset-orange")}
                     />
                   )}
                 </AgentRowPill>

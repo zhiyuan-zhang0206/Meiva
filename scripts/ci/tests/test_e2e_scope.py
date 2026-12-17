@@ -184,17 +184,17 @@ def test_a_relative_import_inside_a_package_test_file_is_followed(tmp_path: Path
 def test_a_package_test_helper_reached_through_a_top_level_test_module_counts(
     tmp_path: Path,
 ) -> None:
-    helper = tmp_path / "gateway" / "tests" / "agents" / "auth.py"
+    helper = tmp_path / "services" / "tests" / "agents" / "auth.py"
     helper.parent.mkdir(parents=True)
     helper.write_text("")
     fixtures = tmp_path / "tests" / "fixtures"
     fixtures.mkdir(parents=True)
-    (fixtures / "client.py").write_text("from gateway.tests.agents.auth import credentials\n")
+    (fixtures / "client.py").write_text("from services.tests.agents.auth import credentials\n")
     e2e = tmp_path / "tests" / "e2e"
     e2e.mkdir()
     (e2e / "test_flow.py").write_text("from tests.fixtures.client import client\n")
 
-    assert e2e_scope.e2e_reached_unit_tests(tmp_path) == {"gateway/tests/agents/auth.py"}
+    assert e2e_scope.e2e_reached_unit_tests(tmp_path) == {"services/tests/agents/auth.py"}
 
 
 def test_a_known_dynamic_entry_whose_call_is_gone_is_stale(tmp_path: Path) -> None:
@@ -224,7 +224,7 @@ def test_every_known_dynamic_entry_still_has_its_call() -> None:
 def test_the_real_e2e_walk_understands_every_import() -> None:
     reached = e2e_scope.e2e_reached_unit_tests(_REPO_ROOT)
     assert reached is not None
-    assert "base/sessions/tests/poll_until.py" in reached
+    assert "base/clock/tests/seeded_rng.py" in reached
 
 
 def test_the_real_e2e_imports_are_all_in_the_reached_set() -> None:
@@ -271,12 +271,12 @@ def test_node_gateway_job_honors_the_e2e_flag() -> None:
 def test_unreached_tooling_python_files_skip_e2e_while_reached_ones_keep_it() -> None:
     reached = e2e_scope.e2e_reached_unit_tests(_REPO_ROOT)
     assert reached is not None
-    assert "scripts/verify/scripted_reply.py" in reached
+    assert "base/paths/tests/homes.py" in reached
     assert "meizel/contracts/rule.py" not in reached
     assert _skip(
         changed=["meizel/contracts/rule.py", "scripts/ci/test_selector.py"], reached=reached
     )
-    assert not _skip(changed=["scripts/verify/scripted_reply.py"], reached=reached)
+    assert not _skip(changed=["base/paths/tests/homes.py"], reached=reached)
 
 
 def test_no_application_package_uses_a_tooling_package_in_root_manifest() -> None:

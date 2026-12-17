@@ -50,6 +50,9 @@ describe("AgentStepsCard", () => {
     expect(screen.getByTestId("agent-steps")).toBeTruthy();
     expect(screen.getByText("Step 1")).toBeTruthy();
     expect(screen.getByText("Step 2")).toBeTruthy();
+    const rings = screen.getByTestId("agent-steps-list").querySelectorAll("[data-testid=working-ring]");
+    expect(rings).toHaveLength(1);
+    expect(rings[0].closest("li")?.getAttribute("data-step-status")).toBe("in_progress");
     expect(screen.getByText(/Waiting for CI/)).toBeTruthy();
     const list = screen.getByTestId("agent-steps-list");
     expect(list.getAttribute("data-scrollable")).toBe("false");

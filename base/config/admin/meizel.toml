@@ -1,10 +1,6 @@
-exports = ["candidate.py", "editing.py", "metadata.py"]
-
-[uses]
-"editing.py" = ["metadata.py"]
+exports = ["metadata.py"]
 
 [purity]
 "." = "strict"
 "__init__.py" = "strict"
-"editing.py" = "strict"
 "metadata.py" = "strict"

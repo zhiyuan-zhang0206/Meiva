@@ -263,7 +263,7 @@ repos:
           (?x)^(
             (tests|(
               # meizel:roles BEGIN regex-names application standalone tooling
-              agent|meiva|meiva_builtins|base|cli|gateway|ops|services|scripts
+              agent|meiva|meiva_builtins|base|cli|ops|services|scripts
               # meizel:roles END
             )(/.*)?/tests)/.*\.py
             |scripts/structure/(tests_location|tests_location_allowed|tests_location_suggest)\.py
@@ -294,16 +294,6 @@ repos:
         files: ^(base/lm/pricing/pricing_catalog_archive\.json|meiva_builtins/plugins/lm_[^/]+/[^/]+\.py)$
         pass_filenames: false
         verbose: true
-
-      # Ban building a psycopg pool without TCP keepalives where the structure
-      # gate's `postgres-dial` rule cannot see it: scripts/ and the modules that
-      # decision allows. See scripts/lint/pool_keepalives.py header.
-      - id: lint-pool-keepalives
-        name: lint pool keepalives (no pool without PG_KEEPALIVE_KWARGS outside Rule 5)
-        entry: .venv/bin/python scripts/lint/pool_keepalives.py --only
-        language: system
-        stages: [manual]
-        files: ^(meizel\.policy\.toml|.*\.py)$
 
       # Ban a logger.add(...) sink that does not explicitly pass diagnose=False.
       # loguru's diagnose defaults to True, so logger.exception(...) on an
@@ -519,18 +509,6 @@ repos:
         entry: .venv/bin/python scripts/lint/diagnostics/hermetic_transactions.py --only
         files: \.py$
 
-      # Postgres (`audit_events`) is the system of record for category=audit
-      # events; Loki is a projection that sheds and expires. An emit site that
-      # builds or enqueues an audit event without record_audit /
-      # record_audit_standalone leaves a fact only the projection has. The
-      # pre-primitive sites are frozen in `_BASELINE` in scripts/content_lint/lint_audit_record.py.
-      - id: lint-audit-record
-        name: lint audit record (every audit emit site records to Postgres first)
-        language: system
-        stages: [manual]
-        entry: .venv/bin/python scripts/content_lint/lint_audit_record.py --only
-        files: \.py$
-
       - id: lint-clock-lattice
         name: lint clock lattice (lattice-vocabulary clocks only in the family modules)
         language: system
@@ -589,28 +567,6 @@ repos:
         always_run: true
         pass_filenames: false
         require_serial: true
-
-      # Migration layout: timestamp-id filename format, unique names, merged
-      # migrations immutable (against the merge-base with origin/main), and
-      # db/schema.sql's baseline seed. CI has always
-      # run this; locally it ran nowhere, so a malformed migration was only
-      # caught after push — and migrations are the change class where finding
-      # out late costs the most. Gated on migrations/ + db/schema.sql (the two
-      # inputs the script reads), so it costs nothing on any other commit.
-      #
-      # Note the heavier sibling stays CI-only *deliberately*:
-      # scripts/ci/migration_smoke.py boots a throwaway Postgres and shells out to
-      # `psql` for the baseline apply + trigger poke. That toolchain is in the
-      # CI image but not on every dev machine, so as a commit hook it would fail
-      # for reasons unrelated to the commit — which is precisely the pressure
-      # that produces a `--no-verify` habit.
-      - id: lint-migrations
-        name: lint migrations (timestamp-id format + merged files immutable + baseline seed)
-        entry: .venv/bin/python scripts/content_lint/lint_migrations.py
-        language: system
-        stages: [manual]
-        files: ^(migrations/|db/schema\.sql$)
-        pass_filenames: false
 
       # No pytest hook: the commit gate is lint-only. The full non-e2e suite
       # used to run here (each xdist worker provisioning its own throwaway
@@ -691,7 +647,7 @@ repos:
         # A package's own tests/ directory is never a schema source: the directory
         # sources below exclude it (`(?!(?:.*/)?tests/)`).
         # base/lm/registry.py owns ReferenceTps in the model catalog schema.
-        files: ^(scripts/codegen/(typescript-types\.mjs|codegen-types\.sh|check-types-fresh\.sh|dump_openapi\.py|openapi_schema\.py|web_schemas/[^/]+\.py)$|base/host/env/(agent_slices|boot_policy)\.py$|base/host/db_authority/unit\.py$|base/agents/upload_delivery/models\.py$|base/packages/plugins/surface/stats_types\.py$|base/lm/registry\.py$|base/agents/(model/birth_config|contract)\.py$|base/agents/to_user/.*\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/history/timeline\.py$|base/agents/observation/snapshot\.py$|base/host/resource/reading\.py$|ops/rpc_schemas/(?!(?:.*/)?tests/).*\.py$|ui/web/src/lib/contracts/types-generated\.ts$|ui/web/openapi\.json$|base/agents/observation/roster\.py$|base/agents/observation/evidence\.py$|base/agents/history/timeline_item\.py$|base/agents/history/(context_response|context_breakdown)\.py$|ops/cluster_status/(?:__init__|report)\.py$|base/agents/sdk/(telemetry|tally)\.py$|base/daemon/schedules/completion_notices\.py$|services/desktop/permissions_helper/onboarding\.py$|base/agents/messages/(image_dimensions|inbound|inbound_images|quote)\.py$)
+        files: ^(scripts/codegen/(typescript-types\.mjs|codegen-types\.sh|check-types-fresh\.sh|dump_openapi\.py|openapi_schema\.py|web_schemas/[^/]+\.py)$|base/host/env/(agent_slices|boot_policy)\.py$|base/host/db_authority/unit\.py$|base/agents/upload_delivery/models\.py$|base/packages/plugins/surface/stats_types\.py$|base/lm/registry\.py$|base/agents/(model/birth_config|contract)\.py$|base/agents/to_user/.*\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/agents/history/timeline\.py$|base/agents/observation/snapshot\.py$|base/host/resource/reading\.py$|ops/rpc_schemas/(?!(?:.*/)?tests/).*\.py$|ui/web/src/lib/contracts/types-generated\.ts$|ui/web/openapi\.json$|base/agents/observation/roster\.py$|base/agents/observation/evidence\.py$|base/agents/history/timeline_item\.py$|base/agents/history/(context_response|context_breakdown)\.py$|ops/cluster_status/(?:__init__|report)\.py$|base/agents/sdk/(telemetry|tally)\.py$|services/desktop/permissions_helper/onboarding\.py$|base/agents/messages/(image_dimensions|inbound|inbound_images|quote)\.py$)
         pass_filenames: false
       - id: constants-codegen-fresh
         name: "constants-generated.ts in sync with its backend owners (drift: run ./scripts/codegen/dump_frontend_constants.py)"

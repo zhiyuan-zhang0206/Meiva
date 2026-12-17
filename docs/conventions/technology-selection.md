@@ -24,10 +24,10 @@ any deviation is needed. A hard constraint justifies only the smallest piece it 
 around it still goes through the ladder.
 
 **1. Do nothing, or use the standard library or the platform.** If the shared store itself may be
-the thing that is down (a sender whose message cannot reach the gateway), the answer is a local
+the thing that is down (a sender whose message cannot reach its peer host), the answer is a local
 standard-library store (for example `sqlite3`), not a custom file format.
 
-**2. Use what the stack already has** (Postgres, Redis, LangGraph, psycopg). Two checks: *coverage* —
+**2. Use what the stack already has** (SQLite, LangGraph, asyncio). Two checks: *coverage* —
 can the mechanism reach every call site, and outside its scope does it raise or silently pass? —
 and *storage semantics* — does the store's ordering, cursor, integrity and retention fit the
 consumer? An observability store (logs, Loki) is not a system of record.
@@ -56,7 +56,7 @@ and that a second user of the same hand-written pattern triggers extraction or a
 
 ## Gates: a human decides
 
-Crossing any of these needs sign-off from the owner, recorded in the PR description or, for lasting
+Crossing any of these needs sign-off from the authority, recorded in the PR description or, for lasting
 choices, in `docs/decisions/`: a new dependency or an upgrade; a new process or service (a sleeping
 resident process counts); a new datastore, persisted format or protocol version; a new global
 singleton or shared mutable state; a new background process. Inside the ladder, choices need no
@@ -88,5 +88,5 @@ undo? If you cannot answer, that is a gate: ask.
 
 Two five-question records written after the fact, as examples of the format:
 [WAL-G over pgBackRest](../decisions/data/backup/2026-10-02-walg-over-pgbackrest-five-questions.md) (a rung-3
-choice that replaced rung-4 code; WAL-G was later removed with all off-site Postgres backup) and
+choice that replaced rung-4 code; superseded when the previous data plane was retired) and
 [`meiva-root`](../decisions/runtime/processes/startup/2026-10-02-meiva-root-five-questions.md) (a rung-4 choice kept, with its exit written down).

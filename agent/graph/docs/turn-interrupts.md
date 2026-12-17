@@ -61,8 +61,8 @@ An interrupt of an agent with no running turn writes only its optional message a
 
 The Native foreground stop path handles an interrupt request. The external
 foreground watcher reads `kind='interrupt'`. A restart interrupts after the
-grace described below. The operator's `meiva agents release` drains and
-reclaims an agent's runtime resources. See [Agent Runtime Ownership](../../ownership/README.md).
+grace described below. An operator release drains and
+reclaims an agent's runtime resources. See [Host-local Runtime](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md).
 
 Node-level discard semantics differ, and deliberately so:
 
@@ -132,7 +132,7 @@ An accepted Native foreground stop stays bound to its original invocation across
 ## The agent's own restart waits for the turn to end, on any harness
 
 A CLI self restart on any harness is recorded as a pending `restart` command (`source='self'`) carrying a `restart_transition`
-(`base/agents/incarnation/restart_transition.py`): the target harness and the overlay to merge.
+payload: the target harness and the overlay to merge.
 The home runner writes it after the gateway's usual validation
 (`ops/lifecycle/deferred_restart.py`); nothing about the agent changes while its turn runs. The
 command is never an interrupt (the watcher excludes `source='self'`, however long it waited), and

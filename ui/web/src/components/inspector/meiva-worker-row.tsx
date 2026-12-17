@@ -2,7 +2,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 
 import { RowActivity } from "@/components/agents/row-activity";
-import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
+import { WorkingRing } from "@/components/ui/working-ring";
 import {
   isAgentUuid,
   liveConversationAddress,
@@ -25,7 +25,6 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
   const t = useTranslations("agentRow");
   const tInspector = useTranslations("inspector");
   const working = worker.status === "running";
-  const titleRef = useSyncedShimmer(working);
   const legacyId = "id" in worker ? worker.id : undefined;
   const isHarness = worker.source === "harness" || (!("agent" in worker) && legacyId == null);
   const live = !isHarness && "agent" in worker && worker.agent != null;
@@ -48,11 +47,9 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
   const content = (
     <>
       <span className={cn(MIN_W_0, FLEX_1)}>
-        <span
-          ref={titleRef}
-          className={cn("block truncate text-xs font-medium", working && "agent-title-working")}
-        >
-          {label}
+        <span className={cn("items-center gap-1.5", FLEX, MIN_W_0)}>
+          <span className="truncate text-xs font-medium">{label}</span>
+          {working ? <WorkingRing className="size-3 text-muted-foreground" /> : null}
         </span>
         {working ? <span className="sr-only">{t("statusWorking")}</span> : live ? <span className="sr-only">{t("statusIdling")}</span> : null}
         <span className="block truncate text-[10.5px] text-muted-foreground">

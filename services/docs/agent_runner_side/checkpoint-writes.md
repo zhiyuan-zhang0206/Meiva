@@ -11,7 +11,7 @@ rows. With a lease, it checks the host, generation, lease and current route on
 the same connection. Another admission, placement or route change rejects the
 stale operation before any checkpoint, blob or pending-write row is written.
 
-Before the [write-lease forward migration](../../../agent/ownership/README.md)
+Before the write-lease forward migration
 is applied, admissions retain the legacy generation and owner check. A leased
 thread requires the original admission even if the caller uses an unbound
 saver. Non-agent threads use the ordinary saver path. Fork checkpoint copies

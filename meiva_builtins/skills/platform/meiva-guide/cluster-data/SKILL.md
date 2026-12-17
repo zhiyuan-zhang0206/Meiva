@@ -5,101 +5,79 @@ description: "Reads Meiva cluster data such as audit events, telemetry, inboxes,
 
 # Reading cluster data
 
-The cluster keeps its records in Postgres. Agents usually do not need SQL: most of
-what they want has a supported entry that returns a typed value, applies filters and
-limits, and keeps working when the schema changes. Use an entry first and fall back
-to a read-only query only when none fits.
+Each node keeps its records in SQLite under `~/.meiva/host/state/`: `host.db` (host-wide
+tables) and `agents/<uuid>/agent.db` (one per agent). Most questions have a supported
+entry that returns a typed value and keeps working when the schema changes. Use an entry
+first and fall back to a direct SQLite query only when none fits.
 
 ## 1. Use a supported entry first
 
 | You want | Use |
 |---|---|
 | Your own identity | `meiva.self.AGENT_ID` |
-| Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--visible \| --hidden] [--query Q] [--limit N]` |
-| One agent's status, machine, harness, last activity | `meiva agents get <agent_id> [--json]` |
-| Whether a message reached an agent and whether it was picked up (pending, claimed, done; chat, system notes, heartbeats) | `meiva agents inbox <agent_id> [--status pending\|claimed\|done] [--kind K] [--source S] [--hours H] [--limit N] [--full]` (newest first; content is a 200-character preview unless `--full`) |
-| What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--before-seq SEQ]` |
+| Which agents exist, their status and machine | `meiva.agents` (`meiva.help(meiva.agents)`), or `meiva agents ls [--query Q] [--limit N]` |
+| One agent's node, harness and generation | `meiva agents ls --query <agent_id>` |
+| What an agent has been doing | `meiva agents timeline <agent_id> [--limit N] [--after-id ID]` |
 | Schedules and their runs | `meiva schedules ls`, `meiva schedules get <name>`, `meiva schedules runs <name> [--limit N]`, `meiva schedules logs <name> [--lines N]` |
-| Open questions waiting for the user | `meiva questions list [--agent ID]` |
+| Open questions waiting for the user | `meiva agents questions <agent_id>` |
 | Files of an agent, delivering something to the user | `meiva.files`, `meiva.ui` |
 
 `meiva <command> --help` owns the exact flags. When the table has a row for your
 question, stop there.
 
-## 2. Query the database read-only
+## 2. Query SQLite directly
 
-Searching message text across agents, cost split per model and day, and the scheduler's bookkeeping have no entry. Events, logs, spans and metrics are not a SQL job: Loki, Tempo and Prometheus hold them ([troubleshooting](../troubleshooting/SKILL.md)); Postgres keeps only the persisted subset, so a query there can wrongly show "did not happen". Your process environment carries
-`MEIVA_DB_URL`, the cluster's database address, so a query is one call away:
+Searching message text across agents, cost split per model and day, and the scheduler's
+bookkeeping have no entry. Events, logs, spans and metrics are not a SQL job
+([troubleshooting](../troubleshooting/SKILL.md)); the databases keep only the persisted
+subset, so a query there can wrongly show "did not happen". Each node holds only its own
+host's agents; query other nodes on that node or through `/api/*`.
 
 ```python
-import os
-import psycopg
+import sqlite3
+from pathlib import Path
 
-with psycopg.connect(os.environ["MEIVA_DB_URL"], autocommit=True) as conn:
-    conn.read_only = True
+db = Path.home() / ".meiva/host/state/host.db"
+with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
     rows = conn.execute(
-        """
-        SELECT ts, event_name, agent_id, level
-        FROM audit_events
-        WHERE ts > now() - interval '1 hour' AND level IN ('error', 'critical')
-        ORDER BY ts DESC
-        LIMIT 50
-        """
+        "SELECT * FROM cluster_schedule_runs ORDER BY rowid DESC LIMIT 50"
     ).fetchall()
 ```
 
-From a shell, `psql "$MEIVA_DB_URL" -c "SELECT ..."` does the same. The connection is
-the cluster's runner login, so it sees every agent's rows, not only yours.
+From a shell: `sqlite3 "file:$HOME/.meiva/host/state/host.db?mode=ro" "SELECT ..."`.
 
 How to use it:
 
-- **Read only.** The SDK and the services own every write and the invariants behind
-  it (receipts, status transitions, append-only audit). A direct `INSERT`,
-  `UPDATE` or `DELETE` skips those invariants, so change state through the SDK or the
-  CLI. `conn.read_only = True` makes the server refuse a write.
-- **Keep the address private.** Do not print `MEIVA_DB_URL`, a password or a token
-  into output, a message or a file.
-- **Bound every query.** Give it a time window and a `LIMIT`; the event tables hold
-  the cluster's whole history.
-- **Do not browse `information_schema` to find tables.** The next section lists the
-  ones worth knowing; the full definitions are in `db/schema.sql` of the source
-  checkout (`$MEIVA_HOME/source`).
+- **Reads open with `mode=ro`.** For state changes default to the supported entries: the
+  host enforces invariants such as receipts and status transitions, and a running host
+  holds the live connection.
+- **Direct writes are allowed when the user authorizes a maintenance or migration
+  window.** An explicit user instruction takes precedence over the default above. Then:
+  stop or quiesce the affected host or agent first, copy the database file (with its
+  `-wal` and `-shm` siblings) to a backup, run the change in one explicit transaction
+  (`BEGIN IMMEDIATE` ... `COMMIT`) with a narrow `WHERE`, check the affected row count,
+  keep `PRAGMA foreign_keys` as the schema expects, and verify with a read-only query
+  before resuming. No PR or CI roundtrip is needed for a one-off change unless the user
+  asks for permanent repo code.
+- **Keep tokens private.** Do not print `node-gateway.token` or any credential into
+  output, a message or a file.
+- **Bound every query** with a time window and a `LIMIT`.
+- **Do not browse `sqlite_master` to find tables.** The next section lists the useful
+  ones; definitions are in `services/agent_runner/agent_host/invocation/`
+  (`host_runtime/host_db/schema.py`, `host_turn_store.py`) of the source checkout
+  (`$MEIVA_HOME/source`).
 
 ## 3. Tables worth knowing
 
-| Table | Holds | Useful columns |
+| Database | Table | Holds |
 |---|---|---|
-| `audit_events` | Append-only audit trail | `ts`, `event_name`, `agent_id`, `target_agent_id`, `level`, `machine`, `trace_id`, `attributes` (JSONB) |
-| `inbound_messages` | Every agent's inbox: chat, system notes, lifecycle commands | `agent_id`, `kind`, `source`, `status` (`pending`, `claimed`, `done`), `created_at`, `claimed_at` |
-| `agents`, `agents_meta` | Agent identity and work status | `agents.label`; `agents_meta.status` (stored work status), `machine`, `harness`, `last_active_at` |
-| `schedules`, `schedule_runs` | Persistent scheduled work and its run history | `schedules.name`, `enabled`, `status`, `last_error`, `machine`; `schedule_runs.schedule_id`, `ran_at`, `ok`, `note` |
-| `llm_usage_ledger` | One row per LLM usage record; the ground truth for cost | `occurred_at`, `agent_id`, `machine`, `billing` (`api` or `subscription`), `model`, `calls`, `tokens_in`, `tokens_out`, `cost_usd` (NULL when unpriced) |
-| `agent_questions`, `machines`, `machine_status_snapshot` | Open questions for the user; which machines are in the cluster and how they look | see `db/schema.sql` |
+| `host.db` | `host_agents`, `local_agent_summary` | Agents on this host and their summary status |
+| `host.db` | `cluster_schedules`, `cluster_schedule_runs` | Scheduled work and its run history |
+| `host.db` | `local_usage_hourly`, `peer_usage_hourly_cache` | Hourly usage, local and cached from peers |
+| `agent.db` | `host_turns`, `host_turn_work_items`, `host_turn_timing` | Turns and their work and timing |
+| `agent.db` | `host_llm_usage_ledger` | One row per LLM usage record; the ground truth for cost |
+| `agent.db` | `host_questions` | Open questions for the user |
 
-`event_name` values come from the emitting code. For what an agent or machine
-did around a time, go to [troubleshooting](../troubleshooting/SKILL.md) before writing SQL.
-
-### Example queries
-
-Schedules that are failing:
-
-```sql
-SELECT name, status, last_error, machine, updated_at
-FROM schedules
-WHERE enabled AND status = 'error'
-ORDER BY updated_at DESC
-LIMIT 50;
-```
-
-Spend per agent and model over the last week. Count `billing = 'subscription'` rows
-separately from API spend:
-
-```sql
-SELECT agent_id, model, billing, sum(calls) AS calls, sum(tokens_in) AS tokens_in,
-       sum(tokens_out) AS tokens_out, sum(cost_usd) AS cost_usd
-FROM llm_usage_ledger
-WHERE occurred_at > now() - interval '7 days'
-GROUP BY agent_id, model, billing
-ORDER BY cost_usd DESC NULLS LAST
-LIMIT 50;
-```
+Read column names with `PRAGMA table_info(<table>)` on a read-only connection. For what
+an agent or host did around a time, go to [troubleshooting](../troubleshooting/SKILL.md)
+before writing SQL.

@@ -88,21 +88,9 @@ the run outcome and logs before claiming the work succeeded.
 
 ## CLI
 
-`meiva schedules create NAME` takes exactly one trigger (`--at` with an aware
-ISO timestamp, `--cron` expression, or `--every` seconds) and exactly one payload
-(`--script` source, `--script-file` path or `-` for stdin, or `--message` text).
-Use `--owner-agent-id`, `--target-agent-id`, `--timeout-seconds`, `--machine`,
-and `--timezone` to specify ownership, delivery, and placement. CLI creation
-without an owner creates a system schedule.
-
-```bash
-meiva schedules create nightly-review --cron '0 3 * * *' \
-  --message 'Review the nightly evidence.' --target-agent-id 42 --timeout-seconds 60
-meiva schedules create check-result --every 60 --script-file check.py \
-  --owner-agent-id 42 --machine ubuntu
-```
-
-Use `meiva schedules ls`, `get`, `logs`, `runs`, `enable`, `disable`, `cancel`,
-and `run-now` to inspect and control a schedule. CLI help owns exact flag syntax.
+Creating a schedule is the SDK's job (`meiva.schedules.at`, `cron` and `every`); the CLI reads
+and controls existing ones through the Node gateway. `meiva schedules ls` prints each schedule's
+key (`host:scope:scope_agent:id`); `get`, `start`, `stop`, `run-now`, `runs` and `logs` take that
+key, and `delete` removes an external schedule. CLI help owns exact flag syntax.
 After creation, retain the id and read back its trigger, owner, machine and next
 fire. Apply the user's existing authorization; ask only for unsettled decisions.

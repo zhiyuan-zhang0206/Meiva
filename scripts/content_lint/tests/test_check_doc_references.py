@@ -141,11 +141,11 @@ def test_skip_flags_suppresses_an_invalid_flag(tmp_path: Path) -> None:
 def test_live_cli_options_reject_wrong_command(tmp_path: Path) -> None:
     doc = tmp_path / "doc.md"
     doc.write_text(
-        "Use `meiva stop --keep-infra` or `meiva agents timeline 7 --limit 8`.\n"
-        "Wrong: `meiva start --keep-infra`.\n"
+        "Use `meiva agents send <id> hello --source user` or `meiva agents timeline 7 --limit 8`.\n"
+        "Wrong: `meiva agents ls --source user`.\n"
     )
     assert check_doc(doc, check_doc_references.meiva_flags()) == [
-        (2, "`meiva start --keep-infra` — no such flag")
+        (2, "`meiva agents ls --source` — no such flag")
     ]
 
 
@@ -163,9 +163,9 @@ def test_a_subcommand_that_does_not_exist_is_reported(tmp_path: Path) -> None:
 
 def test_a_flag_after_a_placeholder_argument_is_still_checked(tmp_path: Path) -> None:
     doc = tmp_path / "doc.md"
-    doc.write_text('Wrong: `meiva agents restart <id> -m "x" --overlay harness=codex`.\n')
+    doc.write_text('Wrong: `meiva agents send <id> "x" --overlay harness=codex`.\n')
     assert check_doc(doc, check_doc_references.meiva_flags()) == [
-        (1, "`meiva agents restart --overlay` — no such flag")
+        (1, "`meiva agents send --overlay` — no such flag")
     ]
 
 

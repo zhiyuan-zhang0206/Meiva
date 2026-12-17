@@ -1,4 +1,3 @@
 [uses]
 "test_session.py" = ["child_shell_with_job.py", "child_tty_leader.py"]
 "test_sessions.py" = ["child_shell_with_job.py"]
-"test_survival.py" = ["child_pty_clients.py", "child_shell_with_job.py"]

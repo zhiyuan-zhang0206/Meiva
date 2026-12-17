@@ -6,4 +6,4 @@ Run them with `uv run pytest tests/e2e/visual` after installing the frontend
 dependencies and the Playwright Chromium browser.
 
 The Node gateway process tests live at
-[`gateway/http/tests`](../../gateway/http/tests).
+[`tests/integration/browser_http`](../integration/browser_http).

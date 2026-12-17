@@ -1,14 +1,6 @@
-exports = ["fakes", "process_support.py", "visual"]
+exports = ["fakes"]
 
 [uses]
-"_timeline.py" = ["_credentials.py"]
-"conftest.py" = ["_ports.py", "frontend_build.py", "process_support.py"]
-"frontend_build.py" = ["process_support.py"]
-"visual" = ["_ports.py", "_timeline.py"]
-"_credentials.py" = ["_ports.py"]
-"process_support.py" = ["_credentials.py", "_ports.py", "_truncate.py"]
-"test_reserved_ports.py" = ["_ports.py", "process_support.py", "fakes"]
 "fakes" = ["_ports.py"]
 
 [loads]
-"process_support.py" = ["services/agent_runner"]

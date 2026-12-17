@@ -116,12 +116,12 @@ health-probe plist, restarting the cluster.
 
 **Correct form.** Let the suite's root plugins (`tests/fixtures/env_bootstrap.py`,
 `tests/fixtures/provisioning.py`) redirect `$MEIVA_HOME`, database,
-Redis, registry, ports, and session home. Give the component under test the location
+registry, ports, and session home. Give the component under test the location
 of its durable marker as a parameter (a path under `tmp_path`), rather than inheriting
 worker state. Do not use a
 non-root, session-scoped fixture to mutate process globals. The OS scheduler
 cannot be redirected: keep `MEIVA_OS_JOBS_ENABLED=false`, and never run a
-non-pytest script that imports `gateway.app` from a worktree.
+non-pytest script that imports application modules from a worktree.
 
 **Lintability — lintable now.** The
 [fixture-scope lint](../../../scripts/lint/fixture_scope.py) rejects session-scoped
@@ -238,7 +238,7 @@ count.
 test uses real time or a lattice clock; a new timing constant defines a relation
 outside the lattice.
 
-**Evidence.** [`base/deploy/timing.py`](../../../base/deploy/timing.py) makes `CLOCKS` the
+**Evidence.** `base/deploy/timing.py` makes `CLOCKS` the
 single authority for ordered timing constants, including boot stall, launch
 confirmation, boot budget, and reap grace, as well as `NO_PROGRESS`. In the 2026-07-30 spawn incident, launch confirmation was extended
 without extending its neighbouring reap grace; the required relation existed

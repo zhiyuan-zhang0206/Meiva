@@ -7,23 +7,16 @@ an ensure, start, stop, launchd repair, or session command.
 from __future__ import annotations
 
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from base.clock import Clock
-from base.cluster.machine import MachineIdentityReader
-from base.cluster.record import ClusterRecord
 from base.daemon.health import DaemonProbe
-from base.db import Database
-from base.host.db_authority.api import read_telemetry_token
-from base.host.net.ports import SYSTEM_URL_OPENER, UrlOpener
-from base.host.net.url_secret import names_foreign_host
 from base.host.proc import CommandRunner
 from base.native_process.ownership import OwnedProcess
-from base.telemetry.station_endpoint import StationEndpointConfig
 from services.desktop.browser.probe import probe_browser as _default_probe_browser
 from services.desktop.permissions_helper.launchd_job import LaunchdFacts
 from services.supervision.healthchecks.browser_reach import (
@@ -36,29 +29,18 @@ from services.supervision.healthchecks.browser_reach import (
 from services.supervision.healthchecks.browser_reach import (
     host_probe as _default_host_probe,
 )
-from services.supervision.healthchecks.redis_acl import (
-    RedisPingConnection,
-)
-from services.supervision.healthchecks.redis_acl import (
-    ping as _default_redis_ping,
-)
 from services.supervision.meiva_root_glue.diagnostics import DIAGNOSTIC_TIMEOUT_S, Diagnostic
 
 
 # meiva:note
 # The settings the host diagnostics decide on, read once by the root that builds them
 # (`glue.build_wiring`) and frozen: a probe never reads configuration while it runs. `loki_url` is
-# the local Loki base URL with a wildcard bind already resolved to loopback. The two URLs and the
-# environment can carry credentials, so they stay out of the repr.
+# the local Loki base URL with a wildcard bind already resolved to loopback. The
+# environment can carry credentials, so it stays out of the repr.
 @dataclass(frozen=True)
 class ProbeConfig:
     home: Path
     helper_socket: Path
-    redis_url: str = field(repr=False)
-    db_url: str = field(repr=False)
-    pgbouncer_enabled: bool
-    observability_url: str
-    observability_otlp_port: int
     gateway_health_url: str
     browser_cdp_port: int
     browser_profile: Path
@@ -73,7 +55,7 @@ class ProbeConfig:
 # Each subcommand may spend an even share of what the legs before it left, so a hung leg cannot
 # outlive the check and the legs after it still run and report what they find. The value comes from
 # what the checks measure on a quiet host (brew query 0.7s, venv legs 0.9-1.0s) against what a
-# loaded one costs: the venv import smoke alone imports Meiva, Pydantic, Psycopg and FastAPI, so 5
+# loaded one costs: the venv import smoke alone imports Meiva, Pydantic and FastAPI, so 5
 # seconds of it was already tight on a busy Mac (2026-10-27, task #5656).
 PROBE_DEADLINE_S: float = 18.0
 
@@ -120,95 +102,6 @@ def venv(
     return DaemonProbe.up("root checkout dependency and import checks passed")
 
 
-def redis_acl(
-    *,
-    redis_url: str,
-    connection: RedisPingConnection | None = None,
-) -> DaemonProbe:
-    from base.cluster import ownership
-
-    port = ownership.redis_port_of(redis_url)
-    if port is None:
-        return DaemonProbe.unavailable("no explicit local Redis endpoint")
-
-    def ping() -> DaemonProbe:
-        from redis.exceptions import RedisError
-
-        try:
-            _default_redis_ping(redis_url, connection=connection)
-        except RedisError as exc:
-            return DaemonProbe.down(f"native Redis runtime ACL PING failed: {type(exc).__name__}")
-        return DaemonProbe.up("Redis runtime ACL authenticated and answered PING")
-
-    return ping()
-
-
-def _default_get_record(home: Path) -> ClusterRecord | None:
-    from base.cluster import get_record
-
-    return get_record(home)
-
-
-def _default_pooler_admin_password(home: Path) -> str:
-    from base.host.db_authority.delivery import read_pooler_admin
-
-    return read_pooler_admin(home.resolve()).password
-
-
-def _default_loopback_reachable(port: int, password: str) -> bool:
-    from base.cluster.dataplane import pooler
-
-    return pooler.pgbouncer_listener_reachable(port, password)
-
-
-def _default_public_reachable(port: int, user: str, *, machine: MachineIdentityReader) -> bool:
-    from base.cluster.dataplane import pooler
-
-    return pooler.pgbouncer_public_listener_reachable(port, user, machine=machine)
-
-
-def pgbouncer(
-    *,
-    machine: MachineIdentityReader,
-    home: Path,
-    record: ClusterRecord | None = None,
-    admin_password: str | None = None,
-    loopback: bool | None = None,
-    public: bool | None = None,
-) -> DaemonProbe:
-    from base.host.db_authority.delivery import POOLER_ADMIN
-    from base.host.db_authority.model import AuthorityRefusedError
-
-    resolved_record = _default_get_record(home) if record is None else record
-    if resolved_record is None:
-        return DaemonProbe.unavailable("no registry record for the local pooler")
-    port = resolved_record.ports["pgbouncer"]
-    if admin_password is None:
-        try:
-            resolved_password = _default_pooler_admin_password(home)
-        except AuthorityRefusedError as exc:
-            return DaemonProbe.unavailable(f"no pooler admin credential: {exc}")
-    else:
-        resolved_password = admin_password
-
-    def protocol() -> DaemonProbe:
-        loopback_ok = (
-            _default_loopback_reachable(port, resolved_password) if loopback is None else loopback
-        )
-        public_ok = loopback_ok and (
-            _default_public_reachable(port, POOLER_ADMIN, machine=machine)
-            if public is None
-            else public
-        )
-        if loopback_ok and public_ok:
-            return DaemonProbe.up("native pooler admin console and required listeners answered")
-        return DaemonProbe.down(
-            f"pooler listener failure: loopback={loopback_ok}, public={public_ok}"
-        )
-
-    return protocol()
-
-
 def browser_reach(
     *,
     url: str,
@@ -245,67 +138,6 @@ def browser_reach(
         return DaemonProbe.down(f"browser-specific reachability failure: {detail}")
 
     return protocol()
-
-
-# meiva:note
-# One bounded `SELECT 1` — the dependency signal that closes an open breaker. The
-# 2026-10-18 outage made every machine's agent host exit on a database renewal
-# failure, and once the database answered again nothing brought them back (task
-# #5315); while a breaker is open, one cheap round trip per health round says
-# whether the dependency recovered. A wedged cluster fails the observation, never
-# the process: the probe runner's deadline turns an overdue worker into UNAVAILABLE,
-# and an unobserved database never closes a breaker.
-# meiva:link services/supervision/meiva_root_glue/docs/meiva_root_glue.md
-def database_recovery_probe(database: Callable[[], Database]) -> Callable[[], DaemonProbe]:
-
-    def probe() -> DaemonProbe:
-        import psycopg
-
-        try:
-            with database().connect(autocommit=True) as conn, conn.cursor() as cur:
-                cur.execute("SELECT 1")
-                cur.fetchone()
-        except psycopg.OperationalError as exc:
-            return DaemonProbe.down(f"database unreachable: {type(exc).__name__}")
-        except Exception as exc:
-            return DaemonProbe.unavailable(f"database probe failed: {type(exc).__name__}")
-        return DaemonProbe.up("database answered")
-
-    return probe
-
-
-class StationProbe:
-    """Gateway-only remote protocol observation."""
-
-    def __init__(
-        self,
-        *,
-        database: Callable[[], Database],
-        config: StationEndpointConfig,
-        home: Path,
-        open_url: UrlOpener,
-    ) -> None:
-        from services.wake.heartbeat import station_probe
-
-        self._module = station_probe
-        self._database = database
-        self._config = config
-        self._home = home
-        self._open_url = open_url
-
-    def probe(self) -> DaemonProbe:
-        token = read_telemetry_token(self._home)
-        if token is None:
-            return DaemonProbe.unavailable("station probe lacks its authentication credential")
-        target = self._module.resolve_target(database=self._database, config=self._config)
-        if target is None:
-            return DaemonProbe.unavailable("configured station target could not be resolved")
-        answer = self._module.station_answers(target.url, token=token, open_url=self._open_url)
-        if answer is None:
-            return DaemonProbe.unavailable("station probe lacks its authentication credential")
-        if answer:
-            return DaemonProbe.up("remote station authenticated OTLP request accepted")
-        return DaemonProbe.down("remote station OTLP ingress failed")
 
 
 def lgtm_write_path(*, loki_url: str, clock: Clock) -> DaemonProbe:
@@ -361,8 +193,6 @@ class LokiReport:
 def build_diagnostics(
     requested: set[str],
     *,
-    database: Callable[[], Database],
-    machine: MachineIdentityReader,
     config: ProbeConfig,
     clock: Clock,
     macos: bool,
@@ -408,26 +238,6 @@ def build_diagnostics(
                 report=episode_reporter(),
             )
         )
-    if "gateway" in machine.role():
-        is_remote = names_foreign_host(config.db_url, config.redis_url)
-        if not is_remote:
-            checks.append(Diagnostic("redis-acl", partial(redis_acl, redis_url=config.redis_url)))
-            if config.pgbouncer_enabled:
-                checks.append(
-                    Diagnostic("pgbouncer", partial(pgbouncer, machine=machine, home=config.home))
-                )
-        obs_url = config.observability_url.strip()
-        if obs_url:
-            station = StationProbe(
-                database=database,
-                config=StationEndpointConfig(
-                    observability_url=obs_url,
-                    otlp_port=config.observability_otlp_port,
-                ),
-                home=config.home,
-                open_url=SYSTEM_URL_OPENER,
-            )
-            checks.append(Diagnostic("observatory-station", station.probe))
     if "browser" in requested:
         timeout_s = config.browser_reach_timeout_s
         checks.append(

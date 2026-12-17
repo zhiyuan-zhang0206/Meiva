@@ -381,17 +381,17 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
 
 function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
   const roots = new Map<number, number>();
-  const activeRootByGen = new Map<number, { id: number; endedMs: number | null }>();
+  const activeRootByGen = new Map<number, { id: number; running: boolean; endedMs: number | null }>();
   for (const entry of entries) {
     let rootId = entry.foreground_inbox_id;
     if (rootId === undefined) {
       const prev = activeRootByGen.get(entry.generation);
       const hasNoOwnWork = (entry.work_items?.length ?? 0) === 0;
       if (entry.status === "running" && entry.reply === null) {
-        if (prev?.endedMs === null && hasNoOwnWork) {
+        if (prev?.running === true && hasNoOwnWork) {
           rootId = prev.id;
         } else {
-          activeRootByGen.set(entry.generation, { id: entry.inbox_id, endedMs: null });
+          activeRootByGen.set(entry.generation, { id: entry.inbox_id, running: true, endedMs: null });
           rootId = entry.inbox_id;
         }
       } else {
@@ -406,7 +406,7 @@ function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
         ) {
           rootId = prev.id;
         } else {
-          activeRootByGen.set(entry.generation, { id: entry.inbox_id, endedMs: endMs });
+          activeRootByGen.set(entry.generation, { id: entry.inbox_id, running: false, endedMs: endMs });
           rootId = entry.inbox_id;
         }
       }

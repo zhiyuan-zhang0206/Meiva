@@ -17,7 +17,6 @@ Meiva agent's dependency injection container. `MeivaContext` is a dataclass that
 ## Key Dependencies
 
 - [Agent Graph (LangGraph Execution Graph)](graph.md) — The graph's `ainvoke()` call injects it
-- [Database Layer](../../db/docs/db.md) — Source of ops_pool
 - [LLM Interface](../llm/docs/llm.md) — Source of llm instance
 
 ## Entry Points

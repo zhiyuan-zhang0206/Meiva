@@ -41,8 +41,6 @@ class GateSettings:
     chrome_binary: str
     permissions_helper_enabled: bool
     embeddinggemma: EmbeddingGemmaSettings
-    db_url: str
-    redis_url: str
 
     # meiva:note
     # The reader is required and has no default: a default would let this module read the
@@ -54,8 +52,6 @@ class GateSettings:
             chrome_binary=str(read_field("chrome_binary")),
             permissions_helper_enabled=bool(read_field("permissions_helper_enabled")),
             embeddinggemma=embeddinggemma_settings(read_field),
-            db_url=str(read_field("db_url")),
-            redis_url=str(read_field("redis_url")),
         )
 
 

@@ -150,11 +150,11 @@ Evidence: [`docs/postmortems/0006`](../postmortems/0006-an-editable-install-is-a
 If a single operational act — restarting a service, dropping a database, clearing
 a cache — can take out every tenant, the tenants were never isolated; they were
 co-located under a rule someone had to keep. Discriminators held correct by
-configuration (a database name, a logical-DB index, a channel prefix, an ACL user)
+configuration (a database name, a key prefix, a channel prefix, an ACL user)
 are that rule wearing a schema. Prefer the structural version: a separate
 instance under a separate home, so the blast radius is set by what the thing *is*
-rather than by how carefully the operator aimed. This is why every Meiva cluster
-owns its own Postgres and Redis.
+rather than by how carefully the operator aimed. This is why every Meiva host
+owns its own SQLite files under its own home.
 Evidence: [`docs/postmortems/0004`](../postmortems/0004-isolation-one-command-can-undo.md).
 
 ### An operation over "all X" covers the X that existed when it ran
@@ -166,11 +166,11 @@ it runs reveals the gap: every member is covered, the test passes, the operator
 sees the right thing. The gap opens when a member joins later, and by then the
 operation is long finished and nobody is watching the join.
 
-`GRANT SELECT ON ALL TABLES IN SCHEMA public` is close to a perfect specimen,
+A SQL `GRANT ... ON ALL TABLES` is close to a perfect specimen,
 because "ALL TABLES" actively reads as a standing rule while meaning *all tables
-that exist this instant* — Postgres expands it into per-object entries at
+that exist this instant* — the server expands it into per-object entries at
 execution time and nothing carries forward. Prefer the platform's standing form
-where one exists (`ALTER DEFAULT PRIVILEGES`), and note it needs a partner: a
+where one exists (a default-privileges rule), and note it needs a partner: a
 standing rule is not retroactive, so the one-time operation still has to be re-run
 once to cover the members already there. Where no standing form exists, re-run at
 the moment the population changes — not on a timer, and not on every start, which
@@ -203,7 +203,7 @@ records the original `no_db` / `dead_db` fixture failure.
 ### A real-infrastructure suite fails open
 
 A mocked suite fails closed: an unmocked call blows up. A suite that provisions
-real infrastructure — as Meiva's does, a throwaway Postgres per session — fails
+real infrastructure — as Meiva's does, a throwaway SQLite home per test — fails
 *open*: an unmocked call succeeds against an empty table, and "it returned
 nothing" is not "it could not reach the database". Reason about absence
 explicitly; the environment will not do it for you.
@@ -295,15 +295,15 @@ overlap with the next cluster's block, and a duplicate legacy port.
 
 A check whose code path shares nothing with the path that breaks will keep
 answering 200 while the system is down — and its greenness is then actively
-harmful, because it is the thing people consult before believing the alarm. The
-gateway's HTTP health does not authenticate to Redis, so it certified a healthy
+harmful, because it is the thing people consult before believing the alarm. An
+HTTP health route that never touched the event bus certified a healthy
 cluster for the fifteen minutes every agent on it was dead. Make a check exercise
 the dependency it vouches for, or scope its claim down to what it actually
 touches.
 Evidence: [`docs/postmortems/0004`](../postmortems/0004-isolation-one-command-can-undo.md).
 
 Enforced form (audited 2026-08-21, issue #192): a check qualifies when it
-either imports the subsystem it certifies (`redis_acl` PINGs via redis-py) or
+either imports the subsystem it certifies (a store check that opens the database and reads a row) or
 probes the certified surface end-to-end — a real RPC against the serving
 endpoint, a protocol ping the daemon must answer. A **port-open-only probe is
 the failure shape**: it stays green while the thing behind the port is
@@ -359,7 +359,7 @@ Evidence: [`docs/postmortems/0004`](../postmortems/0004-isolation-one-command-ca
 ### A secret you must inspect is a secret you must not print
 
 When the thing being inspected *is* the credential file — `unit.json`, `.env`, `manifests.json`, a
-pgbouncer `userlist` — report coordinates and shape, not bytes:
+credentials `userlist` file — report coordinates and shape, not bytes:
 
 - identify an occurrence by `sha256` prefix and byte offset, and compare occurrences by those;
 - ask a JSON file for its key list (`jq 'keys'`) instead of its contents;

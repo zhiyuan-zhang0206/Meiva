@@ -222,8 +222,8 @@ async def test_checkpoint_receipt_and_staged_pending_writes_roll_back_together(
         latest = read_native_checkpoint(conn, thread_id=_THREAD)
         assert latest is not None and latest.checkpoint["id"] == first["id"]
         assert not latest.pending_writes
-        assert object_of(conn.execute("SELECT count(*) FROM receipt_evidence").fetchone) == (0,)
-        assert object_of(conn.execute("SELECT count(*) FROM native_checkpoint_blobs").fetchone) == (
+        assert object_of(conn.execute("SELECT count() FROM receipt_evidence").fetchone) == (0,)
+        assert object_of(conn.execute("SELECT count() FROM native_checkpoint_blobs").fetchone) == (
             0,
         )
     recovered = _saver(database, settle=_record_receipt, incarnation=_ORIGINAL)
@@ -271,7 +271,7 @@ async def test_early_start_writes_commit_with_their_input_checkpoint(tmp_path: P
         await saver.aput_writes(target, writes, "ordinary-step")
     await saver.aput_writes(target, writes, "start", f"~__pregel_pull, {START}")
     with read_transaction(database, timeout_s=1) as conn:
-        assert conn.execute("SELECT count(*) FROM native_checkpoint_writes").fetchone() == (0,)
+        assert conn.execute("SELECT count() FROM native_checkpoint_writes").fetchone() == (0,)
     with pytest.raises(ValueError, match="require their input checkpoint"):
         _ = await saver.aput(source, first, _METADATA, {})
     committed = await saver.aput(source, first, {**_METADATA, "source": "input"}, {})

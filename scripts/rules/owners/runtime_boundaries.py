@@ -11,8 +11,7 @@ from meizel.api import Fact, lint_common
 _CLAIM = "agent/graph/claim/"
 _EXTERNAL = "agent/runtime/external/"
 _CONTROL = "agent/runtime/control/"
-_EXTERNAL_DRIVER = "services/agent_runner/agent_host/lifecycle/external_driver.py"
-_EXTERNAL_EXECUTION = (_EXTERNAL, _CONTROL, "agent/preparation/", _EXTERNAL_DRIVER)
+_EXTERNAL_EXECUTION = (_EXTERNAL, _CONTROL, "agent/preparation/")
 _FOREGROUND = (_CLAIM, _EXTERNAL)
 _ADMISSION = "gateway/message_admission/"
 _HISTORY = "base/agents/history/"
@@ -24,14 +23,6 @@ _LEDGER = "base/db/usage_ledger.py"
 _TIMELINE = frozenset({_HISTORY + "timeline.py", _HISTORY + "timeline_item.py"})
 _RECORD_LOCATION = frozenset({"record_location", "session_file", "unreadable_file"})
 _PROJECTION_EVENTS = frozenset({"InboundCommitted"})
-
-
-_NATIVE_SETTLEMENT = "agent/db/native_settlement.py"
-_NATIVE_SETTLEMENT_CALLERS = {
-    "agent/db/__init__.py": ("NATIVE_CLAIM_LEASE",),
-    "agent/startup/__init__.py": ("recover_native_attempts",),
-    "agent/runtime/native/seal.py": ("apply_checkpoint_seal",),
-}
 
 
 def _claim_projection(fact: Fact) -> bool:
@@ -79,12 +70,10 @@ def _direct_usage(fact: Fact) -> bool:
 
 
 def _execution_boundary(fact: Fact) -> str | None:
-    if fact.dst == _NATIVE_SETTLEMENT and _NATIVE_SETTLEMENT_CALLERS.get(fact.src) != fact.names:
-        return "use the Native reservation, recovery or saver entry at its owning boundary"
     if fact.src.startswith("agent/graph/") and fact.dst.startswith(_EXTERNAL):
         return "keep the native graph independent of external harness execution"
     if fact.src.startswith(_EXTERNAL_EXECUTION) and (
-        fact.dst.startswith(("agent/graph/", "agent/startup/", "agent/runtime/native/"))
+        fact.dst.startswith(("agent/graph/", "agent/runtime/native/"))
         or fact.dst in {"agent/state.py", "agent/checkpoint.py"}
     ):
         return (
@@ -294,29 +283,9 @@ def _sql_token(match: re.Match[str]) -> str:
     return "quoted_identifier"
 
 
-def _sql_names(tree: ast.Module, symbol: str) -> set[str]:
-    nodes = tuple(ast.walk(tree))
-    modules = {"sql", "psycopg.sql"} | _names_from(nodes, "psycopg", "sql")
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            modules.update(
-                alias.asname or alias.name for alias in node.names if alias.name == "psycopg.sql"
-            )
-            modules.update(
-                f"{alias.asname}.sql"
-                for alias in node.names
-                if alias.name == "psycopg" and alias.asname
-            )
-    return {f"{module}.{symbol}" for module in modules} | _names_from(nodes, "psycopg.sql", symbol)
-
-
 class _SQLExpressions:
-    def __init__(self, tree: ast.Module) -> None:
-        self.constructors = {
-            name: symbol
-            for symbol in ("SQL", "Identifier", "Composed")
-            for name in _sql_names(tree, symbol)
-        }
+    def __init__(self) -> None:
+        self.constructors: dict[str, str] = {}
 
     def render(self, node: ast.expr, bindings: _Bindings) -> str | None:
         value = _bound_value(node, bindings)
@@ -419,7 +388,7 @@ def _sql_sites(tree: ast.Module, pattern: re.Pattern[str]) -> list[int]:
         for node in ast.walk(tree)
     ):
         return []
-    expressions = _SQLExpressions(tree)
+    expressions = _SQLExpressions()
     lines: set[int] = set()
     for node, bindings in _scoped_nodes(tree, {}):
         if isinstance(node, (ast.Call, ast.BinOp)) and (

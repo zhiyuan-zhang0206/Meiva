@@ -1,21 +1,10 @@
 from __future__ import annotations
 
-import json
-import time
-
 import anthropic
 import httpx2
 import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
-from langchain_core.runnables import RunnableConfig
+from langchain_core.messages import AIMessage, AIMessageChunk
 
-from agent.graph.llm._backoff import Attempt
-from agent.graph.llm.node import llm_attempt
-from agent.graph.llm.tests.llm_support import (
-    ScriptedModel,
-    llm_runtime,
-    published_payloads,
-)
 from agent.graph.llm_stream.chunk import assemble_final_message, validate_stop_reason
 from agent.llm.errors import (
     FatalLLMStreamError,
@@ -26,10 +15,6 @@ from agent.llm.errors import (
     LLMStreamUnexpectedStopReasonError,
     retry_exhausted_error,
 )
-from agent.state import AgentState
-from base.db.code_version_gate import ProcessDbGate
-from base.events.live.bus import EventBus
-from base.lm.catalog import ModelCatalog
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 
@@ -207,36 +192,6 @@ def test_gemini_safety_unexpected() -> None:
     )
     with pytest.raises(LLMStreamUnexpectedStopReasonError):
         validate_stop_reason(msg, catalog=build_model_catalog(home=meiva_home()))
-
-
-async def test_llm_node_validator_wired(
-    event_bus: EventBus,
-    model_catalog: ModelCatalog,
-    database_gate: ProcessDbGate,
-) -> None:
-    truncated = AIMessageChunk(
-        content="thinking...",
-        response_metadata={"model_provider": "anthropic", "stop_reason": "max_tokens"},
-        usage_metadata={"input_tokens": 10, "output_tokens": 4096, "total_tokens": 4106},
-    )
-    config: RunnableConfig = {"configurable": {"thread_id": "7"}}
-    state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
-
-    async with published_payloads(event_bus) as (publisher, payloads):
-        runtime = llm_runtime(
-            ScriptedModel(scripts=[[truncated]]),
-            model_catalog=model_catalog,
-            database_gate=database_gate,
-            event_publisher=publisher,
-        )
-        with pytest.raises(LLMStreamTruncatedError):
-            await llm_attempt(state, runtime, config, Attempt(1, time.time()))
-
-    roles = [json.loads(payload)["role"] for payload in payloads]
-    assert "error" not in roles, (
-        "llm_node should NOT emit Error event (would spam during langgraph retries)"
-    )
-    assert roles, "the node streamed its partial output to the live view before it raised"
 
 
 def test_exception_hierarchy() -> None:

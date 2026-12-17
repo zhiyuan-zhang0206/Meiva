@@ -7,13 +7,3 @@
     "test_meiva_root_stop_window.py",
     "test_root_work_ownership.py",
 ]
-"services.backup.artifact.tests.passphrase" = [
-    "daemon/test_meiva_root_daemon.py",
-    "test_meiva_root_health.py",
-    "test_meiva_root_ipc.py",
-    "test_meiva_root_probes.py",
-    "test_meiva_root_stop_window.py",
-    "test_meiva_root_wiring.py",
-    "test_root_work_ownership.py",
-    "test_meiva_root_supervisor_reaping.py",
-]

@@ -79,7 +79,7 @@ def test_root_environment_regions_do_not_admit_independent_projects() -> None:
 APPROVED_PATCH_SITES = {
     "cli/tests/bootstrap/child_main_dispatch.py": 2,
     "tests/e2e/fakes/child_budget_writer.py": 2,
-    "tests/fixtures/guards.py": 7,
+    "tests/fixtures/guards.py": 5,
     "ui/web/tests/vitest.setup.ts": 1,
 }
 
@@ -123,9 +123,9 @@ def test_no_rule_code_holds_an_exemption_of_its_own() -> None:
 # new allowance cannot arrive inside a change that looks local. Bump a number only with its entry.
 def test_repo_policy_allowance_counts_are_pinned() -> None:
     policy = allowances.load(open_repository(ROOT))
-    assert len(policy.external) == 31
-    assert len(policy.dynamic_attrs) == 30
-    assert len(policy.loads) == 19
+    assert len(policy.external) == 27
+    assert len(policy.dynamic_attrs) == 29
+    assert len(policy.loads) == 16
 
 
 # meiva:note

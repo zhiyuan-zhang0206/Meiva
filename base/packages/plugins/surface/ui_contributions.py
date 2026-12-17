@@ -1,9 +1,8 @@
 # meiva:link future/frontend-plugin-contributions.md
 # meiva:note
-# `contributions.ui` — the declarative status-card schema (`stats` and `statsFace`).
+# `contributions.ui` — the declarative status-card schema (`stats`).
 # A status card is a declaration (identity and label); its value is runtime data
-# the plugin writes through `base/packages/plugins/surface/stats.py`, never part
-# of the manifest.
+# keyed by `(plugin, id)`, never part of the manifest.
 
 from __future__ import annotations
 
@@ -12,7 +11,7 @@ import re
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 # Contribution types supported under `contributions.ui`.
-UI_KEYS = ("stats", "statsFace")
+UI_KEYS = ("stats",)
 
 # meiva:note
 # A status card id. The strict spelling matters because the id is the
@@ -21,8 +20,6 @@ UI_KEYS = ("stats", "statsFace")
 # instead of an error.
 # meiva:link future/frontend-plugin-contributions.md
 _STAT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-
-_STATS_FACE_RE = re.compile(r"^[A-Za-z0-9._~-]+\.py$")
 
 
 def _entry_fields(
@@ -115,17 +112,5 @@ def validate_ui_contributions(value: object, errors: list[str]) -> dict[str, obj
                 f"contributions.ui: unknown contribution type {key!r} (one of {', '.join(UI_KEYS)})"
             )
             continue
-        if key == "stats":
-            parsed[key] = _validate_stats(raw, errors)
-        elif (
-            not isinstance(raw, str)
-            or raw.startswith(".")
-            or "/" in raw
-            or not _STATS_FACE_RE.match(raw)
-        ):
-            errors.append(
-                "contributions.ui.statsFace must be a relative Python filename matching ^[A-Za-z0-9._~-]+\\.py$"
-            )
-        else:
-            parsed[key] = raw
+        parsed[key] = _validate_stats(raw, errors)
     return parsed

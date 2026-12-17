@@ -30,5 +30,3 @@ exports = ["attach", "call.py", "catalog", "compat", "content.py", "context_budg
 
 [external]
 "factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
-
-[debt.ambient-read]

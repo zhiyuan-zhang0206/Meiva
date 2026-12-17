@@ -25,9 +25,8 @@ release while unavailable here.
 
 ## Switching on restart and fork rules
 
-An agent's harness can be switched bidirectionally (`meiva` <-> external, or between external harnesses) on restart:
-`meiva agents restart <id> --message <handoff> --config <json>`. Name the
-target harness, model, and effort in the JSON overlay.
+An agent's harness can be switched bidirectionally (`meiva` <-> external, or between external harnesses) on restart.
+Name the target harness, model, and effort in the restart's config overlay.
 The agent must be idle, and a mandatory `message` explaining the switch is required.
 
 For a switch requested during the target agent's own turn, save a handoff and

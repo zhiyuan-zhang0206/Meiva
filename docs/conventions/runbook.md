@@ -2,14 +2,14 @@
 
 ## Clusters, units, prod, and dev clone paths
 
-Current topology and authority have component owners:
+Current topology and authority have component authorities:
 
-| Topic | Owner |
+| Topic | Authority |
 |---|---|
-| Native PostgreSQL custody and admin authority | [PostgreSQL owner](../../base/cluster/docs/postgres.md) |
-| Runtime DB/API delivery and remote runner bootstrap | [Authority wiring](../../base/cluster/authority/docs/wiring.md) |
-| Sealed unit bundle exposure and compromise boundary | [Unit bundle](../../base/host/db_authority/docs/unit-bundle.md) |
-| Agent checkpoint persistence and crash replay | [Agent startup](../../agent/startup/docs/startup.md) |
+| Host state: `state/host.db` and one `state/agents/<uuid>/agent.db` per agent (SQLite, WAL) | [Peer-owned runners and per-agent storage](../future/runner-local-authority.md) |
+| Peer reachability and credentials across the four-Mac tailnet | [Reachability and credentials](data/reachability-and-credentials.md) |
+| Backup and recovery of the SQLite databases | [Disaster recovery](data/disaster-recovery.md) |
+| Agent checkpoint persistence and crash replay | [Agent Runtime](../../agent/docs/agent-runtime/agent-runtime.md) |
 
 The legacy cluster lifecycle CLI that initialized and started homes was retired.
 Hosts are deployed by the agent-host deployer
@@ -20,22 +20,21 @@ installation sequence.
 
 Checkpoint schema admission belongs to [agent infrastructure](../../agent/docs/infra.md).
 For an upstream checkpoint dependency change, follow the
-[checkpoint migration rule](../../db/docs/migrations.md#checkpoint-dependency-upgrades).
-The interval's replay contract belongs to the agent startup owner above; its
+checkpoint migration rule.
+The interval's replay contract belongs to the agent startup authority above; its
 operator verification and rollback protocol remains
 [checkpoint interval canary](agents/checkpoint-interval-canary.md).
 
-Remote runners receive class DB/API credentials through a sealed bundle, not
-the gateway's human secret. Guard the bundle and transport key as credentials;
-use the unit-bundle owner to identify everything a compromise exposes, then
-follow [manual rotation after a credential leak](#manual-rotation-after-a-credential-leak).
-A generation is not automatically replaced on compromise; do not infer a
+Peers authenticate with Ed25519 signatures and the operator's CLI and UI with a
+bearer token ([reachability and credentials](data/reachability-and-credentials.md)).
+After a credential leak follow
+[credential rotation](#credential-rotation).
+A peer's enrolment is not automatically replaced on compromise; do not infer a
 rotation procedure from an older design.
 
-Application services belong to one root per home, while persistent PTYs and
-native data-plane resources have separate custody; see
-[root-owned lifecycle](#root-owned-application-lifecycle).
-CI provisions a separate isolated native test surface; neither tests nor build
+Application services belong to one root per home, while persistent PTYs have
+separate custody; see [root-owned lifecycle](#root-owned-application-lifecycle).
+CI provisions a separate isolated test surface; neither tests nor build
 tooling may target a production home. See [CI](#ci-continuous-integration).
 
 prod runtime and dev workspace are split at the filesystem level:
@@ -69,13 +68,12 @@ from the affected stable checkout, then recheck both editable records before
 removing a worktree. [Development setup](dev-setup.md#development-in-a-worktree)
 owns environment isolation and dependency commands.
 
-Runtime facts needed to choose the checkout and operation have component owners:
+Runtime facts needed to choose the checkout and operation have component authorities:
 
-| Question | Current owner |
+| Question | Current authority |
 |---|---|
 | Which home a CLI may operate, and which checkout may operate it | [Paths](../../base/paths/docs/paths.md) |
 | Which checkout supplies the CLI and Python installation | [Python installation](../../cli/docs/python-install.md) |
-| Database roles and credential delivery | [Authority](../../base/cluster/authority/docs/authority.md), [wiring](../../base/cluster/authority/docs/wiring.md), [unit bundle exposure](../../base/host/db_authority/docs/unit-bundle.md) |
 | External agent skill ownership and update | [Package commands](../../cli/commands/extensions/packages/docs/packages.md) |
 | Schedule source, provisioning and stored-script verification | [Schedules](../../schedules/README.md) |
 
@@ -100,14 +98,11 @@ nodes of the packages that own the code:
 | machine name, capability set, `machines` table, spawn-target 400 invariant | `base/cluster/machine/docs/machine.md` |
 | which services each capability contributes | `services/docs/services.md` |
 
-Three operational consequences worth stating here:
+Two operational consequences worth stating here:
 
-- **Install external packages on an agent-runner, not a gateway.** Skills and
-  MCP servers are consumed inside the agent process, and agents only run on
-  runner units — a package dropped into a gateway-only host is never scanned.
 - **Installs are per machine.** To install somewhere else, spawn an agent there
   (`meiva.agents.spawn(machine=...)`); nothing is pushed from the cluster.
-- Per-host inventory (private-network addresses, public IPs, SSH key paths) is
+- Per-host inventory (tailnet addresses, SSH key paths) is
   operator-specific and belongs in your own deployment notes, not here.
 
 ## Long-running processes: one service per session
@@ -140,28 +135,12 @@ for the optional HTTPS/HTTP2 entries (`MEIVA_BROWSER_ORIGINS`, one or several), 
 
 ### Backup and recovery posture
 
-The recovery points are the daily encrypted logical dumps (`pg-backup`, due at
-`MEIVA_BACKUP_HOUR` cluster time, the newest `MEIVA_BACKUP_KEEP` kept in
-`$MEIVA_HOME/backups/db/`), proved by the weekly isolated logical restore drill.
-They are the only Postgres backup and they stay on the machine: there is no
-off-site copy and no point-in-time recovery
-(`docs/decisions/data/database/2026-11-12-no-offsite-postgres-backup.md`); this
-deployment's operator schedules copies to other cluster machines outside Meiva
-(`docs/decisions/data/database/2026-12-10-operator-offsite-copy-of-pg-dump.md`). Never state a
-recovery point newer than the last published dump unless the latest drill has passed.
-
-Scheduled dumps and logical restore drills use separate private scratch roots
-under `$MEIVA_HOME/backups/operations/`. Workers run outside the scheduler event
-loop. Cancellation asks a worker to unwind its cleanup, then bounds stop of the
-known child/group. A zero exit and validated artifact are required before
-atomic publication; a failed or cancelled run does not advance success markers.
-Plaintext and secret staging are removed by normal worker/controller cleanup.
-If cleanup fails, the error names the private staging path for investigation.
-There is no durable operation custody, quarantine, blocked kind or retirement
-command. Independent scratch allows the next scheduled operation to proceed;
-old directories are not adopted as process authority or silently deleted.
-A temporary Postgres uses its native shutdown; failures preserve PGDATA for
-investigation. No full-family disappearance census is performed.
+Recovery rests on SQLite copies of `state/host.db` and each `state/agents/<uuid>/agent.db`:
+the pre-activation backup `host activate` takes, plus operator-made online-backup
+copies kept on other cluster Macs. There is no automated backup schedule, no
+off-site copy managed by Meiva, and no point-in-time recovery. Never state a
+recovery point newer than the last copy that passed a scratch restore. See
+[disaster recovery](data/disaster-recovery.md).
 
 Application service commands, admitted PATH and process ancestry belong to
 [root supervision](../../services/supervision/meiva_root/docs/meiva_root.md).
@@ -199,21 +178,18 @@ See [component operations](../../services/desktop/browser/docs/operations.md).
 
 ### Deployment footprint & memory
 
-Meiva retains a native Postgres/Redis data plane, LangGraph checkpoints, and a
-Next.js frontend. One agent-host daemon shares process-wide infrastructure
-while per-agent model/runtime caches remain bounded.
+Meiva keeps its state in SQLite (WAL) files, with LangGraph checkpoints in each
+agent's `agent.db`, and a Next.js frontend. One agent-host daemon shares process-wide
+infrastructure while per-agent model/runtime caches remain bounded.
 
 - **Agent host** runs local agents as asyncio tasks with a concurrency limit.
   An idle identity has no active task. Model objects may remain in the bounded
   cache; eviction does not delete identity or checkpoint state. Disposable
   execution children and persistent PTY shells have separate resource costs.
   There is no runner-mode toggle or individual agent process to maintain.
-- **Per-cluster data plane is sized to be noise, not a multiplier** — every
-  cluster (including each dev worktree) runs its own Postgres + Redis instance
-  for isolation, but each instance costs only ~100-150MB RAM (`shared_buffers`
-  tuned down + Redis ~5MB) — roughly one agent's own resident cost, not a
-  per-cluster tax that compounds with fleet size.
-  [`future/infra/data/embedded-per-cluster-data-plane.md`](../../future/infra/data/embedded-per-cluster-data-plane.md).
+- **No database server to size** — every host (and each dev worktree) opens its own
+  SQLite files in-process, so the data plane adds no daemon and no per-cluster
+  memory tax that compounds with fleet size.
 - **Shared browser, not one Chrome per agent** — the `browser` /
   `browser-mcp` services above own ONE headed Chrome + ONE
   `chrome-devtools-mcp` upstream, multiplexed to every agent over a Unix
@@ -225,52 +201,12 @@ while per-agent model/runtime caches remain bounded.
   server: each server connection opens only on that tool's first call, and the
   tool schema itself is cached on disk for 24h so repeat discovery costs no
   round trip. [`docs/mcps/mcps.md`](../mcps/mcps.md).
-- **Fixed, small per-agent connection budget** — 2 pooled Postgres
-  connections (shared with the LangGraph checkpoint saver) + one Redis
-  subscription per agent, with pgbouncer transaction pooling in front of the
-  cluster's Postgres so the connection count does not scale 1:1 with fleet
-  size (hosted mode replaces per-agent pools with one bounded workload pool and
-  one fixed four-connection control pool for the runner).
-  [`agent/db/docs/db.md`](../../agent/db/docs/db.md).
+- **Small per-agent connection budget** — each agent opens its own `agent.db` with a
+  bounded number of SQLite connections, written through the agent host as the sole
+  writer, so no connection pooler or network database sits in the path.
 
 None of this claims memory stops mattering — it is the honest current floor.
 The next limit is the rate and cost of model turns driven by actual work.
-
-### Heavy ad-hoc jobs on a data-plane host
-
-One ad-hoc job can take the whole host down. On 2026-10-18 11:27 CST an SSH
-login from a runner started a Python job on the gateway host; by 11:48 it held
-27.9 GB `anon-rss` inside its own login-session scope, the kernel entered global
-OOM and killed it — after the host had already spent ~18 minutes with Postgres
-writes stalled and every agent host on the fleet crashing. The kernel was out of
-memory, not the job's cgroup: nothing confined it.
-
-Run anything that may exceed a couple of GB in its own transient scope with a
-cap, so a runaway failure lands on that job instead of the host:
-
-```bash
-systemd-run --user --scope -p MemoryMax=12G -- python heavy_job.py
-```
-
-- **Never cap a scope that already holds the data plane or the root
-  supervisor.** Both currently live in login-session scopes (`session-19017.scope`
-  owns the postmaster, `session-19501.scope` owns `meiva_root`); a `MemoryMax`
-  there caps the cluster itself. That structural hazard is tracked in task
-  #5351 — separating the data plane from the desktop (and re-parenting these
-  services out of session scopes) is the fix, not a tighter cap.
-- A backend-side timeout cannot rescue this shape: `statement_timeout` and
-  `transaction_timeout` are checked by a backend that is not being scheduled.
-  The restore budget of task #5303 covers backend-visible waits; when the backend
-  never answers at all, both restores abandon the borrow at their client
-  deadline (`db_pool_restore_client_deadline_seconds`) by shutting the
-  connection's socket down, instead of waiting it out.
-- `scripts/host_ops/host_memory_sample.py` samples the kernel pressure file, the
-  slice's `memory.events` counters and the largest descendant units with their
-  limits. On a host where it is installed as the operator unit
-  `com.meiva.host-memory-sample.timer` it appends one JSON line per minute to
-  `$MEIVA_HOME/logs/host-memory.jsonl`; read that before choosing a cap. It
-  reads the cgroup tree only and raises no alert: an alarm needs a baseline
-  first.
 
 ### Start / check / restart
 
@@ -300,89 +236,39 @@ cancel, compact or restart receipts may remain held and require inspection.
 
 ## Private-network deployment (phone / multi-device access)
 
-The gateway binds all interfaces on the **gateway host** (both address
-families); the Next.js app binds loopback only and is reachable **only through
-the fleet UI gate** — the root-owned entry on `:3000`, which itself binds all
-interfaces and proxies the app (`services/entrypoints/gate`). Any private-network device
-(laptop, phone, other agent-runners) hits them directly at the gateway's
-private-network address — gateway on `:8000`, UI entry on `:3000`. The exact
-host is whichever node holds the gateway role (a single-box deployment's only
-host). The access model below is the authoritative description of ports and
-trust boundary.
+Each host serves its API on `:8280`; the Next.js app binds loopback only and is
+reachable **only through the fleet UI gate** — the root-owned entry on `:3000`,
+which itself binds all interfaces and proxies the app (`services/entrypoints/gate`).
+Any device on the tailnet (the four Macs, a phone) reaches them at the host's
+tailnet address. The access model below is the authoritative description of ports
+and trust boundary.
 
-### Access model — private-network reachability + always-on cluster-secret auth
+### Access model — tailnet reachability + authenticated peers
 
-The cluster runs entirely on one private network — gateway,
-agent-runners, and the user's own devices (laptop, phone) are **one trust
-group**. The gateway is reachable **only** over the private network — there is
-no public ingress, the gateway host has no public IP (and the earlier
-Cloudflare Tunnel was retired) — but reachability is not trust: every
-authenticated route requires a bearer or a session cookie (browser login: the web
-login password or a one-time ticket). A
-human or operator presents the cluster secret (`MEIVA_CLUSTER_SECRET`, gateway
-only); services, agents and remote units present their write generation's
-machine API token (`MEIVA_API_TOKEN`: the gateway admits the active
-generation's, a unit's `/ops` its own generation's). See
-[`docs/decisions/runtime/updates/release/2026-06-11-multihost-deployment.md`](../decisions/runtime/updates/release/2026-06-11-multihost-deployment.md)
-(explicitly flags its own §4/§5/§9 "no auth" description as superseded history)
-and [`Credential rotation`](#credential-rotation) below for the bearer and
-data-plane procedures. The user opens the UI / API at the gateway's private-network
-address (on a VPN overlay, prefer its DNS name over a raw
-`100.x`-style IP where the overlay offers one — IPv6-only carrier networks
-NAT64-synthesize IPv4 literals and the request never enters the tunnel):
+The cluster is a trusted personal group of four Macs on one Tailscale tailnet
+(`macbook-air`, `macmini`, `company-air`, `company-mini`); the hosts and the user's
+own devices (laptop, phone) are **one trust group**. There is no public ingress —
+but reachability is not trust: peers authenticate with Ed25519 signatures and every
+operator route requires a bearer token
+([reachability and credentials](data/reachability-and-credentials.md)). The user
+opens the UI / API at a host's tailnet DNS name (prefer it over a raw `100.x` IP:
+IPv6-only carrier networks NAT64-synthesize IPv4 literals and the request never
+enters the tunnel):
 
-- `http://<gateway-host>:8000` — gateway (API + SSE)
-- `http://<gateway-host>:3000` — frontend
+- `http://<host>:8280` — host API
+- `http://<host>:3000` — frontend
 
-The frontend resolves the gateway as `${location.hostname}:8000` (frontend
-`:3000` and gateway `:8000` are co-located on the gateway host, different
-ports). Gateway CORS accepts exact origins only. An empty
-`MEIVA_GATEWAY_CORS_ALLOWED_ORIGINS` derives localhost, `127.0.0.1`, and the
-configured gateway host at the frontend entry port, plus localhost and
-`127.0.0.1` at the cluster's reserved app port (`MEIVA_APP_PORT`, loopback-only
-like the Next.js bind), plus every `MEIVA_BROWSER_ORIGINS` entry; set the variable to a comma-separated list to replace
-that derived allowlist. Cookie-authenticated
-state changes also reject a present, non-allowlisted `Origin`. On a host where
-another service holds the gateway port, set
-`MEIVA_GATEWAY_PORT` plus the matching
-`MEIVA_GATEWAY_HEALTH_URL=http://localhost:<port>/api/health`
-(two-var contract). A pure agent-runner
-derives this health URL from the reachable `MEIVA_GATEWAY_URL` written by
-runner first start unless the host sets an explicit health URL override.
-
-### Transport encryption
-
-A cluster that serves the gateway or ops server on a non-loopback
-address MUST declare `MEIVA_TRANSPORT_ENCRYPTION`; every start checks the
-declaration and refuses to start when it is empty or unsupported. The accepted
-modes are:
-
-- `tls` — TLS terminates at an endpoint immediately in front of each gateway or
-  ops listener. The built-in listeners receive the decrypted connection; this
-  declaration records the deployment boundary and does not configure certificates.
-- `mtls` — mutual TLS authenticates both ends of each protected connection before
-  traffic reaches the gateway or ops listener.
-- `overlay` — an encrypted private overlay network carries the complete path
-  between the gateway, agent-runners, and client devices.
-
-Set the declaration in the cluster configuration before exposing an
-listener. An empty declaration is valid only while every listener remains on
-loopback.
+The tailnet's WireGuard encryption carries every cross-host path, so there is no
+separate transport-encryption declaration. Cookie-authenticated state changes
+reject a present, non-allowlisted `Origin`; `MEIVA_BROWSER_ORIGINS` adds browser
+origins.
 
 ## Credential rotation
 
-`MEIVA_CLUSTER_SECRET` is the gateway's human bearer (API, one-time login tickets; not the web
-login password); no remote unit holds it, and machine API tokens rotate with every write
-generation. The rotation scripts for it and for the Redis credentials were retired with the
-PostgreSQL / Redis data plane; see
-[Data-plane credential split](data/data-plane-secret-split.md#credential-rotation).
-The logical-backup passphrase `$MEIVA_HOME/backups/logical-backup.passphrase` never changes
-with the secret: a gateway home's birth mints and pins it; a home born earlier carries
-`sha256(secret)`, pinned once, so every earlier logical backup keeps decrypting.
-**The pinned file is backup-critical material**: nothing re-derives it, and losing it
-makes every logical backup of the home unreadable; escrow a copy with the gateway's
-backup keys ([decision](../decisions/data/backup/2026-09-28-backup-passphrase-minted-at-birth.md),
-[passphrase](../../services/backup/artifact/docs/passphrase.md)).
+Operator bearer tokens live in the host's private token file; rotate one by writing a new random
+value (at least 32 bytes, mode `0600`) and restarting the host. A leaked host or operator key
+is revoked through signed membership and re-enrolled (see
+[reachability and credentials](data/reachability-and-credentials.md)).
 
 **Provider API key rotation** — mint the new key in each console, then set it in
 the home's `$MEIVA_HOME/.env`. Each process reads that file when it boots, so a
@@ -453,12 +339,11 @@ roster `machine_name`; `host` remains the OS hostname for physical diagnosis.
 
 | Axis | Read | Alert |
 |---|---|---|
-| LLM / gateway / turn latency p95-p99 | Grafana `meiva-ops-main`, Prometheus `meiva_*` histograms | R4 (LLM p95) |
+| LLM / API / turn latency p95-p99 | Grafana `meiva-ops-main`, Prometheus `meiva_*` histograms | R4 (LLM p95) |
 | Error and warning volume | Loki event stream | R1, R6 |
 | Delivery and event-pipeline health | Loki | R2, R5 |
-| Host CPU / memory / load | Grafana `meiva-ops-main` ("Host & data plane" section), `job="meiva-infra"` | R8, R9 |
+| Host CPU / memory / load | Grafana `meiva-ops-main` ("Host" section), `job="meiva-infra"` | R8, R9 |
 | Per-volume disk | same, `system_filesystem_utilization_ratio` | R10 (and R7, its trace-recording consequence) |
-| Data-plane saturation | same, `postgresql_*` / `redis_*` | R11, R12 |
 
 The response is judgment, not a runbook branch: identify the consumer, then
 investigate, release agent runtime resources to shed load, or tell the user — and
@@ -478,9 +363,9 @@ answer what it cannot.
 
 | Question | Surface |
 |---|---|
-| the whole INFO stream of one agent or machine, any machine | Loki (7 days, no DEBUG): `{agent_id=..}`, `{machine=..}`, then `\| trace_id=".."`; reachable from every machine through the gateway's Grafana datasource proxy. Audit events are Postgres' permanent record |
+| the whole INFO stream of one agent or machine, any machine | Loki (7 days, no DEBUG): `{agent_id=..}`, `{machine=..}`, then `\| trace_id=".."`; reachable from every machine through the station's Grafana datasource proxy. Audit events are durable in each agent's `agent.db` |
 | what a traced stretch did, its timing and cross-service hops | Tempo, by `trace_id` or `span.meiva.agent_id`; Claude Code / Codex native spans carry `resource.meiva.agent_id` |
-| raw session stdout (gateway / shells / daemons / schedules) | Loki: shell logs → `filelog/sessions`; gateway/daemon/schedule logs → `filelog/services`. Banner-only agent main stdout is excluded. All filelog receivers derive Loki `service_name` from the filename and persist offsets. Loki retains 7 days; scheduled local cleanup uses the family tiers below. See `deploy/lgtm/README.md`. |
+| raw session stdout (host / shells / daemons / schedules) | Loki: shell logs → `filelog/sessions`; host/daemon/schedule logs → `filelog/services`. Banner-only agent main stdout is excluded. All filelog receivers derive Loki `service_name` from the filename and persist offsets. Loki retains 7 days; scheduled local cleanup uses the family tiers below. See `deploy/lgtm/README.md`. |
 | what did daemon X do, including DEBUG, or a daemon that died before it shipped | `$MEIVA_HOME/logs/<name>.log` on that machine (JSONL, rotated 100MB / 7 days; rotations are named by their start time, lines carry the machine's local time, events and Loki are UTC) |
 | the old local event mirror | `$MEIVA_HOME/logs/events-*.jsonl` is no longer written, pruned or replayed (events are in Loki only); an operator can delete the leftover files by hand |
 | why did a daemon vanish | its log file: every daemon wraps `asyncio.run(main())` and logs the traceback before re-raising |
@@ -717,8 +602,7 @@ enforcement; the structural CI job already skips the four duplicate hooks.
 The [GitHub Actions overview](../../.github/README.md) owns workflow
 composition, suite selection and hosted runners. The
 [native test gate](../../.github/test-gate.md) owns result semantics;
-[native CI infrastructure](../../.github/ci-data-plane.md) owns isolated
-database prerequisites. [Testing](testing.md) owns scoped contributor checks.
+[Testing](testing.md) owns scoped contributor checks.
 Runtime operation and CI verification are separate: test and build processes
 must not target a production home.
 
@@ -726,17 +610,16 @@ must not target a production home.
 
 [Meiva Root](../../services/supervision/meiva_root/docs/meiva_root.md) and
 [native closure](../../services/supervision/meiva_root/docs/closure.md)
-own launch generations, platform ancestry, readiness and stop custody. Consult these owners before changing a running generation;
+own launch generations, platform ancestry, readiness and stop custody. Consult these authorities before changing a running generation;
 missing native evidence cannot establish readiness or exit.
 
 Root framework tests under `services/supervision/meiva_root/tests/test_meiva_root_*` exercise supervision,
 custody, IPC and readiness; an isolated native cluster is still required to verify
 platform ancestry and actual application execution. There is no local branch-preview
 controller: validate a branch with CI and the throwaway test clusters. The Linux
-verification container (`scripts/verify/container.py`) and the macOS Tart VM
-(`scripts/verify/tart_run.py`;
+verification container (`scripts/verify/container.py`; see
 [verification boundaries](../../future/infra/engineering/verification-boundaries.md)) still
-drive the init and start verbs of the retired legacy cluster lifecycle CLI, so they do not
+drives the init and start verbs of the retired legacy cluster lifecycle CLI, so it does not
 run against the current tree.
 
 ### Replacing a root, and the serving-receipt posture

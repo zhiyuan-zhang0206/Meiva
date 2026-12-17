@@ -262,5 +262,5 @@ def test_handoff_identity_uses_the_launch_selection(tmp_path: Path, harness: Har
     ).render()
     assert f"- harness: {harness.value}" in text
     assert "- model: selected-model (reasoning_effort: high)" in text
-    assert "meiva agents restart <id> --source agent:<id> --at-turn-end" in text
+    assert "meiva agents restart" not in text
     assert "submitted from outside your session" not in text

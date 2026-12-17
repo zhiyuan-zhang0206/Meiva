@@ -262,8 +262,7 @@ attempt. Indeterminate input stays claimed for reconciliation. The compatibility
 Graph path retains its former bounded transcript lookup and handback semantics.
 A handback preserves the previous key and gives the next attempt a new one.
 The turn's Error event and the harness anomaly (`harness_quota_exhausted` /
-`harness_turn_stalled`) carry the failure details. Grafana alerts on these events
-and on the delivery watchdog's fleet sample while a halt persists. Operator
+`harness_turn_stalled`) carry the failure details. Operator
 recovery and new user input enter through the recovery breaker. An adapter can
 give the stall watchdog a per-turn monotonic silence floor through
 `TurnEngine.silence_floor_monotonic()`. Antigravity exposes this floor when a

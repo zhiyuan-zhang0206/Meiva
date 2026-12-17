@@ -53,25 +53,6 @@ class ShellTtlRenewed(TypedDict):
     new_expires_at: str
 
 
-class DbPoolAcquireSlow(TypedDict):
-    """`db_pool_acquire_slow` payload — agent/db/__init__.py `LoggingConnectionPool`.
-
-    One successful connection borrow that took at least the slow threshold:
-    `elapsed` is the whole wait, `slot_wait_ms` / `check_ms` split it into the
-    client-pool slot wait and the connection health checks; the rest is the
-    pool's state at that moment."""
-
-    name: str
-    elapsed: float
-    slot_wait_ms: float
-    check_ms: float
-    check_attempts: int
-    pool_size: int
-    pool_available: int
-    requests_waiting: int
-    connections_errors: int
-
-
 # meiva:note
 # `db_pool_restore_timeout` payload — base/db/connections.py
 # `restore_pooled_session`. One pooled-borrow session restore that outlasted
@@ -337,27 +318,6 @@ EVENTS: dict[str, EventSpec] = {
     "screen_capture_notify_failed": telemetry_event(
         "screen_capture_notify_failed", "screenshot notify failed", tier="anomaly"
     ),
-    "delta_message_suffix": telemetry_event(
-        "delta_message_suffix",
-        "message history write-body transfer and retained suffix counts; excludes snapshot seed",
-        payload=DeltaMessageSuffix,
-        tier="noise",
-    ),
-    # db resilience
-    "db_pool_acquire_timeout": telemetry_event(
-        "db_pool_acquire_timeout",
-        "db pool acquire timeout; host-level, no agent_id: the pool is shared by every agent the "
-        "process hosts and a borrow carries no agent, so it is attributed by machine",
-        tier="anomaly",
-    ),
-    "db_pool_acquire_slow": telemetry_event(
-        "db_pool_acquire_slow",
-        "db pool acquire slow; host-level, no agent_id: the pool is shared by every agent the "
-        "process hosts and a borrow carries no agent, so it is attributed by machine",
-        payload=DbPoolAcquireSlow,
-        tier="anomaly",
-        site="agent/db/__init__.py:LoggingConnectionPool.getconn",
-    ),
     "db_pool_restore_timeout": telemetry_event(
         "db_pool_restore_timeout",
         "db pool restore timeout; host-level, no agent_id: the restore runs on a pooled "
@@ -365,9 +325,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=DbPoolRestoreTimeout,
         tier="anomaly",
         site="base/db/pooled_session.py:restore_pooled_session",
-    ),
-    "checkpoint_write_failed": telemetry_event(
-        "checkpoint_write_failed", "checkpoint write failed", tier="anomaly"
     ),
     "trace": telemetry_event("trace", "otel span export", tier="noise"),
     "history_dump": telemetry_event(
@@ -392,7 +349,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=HookTiming,
         tier="noise",
     ),
-    "last_msg": telemetry_event("last_msg", "last-message check", tier="noise"),
     "pty_transcript": telemetry_event(
         "pty_transcript",
         "a pty session's transcript append failed (full disk, closed fd); the session keeps "

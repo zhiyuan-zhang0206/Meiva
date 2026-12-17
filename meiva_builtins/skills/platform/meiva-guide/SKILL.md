@@ -14,11 +14,11 @@ The root is a map; load the relevant sub-skill for the task.
 
 - **Humans and external agents:** use the `meiva` CLI from a shell. On a
   production host, bare `meiva` (`~/.local/bin/meiva`) operates the running
-  cluster — including inspecting or messaging live agents (`meiva agents ls`,
-  `meiva agents timeline <id>`, `meiva agents send <id> <text> --source
-  external_agent:<subject>` with subjects such as `claude_code`, `codex`, or
-  `antigravity`; never send raw gateway HTTP requests using local cluster
-  secrets, and never pass `--source user` when acting as an external agent).
+  cluster — including inspecting live agents (`meiva agents ls`,
+  `meiva agents timeline <id>`) and messaging them as the operator
+  (`meiva agents send <id> <text>`, which takes only `--source user`); never send
+  raw gateway HTTP requests using local cluster secrets, and never send as the
+  operator when acting as an external agent.
   In a development checkout, use its own `.venv/bin/meiva` with an isolated
   `MEIVA_HOME`, never against the production home.
 - **Meiva agents:** use the `meiva.*` SDK for capabilities available to your agent;

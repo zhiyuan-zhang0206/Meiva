@@ -94,7 +94,7 @@ The older `jetski-…` file is **not** a fallback the CLI reads. A machine that
 carries only that file answers `Error: authentication required. Run 'agy' to log
 in, then retry.` — measured on `macbook-air`, whose `agy` CLI has therefore never
 been signed in, while its Antigravity IDE keeps the legacy file fresh. Treat the
-two as different owners: the CLI owns `antigravity-cli/`, the IDE owns
+two as separate writers: the CLI writes `antigravity-cli/`, the IDE writes
 `jetski-…`. `sync` copies from either and always writes the CLI's path.
 
 ## What was measured, and what was not

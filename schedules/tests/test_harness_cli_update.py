@@ -16,7 +16,6 @@ import pytest
 
 from base.cluster.machine import MachineIdentityReader
 from base.daemon.schedules.inputs import ScheduleInputs
-from base.db import Database
 from base.host.env.harness.catalog import CATALOG
 from base.host.env.harness.convergence import CommandResult, ConvergenceReport, HarnessUpdateOutcome
 from base.native_process.loaded_commit import LoadedCommit
@@ -30,9 +29,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # meiva:note
 # These rounds never open the database their schedule inputs could lend; one that does fails here.
-def _no_database() -> Database:
-    raise AssertionError("the round opened a database handle")
-
 
 _SLOT = datetime(2026, 11, 3, 4, 30, tzinfo=UTC)
 
@@ -96,7 +92,6 @@ def test_execute_round_skips_on_non_production(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     inputs = ScheduleInputs(
-        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
@@ -144,7 +139,6 @@ def test_execute_round_runs_and_emits_telemetry_on_production(
     fake_claude.chmod(0o755)
 
     inputs = ScheduleInputs(
-        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
@@ -194,7 +188,6 @@ def test_execute_round_raises_on_failure(
     fake_claude.chmod(0o755)
 
     inputs = ScheduleInputs(
-        _no_database,
         emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,

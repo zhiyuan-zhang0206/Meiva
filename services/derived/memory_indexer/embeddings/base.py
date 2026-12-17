@@ -69,8 +69,7 @@ class EmbeddingProvider(Protocol):
     - `embed_query_async` — the gateway's per-query embeds inside the
       search deadline (`RETRIEVAL_QUERY` semantics); returns (dim,) float32.
     - `embed_query` — single sync query ("RETRIEVAL_QUERY" semantics) for
-      ops tooling that embeds one query and compares several backends
-      (`services/derived/memory_indexer/memory_search_reconcile.py`).
+      ops tooling that embeds one query.
 
     A provider may distinguish document vs query task types internally
     (Gemini uses different projections for retrieval); the contract

@@ -8,7 +8,7 @@ runner with its conversation intact.
 Restart and harness switch are durable inbox commands applied under the
 admitted runtime's owner lock. The host settles the turn and releases its
 generation at the turn boundary. Interrupt requests the active turn to stop.
-The CLI's `meiva agents release` drains the agent's owned resources and keeps
+Release drains the agent's owned resources and keeps
 the agent available for future work.
 
 A fatal turn returns to `idling` and retains its fatal timestamp. Historical
@@ -17,6 +17,5 @@ events remain visible in the transcript.
 
 ## Related contracts
 
-- [Hosted Runtime Admission](../startup/docs/admission.md) covers ownership fencing.
+- [Host-local Runtime](../../services/agent_runner/agent_host/lifecycle/docs/host-local.md) covers the Native host that owns each agent.
 - [Agent Sessions](sessions.md) covers persistent shell resources.
-- [Agent-host graceful exit](../../services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md) covers cluster stop and restart.

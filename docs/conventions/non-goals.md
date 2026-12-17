@@ -43,8 +43,8 @@ first and ask "what changed that made it worth doing".
   explicit wait inbound is too tedious to write
 - **Cascade cancel/terminate**: killing the parent does **not** automatically kill children; the admin UI
   provides an explicit "kill subtree" — trigger: orphan accumulation becomes a problem
-- **Supervisor as a separate process**: lifecycle lives on the gateway's lifecycle
-  endpoints, no separate process — trigger: gateway's lifecycle workload grows
+- **Supervisor as a separate process**: lifecycle lives in the agent host's lifecycle
+  endpoints, no separate process — trigger: the host's lifecycle workload grows
   large enough to affect UI HTTP response latency
 - **Sandbox**: V1 runs bare on local; future firecracker / gvisor / seccomp — trigger:
   agent starts modifying its own code (V2), or the agent runs untrusted third-party input
@@ -109,16 +109,16 @@ first and ask "what changed that made it worth doing".
   per spawn to skip the import tax is **not done** — trigger: an actual workload appears where per-agent
   boot latency accumulates into a *caller's* wait. Reason it doesn't today: spawn/resurrect is a
   fire-and-forget DB insert — the caller (e.g. an agent fanning out 100 `send_message`s) never waits on
-  bring-up, and the gateway brings agents up asynchronously and independently, so one agent's 1-2s boot
+  bring-up, and the agent host brings agents up asynchronously and independently, so one agent's 1-2s boot
   never sums into the caller's latency. Against that flat cost curve zygote's price is steep: a forked child
   still has to be tracked and reaped exactly like the current detached spawn (pid record + init reparenting),
   so all it buys back is the ~1-2s import cost the async, independent bring-up already keeps off the caller's
   latency path — while adding fork-state-sharing complexity (macOS has no COW zygote for a running
   interpreter). The cost structure does not support it.
 - **Anthropic prompt caching**: `cache_control` on system prompt + long prefix —
-  trigger: when switching to Anthropic as the gateway model, add this at the same time (doing the plumbing alongside the model API
+  trigger: when switching to Anthropic as the default model, add this at the same time (doing the plumbing alongside the model API
   evolution is more cost-effective at that point). Currently DeepSeek's server-side auto cache is observably sufficient
-- **Multi-user authorization**: gateway authentication is cluster-wide, not an
+- **Multi-user authorization**: host authentication is cluster-wide, not an
   identity or permissions system. A cluster secret authenticates SDK callers
   directly and browser users through an HttpOnly session cookie; an exact CORS
   allowlist and cookie-mutation `Origin` check constrain that ambient browser
@@ -129,24 +129,23 @@ first and ask "what changed that made it worth doing".
   bypassed. **Trigger** for distinct identities and permissions: onboarding
   multiple users with different authority, or adding a sandbox that creates a
   real capability boundary around agent code.
-- **Agent permission verification / Gateway routing of SDK calls**: at current SDK shape, a lineage
+- **Agent permission verification / host-daemon routing of SDK calls**: at current SDK shape, a lineage
   check (e.g. which peers an agent may act on) to prevent agent misoperation is sufficient; the real security boundary
   only makes sense with a sandbox. Changing SDK calls from "agent code directly SQL" to "agent code
-  → HTTP → Gateway → SQL" adds latency + complexity but **does not** add defensive power — agent code
+  → HTTP → host daemon → SQL" adds latency + complexity but **does not** add defensive power — agent code
   is in the same process as the main agent process (in-process worker thread), can directly modify
   `meiva.self.AGENT_ID`, can read process env, any token / identity can be bypassed. Trigger:
   sandbox lands (firecracker / gvisor / container / different UID), token-based auth
-  + Gateway routing landing together with sandbox is the real boundary. Before then, rely only on SDK shape +
+  + host-daemon routing landing together with sandbox is the real boundary. Before then, rely only on SDK shape +
   controlled-task assumptions
 - **Cross-machine wire-format rolling-upgrade compat windows**: when a
   cross-machine wire shape changes (e.g. the `/ops` result failure
   payload), do **not** keep a parallel parse branch for the old
   shape "just in case some agent-runner hasn't upgraded yet". Trigger:
   fleet grows large enough that not every host can be updated
-  together in the same hour. Reason: the fleet today is 1 gateway + 1-2
-  agent-runners, and one deploy updates them within minutes — every
+  together in the same hour. Reason: the fleet today is four Macs on one tailnet, and one `fleet` deploy updates them within minutes — every
   rolling-upgrade compat branch shipped so far (#437) was deleted the
-  same day (#444). Compat code at fleet size 1-2 is dead-on-arrival
+  same day (#444). Compat code at a four-host fleet is dead-on-arrival
   investment that confuses the next reviewer.
 - **Monitor mechanism dashboard / metrics pipeline / anomaly detection**:
   monitoring window decisions use polling loop + threshold rules; do not introduce Prometheus / Grafana / statsd /
@@ -178,9 +177,9 @@ first and ask "what changed that made it worth doing".
   flat growth, so over-budget directories do get split — but the split follows cohesion, so each
   new package `__init__` is a real door, never a barrel formed by name prefix. What makes such a
   door real is guarded by the
-  [locality rules](python-conventions.md#locality-package-doors-and-single-owners): a private
-  reach-in or a bypassed single owner fails whichever directory it crosses, so widening an
-  interface has to happen visibly, in the owner's contract.
+  [locality rules](python-conventions.md#locality-file-privacy-component-entries-and-single-authorities): a private
+  reach-in or a bypassed single authority fails whichever directory it crosses, so widening an
+  interface has to happen visibly, in the authority's contract.
 
 - ~~**Add observability columns to `agents` table (terminated_at / total_turns / token usage etc.)**~~:
   done by event sourcing path (2026-05-07). No new observability columns; new observability dimensions =

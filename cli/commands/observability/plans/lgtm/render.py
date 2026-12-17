@@ -40,7 +40,7 @@ CONFIG_TEMPLATES = ("loki.yaml", "prometheus.yml", "tempo.yaml", "grafana.ini", 
 # meiva:note
 # Every value the native config templates substitute.
 #
-# The URLs are already resolved: `loki_url`, `prometheus_url` and `pg_url` are the Grafana
+# The URLs are already resolved: `loki_url` and `prometheus_url` are the Grafana
 # datasource endpoints, `tempo_query_url` is trimmed of its trailing slash, and the `telemetry_*`
 # URLs are the configured read URLs the Prometheus scrape targets derive from.
 @dataclass(frozen=True)
@@ -56,7 +56,6 @@ class NativeRenderValues:
     tempo_retention_hours: int
     loki_url: str
     prometheus_url: str
-    pg_url: str
     alerts_webhook_url: str
     alerts_webhook_token: str
     telemetry_loki_url: str
@@ -86,7 +85,6 @@ def _substitutions(values: NativeRenderValues) -> dict[str, str]:
         "TEMPO_DATA_PATH": json.dumps(f"{values.storage_dir}/tempo", ensure_ascii=False)[1:-1],
         "LOKI_URL": values.loki_url,
         "PROMETHEUS_URL": values.prometheus_url,
-        "PG_URL": values.pg_url,
         "ALERTS_WEBHOOK_URL": shlex.quote(values.alerts_webhook_url),
         "ALERTS_WEBHOOK_TOKEN": shlex.quote(values.alerts_webhook_token),
         "REPO": values.repo,

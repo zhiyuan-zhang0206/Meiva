@@ -10,8 +10,8 @@ one. Its subjects include a system's behavior, an artifact, a working method,
 and human or agent beliefs about them. "Anything" describes the range of
 subjects, not a universal score or grader.
 
-For a small task with an objective answer, perform the direct check and report
-it. Do not add a judge, an interview, a review interface, or a team merely
+Deterministic direct verification is the lightest form of Evaluate. For a small
+task with an objective answer, perform the direct check and report it. Do not add a judge, an interview, a review interface, or a team merely
 because evaluation is possible.
 
 ## Choose the Question and the Smallest Useful Loop
@@ -147,6 +147,27 @@ Persist evidence and decisions when work will continue, with enough provenance
 to reproduce or challenge the conclusion. No particular dashboard, registry,
 runner, or trace format is required. Discussion, evaluation, and a favorable
 result do not themselves authorize implementation, publication, or deployment.
+
+## Review After Evaluation Passes
+
+In the loop Execute <-> Evaluate -> Review, evaluate close to the real goal: prefer the real, working end-to-end outcome over
+narrow proxies such as synthetic stand-ins, isolated fragments, or surface
+appearance.
+
+Checks are proxies for a broader goal such as simplicity, conceptual clarity,
+continuity, and pace. Once they pass, step back with an independent perspective
+and Review the result against four questions:
+
+- **Vocabulary and concept clarity.** Did the work introduce new terms or
+  parallel concepts where existing ones already fit?
+- **Structural complexity.** Did the overall structure (components, moving parts,
+  special cases, transitional layers) grow more complex than the goal needs?
+- **Proxy drift.** Which constraints, workarounds, or extras exist only to
+  satisfy a narrow check or a stale rule rather than the real goal?
+- **Meta-framing and next scope.** Do the results reveal an upstream cause, or
+  call for widening or revising scope, rather than rushing the next local patch?
+
+Fix what Review finds, then re-evaluate the affected behavior.
 
 ## Domain Methods and Sources
 

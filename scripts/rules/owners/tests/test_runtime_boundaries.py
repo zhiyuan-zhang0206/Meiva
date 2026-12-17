@@ -253,13 +253,8 @@ def test_derived_service_uses_are_enforced_by_meizel(
 @pytest.mark.parametrize(
     "statement",
     [
-        'query = sql.SQL("UPDATE {} SET cost_usd = NULL").format(sql.Identifier("llm_usage_ledger"))\n'
-        "conn.execute(query)",
         'conn.execute("UPDATE llm_usage_ledger SET cost_usd = NULL")',
         'query = "UPDATE llm_usage_ledger SET cost_usd = NULL"\nconn.execute(query)',
-        "from psycopg import sql as pg\n"
-        'conn.execute(pg.SQL("UPDATE {table} SET cost_usd = NULL").format('
-        'table=pg.Identifier("public", "llm_usage_ledger")))',
     ],
 )
 def test_ledger_repricing_requires_the_owner(statement: str) -> None:
@@ -267,24 +262,6 @@ def test_ledger_repricing_requires_the_owner(statement: str) -> None:
     assert f"{path}::usage-ledger-reprice" in decisions.owner_bypasses(
         ast.parse(statement), path, (), _TABLE
     )
-
-
-@pytest.mark.parametrize(
-    "statement",
-    [
-        "INSERT INTO {} VALUES (1)",
-        "DELETE FROM {} WHERE call_id = %s",
-        "MERGE INTO {} USING other ON false WHEN NOT MATCHED THEN INSERT VALUES (1)",
-        "TRUNCATE TABLE {}",
-        "COPY {} FROM STDIN",
-    ],
-)
-def test_composed_ledger_mutations_require_the_owner(statement: str) -> None:
-    path = "gateway/agents/history/inbound.py"
-    source = f"cursor.execute(sql.SQL({statement!r}).format(sql.Identifier('llm_usage_ledger')))"
-    assert decisions.owner_bypasses(ast.parse(source), path, (), _TABLE) == {
-        f"{path}::usage-ledger-insert": [1]
-    }
 
 
 @pytest.mark.parametrize(
@@ -372,33 +349,6 @@ def test_claim_can_send_public_sink_notifications() -> None:
 
 
 @pytest.mark.parametrize(
-    "source",
-    [
-        'query = sql.SQL("UPDATE ") + sql.Identifier("llm_usage_ledger") + '
-        'sql.SQL(" SET cost_usd = NULL WHERE call_id = %s")\nconn.execute(query, (call_id,))',
-        'table = sql.Identifier("public", "llm_usage_ledger")\n'
-        'parts = [sql.SQL("UPDATE "), table, sql.SQL(" SET cost_usd = NULL")]\n'
-        "query = sql.Composed(parts)\ncursor.execute(query)",
-        'parts = (sql.SQL("UPDATE"), sql.Identifier("llm_usage_ledger"), '
-        'sql.SQL("SET cost_usd = NULL"))\n'
-        'query = sql.SQL(" ").join(parts)\nconn.execute(query)',
-        "from psycopg.sql import Composed as Composition, Identifier, SQL\n"
-        'conn.execute(Composition([SQL("UPDATE "), Identifier("llm_usage_ledger"), '
-        'SQL(" SET cost_usd = NULL")]))',
-        'conn.execute(sql.SQL("{} {} SET cost_usd = NULL").format('
-        'sql.SQL("UPDATE"), sql.Identifier("llm_usage_ledger")))',
-        'conn.execute(sql.SQL("UPDATE ") + sql.SQL("") + '
-        'sql.Identifier("llm_usage_ledger") + sql.SQL(" SET cost_usd = NULL"))',
-    ],
-)
-def test_psycopg_composition_cannot_bypass_ledger_ownership(source: str) -> None:
-    path = "gateway/agents/history/inbound.py"
-    assert f"{path}::usage-ledger-reprice" in decisions.owner_bypasses(
-        ast.parse(source), path, (), _TABLE
-    )
-
-
-@pytest.mark.parametrize(
     "query",
     [
         '''SELECT 1 AS "How to UPDATE llm_usage_ledger SET cost_usd"''',
@@ -444,18 +394,3 @@ def test_external_preparation_cannot_reach_native_through_a_sibling() -> None:
         f"{shared}:1: External preparation reaches {native}.",
         f"{shared}:2: External preparation reaches langgraph.",
     ]
-
-
-@pytest.mark.parametrize(
-    "caller,allowed",
-    [
-        ("agent/runtime/native/seal.py", True),
-        ("services/agent_runner/agent_host/settlement.py", False),
-        ("agent/graph/claim/node.py", False),
-    ],
-)
-def test_only_native_saver_may_apply_checkpoint_verdicts(caller: str, allowed: bool) -> None:
-    fact = Fact(
-        caller, "agent/db/native_settlement.py", 1, FactKind.IMPORT, ("apply_checkpoint_seal",)
-    )
-    assert (not runtime_boundaries.import_errors([fact])) is allowed

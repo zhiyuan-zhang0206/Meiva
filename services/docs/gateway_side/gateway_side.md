@@ -10,13 +10,12 @@ Source of truth = services in `build_services()` of `services/supervision/roster
 
 | Service | Responsibility | File |
 |---------|----------------|------|
-| schedule-manager | Keeps one resident session alive per enabled schedule (reconcile + crash backoff/breaker, API sync requests) | [Schedule Manager — resident schedule sessions](schedule_manager.md) |
 | memory-indexer | memory pool vector index | [Memory Indexer](memory_indexer/memory_indexer.md) |
 
 ## Also Owned by Gateway Capability, Documented Elsewhere
 The following services also run on the gateway capability (core `GATEWAY` entries or plugin-folded-in entries), but their concept docs live in their own subtrees and are not repeated here:
 
-- **gateway** — HTTP gateway itself (see [Gateway](../../../gateway/docs/gateway.md))
+- **browser_http** — consolidated browser HTTP/SSE surface hosted by `services/agent_runner/browser_http/`
 - **frontend** — Next.js frontend (`ui/web/` subtree)
 - **gate** — the public fleet UI entry, an ordinary gateway `ServiceSpec` owned by root. It uses the `frontend` entry-port slot and proxies the Next.js app on the separate `app` slot. Root readiness checks `GET /__meiva/healthz` and the captured listener lineage; status shows Gate in the ordinary service table. Gate stops with its selected application tree during planned downtime. See [Gate authentication and maintenance projection](../../entrypoints/gate/docs/gate.md).
 

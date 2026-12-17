@@ -6,13 +6,12 @@
 # (other packages import it directly — plugin registration points, the exec
 # child's protocol, etc.). Three node families are subpackages, one package per
 # node (`claim/`, `llm/`, `exec/`) — each re-exports its node from `node.py`, so
-# callers do not name the file. External harnesses run outside this graph under
-# `agent/runtime/external/`. Two more packages group what the nodes
+# callers do not name the file. External harnesses never run on this graph.
+# Two more packages group what the nodes
 # read: `prompt/` (system prompt and standing context notes) and `recall/`
 # (passive memory recall):
 #
 #   - `claim/node.py`      — claim node: pipeline orchestrator (long await + dispatch by inbound kind)
-#   - `claim/_batch.py`    — claim batch acquisition: idle wait loop, trim, chat deferral
 #   - `claim/_routing.py`  — claim lifecycle routing: ClaimGoto + batch winner resolution
 #   - `claim/_dispatch.py` — claim per-kind dispatch: batch state, markers, handlers
 #   - `claim/_decide.py`   — claim post-dispatch decision → single Command

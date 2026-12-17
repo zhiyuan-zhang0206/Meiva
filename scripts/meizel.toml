@@ -1,4 +1,4 @@
-exports = ["agent_surface.py", "hooks", "audit", "ci", "codegen", "data_plane_ops", "host_ops", "lint", "model_registry", "provision", "structure", "verify"]
+exports = ["agent_surface.py", "hooks", "audit", "ci", "codegen", "host_ops", "lint", "model_registry", "provision", "structure", "verify"]
 
 [uses]
 "audit" = ["ci"]
@@ -9,4 +9,4 @@ exports = ["agent_surface.py", "hooks", "audit", "ci", "codegen", "data_plane_op
 "content_lint" = ["audit"]
 "lint" = ["agent_surface.py", "ci", "content_lint", "rules", "structure"]
 "structure" = ["rules"]
-"tests" = ["ci", "codegen", "host_ops", "lint", "rules", "verify"]
+"tests" = ["ci", "codegen", "host_ops"]

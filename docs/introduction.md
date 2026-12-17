@@ -224,12 +224,11 @@ for the full surface.
 |---|---|
 | `python -m scripts.host_ops.host_deploy` | the agent-host deployer: stage, activate, roll back and prune host and web releases, `status`, and `fleet` rollout across configured hosts (it is not a `meiva` verb; the legacy cluster lifecycle verbs `init` / `start` / `stop` / `restart` / `status` / `cluster` were retired) |
 | `meiva logs` | rotate and retain local service and native log files |
-| `meiva agents` | observe + control agents (ls / timeline / send / interrupt / restart / release) |
+| `meiva agents` | read, message and answer agents (ls / timeline / send / questions / answer / configure) |
 | `meiva schedules` | declarative schedules (single-round timed jobs agents create and own) |
 | `meiva skill install <src>` | install Agent Skills from a git URL or local path |
 | `meiva plugins` / `meiva mcp` | manage plugins and MCP servers |
 | `meiva memory` | shared memory pool operations |
-| `meiva questions` | the question queue |
 
 ---
 
@@ -304,7 +303,7 @@ cluster; that has to come from outside Meiva today. Full policy and reporting:
 | Frontend | Next.js 16 + React 19 + Tailwind 4 + shadcn/ui |
 
 [Frontend stack →](../ui/web/docs/web.md)
-[Connection budget →](../agent/db/docs/db.md)
+[Connection budget →](../base/db/docs/db.md)
 [Model registry →](../base/lm/registry.py)
 
 ### Observability (OTel + LGTM)

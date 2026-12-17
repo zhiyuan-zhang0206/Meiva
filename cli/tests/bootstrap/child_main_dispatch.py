@@ -13,8 +13,6 @@ import socket
 import sys
 from dataclasses import dataclass
 
-from base.host.exit_codes import hard_exit
-
 
 def _defer_logging() -> None:
     """A settings-free entry can import the parser before choosing its path."""
@@ -25,9 +23,8 @@ def _defer_logging() -> None:
     assert not any(
         name in sys.modules
         for name in (
-            "cli.commands.agents.control",
-            "cli.commands.agents.questions",
-            "cli.commands.agents.timeline",
+            "cli.commands.agents.node_client",
+            "cli.commands.agents.node_questions",
             "cli.commands.agents.impersonation",
             "cli.commands.agents.impersonation_relay",
             "cli.commands.agents.impersonation_adapters",
@@ -47,14 +44,15 @@ class _DenyConfig(importlib.abc.MetaPathFinder):
 # inside the scenario: this module checks what a fresh interpreter imports, so nothing
 # first-party loads at module import.
 @dataclass(frozen=True)
-class _AgentRestart:
+class _AgentAnswer:
     agent_id: int
-    config: str
+    answer: list[str]
 
 
 @dataclass(frozen=True)
-class _QuestionsList:
-    agent: int
+class _AgentConfigure:
+    agent_id: int
+    model: str
 
 
 def _parse_real_subcommands() -> None:
@@ -63,14 +61,16 @@ def _parse_real_subcommands() -> None:
     from cli.parsers import build_parser
 
     parser = build_parser()
-    restart = options(
-        parser.parse_args(["agents", "restart", "7", "--config", "{}", "-m", "restarting"]),
-        _AgentRestart,
+    answer = options(
+        parser.parse_args(["agents", "answer", "7", "--answer", "3=yes"]), _AgentAnswer
     )
-    assert restart.agent_id == 7
-    assert restart.config == "{}"
-    questions = options(parser.parse_args(["questions", "list", "--agent", "7"]), _QuestionsList)
-    assert questions.agent == 7
+    assert answer.agent_id == 7
+    assert answer.answer == ["3=yes"]
+    configure = options(
+        parser.parse_args(["agents", "configure", "7", "--model", "m"]), _AgentConfigure
+    )
+    assert configure.agent_id == 7
+    assert configure.model == "m"
     loaded = {name for name in sys.modules if name.startswith("cli.commands.")}
     assert loaded == {
         "cli.commands.agents",
@@ -106,7 +106,7 @@ def _forbid_network() -> None:
 
 
 def _help_admission() -> None:
-    """Help preserves the service database gate and the operator handle's admission."""
+    """Help exits before the configuration chain is imported."""
     from cli import main
 
     try:
@@ -116,42 +116,6 @@ def _help_admission() -> None:
     else:
         raise AssertionError("help must exit")
     assert "base.config" not in sys.modules
-    from base.cluster.dataplane.direct_url import ClusterDirectUrl
-    from base.db import Database
-    from base.db.code_version_gate import ProcessDbGate
-    from base.db.config import DbConfig
-    from base.paths.home import resolve_meiva_home
-    from cli.database import open_operator_database, operator_database_factory
-    from cli.database.runtime import CommandRuntime
-
-    command = CommandRuntime.create(resolve_meiva_home().resolve())
-
-    def unavailable() -> int:
-        raise AssertionError("help and operator admission must not read a Git version")
-
-    service = ProcessDbGate(version=unavailable, process="service", end_process=hard_exit)
-    assert service.checks_minimum() is True
-    seen: list[ProcessDbGate] = []
-
-    def open_database(
-        config: DbConfig, gate: ProcessDbGate, direct_url: ClusterDirectUrl
-    ) -> Database:
-        assert direct_url.local_host == command.machine.host
-        assert gate.application_name() == "meiva:cli"
-        assert gate.checks_minimum() is False
-        seen.append(gate)
-        return open_operator_database(config, gate, direct_url)
-
-    factory = operator_database_factory(
-        local_host=command.machine.host,
-        home=command.home,
-        open_database=open_database,
-    )
-    assert not seen
-    factory()
-    factory()
-    assert len(seen) == 2 and seen[0] is seen[1]
-    assert service.checks_minimum() is True
 
 
 if __name__ == "__main__":

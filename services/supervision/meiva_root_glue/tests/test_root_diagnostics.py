@@ -6,7 +6,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from threading import Event
 from typing import NoReturn, cast
-from unittest.mock import Mock
 
 import pytest
 
@@ -15,16 +14,11 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.daemon.health import DaemonProbe, ProbeVerdict
-from base.db import Database
-from base.host.db_authority.api import ensure_telemetry_token
-from base.host.net.tests.fake_url_opener import Answer, FakeUrlOpener
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.delivery.pipeline import EventPipeline
-from base.telemetry.station_endpoint import StationEndpointConfig
 from services.supervision.meiva_root.probes import ProbeRunner
-from services.supervision.meiva_root_glue import diagnostic_probes as probes
 from services.supervision.meiva_root_glue.diagnostics import (
     Diagnostic,
     DiagnosticMonitor,
@@ -48,10 +42,6 @@ class _Events:
 
     def clear(self) -> None:
         self._records.clear()
-
-
-def _unused_database() -> NoReturn:
-    raise AssertionError("this diagnostic must not construct a database")
 
 
 class _NoOpTelemetry:
@@ -518,8 +508,6 @@ def test_helper_diagnostics_are_macos_only(*, machine_identity: ConfiguredMachin
         check.name
         for check in checks_for(
             set(),
-            database=_unused_database,
-            machine=machine_identity,
             macos=False,
             clock=system_clock(),
             config=probe_config(),
@@ -530,93 +518,12 @@ def test_helper_diagnostics_are_macos_only(*, machine_identity: ConfiguredMachin
         check.name
         for check in checks_for(
             set(),
-            database=_unused_database,
-            machine=machine_identity,
             macos=True,
             clock=system_clock(),
             config=probe_config(),
         )
     }
     assert names == {"venv", "permissions-helper"}
-
-
-def test_station_no_credential_is_unknown_and_does_not_send(unit_home: Path) -> None:
-    ensure_telemetry_token(unit_home, "other-home-token")
-    opener = FakeUrlOpener()
-    create = Mock(side_effect=AssertionError("missing credentials must not open a database"))
-    probe = probes.StationProbe(
-        database=create,
-        config=StationEndpointConfig("http://station.invalid", 4325),
-        home=unit_home / "unpublished-home",
-        open_url=opener,
-    )
-    assert probe.probe().verdict.value == "unavailable"
-    assert opener.calls == []
-    create.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("answer", "expected"),
-    [
-        (Answer(status=202), ProbeVerdict.ALIVE),
-        (Answer(status=401), ProbeVerdict.DOWN),
-        (OSError("offline"), ProbeVerdict.DOWN),
-    ],
-)
-def test_station_observes_the_authenticated_ingress(
-    unit_home: Path, database: Database, answer: Answer | OSError, expected: ProbeVerdict
-) -> None:
-    ensure_telemetry_token(unit_home, "station-test-token")
-    opener = FakeUrlOpener()
-    opener.on("http://station.invalid:4325/v1/traces", answer)
-    probe = probes.StationProbe(
-        database=lambda: database,
-        config=StationEndpointConfig("http://station.invalid", 4325),
-        home=unit_home,
-        open_url=opener,
-    )
-    assert probe.probe().verdict is expected
-    assert len(opener.calls) == 1
-    assert opener.calls[0].headers["Authorization"] == "Bearer station-test-token"
-
-
-def test_station_resolution_failure_is_unavailable_and_does_not_send(unit_home: Path) -> None:
-    ensure_telemetry_token(unit_home, "station-test-token")
-    create = Mock(side_effect=RuntimeError("station registry unavailable"))
-    opener = FakeUrlOpener()
-    probe = probes.StationProbe(
-        database=create,
-        config=StationEndpointConfig("http://station.invalid", 4325),
-        home=unit_home,
-        open_url=opener,
-    )
-    assert probe.probe().verdict.value == "unavailable"
-    create.assert_called_once_with()
-    assert opener.calls == []
-
-
-def test_redis_acl_uses_runtime_ping_without_native_custody() -> None:
-    class _FakeRedisConnection:
-        def __init__(self) -> None:
-            self.pings = 0
-
-        def __enter__(self) -> _FakeRedisConnection:
-            return self
-
-        def __exit__(self, _exc_type: object, _exc: object, _tb: object, /) -> None:
-            return None
-
-        def ping(self) -> bool:
-            self.pings += 1
-            return True
-
-    conn = _FakeRedisConnection()
-    assert not hasattr(probes, "RedisConnectionCustody")
-    assert probes.redis_acl(
-        redis_url="redis://localhost:6380",
-        connection=conn,
-    ).alive
-    assert conn.pings == 1
 
 
 def test_each_root_roster_owns_its_helper_episode_reporter(
@@ -629,8 +536,6 @@ def test_each_root_roster_owns_its_helper_episode_reporter(
         check
         for check in checks_for(
             set(),
-            database=_unused_database,
-            machine=machine_identity,
             macos=True,
             clock=system_clock(),
             config=probe_config(),
@@ -641,8 +546,6 @@ def test_each_root_roster_owns_its_helper_episode_reporter(
         check
         for check in checks_for(
             set(),
-            database=_unused_database,
-            machine=machine_identity,
             macos=True,
             clock=system_clock(),
             config=probe_config(),
@@ -696,37 +599,3 @@ class _ProbeConnection:
 
     def __exit__(self, *_exc: object) -> bool:
         return False
-
-
-class _ProbeDatabase:
-    def __init__(self, error: BaseException | None = None, row: tuple[int, ...] = (1,)) -> None:
-        self.connection = _ProbeConnection(error, row)
-        self.dials = 0
-
-    def connect(self, *, autocommit: bool = False) -> _ProbeConnection:
-        self.dials += 1
-        self.connection.autocommit = autocommit
-        return self.connection
-
-
-def test_database_recovery_probe_answers_with_select_one() -> None:
-    database = _ProbeDatabase()
-    result = probes.database_recovery_probe(lambda: cast("Database", database))()
-    assert result.alive
-    assert database.dials == 1
-    assert database.connection.autocommit is True
-    assert database.connection.cursor_instance.executed == ["SELECT 1"]
-
-
-def test_database_recovery_probe_separates_unreachable_from_unobserved() -> None:
-    import psycopg
-
-    unreachable = _ProbeDatabase(psycopg.OperationalError("connection refused"))
-    down = probes.database_recovery_probe(lambda: cast("Database", unreachable))()
-    assert down.verdict.value == "down"
-    assert "OperationalError" in down.detail
-
-    unobserved = _ProbeDatabase(RuntimeError("gate refused"))
-    unavailable = probes.database_recovery_probe(lambda: cast("Database", unobserved))()
-    assert unavailable.verdict.value == "unavailable"
-    assert "RuntimeError" in unavailable.detail

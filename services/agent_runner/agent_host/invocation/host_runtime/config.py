@@ -130,6 +130,7 @@ class DirectoryFacts(StrictJSON):
 class ManagedBirthFacts(StrictJSON):
     receipt: HexKey
     parent: UUID7 | None = None
+    spawner: UUID7 | None = None
     alias: LegacyAgentAlias | None = None
     label: str | None = None
     display_to_user: bool = True

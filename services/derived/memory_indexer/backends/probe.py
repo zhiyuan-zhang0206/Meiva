@@ -5,7 +5,7 @@ The indexer daemon runs the selected backend's probe BEFORE the connect
 retry loop. Two outcomes matter:
 
 - `fatal=True` — the backend can never work, no matter how long we retry
-  (e.g. the cluster Postgres lacks the pgvector extension binaries). The
+  (e.g. an unknown backend name). The
   daemon exits immediately with an actionable message instead of a 30s
   retry storm followed by an opaque crash and a 503 search surface.
 - `fatal=False` — the backend is not reachable right now, but might be
@@ -16,8 +16,7 @@ retry loop. Two outcomes matter:
   retries exhaust.
 
 Probes traverse what they certify: a real GET
-/meta for the numpy service, a read-only `pg_available_extensions` check
-for pgvector — not a bare TCP connect
+/meta for the numpy service — not a bare TCP connect
 (`docs/conventions/defensive-patterns.md`).
 """
 
@@ -27,17 +26,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import httpx
-from psycopg.rows import class_row
 
-from base.db import Database
 from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
 
 _PROBE_TIMEOUT_S = 3.0
-
-
-@dataclass(frozen=True)
-class _CountRow:
-    n: int
 
 
 @dataclass(frozen=True)
@@ -49,11 +41,10 @@ class ProbeResult:
     fatal: bool = False
 
 
-def _probe_numpy(database: Database, uri: str, fingerprint: str | None) -> ProbeResult:
+def _probe_numpy(uri: str, fingerprint: str | None) -> ProbeResult:
     """The memory_search service must answer a real GET /meta at the
     configured URI. Not reachable = transient (the session may still be
-    booting) — same retry semantics as the Postgres probe."""
-    del database  # the uniform probe signature; this backend has no database
+    booting)."""
     if fingerprint is None:
         raise ValueError("numpy preflight requires the configured embedding fingerprint")
     try:
@@ -76,81 +67,12 @@ def _probe_numpy(database: Database, uri: str, fingerprint: str | None) -> Probe
         )
 
 
-def _probe_pgvector(database: Database, uri: str, fingerprint: str | None) -> ProbeResult:
-    """The cluster Postgres must carry the pgvector extension binaries.
-
-    Missing extension = permanent (fatal): no amount of retrying installs
-    binaries, and pgvector is v2 / fallback-only until the vendored-runtime
-    provisioning lands (2026-08-29 decision) — the message names the fix and
-    the backends that work today. Postgres unreachable = transient (the
-    retry loop owns the wait, like the numpy service booting). Read-only —
-    `pg_available_extensions`, never CREATE EXTENSION (a probe must not
-    mutate). Dial bound (QA nit #1012, 2026-08-30): `base.db.connect()`
-    is the sanctioned single entry point for DB dials and carries its own
-    resilience kwargs — the connect is bounded by
-    `PG_KEEPALIVE_KWARGS["connect_timeout"]` (5s) and the catalog query by
-    `PG_STATEMENT_TIMEOUT_KWARGS` (60s), so the probe is bounded even against
-    a black-holed peer. `_PROBE_TIMEOUT_S` (3s) intentionally applies only to
-    the HTTP probe (numpy): it is the probe layer's own timeout,
-    while the pgvector probe's bound comes from the DB layer by design, and a
-    probe-specific `connect_timeout` knob on `connect()` was deliberately not
-    added for a 2s difference in a one-shot boot check."""
-    # meiva:note
-    # This checks extension availability, not index content.
-    del uri, fingerprint
-    import psycopg
-
-    try:
-        with database.connect() as conn:
-            row = (
-                conn.cursor(row_factory=class_row(_CountRow))
-                .execute("SELECT count(*) AS n FROM pg_available_extensions WHERE name = 'vector'")
-                .fetchone()
-            )
-        if row is not None and row.n > 0:
-            return ProbeResult(message=None)
-        return ProbeResult(
-            message=(
-                "pgvector is not installed in the cluster Postgres — the vendored "
-                "runtime Postgres (~/.meiva/runtime/pg/<ver>) injects the pinned "
-                "pgvector files at converge time and `meiva start` pre-creates the "
-                "extension, so a missing extension means this Postgres is not the "
-                "converged vendored tree: re-run `meiva start` with this unit's explicit service selection (converge + inject), or "
-                "install the pgvector package into a brew/apt Postgres, or provision "
-                "pgvector on a remote-managed plane. pgvector stays fallback-only "
-                "(numpy is the default) — use MEIVA_MEMORY_SEARCH_BACKEND=numpy"
-            ),
-            fatal=True,
-        )
-    except psycopg.OperationalError as exc:
-        return ProbeResult(
-            message=(
-                f"cluster Postgres is not reachable ({type(exc).__name__}: {exc}) — it "
-                "may still be booting (`meiva start` starts it before the indexer); if it "
-                "stays down, check the cluster DB session, or set "
-                "MEIVA_MEMORY_SEARCH_BACKEND=numpy"
-            )
-        )
-    except Exception as exc:
-        return ProbeResult(
-            message=(
-                f"pgvector preflight could not run against the cluster Postgres "
-                f"({type(exc).__name__}: {exc}) — pgvector is fallback-only / v2; set "
-                "MEIVA_MEMORY_SEARCH_BACKEND=numpy"
-            ),
-            fatal=True,
-        )
-
-
-PROBES: dict[str, Callable[[Database, str, str | None], ProbeResult]] = {
+PROBES: dict[str, Callable[[str, str | None], ProbeResult]] = {
     "numpy": _probe_numpy,
-    "pgvector": _probe_pgvector,
 }
 
 
-def probe_backend(
-    name: str, database: Database, *, uri: str, fingerprint: str | None = None
-) -> ProbeResult:
+def probe_backend(name: str, *, uri: str, fingerprint: str | None = None) -> ProbeResult:
     """The preflight verdict for backend `name`.
 
     Unknown names are a fatal verdict too (with the fix): an unrecognized
@@ -165,4 +87,4 @@ def probe_backend(
             ),
             fatal=True,
         )
-    return probe(database, uri, fingerprint)
+    return probe(uri, fingerprint)

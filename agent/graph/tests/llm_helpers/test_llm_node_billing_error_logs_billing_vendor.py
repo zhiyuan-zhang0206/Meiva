@@ -23,7 +23,6 @@ from agent.graph.tests.test_llm_helpers import (
 )
 from agent.state import AgentState
 from base.config.tests.configuration import defaults
-from base.db.code_version_gate import ProcessDbGate
 from base.host.env.agent_slices import AgentSlices
 from base.lm.errors import is_retryable_provider_error
 from base.log.tests.log_records import LogRecords
@@ -50,8 +49,6 @@ class _FallbackFailsModel(ScriptedModel):
 async def test_llm_node_billing_error_logs_billing_vendor_and_model(
     hosted_resources: HostedTurnResources,
     loguru_records: LogRecords,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """Provider 402 logs the billing flag, vendor, and model for alert routing."""
     from agent.llm.errors import FatalProviderError
@@ -66,7 +63,6 @@ async def test_llm_node_billing_error_logs_billing_vendor_and_model(
                 resources=hosted_resources,
                 llm=fake_llm,
                 event_publisher=sink_publisher(),
-                database_gate=database_gate,
                 pins={"llm_model": "deepseek-flash"},
             ),
             CONFIG,
@@ -85,7 +81,7 @@ async def test_llm_node_billing_error_logs_billing_vendor_and_model(
 
 
 async def test_llm_node_transient_provider_error_propagates_for_retry(
-    hosted_resources: HostedTurnResources, *, database_gate: ProcessDbGate
+    hosted_resources: HostedTurnResources,
 ) -> None:
     """A TRANSIENT provider error (HTTP 500) is re-raised as-is — NOT wrapped in
     FatalProviderError — so the node's retry loop retries it. Fail-fast is
@@ -99,7 +95,6 @@ async def test_llm_node_transient_provider_error_propagates_for_retry(
         resources=hosted_resources,
         llm=fake_llm,
         event_publisher=sink_publisher(),
-        database_gate=database_gate,
     )
     with pytest.raises(FakeProviderStatusError) as exc_info:
         await llm_attempt(state, runtime, CONFIG, Attempt(1, time.time()))
@@ -108,7 +103,7 @@ async def test_llm_node_transient_provider_error_propagates_for_retry(
 
 
 async def test_llm_node_configured_fatal_error_type_fails_fast(
-    hosted_resources: HostedTurnResources, *, database_gate: ProcessDbGate
+    hosted_resources: HostedTurnResources,
 ) -> None:
     """A configured fatal error *type* (e.g. engine_overloaded_error) surfacing on
     a transient-nature status (429) still fails fast: retrying an overloaded engine
@@ -129,7 +124,6 @@ async def test_llm_node_configured_fatal_error_type_fails_fast(
                 resources=hosted_resources,
                 llm=fake_llm,
                 event_publisher=sink_publisher(),
-                database_gate=database_gate,
                 pins={"llm_fatal_provider_error_types": "engine_overloaded_error"},
             ),
             CONFIG,
@@ -142,8 +136,6 @@ async def test_llm_node_configured_fatal_error_type_fails_fast(
 async def test_retried_llm_node_records_total_retry_duration(
     hosted_resources: HostedTurnResources,
     loguru_records: LogRecords,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """A success after retry exports the full sequence duration as telemetry."""
 
@@ -162,7 +154,6 @@ async def test_retried_llm_node_records_total_retry_duration(
         resources=hosted_resources,
         llm=fake_llm,
         event_publisher=sink_publisher(),
-        database_gate=database_gate,
     )
 
     await llm_attempt(
@@ -294,8 +285,6 @@ def test_is_fatal_provider_error_type_no_body() -> None:
 async def test_llm_usage_event_carries_latency_ms(
     hosted_resources: HostedTurnResources,
     loguru_records: LogRecords,
-    *,
-    database_gate: ProcessDbGate,
 ) -> None:
     """The whole-call wall-clock lands on the llm_usage agent_event.
 
@@ -324,7 +313,6 @@ async def test_llm_usage_event_carries_latency_ms(
             resources=hosted_resources,
             llm=fake_llm,
             event_publisher=sink_publisher(),
-            database_gate=database_gate,
         ),
         CONFIG,
         rng=_rng(),

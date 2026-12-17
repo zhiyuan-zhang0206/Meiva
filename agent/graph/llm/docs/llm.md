@@ -9,7 +9,6 @@ Meiva agent's LLM invocation layer — containing tool schema definition (`agent
 - **Tool Schema** (`agent/llm/__init__.py`): `@tool("execute_code")` defines `execute_code(code: str) -> str`, consumed by `bind_tools` via its name + docstring + arg types. Docstring explicitly states that `meiva` is no longer auto-imported — agent must explicitly `import meiva`
 - **LLM Node** (`agent/graph/llm/node.py`): streaming LLM reasoning
   - Normal (has tool_call): `Command(goto="before_exec")`
-  - After the final message is assembled, `agent/hooks/understanding_chunks.py:due_chunk_update` may enqueue an understanding chunk (provider `input_tokens` past the segment's previous cut by `MEIVA_UNDERSTANDING_CHUNK_TOKENS`) and returns the moved cut as a `compact` update merged into whichever command ends the turn; off unless `MEIVA_UNDERSTANDING_ENABLED` — see [Chunk-triggered Understanding](../../../../base/agents/history/hierarchy/docs/chunks.md)
   - No tool_call stop-turn / cancel: `Command(update={halted: True}, goto="after_exec")` (returns to claim to wait for next inbound, process does not exit)
 - **Streaming** (`agent/graph/llm/_stream.py:consume_llm`): one `astream` request per try, bounded by TTFT, inter-chunk and total deadlines. A stall ends the turn without a non-streaming fallback or delayed retry. The deadlines are a value (`StreamBounds`, built by `stream_bounds(agent, catalog)` from the agent's pins, else its model's tuning); the arithmetic (how long the next chunk may take, whether the total ceiling is spent, the decode window) is `agent/graph/llm_stream/deadlines.py`, a `strict` module of values, and `agent/graph/llm_stream/stream.py` is the shell that reads the monotonic clock and awaits the model. It sits above the node so the compaction summary call (`stream_message`, used by the claim and the compaction hook) streams under the same rules without live fan-out; `_stream.py` stamps latency and decode timing.
 - **Failures, validation, and bounded retry**: provider exception classification (`base/lm/errors.py:classify_error`), the `FatalLLMStreamError` / `FatalProviderError` / `LLMRetryExhaustedError` taxonomy (`agent/llm/errors.py`), chunk/stop-reason validation (`agent/graph/llm_stream/chunk.py`), and the pure `RetryPolicy` / `_backoff.py` transient retry shell (`agent/graph/llm/_retry.py`) are detailed in [LLM Stream Failures, Validation, and Retry Policy](failures-and-retry.md).
@@ -24,7 +23,6 @@ Meiva agent's LLM invocation layer — containing tool schema definition (`agent
 - [Tool Calls & Code Execution](../../docs/tool-calls.md) — LLM-generated code executed by exec node
 - [System Prompt — System Prompt](../../docs/system-prompt/system-prompt.md) — dynamic assembly of system prompt
 - [Agent State](../../../docs/state.md) — AIMessage stored into state.messages
-- [Database Layer](../../../db/docs/db.md) — Redis pub/sub wakeup for inbound messages
 
 ## Entry points
 

@@ -56,14 +56,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "the compaction triggers point at the meiva.self.compact contract in meiva_builtins/commands/compact.md",
     ),
-    "tests/components/meiva/test_migration_baseline.py": (
-        "contract",
-        "asserts the baseline schema and trigger contracts of db/schema.sql and migrations/",
-    ),
-    "tests/components/base/test_agents_meta_spawner.py": (
-        "contract",
-        "asserts the agents_meta spawner-lineage constraints the schema enforces",
-    ),
     "tests/components/base/test_config_lite_table.py": (
         "contract",
         "drift locks of the generated config index, base/host/env/config_lite_table.json, against its generator and the live registry",
@@ -116,10 +108,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "tests the cost of the root leak guard plugin, tests/fixtures/leak_guard.py",
     ),
-    "tests/ci/test_owned_gateway_port.py": (
-        "contract",
-        "runs the real-uvicorn inherited-socket proof with the e2e harness (tests/e2e/process_support.py), wired by .github/workflows/e2e-owned-port.yml",
-    ),
     "tests/ci/test_path_scopes.py": (
         "contract",
         "tests the PATH_SCOPES plugin, tests/fixtures/path_scopes.py",
@@ -127,10 +115,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/ci/test_tests_dir_scope.py": (
         "contract",
         "checks the .pre-commit-config.yaml hook file patterns and the default scans of the lints against the whole tree's test directories",
-    ),
-    "tests/ci/test_pgbouncer_pin.py": (
-        "contract",
-        "keeps .github/actions/install-pg-redis and scripts/provision/database.sh on one PgBouncer pin",
     ),
     "tests/ci/prepush/test_prepush_branch_diff.py": (
         "contract",
@@ -152,10 +136,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "checks the pyright test environments in pyproject.toml against every tests/ directory",
     ),
-    "tests/ci/test_redis_pin.py": (
-        "contract",
-        "keeps the install paths that read scripts/provision/database.sh on one Redis series",
-    ),
     "tests/ci/test_schedule_identity.py": (
         "contract",
         "scans the tracked Python sources under schedules/ for an identity a script asserted for itself",
@@ -176,13 +156,57 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans every .github/workflows file for unfiltered pull_request/push triggers",
     ),
-    "tests/components/cli/test_converge_lgtm_contract.py": (
-        "contract",
-        "the rendered LGTM configs equal the repository's deploy/lgtm provisioning files (loki.yaml, datasources.yml) and the native Loki template ships the noise-reducing log level",
-    ),
     "tests/components/cli/test_main_dispatch_contract.py": (
         "contract",
         "scans the repository root for entry points that declare the database gate exemption",
+    ),
+    "tests/integration/browser_http/test_consolidated_agent_host_process.py": (
+        "integration",
+        "real-process proof of consolidated agent_host --browser-port serving browser_http SSE and sessions across agent_host and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_chat_questions_quote_process.py": (
+        "integration",
+        "real-process proof of operator chat questions and quote flows across agent_host, host_runtime, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_chat_view_process.py": (
+        "integration",
+        "real-process proof of chat_view state across agent_host, operator relay, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_file_transfer.py": (
+        "integration",
+        "real-process proof of operator file transfer across agent_host, operator relay, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_gateway_process.py": (
+        "integration",
+        "real-process proof of node browser_http, agent_host, and cli operator commands across services and cli",
+    ),
+    "tests/integration/browser_http/test_node_history_process.py": (
+        "integration",
+        "real-process proof of operator history reads across agent_host and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_message_files_process.py": (
+        "integration",
+        "real-process proof of message attachments across agent_host, operator relay, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_operator_relay_process.py": (
+        "integration",
+        "real-process proof of cross-host operator relay across agent_host and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_operator_schedules_process.py": (
+        "integration",
+        "real-process proof of operator schedules across agent_host, host_schedules, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_schedules.py": (
+        "integration",
+        "real-process proof of node schedules API across agent_host, host_db, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_status.py": (
+        "integration",
+        "real-process proof of node status and usage API across agent_host, host_db, and browser_http",
+    ),
+    "tests/integration/browser_http/test_node_work_steps_process.py": (
+        "integration",
+        "real-process proof of scoped SSE work steps across agent_host, operator relay, and browser_http",
     ),
     "tests/integration/test_impersonation_audit_root_inventory.py": (
         "contract",
@@ -284,21 +308,9 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "runs the shell of .github/workflows/ci-rerun.yml against a mock GitHub API",
     ),
-    "tests/contracts/test_db_check_enum_sync.py": (
-        "contract",
-        "keeps Python enums in step with the CHECK constraints in db/schema.sql",
-    ),
     "tests/harness/test_home_isolation.py": (
         "contract",
         "checks the process state established by the repository conftest and verifies that a nested conftest defers to it",
-    ),
-    "tests/harness/test_e2e_residue_sweep.py": (
-        "contract",
-        "tests the e2e residue reaper, tests/e2e/process_support.py",
-    ),
-    "tests/harness/test_e2e_truncate_retry.py": (
-        "contract",
-        "tests the deadlock-retried TRUNCATE helper, tests/e2e/_truncate.py",
     ),
     "tests/harness/test_env_guard_canary.py": (
         "contract",
@@ -324,10 +336,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans every production module against the event registry",
     ),
-    "tests/contracts/test_lint_fixture_scope_contract.py": (
-        "contract",
-        "the fixture-scope lint reads the real tests/e2e/conftest.py: flags it in its pre-fix shape and when its package init is deleted, and matches its fixture body's env keys",
-    ),
     "tests/contracts/test_lint_fixture_secret_prefix.py": (
         "contract",
         "scans every test tree in the repository for a credential fixture a secret scanner would report",
@@ -335,10 +343,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/contracts/test_lint_marker_contract.py": (
         "contract",
         "scans every system-note writer in agent/, meiva_builtins/ and demos/ for a NoteTag value",
-    ),
-    "tests/contracts/test_lint_truncate_isolation.py": (
-        "contract",
-        "keeps the per-test TRUNCATE list in step with db/schema.sql and migrations/",
     ),
     "tests/contracts/test_workflow_trigger_contract.py": (
         "contract",

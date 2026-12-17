@@ -20,9 +20,7 @@ from cli.commands.converge.spec import ConvergeCtx
 from cli.commands.extensions import external_skills
 from cli.commands.extensions.skills_sync import converge_skills
 from cli.commands.extensions.tests.support.source_bindings import PROD_ELSEWHERE
-from cli.database import OperatorDatabaseFactory
 from cli.database.runtime import CommandRuntime, UserSession
-from cli.database.tests.cli_tests import operator_database as operator_database
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
@@ -45,9 +43,7 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
-def test_converged_namespaces_load_real_task_instructions(
-    db_url: str, tmp_path: Path, unit_home: Path
-) -> None:
+def test_converged_namespaces_load_real_task_instructions(tmp_path: Path, unit_home: Path) -> None:
     repo = _repo(tmp_path)
     converge_skills(repo, unit_home, binding=PROD_ELSEWHERE, now=datetime.now(UTC))
 
@@ -56,8 +52,8 @@ def test_converged_namespaces_load_real_task_instructions(
 
     guide = meiva.skills.meiva_guide
     expected = (
-        (guide.agents, "external_agent:claude_code"),
-        (guide.deploy, "meiva init"),
+        (guide.agents, "Switching Harnesses"),
+        (guide.deploy, "Deploy, update and roll back"),
         (guide.operations, "Alert review"),
         (guide.modification_layers, "L4"),
         (guide.packages.install, "Find candidates"),
@@ -106,7 +102,6 @@ def test_guide_markdown_passes_skill_scanner_without_critical_findings() -> None
 def test_external_guide_preserves_legacy_copies_and_publishes_nested_resources(
     tmp_path: Path,
     client: str,
-    operator_database: OperatorDatabaseFactory,
     operator_pipeline: Callable[[], EventPipeline],
     *,
     command_runtime: CommandRuntime,
@@ -136,7 +131,6 @@ def test_external_guide_preserves_legacy_copies_and_publishes_nested_resources(
         meiva_home=meiva_home,
         roles=None,
         config=command_runtime.config,
-        database_factory=operator_database,
         producer=operator_pipeline,
         machine=command_runtime.machine,
         helper=refuse_helper,
@@ -155,7 +149,6 @@ def test_external_guide_preserves_legacy_copies_and_publishes_nested_resources(
     for relative in (
         "references/evaluation.md",
         "deploy/SKILL.md",
-        "operations/references/db-restore.md",
         "packages/install/SKILL.md",
         "schedules/SKILL.md",
         "external-agents/SKILL.md",

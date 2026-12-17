@@ -419,3 +419,33 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
   expect(activeWorkIds.size).toBe(1);
   expect(currentLiveTurn(entries, { generation: 0 })?.inbox_id).toBe(51);
 });
+
+it("keeps a new operator message below the previous reply when the previous turn has no end time", () => {
+  const first: LiveTurn = {
+    inbox_id: 10,
+    generation: 0,
+    input_source: "operator",
+    input: "First question",
+    input_created_at: "2026-12-16T16:20:00Z",
+    started_at: "2026-12-16T16:20:00Z",
+    status: "completed",
+    reply: "First answer",
+    reply_created_at: "2026-12-16T16:22:15Z",
+  };
+  const next: LiveTurn = {
+    inbox_id: 11,
+    generation: 0,
+    input_source: "operator",
+    input: "Second question",
+    input_created_at: "2026-12-16T16:53:32Z",
+    started_at: "2026-12-16T16:53:32Z",
+    status: "running",
+    reply: null,
+    work_items: [],
+  };
+  const shown = (entries: readonly LiveTurn[]) =>
+    currentTimelineItems(undefined, entries, "Unavailable", agent).map(({ payload }) => payload);
+  expect(shown([first, next])).toEqual(["First question", "First answer", "Second question"]);
+  const published: LiveTurn = { ...first, inbox_id: 12, entry_kind: "display_to_user", input: "", input_created_at: first.reply_created_at };
+  expect(shown([first, published, next]).at(-1)).toBe("Second question");
+});

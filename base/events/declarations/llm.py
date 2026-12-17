@@ -135,12 +135,6 @@ class RuntimeUsageReceiptConflict(TypedDict):
     receipt_id: str
 
 
-class RuntimeUsageIdentitylessPlanner(TypedDict):
-    agent_id: int
-    receipt_id: str
-    count: int
-
-
 EVENTS: dict[str, EventSpec] = {
     "llm_usage": telemetry_event("llm_usage", "LLM call metering", payload=LlmUsage),
     "turn_end": telemetry_event("turn_end", "one turn finished", payload=TurnEnd),
@@ -156,24 +150,6 @@ EVENTS: dict[str, EventSpec] = {
         payload=LlmUsageMeteringFailed,
         tier="anomaly",
     ),
-    "llm_usage_ledger_write_failed": telemetry_event(
-        "llm_usage_ledger_write_failed",
-        "synchronous LLM usage commit failed",
-        payload=LlmUsageLedgerWriteFailed,
-        tier="anomaly",
-    ),
-    "runtime_usage_receipt_conflict": telemetry_event(
-        "runtime_usage_receipt_conflict",
-        "two usage reports for the same runtime call disagree with its frozen evidence",
-        payload=RuntimeUsageReceiptConflict,
-        tier="anomaly",
-    ),
-    "runtime_usage_identityless_planner": telemetry_event(
-        "runtime_usage_identityless_planner",
-        "recovered Antigravity metering used exact row bytes for planner records without provider identity",
-        payload=RuntimeUsageIdentitylessPlanner,
-        tier="anomaly",
-    ),
     "llm_usage_unpriced": telemetry_event(
         "llm_usage_unpriced",
         "a completed LLM call had no price in the catalog (unknown model or a missing cache-write rate)",
@@ -185,12 +161,6 @@ EVENTS: dict[str, EventSpec] = {
         "turn aborted after retries",
         payload=LlmTurnAborted,
         family=LLM_ERROR_FAMILY,
-        tier="anomaly",
-    ),
-    "recovery_breaker_halt": telemetry_event(
-        "recovery_breaker_halt",
-        "recovery circuit breaker tripped — consecutive permanent provider rejections "
-        "halted automatic recovery until a fresh chat or operator recovery (task #3617)",
         tier="anomaly",
     ),
     "compact_turn_aborted": telemetry_event(
@@ -224,16 +194,6 @@ EVENTS: dict[str, EventSpec] = {
     ),
     "heartbeat_circuit_open": telemetry_event(
         "heartbeat_circuit_open", "heartbeat consumed while the breaker is open", tier="noise"
-    ),
-    "compact_boundary_stamp": telemetry_event(
-        "compact_boundary_stamp",
-        "compact boundary stamp failed (segment anchor not recorded)",
-        tier="noise",
-    ),
-    "open_questions_unavailable": telemetry_event(
-        "open_questions_unavailable",
-        "an agent's open questions could not be read; the list was left out of its context",
-        tier="noise",
     ),
     "llm_retry": telemetry_event(
         "llm_retry", "LLM retry sequence completion", payload=LlmRetry, tier="observation"

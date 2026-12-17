@@ -4,10 +4,10 @@ import json
 import math
 import re
 import subprocess
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final, Literal, Protocol
+from typing import Final, Protocol
 
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -19,6 +19,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     read_local_token,
 )
 from services.agent_runner.host_deploy import PeerControllerConfig
+from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/@-]+$")
 _DEFAULT_EXTRA_PATH: Final[str] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
@@ -56,10 +57,6 @@ class Runner(Protocol):
     ) -> tuple[int, str, str]: ...
 
 
-ArchiveBuilder = Callable[[Path, str, str | None], bytes]
-TransportMode = Literal["peer", "ssh", "auto"]
-
-
 @dataclass(frozen=True, slots=True)
 class FleetHostTarget:
     name: str
@@ -90,24 +87,21 @@ class FleetConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class ComponentRolloutResult:
-    component: str
-    status: str
-    ok: bool
-    release_id: str | None = None
-    previous_target: str | None = None
-    rolled_back: bool = False
-    message: str = ""
-
-
-@dataclass(frozen=True, slots=True)
 class HostRolloutResult:
     name: str
     ssh_target: str | None
     ok: bool
-    backend: ComponentRolloutResult | None = None
-    web: ComponentRolloutResult | None = None
     message: str = ""
+    # Which managed services the activation restarted or left running, and how the release arrived.
+    restarted_services: tuple[str, ...] = ()
+    skipped_services: tuple[str, ...] = ()
+    bundle_kind: str | None = None
+    cache_hits: tuple[str, ...] = ()
+    host_downtime_external_s: float | None = None
+    host_downtime_internal_s: float | None = None
+    # Controller-side and target-side stage records for this host, plus flat ``<stage>_s`` totals.
+    stages: tuple[dict[str, object], ...] = ()
+    timings: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +113,10 @@ class FleetRolloutResult:
     ok: bool
     hosts: tuple[HostRolloutResult, ...]
     message: str = ""
+    # Fleet-wide controller timings: git_sha_s, bundle_stage_s, prepare_wall_s, activate_wall_s,
+    # fleet_wall_s (true elapsed wall clock, never a sum of concurrent host durations), full_bytes,
+    # delta_bytes.
+    controller_timings: dict[str, float] = field(default_factory=dict)
 
 
 def default_runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int, str, str]:
@@ -126,17 +124,6 @@ def default_runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int
     stdout = completed.stdout.decode("utf-8", errors="replace") if completed.stdout else ""
     stderr = completed.stderr.decode("utf-8", errors="replace") if completed.stderr else ""
     return completed.returncode, stdout, stderr
-
-
-def default_archive_builder(repo_path: Path, sha: str, subpath: str | None = None) -> bytes:
-    cmd = ["git", "-C", str(repo_path), "archive", sha]
-    if subpath is not None:
-        cmd.extend(["--", subpath])
-    completed = subprocess.run(cmd, capture_output=True, check=False)  # noqa: S603
-    if completed.returncode != 0:
-        err = completed.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"git archive failed for {sha}: {err}")
-    return completed.stdout
 
 
 def _require_non_empty_str(value: object, *, field: str) -> str:
@@ -261,7 +248,7 @@ def load_fleet_config(path: Path) -> FleetConfig:
 
 def load_peer_controller(controller_home: Path, *, owner_uid: int) -> PeerControllerConfig:
     resolved_home = controller_home.resolve()
-    cfg = read_config(resolved_home / "node.json", home=resolved_home)
+    cfg = read_config(resolve_host_config_path(resolved_home), home=resolved_home)
     if cfg.peer is None:
         raise ValueError(f"Controller node config at {resolved_home} has no 'peer' section")
     key_bytes = cfg.peer.read_enrolled_key(home=resolved_home, owner_uid=owner_uid)
@@ -280,7 +267,3 @@ def load_peer_controller(controller_home: Path, *, owner_uid: int) -> PeerContro
         bearer_token=bearer_token,
         endpoints=dict(cfg.peer.endpoints),
     )
-
-
-def skipped_web(message: str) -> ComponentRolloutResult:
-    return ComponentRolloutResult(component="web", status="skipped", ok=True, message=message)

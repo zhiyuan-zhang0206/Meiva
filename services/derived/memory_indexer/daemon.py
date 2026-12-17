@@ -7,7 +7,7 @@ import random
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import assert_never
@@ -17,22 +17,14 @@ import numpy as np
 
 from base.clock import SYSTEM_TIMERS, Clock, Timers
 from base.clock.configuration import clock_config_from_boot
-from base.cluster.dataplane.direct_url import ClusterDirectUrl
 from base.cluster.machine import MachineRoles
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
 from base.daemon.endpoints import ServiceEndpoint, ServiceEndpoints
 from base.daemon.health import Liveness, start_health_server, stop_health_server
 from base.daemon.shutdown import run_until_shutdown
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
-from base.db.config import db_config_from_boot
-from base.db.usage_ledger import UsageLedgerConnections, bind_usage_ledger
-from base.host.exit_codes import hard_exit
 from base.host.exit_codes import hard_exit as _hard_exit
-from base.lm.usage.receipt import UsageReceiptDelivery, UsageReceiptStore
 from base.log import prepare_process_logging
-from base.native_process.code_version import CodeVersion
 from base.native_process.loaded_commit import LoadedCommit
 from base.packages.plugin_providers import build_model_catalog
 from base.paths import gateway_memory_dir, meiva_home
@@ -440,7 +432,6 @@ async def patrol_loop(
 
 
 async def connect_backend_with_retry(
-    database: Database,
     provider: EmbeddingProvider,
     *,
     name: str,
@@ -465,7 +456,6 @@ async def connect_backend_with_retry(
     """
     backend = get_backend(
         name,
-        database=database,
         dim=provider.dim,
         fingerprint=provider.fingerprint,
         uri=uri,
@@ -504,7 +494,6 @@ async def run(
     config: ConfigBoot,
     runtime: Path,
     home: Path,
-    database: Callable[[], Database],
     image: LoadedCommit,
     root: Path,
     tuning: MemoryIndexerConfig,
@@ -524,23 +513,14 @@ async def run(
 
     # Fail fast before deriving liveness or binding healthz: an unknown
     # MEIVA_EMBEDDING_BACKEND must produce the clean configuration FATAL.
-    ledger_connections = UsageLedgerConnections(database)
     try:
-        ledger = bind_usage_ledger(
-            database,
-            ConfiguredMachineIdentity(config).name,
-            home,
-            connect=ledger_connections.connection,
-        )
-        receipts = UsageReceiptDelivery(UsageReceiptStore(home, ledger.cluster), ledger)
-        catalog = replace(build_model_catalog(home=home), usage_ledger=lambda: ledger)
+        catalog = build_model_catalog(home=home)
         provider = get_provider(
             inputs.embedding_name,
             catalog=catalog,
             timeout_s=inputs.embed_timeout_s,
             api_key=inputs.api_key,
             embeddinggemma_config=inputs.embeddinggemma_config,
-            submit_receipt=receipts.submit,
             now=now,
             rng=rng,
         )
@@ -572,9 +552,8 @@ async def run(
     # never work (fatal) fails fast with the actionable fix instead of a 30s
     # retry storm; a merely-unreachable one rides into the retry loop with its
     # message attached to the terminal error (CTO ruling 2026-08-30 direction ②).
-    db = database()
     preflight = probe_backend(
-        inputs.backend_name, db, uri=inputs.search_uri, fingerprint=provider.fingerprint
+        inputs.backend_name, uri=inputs.search_uri, fingerprint=provider.fingerprint
     )
     if preflight.fatal:
         _log.critical(
@@ -591,7 +570,6 @@ async def run(
             preflight.message,
         )
     backend = await connect_backend_with_retry(
-        db,
         provider,
         name=inputs.backend_name,
         uri=inputs.search_uri,
@@ -601,7 +579,6 @@ async def run(
     _log.info("[indexer] connected to %s backend", backend.name)
 
     try:
-        receipts.start()
         await patrol_loop(
             backend,
             provider,
@@ -612,14 +589,10 @@ async def run(
             root=root,
         )
     finally:
-        try:
-            _ = receipts.stop(timeout=1.0)
-        finally:
-            ledger_connections.close()
-            _close_backend(backend)
-            await stop_health_server(health)
-            _remove_pidfile(config, runtime=runtime)
-            _log.info("[indexer] daemon stopped")
+        _close_backend(backend)
+        await stop_health_server(health)
+        _remove_pidfile(config, runtime=runtime)
+        _log.info("[indexer] daemon stopped")
 
 
 def main() -> None:
@@ -634,16 +607,6 @@ def main() -> None:
     machine = ConfiguredMachineIdentity(config)
     process_home = meiva_home().resolve()
     image = LoadedCommit.capture()
-    version = CodeVersion(image)
-    gate = ProcessDbGate(version=version.get, process="memory_indexer", end_process=hard_exit)
-
-    def database() -> Database:
-        return Database(
-            db_config_from_boot(config),
-            gate=gate,
-            direct_url=ClusterDirectUrl(machine.host, home=process_home),
-        )
-
     now = Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS).now
     # meiva:note
     # The generator this process draws from: the event pipeline mints its `service.instance.id`
@@ -674,7 +637,6 @@ def main() -> None:
                     config=config,
                     runtime=process_home / "run",
                     home=process_home,
-                    database=database,
                     image=image,
                     root=memory_root(roles=machine.role(), home=process_home),
                     tuning=MemoryIndexerConfig(),

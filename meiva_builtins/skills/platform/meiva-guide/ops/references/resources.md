@@ -1,4 +1,4 @@
-# Cluster resource diagnosis
+# Host resource diagnosis
 
 Read this reference only for the task or mode selected by the skill entrypoint.
 Run command examples from the original skill directory unless they specify
@@ -8,10 +8,9 @@ another working directory.
 
 Every machine's OTel Collector sidecar scrapes the traditional SRE layer into
 Prometheus: host CPU / memory / load / disk / filesystem / network everywhere,
-plus `postgresql` and `redis` against the cluster's own data plane on a
-gateway-capable unit. They live under `job="meiva-infra"` with `host` (the OS
+They live under `job="meiva-infra"` with `host` (the OS
 hostname / physical identity) and `machine_name` (the Meiva roster identity)
-labels. The Grafana dashboard `meiva-ops-main` (its "Host & data plane" section)
+labels. The Grafana dashboard `meiva-ops-main` (its "Host" section)
 groups by `machine_name` and is the view.
 
 **There are no resource limits in the code, deliberately.** A saturated box
@@ -20,14 +19,14 @@ one it is depends on machine specs and co-tenancy, which the framework cannot
 know. So the operator's job is judgment over the data, not enforcement of a
 constant:
 
-1. Watch the axes — latency percentiles (LLM, gateway, turn), error and
-   warning volume, host utilization, data-plane saturation.
+1. Watch the axes — latency percentiles (LLM, turn), error and
+   warning volume, host utilization.
 2. When something is out of band, identify the consumer before acting.
-3. Then choose: investigate, release an agent's runtime resources with `meiva agents release <id> [--hide]`, tell the
+3. Then choose: investigate, release an agent's runtime resources, tell the
    user, or decide the machine is legitimately busy and leave it.
 
-Alert rules (R8-R12: sustained CPU, memory pressure, per-volume disk
-watermark, Postgres connection saturation, Redis memory) are Grafana alert
+Alert rules (sustained CPU, memory pressure, per-volume disk
+watermark) are Grafana alert
 rules like the application rules. Their thresholds are
 deployment facts living in
 `deploy/lgtm/config/grafana/provisioning/alerting/rules.yml` — a box whose

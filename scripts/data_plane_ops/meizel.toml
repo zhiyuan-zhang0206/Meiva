@@ -1,7 +1,0 @@
-exports = ["recover_schedule_occurrence.py", "tests"]
-
-[uses]
-"tests" = ["recover_schedule_occurrence.py"]
-
-[roots]
-"recover_schedule_occurrence.py" = { kinds = ["argv", "clock", "platform"], why = "Operator schedule recovery CLI reads command-line flags, captures current UTC time when --now is omitted, and passes sys.platform == 'darwin' to sqlite write_transaction; __main__ hands sys.argv[1:] once to main" }

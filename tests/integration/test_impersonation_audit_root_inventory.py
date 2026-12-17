@@ -8,22 +8,8 @@ import pytest
 _AUDIT_HELPERS = frozenset({"prepare_event_log"})
 _DIRECT_AUDIT_EMITTERS = frozenset({"emit", "prepare_event"})
 _INVENTORY: dict[str, str] = {
-    "agent/turn/runloop.py::_record_permanent_reject_outcome": "ineligible",
-    "agent/turn/runloop.py::_open_breaker": "ineligible",
-    "agent/graph/hooks/compact.py::auto_compact_for_llm": "ineligible",
-    "agent/ownership/hosted.py::_admit_locked": "ineligible",
-    "agent/ownership/hosted.py::settle_hosted_runtime": "ineligible",
-    "services/agent_runner/agent_host/lifecycle/release.py::release_resources": "local",
     "meiva/self/__init__.py::compact": "local",
     "meiva/skills/__init__.py::_record_skill_invoked": "local",
-    "base/agents/birth/transaction.py::record_birth_event": "local",
-    "services/desktop/computer/session.py::emit_audit_event": "local",
-    "base/agents/inbox/chat_delivery.py::insert_chat_inbound_in_transaction": "local",
-    "base/agents/inbox/insert.py::insert_inbound_message_in_transaction": "local",
-    "base/agents/inbox/insert.py::insert_spawn_prompt_in_transaction": "local",
-    "base/agents/inbox/control_delivery.py::insert_compact_in_transaction": "ineligible",
-    "services/agent_runner/agent_host/scheduling/record_recovery/store.py::RecordStore.audit_ambiguous_digest": "ineligible",
-    "services/agent_runner/agent_host/scheduling/record_recovery/store.py::_stage_repair": "ineligible",
 }
 
 

@@ -1,6 +1,6 @@
 # Package mirrors for restricted networks
 
-Package transport is configured independently of cluster initialization.
+Package transport is configured independently of host deployment.
 `scripts/mirrors/cn.env` contains ordinary package-manager environment settings:
 Tsinghua TUNA for Python and Homebrew, and npmmirror for pnpm and npm. Review the profile,
 then export its settings for dependency acquisition and any initial frontend
@@ -14,7 +14,7 @@ env -u VIRTUAL_ENV uv run --no-project --python 3.12 python cli/python_install.p
   --locked --inexact
 ```
 
-The profile does not select a home, allocate resources, or launch a cluster.
+The profile does not select a home, allocate resources, or launch a service.
 Deploy the host separately, through the agent-host deployer
 (`python -m scripts.host_ops.host_deploy --help`).
 For subsequent commands, existing unit `mirror.env` files remain supported with

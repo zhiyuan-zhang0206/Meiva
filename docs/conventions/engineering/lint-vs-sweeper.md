@@ -17,7 +17,7 @@ a requested audit can inspect a wider scope using the same rules.
   handlers belong to Ruff S110 and the diagnostics lint; legitimate defaults
   and wildcard matches need context. Skill-description hard limits belong to
   the description lint; shortening valid wording needs judgment.
-- Reuse the automated owner's scanner and unit measure when inspecting a soft
+- Reuse the automated authority's scanner and unit measure when inspecting a soft
   zone. Do not keep a second scope list that drifts independently.
 - A one-time cleanup can be broad while the steady-state fix is local. Treat
   that cleanup as a bounded migration rather than weakening the gate.

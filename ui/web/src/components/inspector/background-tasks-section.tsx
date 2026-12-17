@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 
 import { activeLiveSubagents, AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
-import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
+import { WorkingRing } from "@/components/ui/working-ring";
 import type { AgentInspectLive, BackgroundTask, LiveShell, LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { formatUptime } from "@/lib/format/time";
@@ -95,7 +95,6 @@ function BackgroundTaskRow({
   const t = useTranslations("inspector");
   const panelId = useId();
   const now = useNow(1_000, useWallNow());
-  const titleRef = useSyncedShimmer(true);
   const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
   const duration = Number.isFinite(openedAt)
     ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
@@ -116,10 +115,7 @@ function BackgroundTaskRow({
     <>
       <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       <span className={cn(MIN_W_0, FLEX_1)}>
-        <span
-          ref={titleRef}
-          className="block break-words text-xs font-medium agent-title-working"
-        >
+        <span className="block break-words text-xs font-medium">
           {task.label ?? t("unnamed")}
         </span>
         <span className="block text-[10.5px] text-muted-foreground">
@@ -127,7 +123,10 @@ function BackgroundTaskRow({
         </span>
       </span>
       <span className="shrink-0 text-right text-[10.5px] text-muted-foreground">
-        <span className="block">{t("taskRunning")}</span>
+        <span className={cn(FLEX, "items-center justify-end gap-1")}>
+          <WorkingRing className="size-3" />
+          {t("taskRunning")}
+        </span>
         {duration != null && <span className="font-mono tabular-nums">{formatUptime(duration)}</span>}
       </span>
     </>

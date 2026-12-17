@@ -227,10 +227,6 @@ def test_report_runs_the_canonical_uv_pin(tmp_path: Path) -> None:
     )
     commands.on("pnpm", Reply(stdout='{"advisories": {}}'))
     pins = {name: audit.pinned_version(path, pattern) for name, path, pattern in audit.PINS}
-    commands.on(
-        ["gh", "api", "repos/pgvector/pgvector/tags?per_page=100"],
-        Reply(stdout=json.dumps([{"name": "v" + pins["pgvector"]}])),
-    )
     for repo, name in (
         ("open-telemetry/opentelemetry-collector-releases", "otelcol-contrib"),
         ("astral-sh/uv", "uv"),
@@ -245,7 +241,6 @@ def test_report_runs_the_canonical_uv_pin(tmp_path: Path) -> None:
     opener.on(
         "https://api.osv.dev/", Answer(json.dumps({"database_specific": {"severity": "HIGH"}}))
     )
-    opener.on("https://repo1.maven.org/", Answer(f"<version>{pins['zonky Postgres']}</version>"))
     output = tmp_path / "report.md"
     assert audit.main(["--out", str(output)], run=commands, open_url=opener) == 0
     assert list(commands.argvs[0]) == [
@@ -265,7 +260,7 @@ def test_report_runs_the_canonical_uv_pin(tmp_path: Path) -> None:
         assert f"| {name} |" in report
     assert all(call.timeout == 600 for call in commands.calls[:2])
     assert all(call.timeout == 60 for call in commands.calls[2:])
-    assert [call.timeout for call in opener.calls] == [30, 30]
+    assert [call.timeout for call in opener.calls] == [30]
 
 
 def test_zonky_latest_stays_on_the_pinned_major() -> None:

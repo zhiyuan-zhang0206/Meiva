@@ -49,15 +49,11 @@ import sys
 from pathlib import Path
 from typing import Any, cast
 
-import psycopg
 import pytest
 
 from base.packages.dashboard_supply import (
-    collect_plugin_specs,
-    load_installed_plugin_specs,
     load_repo_plugin_specs,
 )
-from base.paths.tests.fake_scratch import FakeScratch
 from base.telemetry.metrics.core import catalog
 from base.telemetry.metrics.grafana_dashboard import (
     CORE_SECTIONS_PREFIX,
@@ -500,20 +496,6 @@ def _metrics_manifest(name: str, metric: str) -> str:
     )
 
 
-def _install_plugin(
-    conn: psycopg.Connection, tmp_path: Path, name: str, source: str, *, metric: str
-) -> None:
-    """Enable an installed plugin row whose blob is a tree holding one `metrics.py`."""
-    from base.packages.extensions import registry as registry
-
-    tree = tmp_path / name
-    tree.mkdir()
-    (tree / "metrics.py").write_text(source)
-    (tree / "meiva-plugin.json").write_text(_metrics_manifest(name, metric))
-    digest = registry.put_blob(conn, registry.pack_tree(tree), name=name)
-    registry.upsert(conn, name=name, kind="plugin", source="test", content_hash=digest)
-
-
 def test_repo_supplier_loads_the_shipped_plugins() -> None:
     """The checkout supplier imports each shipped plugin's metrics.py, admits its
     `contribute()` declaration and reports the grafana spec set."""
@@ -555,57 +537,3 @@ def test_repo_supplier_reports_a_broken_plugin_loudly(
     assert result.loaded == ["good_one"]
     assert result.failed == ["broken_one"]
     assert [spec.name for spec in result.specs] == ["good_one_calls"]
-
-
-def test_installed_supplier_loads_a_registry_row(
-    db_conn: psycopg.Connection, tmp_path: Path
-) -> None:
-    """An enabled installed plugin row renders from its blob: register a tree
-    with a metrics.py, load it through the supplier, and — after S3's
-    ordering — see it in the render."""
-    with db_conn.transaction(force_rollback=True):
-        _install_plugin(
-            db_conn,
-            tmp_path,
-            "installed_demo",
-            _metrics_module_source("installed_demo_calls", "Installed demo"),
-            metric="installed_demo_calls",
-        )
-        result = load_installed_plugin_specs(db_conn, scratch=FakeScratch(tmp_path / "scratch"))
-    assert result.failed == []
-    assert [spec.name for spec in result.specs] == ["installed_demo_calls"]
-    assert result.specs[0].plugin == "installed_demo"
-
-
-def test_collect_refuses_an_installed_plugin_claiming_a_repo_metric_name(
-    db_conn: psycopg.Connection, tmp_path: Path
-) -> None:
-    """Repo and installed declarations share one data registry: a metric name a
-    repo plugin already holds is refused for the installed plugin, which is
-    reported in `failed` and leaves none of its metrics behind; the repo
-    plugin keeps its spec and another installed plugin is unaffected."""
-    repo_specs = load_repo_plugin_specs().specs
-    taken = repo_specs[0]
-    with db_conn.transaction(force_rollback=True):
-        _install_plugin(
-            db_conn,
-            tmp_path,
-            "installed_thief",
-            _metrics_module_source(taken.name, "Stolen"),
-            metric=taken.name,
-        )
-        _install_plugin(
-            db_conn,
-            tmp_path,
-            "installed_fine",
-            _metrics_module_source("installed_fine_calls", "Fine"),
-            metric="installed_fine_calls",
-        )
-        result = collect_plugin_specs(db_conn, scratch=FakeScratch(tmp_path / "scratch"))
-    assert result.failed == ["installed_thief"]
-    assert "installed_thief" not in result.loaded
-    assert "installed_fine" in result.loaded
-    by_name = {spec.name: spec for spec in result.specs}
-    assert by_name[taken.name].plugin == taken.plugin
-    assert by_name["installed_fine_calls"].plugin == "installed_fine"
-    assert {spec.plugin for spec in result.specs} == {*_PLUGINS, "installed_fine"}

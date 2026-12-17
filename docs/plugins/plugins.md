@@ -26,7 +26,7 @@ Each declaration derives attribution records (`PluginContributions.as_records`):
 - [Agent Graph (LangGraph Execution Graph)](../../agent/graph/docs/graph.md) — hook container nodes call `make_hook_runner` at graph build time
 - [Agent State](../../agent/docs/state.md) — state field registration
 - [System Prompt — System Prompt](../../agent/graph/docs/system-prompt/system-prompt.md) — prompt injection
-- [Database Layer](../../agent/db/docs/db.md) — state persisted to Postgres checkpoint
+- [Database Layer](../../base/db/docs/db.md) — state persisted to Postgres checkpoint
 
 ## Entry Points
 - `base/packages/plugins/enable_config.py:discover_plugins()` — filesystem scan for `meiva_builtins/plugins/<name>/plugin.py` (built-in) and `~/.meiva/plugins/<name>/plugin.py` (external)

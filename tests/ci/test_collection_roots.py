@@ -348,7 +348,6 @@ def test_a_module_named_test_outside_a_tests_directory_is_not_a_repo_test() -> N
         if Path(path).name.startswith("test_") and "tests" not in path.split("/")[:-1]
     )
     assert outside == [
-        "base/db/test_db_guard.py",
         "scripts/ci/pull_requests/test_cache.py",
         "scripts/ci/test_impact.py",
         "scripts/ci/test_selector.py",

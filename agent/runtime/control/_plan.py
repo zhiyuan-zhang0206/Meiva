@@ -1,6 +1,6 @@
 # meiva:note
-# What the interrupt watcher decides, as values: whether a poll result fires the event, who
-# reports a watcher failure, what a watcher's fate reads as, and how a bounded exit ends. The
+# What the interrupt watcher decides, as values: who reports a watcher failure, what a watcher's
+# fate reads as, and how a bounded exit ends. The
 # shell in `_watch.py` runs the loop, the task and the logging; every branch that picks between
 # outcomes lives here so a test asserts the verdict instead of observing a spy.
 # meiva:link agent/graph/docs/interrupt-ownership.md
@@ -11,37 +11,12 @@ import asyncio
 from dataclasses import dataclass
 from enum import Enum
 
-from base.agents.messages.inbound import InterruptReason
-
 # meiva:note
 # How long exit waits for the cancelled watcher to unwind. Cancellation lands instantly on a
-# healthy await, but a watcher blocked on a wedged DB call (a frozen Postgres host, a network
-# blip) can sit for up to the kernel's TCP retry budget (~2 min); an unbounded wait would then
-# freeze the whole turn after the model already finished. The watcher does nothing after cancel
+# healthy await, but a watcher blocked on a wedged stop-authority read can sit far longer; an
+# unbounded wait would then freeze the whole turn after the model already finished. The watcher does nothing after cancel
 # besides unwinding, and its original service still owns the task and its eventual result.
 WATCHER_EXIT_TIMEOUT_S = 5.0
-
-
-class WatchStep(Enum):
-    EXIT = "exit"
-    WAIT = "wait"
-
-
-@dataclass(frozen=True)
-class Fire:
-    reason: InterruptReason
-
-
-# meiva:note
-# One pass of the poll loop. A reason found while `stop` is set never fires: the lost-cancel race
-# can leave a survivor whose poll returns after the node's turn ended, and a spurious interrupt
-# would then abort the next action.
-def watch_step(reason: InterruptReason | None, *, stopped: bool) -> Fire | WatchStep:
-    if stopped:
-        return WatchStep.EXIT
-    if reason is not None:
-        return Fire(reason)
-    return WatchStep.WAIT
 
 
 class FailureAction(Enum):

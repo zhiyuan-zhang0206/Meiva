@@ -137,7 +137,7 @@ def test_wire_and_ui_paths_ban_schedule_and_pg_owner_names(
             "def create(owner_agent_id: int | None, owner_plugin: str | None) -> None: ...\n",
         ),
         ("agent/ownership/hosted.py", "sql = 'SELECT runtime_owner FROM agents_meta'\n"),
-        ("base/sessions/coding_session_owner.py", "class CodingSessionOwner: pass\n"),
+        ("base/sessions/session_owner.py", "class SessionOwner: pass\n"),
         ("assets/data.bin", _tok("{w}_runtime\x00more").encode()),
         ("assets/invalid.bin", _tok("{w}_runtime").encode() + b"\xff\xfe"),
     ],

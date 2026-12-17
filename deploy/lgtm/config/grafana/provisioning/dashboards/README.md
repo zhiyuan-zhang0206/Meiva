@@ -26,8 +26,8 @@ per-plugin rows the 2026-08-23 merge had collapsed into `Plugin quality`,
 restored by task #3689). All sections are **expanded by default**
 (`collapsed: false`, 2026-08-23 #382):
 
-1. **`core`** — the user's daily first screen: ten stat tiles cover the
-   core counters (LLM calls / Warning / Error / Working agents / LLM cost /
+1. **`core`** — the user's daily first screen: nine stat tiles cover the
+   core counters (LLM calls / Warning / Error / LLM cost /
    Tokens / LLM input tokens / LLM output tokens / Cache hit / Avg turn
    duration). It then shows Event health,
    Event rate, Token usage — Input, Token usage — Output + Reasoning, Cache
@@ -111,8 +111,7 @@ summaries cover the same information.
     Insights Status renders Services and a merged Gateway section.
 
 Datasources (provisioned in `../datasources/datasources.yml`): **Loki**
-(fixed uid `loki`) for event panels; **Postgres** (uid `ops`) for the `Live
-agents` stat (`agents_meta` is not in Loki); **Prometheus** (uid `prometheus`)
+(fixed uid `loki`) for event panels; **Prometheus** (uid `prometheus`)
 for the fixed gauges published by the gateway and
 the PR-flow export job (Fleet growth task #2010, PR flow task #2139),
 turn-duration percentile alerting, and the
@@ -135,7 +134,7 @@ smaller registration modules beside them (`cost` and
 #3697 — and `fleet`,
 `pr_flow`). Each returns its specs from `core_metrics()`; `collect_core_metrics()` in
 `base/telemetry/metrics/core/catalog.py` runs the **same
-SQL-template safety validation as plugin metrics** (`validate_spec_sql`) and
+query safety validation as plugin metrics** (`validate_spec_queries`) and
 fills `plugin = "core"`.
 
 All titles are **English** (2026-08-05 user ruling: the previous Chinese
@@ -149,9 +148,9 @@ registrations: `name` / `title` / `description` / `event_name` / `category` /
 `unit` / `panel` (`timeseries` / `stat` / `barchart` / `table`) / `query`
 (Grafana query template — LogQL over the Loki event stream,
 `query_type="logql"`, for event-stream metrics; `query_type="promql"` for the
-Prometheus-gauge tiles (Fleet growth, memory search, PR flow);
-the one SQL holdout is the core `Live
-agents` stat over `agents_meta`), plus the Task #882 fields:
+Prometheus-gauge tiles (Fleet growth, memory search, PR flow); `query_type` has no
+default, and the Postgres `sql` dialect is retired with the ops datasource), plus the
+Task #882 fields:
 
 - `targets` — extra query templates rendered as refId B/C/... targets on the
   same panel (multi-series panels — e.g. the core TPS panels' max/min-agent
@@ -264,8 +263,6 @@ provisioning cycle when needed.
 - **Gateway reverse proxy** `/grafana/*` → the Grafana instance, behind the
   normal cluster auth, so the dashboard request is authorized like every other
   API route. The frontend only ever dials `{API_BASE}/grafana/...`.
-- **Postgres datasource** reachable from Grafana with read access to
-  `agents_meta` (and the `postgres` plugin enabled).
 - The Insights page links to `/grafana/d/meiva-ops-main` from `/insights#ops`.
 
 ## Alerting

@@ -3,8 +3,8 @@
 # meiva:note
 # Cancel and timeout paths of the exec node. Under the cycling topology a cancel goes to
 # after_exec with halted=True, and claim then waits for the next inbound: the agent stands by.
-# The durable interrupt case runs the real watcher against a pending inbound row; every other
-# case runs a turn without an inbound queue (`ops_pool=None`), whose exec is uninterruptible,
+# The durable interrupt case runs the real watcher against a scripted Native stop; every other
+# case runs a turn without an admitted Native turn, whose exec is uninterruptible,
 # and scripts the child's outcome. Which outcome halts, what the envelope says and what is
 # written back is `plan_dispatch`'s decision, tested without a node in `test_exec_plans.py`.
 
@@ -12,12 +12,10 @@ import asyncio
 import threading
 from typing import cast
 
-import psycopg
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
-from psycopg_pool import AsyncConnectionPool
 
 from agent.execution.protocol import ResultPayload
 from agent.graph.exec._result import ExecLifecycleKind
@@ -35,13 +33,12 @@ from agent.graph.exec.node import (
 )
 from agent.graph.exec.tests.cancel_fixture import ai_with_code
 from agent.graph.exec.tests.process_inputs import ProcessCall, ScriptedExecProcess, exec_runtime
+from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.state import AgentState
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db.code_version_gate import ProcessDbGate
-from base.db.tests.identity_rows import create_agent
 from base.events.live.tests.live_capture import LiveEvents
 from base.log.tests.log_records import LogRecords
-from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
+from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 
@@ -49,35 +46,25 @@ _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}
 
 
 # meiva:note
-# A terminate (user or system source) cancels the run with its attribution; a restart that has waited
-# its grace ends the run, says so, and marks the turn unfinished so the claim that takes it resumes
-# the turn instead of idling the agent. A native stop never reaches here: it cancels the turn Task.
+# A terminate (user or system source) cancels the run with its attribution; a restart the stop
+# authority hands over ends the run, says so, and marks the turn unfinished so the claim that takes
+# it resumes the turn instead of idling the agent.
 @pytest.mark.parametrize(
-    ("kind", "source", "waited_s", "marker", "unfinished"),
+    ("kind", "source", "marker", "unfinished"),
     [
-        ("restart", "user", RESTART_INTERRUPT_GRACE_S + 1, "[interrupted by restart]", True),
+        ("restart", "user", "[interrupted by restart]", True),
     ],
 )
 async def test_exec_node_preserves_durable_interrupt_attribution(
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    kind: str,
+    kind: StopKind,
     source: str,
-    waited_s: float,
     marker: str,
     unfinished: bool,
-    database_gate: ProcessDbGate,
 ) -> None:
     """The real watcher aborts once, preserves partial output, and leaves claim its command."""
-    agent_id = create_agent(db_conn)
-    command = db_conn.execute(
-        "INSERT INTO inbound_messages(agent_id,kind,source,content,created_at) "
-        "VALUES(%s,%s,%s,'',clock_timestamp() - make_interval(secs => %s)) RETURNING id",
-        (agent_id, kind, source, waited_s),
-    ).fetchone()
-    assert command is not None
-    db_conn.commit()
+    stops = ScriptedStops(1)
+    stops.queue(kind, source=source)
 
     class InterruptedProcess(ScriptedExecProcess):
         async def answer(
@@ -92,10 +79,8 @@ async def test_exec_node_preserves_durable_interrupt_attribution(
 
     result = await exec_node(
         AgentState(messages=[ai_with_code("pass")], halted=False),
-        exec_runtime(
-            hosted_resources=hosted_resources, ops_pool=aops_pool, database_gate=database_gate
-        ),
-        {"configurable": {"thread_id": str(agent_id)}},
+        exec_runtime(hosted_resources=stops.bind(hosted_resources)),
+        {"configurable": {"thread_id": "1"}},
         process=process,
     )
     assert result.goto == "claim"
@@ -105,10 +90,7 @@ async def test_exec_node_preserves_durable_interrupt_attribution(
     assert cast(dict[str, object], result.update).get("interrupted_by_restart", False) is unfinished
     assert (kind == "restart") == ("cancelled by" not in message.content)
     assert "external side effect already happened" in message.content
-    assert db_conn.execute(
-        "SELECT status,claimed_at FROM inbound_messages WHERE id=%s",
-        (command[0],),
-    ).fetchone() == ("pending", None)
+    assert stops.native_turn.active_stop is None
 
 
 def _tool_content(command: Command[ExecGoto]) -> str:
@@ -116,12 +98,10 @@ def _tool_content(command: Command[ExecGoto]) -> str:
     return str(update["messages"][0].content)
 
 
-async def test_exec_node_cancel_event_returns_cancelled_command(
-    database_gate: ProcessDbGate, live_events: LiveEvents
-) -> None:
+async def test_exec_node_cancel_event_returns_cancelled_command(live_events: LiveEvents) -> None:
     process = ScriptedExecProcess([(ExecCancelled(output="partial work\n"), None)])
     state = AgentState(messages=[ai_with_code('print("x")')], halted=False)
-    runtime = exec_runtime(event_publisher=live_events.publisher, database_gate=database_gate)
+    runtime = exec_runtime(event_publisher=live_events.publisher)
 
     result = await exec_node(state, runtime, _CONFIG, process=process)
 
@@ -139,15 +119,11 @@ async def test_exec_node_cancel_event_returns_cancelled_command(
     ]
 
 
-async def test_exec_node_completes_normally_when_nothing_cancels(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_exec_node_completes_normally_when_nothing_cancels() -> None:
     process = ScriptedExecProcess([(ExecDone(output="hello\n"), None)])
     state = AgentState(messages=[ai_with_code('print("hello")')], halted=False)
 
-    result = await exec_node(
-        state, exec_runtime(database_gate=database_gate), _CONFIG, process=process
-    )
+    result = await exec_node(state, exec_runtime(), _CONFIG, process=process)
 
     content = _tool_content(result)
     assert "Code execution output" in content
@@ -155,15 +131,11 @@ async def test_exec_node_completes_normally_when_nothing_cancels(
     assert "[exit" not in content
 
 
-async def test_exec_node_timeout_returns_a_marker_and_does_not_halt(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_exec_node_timeout_returns_a_marker_and_does_not_halt() -> None:
     process = ScriptedExecProcess([(ExecTimedOut(output="partial work\n"), None)])
     state = AgentState(messages=[ai_with_code('print("long task")')], halted=False)
 
-    result = await exec_node(
-        state, exec_runtime(database_gate=database_gate), _CONFIG, process=process
-    )
+    result = await exec_node(state, exec_runtime(), _CONFIG, process=process)
 
     assert result.goto == "claim"
     content = _tool_content(result)
@@ -173,13 +145,11 @@ async def test_exec_node_timeout_returns_a_marker_and_does_not_halt(
     assert cast(dict[str, object], result.update)["halted"] is False
 
 
-async def test_exec_node_timeout_empty_output(database_gate: ProcessDbGate) -> None:
+async def test_exec_node_timeout_empty_output() -> None:
     process = ScriptedExecProcess([(ExecTimedOut(output=""), None)])
     state = AgentState(messages=[ai_with_code('print("x")')], halted=False)
 
-    result = await exec_node(
-        state, exec_runtime(database_gate=database_gate), _CONFIG, process=process
-    )
+    result = await exec_node(state, exec_runtime(), _CONFIG, process=process)
 
     content = _tool_content(result)
     assert "[timeout after 60s]" in content
@@ -238,14 +208,12 @@ async def test_chunk_publisher_uses_correct_item_id(live_events: LiveEvents) -> 
     assert all(event["agent_id"] == 42 and event["item_id"] == "7.0" for event in events)
 
 
-async def test_exec_node_compaction_writes_nothing_back(
-    database_gate: ProcessDbGate, live_events: LiveEvents
-) -> None:
+async def test_exec_node_compaction_writes_nothing_back(live_events: LiveEvents) -> None:
     process = ScriptedExecProcess(
         [(ExecLifecycle(output="user prep work\n", kind=ExecLifecycleKind.SYSTEM_HALT), None)]
     )
     state = AgentState(messages=[ai_with_code('meiva.self.compact("s")')], halted=False)
-    runtime = exec_runtime(event_publisher=live_events.publisher, database_gate=database_gate)
+    runtime = exec_runtime(event_publisher=live_events.publisher)
 
     result = await exec_node(state, runtime, _CONFIG, process=process)
 
@@ -257,17 +225,13 @@ async def test_exec_node_compaction_writes_nothing_back(
     assert "exec_output" not in roles
 
 
-async def test_exec_node_terminate_and_restart_halt_without_a_marker(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_exec_node_terminate_and_restart_halt_without_a_marker() -> None:
     process = ScriptedExecProcess(
         [(ExecLifecycle(output="", kind=ExecLifecycleKind.RESTART), None)]
     )
     state = AgentState(messages=[ai_with_code("pass")], halted=False)
 
-    result = await exec_node(
-        state, exec_runtime(database_gate=database_gate), _CONFIG, process=process
-    )
+    result = await exec_node(state, exec_runtime(), _CONFIG, process=process)
 
     assert cast(dict[str, object], result.update)["halted"] is True
     content = _tool_content(result)
@@ -277,7 +241,7 @@ async def test_exec_node_terminate_and_restart_halt_without_a_marker(
 
 
 async def test_exec_node_ordinary_exception_logs_exec_failed_at_info(
-    loguru_records: LogRecords, database_gate: ProcessDbGate
+    loguru_records: LogRecords,
 ) -> None:
     process = ScriptedExecProcess(
         [
@@ -289,9 +253,7 @@ async def test_exec_node_ordinary_exception_logs_exec_failed_at_info(
     )
     state = AgentState(messages=[ai_with_code('raise ValueError("boom")')], halted=False)
 
-    result = await exec_node(
-        state, exec_runtime(database_gate=database_gate), _CONFIG, process=process
-    )
+    result = await exec_node(state, exec_runtime(), _CONFIG, process=process)
 
     assert cast(dict[str, object], result.update)["halted"] is False
     assert len(loguru_records.extras(event="exec_failed")) == 1
@@ -308,9 +270,7 @@ _TOOL_CALL_AIMESSAGE = AIMessage(
 )
 
 
-async def test_exec_node_shield_turns_a_hung_process_into_a_timeout_result(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_exec_node_shield_turns_a_hung_process_into_a_timeout_result() -> None:
     class HangingProcess(ScriptedExecProcess):
         async def answer(
             self, call: ProcessCall, outcome: tuple[ExecResult, ResultPayload | None]
@@ -321,7 +281,6 @@ async def test_exec_node_shield_turns_a_hung_process_into_a_timeout_result(
     state = AgentState(messages=[HumanMessage(content="hi"), _TOOL_CALL_AIMESSAGE], halted=False)
     runtime = exec_runtime(
         agent=fixture_slices(default_reader=defaults(sandbox__exec_node_timeout_seconds=0.05)),
-        database_gate=database_gate,
     )
 
     result = await exec_node_impl(
@@ -332,9 +291,7 @@ async def test_exec_node_shield_turns_a_hung_process_into_a_timeout_result(
     assert "timeout" in str(update["messages"][-1].content).lower()
 
 
-async def test_exec_node_shield_does_not_fire_when_the_process_is_fast(
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_exec_node_shield_does_not_fire_when_the_process_is_fast() -> None:
     state = AgentState(messages=[HumanMessage(content="hi"), _TOOL_CALL_AIMESSAGE], halted=False)
     runtime = exec_runtime(
         agent=fixture_slices(
@@ -342,7 +299,6 @@ async def test_exec_node_shield_does_not_fire_when_the_process_is_fast(
                 sandbox__exec_node_timeout_seconds=10.0, sandbox__exec_timeout_seconds=30.0
             )
         ),
-        database_gate=database_gate,
     )
 
     result = await exec_node_impl(

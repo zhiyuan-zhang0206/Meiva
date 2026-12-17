@@ -91,7 +91,7 @@ def _shell_env_report(name: str) -> str:
     """What a secret-name lookup in the session's shell prints (empty: none is set)."""
     type_line(
         name,
-        "printenv MEIVA_CLUSTER_SECRET MEIVA_DB_URL MEIVA_REDIS_URL DEEPSEEK_API_KEY; echo ENVCHECK_DONE",
+        "printenv MEIVA_CLUSTER_SECRET DEEPSEEK_API_KEY; echo ENVCHECK_DONE",
     )
     return output_until(name, "ENVCHECK_DONE")
 

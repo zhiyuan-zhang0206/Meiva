@@ -32,8 +32,7 @@ exits; the same transaction that applies a restart queues the note that continue
 unfinished turn. A turn still running when the host's
 budget (30 seconds) is spent is named at ERROR, cancelled, and not resumed: the step
 it was in is lost, as after a crash. The next host takes every restart and
-continuation note the exit left, through its pending scan. How the exit is
-built: [agent-host graceful exit](../../../services/agent_runner/agent_host/lifecycle/docs/graceful-exit.md).
+continuation note the exit left, through its pending scan.
 
 Cold native admission consumes the saved checkpoints.
 Idle agents remain idle; pending work can continue; terminated agents remain

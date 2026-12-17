@@ -4,7 +4,9 @@
 > schedule/status-card faces and process-scoped secrets, and S3 consolidated the
 > collectors into `meiva_usage`. Phase 2 subsequently moved those contributed
 > schedules from compatibility daemons to declarative single-round `every`
-> triggers.
+> triggers. The plugin schedule and stats faces, the `contributions.schedules`
+> key, `contributions.ui.statsFace` and the Postgres `plugin_stats` writer were
+> later retired; the paths below are historical.
 
 ## Context and problem
 

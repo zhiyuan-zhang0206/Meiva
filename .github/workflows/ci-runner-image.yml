@@ -16,20 +16,14 @@ on:
     paths:
       - '.github/ci-image/**'
       - '.github/workflows/ci-runner-image.yml'
-      - '.github/actions/install-pg-redis/**'
       - '.github/actions/install-playwright-deps/**'
-      - 'base/cluster/dataplane/runtime_binaries.py'
-      - 'base/cluster/dataplane/artifact_fetch.py'
       - 'base/host/tool_pins.py'
       - '.python-version'
   pull_request:
     paths:
       - '.github/ci-image/**'
       - '.github/workflows/ci-runner-image.yml'
-      - '.github/actions/install-pg-redis/**'
       - '.github/actions/install-playwright-deps/**'
-      - 'base/cluster/dataplane/runtime_binaries.py'
-      - 'base/cluster/dataplane/artifact_fetch.py'
       - 'base/host/tool_pins.py'
       - '.python-version'
   workflow_dispatch:
@@ -80,6 +74,9 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Clear stale Docker Hub credentials before anonymous pulls
+        run: rm -f ~/.docker/config.json
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -121,31 +118,6 @@ jobs:
               HOME="${empty_home}" pnpm --version
               rm -rf "${empty_home}"
 
-              postgres --version | grep -Eq "17\."
-              psql --version | grep -Eq "17\."
-              redis-server --version | grep -Eq "v=8\.2\."
-              pgbouncer --version | grep -Fq "PgBouncer 1.26.0"
-              test "$(dpkg-query -W -f="\${Version}" pgbouncer)" = "1.26.0-1.pgdg24.04+1"
-
-              # Ephemeral Redis 8.2 smoke
-              redis_dir="$(mktemp -d /dev/shm/smoke-redis.XXXXXX)"
-              redis-server --port 16399 --bind 127.0.0.1 --save "" --appendonly no --dir "${redis_dir}" --daemonize yes
-              test "$(redis-cli -h 127.0.0.1 -p 16399 ping)" = "PONG"
-              redis-cli -h 127.0.0.1 -p 16399 shutdown nosave
-              rm -rf "${redis_dir}"
-
-              # Vendored Zonky Postgres + pgvector smoke (initdb refuses UID 0)
-              test -n "${CI_VENDORED_RUNTIME_ROOT}"
-              vendored_bin="$(ls -d "${CI_VENDORED_RUNTIME_ROOT}"/pg/*/bin | head -n 1)"
-              test -x "${vendored_bin}/initdb"
-              pg_tmp="$(mktemp -d /dev/shm/smoke-pg.XXXXXX)"
-              "${vendored_bin}/initdb" -D "${pg_tmp}/data" -U meiva -A trust --no-sync --encoding=UTF8 --locale=C >/dev/null
-              "${vendored_bin}/pg_ctl" -D "${pg_tmp}/data" -l "${pg_tmp}/pg.log" -w -t 30 start \
-                -o "-p 15499 -c listen_addresses=127.0.0.1 -c unix_socket_directories=${pg_tmp} -c fsync=off" >/dev/null
-              psql "postgresql://meiva@127.0.0.1:15499/postgres" -v ON_ERROR_STOP=1 \
-                -c "CREATE EXTENSION vector; SELECT '\''[1,2,3]'\''::vector;" >/dev/null
-              "${vendored_bin}/pg_ctl" -D "${pg_tmp}/data" -m immediate stop >/dev/null
-              rm -rf "${pg_tmp}"
               echo "All non-root (UID 1001) container smoke assertions passed."
             '
           t1="$(date +%s)"
@@ -246,14 +218,3 @@ jobs:
           node --version
           npm --version
           pnpm --version
-          redis-server --version
-          pgbouncer --version
-          vendored_bin="$(ls -d "${CI_VENDORED_RUNTIME_ROOT}"/pg/*/bin | head -n 1)"
-          pg_tmp="$(mktemp -d /dev/shm/job-container-pg.XXXXXX)"
-          "${vendored_bin}/initdb" -D "${pg_tmp}/data" -U meiva -A trust --no-sync --encoding=UTF8 --locale=C >/dev/null
-          "${vendored_bin}/pg_ctl" -D "${pg_tmp}/data" -l "${pg_tmp}/pg.log" -w -t 30 start \
-            -o "-p 15498 -c listen_addresses=127.0.0.1 -c unix_socket_directories=${pg_tmp} -c fsync=off" >/dev/null
-          psql "postgresql://meiva@127.0.0.1:15498/postgres" -v ON_ERROR_STOP=1 \
-            -c "CREATE EXTENSION vector; SELECT '[1,2,3]'::vector;" >/dev/null
-          "${vendored_bin}/pg_ctl" -D "${pg_tmp}/data" -m immediate stop >/dev/null
-          rm -rf "${pg_tmp}"

@@ -1,4 +1,4 @@
-exports = ["application_listeners.py", "boot.py", "configured.py", "tests"]
+exports = ["boot.py", "configured.py", "tests"]
 
 [uses]
 "__init__.py" = ["gateway_access.py", "identity.py"]

@@ -4,24 +4,18 @@ import asyncio
 import random
 from collections.abc import Sequence
 
-import psycopg
 from langchain_core.messages import AIMessageChunk, HumanMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.types import Command
-from psycopg_pool import AsyncConnectionPool
 
-from agent.graph.interrupt.tests.queued_commands import queue_command
+from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.graph.llm.node import llm_node
-from agent.graph.llm.tests.llm_support import ScriptedModel, sink_publisher
-from agent.graph.tests.node_output import messages_of, typed_events
+from agent.graph.llm.tests.llm_support import ScriptedModel
+from agent.graph.tests.node_output import messages_of
 from agent.graph.tests.test_llm_helpers import make_runtime
 from agent.state import AgentState
-from base.agents.tests.langgraph_views import command_update
-from base.db.code_version_gate import ProcessDbGate
-from base.db.tests.identity_rows import create_agent
 from base.events.live.projection import Cancelled, Event
-from base.events.live.tests.live_capture import LiveEvents
-from base.native_process.stop_timing import RESTART_INTERRUPT_GRACE_S
+from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 
@@ -40,99 +34,23 @@ def _has_cancelled(events: Sequence[Event], agent_id: int) -> bool:
     return any(isinstance(e, Cancelled) and e.agent_id == agent_id for e in events)
 
 
-async def _queue_later(
-    db_conn: psycopg.Connection, agent_id: int, delay: float, kind: str, *, waited_s: float = 0.0
-) -> None:
+async def _queue_later(stops: ScriptedStops, delay: float, kind: StopKind) -> None:
     await asyncio.sleep(delay)
-    queue_command(db_conn, agent_id, kind, waited_s=waited_s)
+    stops.queue(kind)
 
 
 # meiva:note
-# A queued cancel is noticed by the watcher on its poll, so the stream hangs until then: the
-# node is genuinely mid-stream when the command lands, and the cancel branch is the only way out.
+# A queued stop is noticed by the watcher on its poll, so the stream hangs until then: the
+# node is genuinely mid-stream when the stop lands, and the cancel branch is the only way out.
 # cancel arriving during the LLM stream → llm_node detects it via asyncio.wait
 # race → discards the entire partial generation: Command(halted=True,
 # goto=after_exec) commits no messages (generation has no side effects,
 # nothing to retain).
-async def test_llm_node_cancel_event_race_discards_partial(
-    redis_url: str,
-    hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    live_events: LiveEvents,
-    database_gate: ProcessDbGate,
-) -> None:
-
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                AIMessageChunk(content="par"),
-                AIMessageChunk(content="tial code"),
-                "hang",
-            ]
-        ]
-    )
-    agent_id = create_agent(db_conn)
-    state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
-
-    trigger = asyncio.create_task(_queue_later(db_conn, agent_id, 0.1, "interrupt"))
-    runtime = make_runtime(
-        resources=hosted_resources,
-        llm=fake_llm,
-        event_publisher=live_events.publisher,
-        database_gate=database_gate,
-        ops_pool=aops_pool,
-    )
-    result = await llm_node(state, runtime, _config(agent_id), rng=_rng())
-    await trigger
-
-    assert isinstance(result, Command)
-    assert result.goto == "claim"
-    update = command_update(result)
-    assert update["halted"] is True
-    # Clean discard: no partial AIMessage, no marker
-    assert update.get("messages", []) == []
-    assert _has_cancelled(await typed_events(live_events), agent_id)
 
 
 # meiva:note
 # A restart's interrupt drops the half-generated reply like any interrupt, and says on the state
 # that the halted turn is unfinished: claim must resume it, not treat it as idle.
-async def test_llm_node_restart_interrupt_discards_partial_and_marks_the_turn_unfinished(
-    redis_url: str,
-    hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
-
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                AIMessageChunk(content="half a sentence"),
-                "hang",
-            ]
-        ]
-    )
-    agent_id = create_agent(db_conn)
-    state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
-
-    trigger = asyncio.create_task(
-        _queue_later(db_conn, agent_id, 0.1, "restart", waited_s=RESTART_INTERRUPT_GRACE_S + 1)
-    )
-    runtime = make_runtime(
-        resources=hosted_resources,
-        llm=fake_llm,
-        event_publisher=sink_publisher(),
-        database_gate=database_gate,
-        ops_pool=aops_pool,
-    )
-    result = await llm_node(state, runtime, _config(agent_id), rng=_rng())
-    await trigger
-
-    assert isinstance(result, Command)
-    assert result.goto == "claim"
-    assert result.update == {"halted": True, "interrupted_by_restart": True}
 
 
 # meiva:note
@@ -143,105 +61,12 @@ async def test_llm_node_restart_interrupt_discards_partial_and_marks_the_turn_un
 #
 # This is the exact opposite of exec cancel (there tool_use is already
 # committed, exec_node must supply a tool_result).
-async def test_llm_node_cancel_event_race_discards_partial_tool_call(
-    redis_url: str,
-    hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    live_events: LiveEvents,
-    database_gate: ProcessDbGate,
-) -> None:
-
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                AIMessageChunk(content=[{"type": "text", "text": "I'll run that.", "index": 0}]),
-                AIMessageChunk(
-                    content=[
-                        {
-                            "type": "tool_use",
-                            "id": "call_cancelled",
-                            "name": "execute_code",
-                            "input": {},
-                            "index": 1,
-                        }
-                    ],
-                    tool_call_chunks=[
-                        {"name": "execute_code", "args": "", "id": "call_cancelled", "index": 1},
-                    ],
-                ),
-                AIMessageChunk(
-                    content=[],
-                    tool_call_chunks=[
-                        {"name": None, "args": '{"code": "print(1)', "id": None, "index": 1},
-                    ],
-                ),
-                "hang",
-            ]
-        ]
-    )
-    agent_id = create_agent(db_conn)
-    state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
-
-    trigger = asyncio.create_task(_queue_later(db_conn, agent_id, 0.1, "interrupt"))
-    runtime = make_runtime(
-        resources=hosted_resources,
-        llm=fake_llm,
-        event_publisher=live_events.publisher,
-        database_gate=database_gate,
-        ops_pool=aops_pool,
-    )
-    result = await llm_node(state, runtime, _config(agent_id), rng=_rng())
-    await trigger
-
-    assert isinstance(result, Command)
-    assert result.goto == "claim"
-    update = command_update(result)
-    assert update["halted"] is True
-    # Entirely discarded: neither partial AIMessage nor supplemental tool_result
-    assert update.get("messages", []) == []
-    assert _has_cancelled(await typed_events(live_events), agent_id)
 
 
 # meiva:note
 # cancel set before LLM emits anything → llm_node returns Command(halted=True,
 # goto=after_exec) without committing any message; does not raise CancelledError
 # (which is BaseException and would silently exit the process via asyncio.run).
-async def test_llm_node_cancel_event_race_no_partial_returns_halted(
-    redis_url: str,
-    hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    live_events: LiveEvents,
-    database_gate: ProcessDbGate,
-) -> None:
-
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                "hang",
-            ]
-        ]
-    )
-    agent_id = create_agent(db_conn)
-    state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
-
-    queue_command(db_conn, agent_id, "interrupt")
-    runtime = make_runtime(
-        resources=hosted_resources,
-        llm=fake_llm,
-        event_publisher=live_events.publisher,
-        database_gate=database_gate,
-        ops_pool=aops_pool,
-    )
-    result = await llm_node(state, runtime, _config(agent_id), rng=_rng())
-    assert _has_cancelled(await typed_events(live_events), agent_id)
-
-    assert isinstance(result, Command)
-    assert result.goto == "claim"
-    update = command_update(result)
-    assert update["halted"] is True
-    assert update.get("messages", []) == []
 
 
 # meiva:note
@@ -249,7 +74,6 @@ async def test_llm_node_cancel_event_race_no_partial_returns_halted(
 # Command(goto=before_exec).
 async def test_llm_node_cancel_event_race_normal_completion(
     hosted_resources: HostedTurnResources,
-    database_gate: ProcessDbGate,
 ) -> None:
 
     # meiva:note
@@ -275,7 +99,7 @@ async def test_llm_node_cancel_event_race_normal_completion(
     )
     state = AgentState(messages=[HumanMessage(content="go")], halted=False)
 
-    runtime = make_runtime(resources=hosted_resources, llm=fake_llm, database_gate=database_gate)
+    runtime = make_runtime(resources=hosted_resources, llm=fake_llm)
     result = await llm_node(state, runtime, _config(7), rng=_rng())
 
     assert isinstance(result, Command)

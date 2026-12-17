@@ -22,10 +22,10 @@ import pytest
 from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.hooks.capabilities import newly_installed_skills
 from agent.graph.hooks.framework import framework_hooks
+from agent.graph.interrupt.tests.native_owner import as_native_owner
 from agent.preparation.prompt.capabilities import NEW_SKILLS_MAX_ENTRIES
 from agent.preparation.prompt.live import skill_view
 from agent.preparation.prompt.skill_selection import index_drift, indexed_skill_identifiers
@@ -36,8 +36,6 @@ from base.agents.messages.kwargs import NoteTag
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.host.env.agent_slices import AgentSlices
 from base.packages.extensions import install_registry
@@ -61,22 +59,18 @@ def _slices(pins: Mapping[str, object] | None = None) -> AgentSlices:
 # meiva:link agent/graph/docs/system-prompt/capability-index-freshness.md
 def _runtime(
     *,
-    ops_pool: AsyncConnectionPool | None,
-    database_gate: ProcessDbGate,
+    hosted: bool,
     pins: Mapping[str, object] | None = None,
 ) -> Runtime[MeivaContext]:
-    return Runtime(
-        context=MeivaContext(
-            meiva_home=meiva_home(),
-            ops_pool=ops_pool,
-            agent=_slices(pins),
-            db=Database.from_settings(gate=database_gate),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-            catalog=build_model_catalog(home=meiva_home()),
-            clock_factory=Clock.from_settings,
-            environ=ENVIRON,
-        )
+    ctx = MeivaContext(
+        meiva_home=meiva_home(),
+        agent=_slices(pins),
+        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
+        catalog=build_model_catalog(home=meiva_home()),
+        clock_factory=Clock.from_settings,
+        environ=ENVIRON,
     )
+    return Runtime(context=as_native_owner(ctx, meiva_home()) if hosted else ctx)
 
 
 @pytest.fixture
@@ -110,14 +104,12 @@ def _snapshot(update: Mapping[str, object]) -> CapabilitiesState:
 
 async def _run_hook(
     indexed: set[str] | None,
-    database_gate: ProcessDbGate,
-    ops_pool: AsyncConnectionPool,
     *,
     pins: Mapping[str, object] | None = None,
 ) -> dict[str, object] | None:
     return await newly_installed_skills(
         _state(indexed),
-        _runtime(ops_pool=ops_pool, database_gate=database_gate, pins=pins),
+        _runtime(hosted=True, pins=pins),
         _CONFIG,
     )  # type: ignore[arg-type]
 
@@ -184,9 +176,7 @@ def test_uninstall_leaves_the_snapshot_so_a_reinstall_announces_again(
 # ── the note ──
 
 
-async def test_hook_names_the_new_skill_in_the_index_line_shape(
-    skills_dir: Path, database_gate: ProcessDbGate, aops_pool: AsyncConnectionPool
-) -> None:
+async def test_hook_names_the_new_skill_in_the_index_line_shape(skills_dir: Path) -> None:
     """The note has to read as more of the `# Capabilities` listing, so it uses
     the same `- \\`meiva.skills.<path>\\` — description` line the index does."""
     _install(skills_dir, "alpha", "Alpha desc")
@@ -195,7 +185,7 @@ async def test_hook_names_the_new_skill_in_the_index_line_shape(
     )
     _install(skills_dir, "beta", "Beta desc")
 
-    update = await _run_hook(snapshot, database_gate, aops_pool)
+    update = await _run_hook(snapshot)
 
     assert update is not None
     (note,) = _notes(update)
@@ -204,58 +194,48 @@ async def test_hook_names_the_new_skill_in_the_index_line_shape(
     assert "alpha" not in note.content
 
 
-async def test_hook_advances_the_snapshot_so_one_install_is_named_once(
-    skills_dir: Path, database_gate: ProcessDbGate, aops_pool: AsyncConnectionPool
-) -> None:
+async def test_hook_advances_the_snapshot_so_one_install_is_named_once(skills_dir: Path) -> None:
     _install(skills_dir, "alpha", "Alpha desc")
     snapshot = indexed_skill_identifiers(
         skill_view(_slices().prompt, home=meiva_home(), environ=ENVIRON)
     )
     _install(skills_dir, "beta", "Beta desc")
 
-    update = await _run_hook(snapshot, database_gate, aops_pool)
+    update = await _run_hook(snapshot)
     assert update is not None
     advanced = _snapshot(update).indexed
     assert advanced == {"alpha", "beta"}
 
-    assert await _run_hook(advanced, database_gate, aops_pool) is None
+    assert await _run_hook(advanced) is None
 
 
-async def test_hook_is_silent_when_nothing_was_installed(
-    skills_dir: Path, database_gate: ProcessDbGate, aops_pool: AsyncConnectionPool
-) -> None:
+async def test_hook_is_silent_when_nothing_was_installed(skills_dir: Path) -> None:
     _install(skills_dir, "alpha", "Alpha desc")
     assert (
         await _run_hook(
             indexed_skill_identifiers(
                 skill_view(_slices().prompt, home=meiva_home(), environ=ENVIRON)
             ),
-            database_gate,
-            aops_pool,
         )
         is None
     )
 
 
-async def test_no_snapshot_adopts_the_live_catalog_without_announcing_it(
-    skills_dir: Path, database_gate: ProcessDbGate, aops_pool: AsyncConnectionPool
-) -> None:
+async def test_no_snapshot_adopts_the_live_catalog_without_announcing_it(skills_dir: Path) -> None:
     """A checkpoint written before the snapshot field existed. What that agent's
     standing SystemMessage lists is unknowable here, so the whole catalog must
     not be announced as newly installed."""
     _install(skills_dir, "alpha", "Alpha desc")
     _install(skills_dir, "beta", "Beta desc")
 
-    update = await _run_hook(None, database_gate, aops_pool)
+    update = await _run_hook(None)
 
     assert update is not None
     assert "messages" not in update
     assert _snapshot(update).indexed == {"alpha", "beta"}
 
 
-async def test_a_bulk_install_is_capped_with_a_counted_tail(
-    skills_dir: Path, database_gate: ProcessDbGate, aops_pool: AsyncConnectionPool
-) -> None:
+async def test_a_bulk_install_is_capped_with_a_counted_tail(skills_dir: Path) -> None:
     """One drift event can carry dozens — a first converge on a fresh box, a
     plugin sync landing a whole pack. The note must not turn into a second full
     index, so it lists a bounded prefix and points at the catalog for the rest."""
@@ -263,7 +243,7 @@ async def test_a_bulk_install_is_capped_with_a_counted_tail(
     for i in range(NEW_SKILLS_MAX_ENTRIES + extra):
         _install(skills_dir, f"skill-{i:02d}", f"Desc {i}")
 
-    update = await _run_hook(set(), database_gate, aops_pool)
+    update = await _run_hook(set())
 
     assert update is not None
     (note,) = _notes(update)
@@ -283,9 +263,7 @@ async def test_a_bulk_install_is_capped_with_a_counted_tail(
 # ── the two turns that write nothing ──
 
 
-async def test_hook_defers_when_a_compaction_will_replace_the_window(
-    skills_dir: Path, database_gate: ProcessDbGate, aops_pool: AsyncConnectionPool
-) -> None:
+async def test_hook_defers_when_a_compaction_will_replace_the_window(skills_dir: Path) -> None:
     """Real drift, but a compaction fires the same before_llm pass — so nothing
     may be written at all.
 
@@ -310,8 +288,7 @@ async def test_hook_defers_when_a_compaction_will_replace_the_window(
         await newly_installed_skills(
             state,
             _runtime(
-                ops_pool=aops_pool,
-                database_gate=database_gate,
+                hosted=True,
                 pins={"auto_compact_ceiling_tokens": 1},
             ),
             _CONFIG,
@@ -321,17 +298,13 @@ async def test_hook_defers_when_a_compaction_will_replace_the_window(
 
     # Deferring is not silencing: the same state with no compaction predicted
     # still names beta, so the guard is the only thing suppressing it.
-    update = await newly_installed_skills(
-        state, _runtime(ops_pool=aops_pool, database_gate=database_gate), _CONFIG
-    )  # type: ignore[arg-type]
+    update = await newly_installed_skills(state, _runtime(hosted=True), _CONFIG)  # type: ignore[arg-type]
     assert update is not None
     assert "meiva.skills.beta" in _notes(update)[0].content
 
 
-async def test_container_mode_writes_nothing(
-    skills_dir: Path, database_gate: ProcessDbGate, aops_pool: AsyncConnectionPool
-) -> None:
-    """The eval harness has no ops_pool — the same signal `init_context` reduces
+async def test_container_mode_writes_nothing(skills_dir: Path) -> None:
+    """The eval harness has no Native owner — the same signal `init_context` reduces
     its head by. An eval's context is deterministic by construction, and this
     note's trigger is whatever the host filesystem gained mid-run."""
     _install(skills_dir, "alpha", "Alpha desc")
@@ -341,19 +314,14 @@ async def test_container_mode_writes_nothing(
     _install(skills_dir, "beta", "Beta desc")
 
     state = _state(snapshot)
-    assert (
-        await newly_installed_skills(
-            state, _runtime(ops_pool=None, database_gate=database_gate), _CONFIG
-        )
-        is None
-    )  # type: ignore[arg-type]
+    assert await newly_installed_skills(state, _runtime(hosted=False), _CONFIG) is None  # type: ignore[arg-type]
 
 
 # ── narrowed agents ──
 
 
 async def test_narrowing_holds_and_a_configured_name_that_arrives_late_drifts_in(
-    skills_dir: Path, database_gate: ProcessDbGate, aops_pool: AsyncConnectionPool
+    skills_dir: Path,
 ) -> None:
     """An agent narrowed to a specific list gets the same diff with no special
     case: a name that resolved to nothing at build time and resolves now is
@@ -368,7 +336,7 @@ async def test_narrowing_holds_and_a_configured_name_that_arrives_late_drifts_in
     _install(skills_dir, "beta", "Beta desc")
     _install(skills_dir, "gamma", "Gamma desc")
 
-    update = await _run_hook(snapshot, database_gate, aops_pool, pins=pins)
+    update = await _run_hook(snapshot, pins=pins)
 
     assert update is not None
     (note,) = _notes(update)
@@ -377,21 +345,17 @@ async def test_narrowing_holds_and_a_configured_name_that_arrives_late_drifts_in
     assert _snapshot(update).indexed == {"beta"}
 
 
-async def test_sdk_disabled_skills_never_drift(
-    skills_dir: Path, database_gate: ProcessDbGate, aops_pool: AsyncConnectionPool
-) -> None:
+async def test_sdk_disabled_skills_never_drift(skills_dir: Path) -> None:
     """`MEIVA_SDK_DISABLE=skills` removed the surface on purpose; an install must
     not put it back through the note."""
     pins = {"sdk_disable": ["skills"]}
     _install(skills_dir, "alpha", "Alpha desc")
-    assert await _run_hook(set(), database_gate, aops_pool, pins=pins) is None
+    assert await _run_hook(set(), pins=pins) is None
 
 
 async def test_a_stale_config_name_warns_on_each_resolution(
     skills_dir: Path,
     caplog: pytest.LogCaptureFixture,
-    database_gate: ProcessDbGate,
-    aops_pool: AsyncConnectionPool,
 ) -> None:
     """Each unresolved resolution remains visible without global suppression."""
     pins = {"skills_to_inject_into_system_prompt": ["does-not-exist"]}
@@ -399,7 +363,7 @@ async def test_a_stale_config_name_warns_on_each_resolution(
 
     with caplog.at_level("WARNING"):
         for _ in range(3):
-            await _run_hook(set(), database_gate, aops_pool, pins=pins)
+            await _run_hook(set(), pins=pins)
 
     assert caplog.text.count("does-not-exist") == 3
     assert "skills_to_inject_into_system_prompt" in caplog.text

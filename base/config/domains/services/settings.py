@@ -37,46 +37,6 @@ class ServiceSettings(ServiceHealthPortFields, ServiceRuntimeSettings):
         },
     )
 
-    backup_hour: int = Field(
-        title="Daily backup hour (cluster time)",
-        default=3,
-        ge=0,
-        le=23,
-        alias="MEIVA_BACKUP_HOUR",
-        description=(
-            "Cluster-clock hour (0-23) at which the daily logical dump becomes due: "
-            "the scheduler's first wake at/after this hour starts it, so a host that "
-            "was down at that hour catches up on its next tick. 03:00 runs in the "
-            "quiet window, and the newest dump is then only hours old when the "
-            "morning reads it; the hour is read on MEIVA_TIMEZONE (cluster time), "
-            "never the host clock."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    backup_keep: int = Field(
-        title="Daily backups to retain",
-        default=7,
-        gt=0,
-        alias="MEIVA_BACKUP_KEEP",
-        description=(
-            "How many of the newest daily dumps the local pool keeps. 7 is a week "
-            "of dailies: a bad migration found a day later must not have already "
-            "overwritten the last good copy."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     restore_drill_io_mib_per_s: int = Field(
         title="Scheduled restore drill disk throughput (MiB/s)",
         default=16,

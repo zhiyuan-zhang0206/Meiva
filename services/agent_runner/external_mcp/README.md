@@ -89,6 +89,7 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
   - Sends an agent-to-agent message to a cluster agent or external peer by numeric alias or UUID (sender identity is derived server-side; fails with candidate UUIDs if a numeric alias is ambiguous). Never use this for human replies.
 - `spawn_agent(model, harness?, prompt?, label?, reasoning_effort?, machine?, fork_from?, display_to_user?, operation_key?)`
   - Spawns a new worker agent across configured harnesses (`meiva`, `claude_code`, `codex`, `antigravity`), or forks from an existing agent via `fork_from`.
+  - Requires a bound identity (`claim_identity` first). A worker spawned on the caller's host records the caller as its spawner, so the live roster and Inspector list it under the calling external agent (`fork_from` still names the parent when given). Remote-machine spawns do not carry the spawner yet.
 - `interrupt_agent(agent, message?, operation_key?)`
   - Cancels the currently running turn of a cluster agent by numeric alias or UUID, optionally supplying a steering/interrupt `message` and `operation_key`.
 

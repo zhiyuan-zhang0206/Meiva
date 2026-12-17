@@ -9,48 +9,36 @@ is what these tests pin down now that there is one owner.
 import os
 import random
 from collections.abc import Callable, Mapping
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
-import psycopg
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.runtime import Runtime
-from psycopg.types.json import Jsonb
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph._init_context import init_context_node
 from agent.graph.hooks.tests.scripted_model import closing_chunk
+from agent.graph.interrupt.tests.native_owner import as_native_owner
 from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.node_output import messages_of
-from agent.nodes import CLAIM
-from agent.preparation.question_context import (
-    read_agent_open_questions,
-)
 from agent.state import AgentState, CapabilitiesState, ContextReset
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.tests.langgraph_views import command_update
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
-from base.db.tests.identity_rows import create_agent
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
-from base.host.boundary.untyped import object_mapping, object_of, object_sequence
+from base.host.boundary.untyped import object_mapping, object_of
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
-from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.turn_identity import HostedTurnResources
 from base.packages.extensions import install_registry
@@ -77,42 +65,47 @@ def _rng() -> random.Random:
     return random.Random(0)  # noqa: S311
 
 
+_TID = 7
+
+
 def _config(tid: int) -> RunnableConfig:
     return {"configurable": {"thread_id": str(tid)}}
 
 
 def _runtime(
-    ops_pool: AsyncConnectionPool | None,
+    hosted: bool,
     extensions: ExtensionRegistry = EMPTY,
     *,
     resources: HostedTurnResources | None = None,
     harness: Harness = Harness.MEIVA,
     agent_id: int | None = None,
-    database_gate: ProcessDbGate,
     pins: Mapping[str, object] | None = None,
     llm: BaseChatModel | None = None,
 ) -> Runtime[MeivaContext]:
-    """`ops_pool=None` takes the container path."""
-    return Runtime(
-        context=MeivaContext(
-            meiva_home=resolve_meiva_home(),
-            environ=os.environ,
-            user_home=Path.home(),
-            identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
-            clients=snapshot_clients(),
-            harness=harness,
-            hosted_resources=resources,
-            ops_pool=ops_pool,
-            llm=llm if llm is not None else AsyncMock(),
-            event_publisher=MagicMock(),
-            agent=fixture_slices(pins, default_reader=defaults()),
-            extensions=extensions,
-            db=Database.from_settings(gate=database_gate),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
-            catalog=build_model_catalog(home=meiva_home()),
-            clock_factory=Clock.from_settings,
-        )
+    """Without a Native owner the node takes the container path."""
+    ctx = MeivaContext(
+        meiva_home=resolve_meiva_home(),
+        environ=os.environ,
+        user_home=Path.home(),
+        identity=AgentIdentity(
+            agent_id=_TID if hosted and agent_id is None else agent_id, owns_loop=True
+        ),
+        clients=snapshot_clients(),
+        harness=harness,
+        hosted_resources=resources,
+        llm=llm if llm is not None else AsyncMock(),
+        event_publisher=MagicMock(),
+        agent=fixture_slices(pins, default_reader=defaults()),
+        extensions=extensions,
+        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
+        catalog=build_model_catalog(home=meiva_home()),
+        clock_factory=Clock.from_settings,
     )
+    if not hosted:
+        return Runtime(context=ctx)
+    workspace = workspace_dir(_TID, home=meiva_home())
+    workspace.mkdir(parents=True, exist_ok=True)
+    return Runtime(context=as_native_owner(ctx, workspace))
 
 
 def _note(tag: str) -> HumanMessage:
@@ -131,8 +124,9 @@ def _note_builder(tag: str) -> Callable[[MeivaContext], HumanMessage]:
 
 # meiva:note
 # A registry whose plugin declares exactly these context notes, in this order, so ordering
-# assertions do not depend on which layers happen to be enabled in the test environment. These
-# runtimes carry no agent identity, so the framework's own notes opt out and only these appear.
+# assertions do not depend on which layers happen to be enabled in the test environment. A hosted
+# runtime carries the agent identity a Native owner needs, so the framework's own notes join the
+# head too; `_ours` drops them, leaving these to assert order against.
 def _registry(*tags: str) -> ExtensionRegistry:
     notes = tuple(ContextNote(_note_builder(tag), rank=rank) for rank, tag in enumerate(tags))
     return ExtensionRegistry((("demo", PluginContributions(context_notes=notes)),))
@@ -155,6 +149,16 @@ def _tags(msgs: list[AnyMessage]) -> list[str | None]:
     return [m.additional_kwargs.get("meiva_note_tag") for m in msgs]
 
 
+def _ours(msgs: list[AnyMessage]) -> list[AnyMessage]:
+    """The window without the framework's own notes: every message but a tagged note this
+    test's registry did not build."""
+    return [
+        m
+        for m in msgs
+        if m.additional_kwargs.get("meiva_note_tag") is None or str(m.content).startswith("NOTE-")
+    ]
+
+
 @pytest.fixture
 def skills_unit(unit_home: Path, set_machine_identity: Callable[..., None]) -> None:
     """A per-test unit home, so `<home>/skills` is this test's own skill load dir,
@@ -162,38 +166,32 @@ def skills_unit(unit_home: Path, set_machine_identity: Callable[..., None]) -> N
     set_machine_identity(role="agent-runner", name="test-machine")
 
 
-async def test_empty_window_lays_down_system_prompt_then_notes(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_empty_window_lays_down_system_prompt_then_notes() -> None:
     """An empty window is the one condition that triggers establishment: the
     SystemMessage first, then the notes in registry order."""
-    tid = create_agent(db_conn)
+    tid = _TID
     tags = ("memory_discipline", "memory", "agent_id")
     notes = _notes(*tags)
 
     cmd = await init_context_node(
         AgentState(),
-        _runtime(aops_pool, _registry(*tags), database_gate=database_gate),
+        _runtime(True, _registry(*tags)),
         _config(tid),
     )
 
     assert cmd.update is not None
 
-    msgs = cast("list[AnyMessage]", cmd.update["messages"])
+    msgs = _ours(cast("list[AnyMessage]", cmd.update["messages"]))
     assert isinstance(msgs[0], SystemMessage)
     assert str(msgs[0].content) != ""
     assert msgs[1:] == notes
     assert cmd.goto == "claim"
 
 
-async def test_a_plugin_declaration_reaches_the_head_through_the_context_registry(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database_gate: ProcessDbGate
-) -> None:
+async def test_a_plugin_declaration_reaches_the_head_through_the_context_registry() -> None:
     """A plugin's declared section and note are laid down because the turn's context carries its
     registry — and are absent from a context that carries none."""
-    tid = create_agent(db_conn)
+    tid = _TID
 
     def plugin_section(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:
         return "## Declared by a plugin"
@@ -213,12 +211,8 @@ async def test_a_plugin_declaration_reaches_the_head_through_the_context_registr
         )
     )
 
-    with_plugin = await init_context_node(
-        AgentState(), _runtime(aops_pool, registry, database_gate=database_gate), _config(tid)
-    )
-    without = await init_context_node(
-        AgentState(), _runtime(aops_pool, database_gate=database_gate), _config(tid)
-    )
+    with_plugin = await init_context_node(AgentState(), _runtime(True, registry), _config(tid))
+    without = await init_context_node(AgentState(), _runtime(True), _config(tid))
 
     declared: list[AnyMessage] = with_plugin.update["messages"]  # type: ignore[index]
     bare: list[AnyMessage] = without.update["messages"]  # type: ignore[index]
@@ -233,15 +227,10 @@ async def test_a_plugin_declaration_reaches_the_head_through_the_context_registr
 # down, and the note names the entry. A second pass over the established window is the pass-through
 # below, so the note cannot become per-turn noise; a compaction establishes a new window and states
 # it again, which is the new window's problem to know.
-async def test_a_broken_sdk_expand_entry_is_named_once_in_the_head(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
-    tid = create_agent(db_conn)
+async def test_a_broken_sdk_expand_entry_is_named_once_in_the_head() -> None:
+    tid = _TID
     runtime = _runtime(
-        aops_pool,
-        database_gate=database_gate,
+        True,
         pins={"sdk_expand_in_system_prompt": ["shell", "context"]},
     )
 
@@ -262,34 +251,24 @@ async def test_a_broken_sdk_expand_entry_is_named_once_in_the_head(
     assert second.goto == "claim"
 
 
-async def test_intact_window_is_a_pass_through(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_intact_window_is_a_pass_through() -> None:
     """A live conversation is left alone — no head, no re-injection, no update."""
-    tid = create_agent(db_conn)
+    tid = _TID
     state = AgentState(
         messages=[SystemMessage(content="sys"), HumanMessage(content="prev")],
         cwd=str(Path.home()),
     )
 
-    cmd = await init_context_node(
-        state, _runtime(aops_pool, _registry("memory"), database_gate=database_gate), _config(tid)
-    )
+    cmd = await init_context_node(state, _runtime(True, _registry("memory")), _config(tid))
 
     assert cmd.update is None
     assert cmd.goto == "claim"
 
 
-async def test_parked_tail_lands_behind_the_head(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_parked_tail_lands_behind_the_head() -> None:
     """What a compaction parks — the summary, then any chats co-batched with it —
     is laid down after the notes, and the requester's resume is honoured."""
-    tid = create_agent(db_conn)
+    tid = _TID
     notes = _notes("memory", "agent_id")
     summary = HumanMessage(content="THE-SUMMARY")
     chat = HumanMessage(content="a chat that arrived with the compact")
@@ -299,13 +278,13 @@ async def test_parked_tail_lands_behind_the_head(
 
     cmd = await init_context_node(
         state,
-        _runtime(aops_pool, _registry("memory", "agent_id"), database_gate=database_gate),
+        _runtime(True, _registry("memory", "agent_id")),
         _config(tid),
     )
 
     assert cmd.update is not None
 
-    msgs = cast("list[AnyMessage]", cmd.update["messages"])
+    msgs = _ours(cast("list[AnyMessage]", cmd.update["messages"]))
     assert isinstance(msgs[0], SystemMessage)
     assert msgs[1:3] == notes
     assert msgs[3] is summary
@@ -313,41 +292,31 @@ async def test_parked_tail_lands_behind_the_head(
     assert cmd.goto == "before_turn"
 
 
-async def test_consumed_reset_is_cleared(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_consumed_reset_is_cleared() -> None:
     """The channel is written back to its default, so a later invocation cannot
     replay the same tail into a second window."""
-    tid = create_agent(db_conn)
+    tid = _TID
     state = AgentState(
         context_reset=ContextReset(tail=[HumanMessage(content="s")], resume="llm"),
     )
 
-    cmd = await init_context_node(
-        state, _runtime(aops_pool, _registry("memory"), database_gate=database_gate), _config(tid)
-    )
+    cmd = await init_context_node(state, _runtime(True, _registry("memory")), _config(tid))
 
     reset = cmd.update["context_reset"]  # type: ignore[index]
     assert reset.tail == []  # pyright: ignore[reportUnknownMemberType]
     assert reset.resume == "claim"  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_container_mode_head_is_the_bare_prompt(
-    db_conn: psycopg.Connection, database_gate: ProcessDbGate
-) -> None:
-    """The eval harness has no ops_pool, no workspace, and nothing the notes
+async def test_container_mode_head_is_the_bare_prompt() -> None:
+    """The eval harness has no Native owner, no workspace, and nothing the notes
     describe — its head is the system prompt alone, so an eval's context stays
     deterministic."""
-    tid = create_agent(db_conn)
+    tid = _TID
     # meiva:note
     # These notes would be injected if the node consulted its registry.
     registry = _registry("memory", "agent_id")
 
-    cmd = await init_context_node(
-        AgentState(), _runtime(None, registry, database_gate=database_gate), _config(tid)
-    )
+    cmd = await init_context_node(AgentState(), _runtime(False, registry), _config(tid))
 
     assert cmd.update is not None
 
@@ -356,11 +325,7 @@ async def test_container_mode_head_is_the_bare_prompt(
     assert isinstance(msgs[0], SystemMessage)
 
 
-async def test_head_is_identical_whether_or_not_the_window_had_history(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_head_is_identical_whether_or_not_the_window_had_history() -> None:
     """The regression this node exists to prevent.
 
     Establishment used to run in four hand-maintained copies of the same ordered
@@ -370,7 +335,7 @@ async def test_head_is_identical_whether_or_not_the_window_had_history(
     an auto-compaction kept it. With one owner and one condition (an empty
     window), every path that empties the window gets the same head.
     """
-    tid = create_agent(db_conn)
+    tid = _TID
     tags = (
         "memory_discipline",
         "memory",
@@ -381,22 +346,20 @@ async def test_head_is_identical_whether_or_not_the_window_had_history(
     )
     registry = _registry(*tags)
 
-    cold = await init_context_node(
-        AgentState(), _runtime(aops_pool, registry, database_gate=database_gate), _config(tid)
-    )
+    cold = await init_context_node(AgentState(), _runtime(True, registry), _config(tid))
     # A compaction reaches this node the same way: the window is already empty
     # (RemoveMessage(REMOVE_ALL) applied), with the summary parked.
     post_compact = await init_context_node(
         AgentState(context_reset=ContextReset(tail=[HumanMessage(content="sum")], resume="llm")),
-        _runtime(aops_pool, registry, database_gate=database_gate),
+        _runtime(True, registry),
         _config(tid),
     )
 
     assert cold.update is not None
 
-    cold_msgs = cast("list[AnyMessage]", cold.update["messages"])
+    cold_msgs = _ours(cast("list[AnyMessage]", cold.update["messages"]))
     assert post_compact.update is not None
-    compact_msgs = cast("list[AnyMessage]", post_compact.update["messages"])
+    compact_msgs = _ours(cast("list[AnyMessage]", post_compact.update["messages"]))
     assert _tags(cold_msgs) == [None, *tags]
     # meiva:note
     # Same head, then the summary.
@@ -409,24 +372,19 @@ async def test_head_is_identical_whether_or_not_the_window_had_history(
 
 
 @pytest.mark.usefixtures("skills_unit")
-async def test_established_head_records_what_the_capability_index_lists(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_established_head_records_what_the_capability_index_lists() -> None:
     """The `# Capabilities` section it renders is a snapshot of a live filesystem
     scan, so the same act has to record what that snapshot covered — otherwise
     nothing downstream can tell that a skill installed later is missing from it.
     """
     _install_skill("alpha", "Alpha desc")
-    tid = create_agent(db_conn)
+    tid = _TID
 
     cmd = await init_context_node(
         AgentState(),
         _runtime(
-            aops_pool,
+            True,
             _registry("memory"),
-            database_gate=database_gate,
             pins={"skills_to_inject_into_system_prompt": ["*"]},
         ),
         _config(tid),
@@ -438,11 +396,7 @@ async def test_established_head_records_what_the_capability_index_lists(
 
 
 @pytest.mark.usefixtures("skills_unit")
-async def test_a_skill_installed_after_establishment_reaches_the_next_turn(
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
-) -> None:
+async def test_a_skill_installed_after_establishment_reaches_the_next_turn() -> None:
     """The whole seam, composed: establish a window, install a skill into the
     live catalog the way an install does, and the standing SystemMessage — frozen
     — still does not mention it, while the next turn's before_llm pass does.
@@ -454,14 +408,13 @@ async def test_a_skill_installed_after_establishment_reaches_the_next_turn(
     from agent.graph.hooks.framework import framework_hooks
 
     _install_skill("alpha", "Alpha desc")
-    tid = create_agent(db_conn)
+    tid = _TID
 
     established = await init_context_node(
         AgentState(),
         _runtime(
-            aops_pool,
+            True,
             _registry("memory"),
-            database_gate=database_gate,
             pins={"skills_to_inject_into_system_prompt": ["*"]},
         ),
         _config(tid),
@@ -479,9 +432,8 @@ async def test_a_skill_installed_after_establishment_reaches_the_next_turn(
     update = await drift_hook(
         state,
         _runtime(
-            aops_pool,
+            True,
             _registry("memory"),
-            database_gate=database_gate,
             pins={"skills_to_inject_into_system_prompt": ["*"]},
         ),
         _config(tid),
@@ -501,9 +453,6 @@ async def test_a_skill_installed_after_establishment_reaches_the_next_turn(
 @pytest.mark.usefixtures("skills_unit")
 async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     hosted_resources: HostedTurnResources,
-    db_conn: psycopg.Connection,
-    aops_pool: AsyncConnectionPool,
-    database_gate: ProcessDbGate,
 ) -> None:
     """A simultaneous skill install survives the hook-to-LLM compaction path.
 
@@ -517,7 +466,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     from agent.hooks import make_hook_runner
 
     _install_skill("alpha", "Alpha desc")
-    tid = create_agent(db_conn)
+    tid = _TID
     registry = _registry("memory")
     pins = {
         "skills_to_inject_into_system_prompt": ["*"],
@@ -528,10 +477,9 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     established = await init_context_node(
         AgentState(),
         _runtime(
-            aops_pool,
+            True,
             registry,
             resources=hosted_resources,
-            database_gate=database_gate,
             pins=pins,
         ),
         _config(tid),
@@ -555,10 +503,9 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     )(
         state,
         _runtime(
-            aops_pool,
+            True,
             registry,
             resources=hosted_resources,
-            database_gate=database_gate,
             pins=pins,
             llm=fake_llm,
         ),
@@ -575,10 +522,9 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     cmd = await llm_node(
         state,
         _runtime(
-            aops_pool,
+            True,
             registry,
             resources=hosted_resources,
-            database_gate=database_gate,
             pins=pins,
             llm=fake_llm,
         ),
@@ -599,10 +545,9 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     reestablished = await init_context_node(
         AgentState(messages=committed, context_reset=cmd.update["context_reset"]),  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
         _runtime(
-            aops_pool,
+            True,
             registry,
             resources=hosted_resources,
-            database_gate=database_gate,
             pins=pins,
         ),
         _config(tid),
@@ -679,114 +624,8 @@ def test_capabilities_snapshot_survives_the_checkpoint_round_trip() -> None:
     assert _round_trip(serde, CapabilitiesState(indexed=set())).indexed == set()
 
 
-_TEXT = Jsonb({"type": "text"})
-
-
-def _ask(conn: psycopg.Connection, agent_id: int, title: str, resolution: str | None = None) -> int:
-    row = conn.execute(
-        "INSERT INTO agent_questions (agent_id, title, question, resolved_at, resolution, reply) "
-        "VALUES (%s, %s, %s, CASE WHEN %s::text IS NULL THEN NULL ELSE now() END, %s::text, "
-        "CASE WHEN %s::text = 'answered' THEN 'yes' END) RETURNING id",
-        (agent_id, title, _TEXT, resolution, resolution, resolution),
-    ).fetchone()
-    assert row is not None
-    agent_question_id = object_sequence(row)[0]
-    assert isinstance(agent_question_id, int)
-    return agent_question_id
-
-
-async def _rebuilt(
-    pool: AsyncConnectionPool, gate: ProcessDbGate, agent_id: int, reset: ContextReset
-) -> list[AnyMessage]:
-    command = await init_context_node(
-        AgentState(context_reset=reset),
-        _runtime(pool, _registry("memory"), database_gate=gate),
-        _config(agent_id),
-    )
-    assert command.update is not None
-    return cast("list[AnyMessage]", command.update["messages"])
-
-
-def _tail(text: str = "THE-SUMMARY") -> ContextReset:
-    return ContextReset(tail=[HumanMessage(content=text)], resume=CLAIM)
-
-
-def _question_notes(messages: list[AnyMessage]) -> list[str]:
-    return [
-        str(m.content)
-        for m in messages
-        if "still unanswered" in str(m.content) and read_meiva_kwargs(m).get("meiva_msg_type")
-    ]
-
-
-async def test_a_compaction_rebuilds_the_context_with_the_open_questions_after_the_summary(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database_gate: ProcessDbGate
-) -> None:
-    agent = create_agent(db_conn)
-    first = _ask(db_conn, agent, "Which database?")
-    _ask(db_conn, agent, "Answered one", "answered")
-    _ask(db_conn, agent, "Dismissed one", "dismissed")
-    _ask(db_conn, agent, "Closed one", "withdrawn")
-    second = _ask(db_conn, agent, "Ship v2 now?")
-    db_conn.commit()
-    messages = await _rebuilt(aops_pool, database_gate, agent, _tail())
-    [note] = _question_notes(messages)
-    assert str(messages[-2].content) == "THE-SUMMARY"
-    assert "Questions you asked the user that are still unanswered (read from the database" in note
-    assert f'#{first} "Which database?"' in note and f'#{second} "Ship v2 now?"' in note
-    assert "Answered one" not in note and "Dismissed one" not in note and "Closed one" not in note
-    assert note.index(f"#{first}") < note.index(f"#{second}")
-
-
-async def test_no_note_without_open_questions_or_without_a_summary_tail(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database_gate: ProcessDbGate
-) -> None:
-    agent = create_agent(db_conn)
-    _ask(db_conn, agent, "Answered", "answered")
-    db_conn.commit()
-    assert _question_notes(await _rebuilt(aops_pool, database_gate, agent, _tail())) == []
-    _ask(db_conn, agent, "Still open")
-    db_conn.commit()
-    assert _question_notes(await _rebuilt(aops_pool, database_gate, agent, ContextReset())) == []
-
-
-async def test_a_fork_shows_only_its_own_questions(
-    db_conn: psycopg.Connection, aops_pool: AsyncConnectionPool, database_gate: ProcessDbGate
-) -> None:
-    source, fork = create_agent(db_conn), create_agent(db_conn)
-    _ask(db_conn, source, "The source agent's question")
-    own = _ask(db_conn, fork, "The fork's own question")
-    db_conn.commit()
-    [note] = _question_notes(await _rebuilt(aops_pool, database_gate, fork, _tail()))
-    assert f'#{own} "The fork\'s own question"' in note
-    assert "source agent" not in note
-    assert (
-        _question_notes(await _rebuilt(aops_pool, database_gate, create_agent(db_conn), _tail()))
-        == []
-    )
-
-
-async def test_a_database_failure_leaves_the_list_out_and_reports_it(
-    loguru_records: LogRecords,
-) -> None:
-    class BrokenDb:
-        def connect(self) -> object:
-            raise TimeoutError("pool timed out")
-
-    context = replace(
-        _runtime(None, database_gate=cast("ProcessDbGate", object())).context,
-        db=cast("Database", BrokenDb()),
-    )
-    assert await read_agent_open_questions(context, 7) == []
-    assert loguru_records.events("open_questions_unavailable")
-
-
-async def test_the_built_in_loop_writes_only_messages_and_no_instructions_file(
-    database_gate: ProcessDbGate,
-) -> None:
-    command = await init_context_node(
-        AgentState(), _runtime(None, database_gate=database_gate), _config(4244)
-    )
+async def test_the_built_in_loop_writes_only_messages_and_no_instructions_file() -> None:
+    command = await init_context_node(AgentState(), _runtime(False), _config(4244))
 
     update = command_update(command)
     assert "messages" in update

@@ -13,7 +13,7 @@
 # this daemon family — watchdog, memory_indexer, heartbeat,
 # events_maintenance, memory_search — to the sibling daemons' established shape
 # (``asyncio.Runner`` + an explicit cancellation drain + a hard exit that skips
-# teardown; see ``services/agent_runner/agent_ops/daemon.py``, ``services/backup/scheduler/daemon.py``),
+# teardown; see ``services/agent_runner/agent_ops/daemon.py``),
 # and these regressions lock the property in per daemon.
 #
 # Each child runs the production ``main()`` — signal wiring included — with
@@ -250,7 +250,7 @@ def _spawn_child(
 
 
 @pytest.mark.parametrize("slug", sorted(_CASES))
-def test_sigterm_bounded_exit_with_wedged_executor(db_url: str, tmp_path: Path, slug: str) -> None:
+def test_sigterm_bounded_exit_with_wedged_executor(tmp_path: Path, slug: str) -> None:
     """SIGTERM exits within the bound while a wedged executor job is in flight."""
     # meiva:note
     # The exit bound only matters relative to the stall it separates itself from:
@@ -270,9 +270,7 @@ def test_sigterm_bounded_exit_with_wedged_executor(db_url: str, tmp_path: Path, 
 
 
 @pytest.mark.parametrize("slug", sorted(_CASES.keys() - {"memory_search"}))
-def test_sigterm_during_health_detach_reaches_cleanup(
-    db_url: str, tmp_path: Path, slug: str
-) -> None:
+def test_sigterm_during_health_detach_reaches_cleanup(tmp_path: Path, slug: str) -> None:
     child = _spawn_child(tmp_path, slug, health_detach=True)
     try:
         port = next(
@@ -302,7 +300,7 @@ def test_sigterm_during_health_detach_reaches_cleanup(
     ids=["term-int", "term-term", "int-term"],
 )
 def test_signal_during_cleanup_does_not_interrupt_it(
-    db_url: str, tmp_path: Path, slug: str, first: signal.Signals, repeat: signal.Signals
+    tmp_path: Path, slug: str, first: signal.Signals, repeat: signal.Signals
 ) -> None:
     child = _spawn_child(tmp_path, slug, hold_cleanup=True)
     try:

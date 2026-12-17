@@ -11,7 +11,7 @@ import pytest
 
 import meiva
 from base.agents.context import MeivaContext
-from base.agents.context.clients import ClientSet, DatabaseFactory
+from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity, ExternalLease
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock
@@ -23,7 +23,7 @@ from base.events.live.bus import EventBus
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
 from base.paths.home import resolve_meiva_home
-from meiva.boot import clients_over, derived_clients
+from meiva.boot import derived_clients
 from meiva.sdk_surface import process_context
 
 
@@ -42,13 +42,6 @@ async def hosted_resources() -> AsyncGenerator[HostedTurnResources]:
 def snapshot_clients() -> ClientSet:
     config = snapshot_process_config()
     return derived_clients(config, ConfiguredMachineIdentity(config))
-
-
-# meiva:note
-# Clients over a snapshot of the process configuration whose database is the factory the test holds.
-def snapshot_clients_over(database: DatabaseFactory) -> ClientSet:
-    config = snapshot_process_config()
-    return clients_over(config, ConfiguredMachineIdentity(config), database)
 
 
 def pin_agent(

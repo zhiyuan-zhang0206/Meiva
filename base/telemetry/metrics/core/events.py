@@ -39,10 +39,9 @@ def core_metrics() -> list[MetricSpec]:
                 '((level!~"warning|error|critical" and category="audit") or '
                 '(level=~"warning|error|critical" or (level!~"warning|error|critical" and '
                 'category!="audit" and '
-                'event_name=~"audit_machine_unknown|checkpoint_write_failed'
+                'event_name=~"audit_machine_unknown'
                 "|compact_turn_aborted|dangling_tool_pairing_repaired"
-                "|db_pool_acquire_slow"
-                "|db_pool_acquire_timeout|delivery_stalled"
+                "|delivery_stalled"
                 "|event_log_drop|exec_cancelled|exec_failed"
                 "|exec_memory_guard_killed|exec_node_timeout|exec_subprocess_killed|exec_timeout"
                 "|host_dispatcher_bad_channel"

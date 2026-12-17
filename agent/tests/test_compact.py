@@ -1,8 +1,9 @@
+from collections import deque
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import psycopg
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import (
@@ -15,7 +16,6 @@ from langchain_core.messages.modifier import RemoveMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
-from psycopg_pool import AsyncConnectionPool
 
 from agent.graph.hooks.compact import (
     COMPACT_MAX_ATTEMPTS,
@@ -23,16 +23,16 @@ from agent.graph.hooks.compact import (
     auto_compact_for_llm,
     compose_summary_message,
 )
+from agent.graph.interrupt.tests.native_owner import as_native_owner
 from agent.hooks import Hook
 from agent.state import AgentState, CompactState, ContextReset
 from agent.tests.scripted_model import ScriptedChatModel
-from base.agents.context import MeivaContext
+from base.agents.context import AgentIdentity, MeivaContext
+from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.db import Database
-from base.db.code_version_gate import ProcessDbGate
 from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.events.live.tests.live_capture import LiveEvents
@@ -111,7 +111,6 @@ def _fake_llm_seq(*summaries: str) -> ScriptedChatModel:
 
 def runtime_with_llm(
     llm: BaseChatModel,
-    database_gate: ProcessDbGate,
     *,
     slices: AgentSlices,
     event_publisher: AgentEventPublisher | None = None,
@@ -119,11 +118,9 @@ def runtime_with_llm(
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
-        ops_pool=None,
         llm=llm,
         event_publisher=event_publisher if event_publisher is not None else MagicMock(),
         agent=slices,
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
@@ -145,7 +142,7 @@ def _over_threshold_state() -> AgentState:
     )
 
 
-async def test_auto_compact_triggers_on_real_input_tokens_not_chars(database_gate: ProcessDbGate):
+async def test_auto_compact_triggers_on_real_input_tokens_not_chars():
     slices = compact_slices(auto_compact_tokens=200_000)
     state = AgentState(
         messages=[
@@ -165,15 +162,13 @@ async def test_auto_compact_triggers_on_real_input_tokens_not_chars(database_gat
     )
     result = await auto_compact_for_llm(
         state,
-        runtime_with_llm(make_fake_llm(LONG_SUMMARY), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(LONG_SUMMARY), slices=slices),
         fake_config(),
     )
     assert result is not None
 
 
-async def test_auto_compact_skips_when_input_tokens_below_ceiling_despite_chars(
-    database_gate: ProcessDbGate,
-):
+async def test_auto_compact_skips_when_input_tokens_below_ceiling_despite_chars():
     slices = compact_slices(auto_compact_tokens=200_000)
     state = AgentState(
         messages=[
@@ -188,13 +183,13 @@ async def test_auto_compact_skips_when_input_tokens_below_ceiling_despite_chars(
     )
     result = await auto_compact_for_llm(
         state,
-        runtime_with_llm(make_fake_llm(), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(), slices=slices),
         fake_config(),
     )
     assert result is None
 
 
-async def test_auto_compact_falls_back_to_chars_before_first_call(database_gate: ProcessDbGate):
+async def test_auto_compact_falls_back_to_chars_before_first_call():
     slices = compact_slices(auto_compact_tokens=100)
     state = AgentState(
         messages=[
@@ -205,18 +200,18 @@ async def test_auto_compact_falls_back_to_chars_before_first_call(database_gate:
     )
     result = await auto_compact_for_llm(
         state,
-        runtime_with_llm(make_fake_llm(LONG_SUMMARY), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(LONG_SUMMARY), slices=slices),
         fake_config(),
     )
     assert result is not None
 
 
-async def test_auto_compact_hook_returns_none_when_under_threshold(database_gate: ProcessDbGate):
+async def test_auto_compact_hook_returns_none_when_under_threshold():
     slices = compact_slices(auto_compact_tokens=1_000_000)
     state = AgentState(messages=[HumanMessage(content="hi" * 100)], halted=False)
     result = await auto_compact_for_llm(
         state,
-        runtime_with_llm(make_fake_llm(), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(), slices=slices),
         fake_config(),
     )
     assert result is None
@@ -224,14 +219,13 @@ async def test_auto_compact_hook_returns_none_when_under_threshold(database_gate
 
 async def test_auto_compact_hook_clears_history_and_parks_summary(
     loguru_records: LogRecords,
-    database_gate: ProcessDbGate,
 ):
     slices = compact_slices(auto_compact_tokens=1, timestamps_enabled=False)
     state = _over_threshold_state()
 
     fake_llm = make_fake_llm(LONG_SUMMARY)
     result = await auto_compact_for_llm(
-        state, runtime_with_llm(fake_llm, database_gate=database_gate, slices=slices), fake_config()
+        state, runtime_with_llm(fake_llm, slices=slices), fake_config()
     )
 
     assert result is not None
@@ -263,35 +257,27 @@ async def test_auto_compact_hook_clears_history_and_parks_summary(
     }
 
 
-async def test_auto_compact_hook_skips_when_no_conversation(database_gate: ProcessDbGate):
+async def test_auto_compact_hook_skips_when_no_conversation():
     slices = compact_slices(auto_compact_tokens=1)
     state = AgentState(messages=[SystemMessage(content="x" * 100)], halted=False)
 
     llm = make_fake_llm()
-    result = await auto_compact_for_llm(
-        state, runtime_with_llm(llm, database_gate=database_gate, slices=slices), fake_config()
-    )
+    result = await auto_compact_for_llm(state, runtime_with_llm(llm, slices=slices), fake_config())
     assert result is None
     assert llm.requests == []
 
 
-async def test_auto_compact_hook_raises_when_summary_empty_every_attempt(
-    database_gate: ProcessDbGate,
-):
+async def test_auto_compact_hook_raises_when_summary_empty_every_attempt():
     slices = compact_slices(auto_compact_tokens=1)
     llm = make_fake_llm(summary_text="")
     state = _over_threshold_state()
 
     with pytest.raises(CompactionFailedError, match="no usable summary across"):
-        await auto_compact_for_llm(
-            state, runtime_with_llm(llm, database_gate=database_gate, slices=slices), fake_config()
-        )
+        await auto_compact_for_llm(state, runtime_with_llm(llm, slices=slices), fake_config())
     assert len(llm.requests) == COMPACT_MAX_ATTEMPTS
 
 
-async def test_auto_compact_hook_raises_when_summary_short_every_attempt(
-    database_gate: ProcessDbGate, live_events: LiveEvents
-):
+async def test_auto_compact_hook_raises_when_summary_short_every_attempt(live_events: LiveEvents):
     slices = compact_slices(auto_compact_tokens=1)
     llm = make_fake_llm("too short")
     state = _over_threshold_state()
@@ -301,7 +287,6 @@ async def test_auto_compact_hook_raises_when_summary_short_every_attempt(
             state,
             runtime_with_llm(
                 llm,
-                database_gate=database_gate,
                 slices=slices,
                 event_publisher=live_events.publisher,
             ),
@@ -315,14 +300,12 @@ async def test_auto_compact_hook_raises_when_summary_short_every_attempt(
     assert events[0]["compact_id"] == events[1]["compact_id"]
 
 
-async def test_auto_compact_hook_retries_short_then_accepts_long(database_gate: ProcessDbGate):
+async def test_auto_compact_hook_retries_short_then_accepts_long():
     slices = compact_slices(auto_compact_tokens=1, timestamps_enabled=False)
     llm = _fake_llm_seq("too short", LONG_SUMMARY)
     state = _over_threshold_state()
 
-    result = await auto_compact_for_llm(
-        state, runtime_with_llm(llm, database_gate=database_gate, slices=slices), fake_config()
-    )
+    result = await auto_compact_for_llm(state, runtime_with_llm(llm, slices=slices), fake_config())
 
     assert result is not None
     assert len(llm.requests) == 2
@@ -331,18 +314,14 @@ async def test_auto_compact_hook_retries_short_then_accepts_long(database_gate: 
     )
 
 
-async def test_auto_compact_hook_emits_compact_done_on_success(
-    database_gate: ProcessDbGate, live_events: LiveEvents
-):
+async def test_auto_compact_hook_emits_compact_done_on_success(live_events: LiveEvents):
     slices = compact_slices(auto_compact_tokens=1)
     llm = make_fake_llm(LONG_SUMMARY)
     state = _over_threshold_state()
 
     result = await auto_compact_for_llm(
         state,
-        runtime_with_llm(
-            llm, database_gate=database_gate, slices=slices, event_publisher=live_events.publisher
-        ),
+        runtime_with_llm(llm, slices=slices, event_publisher=live_events.publisher),
         fake_config(),
     )
 
@@ -372,7 +351,6 @@ def meiva_compact_loaded() -> tuple[type[AgentState], Hook]:
 
 async def test_compact_reminder_passthrough_none(
     meiva_compact_loaded: tuple[type[AgentState], Hook],
-    database_gate: ProcessDbGate,
 ):
     state_cls, wrap_fn = meiva_compact_loaded
 
@@ -384,7 +362,7 @@ async def test_compact_reminder_passthrough_none(
     )
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(), slices=slices),
         fake_config(),
     )
     assert result is None
@@ -399,7 +377,6 @@ def _over_threshold_messages() -> list[AnyMessage]:
 
 async def test_compact_reminder_zero_to_one(
     meiva_compact_loaded: tuple[type[AgentState], object],
-    database_gate: ProcessDbGate,
 ):
     state_cls, _ = meiva_compact_loaded
     wrap_fn = auto_compact_for_llm
@@ -410,7 +387,7 @@ async def test_compact_reminder_zero_to_one(
     )
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(LONG_SUMMARY), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(LONG_SUMMARY), slices=slices),
         fake_config(),
     )
     assert result is not None
@@ -422,7 +399,6 @@ async def test_compact_reminder_zero_to_one(
 
 async def test_compact_reminder_increments_from_existing(
     meiva_compact_loaded: tuple[type[AgentState], object],
-    database_gate: ProcessDbGate,
 ):
     state_cls, _ = meiva_compact_loaded
     wrap_fn = auto_compact_for_llm
@@ -433,7 +409,7 @@ async def test_compact_reminder_increments_from_existing(
     )
     result = await wrap_fn(
         state,
-        runtime_with_llm(make_fake_llm(LONG_SUMMARY), database_gate=database_gate, slices=slices),
+        runtime_with_llm(make_fake_llm(LONG_SUMMARY), slices=slices),
         fake_config(),
     )
     assert result is not None
@@ -467,41 +443,47 @@ COMPACT_SECTIONS = (
 )
 
 
-def insert_compact_summary(db: psycopg.Connection, tid: int, content: str) -> None:
-    with db.cursor() as cur:
-        cur.execute(
-            "INSERT INTO inbound_messages (agent_id, content, kind) "
-            "VALUES (%s, %s, 'compact_summary')",
-            (tid, content),
-        )
-    db.commit()
+def compact_summary_row(tid: int, content: str, row_id: int = 1) -> ClaimedInbound:
+    return ClaimedInbound(
+        id=row_id, agent_id=tid, content=content, kind="compact_summary", source="system"
+    )
+
+
+# meiva:note
+# A hosted owner's runtime whose inbox hands over `batch` on the first claim and is empty after.
+def owning_inbox(ctx: MeivaContext, batch: list[ClaimedInbound]) -> Runtime[MeivaContext]:
+    pending = deque([batch])
+
+    async def claim() -> list[ClaimedInbound]:
+        return pending.popleft() if pending else []
+
+    ctx = replace(
+        ctx, identity=ctx.identity or AgentIdentity(agent_id=batch[0].agent_id, owns_loop=True)
+    )
+    owner = as_native_owner(ctx, resolve_meiva_home())
+    return Runtime(context=replace(owner, claim_native_inbox=claim))
 
 
 def make_runtime(
-    ops_pool: AsyncConnectionPool | None = None,
+    inbox: list[ClaimedInbound] | None = None,
     llm: BaseChatModel | None = None,
     *,
     timestamps_enabled: bool | None = None,
-    database_gate: ProcessDbGate,
 ) -> Runtime[MeivaContext]:
-    if ops_pool is None:
-        ops_pool = AsyncMock()
     if llm is None:
         llm = AsyncMock()
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
-        ops_pool=ops_pool,
         llm=llm,
         event_publisher=MagicMock(),
         agent=pinned_slices(timestamps_enabled=timestamps_enabled),
-        db=Database.from_settings(gate=database_gate),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=Clock.from_settings,
     )
-    from langgraph.runtime import Runtime
-
+    if inbox:
+        return owning_inbox(ctx, inbox)
     return Runtime(context=ctx)
 
 

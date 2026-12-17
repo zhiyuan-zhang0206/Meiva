@@ -18,8 +18,8 @@ _log = logging.getLogger("services.supervision.healthchecks.prod_venv")
 
 _STDERR_TAIL_CHARS = 1000
 _IMPORT_SMOKE = """\
-import meiva, pydantic, psycopg, fastapi
-for module in (meiva, pydantic, psycopg, fastapi):
+import meiva, pydantic, fastapi
+for module in (meiva, pydantic, fastapi):
     if module.__file__ is None:
         raise ImportError(f"{module.__name__}: hollow package (namespace without __init__.py)")
 """

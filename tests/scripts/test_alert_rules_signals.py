@@ -25,20 +25,16 @@ class Signal(NamedTuple):
 
 
 SIGNALS: dict[str, Signal] = {
-    "meiva-ops-schedule-verify-failed": Signal("schedule_verify_failed", "0m", "error"),
-    "meiva-ops-plugin-collector-silent": Signal("plugin_collector_cycle", "5m", "warning"),
     "meiva-ops-machine-offline-warning": Signal("machine_probe_failed", "3m", "warning"),
     "meiva-ops-machine-offline-error": Signal("machine_probe_failed", "10m", "error"),
     "meiva-ops-agent-host-down": Signal("machine_agent_host_down", "3m", "error"),
     "meiva-ops-machine-stopped-too-long": Signal("machine_stopped_too_long", "0m", "error"),
     "meiva-ops-exec-child-boot-failed": Signal("exec_child_boot_failed", "0s", "warning"),
     "meiva-ops-delivery-stalled": Signal("delivery_stalled", "1m", "warning"),
-    "meiva-ops-db-pool-acquire-slow": Signal("db_pool_acquire_slow", "2m", "warning"),
     # meiva:note
-    # Five events the 2026-11-06 audit found declared and unheard (#6400). They sit in the
+    # Events the 2026-11-06 audit found declared and unheard (#6400). They sit in the
     # group because each is "one occurrence is the signal", and none of them reads `service_name`:
     # that value is a by-product of how a process got a telemetry pipeline, not of what happened.
-    "meiva-ops-record-recovery-stalled": Signal("record_recovery_stalled", "0m", "warning"),
     "meiva-ops-agy-input-binding-unproven": Signal(
         "antigravity_input_binding_unproven", "0m", "warning"
     ),
@@ -84,10 +80,7 @@ def test_the_rule_carries_the_pinned_debounce_severity_and_threshold(uid: str) -
 @pytest.mark.parametrize("uid", sorted(SIGNALS))
 def test_the_rule_reads_its_declared_telemetry_event_in_the_prod_cluster(uid: str) -> None:
     query = _query(_rules()[uid])
-    if uid == "meiva-ops-record-recovery-stalled":
-        assert 'event_name=~"record_recovery_stalled|record_recovery_reanchored"' in query
-    else:
-        assert f'event_name="{SIGNALS[uid].event}"' in query
+    assert f'event_name="{SIGNALS[uid].event}"' in query
     spec = EVENTS[SIGNALS[uid].event]
     assert spec.category == "telemetry"
     assert '| json | cluster=".meiva"' in query
@@ -99,11 +92,6 @@ def test_the_rule_only_groups_and_filters_by_fields_the_event_carries(uid: str) 
     signal = SIGNALS[uid]
     query = _query(_rules()[uid])
     declared = set(payload_keys(signal.event))
-    if uid == "meiva-ops-record-recovery-stalled":
-        repair = "record_recovery_reanchored"
-        assert EVENTS[repair].category == "audit"
-        assert 'category="audit" and attributes_unavailable_locators=~"[1-9][0-9]*"' in query
-        declared.update(payload_keys(repair))
     used = set(re.findall(r"attributes_(\w+)", query))
     assert used <= declared, f"{uid} reads {used - declared}, not in {signal.event}'s payload"
     grouped = re.findall(r"by \(([^)]*)\)", query)
@@ -125,16 +113,6 @@ def test_grafana_owns_five_minute_recovery_and_missing_series_grace() -> None:
         assert rule["keepFiringFor"] == "5m"
         assert rule["missing_series_evals_to_resolve"] == 6
         assert "keep_firing_for" not in rule
-
-
-def test_collector_silence_reads_all_service_identities_and_both_cycle_outcomes() -> None:
-    rule = _rules()["meiva-ops-plugin-collector-silent"]
-    query = _query(rule)
-    assert "absent_over_time(" in query
-    assert "[35m]" in query
-    assert "service_name=" not in query
-    assert "attributes_outcome" not in query
-    assert "isPaused" not in rule
 
 
 def test_retryable_scan_alert_uses_oldest_pending_age_per_machine_and_queue() -> None:

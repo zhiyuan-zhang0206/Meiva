@@ -90,7 +90,6 @@ async def race_stream_vs_cancel(
         "race_stream_vs_cancel requires ctx.event_publisher"
     )
     async with subscribe_interrupt(
-        ctx.ops_pool,
         agent_id,
         resources=ctx.hosted_resources,
     ) as cancel_event:

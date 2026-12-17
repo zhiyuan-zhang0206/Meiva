@@ -55,10 +55,10 @@ the shell remains non-core. Node: [Meiva App](../../app/docs/app.md).
 
 ## Plugin status card declarations
 
-The console reads plugin-declared status cards (`contributions.ui.stats` and
-`contributions.ui.statsFace`) from `GET /api/ui/contributions` and joins them
-against runtime `plugin_stats` rows in the sidebar Status popover. No plugin
-JavaScript, custom pages, nav icons, or theme packs enter the web console.
+The console reads plugin-declared status cards (`contributions.ui.stats`) from
+`GET /api/ui/contributions` and joins them against runtime `plugin_stats` rows
+in the sidebar Status popover. No plugin JavaScript, custom pages, nav icons, or
+theme packs enter the web console.
 
 ## Formatting
 

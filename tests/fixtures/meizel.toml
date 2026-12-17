@@ -3,7 +3,7 @@ exports = ["clock_shift.py", "collection_guard.py", "env_bootstrap.py", "guards.
 [uses]
 "guards.py" = ["env_bootstrap.py", "loaded_modules.py"]
 "leak_guard.py" = ["leak_guard_files.py"]
-"provisioning.py" = ["env_bootstrap.py", "loaded_modules.py", "static_environment.py"]
+"provisioning.py" = ["env_bootstrap.py", "loaded_modules.py"]
 "static_environment.py" = ["guards.py"]
 "tests" = ["clock_shift.py", "env_bootstrap.py", "guards.py", "loaded_modules.py", "plugin_registrations.py", "provisioning.py", "static_environment.py"]
 
@@ -12,6 +12,6 @@ exports = ["clock_shift.py", "collection_guard.py", "env_bootstrap.py", "guards.
 
 [debt.restricted-python]
 "guards.py#class __getattr__" = { count = 1, owner = "#6082", until = "waits for each test to name the attributes it checks: the sites walk a parametrised or fixed list of names the test holds, or the surface under test" }
-"guards.py#dynamic attribute name" = { count = 3, owner = "#6082", until = "waits for each test to name the attributes it checks: the sites walk a parametrised or fixed list of names the test holds, or the surface under test" }
+"guards.py#dynamic attribute name" = { count = 2, owner = "#6082", until = "waits for each test to name the attributes it checks: the sites walk a parametrised or fixed list of names the test holds, or the surface under test" }
 "leak_guard_files.py#dynamic attribute name" = { count = 1, owner = "#6082", until = "waits for each test to name the attributes it checks: the sites walk a parametrised or fixed list of names the test holds, or the surface under test" }
 "loaded_modules.py#dynamic attribute name" = { count = 1, owner = "#6082", until = "waits for each test to name the attributes it checks: the sites walk a parametrised or fixed list of names the test holds, or the surface under test" }

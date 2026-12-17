@@ -15,27 +15,13 @@ classifiers = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "psycopg[binary]>=3.2",
-    "psycopg-pool>=3.2",
     "psutil>=7.1.0",
     "langchain-anthropic>=0.3",
     "langgraph>=0.3",
     "python-dotenv>=1.2.2",
-    "redis>=7.4.0",
     "pydantic-settings>=2.13.1",
-    # 3.1.3 ships langgraph#8556 (the delta walk cursor starts at the target),
-    # so Meiva reads pagination from upstream instead of overriding it.
-    # Capped at the minor this adapter was written against: the message-reset
-    # reader builds `_DeltaStage2Row`, sorts by `writes_sort_key` and drives
-    # three BasePostgresSaver methods, and a minor release is where langgraph
-    # reshapes them (3.1.3 itself changed the stage-2 row). The saver refuses a
-    # changed surface when it is built; the cap keeps an untested minor out of
-    # the lock before anyone finds out.
-    "langgraph-checkpoint-postgres>=3.1.3,<3.2",
-    # Imported directly: base/agents/history/postgres/checkpoint_postgres_walks.py reads
-    # `writes_sort_key` (added in 4.3.0) from `langgraph.checkpoint.base`. The
-    # postgres pin above supplies it transitively today; the direct import is
-    # declared so a future postgres pin cannot silently resolve an older one.
+    # Imported directly: base/agents/history reads `writes_sort_key` (added in 4.3.0)
+    # from `langgraph.checkpoint.base`.
     "langgraph-checkpoint>=4.3",
     "fastapi>=0.120",
     "uvicorn[standard]>=0.40",
@@ -112,7 +98,6 @@ packages = [
     "meiva_builtins",
     "base",
     "cli",
-    "gateway",
     "ops",
     "services",
     # meizel:roles END
@@ -123,8 +108,6 @@ exclude = ["**/tests/**"]
 [tool.hatch.build.targets.wheel.force-include]
 # Existing consumers resolve these siblings of base/. Keep their relative
 # layout in the installed application; no Git checkout is needed to read them.
-"db/schema.sql" = "db/schema.sql"
-"migrations" = "migrations"
 "schedules" = "schedules"
 "deploy/otel-collector/otel-collector.yaml" = "deploy/otel-collector/otel-collector.yaml"
 "deploy/lgtm/config" = "deploy/lgtm/config"
@@ -155,7 +138,6 @@ dev = [
     # The locality checker, pinned to a release of its own repository; its rule data (`meizel.toml`,
     # `meizel.policy.toml`, `meizel.timing_baseline.json`) stays here.
     "meizel @ git+https://github.com/zhiyuan-zhang0206/meizel@80a977f48e9c74843918e77e5a4bc64041a6f4a7",
-    "pglast>=7.25,<8",
 ]
 
 [tool.ruff]
@@ -354,9 +336,7 @@ check-typed-exception = true
 "base/packages/plugins/context.py" = ["TID251"]
 "meiva/sdk_surface/help.py" = ["TID251"]
 "meiva/sdk_surface/discovery.py" = ["TID251"]
-"services/agent_runner/agent_host/runtime.py" = ["TID251"]
 # An operator CLI: its report on stdout is the contract.
-"services/derived/memory_indexer/memory_search_reconcile.py" = ["T201"]
 # tests may import contextvars to exercise the propagation contracts
 "meiva/tests/test_turn_identity_meiva.py" = ["TID251"]
 "agent/graph/tests/test_turn_scoped_retry.py" = ["TID251"]
@@ -385,7 +365,6 @@ testpaths = [
     "meiva_builtins/**/tests",
     "base/**/tests",
     "cli/**/tests",
-    "gateway/**/tests",
     "ops/**/tests",
     "services/**/tests",
     "scripts/**/tests",
@@ -423,14 +402,12 @@ markers = [
     # docs/conventions/testing.md "Platform-dependent tests".
     "requires_host(system): the test proves one host OS's own behavior; skipped on the others",
 ]
-# The kernel goes fully async (psycopg AsyncConnection / AsyncPostgresSaver / aioredis
-# / asyncio.create_subprocess_exec) — tests written as `async def test_...` auto-run,
+# The kernel goes fully async (asyncio.create_subprocess_exec) — tests written as `async def test_...` auto-run,
 # no need to hang `@pytest.mark.asyncio` on each. Pure synchronous tests (UI / SDK / pure
 # helpers) are unaffected.
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-# Actionable warnings are fixed at the source, not filtered: psycopg
-# ConnectionPool `open=` at each call site; the langgraph `allowed_objects`
+# Actionable warnings are fixed at the source, not filtered: the langgraph `allowed_objects`
 # PendingDeprecationWarning by upgrading langgraph-checkpoint to 4.1.1 (it now
 # passes `Reviver(allowed_objects="core")`). The one filter here is a
 # test-harness artifact: starlette's TestClient warns when code under test
@@ -467,7 +444,6 @@ source = [
     "meiva_builtins",
     "base",
     "cli",
-    "gateway",
     "ops",
     "services",
     "ui",
@@ -547,7 +523,6 @@ include = [
     "meiva_builtins",
     "base",
     "cli",
-    "gateway",
     "ops",
     "services",
     "scripts",
@@ -670,9 +645,6 @@ root = "base/agents/tests"
 root = "base/agents/to_user/delivery/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/agents/to_user/steps/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/agents/upload_delivery/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -680,9 +652,6 @@ root = "base/cluster/authority/peer_contract/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/cluster/authority/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/cluster/dataplane/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/cluster/machine/tests"
@@ -703,9 +672,6 @@ root = "base/config/domains/tests"
 root = "base/config/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/db/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/deploy/git/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -715,19 +681,10 @@ root = "base/deploy/lifecycle/tests"
 root = "base/deploy/release/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/deploy/schema/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/deploy/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/events/live/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/events/notifications/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/events/signals/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/events/tests"
@@ -803,9 +760,6 @@ root = "base/lm/harness/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/lm/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "base/packages/plugins/surface/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "base/packages/plugins/tests"
@@ -916,9 +870,6 @@ root = "ops/cluster_status/tests"
 root = "ops/private_files/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "ops/pty_close_notices/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "ops/rpc_schemas/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -932,9 +883,6 @@ root = "scripts/ci/pull_requests/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "scripts/ci/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/data_plane_ops/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "scripts/host_ops/onboarding/tests"
@@ -997,19 +945,7 @@ root = "services/agent_runner/agent_host/invocation/provider/tests"
 root = "services/agent_runner/agent_host/invocation/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/recovery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/scheduling/record_recovery/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/agent_host/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/browser_http/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/exec_host/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/external_mcp/tests"
@@ -1019,15 +955,6 @@ root = "services/agent_runner/host_deploy/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner/pty_sessions/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/understanding/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/backup/artifact/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/derived/embeddinggemma/tests"
@@ -1090,9 +1017,6 @@ root = "services/supervision/meiva_root_glue/tests"
 root = "services/supervision/roster/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/wake/heartbeat/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/wake/schedule_manager/tests"
 
 # END GENERATED pyright tests environments
@@ -1116,16 +1040,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "agent/db"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "agent/ownership"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "agent/llm"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -1137,11 +1051,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "agent/turn"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "agent/startup"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1236,11 +1145,6 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "gateway"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
 root = "ops"
 reportAny = "error"
 reportExplicitAny = "error"
@@ -1262,11 +1166,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "scripts/content_lint"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "scripts/data_plane_ops"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1317,11 +1216,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/agent_runner"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "services/backup"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1542,7 +1436,6 @@ tests_dir = [
 also_copy = [
     "base",
     "agent",
-    "gateway",
     "meiva",
     "cli",
     "services",

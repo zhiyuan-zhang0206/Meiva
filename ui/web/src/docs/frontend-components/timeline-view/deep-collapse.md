@@ -96,12 +96,12 @@ The work-block timer follows server-timestamp definition A (`docs/decisions/2026
 
 The active header reads "Working for Xs" (or "Working" if no server start timestamp is present) and settles to "Worked" / "Worked for Xs". Positive spans below one second display as "1s" ("Working for 1s" / "Worked for 1s", user ruling 2026-11-21); detail chips retain sub-second precision.
 
-Both `PendingLiveActivityWindow` and active (`turnActive`) `TurnBlock` title spans
-share the sidebar's Silver Glint sweep (`.timeline-title-working` sharing
-`.agent-title-working` / `agent-title-sweep` and locking `startTime = 0` via
-`useSyncedShimmer`), crossing their text in step with the sidebar titles, staying in phase across the handoff and settling back to
-static text without shimmer once the turn completes; the leading `Layers` icon,
-disclosure chevron, and expanded summary remain unshimmered.
+Both `PendingLiveActivityWindow` and an active (`turnActive`) `TurnBlock` lead
+their title with the working ring in place of the `Layers` icon (see
+[the loading ring](loading-ring.md)); the ring turns in phase with every other
+working ring on the page, stays in phase across the handoff, and gives way to the
+`Layers` icon once the turn completes. The title text, disclosure chevron and
+expanded summary stay static.
 
 ## Relationship to Other Nodes
 

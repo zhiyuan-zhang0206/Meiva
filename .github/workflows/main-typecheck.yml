@@ -37,8 +37,6 @@ env:
   # uv reads UV_FROZEN=1 as --frozen: CI never rewrites uv.lock; a stale lock fails the run.
   UV_FROZEN: "1"
   # Sentinel ports: a check that quietly reached a real data plane fails loudly instead.
-  MEIVA_DB_URL: postgresql://unused@127.0.0.1:1/unused
-  MEIVA_REDIS_URL: redis://127.0.0.1:1/0
 
 concurrency:
   # One run per ref at a time. A second dispatch of the same ref waits instead of cancelling the

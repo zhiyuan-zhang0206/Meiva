@@ -1,10 +1,13 @@
-exports = ["cleanup_after.py", "computer.py", "control.py", "observe.py", "parsers.py", "pty.py", "tests", "timeline.py"]
+exports = ["computer.py", "node_client.py", "parsers.py", "pty.py", "tests"]
 
 [uses]
-"visibility.py" = ["control.py"]
 "host_parsers.py" = ["node_client.py"]
-"parsers.py" = ["visibility.py", "control.py", "host_parsers.py", "node_client.py", "observe.py", "questions.py", "timeline.py"]
-"tests" = ["computer.py", "control.py", "observe.py", "parsers.py", "questions.py"]
+"node_client.py" = ["node_questions.py"]
+"parsers.py" = ["host_parsers.py", "node_client.py"]
+"tests" = ["computer.py", "node_client.py", "node_questions.py", "parsers.py"]
 
 [purity]
 "__init__.py" = "strict"
+
+[debt.ambient-read]
+"node_client.py#home pathlib.Path.expanduser" = { count = 2, owner = "#9879", until = "waits for the checkpoint codec to take its jitter source and the host-config lookup to take the home directory from the composition root" }

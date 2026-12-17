@@ -10,11 +10,8 @@
 base/agents
 base/cluster
 base/config
-base/db/tests
 base/deploy
 base/events/live
-base/events/notifications
-base/events/signals
 base/events/tests
 base/host/db_authority
 base/host/env
@@ -39,14 +36,12 @@ meiva_builtins/skills/coordination
 meiva_builtins/skills/platform/meiva-self-evolution
 ops
 scripts/ci
-scripts/data_plane_ops
 scripts/host_ops
 scripts/lint
 scripts/model_registry
 scripts/structure
 scripts/verify
 services/agent_runner
-services/backup
 services/derived
 services/desktop
 services/entrypoints

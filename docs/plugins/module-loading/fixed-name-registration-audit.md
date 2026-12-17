@@ -1,6 +1,7 @@
 # Fixed-Name Registration Audit
 
-PR #8164 (task #6003) fixed `config_face._read` and `schedule_face._load_face_module`:
+PR #8164 (task #6003) fixed `config_face._read` and `schedule_face._load_face_module` (the schedule face
+has since been retired):
 both execute a plugin face after registering it in `sys.modules` under a fixed name,
 and two overlapping executions of one face left the earlier Pydantic model resolving
 its annotations against the later execution's half-built module

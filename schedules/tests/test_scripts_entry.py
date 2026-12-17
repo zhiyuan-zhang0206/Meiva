@@ -2,11 +2,10 @@
 # A built-in schedule script as the runner runs it.
 #
 # The script is stored in the database and materialized into the schedule's own directory, away
-# from the checkout, so its imports must resolve from the installed module roots alone
-# (`meiva schedules verify` checks the same for the stored copies). Run as `__main__` with a
-# schedule id and a database, each script assembles its schedule and reaches its loop: a child
-# process that is still waiting a few seconds after it started has got past every line of
-# assembly, which is where a wrong keyword or a misspelled name would show.
+# from the checkout, so its imports must resolve from the installed module roots alone. Run as
+# `__main__` with a schedule id and a database, each script assembles its schedule and reaches its
+# loop: a child process that is still waiting a few seconds after it started has got past every line
+# of assembly, which is where a wrong keyword or a misspelled name would show.
 
 from __future__ import annotations
 

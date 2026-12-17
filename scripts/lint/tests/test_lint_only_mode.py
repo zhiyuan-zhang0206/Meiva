@@ -31,7 +31,6 @@ from scripts.lint import (
     fixture_scope,
     host_platform_marks,
     no_terminated_writes,
-    pool_keepalives,
 )
 from scripts.lint.diagnostics import (
     hermetic_transactions,
@@ -190,11 +189,6 @@ CASES = [
         needs_tree=True,
     ),
     Case(
-        pool_keepalives,
-        "scripts/x.py",
-        "pool = ConnectionPool(url, min_size=1, max_size=2, open=True)\n",
-    ),
-    Case(
         fixture_scope,
         "tests/sub/conftest.py",
         '@pytest.fixture(scope="session")\ndef _unset():\n    os.environ.pop("MEIVA_HOME", None)\n    yield\n',
@@ -216,7 +210,7 @@ CASES = [
     ),
     Case(
         async_no_sync_blocking,
-        "gateway/x.py",
+        "ops/x.py",
         "import time\n\n\nasync def f():\n    time.sleep(1)\n",
         call=partial(async_no_sync_blocking.main, repo_blocking_helpers=frozenset()),
     ),

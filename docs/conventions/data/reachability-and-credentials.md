@@ -1,119 +1,71 @@
 # Reachability & credentials contract
 
-Cross-machine dialing in a split cluster has exactly two facts to get right:
-**where** each unit can be reached, and **what credential** authenticates the
+Cross-machine dialing in the cluster has exactly two facts to get right:
+**where** each host can be reached, and **what credential** authenticates the
 call. This document is the single written contract for both. Code that
-advertises an endpoint, dials a remote endpoint, or verifies a credential
-references this file (see `base/cluster/machines.py`, `cli/commands/observability/otel_collector.py`,
-`services/wake/heartbeat/station_probe.py`).
+advertises an endpoint, dials a peer, or verifies a credential references this
+file.
+
+The cluster is a trusted personal group of four Macs on one Tailscale tailnet:
+`macbook-air`, `macmini`, `company-air` and `company-mini`. There is no public
+ingress and no gateway or shared database: each host runs its own agent host
+(SQLite `state/host.db` plus one `state/agents/<uuid>/agent.db` per agent) and
+peers talk to each other directly.
 
 ## Endpoint advertisement
 
-Every unit advertises **one inbound base URL** in its `machine_units.url` row
-(`base.cluster.machines.register_self`), composed into the machine's
-`machines.gateway_url`. `base.cluster.machines.unit_dial_url` is the single
-definition of that URL — every writer resolves it there, so two processes can never advertise different
-addresses for the same unit.
+Every host serves one inbound base URL, its `/api` on port 8280, and peers dial it
+at the host's tailnet address. Prefer the tailnet DNS name (MagicDNS) over a raw
+`100.x` address: IPv6-only carrier networks NAT64-synthesize IPv4 literals and the
+request never enters the tunnel.
 
-| Capability set | Advertised url | Dialers |
+| Host role | Advertised url | Dialers |
 |---|---|---|
-| gateway (with or without station) | `http://<machine.host()>:<gateway port>` | informational; the page proxy's SSRF allowlist |
-| agent-runner (split or co-located) | `http://<machine.host()>:<ops port>` | gateway cluster RPC (`ops/cluster/rpc.py`), spawn/lifecycle, roster + heartbeat probes |
-| observability-station (pure) | `http://<machine.host()>:<OTLP ingress port>` | remote gateway collector relay, the station health probe |
+| any of the four Macs | `http://<host-tailnet-name>:8280` | peer hosts (delivery, handoff, directory reconcile), the operator's CLI and web UI |
 
-Three rules:
+Two rules:
 
-1. **The advertised host is always `machine.host()`** (`MEIVA_MACHINE_HOST` >
-   `localhost`). A unit never advertises its bare
-   gateway URL and never hardcodes loopback: a machine with a reachable
-   identity must advertise it, or every consumer that dials the advertised
-   address dials the wrong host.
-2. **Loopback advertisement is legal only when nothing remote dials it.** A
-   zero-config single box advertises `localhost` and everything is co-located.
-   A pure runner or pure station whose gateway is provably remote is refused
-   at registration (`LoopbackDialUrlRefused`, `base.cluster.machines._reject_loopback_dial_url`)
-   — the gateway would dial itself and report the peer online under the wrong
-   identity (the 2026-07-18 runner incident).
-3. **The station's advertised url is its OTLP ingress** (single source:
-   the station unit's `MEIVA_TELEMETRY_OTLP_PORT`, default 4318) — the one station endpoint that
-   authenticates with the telemetry token. The native backends (Loki 3100 /
-   Prometheus 9090 / Grafana 3003) have no advertised url; they stay
-   loopback-bound unless an operator widens the listen host,
-   and they are never dialed cross-machine.
-   Collector rendering reads no advertisement: it appends
-   `MEIVA_OBSERVABILITY_OTLP_PORT` (default 4318) to the configured
-   `MEIVA_OBSERVABILITY_URL` host, and the operator must set that port to the
-   remote station's actual ingress port. The consumer's local port never
-   selects a remote target. The legacy station probe in
-   `base.telemetry.station_endpoint` still selects a live pure-station
-   advertisement and skips its round when discovery fails.
-
+1. **A host advertises its tailnet name, never loopback.** Loopback is legal only
+   when nothing remote dials it (a single box or a scratch home). A host that
+   advertises `localhost` to a peer makes that peer dial itself and report the
+   wrong machine online.
+2. **Reachability is not trust.** Every authenticated route still requires a
+   credential below. A listener answering on loopback is not proof it is
+   reachable from another host; on macOS, `meiva firewall status` audits the
+   Application Firewall against the allowlist manifest and `meiva firewall sync`
+   applies it.
 
 ## Credentials
 
 | Surface | Credential | Verifier |
 |---|---|---|
-| Gateway HTTP API, bootstrap, webhooks | `MEIVA_CLUSTER_SECRET` bearer (human/operator, gateway only) or the active write generation's machine API token (`MEIVA_API_TOKEN`) | `gateway.http.auth.request_principal.cluster_credential` (constant-time; a revoked generation's token never matches) |
-| Browser login (web UI) | the web login password (a salted scrypt hash in `$MEIVA_HOME/web-login-password.json`, never `MEIVA_CLUSTER_SECRET`), a one-time login ticket issued to the cluster secret, or a unit's runner API token (its managed browser) | `gateway.http.auth.request_principal.login_mint` / `session_mints` (constant-time; a password set again or a rotated secret ends the sessions it minted); decision `docs/decisions/data/security/2026-11-02-web-login-password-split.md` |
-| Gateway HTTP API, human callers, `MEIVA_GATEWAY_HUMAN_AUTH=trusted_network` | none — a request with no cookie or bearer is the cluster administrator; browser `Origin` and `Host` are still checked | `gateway.app.cluster_auth_middleware`; decision `docs/decisions/data/security/2026-10-20-human-auth-trusted-network-switch.md` (machine tokens, `/ops`, telemetry, data plane and `/mcp` are unchanged) |
-| A unit's `/ops` | its write generation's gateway or runner API token | `base/host/net/auth.py` `verify_bearer_digest` over digests only |
-| Gateway and station OTLP ingress (remote receiver) | the telemetry token (a random value the gateway home keeps in `db-authority/telemetry-token`; remote units hold only the token, from their capability) | otel-collector `bearertokenauth/cluster` extension |
-| Data plane (Postgres/Redis) | split admin/runtime credentials, gateway-only admin | `docs/conventions/data/data-plane-secret-split.md` |
-| Alert webhook (`POST /api/alerts`, the watchdog heartbeat receiver) | `MEIVA_ALERTS_WEBHOOK_TOKEN` (`X-Alerts-Token` header, or the same value as a bearer), else a cluster bearer; **with no token configured, any loopback caller is admitted** | `gateway.http.auth.webhook.authenticate_webhook` |
-| Loki/Prometheus backend APIs | none — loopback-only (`MEIVA_LGTM_LISTEN_HOST`) | n/a |
-| Grafana UI | gateway session auth through `/grafana/*` proxy | gateway middleware; Grafana runs anonymous read-only |
+| Peer-to-peer requests (delivery, handoff, directory and placement reconcile) | an Ed25519 signature by the sending host's enrolled key, over a request that carries the cluster id; membership and placement are signed by the operator key | the receiving host, against its last verified signed membership log (`base/cluster/docs/peer-contract.md`) |
+| A host's local `/api` for the operator's CLI, SDK and web UI | a bearer token from the host's private operator token file (mode `0600`, at least 32 random bytes) | the host's API auth, constant-time comparison; a blank token never verifies |
+| Local agent and service calls on one host | the agent host derives the caller from the local connection and its process ancestry; no database password or cluster secret is handed to the caller | the agent host (a cooperative boundary under one OS account) |
+| Provider keys (`ANTHROPIC_API_KEY` and others) | per-machine `~/.meiva/.env` | the provider |
 
-Every gateway home has an `MEIVA_CLUSTER_SECRET`; `/ops` always authenticates and
-the cluster API does too, except for human callers when `MEIVA_GATEWAY_HUMAN_AUTH=trusted_network`. Reach is a separate fact: the zero-config single box
-declares no reachable address (`MEIVA_MACHINE_HOST` unset, `localhost`), so every
-listener, the data plane included, binds loopback only, and a unit that would
-have to expose a remote ingress without a telemetry token **fails closed**
-(converge raises). The telemetry token (published by the gateway home's converge,
-carried by the capability on a remote unit) on a unit with a non-loopback
-reachable host is what turns remote ingress on.
+Reach is a separate fact from credentials. A revoked host stops receiving new
+operations when its revocation arrives, and handoffs it already completed stay in
+the placement chain. A host whose device identity does not match its enrolment
+starts fenced until the operator re-enrols it.
 
-The telemetry token is minted at random once, independent of the human secret, so a
-unit holding it learns nothing about the secret and a secret rotation leaves it
-(and every remote unit's capability) valid
-([decision](../../decisions/data/security/2026-11-02-telemetry-token-independent-of-cluster-secret.md)).
-It is scoped to the telemetry surface (the collector's `bearertokenauth`
-extension) and carries no API semantics; it is not part of the write generation
-(telemetry is not a write path). It changes only when the operator deletes the
-gateway home's `db-authority/telemetry-token` and restarts the gateway, and
-every remote unit then needs a new bundle.
+Secrets never ride argv or logs. Keep the operator private key outside every
+runner; hosts hold only their own host key and the operator token file.
 
 ## Verification
 
-- Gateway / ops dialers present `Authorization: Bearer <token>` (their
-  delivered machine API token, else an operator's human secret) and the
-  receiver verifies in constant time; a blank configured secret never
-  verifies (fails closed).
-- The collector's remote receivers authenticate via the
-  `bearertokenauth/cluster` extension; the remote relay exporters
-  (`otlphttp/tempo|loki|prometheus` pointing at a remote station ingress)
-  attach the same header.
-- **Probe contract** (remote station health, `services/wake/heartbeat/station_probe.py`):
-  `POST <advertised station url>/v1/traces` with an empty
-  `ExportTraceServiceRequest` and the telemetry token; any 2xx = alive. The
-  probe dials the **advertised** address (rule 1), never a bare connect.
-  Probe failure is fail-open: it logs and never blocks local business (the station hosts the
-  observability backends, so no alert can carry its own failure).
+- Peer dialers sign each request with the host key; receivers verify against the
+  last verified membership and reject an unknown, revoked or stale-generation
+  sender.
+- Bearer callers present `Authorization: Bearer <token>`; the receiver compares
+  in constant time and fails closed on a blank configured token.
+- After a firewall, Tailscale or address change, check that each of the four hosts
+  can reach each other host's `:8280` over the tailnet, not only over loopback.
 
+## New host checklist
 
-## New home checklist
-
-Two switches default to their open value, so a home that never writes them comes up open.
-Nothing refuses to start over it: a fresh home has no password to require yet, and a
-tightened default would strand every existing deployment at its next release. The gateway
-therefore says so out loud — `gateway.cluster.startup_warnings` logs one line per switch,
-before the listener binds, when the listener is bound beyond loopback and the key is absent
-from `<MEIVA_HOME>/.env`.
-
-| Key | Default | What the open value allows | Check |
+| Key / file | Default | What the open value allows | Check |
 |---|---|---|---|
-| `MEIVA_GATEWAY_HUMAN_AUTH` | `trusted_network` | Any client that reaches the listener is served as the cluster administrator; the browser `Origin` and `Host` checks still apply | `grep -c '^MEIVA_GATEWAY_HUMAN_AUTH=required' "$MEIVA_HOME/.env"` returns 1, and no such line appears at gateway start |
-| `MEIVA_ALERTS_WEBHOOK_TOKEN` | unset | `POST /api/alerts` admits any loopback caller without a credential (any process on the box can forge an alert) and refuses a webhook sent from another host | `grep -c '^MEIVA_ALERTS_WEBHOOK_TOKEN=.' "$MEIVA_HOME/.env"` returns 1, and no such line appears at gateway start |
-
-Both keys live in `<MEIVA_HOME>/.env` and take effect on the next gateway restart. A key
-that is written — even when its value is the open one — silences the line: the operator
-declared it, and the process does not second-guess a declared choice on every start.
+| operator token file | created at host setup | any local process able to read the file acts as the operator | file mode is `0600` and the path in `~/.meiva/host/host.json` (a legacy `node.json` is still read) points at it |
+| Tailscale ACL | the tailnet default admits every device | any tailnet device can reach `:8280` | restrict `:8280` to the four hosts, then verify each pair |
+| `~/.meiva/.env` provider keys | unset | provider calls fail | present on each host that runs agents; set once per machine |

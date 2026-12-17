@@ -14,7 +14,6 @@ import pytest
 
 import services.supervision.healthchecks.computer_mcp as hc
 from base.clock.tests.fakes import system_clock
-from base.db import Database
 from base.host.permissions_helper.client import PermissionsHelperClient
 from base.paths import computer_mcp_socket
 from services.desktop.computer.mcp_daemon import ComputerMcpDaemon
@@ -22,7 +21,7 @@ from services.desktop.computer.tests.slices import computer_use_config
 
 
 @pytest.fixture
-async def daemon_home(database: Database):
+async def daemon_home():
     """A live ComputerMcpDaemon on the socket of a short /tmp home (AF_UNIX paths are about 100
     bytes at most; pytest's tmp_path can exceed that), and that home."""
     with tempfile.TemporaryDirectory(dir="/tmp") as name:
@@ -31,7 +30,6 @@ async def daemon_home(database: Database):
         sock.parent.mkdir(parents=True)
         daemon = ComputerMcpDaemon(
             computer_use_config(),
-            database,
             sock=str(sock),
             helper=PermissionsHelperClient("/unused.sock"),
             clock=system_clock(),

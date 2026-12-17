@@ -37,7 +37,7 @@ clone operation as the expanded columns. Existing historical External pairs
 without an envelope still use the provider registry at first start. An
 expanded reader supports both formats after migration. The first actual copy
 still proves the context cut independently of how birth stored its locator.
-See [forward migrations](../../../deploy/schema/docs/migrations.md#forward-migrations-during-a-mixed-version-rollout).
+See forward migrations.
 
 ## First provider clone
 

@@ -3,8 +3,6 @@ from __future__ import annotations
 from .config import DEFAULT_EXTRA_PATH, LocalDeployConfig
 from .contracts import (
     ActivateSpec,
-    AdoptionAction,
-    AdoptionReport,
     Clock,
     DeployResult,
     DetachedSpawner,
@@ -20,6 +18,15 @@ from .contracts import (
     format_release_id,
     validate_node_name,
     validate_release_id,
+)
+from .deploy_timings import (
+    StageRecord,
+    StageRecorder,
+    events_path_for,
+    iso_utc,
+    merge_into_status,
+    monotonic_from_clock,
+    summarize_timings,
 )
 from .fs_ops import (
     atomic_symlink,
@@ -51,11 +58,12 @@ from .launchd import (
 )
 from .node_deploy import DEFAULT_HOST_LABEL, CoreNodeDeployer
 from .peer_client import (
-    BundleArtifact,
     PeerControllerConfig,
+    activate_and_wait_via_peer,
     build_signed_announcement,
     default_controller_from_host_home,
     deploy_target_via_peer,
+    prepare_target_via_peer,
     stage_release_artifacts,
 )
 from .peer_routes import PeerDeployService, build_deploy_route_table, build_deploy_routes
@@ -73,7 +81,6 @@ from .plist import (
 )
 from .staging import ensure_disk_headroom, prepare_peer_release, stream_bundle_to_disk
 from .updater import load_activate_spec, run_transient_update, write_activate_spec
-from .web_deploy import DEFAULT_WEB_LABEL, CoreWebDeployer, resolve_web_source, validate_web_release
 from .wire import (
     DEPLOY_ACTION_DOMAIN,
     DEPLOY_ACTIVATE_PATH,
@@ -82,7 +89,6 @@ from .wire import (
     DEPLOY_STATUS_PATH,
     MAX_DEPLOY_CLOCK_SKEW_MS,
     RELEASE_ANNOUNCEMENT_DOMAIN,
-    ComponentName,
     DeployActionRequest,
     DeployPrepareRequest,
     DeployWireError,
@@ -99,7 +105,6 @@ from .wire import (
 __all__ = [
     "DEFAULT_EXTRA_PATH",
     "DEFAULT_HOST_LABEL",
-    "DEFAULT_WEB_LABEL",
     "DEPLOY_ACTION_DOMAIN",
     "DEPLOY_ACTIVATE_PATH",
     "DEPLOY_BUNDLE_PATH",
@@ -111,13 +116,8 @@ __all__ = [
     "MAX_DEPLOY_CLOCK_SKEW_MS",
     "RELEASE_ANNOUNCEMENT_DOMAIN",
     "ActivateSpec",
-    "AdoptionAction",
-    "AdoptionReport",
-    "BundleArtifact",
     "Clock",
-    "ComponentName",
     "CoreNodeDeployer",
-    "CoreWebDeployer",
     "DeployActionRequest",
     "DeployPrepareRequest",
     "DeployResult",
@@ -137,8 +137,11 @@ __all__ = [
     "SignedDeployAction",
     "SignedReleaseAnnouncement",
     "Sleep",
+    "StageRecord",
+    "StageRecorder",
     "SubprocessRunner",
     "UrlProbe",
+    "activate_and_wait_via_peer",
     "atomic_symlink",
     "bootout_launchd_agent",
     "bootstrap_launchd_agent",
@@ -155,13 +158,18 @@ __all__ = [
     "deploy_plist_label",
     "deploy_target_via_peer",
     "ensure_disk_headroom",
+    "events_path_for",
     "find_legacy_staging_paths",
     "format_release_id",
     "graceful_restart_launchd_service",
     "host_plist_label",
+    "iso_utc",
     "load_activate_spec",
+    "merge_into_status",
+    "monotonic_from_clock",
     "parse_launchctl_pid",
     "prepare_peer_release",
+    "prepare_target_via_peer",
     "prune_backups",
     "prune_releases",
     "query_launchctl_pid",
@@ -171,7 +179,6 @@ __all__ = [
     "render_deploy_plist",
     "render_host_plist",
     "render_web_plist",
-    "resolve_web_source",
     "run_transient_update",
     "safe_extract_tar_gz",
     "select_releases_to_prune",
@@ -180,10 +187,10 @@ __all__ = [
     "sqlite_backup",
     "stage_release_artifacts",
     "stream_bundle_to_disk",
+    "summarize_timings",
     "validate_clean_plist",
     "validate_node_name",
     "validate_release_id",
-    "validate_web_release",
     "verify_deploy_action",
     "verify_release_announcement",
     "web_plist_label",

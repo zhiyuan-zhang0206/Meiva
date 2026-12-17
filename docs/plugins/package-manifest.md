@@ -14,7 +14,7 @@ contract: [docs/conventions/extensions/plugin-spec-v2.md](../../docs/conventions
 
 ## Console Status Contributions (`contributions.ui`)
 `base/packages/plugins/surface/ui_contributions.py` validates plugin status-card
-declarations (`stats` and `statsFace`). Each card declares identity and label
+declarations (`stats`). Each card declares identity and label
 only; runtime values live in `plugin_stats`.
 
 Like `skills`/`commands` there is no `register_*` call behind the key, so

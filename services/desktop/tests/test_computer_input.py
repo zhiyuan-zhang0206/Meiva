@@ -12,7 +12,6 @@ import jsonschema
 import pytest
 
 from base.clock.tests.fakes import system_clock
-from base.db import Database
 from base.host.permissions_helper.client import PermissionsHelperClient
 from base.paths import meiva_home
 
@@ -23,9 +22,9 @@ from ..computer.tests.slices import AuditLog
 
 
 class Desktop:
-    def __init__(self, *, database: Database, helper: PermissionsHelperClient) -> None:
+    def __init__(self, *, helper: PermissionsHelperClient) -> None:
         self.requests: list[dict[str, Any]] = []
-        self.events = AuditLog(database)
+        self.events = AuditLog(meiva_home())
         self.events.clear()
         self.capable = True
         self.clipboard_capable = True
@@ -37,7 +36,6 @@ class Desktop:
         self.denied: str | None = None
         self.daemon = ComputerMcpDaemon(
             ComputerUseConfig(30, 0.01, 30, 60, 1),
-            database,
             sock="/unused",
             helper=helper,
             clock=system_clock(),
@@ -190,12 +188,12 @@ class Desktop:
 
 
 @pytest.fixture
-def desktop(database: Database) -> Iterator[Desktop]:
+def desktop() -> Iterator[Desktop]:
     errors: list[BaseException] = []
     stopped = threading.Event()
     with tempfile.TemporaryDirectory(prefix="meiva-input-", dir="/tmp") as directory:
         path = Path(directory) / "helper.sock"
-        target = Desktop(database=database, helper=PermissionsHelperClient(path))
+        target = Desktop(helper=PermissionsHelperClient(path))
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(str(path))
             listener.listen(1)

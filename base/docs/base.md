@@ -9,7 +9,7 @@
 - **LLM provider abstraction** (`base/lm/`): model construction, billing, content normalization, and stop classification for Anthropic / DeepSeek / Google / OpenAI / Xiaomi / Moonshot / Zhipu / Alibaba. Validates model/key configuration and resolves explicit temporary withdrawals at spawn boundaries.
 - **Agent cross-process contract** (`base/api_contracts/agent_contract.py`): AgentStatus enum, exception hierarchy, wire error protocol (HTTP error transmission between gateway ↔ agent SDK).
 - **Message-level contract** (`base/agents/messages/kwargs.py`): supplements the above — `MeivaMsgType`/`MeivaMessageKwargs` (strongly-typed view of `meiva_*` metadata in `additional_kwargs`). Gateway message inserts also carry nullable server-owned audit facts — [Inbound Provenance Facts](../agents/messages/docs/inbound-provenance.md).
-- **Structured logging + metrics** (`base/log/__init__.py` + typed startup in `base/log/process.py`): one loguru singleton over stderr / log file / the unified event pipeline, plus the per-agent rollups (`base/telemetry/metrics/aggregate.py`) behind `/api/metrics/agents`. The unified emitter (`base/telemetry/emitter.py`) exports events to OTLP, its only sink ([OTLP exporter](../telemetry/otlp/docs/telemetry-otlp/telemetry-otlp.md) — Loki logs + Prometheus metrics). Telemetry and log events are stored in Loki (seven days) only: nothing writes the `telemetry_events` table or a local event file any more, and the old `events` archive was dropped (task #1281/#1823). Upstream loss remains possible, so ingestion freshness never certifies completeness. `base/telemetry/audit_events.py` is the audit entry point.
+- **Structured logging + metrics** (`base/log/__init__.py` + typed startup in `base/log/process.py`): one loguru singleton over stderr / log file / the unified event pipeline. The unified emitter (`base/telemetry/emitter.py`) exports events to OTLP, its only sink ([OTLP exporter](../telemetry/otlp/docs/telemetry-otlp/telemetry-otlp.md) — Loki logs + Prometheus metrics). Telemetry and log events are stored in Loki (seven days) only: nothing writes the `telemetry_events` table or a local event file any more, and the old `events` archive was dropped (task #1281/#1823). Upstream loss remains possible, so ingestion freshness never certifies completeness. `base/telemetry/audit_events.py` is the audit entry point.
 - **Cluster management** (`base/cluster*.py`): **path-only identity** — clusters have no name, identity is the `$MEIVA_HOME` path (label = its basename, display only). Each home's own record (its start intent; no host-level cluster list), auth. New clusters take the fixed `DATA_PLANE_IDENTITY` (`"meiva"`); existing ones keep their historical identifier, never re-derived.
 - **Deploy & unit lifecycle** (`base/deploy/`): updater evidence, serving state, git provenance, the clock lattice.
 - **Clock and timers** ([Clock and timers](../clock/README.md)): the injected cluster wall clock and the `Timers` port for elapsed time and waiting that a `Clock` carries, with its system implementation and a test double.
@@ -38,7 +38,7 @@ The base-layer public entry points: [Base Library Entry Points](entry-points.md)
 ## Notes
 
 - **Notifications** (`base/events/notifications/`): one delivery decision behind every
-  transport; see [Notification spine](../events/notifications/README.md).
+  transport.
 - `base/host/system/macos_firewall.py` — declarative macOS Application Firewall manifest,
   audit, status renderer, and rootless-first reconciliation with bounded
   `sudo -n` / manual-command fallback; see

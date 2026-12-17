@@ -37,6 +37,7 @@ from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecut
 from ..birth import ManagedBirthService
 from ..config import ManagedBirthFacts
 from ..host_db import (
+    ExternalAgentRecord,
     ExternalAgentStore,
     ExternalScheduleRecord,
     ExternalScheduleStore,
@@ -618,17 +619,25 @@ async def cluster_send_message(
     )
 
 
+def _known_spawner(spawner: ExternalAgentRecord | None) -> UUID:
+    if spawner is None:
+        raise LookupError("Unknown spawning external agent")
+    return UUID(spawner.uuid)
+
+
 async def cluster_spawn_agent(
     *,
     births: ManagedBirthService,
     params: Mapping[str, object],
+    spawner: ExternalAgentRecord | None,
     local_node: str,
     provider_roster: Mapping[UUID, Harness],
     agent_calls: AgentPeerCalls | None,
-    local_anchor: UUID | None,
     cluster_alias_for: Callable[[UUID], int | None],
     resolve_fork_parent: Callable[[int | str], UUID],
 ) -> dict[str, object]:
+    spawner_uuid = _known_spawner(spawner)
+    local_anchor = next(iter(provider_roster), None)
     raw = dict(params)
     fork_from = raw.pop("fork_from", None)
     if isinstance(raw.get("harness"), str):
@@ -641,7 +650,9 @@ async def cluster_spawn_agent(
         parent_uuid = await asyncio.to_thread(resolve_fork_parent, fork_from)
     target_machine = births.resolve_machine(request.machine)
     if target_machine == local_node:
-        alias, agent_uuid = await births.create_external_child(parent_uuid, request)
+        alias, agent_uuid = await births.create_external_child(
+            parent_uuid, request, spawner=spawner_uuid
+        )
         harness = provider_roster.get(agent_uuid) or request.harness
         return {
             "alias": alias,

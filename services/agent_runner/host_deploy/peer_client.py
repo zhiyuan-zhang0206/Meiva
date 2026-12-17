@@ -1,32 +1,28 @@
 from __future__ import annotations
 
-import hashlib
-import io
 import json
 import logging
-import subprocess
-import tarfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 import httpx
 
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
-from base.native_process.code_version import first_parent_count
-from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
+from base.native_process.loaded_commit import ReleaseRecord
 
-from .contracts import Clock, HostLayout, Monotonic, Sleep
+from .contracts import Clock, HostLayout, Monotonic, Sleep, SubprocessRunner
+from .deploy_timings import StageRecorder
 from .fs_ops import prune_backups
+from .git_store import BundleInfo, StagedBundles, stage_controller_git_bundles
 from .wire import (
     DEPLOY_ACTIVATE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
-    ComponentName,
     DeployActionRequest,
     DeployPrepareRequest,
     ReleaseAnnouncement,
@@ -40,14 +36,6 @@ _TERMINAL_STATUSES = frozenset({"active", "rolled_back", "failed", "rolled_back_
 
 
 @dataclass(frozen=True, slots=True)
-class BundleArtifact:
-    component: ComponentName
-    path: Path
-    sha256: str
-    num_bytes: int
-
-
-@dataclass(frozen=True, slots=True)
 class PeerControllerConfig:
     node: str
     cluster: str
@@ -58,121 +46,42 @@ class PeerControllerConfig:
     endpoints: dict[str, str] | None = None
 
 
-def _hash_file_streaming(path: Path) -> tuple[str, int]:
-    digest = hashlib.sha256()
-    total = 0
-    with path.open("rb") as handle:
-        while chunk := handle.read(65536):
-            digest.update(chunk)
-            total += len(chunk)
-    return digest.hexdigest(), total
-
-
-def _append_release_record_to_tar_gz(
-    raw_tar_bytes: bytes, *, commit_sha: str, code_version: int, committed_at: str
-) -> bytes:
-    """Wrap raw uncompressed tar bytes with .meiva-release.json and gzip-compress."""
-    record_bytes = (
-        ReleaseRecord(
-            commit=commit_sha,
-            code_version=code_version,
-            committed_at=committed_at,
-        )
-        .to_json()
-        .encode("utf-8")
-    )
-
-    out_buf = io.BytesIO()
-    with (
-        tarfile.open(fileobj=io.BytesIO(raw_tar_bytes), mode="r:*") as src_tf,
-        tarfile.open(fileobj=out_buf, mode="w:gz") as dst_tf,
-    ):
-        has_record = False
-        for member in src_tf.getmembers():
-            if member.name.lstrip("./") == RELEASE_RECORD:
-                has_record = True
-            fileobj = src_tf.extractfile(member) if member.isfile() else None
-            dst_tf.addfile(member, fileobj)
-        if not has_record:
-            info = tarfile.TarInfo(name=RELEASE_RECORD)
-            info.size = len(record_bytes)
-            info.mode = 0o644
-            dst_tf.addfile(info, io.BytesIO(record_bytes))
-    return out_buf.getvalue()
-
-
-def _gzip_tar_bytes(raw_tar_bytes: bytes) -> bytes:
-    out_buf = io.BytesIO()
-    with (
-        tarfile.open(fileobj=io.BytesIO(raw_tar_bytes), mode="r:*") as src_tf,
-        tarfile.open(fileobj=out_buf, mode="w:gz") as dst_tf,
-    ):
-        for member in src_tf.getmembers():
-            fileobj = src_tf.extractfile(member) if member.isfile() else None
-            dst_tf.addfile(member, fileobj)
-    return out_buf.getvalue()
-
-
-def _commit_iso_utc(repo_path: Path, sha: str, *, fallback_iso: str) -> str:
-    completed = subprocess.run(  # noqa: S603 - explicit git rev metadata lookup
-        ["git", "-C", str(repo_path), "show", "-s", "--format=%cI", sha],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if completed.returncode == 0 and completed.stdout.strip():
-        return datetime.fromisoformat(completed.stdout.strip()).astimezone(UTC).isoformat()
-    return fallback_iso
-
-
 def stage_release_artifacts(
     *,
     artifacts_root: Path,
+    controller_home: Path,
     release_id: str,
     commit_sha: str,
     repo_path: Path,
-    components: Sequence[ComponentName],
-    archive_builder: Callable[[Path, str, str | None], bytes],
-    clock: Clock,
+    release_record: ReleaseRecord,
+    base_release_id: str | None,
+    run: SubprocessRunner,
     keep_artifacts: int = 3,
-) -> dict[ComponentName, BundleArtifact]:
+    recorder: StageRecorder | None = None,
+) -> StagedBundles:
+    """Write `full.bundle` (and `delta.bundle` over the base) under `artifacts_root/release_id`."""
     release_dir = artifacts_root / release_id
-    release_dir.mkdir(parents=True, exist_ok=True)
-    artifacts: dict[ComponentName, BundleArtifact] = {}
-
-    for comp in components:
-        dest = release_dir / f"{comp}.tar.gz"
-        tmp = dest.with_suffix(".tar.gz.part")
-        raw = archive_builder(repo_path, commit_sha, "ui/web" if comp == "web" else None)
-        if comp == "backend":
-            try:
-                version = first_parent_count(repo_path, commit_sha)
-            except Exception:
-                version = 1
-            gz_bytes = _append_release_record_to_tar_gz(
-                raw,
-                commit_sha=commit_sha,
-                code_version=version,
-                committed_at=_commit_iso_utc(
-                    repo_path,
-                    commit_sha,
-                    fallback_iso=clock().astimezone(UTC).isoformat(),
-                ),
-            )
-        else:
-            gz_bytes = _gzip_tar_bytes(raw)
-        _ = tmp.write_bytes(gz_bytes)
-        _ = tmp.replace(dest)
-        sha_hex, num_bytes = _hash_file_streaming(dest)
-        artifacts[comp] = BundleArtifact(
-            component=comp,
-            path=dest,
-            sha256=sha_hex,
-            num_bytes=num_bytes,
+    with _scope(recorder, "bundle_stage") as scope_meta:
+        staged = stage_controller_git_bundles(
+            repo_path,
+            controller_home,
+            release_id=release_id,
+            commit_sha=commit_sha,
+            release_record=release_record,
+            base_release_id=base_release_id,
+            out_dir=release_dir,
+            run=run,
         )
-
+        _ = staged.full.path.replace(release_dir / "full.bundle")
+        full = BundleInfo(release_dir / "full.bundle", staged.full.sha256, staged.full.size_bytes)
+        delta = staged.delta
+        if delta is not None:
+            _ = delta.path.replace(release_dir / "delta.bundle")
+            delta = BundleInfo(release_dir / "delta.bundle", delta.sha256, delta.size_bytes)
+        scope_meta["full_bytes"] = full.size_bytes
+        scope_meta["delta_bytes"] = 0 if delta is None else delta.size_bytes
     _ = prune_backups(artifacts_root, keep=keep_artifacts, protected_names={release_id})
-    return artifacts
+    return StagedBundles(full=full, delta=delta)
 
 
 def build_signed_announcement(
@@ -180,23 +89,23 @@ def build_signed_announcement(
     controller: PeerControllerConfig,
     release_id: str,
     commit_sha: str,
-    artifacts: dict[ComponentName, BundleArtifact],
+    bundles: StagedBundles,
+    base_release_id: str | None,
     clock: Clock,
     mint_nonce: Callable[[], str],
     ttl_ms: int = 3_600_000,
 ) -> SignedReleaseAnnouncement:
     issued_ms = int(clock().timestamp() * 1000)
-    backend_art = artifacts.get("backend")
-    web_art = artifacts.get("web")
+    delta = bundles.delta
     ann = ReleaseAnnouncement(
         cluster=controller.cluster,
         release_id=release_id,
         commit_sha=commit_sha,
-        backend_tar_sha256=None if backend_art is None else backend_art.sha256,
-        backend_tar_bytes=0 if backend_art is None else backend_art.num_bytes,
-        web_tar_sha256=None if web_art is None else web_art.sha256,
-        web_tar_bytes=0 if web_art is None else web_art.num_bytes,
-        components=tuple(artifacts.keys()),
+        bundle_sha256=bundles.full.sha256,
+        bundle_bytes=bundles.full.size_bytes,
+        delta_bundle_sha256=None if delta is None else delta.sha256,
+        delta_bundle_bytes=0 if delta is None else delta.size_bytes,
+        base_release_id=base_release_id if delta is not None else None,
         source_node=controller.node,
         issued_at_ms=issued_ms,
         expires_at_ms=issued_ms + ttl_ms,
@@ -237,6 +146,101 @@ def _post_json(
     return dict(parsed)
 
 
+def prepare_target_via_peer(
+    *,
+    client: httpx.Client,
+    controller: PeerControllerConfig,
+    target_node: str,
+    target_peer_url: str,
+    signed_announcement: SignedReleaseAnnouncement,
+    prepare_timeout_s: float = 600.0,
+    force_rebuild: bool = False,
+    recorder: StageRecorder | None = None,
+) -> dict[str, object]:
+    """Ask the target to fetch the release bundle, materialize it and build pooled deps."""
+    prepare_doc = DeployPrepareRequest(
+        signed_announcement=signed_announcement, wait=True, force_rebuild=force_rebuild
+    ).model_dump(mode="json")
+    if not force_rebuild:
+        # Older targets reject unknown keys, so the flag is only sent when it is set.
+        del prepare_doc["force_rebuild"]
+    with _scope(recorder, "prepare", target=target_node):
+        prepared = _post_json(
+            client,
+            f"{target_peer_url.rstrip('/')}{DEPLOY_PREPARE_PATH}",
+            json.dumps(prepare_doc).encode("utf-8"),
+            bearer_token=controller.bearer_token,
+            peer_host=controller.node,
+            timeout_s=prepare_timeout_s,
+        )
+    _record_bundle_transfer(recorder, prepared, target_node)
+    return prepared
+
+
+def activate_and_wait_via_peer(
+    *,
+    client: httpx.Client,
+    controller: PeerControllerConfig,
+    target_node: str,
+    target_peer_url: str,
+    release_id: str,
+    drain_timeout_s: float,
+    health_timeout_s: float,
+    web_health_timeout_s: float,
+    force: bool,
+    clock: Clock,
+    monotonic: Monotonic,
+    sleep: Sleep,
+    mint_nonce: Callable[[], str],
+    poll_s: float = 0.5,
+    recorder: StageRecorder | None = None,
+) -> dict[str, object]:
+    """Trigger activation of a prepared release and poll until its status is terminal."""
+    base = target_peer_url.rstrip("/")
+    act_req = DeployActionRequest(
+        cluster=controller.cluster,
+        target_node=target_node,
+        action="activate",
+        release_id=release_id,
+        drain_timeout_s=drain_timeout_s,
+        health_timeout_s=health_timeout_s,
+        web_health_timeout_s=web_health_timeout_s,
+        force=force,
+        source_node=controller.node,
+        issued_at_ms=int(clock().timestamp() * 1000),
+        nonce=mint_nonce(),
+    )
+    signed_act = sign_deploy_action(
+        act_req,
+        controller.sign,
+        signer_kind=controller.signer_kind,
+        signer_node=controller.node if controller.signer_kind == "node" else None,
+    )
+    with _scope(recorder, "activate_trigger", target=target_node):
+        _ = _post_json(
+            client,
+            f"{base}{DEPLOY_ACTIVATE_PATH}",
+            signed_act.model_dump_json().encode("utf-8"),
+            bearer_token=controller.bearer_token,
+            peer_host=controller.node,
+            timeout_s=30.0,
+        )
+    with _scope(recorder, "status_poll", target=target_node):
+        return _poll_terminal_status(
+            client=client,
+            controller=controller,
+            target_node=target_node,
+            base=base,
+            release_id=release_id,
+            budget_s=drain_timeout_s + health_timeout_s + web_health_timeout_s + 60.0,
+            clock=clock,
+            monotonic=monotonic,
+            sleep=sleep,
+            mint_nonce=mint_nonce,
+            poll_s=poll_s,
+        )
+
+
 def deploy_target_via_peer(
     *,
     client: httpx.Client,
@@ -254,61 +258,95 @@ def deploy_target_via_peer(
     mint_nonce: Callable[[], str],
     prepare_timeout_s: float = 600.0,
     poll_s: float = 0.5,
+    force_rebuild: bool = False,
+    recorder: StageRecorder | None = None,
 ) -> dict[str, object]:
-    base = target_peer_url.rstrip("/")
-    ann = signed_announcement.announcement
-
-    prepare_payload = (
-        DeployPrepareRequest(signed_announcement=signed_announcement, wait=True)
-        .model_dump_json()
-        .encode("utf-8")
-    )
-    _ = _post_json(
-        client,
-        f"{base}{DEPLOY_PREPARE_PATH}",
-        prepare_payload,
-        bearer_token=controller.bearer_token,
-        peer_host=controller.node,
-        timeout_s=prepare_timeout_s,
-    )
-
-    act_req = DeployActionRequest(
-        cluster=controller.cluster,
+    _ = prepare_target_via_peer(
+        client=client,
+        controller=controller,
         target_node=target_node,
-        action="activate",
-        release_id=ann.release_id,
-        components=ann.components,
+        target_peer_url=target_peer_url,
+        signed_announcement=signed_announcement,
+        prepare_timeout_s=prepare_timeout_s,
+        force_rebuild=force_rebuild,
+        recorder=recorder,
+    )
+    return activate_and_wait_via_peer(
+        client=client,
+        controller=controller,
+        target_node=target_node,
+        target_peer_url=target_peer_url,
+        release_id=signed_announcement.announcement.release_id,
         drain_timeout_s=drain_timeout_s,
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=web_health_timeout_s,
         force=force,
-        source_node=controller.node,
-        issued_at_ms=int(clock().timestamp() * 1000),
-        nonce=mint_nonce(),
-    )
-    signed_act = sign_deploy_action(
-        act_req,
-        controller.sign,
-        signer_kind=controller.signer_kind,
-        signer_node=controller.node if controller.signer_kind == "node" else None,
-    )
-    _ = _post_json(
-        client,
-        f"{base}{DEPLOY_ACTIVATE_PATH}",
-        signed_act.model_dump_json().encode("utf-8"),
-        bearer_token=controller.bearer_token,
-        peer_host=controller.node,
-        timeout_s=30.0,
+        clock=clock,
+        monotonic=monotonic,
+        sleep=sleep,
+        mint_nonce=mint_nonce,
+        poll_s=poll_s,
+        recorder=recorder,
     )
 
-    overall_budget = drain_timeout_s + health_timeout_s + web_health_timeout_s + 60.0
-    deadline = monotonic() + overall_budget
+
+def _scope(
+    recorder: StageRecorder | None, name: str, *, target: str | None = None
+) -> AbstractContextManager[dict[str, object]]:
+    if recorder is None:
+        return nullcontext(dict[str, object]())
+    return recorder.stage(name) if target is None else recorder.stage(name, target=target)
+
+
+def _record_bundle_transfer(
+    recorder: StageRecorder | None, prepared: dict[str, object], target_node: str
+) -> None:
+    """Report the target-observed bundle fetch as the controller's upload time for this host."""
+    if recorder is None:
+        return
+    fetched = _bundle_fetch_seconds(prepared.get("stages"))
+    if fetched:
+        recorder.add(
+            "bundle_upload",
+            duration_s=max(fetched),
+            target=target_node,
+            source="target_bundle_fetch",
+        )
+
+
+def _bundle_fetch_seconds(stages: object) -> list[float]:
+    if not is_object_list(stages):
+        return []
+    found: list[float] = []
+    for stage in stages:
+        if is_object_dict(stage) and stage.get("name") == "bundle_fetch":
+            duration = stage.get("duration_s")
+            if isinstance(duration, int | float):
+                found.append(float(duration))
+    return found
+
+
+def _poll_terminal_status(
+    *,
+    client: httpx.Client,
+    controller: PeerControllerConfig,
+    target_node: str,
+    base: str,
+    release_id: str,
+    budget_s: float,
+    clock: Clock,
+    monotonic: Monotonic,
+    sleep: Sleep,
+    mint_nonce: Callable[[], str],
+    poll_s: float,
+) -> dict[str, object]:
+    deadline = monotonic() + budget_s
     while True:
         status_req = DeployActionRequest(
             cluster=controller.cluster,
             target_node=target_node,
             action="status",
-            release_id=ann.release_id,
+            release_id=release_id,
             source_node=controller.node,
             issued_at_ms=int(clock().timestamp() * 1000),
             nonce=mint_nonce(),
@@ -335,7 +373,7 @@ def deploy_target_via_peer(
             _log.debug("Transient poll failure while waiting for %s: %s", target_node, exc)
         if monotonic() >= deadline:
             raise TimeoutError(
-                f"Timed out waiting for peer deploy status on {target_node} ({ann.release_id})"
+                f"Timed out waiting for peer deploy status on {target_node} ({release_id})"
             )
         sleep(poll_s)
 
