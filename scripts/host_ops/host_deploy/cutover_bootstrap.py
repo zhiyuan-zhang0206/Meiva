@@ -351,7 +351,12 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
             f"{env} {gateway} .venv/bin/python -c {q(_POOLS_PY)} {q(h)} {q(release)} "
             f"{q(target.pnpm_bin)} {q(target.node_bin)} {target.browser_port} {q(target.extra_path)}",
         ),
-        ("backend preflight", f"PYTHONPATH={q(release)} .venv/bin/python -c {q(preflight)}"),
+        (
+            "backend preflight",
+            # Same environment as node_deploy's preflight: no gateway/mirror fetch.
+            f"MEIVA_CONFIG_FETCH=skip MEIVA_HOME={q(h)} PYTHONPATH={q(release)} "
+            f".venv/bin/python -c {q(preflight)}",
+        ),
     )
     for what, cmd in steps:
         ops.require(f"cd {q(release)} && {cmd}", what)
