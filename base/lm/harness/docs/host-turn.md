@@ -234,12 +234,16 @@ session as a previously sealed turn, the host can end the turn even when
 the native projection is missing. It records the turn as interrupted, with
 no reply or replay of that input. The previous seal anchors the next input,
 and a resident keeps its writer for background work and subsequent turns.
-A cancellation or disconnect after dispatch still requires reconciliation.
+A stop request is sent in band as ACP `session/cancel`; a confirmed
+cancel settles the turn interrupted and keeps the process, its writer and its
+background work. An unconfirmed cancel closes the process, and a host
+shutdown or disconnect after dispatch still requires reconciliation.
 A missing projection on a session without a prior seal also holds the queue
 for reconciliation, since the host has no durable anchor for the next input.
 
 The standalone host retains Antigravity's ACP session while native
-background work runs. It watches the provider transcript even when a wake
+background work runs, and closes an idle one by the shared resident policy
+([background work](background-work.md#when-a-cli-process-is-closed)). It watches the provider transcript even when a wake
 does not emit a live ACP update. On resume, the transcript prefix must match
 before historical rows can be excluded. A verified native notice and its
 reply become a separate publication. The host checks the sealed reply span
