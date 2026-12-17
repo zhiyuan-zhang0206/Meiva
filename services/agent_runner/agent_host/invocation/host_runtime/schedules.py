@@ -14,7 +14,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
 from base.api_contracts.web.schedules import TriggerKind
-from base.cluster.authority.peer_contract.trust import ClusterTrust, body_digest
 from base.daemon.health import RouteHandler
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
@@ -47,7 +46,6 @@ from .host_sdk import HostSDKServer
 from .machine_schedules import MachineScheduleHost, ScheduleWakeDelivery
 from .peer.listener import PeerRoute
 from .peer.machine_peer import MachineSchedulePeer, MachineScheduleReceiptUnavailableError
-from .peer.machine_peer_wire import MachineScheduleGrant, verify_machine_schedule_grant
 from .peer.peer_worker import PeerWorker
 
 _log = logging.getLogger(__name__)
@@ -501,34 +499,6 @@ async def _run_schedules[Owner: UUID | str](
             _ = await asyncio.wait_for(stop.wait(), timeout=poll_s)
 
 
-def machine_grants(config: NodeConfig, trust: ClusterTrust) -> dict[str, MachineScheduleGrant]:
-    grants: dict[str, MachineScheduleGrant] = {}
-    routes: set[tuple[str, int, UUID]] = set()
-    for document in config.machine_schedule_peer_grants:
-        payload, signature = document.evidence()
-        grant = verify_machine_schedule_grant(trust, payload, signature)
-        route = grant.source, grant.schedule, grant.target
-        if config.node not in {grant.source, grant.audience} or route in routes:
-            raise ValueError("machine schedule grants must have a unique route involving this node")
-        routes.add(route)
-        grants[body_digest(payload)] = grant
-    return grants
-
-
-def require_machine_routes(config: NodeConfig, peer: MachineSchedulePeer | None) -> None:
-    machine = config.machine_schedules
-    if machine is None:
-        return
-    local = {entry.agent for entry in config.agents}
-    for sid, targets in machine.schedule_message_targets.items():
-        for target in targets:
-            grant = None if peer is None else peer.approved_route(sid, target.agent)
-            if (target.agent in local) == (grant is not None):
-                raise ValueError(
-                    "machine schedule target requires one local or signed remote route"
-                )
-
-
 def send_machine_schedule(
     machine: MachineSchedulePeer,
     exchange: AgentMessagePeerExchange,
@@ -541,11 +511,10 @@ def send_machine_schedule(
     *,
     timeout_s: float = 5.0,
 ) -> bool:
-    grant = machine.approved_route(slot.schedule_id, target)
-    if grant is None:
+    if machine.hosts_locally(target):
         return False
     task = asyncio.run_coroutine_threadsafe(
-        machine.send(grant, slot, caller_birth, ordinal, content, exchange), loop
+        machine.send(slot, target, caller_birth, ordinal, content, exchange), loop
     )
     try:
         task.result(timeout=timeout_s)
@@ -565,7 +534,6 @@ def machine_schedule_sender(
     timeout_s: float = 5.0,
 ) -> Callable[[OccurrenceKey, UUID, str, int, str], bool] | None:
     machine = None if peer is None else peer.machine
-    require_machine_routes(config, machine)
-    if peer is None or machine is None:
+    if peer is None or machine is None or config.machine_schedules is None:
         return None
     return partial(send_machine_schedule, machine, peer.exchange, loop, timeout_s=timeout_s)

@@ -300,9 +300,9 @@ durable reservation in `state/host.db` owns the allocated UUID and binds the
 fresh workspace to the registry row. An interruption during directory allocation can leave an
 empty, unconfigured directory. The command prints the committed workspace and a
 signed `route` object. An operator can add that object to the `routes` array
-on another enrolled node and restart it to recognize the new Agent. Configure
-the peer endpoint and the new host's remote routes separately for bilateral
-delivery.
+on another enrolled node and restart it to list the new Agent in that node's
+configured collaboration roster. Message delivery does not need the route:
+peers find the Agent through the peer directory.
 
 ## Local API
 
@@ -456,7 +456,7 @@ launcher. Use CodeAct from the harness's command tool:
   agent workspace through the existing file SDK.
 - `meiva.agents.send_message(target, content, operation_key=key)` accepts a UUID
   or a verified legacy Agent number. Peer delivery is required. The host
-  resolves a number once and records the UUID in the signed Agent outbox. Reuse
+  resolves a number once and records the UUID in the Agent outbox. Reuse
   the same operation key and content to retry a send, including when switching
   from a number to its UUID.
 - `meiva.self.AGENT_ID` gives the verified legacy number for an imported Agent.
@@ -520,9 +520,9 @@ Different roster digests, unavailable peers, and stale placements fail closed.
 This view does not require `cluster_read` or a machine schedule scope. A full
 legacy directory for approved schedule readers remains separately configured.
 
-Point reads and interrupts use the existing enrolled peer
-listener, membership, numeric aliases, and signed Agent routes. The
-destination applies its existing Agent admission scope. Missing or unavailable
+Point reads and interrupts use the peer listener, membership, numeric aliases
+and the peer directory (see [peer requests between Nodes](#peer-requests-between-nodes)).
+The destination applies its Agent admission scope. Missing or unavailable
 hosts fail the call. A reachable Agent with no running claim is idling. A
 reachable Agent with no verified reply returns `None`. The last-message read
 uses sealed host turn output, or the most recent imported assistant message
@@ -612,7 +612,7 @@ an active turn writer can keep writing while Chat refreshes.
 The destination checks the ingress Node against the committed membership and the
 current placement in the host database transaction. A relayed send uses the same
 `operator:<cluster>` principal and operation key as a local operator send. The
-destination signs the exact receipt, bound to the specific attempt. A remote
+destination returns the exact receipt, bound to the specific attempt. A remote
 failure returns an unconfirmed outcome. The ingress issues at most one attempt,
 without writing locally. An operator can retry the same operation key and content
 to retrieve an earlier committed receipt.
@@ -746,7 +746,7 @@ process inbox entries. When the single validated bind address is missing,
 Python's asyncio may report the address failure as an unnumbered OSError
 after dropping the unavailable socket.
 
-Peer HTTP carries signed message content in plaintext. Use an encrypted
+Peer HTTP carries message content in plaintext. Use an encrypted
 overlay for deployment or an isolated container network for Preview. The
 operator supplies these protections when declaring the CIDR. On a network
 requiring HTTPS, keep the peer listener on loopback and forward the peer
@@ -756,9 +756,28 @@ HTTPS origin for the other nodes.
 The loopback operator route `/host-local/send` accepts a local Agent UUID
 under `source`, with target `agent`, `operation_key`, and `content`. A
 pending response means the sender's outbox committed. Re-submit the same
-request to read its settled receipt after the target commits and signs the
-acknowledgement. The original peer request and the acknowledgement are verified
-against committed membership and placement.
+request to read its settled receipt after the target commits and acknowledges
+it.
+
+### Peer requests between Nodes
+
+Every request on the peer listener carries the cluster token
+(`peer.cluster_token_file`) as `Authorization: Bearer`; a missing or wrong token
+gets `401`. No peer request is signed and none carries a placement chain or an
+operator grant. The body names the sending Node, and the destination requires it
+to be another active member of the signed membership (`403` otherwise). The
+destination then checks in its own Agent database that it hosts the addressed
+Agent, and applies its local admission: any Agent, external identity or
+machine schedule principal of a member may reach an active Agent hosted here.
+
+This covers Agent messages (`/host-local/agent-message`), SDK point reads,
+interrupts and cross-host spawn (the same route), machine schedule wakes,
+external MCP deliveries (`/host-local/host-deliver`) and the operator relay. A
+sender finds the Node hosting an Agent it does not host by asking every peer at
+`/host-local/operator-peer-directory`, which each peer answers from its own Agent
+databases. The answer is cached and dropped when that host refuses or cannot be
+reached, so a moved Agent is looked up again. A cross-host spawn returns the
+child's UUID and number; the child's placement stays on the Node that hosts it.
 
 ## Schedules
 
@@ -823,7 +842,7 @@ A committed target inbox receipt allows settlement. Restart can resume this
 idempotent send when the recorded intent still matches. An imported legacy
 claim with no wake intent stays held. A machine wake requires a local target
 and uses the node's machine-schedule principal. An Agent wake uses its
-signed Agent message outbox and can wait for a remote committed receipt.
+Agent message outbox and can wait for a remote committed receipt.
 
 `machine_schedules.secret_env_files` maps an approved machine schedule ID to a
 private JSON file inside the explicit node home. Each file must be a regular
@@ -847,19 +866,20 @@ response reuses the committed inbox receipt. Machine rounds use the original
 node's schedule principal. Other host SDK operations use their own caller
 authorization.
 
-For a machine schedule that sends to a remote host, both nodes must configure
-the same operator-signed `machine_schedule_peer_grants` entry alongside their
-enrolled peer configuration. The grant binds the original node and schedule,
-reviewed script SHA-256, target UUID and exact destination node and placement
-generation. The source reserves the call in its machine SQLite database before
-its first signed peer submission. The SDK returns success only after verifying
-the signed receipt of the destination inbox transaction.
+A machine schedule can send to an Agent another Node hosts. No operator grant
+is configured: the peer listener requires the cluster token, the destination
+requires the sending Node to be another active member of the signed membership,
+and it accepts the wake only for an Agent it hosts at the generation the request
+names. It records the sending Node's `machine-schedule:<node>` principal. The
+source finds the destination through the peer directory that Agent messages use
+(see [peer requests between Nodes](#peer-requests-between-nodes)). It reserves
+the call in its machine SQLite database before the first submission. The SDK
+returns success only after the destination's receipt for that exact attempt.
 
 When the first submission has an uncertain result, subsequent attempts and
-host restart use the signed receipt lookup action. An absent receipt keeps
-the effect unresolved and holds the occurrence. The lookup never inserts an
-inbox message or reruns the Python script. A different target placement needs
-a newly approved route and leaves the original ambiguous occurrence held.
+host restart use the receipt lookup action. An absent receipt keeps the effect
+unresolved and holds the occurrence. The lookup never inserts an inbox message
+or reruns the Python script.
 
 An external Agent's first turn opens a new provider session. On restart or
 handoff, the host verifies the most recent completed turn and its provider

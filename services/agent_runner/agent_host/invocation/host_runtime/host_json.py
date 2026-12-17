@@ -29,7 +29,6 @@ HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
     "node_key_file",
     "peer",
     "machine_schedules",
-    "machine_schedule_peer_grants",
     "subscription_balances",
     "claude_balance_source",
     "enable_sdk",

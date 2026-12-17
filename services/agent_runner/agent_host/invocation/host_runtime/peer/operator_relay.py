@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from typing import Literal, Protocol
@@ -28,6 +28,7 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
 from ..config import NodeConfig
+from .directory import PeerDirectory
 from .operator_activity import OperatorActivity
 from .operator_roster import (
     AgentRoute,
@@ -43,7 +44,6 @@ from .operator_roster import (
 from .operator_wire import (
     MAX_OPERATOR_REPLY,
     MAX_OPERATOR_REQUEST,
-    OPERATOR_DIRECTORY_PATH,
     OPERATOR_PEER_PATH,
     OPERATOR_ROSTER_PATH,
     LiveOperations,
@@ -124,7 +124,12 @@ class OperatorRelay:
     remote_children: ReadRemoteWorkerObservations | None = None
     peer_nodes: frozenset[str] = frozenset()
     external_rows: ReadExternalRosterRows | None = None
-    homes: dict[UUID, AgentRoute] = field(default_factory=dict[UUID, AgentRoute])
+    directory: PeerDirectory | None = None
+
+    def __post_init__(self) -> None:
+        if self.directory is None and self.exchange is not None:
+            directory = PeerDirectory(self.exchange, self.writes.node.local_node, self.peer_nodes)
+            object.__setattr__(self, "directory", directory)
 
     def _member_scope(self, ingress: str, generation: int) -> HostScopeCheck:
         local = self.writes.node.local_node
@@ -257,13 +262,16 @@ class OperatorRelay:
         *,
         refreshed: bool = False,
     ) -> JSONAnswer | None:
-        route = self.homes.get(agent)
+        directory = self.directory
+        if directory is None:
+            return None
+        route = self._route(agent)
         unreachable: set[str] = set()
         if route is None or (
             expected_generation is not None and route.generation != expected_generation
         ):
-            unreachable = await self._refresh_directory()
-            route = self.homes.get(agent)
+            unreachable = await directory.refresh()
+            route = self._route(agent)
             refreshed = True
         if route is None:
             return _UNAVAILABLE if unreachable else None
@@ -272,37 +280,16 @@ class OperatorRelay:
         values = _JSON_OBJECT.validate_json(raw)
         answer = await self._remote(route, action, values)
         moved = answer.status == 404 and answer.values.get("error") == _NOT_HOSTED_HERE
-        if moved and self.homes.pop(agent, None) is not None and not refreshed:
+        if moved and route.agent in directory.homes and not refreshed:
+            directory.forget(agent)
             return await self._forward_remote(
                 action, agent, raw, expected_generation, refreshed=True
             )
         return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
 
-    async def _refresh_directory(self) -> set[str]:
-        """Ask every peer which Agents it hosts; returns the peers that did not answer."""
-        failed: set[str] = set()
-        request = PeerDirectoryRequest(ingress=self.writes.node.local_node).wire()
-
-        async def ask(node: str) -> None:
-            try:
-                reply = PeerDirectoryReply.model_validate_json(
-                    await self._post(node, OPERATOR_DIRECTORY_PATH, request)
-                )
-            except (OSError, ValueError, TimeoutError):
-                failed.add(node)
-                return
-            if reply.node != node:
-                failed.add(node)
-                return
-            for stale in [a for a, r in self.homes.items() if r.audience == node]:
-                del self.homes[stale]
-            for hosted in reply.agents:
-                self.homes[hosted.agent] = AgentRoute(hosted.agent, node, hosted.generation)
-
-        async with asyncio.TaskGroup() as tasks:
-            for node in sorted(self.peer_nodes - {self.writes.node.local_node}):
-                _ = tasks.create_task(ask(node))
-        return failed
+    def _route(self, agent: UUID) -> AgentRoute | None:
+        home = None if self.directory is None else self.directory.homes.get(agent)
+        return None if home is None else AgentRoute(agent, home.node, home.generation)
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:
         try:
@@ -530,6 +517,7 @@ def configure_operator_relay(
     now: Callable[[], datetime],
     remote_children: ReadRemoteWorkerObservations | None = None,
     external_rows: ReadExternalRosterRows | None = None,
+    directory: PeerDirectory | None = None,
 ) -> OperatorRelay:
     peer_nodes: frozenset[str] = (
         frozenset(config.peer.endpoints) if config.peer is not None else frozenset()
@@ -545,6 +533,7 @@ def configure_operator_relay(
         remote_children=remote_children,
         peer_nodes=peer_nodes,
         external_rows=external_rows,
+        directory=directory,
     )
 
 
@@ -558,6 +547,7 @@ def configure_operator_peers(
     exchange: AgentMessagePeerExchange | None,
     now: Callable[[], datetime],
     external_rows: ReadExternalRosterRows | None = None,
+    directory: PeerDirectory | None = None,
 ) -> tuple[OperatorWorkersPeer | None, OperatorRelay]:
     workers = build_operator_workers(config.node, activity, exchange)
     relay = configure_operator_relay(
@@ -570,6 +560,7 @@ def configure_operator_peers(
         now=now,
         remote_children=None if workers is None else workers.query,
         external_rows=external_rows,
+        directory=directory,
     )
     return workers, relay
 

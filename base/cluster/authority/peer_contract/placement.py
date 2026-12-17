@@ -25,8 +25,6 @@ __all__ = [
     "PlacementLink",
     "PlacementPrefix",
     "Reconciliation",
-    "StaleRedirectError",
-    "accept_redirect",
     "reconcile_placement",
     "verify_placement_chain",
 ]
@@ -38,9 +36,6 @@ class BrokenPlacementChainError(PeerContractError): ...
 
 
 class PlacementConflictError(PeerContractError): ...
-
-
-class StaleRedirectError(PeerContractError): ...
 
 
 class LinkKind(StrEnum):
@@ -185,18 +180,3 @@ def reconcile_placement(known: PlacementPrefix, offered: PlacementPrefix) -> Rec
     if len(offered.digests) < len(known.digests):
         return Reconciliation.STALE
     return Reconciliation.SAME
-
-
-def accept_redirect(
-    trust: ClusterTrust,
-    *,
-    held: PlacementPrefix,
-    routed_generation: int,
-    chain: Sequence[PlacementLink],
-) -> PlacementPrefix:
-    offered = verify_placement_chain(trust, held=held, chain=chain)
-    if offered.generation < held.generation or offered.generation <= routed_generation:
-        raise StaleRedirectError("redirect does not advance the route within the durable chain")
-    if offered.generation == held.generation:
-        _ = trust.require_active(chain[-1].host_node)
-    return offered

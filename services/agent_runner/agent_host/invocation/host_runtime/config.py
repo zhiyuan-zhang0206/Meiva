@@ -398,7 +398,6 @@ class NodeConfig(StrictJSON):
     node_key_file: Path | None = None
     peer: PeerConfig | None = None
     machine_schedules: MachineSchedulesConfig | None = None
-    machine_schedule_peer_grants: list[SignedDocument] = Field(default_factory=list)
     legacy_aliases: LegacyAliasConfig | None = None
     cluster_read: object | None = Field(default=None, exclude=True)
     subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
@@ -507,8 +506,6 @@ class NodeConfig(StrictJSON):
         targets = self.approved_schedule_targets()
         if targets and self.legacy_aliases is None:
             raise ValueError("schedule message targets require verified legacy aliases")
-        if self.machine_schedule_peer_grants and self.peer is None:
-            raise ValueError("machine schedule peer grants require the authenticated peer listener")
         local = {entry.agent for entry in self.agents}
         if any(
             item.agent not in local

@@ -49,12 +49,10 @@ before revocation. An operator can recover a chain whose durable head has since
 been revoked. Keep the original accepted signed links when retaining links for
 forwarding. Offered bytes for an already accepted digest do not replace them.
 
-`activate_authority`, `observe_supersession` and `accept_redirect` all run
-this check. A signed fork raises `PlacementConflictError` at any height.
-The runtime freezes and quarantines the agent on conflict. A redirect must lead
-strictly beyond the failed route and at least as far as the durable prefix.
-If it extends the prefix, commit that extension and revoke any older local
-write authority before routing from it.
+`activate_authority` and `observe_supersession` both run this check. A signed
+fork raises `PlacementConflictError` at any height. The runtime freezes and
+quarantines the agent on conflict. Placement chains are local evidence: no peer
+request carries one, and no node verifies another node's chain to route a call.
 
 ## Local activation and writes
 
@@ -85,22 +83,21 @@ refuses activation, changes of placement, and ordinary handoff for that state.
 Its signed origin still identifies its custodian. The placement wire has no
 directory-only origin, so a missing origin remains an admission failure.
 
-## Signed transport and origin admission
+## Peer transport and admission
 
-`authenticate_peer` verifies the raw body and the signed cluster, sender,
-audience node, agent UUID, origin generation, action and body digest. The
-receiver supplies its local audience and the action assigned to the route.
-`AuthenticatedPeer` retains those facts and the membership revision used to
-verify them. `authorize_agent_origin` consumes the authenticated fact and
-the sender agent's latest durable placement, scoped to the same cluster. It
-requires the exact signed agent and generation, the local audience, the current
-membership revision, and the current host as sender. The inbox also checks
-local principal admission policy.
+Peer requests between nodes are not signed. The peer listener binds the private
+peer network (the Tailscale overlay) and requires the cluster token as a bearer
+credential on every request. The token authenticates a cluster host; it does not
+say which host. Each request body names its sending node, and the receiving
+route requires that node to be another active member of the committed signed
+membership (`ClusterTrust.require_active`). The receiving node then checks in
+its own Agent database that it hosts the addressed Agent at the named
+generation, and applies its local principal admission. The membership log stays
+signed by the operator because it is the cluster's identity bootstrap: it names
+the member hosts and their enrolled keys, which a shared token cannot express.
 
 The trust boundary is the runtime path from parsing untrusted input through
-verification to the guarded local transaction. It carries the verified action
-and body into that same operation and supplies current persisted state. Python
-data types help trusted code keep these roles distinct. UUIDv7 validation belongs to
+these checks to the guarded local transaction. UUIDv7 validation belongs to
 the agent identity boundary in `base/agents/incarnation/identity.py`.
 
 ## Complete cluster metadata reads
@@ -158,7 +155,7 @@ current generation. `read` returns the prefix and decodes the status with
 configuration. An active row grants write authority only on the node named
 by its placement head. Staged and copied databases retain readable facts. Activation, supersession and freeze run on the same
 connection as the authority read. Ordinary transfer freeze requires an active
-source. The previous host retains the relinquished state for redirects.
+source. The previous host retains the relinquished state.
 The handoff transaction commits accepted links and the authority row together.
 
 The caller obtains both write connections through
@@ -171,13 +168,10 @@ commit gate serializes publication of node membership and the sender's accepted
 placement with receiving operations that depend on those facts. The gate
 covers the target commit. Network catch-up takes place outside the gate.
 
-The receiving route calls `authorize_agent_request` with its locally assigned
-action and the raw request body. It decodes `proof.peer.body`, the same
-immutable bytes that were verified, and uses the returned principal for local
-admission. Runtime membership fetch, publication, and inbox/occurrence adapters
-compose these interfaces at their entry points. The
+Runtime membership fetch, publication, and inbox/occurrence adapters compose
+these interfaces at their entry points. The
 [runner Agent message adapter](../../../services/agent_runner/agent_host/invocation/docs/agent-message-delivery.md)
-describes how the sender transports persisted messages and verifies delivery.
+describes how the sender transports persisted messages and confirms delivery.
 
 ## User-message read-state origin
 

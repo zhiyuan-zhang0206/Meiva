@@ -49,14 +49,21 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_registry impo
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     AgentPeerCalls,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import PeerDirectory
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
     OperatorActivity,
     WorkerIdentity,
     managed_worker,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
+    OperatorRelay,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_roster import (
     OPERATOR_WORKERS_PEER_PATH,
     OperatorWorkersPeer,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    OPERATOR_DIRECTORY_PATH,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
@@ -318,7 +325,8 @@ async def _start_peer_node(
         asyncio.Event(),
         active=active,
     )
-    delivery = AgentMessageDelivery(writes, KEYS[name].sign)
+    directory = PeerDirectory(exchange, name, frozenset({peer_name}), retry_after_s=0)
+    delivery = AgentMessageDelivery(writes, locator=directory)
 
     async def default_execute(turn: HostTurnInput) -> HostTurnResult:
         return HostTurnResult(
@@ -359,6 +367,19 @@ async def _start_peer_node(
         on_remote_child=on_remote_child,
     )
     workers_peer = OperatorWorkersPeer(name, activity, exchange)
+
+    async def no_operator(*_args: object) -> tuple[int, bytes, str]:
+        raise AssertionError("the birth fixture serves no operator calls")
+
+    relay = OperatorRelay(
+        writes,
+        no_operator,
+        lambda: tuple(active),
+        None,
+        lambda: now_box[0],
+        activity.read,
+        activity.children,
+    )
     server = await start_daemon_http(
         host="127.0.0.1",
         port=0,
@@ -368,6 +389,7 @@ async def _start_peer_node(
                 delivery, agent_call=calls.peer_handler()
             ),
             ("POST", OPERATOR_WORKERS_PEER_PATH): workers_peer.receive,
+            ("POST", OPERATOR_DIRECTORY_PATH): relay.receive_directory,
         },
     )
     _ = await stack.enter_async_context(server)

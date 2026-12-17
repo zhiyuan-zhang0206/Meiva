@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import uuid
 from collections.abc import Callable
 from dataclasses import InitVar, dataclass, field
 from typing import Final
@@ -16,7 +15,6 @@ __all__ = [
     "ED25519_SIGNATURE_BYTES",
     "OPERATOR",
     "AgentNumbering",
-    "AuthenticatedPeer",
     "ClusterTrust",
     "InvalidSignatureError",
     "MembershipConflictError",
@@ -25,14 +23,12 @@ __all__ = [
     "MembershipRevision",
     "NodeKey",
     "PeerContractError",
-    "PeerRequest",
     "RevokedNodeError",
     "SignatureVerifier",
     "StaleMembershipError",
     "UnknownNodeError",
     "UserIngressNotAuthorizedError",
     "WrongClusterError",
-    "authenticate_peer",
     "body_digest",
     "canonical_json",
     "check_signature",
@@ -44,7 +40,6 @@ OPERATOR: Final = "operator"
 _VERIFIED: Final = object()
 _MEMBERSHIP_DOMAIN: Final = "meiva.membership.v1"
 _INITIAL_MEMBERSHIP_VERSION: Final = 1
-_REQUEST_DOMAIN: Final = "meiva.peer-request.v1"
 _ED25519_KEY_BYTES: Final = 32
 _AGENT_NUMBER_SLOTS: Final = 16
 _DIGEST: Final = re.compile(r"[a-f0-9]{64}")
@@ -333,77 +328,3 @@ def _retired_member_keys(
         elif retired_node is not None:
             raise RevokedNodeError(f"node {node.node_id!r} claims a retired public key")
     return frozenset(retired.values())
-
-
-@dataclass(frozen=True, slots=True)
-class PeerRequest:
-    cluster_id: str
-    sender_node: str
-    audience_node: str
-    agent: uuid.UUID
-    generation: int
-    action: str
-    body_digest: str
-    signature: bytes
-
-    def signing_bytes(self) -> bytes:
-        return canonical_json(
-            {
-                "domain": _REQUEST_DOMAIN,
-                "cluster": self.cluster_id,
-                "sender": self.sender_node,
-                "audience": self.audience_node,
-                "agent": str(self.agent),
-                "generation": self.generation,
-                "action": self.action,
-                "body": self.body_digest,
-            }
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class AuthenticatedPeer:
-    membership: MembershipRevision
-    node_id: str
-    audience_node: str
-    agent: uuid.UUID
-    generation: int
-    action: str
-    body_digest: str
-    body: bytes = field(repr=False)
-    _verified: InitVar[object]
-
-    def __post_init__(self, _verified: object) -> None:
-        if _verified is not _VERIFIED:
-            raise TypeError("AuthenticatedPeer must come from authenticate_peer")
-
-    @property
-    def cluster_id(self) -> str:
-        return self.membership.cluster_id
-
-
-def authenticate_peer(
-    trust: ClusterTrust, request: PeerRequest, *, audience_node: str, action: str, body: bytes
-) -> AuthenticatedPeer:
-    if request.cluster_id != trust.cluster_id:
-        raise WrongClusterError("request belongs to another cluster")
-    if request.audience_node != audience_node or request.action != action:
-        raise PeerContractError("request is addressed to another node or action")
-    if type(request.generation) is not int or request.generation < 0:
-        raise PeerContractError("request origin generation must be a nonnegative integer")
-    body = bytes(body)
-    if request.body_digest != body_digest(body):
-        raise InvalidSignatureError("body does not match the signed digest")
-    key = trust.require_active(request.sender_node)
-    check_signature(trust.verify, key, request.signing_bytes(), request.signature)
-    return AuthenticatedPeer(
-        membership=trust.revision,
-        node_id=request.sender_node,
-        audience_node=request.audience_node,
-        agent=request.agent,
-        generation=request.generation,
-        action=request.action,
-        body_digest=request.body_digest,
-        body=body,
-        _verified=_VERIFIED,
-    )
