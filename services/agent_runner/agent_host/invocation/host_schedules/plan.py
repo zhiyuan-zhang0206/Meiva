@@ -117,7 +117,7 @@ def decide_fire(
 def retry_after(*, attempt: int, now: datetime) -> datetime:
     if attempt < 1:
         raise ValueError("a retry follows at least one refused attempt")
-    delay = min(_RETRY_BASE * (2 ** min(attempt - 1, 16)), _RETRY_CAP)
+    delay = min(_RETRY_BASE * (1 << min(attempt - 1, 16)), _RETRY_CAP)
     return now + delay
 
 
