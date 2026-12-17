@@ -106,40 +106,44 @@ async def test_antigravity_publication_projects_each_sealed_planner_block(tmp_pa
         (f"{HIDE_FROM_USER}\nprivate", f" {DISPLAY_TO_USER}  ", None),
         ("unmarked", DISPLAY_TO_USER[:-1], None),
     )
-    session_id = None
-    for index, (intermediate, terminal, expected) in enumerate(cases):
-        _ = (home / "reply-blocks.json").write_text(json.dumps([intermediate, terminal]))
-        request = InboundRequest(
-            AGENT,
-            0,
-            OriginPrincipal(f"agent:{OTHER_AGENT}"),
-            OperationKey(f"input-{index}"),
-            "chat",
-            "repeated user input",
-        )
-        receipt = writes.accept(request).receipt
-        record = await executor.run_next(AGENT)
-        assert record is not None and record.status == HostTurnStatus.COMPLETED
-        result = record.result
-        assert result is not None
-        session_id = session_id or result.session_id
-        assert result.session_id == session_id
-        await _assert_replayed_work(
-            executor,
-            record,
-            expected,
-            hidden=intermediate.startswith(HIDE_FROM_USER) or terminal.startswith(HIDE_FROM_USER),
-        )
-        reopened = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
-        work = reopened.read_work_steps(AGENT, result, receipt.inbox_operation_id)
-        if expected is None:
-            assert result.reply_ref is None and record.publication_id is None
-            assert work is not None and work[0] is None
-        else:
-            assert result.reply_ref == result.evidence_ref and record.publication_id is not None
-            assert await reopened.read_reply(AGENT, result) == expected
-            assert work is not None and work[0] == expected
-            assert [item.source for item in work[1] if item.kind == "agent_code"] == ["read_file"]
+    async with adapter.resident_scope():
+        session_id = None
+        for index, (intermediate, terminal, expected) in enumerate(cases):
+            _ = (home / "reply-blocks.json").write_text(json.dumps([intermediate, terminal]))
+            request = InboundRequest(
+                AGENT,
+                0,
+                OriginPrincipal(f"agent:{OTHER_AGENT}"),
+                OperationKey(f"input-{index}"),
+                "chat",
+                "repeated user input",
+            )
+            receipt = writes.accept(request).receipt
+            record = await executor.run_next(AGENT)
+            assert record is not None and record.status == HostTurnStatus.COMPLETED
+            result = record.result
+            assert result is not None
+            session_id = session_id or result.session_id
+            assert result.session_id == session_id
+            await _assert_replayed_work(
+                executor,
+                record,
+                expected,
+                hidden=intermediate.startswith(HIDE_FROM_USER)
+                or terminal.startswith(HIDE_FROM_USER),
+            )
+            reopened = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+            work = reopened.read_work_steps(AGENT, result, receipt.inbox_operation_id)
+            if expected is None:
+                assert result.reply_ref is None and record.publication_id is None
+                assert work is not None and work[0] is None
+            else:
+                assert result.reply_ref == result.evidence_ref and record.publication_id is not None
+                assert await reopened.read_reply(AGENT, result) == expected
+                assert work is not None and work[0] == expected
+                assert [item.source for item in work[1] if item.kind == "agent_code"] == [
+                    "read_file"
+                ]
 
 
 @pytest.mark.parametrize("restart", [False, True])
@@ -223,7 +227,7 @@ async def test_antigravity_first_unsealed_stop_settles_interrupted(tmp_path: Pat
                 AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
             )
         )
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(10), adapter.resident_scope():
         first = await executor.run_next(AGENT)
         assert first is not None and first.status is HostTurnStatus.FAILED
         assert first.failure_reason is HostTurnFailure.INTERRUPTED
@@ -281,7 +285,8 @@ async def test_legacy_antigravity_timestamp_requires_a_bound_input(tmp_path: Pat
     (legacy,) = executor.read_page(AGENT, limit=1)
     assert legacy.received_at is None and legacy.fact.receipt == receipt
     assert not writes.accept(request).inserted
-    turn = await executor.run_next(AGENT)
+    async with adapter.resident_scope():
+        turn = await executor.run_next(AGENT)
     assert turn is not None and turn.status is HostTurnStatus.COMPLETED
     assert await executor.replay_input_timestamp(AGENT, turn) == "2026-12-12T12:00:00Z"
     assert turn.result is not None
@@ -446,7 +451,8 @@ async def test_harness_handoff_keeps_public_history_and_accepts_the_first_peer_c
         _ = await rejected.run_turn(HostTurnInput(pending, 0, previous))
     assert not (new_home / "launches").exists()
 
-    switched = await executor.run_next(AGENT)
+    async with adapter.resident_scope():
+        switched = await executor.run_next(AGENT)
     assert switched is not None and switched.status is HostTurnStatus.COMPLETED
     assert switched.result is not None and switched.result.harness == "antigravity"
     opened = await adapter.read_reply(AGENT, switched.result)
@@ -472,7 +478,8 @@ async def _assert_reopened_session(
         reopened.read_reply,
         resolve_input_timestamp=reopened.read_input_timestamp,
     )
-    resumed = await new_executor.run_next(AGENT)
+    async with reopened.resident_scope():
+        resumed = await new_executor.run_next(AGENT)
     assert resumed is not None and resumed.status is HostTurnStatus.COMPLETED
     assert resumed.result is not None and resumed.result.session_id == switched.session_id
     assert resumed.result.session_id != previous.session_id

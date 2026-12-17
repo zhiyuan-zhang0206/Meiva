@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import AsyncGenerator, Callable, Generator, Mapping
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
 from functools import partial
@@ -32,8 +32,7 @@ from base.lm.harness.base_session import SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.delivery import IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, MAX_INPUT_IMAGE_BYTES
-from base.lm.harness.engine import CliProcessReporting
-from base.lm.harness.session import BackgroundItem, BackgroundWorkReporting
+from base.lm.harness.session import BackgroundItem
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -77,7 +76,6 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
     ProviderChatSteering,
-    run_host_turn,
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     ProviderReplyDrafts,
@@ -147,40 +145,38 @@ class HostHarnessAdapter:
         self._writes = writes
         self._clock = clock
         self._register_tools = register_tools
-        self._background = background
+        # A read-only adapter (an earlier harness's reader) gets a store of its own; it runs no turn.
+        self._background = background or HostAgyBackground(
+            writes,
+            clock.now,
+            {a: c.provider_home for a, c in configs.items() if c.harness is Harness.ANTIGRAVITY},
+        )
         self._load_skills = load_skills
-        self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
         self._fence = WriterFence(writes) if fence is None else fence
         self._cli = HostResidents(
             writes, clock, policy=resident_policy, record_writer=self._fence.record
         )
-        self._agy = (
-            None
-            if background is None
-            else HostAgyResidents(
-                writes, clock, background, self._fence.record, policy=resident_policy
-            )
+        self._agy = HostAgyResidents(
+            writes, clock, self._background, self._fence.record, policy=resident_policy
         )
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:
         async with self._cli.closing(), asyncio.TaskGroup() as tasks:
             self._cli.bind(tasks)
-            if self._agy is not None:
-                self._agy.bind(tasks)
+            self._agy.bind(tasks)
             try:
                 yield
             finally:
                 await self.close()
                 self._cli.bind(None)
-                if self._agy is not None:
-                    self._agy.bind(None)
+                self._agy.bind(None)
 
     def register_birth(self, agent: UUID, config: HostHarnessConfig) -> None:
         if agent in self._configs:
             raise ValueError("A live birth requires a newly configured Agent and provider session")
         self._configs[agent] = config
-        if config.harness is Harness.ANTIGRAVITY and self._background is not None:
+        if config.harness is Harness.ANTIGRAVITY:
             self._background.homes[agent] = config.provider_home
 
     async def _prepare_resume(
@@ -413,76 +409,42 @@ class HostHarnessAdapter:
         work: ProviderWorkSteps,
     ) -> HostHarnessOutcome:
         agent, steering = request.inbound.receipt.agent, self._steering(request, config)
-        if config.harness is Harness.ANTIGRAVITY and self._agy is not None:
+        if config.harness is Harness.ANTIGRAVITY:
             drafts = ProviderReplyDrafts(config.harness, draft)
             return await self._agy.run(
                 request, config, input, resume, drafts=drafts, work=work, steering=steering
             )
-        if config.harness in (Harness.CLAUDE_CODE, Harness.CODEX):
-            return await self._cli.run(
-                agent,
-                request.generation,
-                config,
-                input,
-                resume,
-                draft=draft,
-                work=work,
-                steering=steering,
-            )
-        return await run_host_turn(
+        return await self._cli.run(
+            agent,
+            request.generation,
             config,
             input,
-            resume=resume,
-            clock=self._clock,
+            resume,
             draft=draft,
             work=work,
             steering=steering,
-            on_session=partial(self._track_session, agent, request.generation),
         )
-
-    @contextmanager
-    def _track_session(
-        self, agent: UUID, generation: int, session: BackgroundWorkReporting
-    ) -> Generator[None]:
-        if isinstance(session, CliProcessReporting):
-            self._fence.record(agent, session.cli_pid)
-        self._active_sessions[agent] = (generation, session)
-        try:
-            yield
-        finally:
-            current = self._active_sessions.get(agent)
-            if current is not None and current[1] is session:
-                _ = self._active_sessions.pop(agent, None)
 
     def interrupt(self, agent: UUID) -> bool:
         """Ask the agent's resident CLI to end its turn in band; False leaves the turn to cancel."""
-        return self._cli.interrupt(agent) or (self._agy is not None and self._agy.interrupt(agent))
+        return self._cli.interrupt(agent) or self._agy.interrupt(agent)
 
     def stopped_work(self, agent: UUID) -> tuple[str, ...]:
         """The background work a stop ended under the agent's turn, taken once for its note."""
-        if stopped := self._cli.stopped_work(agent):
-            return stopped
-        return () if self._agy is None else self._agy.stopped_work(agent)
+        return self._cli.stopped_work(agent) or self._agy.stopped_work(agent)
 
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
-        if resident := self._cli.schedule_work(agent, generation):
-            return resident
-        if self._agy is not None and (agy := self._agy.schedule_work(agent, generation)):
-            return agy
-        active = self._active_sessions.get(agent)
-        if active is not None and active[0] == generation:
-            return active[1].background_work().pending_at(self._clock.now().timestamp()).items
-        return ()
+        return self._cli.schedule_work(agent, generation) or self._agy.schedule_work(
+            agent, generation
+        )
 
     async def quiesce_frozen(self, agent: UUID) -> None:
         await self._cli.quiesce(agent)
-        if self._agy is not None:
-            await self._agy.quiesce(agent)
+        await self._agy.quiesce(agent)
 
     async def quiesce_frozen_residents(self) -> None:
         await self._cli.sweep()
-        if self._agy is not None:
-            await self._agy.sweep()
+        await self._agy.sweep()
 
     async def retire(self, agent: UUID) -> None:
         _ = await self._retire(agent)
@@ -490,7 +452,7 @@ class HostHarnessAdapter:
     async def _retire(self, agent: UUID) -> bool:
         """Close the Agent's resident providers; True when no resident writer may survive."""
         await self._cli.retire(agent)
-        return True if self._agy is None else await self._agy.retire(agent)
+        return await self._agy.retire(agent)
 
     async def isolate_writer(self, agent: UUID) -> bool:
         """Writer isolation before a live recovery: retire residents, reap recorded processes."""
@@ -506,18 +468,13 @@ class HostHarnessAdapter:
 
     async def close(self) -> None:
         await self._cli.close()
-        if self._agy is not None:
-            await self._agy.close()
-
-    def _agy_holds(self, agent: UUID) -> bool:
-        return self._agy is not None and agent in self._agy
+        await self._agy.close()
 
     def recover_startup(self, agent: UUID) -> bool:
         config = self._configs.get(agent)
-        if config is None or config.harness is not Harness.ANTIGRAVITY or self._agy_holds(agent):
+        if config is None or config.harness is not Harness.ANTIGRAVITY or agent in self._agy:
             return False
-        background = self._background or HostAgyBackground(self._writes, self._clock.now, {})
-        return background.retire_stale_writer(agent)
+        return self._background.retire_stale_writer(agent)
 
     async def reconcile_agy_turn(
         self,
@@ -543,11 +500,11 @@ class HostHarnessAdapter:
             decided_at=decided_at,
             session_id=session_id,
         )
-        if not dry_run and self._agy_holds(agent):
+        if not dry_run and agent in self._agy:
             await self.retire(agent)
 
         def verify_isolation(request: AgyTurnInterruption) -> str:
-            if not dry_run and self._agy_holds(agent):
+            if not dry_run and agent in self._agy:
                 raise ValueError("Antigravity resident is still active in this process")
             return agy_isolation_digest(
                 request.agent,

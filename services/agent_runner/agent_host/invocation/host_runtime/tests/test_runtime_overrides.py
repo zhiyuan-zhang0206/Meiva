@@ -370,7 +370,8 @@ async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_t
     with writes.local_turn_transaction(agent, write=False) as (conn, _):
         assert not provider_writer_pending(conn)
 
-    admitted = await turns.run_next(agent)
+    async with adapter.resident_scope():
+        admitted = await turns.run_next(agent)
     assert admitted is not None and admitted.inbox_id == second
     assert admitted.status is HostTurnStatus.COMPLETED
     assert admitted.result is not None

@@ -25,7 +25,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
-from base.lm.harness.session import BackgroundItem, BackgroundKind, BackgroundWork
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
@@ -240,32 +239,3 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     prompt_disabled = await adapter._prepare_input(user_req, disabled_cfg, fresh_session=True)
     assert "Audit routes" not in prompt_disabled.text
     assert STEPS_COMPACT_REMINDER not in prompt_disabled.text
-
-
-def test_schedule_work_reads_active_claude_and_codex_sessions(tmp_path: Path) -> None:
-    class _SessionStub:
-        def __init__(self, items: tuple[BackgroundItem, ...]) -> None:
-            self._items = items
-
-        def background_work(self) -> BackgroundWork:
-            return BackgroundWork(self._items)
-
-    home = tmp_path.resolve()
-    writes = _setup_writes(home)
-    clock = system_clock()
-    now = clock.now().timestamp()
-    cfg = HostHarnessConfig(
-        Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
-    )
-    adapter = HostHarnessAdapter({AGENT: cfg}, writes, clock=clock)
-    assert adapter.schedule_work(AGENT, 0) == ()
-
-    live_agent = BackgroundItem(BackgroundKind.AGENT, "Researcher", item_id="t1", started_at=now)
-    live_cmd = BackgroundItem(BackgroundKind.COMMAND, "pytest", item_id="c1", started_at=now)
-    expired = BackgroundItem(BackgroundKind.COMMAND, "old", item_id="c2", until=now - 5)
-    session = _SessionStub((live_agent, live_cmd, expired))
-
-    with adapter._track_session(AGENT, 0, session):
-        assert adapter.schedule_work(AGENT, 0) == (live_agent, live_cmd)
-        assert adapter.schedule_work(AGENT, 1) == ()
-    assert adapter.schedule_work(AGENT, 0) == ()

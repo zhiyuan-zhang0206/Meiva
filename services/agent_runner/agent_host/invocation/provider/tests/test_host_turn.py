@@ -34,7 +34,6 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
     ProviderChatSteering,
-    run_host_turn,
 )
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
@@ -467,11 +466,3 @@ async def test_claude_host_hands_every_waiting_input_to_the_running_turn(
 
 def _unexpected_rejection(key: str) -> None:
     raise AssertionError(f"steered input {key} was rejected")
-
-
-async def test_a_claude_turn_has_no_process_of_its_own(config: HostHarnessConfig) -> None:
-    with pytest.raises(ValueError, match="resident CLI"):
-        _ = await run_host_turn(
-            config, HarnessInput.of("per-turn", "hello"), resume=None, clock=system_clock()
-        )
-    assert not (config.provider_home / "launches").exists()
