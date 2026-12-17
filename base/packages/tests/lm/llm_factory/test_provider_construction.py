@@ -3,7 +3,6 @@ from __future__ import annotations
 import pytest
 from langchain_anthropic import ChatAnthropic
 
-from base.config import get_field, set_field
 from base.config.tests.configuration import model_overrides
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -245,23 +244,20 @@ class TestProviderConstruction:
         assert m.stream_usage is True
 
     def test_qwen_honors_the_configured_base_url(self, *, model_catalog: ModelCatalog) -> None:
-        workspace = "https://ws-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
-        previous = get_field("dashscope_base_url")
-        set_field("dashscope_base_url", workspace)
-        try:
-            from base.lm.compat.openai_reasoning import ReasoningContentChatModel
+        from base.lm.compat.openai_reasoning import ReasoningContentChatModel
 
-            m = build_chat_model(
-                "qwen3.8-max",
-                catalog=model_catalog,
-                keys=ProviderKeys({"DASHSCOPE_API_KEY": "qwen-test-token"}),
-                llm_override="",
-                overrides=model_overrides(),
-            )
-            assert isinstance(m, ReasoningContentChatModel)
-            assert str(m.openai_api_base) == workspace
-        finally:
-            set_field("dashscope_base_url", previous)
+        workspace = "https://ws-example.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+        m = build_chat_model(
+            "qwen3.8-max",
+            catalog=model_catalog,
+            keys=ProviderKeys(
+                {"DASHSCOPE_API_KEY": "qwen-test-token", "MEIVA_DASHSCOPE_BASE_URL": workspace}
+            ),
+            llm_override="",
+            overrides=model_overrides(),
+        )
+        assert isinstance(m, ReasoningContentChatModel)
+        assert str(m.openai_api_base) == workspace
 
     def test_qwen_requests_stream_usage(
         self, monkeypatch: pytest.MonkeyPatch, *, model_catalog: ModelCatalog
