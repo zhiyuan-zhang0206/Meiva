@@ -134,6 +134,68 @@ def test_a_subset_with_fewer_files_than_groups_plans_fewer_groups_only_when_aske
     assert len(json.loads(output.read_text())["groups"]) == 2
 
 
+def _skipping_project(root: Path) -> None:
+    project(root)
+    elsewhere = root / "tests/c"
+    elsewhere.mkdir()
+    (elsewhere / "test_elsewhere.py").write_text(
+        "import pytest\n"
+        'pytestmark = pytest.mark.skipif(True, reason="another platform")\n'
+        "def test_one():\n    pass\n"
+        "def test_two():\n    pass\n"
+    )
+    (elsewhere / "test_mixed.py").write_text(
+        "import pytest\n"
+        'skipped = pytest.mark.skipif(True, reason="another platform")\n'
+        "@skipped\n"
+        "def test_skipped():\n    pass\n"
+        "def test_runs():\n    pass\n"
+    )
+
+
+def test_a_subset_plans_no_file_that_skips_entirely_on_this_platform(tmp_path: Path) -> None:
+    _skipping_project(tmp_path)
+    output = tmp_path / "plan.json"
+    result = run(
+        tmp_path,
+        "--collect-only",
+        "-m",
+        "not flaky",
+        "--file-shard-count",
+        "8",
+        "--file-shard-shrink",
+        "--file-shard-plan",
+        str(output),
+        "tests",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    groups = json.loads(output.read_text())["groups"]
+    planned = {node["file"] for group in groups for node in group["nodes"]}
+    assert "tests/c/test_elsewhere.py" not in planned
+    assert "tests/c/test_mixed.py" in planned
+    # Four contract files, the dynamic one and the mixed one: no group is spent on the skipped file.
+    assert len(groups) == len(planned) == 6
+
+
+def test_a_subset_of_only_skipped_files_plans_no_group(tmp_path: Path) -> None:
+    _skipping_project(tmp_path)
+    output = tmp_path / "plan.json"
+    result = run(
+        tmp_path,
+        "--collect-only",
+        "-m",
+        "not flaky",
+        "--file-shard-count",
+        "8",
+        "--file-shard-shrink",
+        "--file-shard-plan",
+        str(output),
+        "tests/c/test_elsewhere.py",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(output.read_text())["groups"] == []
+
+
 def test_file_groups_preserve_parameters_dynamic_collection_and_fixture_behavior(
     tmp_path: Path,
 ) -> None:

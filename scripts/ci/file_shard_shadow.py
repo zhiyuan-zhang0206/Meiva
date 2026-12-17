@@ -76,7 +76,8 @@ class Plan(BaseModel):
     unknown_nodes: int = Field(ge=0)
     collection_seconds: Seconds
     baseline: list[BaselineGroup]
-    groups: list[Group] = Field(min_length=1, max_length=MAX_FILE_SHARDS)
+    # Empty only for a selected subset whose files all skip on this platform (`--file-shard-shrink`).
+    groups: list[Group] = Field(max_length=MAX_FILE_SHARDS)
 
     @model_validator(mode="after")
     def exclusive_ownership(self) -> Self:
@@ -137,7 +138,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     group.addoption(
         "--file-shard-shrink",
         action="store_true",
-        help="Plan fewer groups when fewer eligible files than --file-shard-count were collected.",
+        help=(
+            "Plan for a selected subset: files whose every test is skipped on this platform "
+            "are not planned, and fewer groups are planned when fewer eligible files than "
+            "--file-shard-count remain."
+        ),
     )
     group.addoption(
         "--file-shard-execute",
@@ -330,10 +335,23 @@ def _record(item: pytest.Item, root: Path) -> Node:
     )
 
 
-def _group_count(config: pytest.Config, files: int) -> int:
+def _skipped_before_running(item: pytest.Item) -> bool:
+    """Whether collection already decided this test skips: an unconditional `skip`, or a `skipif`
+    whose condition was evaluated to `True` where the test module was imported (`sys.platform`
+    checks, the `requires_host` plugin). A string condition is evaluated at setup and not counted."""
+    if any(True for _ in item.iter_markers("skip")):
+        return True
+    for mark in item.iter_markers("skipif"):
+        condition: object = mark.args[0] if mark.args else mark.kwargs.get("condition")
+        if condition is True:
+            return True
+    return False
+
+
+def _group_count(config: pytest.Config, files: int, *, collected: int) -> int:
     count = _int_option(config, "file_shard_count")
-    if files and files < count and config.getoption("file_shard_shrink"):
-        return files
+    if config.getoption("file_shard_shrink") and collected:
+        return min(count, files)
     if files < count:
         raise pytest.UsageError("Shadow requires at least one eligible file per group")
     return count
@@ -341,11 +359,22 @@ def _group_count(config: pytest.Config, files: int) -> int:
 
 def _plan(session: pytest.Session) -> Plan:
     durations, digest = _durations(session.config)
-    items = session.items
     by_file: dict[Path, list[pytest.Item]] = defaultdict(list)
-    for item in items:
+    for item in session.items:
         by_file[item.path].append(item)
-    count = _group_count(session.config, len(by_file))
+    collected = len(by_file)
+    if session.config.getoption("file_shard_shrink"):
+        # A shard of files that all skip executes nothing and fails the executed-test floor.
+        by_file = defaultdict(
+            list,
+            {
+                file: nodes
+                for file, nodes in by_file.items()
+                if not all(_skipped_before_running(item) for item in nodes)
+            },
+        )
+    items = [item for nodes in by_file.values() for item in nodes]
+    count = _group_count(session.config, len(by_file), collected=collected)
     known = [durations[item.nodeid] for item in items if item.nodeid in durations]
     # Match pytest-split's relevant-node mean before aggregating whole files.
     average = sum(known) / len(known) if known else 1.0
@@ -354,8 +383,8 @@ def _plan(session: pytest.Session) -> Plan:
         for nodes in by_file.values()
     }
     algorithm = LeastDurationAlgorithm()
-    baseline = algorithm(count, items, durations)
-    candidate = algorithm(count, [nodes[0] for nodes in by_file.values()], weights)
+    baseline = algorithm(count, items, durations) if count else []
+    candidate = algorithm(count, [nodes[0] for nodes in by_file.values()], weights) if count else []
     return Plan(
         pytest_version=pytest.__version__,
         pytest_split_version=version("pytest-split"),
