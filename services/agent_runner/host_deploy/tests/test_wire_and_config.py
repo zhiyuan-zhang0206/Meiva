@@ -14,13 +14,14 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import NodeKey
-from base.host.host_bootstrap import default_local_token_file
+from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from services.agent_runner.host_deploy.config import LocalDeployConfig
 from services.agent_runner.host_deploy.node_deploy import (
     LEGACY_LOCAL_TOKEN_FILE_NAME,
     finalize_local_token_file,
     migrate_local_token_file,
     read_configured_token_file,
+    running_host_local_endpoint,
 )
 from services.agent_runner.host_deploy.wire import (
     DeployActionRequest,
@@ -266,6 +267,27 @@ def test_configured_token_file_defaults_to_the_home_convention(tmp_path: Path) -
     _ = config.write_text('{"local_token_file": "/srv/token"}', encoding="utf-8")
     assert read_configured_token_file(config) == "/srv/token"
     assert read_configured_token_file(tmp_path / "missing.json") is None
+
+
+def test_running_host_endpoint_reads_both_host_json_shapes(tmp_path: Path) -> None:
+    config = tmp_path / "host.json"
+    _ = config.write_text('{"node": "mini", "peer": {"port": 18442}}', encoding="utf-8")
+    assert running_host_local_endpoint(config) == (
+        DEFAULT_HOST_PORT,
+        default_local_token_file(tmp_path),
+    )
+    # A home the token-file rename has not reached yet still serves the pre-rename token.
+    legacy = tmp_path / LEGACY_LOCAL_TOKEN_FILE_NAME
+    _ = legacy.write_bytes(b"t" * 40)
+    assert running_host_local_endpoint(config) == (DEFAULT_HOST_PORT, legacy)
+    _ = config.write_text(
+        json.dumps({"port": 18290, "local_token_file": "/srv/token"}), encoding="utf-8"
+    )
+    assert running_host_local_endpoint(config) == (18290, Path("/srv/token"))
+    for bad in ('"18290"', "true", "0"):
+        _ = config.write_text(f'{{"port": {bad}}}', encoding="utf-8")
+        with pytest.raises(ValueError, match="invalid local listener port"):
+            _ = running_host_local_endpoint(config)
 
 
 _TOKEN_BYTES = b"t" * 40 + b"\n"

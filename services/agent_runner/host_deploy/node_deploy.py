@@ -14,7 +14,7 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.host.host_bootstrap import default_local_token_file
+from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 
 from .config import DEFAULT_EXTRA_PATH
 from .contracts import (
@@ -635,6 +635,28 @@ class TokenFileStep:
     copied: bool = False
     config_updated: bool = False
     legacy_removed: bool = False
+
+
+def running_host_local_endpoint(config_path: Path) -> tuple[int, Path]:
+    """The running host's local listener port and bearer token file, from either `host.json` shape.
+
+    A full legacy file names `port` and `local_token_file`; a shrunk bootstrap names them only to
+    differ from their conventions in `base.host.host_bootstrap`. Before `migrate_local_token_file`
+    has run, a home may still hold only the pre-rename token file, which a running older release
+    reads. A malformed `port` raises instead of guessing.
+    """
+    doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
+    if not is_object_dict(doc):
+        raise ValueError(f"{config_path} is not a JSON object")
+    port = doc.get("port", DEFAULT_HOST_PORT)
+    if type(port) is not int or not 0 < port < 65536:
+        raise ValueError(f"{config_path} has an invalid local listener port")
+    home = config_path.parent
+    token_file = Path(read_configured_token_file(config_path) or default_local_token_file(home))
+    legacy = home / LEGACY_LOCAL_TOKEN_FILE_NAME
+    if "local_token_file" not in doc and not token_file.exists() and legacy.is_file():
+        token_file = legacy
+    return port, token_file
 
 
 def migrate_local_token_file(home: Path, config_path: Path) -> TokenFileStep:
