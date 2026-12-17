@@ -95,6 +95,7 @@ def _legacy_browser(directory: Path) -> None:
                 "PYTHONPATH": "/Users/x/.codex/staging/src",
                 "MEIVA_MACHINE_NAME": "mini",
                 "MEIVA_PERMISSIONS_HELPER_ENABLED": "1",
+                "MEIVA_CONFIG_FETCH": "skip",
             },
         },
     )
@@ -186,7 +187,7 @@ def test_legacy_sidecar_is_migrated_with_env_preserved(tmp_path: Path) -> None:
     env = _env(new)
     assert env["MEIVA_MACHINE_NAME"] == "mini"
     assert env["MEIVA_PERMISSIONS_HELPER_ENABLED"] == "1"
-    assert env["MEIVA_CONFIG_FETCH"] == "skip"
+    assert "MEIVA_CONFIG_FETCH" not in env
     assert env["PATH"] == target.extra_path
     assert ".codex/staging" not in env["PYTHONPATH"]
     assert all((agents / name).is_file() for name in untouchable)

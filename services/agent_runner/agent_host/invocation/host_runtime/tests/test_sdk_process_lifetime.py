@@ -81,7 +81,7 @@ def _host(home: Path) -> HostLocalWrites:
 @asynccontextmanager
 async def _caller(path: Path, *, nested: bool) -> AsyncGenerator[asyncio.subprocess.Process]:
     """An SDK caller; nested, it runs as the child of the returned process."""
-    env = {"PATH": os.defpath, "MEIVA_HOME": str(path.parent), "MEIVA_CONFIG_FETCH": "skip"}
+    env = {"PATH": os.defpath, "MEIVA_HOME": str(path.parent)}
     child = str(Path(__file__).with_name("sdk_tool_child.py"))
     pipe = asyncio.subprocess.PIPE
     if nested:
