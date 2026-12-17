@@ -2,7 +2,7 @@
 import asyncio
 import logging
 import random
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, replace
 from functools import partial
@@ -53,7 +53,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
 )
 
-from .config import NodeConfig, read_native_model_key, require_external_directory
+from .config import AgentConfig, NodeConfig, read_native_model_key, require_external_directory
 from .interactions.questions import HostQuestions
 from .sdk.host_sdk import HostSDKServer
 
@@ -306,6 +306,43 @@ def native_child_environment(
     return {**environ, "MEIVA_MACHINE_NAME": node, "MEIVA_TIMEZONE": timezone}
 
 
+def _entry_slices(
+    entry: AgentConfig,
+    *,
+    model: str,
+    delivery: str,
+    profiles: dict[
+        tuple[str, str | None, str, bool, tuple[str, ...], tuple[str, ...]], AgentSlices
+    ],
+    disabled_sdk: tuple[str, ...],
+    read_default: Callable[[str, str], object],
+) -> AgentSlices:
+    """The agent's resolved settings slices, shared by every entry with the same profile."""
+    scope = (
+        model,
+        entry.reasoning_effort,
+        delivery,
+        entry.eval_isolation,
+        entry.eval_network_allowlist,
+        entry.sdk_disable,
+    )
+    if scope not in profiles:
+        profiles[scope] = AgentSlices.resolve(
+            {
+                "llm_model": model,
+                "user_delivery_mode": delivery,
+                "eval_isolation": entry.eval_isolation,
+                "eval_network_allowlist": entry.eval_network_allowlist,
+                "sdk_disable": _native_sdk_disable(
+                    disabled_sdk, entry.sdk_disable, isolated=entry.eval_isolation
+                ),
+                "reasoning_effort": entry.reasoning_effort or "",
+            },
+            default_reader=read_default,
+        )
+    return profiles[scope]
+
+
 def native_graphs(
     config: NodeConfig,
     *,
@@ -343,30 +380,14 @@ def native_graphs(
         native, model = entry.native, entry.model
         if native is None or model is None:
             raise ValueError("Native requires its explicit prefix profile and model")
-        delivery = entry.user_delivery_mode or native.delivery
-        scope = (
-            model,
-            entry.reasoning_effort,
-            delivery,
-            entry.eval_isolation,
-            entry.eval_network_allowlist,
-            entry.sdk_disable,
+        slices = _entry_slices(
+            entry,
+            model=model,
+            delivery=entry.user_delivery_mode or native.delivery,
+            profiles=profiles,
+            disabled_sdk=disabled_sdk,
+            read_default=read_default,
         )
-        if scope not in profiles:
-            profiles[scope] = AgentSlices.resolve(
-                {
-                    "llm_model": model,
-                    "user_delivery_mode": delivery,
-                    "eval_isolation": entry.eval_isolation,
-                    "eval_network_allowlist": entry.eval_network_allowlist,
-                    "sdk_disable": _native_sdk_disable(
-                        disabled_sdk, entry.sdk_disable, isolated=entry.eval_isolation
-                    ),
-                    "reasoning_effort": entry.reasoning_effort or "",
-                },
-                default_reader=read_default,
-            )
-        slices = profiles[scope]
         workspace = require_external_directory(entry.workspace, home=home)
         model_profile = (model, entry.reasoning_effort, native.key_file)
         if model_profile not in models:

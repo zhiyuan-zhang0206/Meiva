@@ -1,5 +1,6 @@
 import json
 import os
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
@@ -60,6 +61,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     provision,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
     route_row,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
@@ -337,6 +339,26 @@ def test_native_model_credentials_require_an_explicit_source(tmp_path: Path) -> 
     assert managed.key_file is None
 
 
+def _fail_birth_once_on_a_remote_route(
+    request: BirthRequest,
+    old_agent: AgentConfig,
+    registry: HostRegistry,
+    allocate: Callable[[], UUID],
+) -> set[Path]:
+    """Make the first birth fail on a conflicting route, then clear it; return the prepared workspaces."""
+    blocker = route_row(RouteConfig(agent=_BIRTH_AGENT, placement=placement(_BIRTH_AGENT, "air")))
+    with registry.write() as conn:
+        _ = upsert_rows(conn, (blocker,), recorded_at="2026-12-17T00:00:00+00:00")
+    with pytest.raises(RegistryConflictError, match="registered as a remote route"):
+        _ = configure_birth(request, allocate_agent=allocate, registry=registry)
+    assert read_config(request.config, home=request.home).agents == [old_agent]
+    prepared = set(request.workspace_root.iterdir()) - {old_agent.workspace}
+    assert len(prepared) == 1
+    with registry.write() as conn:
+        _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (blocker.agent,))
+    return prepared
+
+
 def test_birth_reuses_reserved_identity_and_workspace_after_failed_registry_write(
     tmp_path: Path,
 ) -> None:
@@ -349,16 +371,7 @@ def test_birth_reuses_reserved_identity_and_workspace_after_failed_registry_writ
 
     registry = fixture_registry(request.home)
     config_before = request.config.read_bytes()
-    blocker = route_row(RouteConfig(agent=_BIRTH_AGENT, placement=placement(_BIRTH_AGENT, "air")))
-    with registry.write() as conn:
-        _ = upsert_rows(conn, (blocker,), recorded_at="2026-12-17T00:00:00+00:00")
-    with pytest.raises(RegistryConflictError, match="registered as a remote route"):
-        _ = configure_birth(request, allocate_agent=allocate, registry=registry)
-    assert read_config(request.config, home=request.home).agents == [old_agent]
-    prepared = set(request.workspace_root.iterdir()) - {old_agent.workspace}
-    assert len(prepared) == 1
-    with registry.write() as conn:
-        _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (blocker.agent,))
+    prepared = _fail_birth_once_on_a_remote_route(request, old_agent, registry, allocate)
     result = configure_birth(request, allocate_agent=allocate, registry=registry)
     assert result.workspace in prepared
     assert result.workspace != old_agent.workspace

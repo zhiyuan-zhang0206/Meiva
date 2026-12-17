@@ -176,6 +176,29 @@ def _host(
     return _Host(writes, wake, config, adapter, executor)
 
 
+async def _next_turn_shares_the_cli(host: _Host, pid: int, session: str | None) -> None:
+    """A turn accepted while background work runs is answered by the same CLI and session."""
+    host.accept("while it runs")
+    second = await host.next()
+    assert second.result is not None and second.result.session_id == session
+    assert await host.reply(second) == "reply 2: while it runs"
+    assert host.pids() == [pid], "the next turn runs in the same CLI"
+
+
+async def _background_work_answers(
+    host: _Host, release: str, answer: str, first: HostTurnRecord, session: str | None
+) -> None:
+    """Release the held background work; the CLI's own answer is a turn of its own."""
+    host.release(release)
+    report = await host.next()
+    assert report.result is not None and report.result.session_id == session
+    assert await host.reply(report) == answer, "the CLI's own answer is a turn of its own"
+    assert host.inbounds()[-1] == ("harness", "harness_turn", "")
+    assert all(principal != "system" for principal, _, _ in host.inbounds())
+    while host.adapter.schedule_work(AGENT, first.generation):
+        await asyncio.sleep(0.05)
+
+
 @pytest.mark.parametrize(
     ("prompt", "release", "answer"),
     [
@@ -197,20 +220,8 @@ async def test_turns_share_one_cli_and_background_work_finishes_after_its_turn(
         assert psutil.pid_exists(pid), "a settled turn leaves the agent's CLI running"
         await _holding_work(host, first.generation)
 
-        host.accept("while it runs")
-        second = await host.next()
-        assert second.result is not None and second.result.session_id == session
-        assert await host.reply(second) == "reply 2: while it runs"
-        assert host.pids() == [pid], "the next turn runs in the same CLI"
-
-        host.release(release)
-        report = await host.next()
-        assert report.result is not None and report.result.session_id == session
-        assert await host.reply(report) == answer, "the CLI's own answer is a turn of its own"
-        assert host.inbounds()[-1] == ("harness", "harness_turn", "")
-        assert all(principal != "system" for principal, _, _ in host.inbounds())
-        while host.adapter.schedule_work(AGENT, first.generation):
-            await asyncio.sleep(0.05)
+        await _next_turn_shares_the_cli(host, pid, session)
+        await _background_work_answers(host, release, answer, first, session)
 
         host.accept("after the work")
         third = await host.next()

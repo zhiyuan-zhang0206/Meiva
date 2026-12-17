@@ -2,11 +2,11 @@
 
 import asyncio
 
-from services.agent_runner.agent_host.invocation.host_turn_execution import TurnExecution
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
 
 _RUNNING = HostTurnRecord(7, "a" * 64, "b" * 64, 0, HostTurnStatus.RUNNING)
 

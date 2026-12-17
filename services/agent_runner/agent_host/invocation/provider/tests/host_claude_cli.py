@@ -66,10 +66,7 @@ def _previous_turns(record: Path) -> tuple[str | None, int]:
 
 def _sdk_roundtrip(target: str) -> str:
     program = """
-import json
-import os
-import socket
-import sys
+import json, os, socket, sys
 
 for key in (
     "MEIVA_CLUSTER_SECRET", "MEIVA_NODE_GATEWAY_TOKEN", "MEIVA_HARNESS_HANDLE",
