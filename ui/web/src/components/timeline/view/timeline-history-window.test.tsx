@@ -2,7 +2,7 @@ import { act, fireEvent, renderHook, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, displayLimits, makeItem, pullOlderAtTop, render, timelineLayout } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, windowLimits, makeItem, pullOlderAtTop, render, timelineLayout } from "./timeline-test-mock";
 
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
@@ -109,7 +109,7 @@ describe("deep history DOM window", () => {
   });
 
   it("uses configured activation and child-window row thresholds", () => {
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", 20);
+    windowLimits.set("activationRows", 20);
     const chats = Array.from({ length: 60 }, (_, index) => makeItem({
       item_id: `${index + 1}.0`, kind: "agent_chat", payload: `Reply ${index + 1}`,
     }));
@@ -119,7 +119,7 @@ describe("deep history DOM window", () => {
     expect(viewport.querySelector('[data-timeline-spacer="before"]')).not.toBeNull();
     unmount();
 
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_TURN_ROWS", 20);
+    windowLimits.set("turnRows", 20);
     const reasoning = Array.from({ length: 60 }, (_, index) => makeItem({
       item_id: `${index + 1}.0`, kind: "agent_reasoning", payload: `Thought ${index + 1}`,
     }));
@@ -131,8 +131,8 @@ describe("deep history DOM window", () => {
   });
 
   it("windows expanded historical details through the outer timeline without an inner scrollport", () => {
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", 20);
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_TURN_ROWS", 20);
+    windowLimits.set("activationRows", 20);
+    windowLimits.set("turnRows", 20);
     const reasoning = Array.from({ length: 60 }, (_, index) => makeItem({
       item_id: `${index + 1}.0`, kind: "agent_reasoning", payload: `Thought ${index + 1}`,
     }));
@@ -147,8 +147,8 @@ describe("deep history DOM window", () => {
   });
 
   it("mounts the pinned child at its own rank when compact ranks share an item ID", () => {
-    const rows = Array.from({ length: 60 }, (_, i) => i === 0 ? "turn:buffer:0:shared"
-      : i === 50 ? "turn:canonical:1:shared" : `turn:canonical:1:${i}.0`);
+    const rows = Array.from({ length: 60 }, (_, i) => i === 0 ? "turn:0:shared"
+      : i === 50 ? "turn:1:shared" : `turn:1:${i}.0`);
     const { result } = renderHook(() => useTimelineWindow({
       groups: [{ key: "turn", rank: 0, itemIds: ["shared"], memberRankKeys: ["0:shared", "1:shared"], estimatedHeight: 6000, expandedRows: rows }],
       enabled: true, turnRows: 20, measureRows: 10, identity: "ranked-history",
@@ -161,7 +161,7 @@ describe("deep history DOM window", () => {
   });
 
   it("keeps the clicked work header in place when it expands above a primary message", () => {
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_MEASURE_ROWS", 5);
+    windowLimits.set("measureRows", 5);
     const layout = timelineLayout({ rowHeight: 600 });
     const items = [
       ...Array.from({ length: 8 }, (_, index) => makeItem({
@@ -217,8 +217,8 @@ describe("deep history DOM window", () => {
   });
 
   it("pre-tracks group heights when collapsed turns hold enough items to cross activation on expand", () => {
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", 30);
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_MEASURE_ROWS", 20);
+    windowLimits.set("activationRows", 30);
+    windowLimits.set("measureRows", 20);
     const observed: Element[] = [];
     vi.stubGlobal("ResizeObserver", class {
       observe(target: Element) { observed.push(target); }
@@ -241,8 +241,8 @@ describe("deep history DOM window", () => {
   // window keeps the reader's row mounted (its pin follows the reader), so the writer holds it in place.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
   it("keeps the reader's row and never jumps to the bottom when older history prepends after scrolling up", () => {
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", 20);
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_MEASURE_ROWS", 5);
+    windowLimits.set("activationRows", 20);
+    windowLimits.set("measureRows", 5);
     const layout = timelineLayout();
     const allItems = chats(1, 60);
     const tailItems = allItems.slice(30);
@@ -262,8 +262,8 @@ describe("deep history DOM window", () => {
   });
 
   it("starts measuring at the configured row count before activation", () => {
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", 50);
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_MEASURE_ROWS", 10);
+    windowLimits.set("activationRows", 50);
+    windowLimits.set("measureRows", 10);
     const observed: Element[] = [];
     vi.stubGlobal("ResizeObserver", class {
       observe(target: Element) { observed.push(target); }
@@ -276,26 +276,6 @@ describe("deep history DOM window", () => {
     render(<TimelineView items={chats} threadKey="configured-measure" />);
     expect(observed.some((node) => node.hasAttribute("data-virtual-group"))).toBe(true);
     vi.unstubAllGlobals();
-  });
-
-  it("measures the mounted rows before a late config read lowers activation", () => {
-    const observed: Element[] = [];
-    vi.stubGlobal("ResizeObserver", class {
-      observe(target: Element) { observed.push(target); }
-      unobserve = vi.fn();
-      disconnect = vi.fn();
-    });
-    const chats = Array.from({ length: 60 }, (_, index) => makeItem({
-      item_id: `${index + 1}.0`, kind: "agent_chat", payload: `Reply ${index + 1}`,
-    }));
-    const { rerender } = render(<TimelineView items={chats} threadKey="late-config" />);
-    const viewport = screen.getByTestId("scroll-viewport");
-    expect(viewport.querySelectorAll(".timeline-item").length).toBe(60);
-
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", 20);
-    rerender(<TimelineView items={chats} threadKey="late-config" />);
-    expect(observed.filter((node) => node.hasAttribute("data-virtual-group")).length).toBeGreaterThanOrEqual(60);
-    expect(viewport.querySelectorAll(".timeline-item").length).toBeLessThan(60);
   });
 
   it("keeps keyboard focus in the log when a focused card leaves the window", () => {
@@ -576,7 +556,7 @@ describe("deep history DOM window", () => {
 
 it("preserves every paragraph of a human message", () => {
   const item = makeItem({ kind: "inbound_chat", source: "user", payload: "User at 12:00:\n\nFirst paragraph.\n\nSecond paragraph." });
-  const { container } = render(<ItemView item={item} streaming={false} />);
+  const { container } = render(<ItemView item={item} />);
   expect(container.querySelector("[data-testid=chat-markdown]")?.textContent).toContain("First paragraph.");
   expect(container.textContent).toContain("Second paragraph.");
 });
@@ -585,7 +565,7 @@ it("preserves every paragraph of a human message", () => {
 it("renders image-only human messages as thumbnails", () => {
   const item = makeItem({ kind: "inbound_chat", source: "user", payload: "[image]",
     images: ["/api/agents/42/uploads/screenshot.png"] });
-  const { container } = render(<ItemView item={item} streaming={false} />);
+  const { container } = render(<ItemView item={item} />);
   expect(container.querySelector("img")?.getAttribute("src")).toContain("/api/agents/42/uploads/screenshot.png");
   expect(container.textContent).not.toContain("[image]");
 });

@@ -5,7 +5,7 @@ import { createLiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
-import { resetTransport } from "@/test-support/fake-api";
+import { resetTransport } from "@/lib/transport/tests/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 
 import { LIVE_FOCUS_WAIT_MS, LiveChat } from "./index";

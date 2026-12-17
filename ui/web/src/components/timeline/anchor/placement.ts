@@ -1,12 +1,11 @@
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { findOldestTimelineCursor } from "@/lib/timeline/timeline";
 
 import type { MarkdownMetadataClassifier } from "../model/runs";
 import type { ReloadRestoreConfig } from "../model/reading-position";
 import { sameRow, TAIL, type RowRef, type ViewAnchor } from "./dom";
 import { locate } from "./rows";
-import { readSessionPlace, resolvePlaceIdentity, rowAnchor, type SavedPlace, type TailDeparture } from "./saved";
+import { readSessionPlace, rowAnchor, type SavedPlace, type TailDeparture } from "./saved";
 import { unreadBoundary } from "./unread";
 
 // meiva:note
@@ -37,11 +36,9 @@ export interface PlacementInputs {
   threadKey: string | undefined;
   reloadRestore: ReloadRestoreConfig;
   items: readonly BackendTimelineItem[];
-  compactBuffer: CompactTransitionBuffer | null;
   loading: boolean;
   hasMoreOlder: boolean;
   loadingOlder: boolean;
-  currentEpoch: number | null;
   canLoadOlder: boolean;
   reveal: RevealDecision;
   isMetadataOnly?: MarkdownMetadataClassifier;
@@ -55,8 +52,6 @@ export interface PlacementInputs {
 export interface PlacementEffects {
   place: (anchor: ViewAnchor, options?: { smooth?: boolean }) => void;
   loadOlder: () => void;
-  loadAround?: (locator: string) => boolean;
-  cancelOlder: () => void;
   // meiva:note
   // A reload bookmark that can never land is dropped, so the next reload opens on the tail.
   dropSessionPlace: () => void;
@@ -123,11 +118,11 @@ export class PlacementMachine {
 
   // meiva:note
   // The row a placement in flight needs mounted, given the loaded rows.
-  goalRow(inputs: Pick<PlacementInputs, "items" | "compactBuffer" | "reveal" | "currentEpoch" | "isMetadataOnly">): RowRef | null {
+  goalRow(inputs: Pick<PlacementInputs, "items" | "reveal" | "isMetadataOnly">): RowRef | null {
     const goal = this.goal;
-    if (goal.kind === "row") return locate(resolvePlaceIdentity(goal.place, inputs.currentEpoch), inputs.items, inputs.compactBuffer);
+    if (goal.kind === "row") return locate(goal.place.identity, inputs.items);
     if (goal.kind === "first" && inputs.reveal.decided) {
-      return unreadBoundary(inputs.items, inputs.reveal, goal.departure, inputs.compactBuffer, inputs.isMetadataOnly).row;
+      return unreadBoundary(inputs.items, inputs.reveal, goal.departure, inputs.isMetadataOnly).row;
     }
     return null;
   }
@@ -166,7 +161,7 @@ export class PlacementMachine {
   // A placed row left the loaded rows: resolve it again (hidden) or move to where it went.
   lost(place: SavedPlace, inputs: PlacementInputs, effects: PlacementEffects, bounded = false): void {
     if (this.goal.kind !== "placed") return;
-    const moved = locate(resolvePlaceIdentity(place, inputs.currentEpoch), inputs.items, inputs.compactBuffer);
+    const moved = locate(place.identity, inputs.items);
     if (moved) {
       if (!sameRow(moved, place.identity.row)) effects.place(bounded ? { kind: "bounded-tail", row: moved } : rowAnchor(place, moved));
       return;
@@ -201,7 +196,7 @@ export class PlacementMachine {
       case "first": {
         if (loading && (goal.departure || items.length === 0)) return false;
         const boundary = inputs.reveal.decided
-          ? unreadBoundary(items, inputs.reveal, goal.departure, inputs.compactBuffer, inputs.isMetadataOnly)
+          ? unreadBoundary(items, inputs.reveal, goal.departure, inputs.isMetadataOnly)
           : null;
         const finish = () => {
           const row = boundary?.row;
@@ -256,11 +251,7 @@ export class PlacementMachine {
     }
     const { search } = goal;
     const oldest = findOldestTimelineCursor(inputs.items)?.item_id ?? null;
-    const giveUp = () => {
-      if (search) effects.cancelOlder();
-      return fallback();
-    };
-    if (inputs.now - goal.waitingSince >= this.bounds.timeoutMs) return giveUp();
+    if (inputs.now - goal.waitingSince >= this.bounds.timeoutMs) return fallback();
     if (search?.requested === oldest) {
       if (inputs.loadingOlder) {
         if (!search.sawLoading) this.goal = { ...goal, search: { ...search, sawLoading: true } };
@@ -268,26 +259,21 @@ export class PlacementMachine {
       }
       // meiva:note
       // Still waiting for the page to start, or it ended without reaching further back.
-      return search.sawLoading || !inputs.hasMoreOlder ? giveUp() : false;
+      return search.sawLoading || !inputs.hasMoreOlder ? fallback() : false;
     }
     if (inputs.loadingOlder) return false;
     const pages = search?.pages ?? 0;
     const baseline = search?.baseline ?? oldest;
     const prepended = baseline === null ? 0 : Math.max(0, inputs.items.findIndex((item) => item.item_id === baseline));
     const usedForDelivery = goal.kind === "first" ? inputs.reveal.olderPages ?? 0 : 0;
-    const locator = goal.kind === "row" ? goal.place.identity.locator : undefined;
-    if (pages === 0 && oldest !== null && locator && effects.loadAround?.(locator)) {
-      this.goal = { ...goal, search: { pages: 1, requested: oldest, baseline: oldest, sawLoading: false } };
-      return false;
-    }
     const budget = pages + usedForDelivery < this.bounds.maxPages && prepended < this.bounds.maxItems;
-    if (!budget || !inputs.hasMoreOlder || !inputs.canLoadOlder || oldest === null || baseline === null) return giveUp();
+    if (!budget || !inputs.hasMoreOlder || !inputs.canLoadOlder || oldest === null || baseline === null) return fallback();
     this.goal = { ...goal, search: { pages: pages + 1, requested: oldest, baseline, sawLoading: false } };
     effects.loadOlder();
     return false;
   }
 
-  private publish(inputs: Pick<PlacementInputs, "items" | "compactBuffer" | "reveal" | "loading" | "currentEpoch">): void {
+  private publish(inputs: Pick<PlacementInputs, "items" | "reveal" | "loading">): void {
     const requestedRow = this.requested?.anchor.kind === "row" ? this.requested.anchor.row : null;
     const next: PlacementSnapshot = {
       visible: this.goal.kind === "placed",

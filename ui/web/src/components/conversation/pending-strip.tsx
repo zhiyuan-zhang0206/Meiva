@@ -6,9 +6,8 @@ import { useTranslations } from "next-intl";
 
 import { QuotePreview } from "./quote-preview";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { assetUrl } from "@/lib/transport/api";
 import { FLEX, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
-import type { ChatQuote, DeliveredUploadStatus, PendingChatMessage } from "@/lib/contracts/types";
+import type { ChatQuote, PendingChatMessage } from "@/lib/contracts/types";
 import { useHostFileUrl } from "@/lib/context/host-file-url";
 import { cn, formatFileSize, isRasterImageType } from "@/lib/format/utils";
 
@@ -70,20 +69,17 @@ function PendingRow({
 
 export function PendingStrip({
   items,
-  deliveringBatch = null,
   maxWidthCss,
   host,
 }: {
   items: readonly PendingChatMessage[];
   host?: AttachmentReader;
-  deliveringBatch?: DeliveredUploadStatus | null;
   maxWidthCss?: string;
 }) {
   const t = useTranslations("pendingStrip");
   const queued = userPending(items);
-  const showDelivering = deliveringBatch?.state === "pending";
   const hostPrefix = host && `host-attachment:${host.agent}:${host.generation}:`;
-  const totalCount = queued.length + (showDelivering ? 1 : 0);
+  const totalCount = queued.length;
   if (totalCount === 0) return null;
   // meiva:note
   // The strip floats in the blank space between the last row and the composer (the timeline's
@@ -103,28 +99,6 @@ export function PendingStrip({
         </div>
         <ScrollArea className="mt-0.5" viewportClassName="max-h-36">
         <ul className="space-y-1.5">
-          {showDelivering ? (
-            <PendingRow testId="pending-delivering-batch" quote={deliveringBatch.quote}>
-              <span className="truncate">
-                {deliveringBatch.message_text ||
-                  t("delivering", { count: deliveringBatch.files.length })}
-              </span>
-              <span className={cn("shrink-0 gap-1", FLEX)}>
-                {deliveringBatch.files.map((f) => (
-                  <span
-                    key={f.staged_id}
-                    className={cn(
-                      "items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px]",
-                      FLEX,
-                    )}
-                  >
-                    <FileText className="size-3 shrink-0" />
-                    <span className="max-w-28 truncate">{f.name}</span>
-                  </span>
-                ))}
-              </span>
-            </PendingRow>
-          ) : null}
           {queued.map((it, index) => {
             const prevHasFiles = index > 0 && Boolean(queued[index - 1]?.files?.length);
             const hostImages = hostPrefix ? (it.files ?? []).filter((file) =>
@@ -132,9 +106,8 @@ export function PendingStrip({
               file.size <= 8 * 1024 * 1024,
             ) : [];
             const hideText =
-              ((Boolean(it.images?.length) || hostImages.length > 0) && it.content === "[image]") ||
-              ((Boolean(it.files?.length) || prevHasFiles) && it.content === "[files]") ||
-              (it.source === "system:upload" && Boolean(it.files?.length));
+              (hostImages.length > 0 && it.content === "[image]") ||
+              ((Boolean(it.files?.length) || prevHasFiles) && it.content === "[files]");
             return (
               <PendingRow key={it.id} quote={it.quote}>
                 {hideText ? null : <span className="truncate">{it.content}</span>}
@@ -162,21 +135,6 @@ export function PendingStrip({
                   <span className={cn("shrink-0 gap-1", FLEX)}>
                     {hostImages.map((file) => (
                       <PendingHostImage key={file.url} host={host} id={file.url.slice(hostPrefix.length)} alt={t("imageAlt")} />
-                    ))}
-                  </span>
-                ) : null}
-                {it.images?.length ? (
-                  <span className={cn("shrink-0 gap-1", FLEX)}>
-                    {it.images.map((src, idx) => (
-                      <picture key={`${idx}:${src}`}>
-                        <img
-                          src={assetUrl(src)}
-                          alt={t("imageAlt")}
-                          crossOrigin="use-credentials"
-                          loading="lazy"
-                          className="h-10 w-10 rounded border border-border object-cover"
-                        />
-                      </picture>
                     ))}
                   </span>
                 ) : null}

@@ -1,30 +1,22 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BAR_DIVIDER_CLASS } from "@/lib/layout/layout";
 import { LiveChatViewProvider } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
-import { transport } from "@/test-support/fake-api";
 
 import {
   handlers,
   installMenuPolyfills,
-  makeAgent,
   NARROW_MEDIA,
-  openRowMenu,
-  queryRow,
   resetSidebarTestState,
-  rowButton,
-  rowItem,
   state,
-  treeGuideDepths,
   wrap,
 } from "./sidebar-test-mock";
 
 // meiva:note
-// Every input arrives as a value and no module is replaced: the roster through props, preferences
-// through the settings cache, the drawer/search selection through the store, the viewport through
-// the fake browser, and the route change through the navigation value the harness hands in.
+// Every input arrives as a value and no module is replaced: the roster through props, the
+// drawer/search selection through the store, and the viewport through the fake browser.
 // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
 
 import { AgentSidebar } from "./index";
@@ -33,23 +25,20 @@ beforeAll(installMenuPolyfills);
 afterEach(cleanup);
 beforeEach(resetSidebarTestState);
 
-it("selects an authorized live row by UUID without a legacy row mutation", () => {
+it("selects an authorized live row by UUID", () => {
   const agent = "0190a000-0000-7000-8000-000000000001";
-  wrap(<AgentSidebar {...handlers} agents={[makeAgent({ agent_id: 12 })]} liveAgents={[{ agent, label: "Live test agent" }]} />);
+  wrap(<AgentSidebar {...handlers} liveAgents={[{ agent, label: "Live test agent" }]} />);
 
   const liveRow = screen.getByRole("button", { name: "Live test agent" });
   fireEvent.click(liveRow);
   expect(useStore.getState().activeId).toBe(agent);
   expect(liveRow.getAttribute("aria-current")).toBe("true");
-
-  fireEvent.click(screen.getByRole("button", { name: "#12" }));
-  expect(useStore.getState().activeId).toBe(12);
-  expect(liveRow.hasAttribute("aria-current")).toBe(false);
+  expect(useStore.getState().mobileSidebarOpen).toBe(false);
 });
 
 it("keeps the signed numeric bookmark when selecting a live-only sidebar row", () => {
   const agent = "0190a000-0000-7000-8000-000000000001";
-  wrap(<AgentSidebar {...handlers} agents={[]} liveAgents={[{ agent, alias: "2697" }]} />);
+  wrap(<AgentSidebar {...handlers} liveAgents={[{ agent, alias: "2697" }]} />);
 
   const liveRow = screen.getByRole("button", { name: "#2101" });
   fireEvent.click(liveRow);
@@ -60,7 +49,7 @@ it("keeps the signed numeric bookmark when selecting a live-only sidebar row", (
 it("routes the Shell, Bot count and Clock to their Inspector sections", () => {
   const agent = "0190a000-0000-7000-8000-000000000001";
   const inspect = vi.fn();
-  wrap(<AgentSidebar {...handlers} agents={[]} onInspectLiveActivity={inspect} liveAgents={[{
+  wrap(<AgentSidebar {...handlers} onInspectLiveActivity={inspect} liveAgents={[{
     agent, alias: "405", active_shells_count: 1, active_workers_count: 2,
     active_schedules: [{
       id: 17, external_id: null, source: "platform", name: "Planning", status: "scheduled",
@@ -86,7 +75,7 @@ it("shows the working ring on running live sidebar rows and removes it when idle
   const { container, rerender } = wrap(
     <AgentSidebar
       {...handlers}
-      agents={[]}
+
       liveAgents={[
         { agent: runningAgent, alias: "405", label: "Coordinator", status: "running" },
         { agent: idleAgent, alias: "406", label: "Idle worker", status: "idling" },
@@ -100,7 +89,7 @@ it("shows the working ring on running live sidebar rows and removes it when idle
   rerender(
     <AgentSidebar
       {...handlers}
-      agents={[]}
+
       liveAgents={[
         { agent: runningAgent, alias: "405", label: "Coordinator", status: "idling" },
         { agent: idleAgent, alias: "406", label: "Idle worker", status: "idling" },
@@ -121,8 +110,7 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
     { agent: "0190a000-0000-7000-8000-000000000005", alias: "47", parent_alias: "12", ancestors: [{ alias: "12" }] },
   ] as const;
   const { container } = wrap(
-    <AgentSidebar {...handlers} agents={[]} liveAgents={roster} onInspectLiveActivity={vi.fn()} />,
-    {},
+    <AgentSidebar {...handlers} liveAgents={roster} onInspectLiveActivity={vi.fn()} />,
     mobile ? { media: NARROW_MEDIA, mobileSidebarOpen: true } : {},
   );
   const parent = container.querySelector('li[data-live-agent-alias="228"]');
@@ -143,7 +131,6 @@ it.each([false, true])("groups authorized agents by parent and sorts each branch
   fireEvent.click(screen.getByTestId("search-overlay-backdrop"));
   fireEvent.click(screen.getByRole("button", { name: "#305 · Studio" }));
   expect(useStore.getState().activeId).toBe(405);
-  expect(transport.listAgents).not.toHaveBeenCalled();
 });
 
 it("shows live unread state and can unhide a parent without losing its visible child", async () => {
@@ -160,7 +147,7 @@ it("shows live unread state and can unhide a parent without losing its visible c
   const updateView = vi.fn().mockResolvedValue(undefined);
   const { container } = wrap(
     <LiveChatViewProvider value={{ agents: roster, updateView, loading: false }}>
-      <AgentSidebar {...handlers} agents={[]} liveAgents={roster} />
+      <AgentSidebar {...handlers} liveAgents={roster} />
     </LiveChatViewProvider>,
   );
 
@@ -189,9 +176,8 @@ it("allows immediate repeated optimistic context-menu actions and clears manual 
 
   wrap(
     <LiveChatViewProvider value={{ agents: roster, updateView, loading: false }}>
-      <AgentSidebar {...handlers} agents={[]} liveAgents={roster} />
+      <AgentSidebar {...handlers} liveAgents={roster} />
     </LiveChatViewProvider>,
-    {},
     { activeId: 2697 },
   );
 
@@ -222,7 +208,7 @@ it("counts only active hidden subagents in live sidebar fallback badge to match 
   wrap(
     <AgentSidebar
       {...handlers}
-      agents={[]}
+
       onInspectLiveActivity={inspect}
       liveAgents={[{
         agent,
@@ -278,7 +264,7 @@ it("omits External badge while rendering unread bar, search row, and hover metad
       },
     ] as const;
 
-    const { container } = wrap(<AgentSidebar {...handlers} agents={[]} liveAgents={roster} />);
+    const { container } = wrap(<AgentSidebar {...handlers} liveAgents={roster} />);
     const extRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="9001"]')!;
     const clusterRow = container.querySelector<HTMLElement>('li[data-live-agent-alias="405"]')!;
 
@@ -328,7 +314,7 @@ it("renders distinct agents sharing an alias side by side and avoids ambiguous p
     },
   ] as const;
 
-  const { container } = wrap(<AgentSidebar {...handlers} agents={[]} liveAgents={roster} />);
+  const { container } = wrap(<AgentSidebar {...handlers} liveAgents={roster} />);
   const rows = container.querySelectorAll('li[data-live-agent-alias="1"]');
   expect(rows).toHaveLength(2);
   expect(screen.getByRole("button", { name: "#1 · Cluster Lead" })).toBeTruthy();
@@ -342,40 +328,16 @@ it("renders distinct agents sharing an alias side by side and avoids ambiguous p
   expect(within(grandparentRow as HTMLElement).getByRole("button", { name: "#3 · Child via ancestor" })).toBeTruthy();
 });
 
-describe("DesktopSidebar collapse/expand", () => {
-  it("collapsed=true → the sidebar renders nothing at all", () => {
-    state.sidebarCollapsed = true;
-    state.pendingSpawnCount = 1;
-    state.agents = [
-      makeAgent({ agent_id: 1, status: "idling" }),
-      makeAgent({ agent_id: 2, status: "running" }),
-    ];
-    const { container } = wrap(<AgentSidebar {...handlers} />);
-    expect(container.querySelector("aside")).toBeNull();
-    expect(screen.queryByLabelText("Expand sidebar")).toBeNull();
-    expect(screen.queryByText("#1")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
-    expect(container.querySelectorAll(".animate-spin").length).toBe(0);
-    expect(container.querySelectorAll(".animate-pulse").length).toBe(0);
-  });
+const ROW = [{ agent: "0190a000-0000-7000-8000-000000000011", alias: "11" }] as const;
 
-  it("collapsed=false → the collapse control sits on the sidebar's own edge", async () => {
-    wrap(<AgentSidebar {...handlers} />);
-    expect(screen.getByText("Meiva")).toBeTruthy();
-    fireEvent.click(screen.getByLabelText("Hide sidebar"));
-    await waitFor(() =>
-      expect(transport.putSetting).toHaveBeenCalledWith("display.sidebar_collapsed", true),
-    );
-    expect(screen.queryByLabelText("Drag to resize width")).toBeNull();
-  });
-
+describe("DesktopSidebar", () => {
   it("leaves the vertical separator to the owning layout handle", () => {
-    wrap(<AgentSidebar {...handlers} />);
+    wrap(<AgentSidebar {...handlers} liveAgents={[]} />);
     expect(screen.getByText("Meiva").closest("aside")?.className).not.toContain("border-r");
   });
 
   it("insets the expanded title divider", () => {
-    wrap(<AgentSidebar {...handlers} />);
+    wrap(<AgentSidebar {...handlers} liveAgents={[]} />);
     const header = screen.getByText("Meiva").closest("header");
     for (const dividerClass of BAR_DIVIDER_CLASS.split(" ")) {
       expect(header?.className).toContain(dividerClass);
@@ -384,36 +346,21 @@ describe("DesktopSidebar collapse/expand", () => {
     expect(header?.className).not.toContain("border-b");
   });
 
-  it("expanded sidebar aside clips horizontal overflow (overflow-x-hidden backstop)", () => {
-    wrap(<AgentSidebar {...handlers} />);
+  it("aside clips horizontal overflow (overflow-x-hidden backstop)", () => {
+    wrap(<AgentSidebar {...handlers} liveAgents={[]} />);
     const aside = screen.getByText("Meiva").closest("aside");
     expect(aside?.className).toContain("overflow-x-hidden");
   });
 
-  it("expanded sidebar aside is a flex column (an earlier Task regression: R4-PR3 dropped display:flex, so the agent-list ScrollArea stopped bounding and the whole aside — header/bars/fixed footer — scrolled together)", () => {
-    wrap(<AgentSidebar {...handlers} />);
+  it("aside is a flex column (without display:flex the agent-list ScrollArea stops bounding and the whole aside — header/bars/fixed footer — scrolls together)", () => {
+    wrap(<AgentSidebar {...handlers} liveAgents={[]} />);
     const aside = screen.getByText("Meiva").closest("aside");
     expect(aside?.className).toContain("flex");
     expect(aside?.className).toContain("flex-col");
   });
 
-  it("header + opens the real create form, and its Spawn button calls onSpawn", async () => {
-    wrap(<AgentSidebar {...handlers} />);
-    expect(transport.getSystemStatus).toHaveBeenCalled();
-    expect(transport.refreshHarnessAvailability).not.toHaveBeenCalled();
-    // meiva:note
-    // Two steps on purpose: the + only reveals the form (machine / model /
-    // effort / harness), and the form's own Spawn button is what spawns.
-    // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
-    fireEvent.click(screen.getByTestId("sidebar-create"));
-    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Create" });
-    await waitFor(() => expect(spawn.disabled).toBe(false));
-    fireEvent.click(spawn);
-    await waitFor(() => expect(handlers.onSpawn).toHaveBeenCalled());
-  });
-
-  it("expanded desktop sidebar fills the resizable panel frame", () => {
-    const { container } = wrap(<AgentSidebar {...handlers} />);
+  it("fills the resizable panel frame", () => {
+    const { container } = wrap(<AgentSidebar {...handlers} liveAgents={[]} />);
     const aside = container.querySelector<HTMLElement>("aside")!;
     expect(aside).toBeTruthy();
     expect(aside.className).toContain("w-full");
@@ -426,7 +373,7 @@ describe("DesktopSidebar collapse/expand", () => {
     const attachTitlebar = vi.fn(() => detach);
     hostWindow.__MEIVA_APP__ = { attachTitlebar };
     try {
-      const { unmount } = wrap(<AgentSidebar {...handlers} />);
+      const { unmount } = wrap(<AgentSidebar {...handlers} liveAgents={[]} />);
       const header = screen.getByText("Meiva").closest("header")!;
       expect(attachTitlebar).toHaveBeenCalledWith(header);
       expect(header.hasAttribute("data-window-sidebar-header")).toBe(true);
@@ -444,176 +391,45 @@ describe("MobileSidebar open/close", () => {
   });
 
   it("mobileOpen=false → not rendered (null)", () => {
-    wrap(<AgentSidebar {...handlers} />);
+    wrap(<AgentSidebar {...handlers} liveAgents={ROW} />);
     expect(screen.queryByLabelText("Close sidebar")).toBeNull();
   });
 
   it("mobileOpen=true → renders overlay + close button", () => {
     state.mobileSidebarOpen = true;
-    wrap(<AgentSidebar {...handlers} />);
+    wrap(<AgentSidebar {...handlers} liveAgents={ROW} />);
     expect(screen.getByLabelText("Close sidebar")).toBeTruthy();
   });
 
   it("click close X → setMobileSidebarOpen(false)", () => {
     state.mobileSidebarOpen = true;
-    wrap(<AgentSidebar {...handlers} />);
+    wrap(<AgentSidebar {...handlers} liveAgents={ROW} />);
     fireEvent.click(screen.getByLabelText("Close sidebar"));
     expect(useStore.getState().mobileSidebarOpen).toBe(false);
   });
 
-  it("drawer body renders the roster as real rows", () => {
+  it("drawer renders the roster and closes after a row is picked", () => {
     state.mobileSidebarOpen = true;
-    state.agents = [makeAgent({ agent_id: 11 })];
-    wrap(<AgentSidebar {...handlers} />);
-    expect(queryRow(11)).toBeTruthy();
-    expect(rowItem(11).querySelector("button")).toBe(rowButton(11));
-    expect(screen.getAllByRole("listitem")).toHaveLength(1);
-  });
-
-  it("drawer header keeps create and search", async () => {
-    state.mobileSidebarOpen = true;
-    state.agents = [makeAgent({ agent_id: 1 })];
-    wrap(<AgentSidebar {...handlers} />);
-    expect(screen.queryByRole("button", { name: "Show all agents" })).toBeNull();
+    wrap(<AgentSidebar {...handlers} liveAgents={ROW} />);
     expect(screen.getByRole("button", { name: "Search agents" })).toBeTruthy();
-    fireEvent.click(screen.getByTestId("sidebar-create"));
-    const spawn = screen.getByRole<HTMLButtonElement>("button", { name: "Create" });
-    await waitFor(() => expect(spawn.disabled).toBe(false));
-    fireEvent.click(spawn);
-    await waitFor(() => expect(handlers.onSpawn).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "#11" }));
+    expect(useStore.getState().activeId).toBe(11);
+    expect(useStore.getState().mobileSidebarOpen).toBe(false);
   });
 });
 
-describe("SidebarBody empty / tree / spawning placeholder", () => {
-  it("agents empty + no pending → empty state (no list items)", () => {
-    wrap(<AgentSidebar {...handlers} />);
+describe("SidebarBody empty / loading", () => {
+  it("empty roster → the body says so and renders no list items", async () => {
+    wrap(<AgentSidebar {...handlers} liveAgents={[]} />);
+    expect(await screen.findByText(/No visible agents/)).toBeTruthy();
     expect(screen.queryAllByRole("listitem")).toHaveLength(0);
   });
 
-  it("empty roster → the body says so and offers a full-width create button", async () => {
-    wrap(<AgentSidebar {...handlers} />);
-    expect(await screen.findByText(/No visible agents/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /hidden agents/i }));
-    expect(useStore.getState().settingsModal).toEqual({
-      open: true,
-      anchor: "display-sidebar",
-      scheduleId: null,
-    });
-    // meiva:note
-    // The CTA opens the same form as the header's +.
-    // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
-    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
-    fireEvent.click(screen.getByTestId("sidebar-create-cta"));
-    expect(await screen.findByRole("button", { name: "Create" })).toBeTruthy();
-  });
-
-  it("the list body carries no spawn bar and no display toolbar", () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    wrap(<AgentSidebar {...handlers} />);
-    expect(screen.queryByRole("button", { name: "Create" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Show hidden agents" })).toBeNull();
-    expect(screen.queryByText("Tree")).toBeNull();
-  });
-
-  it("agents non-empty → renders tree (one row per agent)", () => {
-    state.agents = [
-      makeAgent({ agent_id: 1, label: "first" }),
-      makeAgent({ agent_id: 2, label: "second" }),
-    ];
-    wrap(<AgentSidebar {...handlers} />);
-    expect(rowButton(1).textContent).toContain("#1 · first");
-    expect(rowButton(2).textContent).toContain("#2 · second");
-  });
-
-  it("tree mode + roster still loading with live rows present → one spinner, no tree rows (no hierarchy flip)", () => {
+  it("roster still loading with no rows → one spinner", () => {
     state.isLoading = true;
-    state.agents = [
-      makeAgent({ agent_id: 1, label: "first" }),
-      makeAgent({ agent_id: 2, label: "second" }),
-    ];
-    const { container } = wrap(<AgentSidebar {...handlers} />);
+    const { container } = wrap(<AgentSidebar {...handlers} liveAgents={[]} />);
     expect(screen.getByRole("status", { name: "Loading agents…" })).toBeTruthy();
     expect(screen.queryByText("Loading agents…")).toBeNull();
     expect(container.querySelectorAll(".animate-pulse")).toHaveLength(0);
-    expect(screen.queryByText(/#1 · first/)).toBeNull();
-    expect(screen.queryByText(/#2 · second/)).toBeNull();
-  });
-
-  it("pendingSpawnCount=2 → renders 2 SpawningRows, quiet by default (no motion)", () => {
-    state.pendingSpawnCount = 2;
-    wrap(<AgentSidebar {...handlers} />);
-    const placeholders = screen.getAllByTestId("spawning-row");
-    expect(placeholders).toHaveLength(2);
-    for (const row of placeholders) {
-      expect(row.querySelector(".animate-spin, .animate-pulse")).toBeNull();
-    }
-  });
-
-  it("has pending → activeId masked to null, real rows lose active highlight", () => {
-    state.agents = [makeAgent({ agent_id: 5 })];
-    state.activeId = 5;
-    state.pendingSpawnCount = 1;
-    wrap(<AgentSidebar {...handlers} />);
-    expect(Boolean(rowButton(5).closest(".agent-row-pill-active"))).toBe(false);
-  });
-
-  it("no pending + activeId=5 → the row carries the active highlight", () => {
-    state.agents = [makeAgent({ agent_id: 5 })];
-    state.activeId = 5;
-    wrap(<AgentSidebar {...handlers} />);
-    expect(Boolean(rowButton(5).closest(".agent-row-pill-active"))).toBe(true);
-  });
-
-  it("agent in pendingActions → the row shows its restarting spinner", () => {
-    state.agents = [makeAgent({ agent_id: 7 })];
-    state.pendingActions = { 7: "restarting" };
-    wrap(<AgentSidebar {...handlers} />);
-    const spinner = rowItem(7).querySelector(".animate-spin");
-    expect(spinner).not.toBeNull();
-    expect(spinner?.getAttribute("class")).toContain("text-muted-foreground");
-  });
-});
-
-describe("tree nesting", () => {
-  it("fork child nests under its source in the tree", () => {
-    state.agents = [
-      makeAgent({ agent_id: 1, spawner: "user" }),
-      makeAgent({ agent_id: 2, spawner: "user", fork_source_agent_id: 1 }),
-    ];
-    wrap(<AgentSidebar {...handlers} />);
-    expect(treeGuideDepths(1)).toEqual([]);
-    expect(treeGuideDepths(2)).toEqual([0]);
-  });
-});
-
-describe("handleSelect and lifecycle forwarding", () => {
-  it("click row → activeId lands in the store and the drawer closes", () => {
-    state.agents = [makeAgent({ agent_id: 3 })];
-    wrap(<AgentSidebar {...handlers} />);
-    fireEvent.click(rowButton(3));
-    expect(useStore.getState().activeId).toBe(3);
-    expect(useStore.getState().mobileSidebarOpen).toBe(false);
-  });
-
-  it("row menu Restart fires one click with the fixed message → onRestart, and Fork → onFork with no prompt", async () => {
-    state.agents = [makeAgent({ agent_id: 4 })];
-    wrap(<AgentSidebar {...handlers} />);
-    openRowMenu(4);
-    fireEvent.click(await screen.findByText("Restart"));
-    expect(handlers.onRestart).toHaveBeenCalledWith(4, "Restarted from the web console.");
-    openRowMenu(4);
-    fireEvent.click(await screen.findByText("Fork"));
-    expect(handlers.onFork).toHaveBeenCalledWith(4, undefined);
-  });
-
-  it("rename in place → transport.patchAgentLabel(id, label) called", async () => {
-    state.agents = [makeAgent({ agent_id: 9 })];
-    const { container } = wrap(<AgentSidebar {...handlers} />);
-    expect(container.querySelector("ul")?.classList.contains("px-1.5")).toBe(true);
-    fireEvent.doubleClick(screen.getByText("#9"));
-    const field = screen.getByLabelText("Rename agent 9");
-    fireEvent.change(field, { target: { value: "new-label" } });
-    fireEvent.keyDown(field, { key: "Enter" });
-    await waitFor(() => expect(transport.patchAgentLabel).toHaveBeenCalledWith(9, "new-label"));
   });
 });

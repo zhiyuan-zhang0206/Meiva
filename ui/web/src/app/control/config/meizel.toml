@@ -1,4 +1,0 @@
-exports = ["config-panel.tsx"]
-
-[uses]
-"config-panel.test.tsx" = ["config-panel.tsx"]

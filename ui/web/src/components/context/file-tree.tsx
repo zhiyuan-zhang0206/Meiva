@@ -8,17 +8,19 @@ import { useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
-import { sameFile, useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
-import { useApi } from "@/lib/transport/transport-context";
 import type { HostWorkspace } from "@/lib/transport/frozen-chat/live";
 
 // meiva:note
 // One folder of the tree, read when it is first opened. Entries come back folders first.
-type TreeScope =
-  | { kind: "hosted"; agentId: number; workspaceAgentId: number }
-  | { kind: "host"; key: string; workspace: HostWorkspace; visible: boolean; selected?: string; choose: (path: string) => void };
+interface TreeScope {
+  key: string;
+  workspace: HostWorkspace;
+  visible: boolean;
+  selected?: string;
+  choose: (path: string) => void;
+}
 
 function TreeFolder({ scope, path, depth }: {
   scope: TreeScope;
@@ -26,15 +28,11 @@ function TreeFolder({ scope, path, depth }: {
   depth: number;
 }) {
   const t = useTranslations("toUser");
-  const client = useApi();
-  const activeFile = useWorkspaceFileStore((s) => s.activeFile);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const listing = useQuery({
-    queryKey: ["workspace-dir", scope.kind === "host" ? scope.key : scope.workspaceAgentId, path ?? ""],
-    queryFn: ({ signal }) => scope.kind === "host"
-      ? scope.workspace.list(path === undefined ? undefined : encodeFile(path), signal)
-      : client.listWorkspaceDir(scope.workspaceAgentId, path, signal),
-    enabled: scope.kind !== "host" || scope.visible,
+    queryKey: ["workspace-dir", scope.key, path ?? ""],
+    queryFn: ({ signal }) => scope.workspace.list(path === undefined ? undefined : encodeFile(path), signal),
+    enabled: scope.visible,
     staleTime: 10_000,
   });
   const indent = { paddingLeft: `${8 + depth * 12}px` };
@@ -48,12 +46,11 @@ function TreeFolder({ scope, path, depth }: {
     return <div style={indent} className="py-1 text-[11px] text-muted-foreground">{t("filesEmptyFolder")}</div>;
   }
   return (
-    <ul role={depth === 0 ? "tree" : "group"} aria-label={depth === 0 ? (scope.kind === "host" ? t("filesPath") : t("filesWorkspace", { id: scope.workspaceAgentId })) : undefined}>
+    <ul role={depth === 0 ? "tree" : "group"} aria-label={depth === 0 ? t("filesPath") : undefined}>
       {listing.data.entries.map((entry) => {
         const isDir = entry.kind === "dir";
         const expanded = open.has(entry.path);
-        const selected = !isDir && (scope.kind === "host" ? scope.selected?.split("#", 1)[0] === encodeFile(entry.path) :
-          sameFile(activeFile, { agentId: scope.agentId, machineAgentId: scope.workspaceAgentId, path: entry.path }));
+        const selected = !isDir && scope.selected?.split("#", 1)[0] === encodeFile(entry.path);
         return (
           <li key={entry.path} role="treeitem" aria-expanded={isDir ? expanded : undefined} aria-selected={selected}>
             <button
@@ -68,8 +65,7 @@ function TreeFolder({ scope, path, depth }: {
                     return next;
                   });
                 }
-                else if (scope.kind === "host") scope.choose(encodeFile(entry.path));
-                else useWorkspaceFileStore.getState().openFile({ agentId: scope.agentId, machineAgentId: scope.workspaceAgentId, path: entry.path });
+                else scope.choose(encodeFile(entry.path));
               }}
               className={cn(
                 "w-full items-center gap-1 rounded-sm py-0.5 pr-2 text-left text-[12px] hover:bg-accent/60",
@@ -110,7 +106,7 @@ export function HostFileTree({ workspace, scope, selected, choose, visible = tru
     <nav data-testid="file-tree" aria-label={t("filesPath")} className={cn("w-56 max-w-full shrink-0 border-r", MIN_H_0, FLEX, FLEX_COL)}>
       <ScrollArea className={cn(FLEX_1, MIN_H_0)}>
         <div className="py-1">
-          <TreeFolder key={scope} scope={{ kind: "host", workspace, key: scope, selected, choose, visible }} path={undefined} depth={0} />
+          <TreeFolder key={scope} scope={{ workspace, key: scope, selected, choose, visible }} path={undefined} depth={0} />
         </div>
       </ScrollArea>
     </nav>

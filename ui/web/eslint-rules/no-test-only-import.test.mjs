@@ -31,7 +31,7 @@ tester.run("no-test-only-import", rule, {
       errors: [{ messageId: "testOnly" }],
     },
     {
-      code: 'import { rig } from "@/components/inspector/inspector-test-mock";',
+      code: 'import { rig } from "@/components/timeline/view/timeline-test-mock";',
       errors: [{ messageId: "testOnly" }],
     },
     {

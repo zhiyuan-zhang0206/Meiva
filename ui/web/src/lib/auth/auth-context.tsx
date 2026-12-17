@@ -2,8 +2,7 @@
 
 // Auth context — tracks session authentication state.
 //
-// On mount, redeems a one-time login ticket from the URL fragment (if any),
-// then checks /api/auth/check. While checking, `status === "loading"`.
+// On mount, checks /api/auth/check. While checking, `status === "loading"`.
 // Once resolved, `status` is "authenticated" or "unauthenticated".
 // Call `login(password)` to authenticate; `logout()` to clear.
 
@@ -18,12 +17,19 @@ import {
 
 import { ApiError } from "../transport/api";
 import { useApi } from "../transport/transport-context";
-import {
-  notifySessionInvalid,
-  setSessionInvalidHandler,
-} from "../transport/sse-lifecycle";
 
-export { notifySessionInvalid, setSessionInvalidHandler };
+// meiva:note
+// A request that learns the session is gone (a 401 from the host) reports it here, and the
+// mounted provider ends the session: the app returns to login.
+const sessionInvalidSink: { handler: (() => void) | null } = { handler: null };
+
+function setSessionInvalidHandler(handler: (() => void) | null): void {
+  sessionInvalidSink.handler = handler;
+}
+
+export function notifySessionInvalid(): void {
+  sessionInvalidSink.handler?.();
+}
 
 type AuthStatus = "loading" | "authenticated" | "unauthenticated";
 
@@ -37,7 +43,7 @@ type LoginResult = "ok" | "invalid-credentials" | "rate-limited" | "network-erro
 
 interface AuthState {
   status: AuthStatus;
-  login: (username: string, password: string) => Promise<LoginResult>;
+  login: (password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
 }
 
@@ -71,15 +77,15 @@ export function AuthProvider({ children, onSessionEnd }: { children: ReactNode; 
   }, [client]);
 
   const login = useCallback(
-    async (username: string, password: string): Promise<LoginResult> => {
+    async (password: string): Promise<LoginResult> => {
       try {
-        await client.login(username, password);
+        await client.login(password);
         setStatus("authenticated");
         return "ok";
       } catch (e) {
-        // A well-formed 401/403 means the gateway is up and evaluated the
+        // A well-formed 401/403 means the host is up and evaluated the
         // credentials — that's the only case that's actually "wrong
-        // password". A 429 means the gateway is up but this IP is locked out
+        // password". A 429 means the host is up but this IP is locked out
         // of login attempts (rate limiter) — the credential was not even
         // evaluated, so it is a wait-and-retry situation, not a credentials
         // one. Everything else (fetch reject, timeout, 5xx, ...) means the

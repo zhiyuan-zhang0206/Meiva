@@ -4,19 +4,17 @@
 // supplies (send asks the timeline to stay with a follower, handleSend errors
 // bubble to toast, composerMode tri-state). No module is replaced.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
-import { ApiProvider, useLiveChatView, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
+import { ApiProvider, useLiveChatView, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
 import type { HttpTransport } from "@/lib/transport/transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { LAYOUT_INVARIANTS, LAYOUT_VIEWPORT_TIERS } from "@/lib/layout/layout";
-import { transport } from "@/test-support/fake-api";
-import { deferred } from "@/test-support/deferred";
+import { Composer } from "@/components/conversation/composer";
 import { useStore } from "@/lib/state/store";
-import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, hooksState, inspectorMockState, makeAgent, makeItem, resetHomePageTestState, setReplySuggestions, wrap } from "./page-test-mock";
+import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, hooksState, makeContinuation, makeItem, resetHomePageTestState, wrap } from "./page-test-mock";
 import { LiveChat } from "./live-conversation";
 
 afterEach(cleanupHomePageTest);
@@ -29,10 +27,7 @@ function liveRosterApi(roster: () => Promise<Response>, respond?: HttpTransport[
     if (respond) return respond(path, options);
     throw new Error(`Unexpected live Chat request: ${path}`);
   });
-  return createFrozenChatApi({
-    fetch, openUpload: vi.fn(), now: () => 0,
-    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
-  }, vi.fn(), () => "http://localhost:3000");
+  return createFrozenChatApi({ fetch }, vi.fn(), () => "http://localhost:3000");
 }
 
 it("automatically backs off and reloads the first live roster", async () => {
@@ -45,9 +40,7 @@ it("automatically backs off and reloads the first live roster", async () => {
 
   function SelectedChat() {
     const live = useLiveChatView();
-    const props = homePageProps();
-    return <HomePageView {...props} agents={{ ...props.agents, activeId: null, activeAgent: undefined }}
-      selectedAddress={405} liveRoster={live ?? undefined} />;
+    return <HomePageView {...homePageProps()} selectedAddress={405} liveRoster={live ?? undefined} />;
   }
   vi.useFakeTimers();
   try {
@@ -198,148 +191,53 @@ it("opens a reply file from Inspector and remembers it when toggling Inspector",
   expect(openWorkspaceFile).not.toHaveBeenCalled();
 });
 
-describe("HomePage reply suggestion", () => {
-  const agentSpoke = [
-    makeItem({ item_id: "1.0", kind: "inbound_chat", source: "user", payload: "deploy?" }),
-    makeItem({ item_id: "2.0", kind: "agent_chat", payload: "Deploy now?" }),
-  ];
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    setReplySuggestions({ suggestions: ["Yes, go ahead.", "Not yet."], reason: null });
-    hooksState.activeId = 5;
-    hooksState.agents = [makeAgent({ agent_id: 5, status: "idling" })];
-    hooksState.timelineItems = agentSpoke;
-    hooksState.settings = { "display.timeline_width_px": 768, "behavior.replySuggestions": true };
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-  // meiva:note
-  // The reply is settled by hand: the debounce firing is a counted fact (`toHaveBeenCalled`),
-  // and the answer lands inside `act`. No `waitFor`, so a loaded machine cannot turn this into
-  // a failure, and no longer timeout can hide a regression.
-  it("hands the drafted reply to the composer after the quiet period", async () => {
-    const reply = deferred<{ suggestions: string[]; reason: string | null }>();
-    transport.getReplySuggestion.mockImplementation(() => reply.promise);
-    wrap(<HomePage />);
-    expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("");
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    // meiva:note
-    // The quiet period ended and the request went out for this agent, carrying a signal.
-    expect(transport.getReplySuggestion).toHaveBeenCalledTimes(1);
-    expect(transport.getReplySuggestion.mock.calls[0][0]).toBe(5);
-    expect(transport.getReplySuggestion.mock.calls[0][1]).toBeInstanceOf(AbortSignal);
-    await act(async () => {
-      reply.resolve({ suggestions: ["Yes, go ahead.", "Not yet."], reason: null });
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(screen.getByTestId("composer").getAttribute("data-suggestion")).toBe("Yes, go ahead.|Not yet.");
-  });
-  it("uses the independent suggestion service for an idle agent", async () => {
-    wrap(<HomePage />);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-    expect(transport.getReplySuggestion).toHaveBeenCalled();
-  });
-  it("never asks while the agent is running", async () => {
-    hooksState.agents = [makeAgent({ agent_id: 5, status: "running" })];
-    wrap(<HomePage />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(transport.getReplySuggestion).not.toHaveBeenCalled();
-  });
-  it("never asks while the turn signal is active", async () => {
-    hooksState.turnActive = true;
-    wrap(<HomePage />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(transport.getReplySuggestion).not.toHaveBeenCalled();
-  });
-  it("never asks when the user turned the setting off", async () => {
-    hooksState.settings = { "display.timeline_width_px": 768, "behavior.replySuggestions": false };
-    wrap(<HomePage />);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(transport.getReplySuggestion).not.toHaveBeenCalled();
-  });
-});
-
 describe("HomePage top-level render", () => {
-  it("keeps a cold checkpoint failure visible with manual Retry until a successful read", () => {
-    hooksState.activeId = 42;
-    hooksState.agents = [makeAgent({ agent_id: 42 })];
-    hooksState.timelineError = new Error("Checkpoint history unavailable for an agent");
-    const view = wrap(<HomePage />);
-    expect(screen.getByRole("alert").textContent).toContain("Could not load this conversation.");
-    expect(screen.getByRole("alert").textContent).toContain("Checkpoint history unavailable for an agent");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(hooksState.retryTimeline).toHaveBeenCalledOnce();
-    hooksState.timelineError = null;
-    hooksState.timelineItems = [makeItem({ item_id: "0.1", kind: "agent_chat", payload: "read restored" })];
-    view.rerender(
-      <WallClockProvider wallNow={() => Date.now()}>
-        <QueryClientProvider client={new QueryClient()}><HomePage /></QueryClientProvider>
-      </WallClockProvider>,
-    );
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByTestId("timeline").getAttribute("data-item-count")).toBe("1");
-  });
-  it("silently retains loaded history during background refresh errors without showing error banner", () => {
-    hooksState.activeId = 42;
-    hooksState.agents = [makeAgent({ agent_id: 42 })];
-    hooksState.timelineItems = [makeItem({ item_id: "0.1", kind: "agent_chat", payload: "retained history" })];
-    hooksState.timelineError = new Error("Checkpoint history unavailable for an agent");
-    hooksState.timelineFetching = true;
-    wrap(<HomePage />);
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByTestId("timeline").getAttribute("data-item-count")).toBe("1");
-  });
-  it("activeId=null → composer 'disabled' + label '…'", () => {
+  it("no selection → composer 'disabled' + label '…'", () => {
     wrap(<HomePage />);
     expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("disabled");
     expect(screen.getByTestId("header-bar").getAttribute("data-label")).toBe("…");
   });
-  it("activeId not null + agent in list → label contains #N + label (status moved to the inspector, an earlier task)", () => {
-    hooksState.activeId = 5;
-    hooksState.agents = [
-      makeAgent({ agent_id: 5, label: "research", status: "idling" }),
-    ];
-    wrap(<HomePage />);
-    const label = screen.getByTestId("header-bar").getAttribute("data-label");
-    expect(label).toContain("Agent #5");
-    expect(label).toContain("research");
-    expect(label).not.toContain("Idling");
-    // meiva:note
-    // The harness belongs to the inspector's Liveness section, not to the title bar:
-    // naming it there was information the reader never acts on (user 2026-10-21).
-    // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
-    expect(label).not.toContain("Meiva");
-  });
-  it("keeps the agent label while Inspector mode is on", () => {
+  it("names the resumed conversation in the bar and keeps the label while Inspector mode is on", () => {
     // meiva:note
     // Inspector changes what the right column shows, not which conversation the
     // reader is in: a bar titled "Inspector" made the agent behind it disappear
 
     // meiva:link ui/web/src/docs/frontend-components/home-shell-chrome/home-shell-chrome.md
-    hooksState.activeId = 5;
-    hooksState.isLarge = true;
-    hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.contextPanelOpen = true;
-    hooksState.agents = [makeAgent({ agent_id: 5, label: "research", status: "idling" })];
-    wrap(<HomePage />);
+    const continuation = makeContinuation({ label: "an agent · research", inspector: { node: "fixture-node", harness: "claude_code" } });
+    wrap(<HomePage selectedAddress={405} continuation={continuation} contextPanel={{ open: true, setOpen: vi.fn() }} />);
     const label = screen.getByTestId("header-bar").getAttribute("data-label");
-    expect(label).toContain("Agent #5");
+    expect(label).toBe("an agent · research");
     expect(label).not.toContain("Inspector");
   });
-  it("toast is NOT rendered by the page (the renderer moved to the root ToastHost in Providers, an earlier Task)", () => {
-    hooksState.toast = "Save failed: 500";
-    wrap(<HomePage />);
-    expect(screen.queryByText("Save failed: 500")).toBeNull();
+  it("derives the composer mode and the timeline's turn signal from the conversation", () => {
+    const view = wrap(<HomePage selectedAddress={405} continuation={makeContinuation()} />);
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("idle");
+    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("0");
+    view.rerender(<HomePage selectedAddress={405} continuation={makeContinuation({ hasActiveWork: true, canStop: true })} />);
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("busy");
+    expect(screen.getByTestId("timeline").getAttribute("data-turn-active")).toBe("1");
+    view.rerender(<HomePage selectedAddress={405} continuation={makeContinuation({ canSend: false })} />);
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("disabled");
+  });
+  it("ignores a continuation for another address than the selected one", () => {
+    wrap(<HomePage selectedAddress={406} continuation={makeContinuation()} />);
+    expect(screen.getByTestId("composer").getAttribute("data-mode")).toBe("disabled");
+    expect(screen.getByTestId("header-bar").getAttribute("data-label")).toBe("406");
+    expect(screen.getByRole("status").textContent).toBe("This conversation is unavailable.");
+  });
+  it("sends the composer's text verbatim, commands included, as one message", () => {
+    const submit = vi.fn().mockResolvedValue(true);
+    wrap(<HomePage selectedAddress={405} continuation={makeContinuation({ submit })} />);
+    fireEvent.click(screen.getByTestId("composer-send-multi"));
+    fireEvent.click(screen.getByTestId("composer-send-plain"));
+    expect(submit.mock.calls).toEqual([
+      ["/compact /update", [], "test-client-message-id", undefined],
+      ["plain text", [], "test-client-message-id", undefined],
+    ]);
+  });
+  it("offers the first-message composer for an empty conversation", () => {
+    wrap(<HomePage selectedAddress={405} continuation={makeContinuation()} Composer={Composer} />);
+    expect(screen.getByPlaceholderText("Send the first message")).toBeTruthy();
   });
 
   it("timeline surface is full-bleed; content column capped and centered", () => {
@@ -364,8 +262,7 @@ describe("HomePage top-level render", () => {
     // Timeline renders inside the surface, not in a capped column.
     expect(surface.contains(screen.getByTestId("timeline"))).toBe(true);
     // Timeline content column: capped + centered inside the scroll viewport.
-    const timeline = screen.getByTestId("timeline");
-    expect(timeline.style.maxWidth).toBe("768px");
+    expect(screen.getByTestId("timeline").style.maxWidth).toBe("800px");
     // Floating bars sit on top of the surface as direct children (their
     // absolute + backdrop-blur classes are asserted in header-bar.test.tsx).
     const header = screen.getByTestId("header-bar");
@@ -396,15 +293,9 @@ describe("HomePage top-level render", () => {
     // shared checklist cannot drift.
     expect(LAYOUT_VIEWPORT_TIERS).toEqual([320, 390, 768]);
   });
-  it("content column maxWidth follows display.timeline_width_px", () => {
-    hooksState.settings = { "display.timeline_width_px": 960 };
-    wrap(<HomePage />);
-    expect(screen.getByTestId("timeline").style.maxWidth).toBe("960px");
-  });
 
-  it("narrow viewport → content column full-width (no maxWidth, setting ignored)", () => {
+  it("narrow viewport → content column full-width (no maxWidth)", () => {
     hooksState.isDesktop = false;
-    hooksState.settings = { "display.timeline_width_px": 512 };
     wrap(<HomePage />);
     expect(screen.getByTestId("timeline").style.maxWidth).toBe("");
     expect(screen.getByTestId("composer").getAttribute("data-max-width")).toBe("undefined");
@@ -414,12 +305,9 @@ describe("HomePage top-level render", () => {
   });
   it("desktop viewport → content column keeps the pixel cap", () => {
     hooksState.isDesktop = true;
-    hooksState.settings = { "display.timeline_width_px": 960 };
     wrap(<HomePage />);
-    expect(screen.getByTestId("timeline").style.maxWidth).toBe("960px");
-    expect(screen.getByTestId("composer").getAttribute("data-max-width")).toBe(
-      "960px",
-    );
+    expect(screen.getByTestId("timeline").style.maxWidth).toBe("800px");
+    expect(screen.getByTestId("composer").getAttribute("data-max-width")).toBe("800px");
   });
 
   // meiva:note
@@ -428,136 +316,35 @@ describe("HomePage top-level render", () => {
   // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
   it("starts with the mobile right panel closed", () => {
     hooksState.isLarge = false;
-    hooksState.activeId = 5;
-    hooksState.agents = [makeAgent({ agent_id: 5 })];
-    wrap(<HomePage />);
-    expect(screen.queryByTestId("inspector-panel")).toBeNull();
-    expect(hooksState.inspectorSetOpen).not.toHaveBeenCalled();
+    const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
+    wrap(<HomePage selectedAddress={405} continuation={continuation} />);
+    expect(screen.queryByRole("complementary", { name: "To user" })).toBeNull();
   });
-  it("renders an open inspector beside HomeContent in the desktop resizable group", async () => {
-    hooksState.activeId = 5;
-    hooksState.agents = [makeAgent({ agent_id: 5 })];
-    hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.contextPanelOpen = true;
-    wrap(<HomePage />);
+  it("renders an open context panel beside HomeContent in the desktop resizable group", () => {
+    const setOpen = vi.fn();
+    const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
+    wrap(<HomePage selectedAddress={405} continuation={continuation} contextPanel={{ open: true, setOpen }} />);
 
     // v4 nests each Panel: the group's direct child is the sizing node
     // ([data-panel]); the element that carries the panel's className wraps the
     // content inside it.
     const main = screen.getByRole("main");
     const homeContent = screen.getByTestId("timeline-surface").closest("section");
-    const panel = await screen.findByTestId("inspector-panel");
+    const panel = screen.getByRole("complementary", { name: "To user" }).closest("[data-panel]");
     const timelineGroup = homeContent?.closest('[data-slot="resizable-panel-group"]');
-    const inspectorPanel = panel.closest("[data-panel]");
     expect(timelineGroup).toBeTruthy();
     expect(main.contains(timelineGroup!)).toBe(true);
-    expect(inspectorPanel?.parentElement).toBe(timelineGroup);
-    expect(inspectorPanel?.previousElementSibling?.getAttribute("role")).toBe("separator");
-  });
-  it("keeps a healthy inspector mounted across an agent switch (no remount, an earlier task)", async () => {
-    hooksState.activeId = 5;
-    hooksState.agents = [makeAgent({ agent_id: 5 }), makeAgent({ agent_id: 6 })];
-    hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.contextPanelOpen = true;
-    const { rerender } = wrap(<HomePage />);
-    await screen.findByTestId("inspector-panel");
-    expect(inspectorMockState.mounts).toBe(1);
-    hooksState.activeId = 6;
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    rerender(
-      <WallClockProvider wallNow={() => Date.now()}>
-        <QueryClientProvider client={qc}>
-          <HomePage />
-        </QueryClientProvider>
-      </WallClockProvider>,
-    );
-    await screen.findByTestId("inspector-panel");
-    // Same mounted instance — no `key=` remount on the agent switch.
-    expect(inspectorMockState.mounts).toBe(1);
-  });
-  it("renders ErrorBoundary fallback when inspector panel throws a render error", async () => {
-    hooksState.activeId = 5;
-    hooksState.agents = [makeAgent({ agent_id: 5 })];
-    hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.contextPanelOpen = true;
-    inspectorMockState.shouldThrow = true;
-    // meiva:note
-    // This test asserts the fallback and its reset; the log the boundary and React emit on the
-    // way there is theirs, so the test neither silences nor inspects it.
-    wrap(<HomePage />);
-    expect(await screen.findByText("Something went wrong")).toBeTruthy();
-    expect(screen.getByText("Simulated inspector render crash")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
-  });
-  it("resets the inspector ErrorBoundary when activeId changes via resetKey", async () => {
-    hooksState.activeId = 5;
-    hooksState.agents = [makeAgent({ agent_id: 5 }), makeAgent({ agent_id: 6 })];
-    hooksState.settings = { "display.timeline_width_px": 768 };
-    hooksState.contextPanelOpen = true;
-    inspectorMockState.shouldThrow = true;
-    const { rerender } = wrap(<HomePage />);
-    expect(await screen.findByText("Something went wrong")).toBeTruthy();
-    inspectorMockState.shouldThrow = false;
-    hooksState.activeId = 6;
-    const qc = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    rerender(
-      <WallClockProvider wallNow={() => Date.now()}>
-        <QueryClientProvider client={qc}>
-          <HomePage />
-        </QueryClientProvider>
-      </WallClockProvider>,
-    );
-    expect(await screen.findByTestId("inspector-panel")).toBeTruthy();
-    expect(screen.queryByText("Something went wrong")).toBeNull();
-    // Recovery rendered a fresh panel (its first successful mount); the
-    // boundary reset did not tear down a healthy tree.
-    expect(inspectorMockState.mounts).toBe(1);
-  });
-
-  it("collapses the right column independently of Inspector mode", async () => {
-    const base = homePageProps();
-    const agent = makeAgent({ agent_id: 5 });
-    const setContextOpen = vi.fn();
-    const setInspectorOpen = vi.fn();
-    wrap(
-      <HomePageView
-        {...base}
-        breakpoint={{ isNarrow: false, isLarge: true }}
-        agents={{
-          ...base.agents,
-          agents: [agent],
-          activeAgent: agent,
-          activeId: 5,
-        }}
-        contextPanel={{ open: true, setOpen: setContextOpen }}
-        inspector={{ setOpen: setInspectorOpen }}
-        HeaderBar={({ pinnedRight }) => (
-          <header data-testid="header-bar">
-            {pinnedRight ? <div data-testid="header-pinned-right">{pinnedRight}</div> : null}
-          </header>
-        )}
-        ContextPanel={({ onCollapse }) => (
-          <div data-testid="inspector-panel">
-            {onCollapse ? (
-              <button type="button" data-testid="inspector-collapse" onClick={onCollapse}>
-                collapse
-              </button>
-            ) : null}
-          </div>
-        )}
-      />,
-    );
-
-    expect(await screen.findByTestId("inspector-panel")).toBeTruthy();
+    expect(panel?.parentElement).toBe(timelineGroup);
+    expect(panel?.previousElementSibling?.getAttribute("role")).toBe("separator");
     expect(screen.queryByTestId("header-pinned-right")).toBeNull();
-
-    fireEvent.click(screen.getByTestId("inspector-collapse"));
-    expect(setContextOpen).toHaveBeenCalledWith(false);
-    expect(setInspectorOpen).not.toHaveBeenCalled();
+  });
+  it("offers the reopen control at the bar's right edge while the desktop panel is closed", () => {
+    const setOpen = vi.fn();
+    const continuation = makeContinuation({ inspector: { node: "fixture-node", harness: "claude_code" } });
+    wrap(<HomePage selectedAddress={405} continuation={continuation} contextPanel={{ open: false, setOpen }} />);
+    const pinned = screen.getByTestId("header-pinned-right");
+    fireEvent.click(pinned.querySelector("button")!);
+    expect(setOpen).toHaveBeenCalledWith(true);
   });
 });
 

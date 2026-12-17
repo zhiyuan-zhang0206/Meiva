@@ -1,5 +1,5 @@
 // meiva:note
-// The composer's keydown handler and the shared Input/Textarea mobile/autofill primitives:
+// The composer's keydown handler and the shared Textarea mobile/autofill primitives:
 // 1. Keydown leaves Shift+Enter, touch keyboards, and IME composition to the textarea.
 // 2. Coarse-pointer fields keep >= 16px (`pointer-coarse:text-base`) even when a caller supplies
 //    `text-xs`, preventing iOS/iPadOS auto-zoom on focus.
@@ -12,7 +12,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   handleComposerKeyDown,
@@ -30,7 +29,6 @@ function opts(overrides: Partial<Options> = {}): Options {
     composerLocked: false,
     suggestions: null,
     replyIndex: 0,
-    agentId: 7,
     mode: "idle",
     coarsePointer: false,
     acceptSuggestion: () => undefined,
@@ -89,51 +87,6 @@ describe("handleComposerKeyDown", () => {
     handleComposerKeyDown(event, opts({ submit }));
     expect(submit).not.toHaveBeenCalled();
     expect(state.prevented).toBe(false);
-  });
-});
-
-describe("Input mobile and autofill contract", () => {
-  it("keeps coarse-pointer 16px classes even when a caller passes text-xs", () => {
-    render(<Input aria-label="Search" className="h-7 text-xs" />);
-    const el = screen.getByLabelText("Search");
-    const tokens = el.className.split(" ");
-    expect(tokens).toContain("text-xs");
-    expect(tokens).toContain("pointer-coarse:text-base");
-    expect(tokens).toContain("md:pointer-coarse:text-base");
-  });
-
-  it("uses md:pointer-fine:text-sm by default so tablet touch viewports (>=768px) stay at 16px", () => {
-    render(<Input aria-label="Plain" />);
-    const el = screen.getByLabelText("Plain");
-    const tokens = el.className.split(" ");
-    expect(tokens).toContain("md:pointer-fine:text-sm");
-    expect(tokens).not.toContain("md:text-sm");
-    expect(tokens).toContain("pointer-coarse:text-base");
-  });
-
-  it("suppresses password/payment/address autofill on non-credential inputs by default", () => {
-    render(<Input aria-label="Filter" />);
-    const el = screen.getByLabelText("Filter");
-    expect(el.getAttribute("autocomplete")).toBe("off");
-    expect(el.getAttribute("data-form-type")).toBe("other");
-    expect(el.getAttribute("data-1p-ignore")).toBe("");
-    expect(el.getAttribute("data-lpignore")).toBe("true");
-  });
-
-  it("preserves password-manager autofill when autoComplete names a credential token", () => {
-    render(<Input aria-label="Username" autoComplete="username" />);
-    const user = screen.getByLabelText("Username");
-    expect(user.getAttribute("autocomplete")).toBe("username");
-    expect(user.getAttribute("data-form-type")).toBeNull();
-    expect(user.getAttribute("data-1p-ignore")).toBeNull();
-    expect(user.getAttribute("data-lpignore")).toBeNull();
-
-    render(<Input aria-label="Password" type="password" autoComplete="current-password" />);
-    const pass = screen.getByLabelText("Password");
-    expect(pass.getAttribute("autocomplete")).toBe("current-password");
-    expect(pass.getAttribute("data-form-type")).toBeNull();
-    expect(pass.getAttribute("data-1p-ignore")).toBeNull();
-    expect(pass.getAttribute("data-lpignore")).toBeNull();
   });
 });
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fakeBrowser } from "@/lib/browser/testing";
 
 import { readReloadBookmark, RELOAD_BOOKMARKS_STORAGE_KEY, type ReloadRestoreConfig } from "../model/reading-position";
-import { hasSavedPlace, readMemoryPlace, readSessionPlace, rowAnchor, writeMemoryPlace, writeSessionPlace, type SavedPlace } from "./saved";
+import { readMemoryPlace, readSessionPlace, rowAnchor, writeMemoryPlace, writeSessionPlace, type SavedPlace } from "./saved";
 
 const place = (extra: Partial<SavedPlace> = {}): SavedPlace => ({
   identity: { row: { itemId: "7.0", rank: 0 } },
@@ -97,18 +97,6 @@ describe("session place", () => {
     expect(readSessionPlace("42", config)).not.toBeNull();
     expect(readReloadBookmark(browser.session, "44", 1000)).toBeNull();
     expect(readSessionPlace(undefined, config)).toBeNull();
-  });
-});
-
-describe("hasSavedPlace", () => {
-  it("is true for a memory place or a reload bookmark", () => {
-    const { config } = enabled();
-    expect(hasSavedPlace("entry-has", "42", config)).toBe(false);
-    writeSessionPlace("42", config, place(), 0);
-    expect(hasSavedPlace("entry-has", "42", config)).toBe(true);
-    expect(hasSavedPlace("entry-has", "42", { state: "disabled" })).toBe(false);
-    writeMemoryPlace("entry-has", "42", place());
-    expect(hasSavedPlace("entry-has", "42", { state: "disabled" })).toBe(true);
   });
 });
 

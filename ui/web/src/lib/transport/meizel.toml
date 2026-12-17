@@ -1,26 +1,19 @@
-exports = ["api-base.ts", "api.ts", "frozen-chat", "gateway-origin.ts", "operation-key.ts", "sse-lifecycle.ts", "stream", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts", "useEventStream.tsx"]
+exports = ["api.ts", "frozen-chat", "gateway-origin.ts", "operation-key.ts", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts"]
 
 [uses]
-"api-base.ts" = ["gateway-origin.ts"]
-"api.ts" = ["api-base.ts", "gateway", "system-transport.ts"]
-"frozen-chat" = ["gateway", "transport.ts"]
-"gateway" = ["transport.ts"]
-"operation-key.ts" = ["gateway", "system-transport.ts"]
-"sse-frames.test.ts" = ["sse-frames.ts"]
-"sse-lifecycle.ts" = ["stream", "transport.ts"]
-"stream" = ["transport.ts"]
-"system-transport.test.ts" = ["gateway", "operation-key.ts", "system-transport.ts"]
+"api.ts" = ["api-error.ts", "frozen-chat", "system-transport.ts"]
+"frozen-chat" = ["api-error.ts", "transport.ts"]
+"operation-key.test.ts" = ["operation-key.ts", "transport.ts"]
+"operation-key.ts" = ["system-transport.ts", "transport.ts"]
+"system-transport.test.ts" = ["operation-key.ts", "system-transport.ts"]
 "system-transport.ts" = ["transport.ts"]
-"tests" = ["gateway", "gateway-origin.ts", "stream", "system-transport.ts", "transport-context.tsx", "useEventStream.tsx"]
-"transport-context.test.tsx" = ["gateway", "tests", "transport-context.tsx"]
-"transport-context.tsx" = ["frozen-chat", "gateway", "stream"]
-"useEventStream.test.ts" = ["sse-lifecycle.ts", "stream", "tests", "transport-context.tsx", "useEventStream.tsx"]
-"useEventStream.tsx" = ["api-base.ts", "sse-frames.ts", "sse-lifecycle.ts", "stream", "transport-context.tsx", "transport.ts"]
+"tests" = ["api.ts", "frozen-chat", "gateway-origin.ts", "transport-context.tsx"]
+"transport-context.test.tsx" = ["api.ts", "tests", "transport-context.tsx"]
+"transport-context.tsx" = ["frozen-chat", "transport.ts"]
 
 [purity]
 "gateway-origin.ts" = "strict"
-"sse-frames.ts" = "strict"
 "transport.ts" = "strict"
 
 [roots]
-"system-transport.ts" = { kinds = ["clock", "environ", "platform", "random"], why = "the transport capability port's system implementation: the one file that reads the page's wall clock, tab retry storage, its crypto keys and its navigator locks, and hands them to every caller as HttpTransport/StreamTransport values" }
+"system-transport.ts" = { kinds = ["clock", "environ", "random"], why = "the transport capability port's system implementation: the one file that reads the page's wall clock, tab retry storage, its document and its crypto keys, and hands them to every caller as KeySource/HttpTransport/PagePort values" }

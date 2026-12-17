@@ -1,8 +1,8 @@
-// Guards the state policy: persistent preferences live in the DB (user_settings);
-// localStorage is only for a small, fixed set of EPHEMERAL, per-device selections
-// (plus library-managed panel split ratios). This test scans the frontend source
-// so a regression — a new preference persisted to localStorage instead of the DB
-// — fails here instead of silently shipping an un-synced island.
+// Guards the state policy: localStorage is only for a small, fixed set of
+// EPHEMERAL, per-device selections (plus library-managed panel split ratios); a
+// durable preference belongs to the host, never to one browser. This test scans
+// the frontend source so a regression — a new preference persisted to
+// localStorage — fails here instead of silently shipping an un-synced island.
 //
 // If you are INTENTIONALLY adding an ephemeral per-device localStorage key,
 // update the allowlists below AND annotate the call site with why it is exempt.
@@ -16,9 +16,9 @@ import { describe, expect, it } from "vitest";
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 // Files permitted to call localStorage.setItem directly. Each is an EPHEMERAL,
-// per-device selection deliberately kept out of the DB.
+// per-device selection deliberately kept on this device.
 const SETITEM_ALLOWLIST = new Set<string>([
-  "lib/agents/use-agents.ts", // meiva.active.agent_id — last-viewed agent
+  "lib/agents/use-conversation-selection.ts", // meiva.active.agent_id — last-viewed agent
   // meiva:note
   // meiva.home.contextPanelOpen: shared-context panel open/closed on this device.
   // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
@@ -58,7 +58,7 @@ describe("localStorage state policy", () => {
       .filter(({ src }) => /localStorage\.setItem\s*\(/.test(src))
       .map(({ rel }) => rel)
       .filter((rel) => !SETITEM_ALLOWLIST.has(rel));
-    expect(offenders, "new localStorage.setItem writer — persist to the DB (user_settings) instead").toEqual([]);
+    expect(offenders, "new localStorage.setItem writer — only ephemeral per-device selections may use localStorage").toEqual([]);
   });
 
   it("only allowlisted files configure react-resizable-panels layouts", () => {
@@ -81,6 +81,6 @@ describe("localStorage state policy", () => {
       }
     }
     const unexpected = [...found].filter((k) => !ALLOWED_KEYS.has(k));
-    expect(unexpected, "unexpected localStorage key — is it an ephemeral selection? otherwise persist to the DB").toEqual([]);
+    expect(unexpected, "unexpected localStorage key — is it an ephemeral selection? a durable preference belongs to the host").toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-exports = ["composer.tsx", "node-status", "pending-strip.tsx", "pending-questions.tsx", "steps", "upload-button.tsx"]
+exports = ["composer.tsx", "pending-strip.tsx", "pending-questions.tsx", "steps", "upload-button.tsx"]
 
 [uses]
 "composer-attachments.test.tsx" = ["composer.tsx"]
@@ -7,7 +7,7 @@ exports = ["composer.tsx", "node-status", "pending-strip.tsx", "pending-question
 "composer-helpers.test.tsx" = ["composer-helpers.tsx"]
 "composer-lifecycle.test.tsx" = ["composer.tsx"]
 "composer.test.tsx" = ["composer.tsx"]
-"composer-uploads.ts" = ["composer-helpers.tsx", "composer-session.ts"]
+"composer-uploads.ts" = ["composer-helpers.tsx"]
 "composer.tsx" = ["composer-helpers.tsx", "composer-session.ts", "composer-uploads.ts", "quote-preview.tsx", "slash-autocomplete.tsx"]
 "pending-strip.tsx" = ["quote-preview.tsx"]
 "pending-strip.test.tsx" = ["pending-strip.tsx"]

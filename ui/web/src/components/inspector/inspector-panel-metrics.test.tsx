@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentCost, AgentInspectStatistics, AgentUuid } from "@/lib/contracts/types";
@@ -7,15 +7,41 @@ import {
   WallClockProvider,
   type LiveContinuationView,
 } from "@/lib/transport/transport-context";
-import { cleanupInspectorTest, fixture, render, setupInspectorTest } from "./inspector-test-mock";
-
-
-
+import { useStore } from "@/lib/state/store";
+import { renderWithProviders as render } from "@/test-support/render";
 
 import { CurrentInspector } from "./inspector-panel";
 
-beforeEach(setupInspectorTest);
-afterEach(cleanupInspectorTest);
+beforeEach(() => {
+  useStore.getState().setInspectorHours(24);
+});
+afterEach(() => {
+  cleanup();
+  useStore.getState().setInspectorHours(24);
+});
+
+function fixture(overrides: Partial<AgentInspectStatistics> = {}): AgentInspectStatistics {
+  return {
+    agent_id: 1,
+    window_hours: 24,
+    cost: {
+      cost_usd: 0.4213,
+      cost_usd_api: 0.4213,
+      cost_usd_subscription: 0,
+      unpriced_calls: 1,
+      unpriced_calls_api: 1,
+      unpriced_calls_subscription: 0,
+      incomplete_usage_reports: 0,
+      llm_calls: 142,
+      tokens_in: 1_200_000,
+      tokens_out: 84_000,
+      tokens_cached: 1_100_000,
+      tokens_reasoning: 5_000,
+      cache_hit_pct: 91.7,
+    },
+    ...overrides,
+  };
+}
 
 const CURRENT_AGENT_UUID: AgentUuid = "0190a000-0000-7000-8000-000000000305";
 

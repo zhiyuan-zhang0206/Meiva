@@ -8,12 +8,11 @@ import { ChatMarkdown } from "@/components/content/markdown";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { errMsg } from "@/lib/contracts/errors";
-import type { AnswerQuestions, QuestionDisplay, QuestionItem } from "@/lib/contracts/types";
+import type { AnswerQuestions, QuestionDisplay } from "@/lib/contracts/types";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
 import { FLEX, QUESTION_REGION_MAX_HEIGHT_CLASS } from "@/lib/layout/layout";
 import { newOperationKey } from "@/lib/transport/operation-key";
-import { useApi } from "@/lib/transport/transport-context";
 
 import { EMPTY_DRAFT, type QuestionDraft } from "@/lib/state/question-drafts-plan";
 import { useStore } from "@/lib/state/store";
@@ -28,29 +27,6 @@ import { QuestionForm, answerFromDraft } from "./question-form";
 // returns the latest questions and the caller keeps drafts that are still open.
 // A retry of the same batch reuses its operation key.
 // meiva:link meiva_builtins/features/fleet/docs/questions.md
-export function QuestionsForm({
-  agentId,
-  questions,
-  expanded = true,
-  onSettled,
-  onChanged,
-  className,
-}: {
-  agentId: number;
-  questions: readonly QuestionItem[];
-  expanded?: boolean;
-  onSettled: (ids: number[]) => void | Promise<void>;
-  onChanged: (open: QuestionItem[]) => void;
-  className?: string;
-}) {
-  const client = useApi();
-  return <QuestionBatchForm
-    agentId={agentId} questions={questions} expanded={expanded}
-    onSettled={onSettled} onChanged={onChanged} className={className}
-    answer={(body, key) => client.answerQuestions(agentId, body, key)}
-  />;
-}
-
 export type QuestionBatchAnswer<T extends QuestionDisplay> = (
   body: AnswerQuestions, key: string,
 ) => Promise<{ kind: "settled" } | { kind: "changed"; open: T[] }>;

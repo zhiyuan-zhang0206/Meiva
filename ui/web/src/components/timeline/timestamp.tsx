@@ -1,7 +1,6 @@
 "use client";
 
 import { formatAbsolute, type ClockFormat } from "@/lib/format/time";
-import { useUserSettings } from "@/lib/state/use-user-settings";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 
 // meiva:note
@@ -22,13 +21,11 @@ export function formatItemTime(iso: string, opts: FormatItemTimeOptions = {}): s
 }
 
 // meiva:note
-// The stamp is text, not a control: it carries no title tooltip and no button chrome, and it reads the viewer's own clock preferences (12/24-hour, weekday) instead of taking them as props, so every call site renders the same shape.
+// The stamp is text, not a control: it carries no title tooltip and no button chrome, and it reads the console's clock form instead of taking it as a prop, so every call site renders the same shape.
 // meiva:link ui/web/src/lib/format/docs/time.md
 export function ItemTimestamp({ iso }: { iso: string }) {
   const { clockFormat } = useTimeFormat();
-  const { settings } = useUserSettings();
-  const showWeekday = settings["display.show_timestamp_weekday"] as boolean;
-  const time = formatItemTime(iso, { showWeekday, clockFormat });
+  const time = formatItemTime(iso, { showWeekday: true, clockFormat });
   if (!time) return null;
   return (
     <span className="text-[9px] leading-none text-muted-foreground/80 font-mono tabular-nums">

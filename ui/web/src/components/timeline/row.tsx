@@ -87,16 +87,13 @@ function MessageDeliveryFailure() {
 export const TimelineRow = memo(function TimelineRow({
   item,
   config,
-  streaming,
   expanded,
   copyable,
   onToggle,
-  timelineSource = "canonical",
   displayRank,
 }: {
   item: BackendTimelineItem;
   config: CardConfig | null;
-  streaming: boolean;
   expanded: boolean;
   // meiva:note
   // True when a secondary item's body is expanded and settled; combined with
@@ -104,7 +101,6 @@ export const TimelineRow = memo(function TimelineRow({
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
   copyable: boolean;
   onToggle: (id: string, currentlyExpanded: boolean) => void;
-  timelineSource?: "buffer" | "canonical";
   displayRank?: number;
 }) {
   const browser = useBrowser();
@@ -149,9 +145,9 @@ export const TimelineRow = memo(function TimelineRow({
 
   if (config === null) {
     return (
-      <div ref={rowRef} data-item-id={item.item_id} data-timeline-source={timelineSource} data-display-rank={displayRank} aria-live="off" className="timeline-item">
+      <div ref={rowRef} data-item-id={item.item_id} data-display-rank={displayRank} aria-live="off" className="timeline-item">
         <ItemErrorBoundary resetKey={item.payload}>
-          <ItemView item={item} streaming={streaming} />
+          <ItemView item={item} />
         </ItemErrorBoundary>
       </div>
     );
@@ -191,7 +187,7 @@ export const TimelineRow = memo(function TimelineRow({
       <div
         ref={rowRef}
         data-item-id={item.item_id}
-        data-timeline-source={timelineSource}
+
         data-display-rank={displayRank}
         data-message-role="user"
         aria-live="off"
@@ -219,7 +215,7 @@ export const TimelineRow = memo(function TimelineRow({
             >
               <ItemErrorBoundary resetKey={item.payload}>
                 {quote ? <QuoteCard quote={quote} /> : null}
-                <div data-quote-body={!item.partial && !streaming ? "" : undefined}><ItemView item={item} streaming={streaming} /></div>
+                <div data-quote-body={!item.partial ? "" : undefined}><ItemView item={item} /></div>
               </ItemErrorBoundary>
             </div>
             {primaryFooter ? (
@@ -241,7 +237,7 @@ export const TimelineRow = memo(function TimelineRow({
       <div
         ref={rowRef}
         data-item-id={item.item_id}
-        data-timeline-source={timelineSource}
+
         data-display-rank={displayRank}
         data-message-role="assistant"
         aria-live="off"
@@ -257,7 +253,7 @@ export const TimelineRow = memo(function TimelineRow({
               MIN_W_0,
             )}
           >
-            <div data-quote-body={!item.partial && !streaming ? "" : undefined}><ItemView item={item} streaming={streaming} /></div>
+            <div data-quote-body={!item.partial ? "" : undefined}><ItemView item={item} /></div>
           </div>
         </ItemErrorBoundary>
         {primaryFooter ? (
@@ -276,7 +272,7 @@ export const TimelineRow = memo(function TimelineRow({
     <div
       ref={rowRef}
       data-item-id={item.item_id}
-      data-timeline-source={timelineSource}
+
       data-display-rank={displayRank}
       aria-live="off"
       className={cn(
@@ -296,10 +292,10 @@ export const TimelineRow = memo(function TimelineRow({
           {showExpandedBody ? (
             <>
               <div
-                data-quote-body={!config.ownQuoteBody && !item.partial && !streaming ? "" : undefined}
+                data-quote-body={!config.ownQuoteBody && !item.partial ? "" : undefined}
                 className={cn("px-1 pt-0.5", secondaryFooter ? "pb-4" : "pb-1.5")}
               >
-                <ItemView item={item} streaming={streaming} />
+                <ItemView item={item} />
               </div>
               {secondaryFooter ? (
                 <div

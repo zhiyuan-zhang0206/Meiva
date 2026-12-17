@@ -1,6 +1,6 @@
 import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, ConversationAddress, CommandItem, HostQuoteInput, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
-import { ApiError } from "../gateway/plans";
+import { ApiError } from "../api-error";
 import { record } from "./wire-values";
 import { readLiveQuestions } from "./live-question-wire";
 import { parseAgentStepsSnapshot } from "./live-steps-wire";

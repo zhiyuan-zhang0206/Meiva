@@ -6,7 +6,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fakeBrowser } from "@/lib/browser/testing";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, historyWheel, makeItem, pullOlderAtTop, render, settingsState, timelineLayout } from "./view/timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, historyWheel, makeItem, pullOlderAtTop, render, windowLimitsState, timelineLayout } from "./view/timeline-test-mock";
 
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
@@ -61,13 +61,13 @@ describe("timeline document work", () => {
     const items = [makeItem({ kind: "agent_chat", payload: "steady" })];
     const onLoadOlder = vi.fn();
     const { rerender } = render(<TimelineView items={items} threadKey="memo" onLoadOlder={onLoadOlder} />);
-    const reads = settingsState.reads;
+    const reads = windowLimitsState.reads;
     // meiva:note
     // Parent-only re-renders (e.g. composer upload progress) must not re-run TimelineView.
     rerender(<TimelineView items={items} threadKey="memo" onLoadOlder={onLoadOlder} />);
-    expect(settingsState.reads).toBe(reads);
+    expect(windowLimitsState.reads).toBe(reads);
     rerender(<TimelineView items={[...items]} threadKey="memo" onLoadOlder={onLoadOlder} />);
-    expect(settingsState.reads).toBeGreaterThan(reads);
+    expect(windowLimitsState.reads).toBeGreaterThan(reads);
   });
 
   it("reuses turn summaries for view changes and refreshes them when items change", () => {

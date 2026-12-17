@@ -1,11 +1,9 @@
-import type { AgentUuid } from "../../contracts/types";
+import type { AgentUuid, AttentionFocusIn, LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus } from "../../contracts/types";
+import { ApiError } from "../api-error";
 import type { HttpTransport } from "../transport";
 
-import { createApi, type Api } from "../gateway/api-factory";
-import { createHttp } from "../gateway/http";
-import { ApiError } from "../gateway/plans";
 import { readNodeBalances, readNodeUsage, readNodeStatus } from "./status";
-import { createNodeSchedulesClient } from "./schedules";
+import { createNodeSchedulesClient, type NodeSchedulesClient } from "./schedules";
 import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, LIVE_ROSTER, type LiveChatClient } from "./live";
 import { readLiveChatStream, type LiveChatFrame } from "./live-stream";
 import type { LiveChatAgent } from "./live-wire";
@@ -22,10 +20,6 @@ interface NodeSession {
 
 function signInRequired(): ApiError {
   return new ApiError(401, "Sign in to view these conversations.");
-}
-
-function missingAction(): ApiError {
-  return new ApiError(405, "This action is unavailable in Node Chat.");
 }
 
 function rosterReadSignal(signal?: AbortSignal): AbortSignal {
@@ -91,14 +85,29 @@ async function readSigned(
   return response.json();
 }
 
-export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: () => void, browserOrigin: () => string): Api & { readonly liveChat: LiveChatClient; readonly nodeStatus: NonNullable<Api["nodeStatus"]>; readonly nodeSchedules: NonNullable<Api["nodeSchedules"]> } {
+export interface NodeStatusClient {
+  read(signal?: AbortSignal): Promise<NodeSystemStatus>;
+  usage(hours: LiveHostUsage["window_hours"], signal?: AbortSignal): Promise<LiveHostUsage>;
+  balances(signal?: AbortSignal): Promise<LiveSubscriptionBalances>;
+}
+
+// meiva:note
+// Everything the web UI reads or changes goes through the host's same-origin Chat API: the
+// session, the live conversations, Status and Schedules. The type holds only what the host serves.
+// meiva:link ui/web/src/docs/frontend-state/api-requests.md
+export interface Api {
+  readonly liveChat: LiveChatClient;
+  readonly nodeSchedules: NodeSchedulesClient;
+  readonly nodeStatus: NodeStatusClient;
+  recordAttentionFocus(body: AttentionFocusIn, options?: { keepalive?: boolean }): Promise<void>;
+  login(password: string): Promise<void>;
+  logout(): Promise<void>;
+  checkAuth(): Promise<{ authenticated: boolean }>;
+}
+
+export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: () => void, browserOrigin: () => string): Api {
   let session: NodeSession | null = null;
   let sessionRevision = 0;
-  const closedApi = createApi(createHttp({
-    ...transport,
-    fetch: () => Promise.reject(missingAction()),
-    openUpload: () => { throw missingAction(); },
-  }, "", { reportSlow: () => undefined }));
 
   function authorized(): NodeSession {
     if (session === null) throw signInRequired();
@@ -152,12 +161,8 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
   }
 
   return {
-    ...closedApi,
     liveChat,
     nodeSchedules,
-    async listSchedules() {
-      return [...(await nodeSchedules.list()).schedules];
-    },
     nodeStatus: {
       async read(signal) {
         return readNodeStatus(await requestLive(`${STATUS}/live`, signal));
@@ -173,7 +178,7 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
     async recordAttentionFocus(body, options) {
       await requestLive("/api/attention/focus", undefined, body, options?.keepalive);
     },
-    async login(_username, password) {
+    async login(password) {
       if (password.length === 0) throw new ApiError(401, "Invalid credentials.");
       const origin = browserOrigin();
       const revision = ++sessionRevision;
@@ -190,32 +195,15 @@ export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: ()
         throw error;
       }
       if (loggedIn === null) throw new ApiError(502, "The browser did not retain the Node session.");
-      return { ok: true };
     },
     async logout() {
       sessionRevision += 1;
       session = null;
       await readSigned(transport, `${AUTH}/logout`, browserOrigin(), undefined, {});
-      return { ok: true };
     },
     async checkAuth() {
       await resumeSession(browserOrigin(), sessionRevision);
       return { authenticated: session !== null };
-    },
-    getAgentRoster() {
-      authorized();
-      return Promise.resolve({ agents: [], ancestors: [] });
-    },
-    listAgents() {
-      authorized();
-      return Promise.resolve({ agents: [], next_cursor: null });
-    },
-    getAgent() {
-      authorized();
-      throw new ApiError(404, "Unknown agent.");
-    },
-    getRuntimeTimeline() {
-      return Promise.reject(session === null ? signInRequired() : new ApiError(404, "The requested Chat resource is unavailable."));
     },
   };
 }

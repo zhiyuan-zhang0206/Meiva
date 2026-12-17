@@ -3,15 +3,12 @@ exports = ["constants-generated.ts", "errors.ts", "models.ts", "types.ts"]
 [uses]
 "chat-address.ts" = ["types-generated.ts"]
 "errors.test.ts" = ["errors.ts"]
-"models.test.ts" = ["models.ts", "types.ts"]
-"models.ts" = ["types-generated.ts", "types.ts"]
+"models.test.ts" = ["models.ts"]
+"models.ts" = ["types-generated.ts"]
 "types-quote.ts" = ["chat-address.ts", "types-generated.ts"]
 "types-events.ts" = ["types-generated.ts", "types-quote.ts"]
-"types-frozen-chat.ts" = ["types-generated.ts"]
 "types-node-status.ts" = ["types-generated.ts"]
-"types-settings.ts" = ["types-generated.ts"]
-"types.test.ts" = ["types.ts"]
-"types.ts" = ["chat-address.ts", "types-node-status.ts", "types-events.ts", "types-frozen-chat.ts", "types-generated.ts", "types-quote.ts", "types-settings.ts"]
+"types.ts" = ["chat-address.ts", "types-node-status.ts", "types-events.ts", "types-generated.ts", "types-quote.ts"]
 
 [purity]
 "." = "strict"
@@ -21,5 +18,4 @@ exports = ["constants-generated.ts", "errors.ts", "models.ts", "types.ts"]
 "types-events.ts" = "strict"
 "types-generated.ts" = "strict"
 "types-node-status.ts" = "strict"
-"types-settings.ts" = "strict"
 "types.ts" = "strict"

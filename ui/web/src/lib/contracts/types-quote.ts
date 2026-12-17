@@ -21,10 +21,6 @@ export function isHostQuote(value: ChatQuote): value is HostQuote {
   return typeof value.source_agent_id === "string";
 }
 
-export function isQuote(value: unknown): value is Quote {
-  return isChatQuote(value) && !isHostQuote(value);
-}
-
 export function isChatQuote(value: unknown): value is ChatQuote {
   if (typeof value !== "object" || value === null) return false;
   return "source_agent_id" in value &&

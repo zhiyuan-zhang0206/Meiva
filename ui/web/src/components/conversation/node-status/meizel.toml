@@ -1,4 +1,0 @@
-exports = ["body-unavailable.tsx"]
-
-[uses]
-"body-unavailable.test.tsx" = ["body-unavailable.tsx"]

@@ -1,7 +1,7 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards, setUserSettings } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards } from "./timeline-test-mock";
 
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
@@ -15,7 +15,6 @@ describe("work block expansion", () => {
   const runToggle = () => screen.getByTestId("turn-toggle");
 
   it("keeps the Host block and its manually opened tool card across settlement", () => {
-    setUserSettings({ "display.expand_working_block": true });
     const hostWorkTurn = { id: "host-live:test:1:1", active: true, startedAt: null, endedAt: null };
     const prompt = makeItem({ item_id: "host-live:test:1:1:0", kind: "inbound_chat", source: "user", payload: "Open the folder" });
     const call = {
@@ -33,6 +32,7 @@ describe("work block expansion", () => {
       <TimelineView items={[prompt, call, note, draft]} threadKey="first" turnActive />,
     );
     const block = runToggle().closest("[data-turn-id]");
+    fireEvent.click(runToggle());
     expect(runToggle().getAttribute("aria-expanded")).toBe("true");
     expect(runToggle().textContent).toBe("Working");
     expect(screen.getByText(note.payload)).toBeTruthy();
@@ -307,7 +307,6 @@ describe("work block expansion", () => {
     expect(screen.getByText("incoming update")).toBeTruthy();
 
     fireEvent.click(toggle);
-    setUserSettings({ "display.expand_working_block": true });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.textContent).toBe("Working for 5s");
   });
@@ -354,7 +353,6 @@ describe("work block expansion", () => {
   });
 
   it("drops a pinned inner-card expansion on a live turn when the timeline thread changes", () => {
-    setUserSettings({ "display.expand_working_block": true });
     const { rerender } = render(
       <TimelineView
         turnActive
@@ -366,6 +364,7 @@ describe("work block expansion", () => {
       />,
     );
 
+    fireEvent.click(runToggle());
     expect(runToggle().getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByTestId("python-code")).toBeNull();
     fireEvent.click(screen.getAllByTestId("card-toggle")[1]);
@@ -381,7 +380,8 @@ describe("work block expansion", () => {
         ]}
       />,
     );
-    expect(runToggle().getAttribute("aria-expanded")).toBe("true");
+    expect(runToggle().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(runToggle());
     expect(screen.queryByTestId("python-code")).toBeNull();
   });
 
@@ -435,22 +435,20 @@ describe("work block expansion", () => {
   });
 
   it("keeps a manually opened child open when its live turn settles", () => {
-    setUserSettings({ "display.expand_working_block": true });
     const items = [makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "live thought" })];
     const { rerender } = render(<TimelineView turnActive items={items} />);
+    fireEvent.click(runToggle());
     const card = () => screen.getByTestId("card-toggle");
     expect(card().getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(card());
     expect(card().getAttribute("aria-expanded")).toBe("true");
 
     rerender(<TimelineView items={items} />);
-    fireEvent.click(runToggle());
     expect(card().getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("live thought")).toBeTruthy();
   });
 
   it("streaming items join the same work block — first chunk lands in a wrapper immediately", () => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
@@ -461,6 +459,7 @@ describe("work block expansion", () => {
       />,
     );
     const runHeader = runToggle();
+    fireEvent.click(runHeader);
     expect(runHeader.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
     expect(screen.getAllByTestId("card-toggle")).toHaveLength(2);
@@ -470,7 +469,6 @@ describe("work block expansion", () => {
   });
 
   it("streaming items are always groupable — no peeling, all in one work block", () => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
@@ -482,6 +480,7 @@ describe("work block expansion", () => {
       />,
     );
     const runHeader = runToggle();
+    fireEvent.click(runHeader);
     expect(runHeader.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
     expect(screen.getAllByTestId("card-toggle")).toHaveLength(3);
@@ -505,7 +504,6 @@ describe("work block expansion", () => {
   });
 
   it("turnActive → the live trailing turn opens its items like a finished turn: only agent_chat", () => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
@@ -523,6 +521,7 @@ describe("work block expansion", () => {
     const turns = screen.getAllByTestId("turn-toggle");
     expect(turns).toHaveLength(2);
     expect(turns[0].getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(turns[1]);
     expect(turns[1].getAttribute("aria-expanded")).toBe("true");
     expect(screen.queryByText("live-thought")).toBeNull();
     expect(screen.queryByTestId("python-code")).toBeNull();
@@ -600,7 +599,6 @@ describe("work block expansion", () => {
   });
 
   it("clicking the active turn header toggles expansion", () => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
@@ -611,6 +609,7 @@ describe("work block expansion", () => {
       />,
     );
     const runHeader = runToggle();
+    fireEvent.click(runHeader);
     expect(runHeader.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getAllByTestId("card-toggle")).toHaveLength(2);
 
@@ -624,13 +623,13 @@ describe("work block expansion", () => {
   });
 
   it("collapse pinned mid-stream survives the turn going idle, then a click expands", () => {
-    setUserSettings({ "display.expand_working_block": true });
     const items = [
       makeItem({ item_id: "1.0", kind: "agent_reasoning", payload: "think" }),
       makeItem({ item_id: "1.1", kind: "agent_code", payload: "x=1" }),
     ];
     const { rerender } = render(<TimelineView turnActive items={items} />);
     const runHeader = runToggle();
+    fireEvent.click(runHeader);
     expect(runHeader.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(runToggle());
@@ -644,7 +643,6 @@ describe("work block expansion", () => {
   });
 
   it("within an active expanded turn, every sub-item has its header and opens on click (not just last)", () => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
@@ -656,6 +654,7 @@ describe("work block expansion", () => {
       />,
     );
     const runHeader = runToggle();
+    fireEvent.click(runHeader);
     expect(runHeader.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getAllByTestId("card-toggle")).toHaveLength(3);
     expect(screen.queryByText("think-first")).toBeNull();
@@ -666,7 +665,6 @@ describe("work block expansion", () => {
   });
 
   it("preserves the mounted TurnBlock DOM instance and manual override across front trimming and older-page prepends", () => {
-    setUserSettings({ "display.expand_working_block": true });
     const { container, rerender } = render(
       <TimelineView
         turnActive
@@ -679,6 +677,7 @@ describe("work block expansion", () => {
       />,
     );
 
+    fireEvent.click(runToggle());
     const initialTurn = container.querySelector('[data-live-activity-window="true"]');
     const rowFor = (id: string) =>
       container.querySelector<HTMLElement>(`.timeline-item[data-item-id="${id}"]`)?.parentElement ?? null;

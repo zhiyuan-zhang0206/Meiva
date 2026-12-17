@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveHostUsage, LiveSubscriptionBalances } from "@/lib/contracts/types";
-import { transport } from "@/test-support/fake-api";
-import { handlers, makeAgent, resetSidebarTestState, SCENARIO_NOW, state, wrap } from "./sidebar-test-mock";
+import { transport } from "@/lib/transport/tests/fake-api";
+import { handlers, resetSidebarTestState, SCENARIO_NOW, wrap } from "./sidebar-test-mock";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { AgentSidebar } from "./index";
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -14,8 +14,6 @@ function openStatus() {
 
 describe("StatusCards tri-state (loading / data / error)", () => {
   it("fetching without data shows a spinner in every value cell and no skeleton bar", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.statsFetching = true;
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
     expect(await screen.findByRole("status", { name: "Status is updating" })).toBeTruthy();
@@ -30,11 +28,7 @@ describe("StatusCards tri-state (loading / data / error)", () => {
 });
 
 describe("StatusCards window selector", () => {
-
-
   it("renders the seven Usage cards", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.statsWindowHours = 1;
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
     expect(await screen.findByText("Usage")).toBeTruthy();
@@ -67,10 +61,8 @@ describe("current Host Usage popover", () => {
         running: 1, tokens: null, cost_usd: null, subscription_cost_usd: null,
       });
     });
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.statsWindowHours = 1;
     wrap(
-      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, usage } }}>
         <AgentSidebar {...handlers} />
       </ApiProvider>,
     );
@@ -106,8 +98,6 @@ describe("current Host Usage popover", () => {
     expect(await screen.findByText("Current Agent Host usage is unavailable.")).toBeTruthy();
     expect(screen.queryByText("Active Agents")).toBeNull();
     expect(usage.mock.calls.map(([hours]) => hours)).toEqual([24, 24, 6, 6]);
-    expect(transport.getStatsDashboard).not.toHaveBeenCalled();
-    expect(transport.putSetting).not.toHaveBeenCalled();
   });
 
   it("shows subscription percentages, stale readings and provider resets independently of Usage", async () => {
@@ -135,7 +125,7 @@ describe("current Host Usage popover", () => {
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
     wrap(
-      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, usage, balances } }}>
         <WallClockProvider wallNow={() => now.getTime()}>
           <AgentSidebar {...handlers} />
         </WallClockProvider>
@@ -180,7 +170,7 @@ describe("current Host Usage popover", () => {
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
     wrap(
-      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, usage, balances } }}>
         <WallClockProvider wallNow={() => now.getTime()}>
           <AgentSidebar {...handlers} />
         </WallClockProvider>
@@ -229,7 +219,7 @@ describe("current Host Usage popover", () => {
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
     wrap(
-      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage, balances } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, usage, balances } }}>
         <WallClockProvider wallNow={() => now.getTime()}>
           <AgentSidebar {...handlers} />
         </WallClockProvider>
@@ -264,7 +254,7 @@ describe("current Host Usage popover", () => {
       }),
     );
     wrap(
-      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, usage } }}>
         <AgentSidebar {...handlers} />
       </ApiProvider>,
     );
@@ -306,7 +296,7 @@ describe("current Host Usage popover", () => {
       }),
     );
     wrap(
-      <ApiProvider api={{ ...transport, nodeStatus: { read: vi.fn(), usage } }}>
+      <ApiProvider api={{ ...transport, nodeStatus: { ...transport.nodeStatus, usage } }}>
         <AgentSidebar {...handlers} />
       </ApiProvider>,
     );

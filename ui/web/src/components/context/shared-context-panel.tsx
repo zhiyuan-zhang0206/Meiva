@@ -7,16 +7,15 @@ import { useCallback, useRef, useState, type ReactNode } from "react";
 
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
 import { attachNativeTitlebar } from "@/components/app/bridge";
-import { type CurrentInspectorProps, CurrentInspector, InspectorPanel } from "@/components/inspector/inspector-panel";
+import { type CurrentInspectorProps, CurrentInspector } from "@/components/inspector/inspector-panel";
 import { HostFileTree } from "./file-tree";
-import { ClosableFileTab, ContextTab, ContextTabs, fileName, PanelBar, PanelBarChrome } from "./panel-bar";
+import { ClosableFileTab, ContextTab, ContextTabs, fileName, PanelBarChrome } from "./panel-bar";
 import { FixedDocumentPath, HostWorkspacePathBar } from "./path-bar";
 import { ToUserDocumentView } from "./to-user-document";
 import { WorkspaceFileView } from "./workspace-file-view";
 import { workspaceTabKey } from "@/lib/context/live-workspace-tab";
-import { machineOf, useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import { useLiveWorkspaceDocument, type useToUser } from "@/lib/context/use-to-user";
-import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
+import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
+import { useLiveWorkspaceDocument } from "@/lib/context/use-to-user";
 import type { LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { ApiError } from "@/lib/transport/api";
@@ -28,69 +27,11 @@ import type { LiveContinuationView } from "@/lib/transport/transport-context";
 // panel, a tree on the left once the viewer fills the page — then the file on show, or the
 // inspector while that mode is on.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function SharedContextPanel({ agentId, document, mobile, onClose, onCollapse, onOpenSidebar }: {
-  agentId: number;
-  document: ReturnType<typeof useToUser>;
-  mobile: boolean;
-  onClose: () => void;
-  onCollapse?: () => void;
-  onOpenSidebar?: () => void;
-}) {
-  const { open: inspecting, toggle: toggleInspector } = useInspectorOpen();
-  const activeFile = useWorkspaceFileStore((s) => s.activeFile);
-  const isViewingFile = activeFile !== null && activeFile.agentId === agentId;
-  const documentKey = String(agentId);
-  const readingPositions = useRef(new Map<string, number>());
-  const trackReadingPosition = useCallback((viewport: HTMLDivElement) => {
-    viewport.scrollTop = readingPositions.current.get(documentKey) ?? 0;
-    return () => {
-      readingPositions.current.set(documentKey, viewport.scrollTop);
-    };
-  }, [documentKey]);
-  return (
-    <ContextFrame mobile={mobile} onClose={onClose} inspecting={inspecting} onInspect={toggleInspector}>
-      <PanelBar
-        agentId={agentId}
-        mobile={mobile}
-        inspecting={inspecting}
-        onInspect={mobile ? undefined : toggleInspector}
-        onCollapse={onCollapse}
-        onOpenSidebar={onOpenSidebar}
-      />
-      {inspecting ? null : (
-        <FixedDocumentPath documentModifiedAt={document.data?.modified_at} />
-      )}
-      <div className={cn(MIN_H_0, FLEX_1, FLEX)}>
-        <div className={cn(MIN_W_0, MIN_H_0, FLEX_1, FLEX, FLEX_COL)}>
-          {inspecting ? (
-            <div data-testid="shared-inspector" data-agent-id={agentId} className={cn(MIN_H_0, FLEX_1, FLEX)}>
-              <InspectorPanel agentId={agentId} />
-            </div>
-          ) : isViewingFile ? (
-            <WorkspaceFileView key={`${agentId}:${machineOf(activeFile)}:${activeFile.path}:${activeFile.lineRange ?? ""}`} agentId={agentId} target={activeFile} />
-          ) : (
-            <ToUserDocumentView
-              key={documentKey}
-              agentId={agentId}
-              document={document.data}
-              failure={document.error}
-              pending={document.isFetching}
-              onViewportMount={trackReadingPosition}
-            />
-          )}
-        </div>
-      </div>
-    </ContextFrame>
-  );
-}
-
-
-export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, onOpenSidebar, inspecting, onDocument, onInspect, focusSection, onSectionFocused }: {
+export function CurrentSharedContextPanel({ metadata, conversation, mobile, onClose, inspecting, onDocument, onInspect, focusSection, onSectionFocused }: {
   metadata: LiveInspectorMetadata;
   conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument" | "workspace" | "workspaceFile" | "workspaceTabs" | "closeWorkspaceTab" | "openWorkspaceFile">;
   mobile: boolean;
   onClose: () => void;
-  onOpenSidebar?: () => void;
   inspecting: boolean;
   onDocument: () => void;
   onInspect: () => void;
@@ -134,7 +75,6 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
         inspecting={effectiveInspecting}
         onInspect={sharedContextAvailable && !mobile ? onInspect : undefined}
         onCollapse={onClose}
-        onOpenSidebar={onOpenSidebar}
         maximized={maximized}
         onMaximize={() => useWorkspaceFileStore.getState().setMaximized(!maximized)}
         tabs={(
@@ -172,7 +112,7 @@ export function CurrentSharedContextPanel({ metadata, conversation, mobile, onCl
             {currentFile && workspace && openWorkspace ? <WorkspaceFileView
               key={JSON.stringify([operatorScope, currentFile])} target={currentFile}
               operator={{ workspace, scope: operatorScope, choose }} />
-              : !showFiles && <ToUserDocumentView key={documentKey} agentId={null} document={document}
+              : !showFiles && <ToUserDocumentView key={documentKey} document={document}
                 failure={failure} pending={docQuery.isPending || docQuery.isFetching} onViewportMount={trackReadingPosition}
                 operator={workspace && openWorkspace ? { workspace, scope: operatorScope, base: "", sourceItemId, replyReference: true } : undefined}
                 onOpenFile={(path, lines) => choose(path, lines, sourceItemId)} />}

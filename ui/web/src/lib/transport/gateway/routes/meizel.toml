@@ -1,9 +1,0 @@
-exports = ["agent-routes.ts", "config-routes.ts", "control-routes.ts"]
-
-purity = "strict"
-
-[uses]
-"agent-routes.test.ts" = ["agent-routes.ts"]
-"agent-routes.ts" = ["route-query.ts"]
-"control-routes.test.ts" = ["config-routes.ts", "control-routes.ts"]
-"control-routes.ts" = ["route-query.ts"]

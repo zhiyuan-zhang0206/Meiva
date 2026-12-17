@@ -1,26 +1,12 @@
-import {
-  DEFAULT_HARNESS,
-  HARNESSES,
-  type Harness,
-  type HarnessAvailability,
-  type HarnessModelOption,
-  type HarnessStatus,
-} from "../contracts/models";
+import { HARNESSES, type Harness } from "../contracts/models";
 
-export {
-  DEFAULT_HARNESS,
-  HARNESSES,
-  type Harness,
-  type HarnessAvailability,
-  type HarnessModelOption,
-  type HarnessStatus,
-};
+export { HARNESSES, type Harness };
 
 export { formatHarnessDisplayName as harnessDisplayName } from "../format/config/config-display";
 
 // meiva:note
 // Display name: the wire value is snake_case, the UI shows the CLI's own name.
-// meiva:link ui/web/src/docs/frontend-components/creation-availability/creation-availability.md
+// meiva:link ui/web/src/docs/frontend-components/model-presentation.md
 export function harnessLabel(harness: Harness): string {
   switch (harness) {
     case "meiva":
@@ -32,24 +18,4 @@ export function harnessLabel(harness: Harness): string {
     case "antigravity":
       return "Antigravity";
   }
-}
-
-// meiva:note
-// The probe's rows completed to one row per known harness. A harness the gateway did not answer for is `unknown` - never `unavailable` - and the built-in runtime stays selectable because the process that would run it is the one asking.
-// meiva:link ui/web/src/docs/frontend-components/creation-availability/creation-availability.md
-export function harnessRows(rows: HarnessAvailability[]): HarnessAvailability[] {
-  const byHarness = new Map(rows.map((row) => [row.harness, row]));
-  return HARNESSES.map((harness) => byHarness.get(harness) ?? {
-    harness,
-    status: harness === DEFAULT_HARNESS ? "available" : "unknown",
-    reason: harness === DEFAULT_HARNESS ? "" : "this gateway cannot report harness availability yet",
-    launchable: harness === DEFAULT_HARNESS,
-    // meiva:note
-    // A row the gateway did not answer for is never launchable, so its billing
-    // never reaches the price column; the built-in runtime is the one row this
-    // fallback can leave selectable, and it is metered.
-    // meiva:link ui/web/src/docs/frontend-components/creation-availability/creation-availability.md
-    billing: "api",
-    models: [],
-  });
 }

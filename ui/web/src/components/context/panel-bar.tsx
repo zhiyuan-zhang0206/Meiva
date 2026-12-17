@@ -1,17 +1,14 @@
 "use client";
 
-import { Maximize2, Minimize2, PanelLeft, PanelRight, ScanSearch, X } from "lucide-react";
+import { Maximize2, Minimize2, PanelRight, ScanSearch, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
 import { attachNativeTitlebar } from "@/components/app/bridge";
 import { SidebarIconButton } from "@/components/agent-sidebar/icon-button";
-import { machineOf, sameFile, useWorkspaceFileStore, type WorkspaceFileTarget } from "@/lib/context/workspace-file-store";
 import { cn } from "@/lib/format/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { COLUMN_TITLE_BAR_CLASS, FLEX, ICON_SIZE_CLASS, MIN_W_0 } from "@/lib/layout/layout";
-
-const EMPTY: WorkspaceFileTarget[] = [];
 
 export function fileName(path: string): string {
   return path.split("/").filter(Boolean).pop() ?? path;
@@ -22,48 +19,6 @@ const tabClass = (active: boolean) => cn(
   active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
   FLEX,
 );
-
-// meiva:note
-// The panel's one bar, the height of the conversation's header bar so both rules meet in one line
-// (the edges did not line up). Left: the files as tabs, the conversation's
-// to-user document first and always there (it is the panel's home), then each opened file,
-// closable; or the inspector's title while it is on. Right: fill the page, the inspector, and
-// collapsing the panel. Selecting a tab is a history entry like opening a file; Back and Forward
-// are the browser's.
-// meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-export function PanelBar({ agentId, mobile, inspecting, onInspect, onCollapse, onOpenSidebar }: {
-  agentId: number;
-  mobile: boolean;
-  inspecting: boolean;
-  onInspect?: () => void;
-  onCollapse?: () => void;
-  onOpenSidebar?: () => void;
-}) {
-  const tabs = useWorkspaceFileStore((s) => s.tabs[agentId] ?? EMPTY);
-  const activeFile = useWorkspaceFileStore((s) => s.activeFile);
-  const maximized = useWorkspaceFileStore((s) => s.maximized);
-  const { selectTab, closeTab, setMaximized } = useWorkspaceFileStore.getState();
-  const shownFile = activeFile?.agentId === agentId ? activeFile : null;
-  return (
-    <PanelBarChrome mobile={mobile} inspecting={inspecting} onInspect={onInspect}
-      onCollapse={onCollapse} onOpenSidebar={onOpenSidebar}
-      maximized={maximized} onMaximize={() => setMaximized(!maximized)}
-      tabs={(
-        <ContextTabs>
-            <ContextTab selected={shownFile === null} onSelect={() => selectTab(null)}>{useTranslations("toUser")("filesSharedContext")}</ContextTab>
-            {tabs.map((tab) => {
-              const active = sameFile(shownFile, tab);
-              const name = fileName(tab.path);
-              return (
-                <ClosableFileTab key={`${machineOf(tab)}:${tab.path}`} selected={active} name={name} path={tab.path}
-                  onSelect={() => selectTab(tab)} onClose={() => closeTab(tab)} />
-              );
-            })}
-        </ContextTabs>
-      )}
-    />
-  );
-}
 
 export function ClosableFileTab({ selected, name, path, onSelect, onClose }: {
   selected: boolean; name: string; path: string; onSelect: () => void; onClose: () => void;
@@ -104,36 +59,35 @@ export function ContextTab({ selected, onSelect, children }: {
   );
 }
 
-export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse, onOpenSidebar, maximized, onMaximize }: {
+// meiva:note
+// The panel's one bar, the height of the conversation's header bar so both rules meet in one line
+// (the edges did not line up). Left: the files as tabs, the conversation's
+// to-user document first and always there (it is the panel's home), then the workspace browser
+// and each opened file, closable; or the inspector's title while it is on. Right: fill the page,
+// the inspector, and collapsing the panel.
+// meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
+export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse, maximized, onMaximize }: {
   mobile: boolean;
   inspecting: boolean;
   tabs: ReactNode;
   onInspect?: () => void;
-  onCollapse?: () => void;
-  onOpenSidebar?: () => void;
-  maximized?: boolean;
-  onMaximize?: () => void;
+  onCollapse: () => void;
+  maximized: boolean;
+  onMaximize: () => void;
 }) {
-  const tNav = useTranslations("nav");
   const t = useTranslations("toUser");
   const tInspector = useTranslations("inspector");
   return (
     <div
       ref={mobile ? undefined : attachNativeTitlebar}
       data-testid="panel-bar"
-      data-window-leading-header={onOpenSidebar ? "" : undefined}
       className={cn("shrink-0 items-center gap-1 px-2", COLUMN_TITLE_BAR_CLASS, FLEX)}
     >
-      {onOpenSidebar ? (
-        <SidebarIconButton label={tNav("openSidebar")} onClick={onOpenSidebar}>
-          <PanelLeft aria-hidden className={ICON_SIZE_CLASS} />
-        </SidebarIconButton>
-      ) : null}
       {inspecting ? (
         <span className="px-1 text-[11px] text-muted-foreground">{tInspector("title")}</span>
       ) : tabs}
       <div className={cn("ml-auto shrink-0 items-center gap-0.5", FLEX)}>
-        {mobile || inspecting || !onMaximize ? null : (
+        {mobile || inspecting ? null : (
           <SidebarIconButton
             label={t(maximized ? "filesRestore" : "filesMaximize")}
             aria-pressed={maximized}
@@ -153,11 +107,11 @@ export function PanelBarChrome({ mobile, inspecting, tabs, onInspect, onCollapse
             <ScanSearch aria-hidden className={ICON_SIZE_CLASS} />
           </SidebarIconButton>
         ) : null}
-        {onCollapse && !mobile ? (
+        {mobile ? null : (
           <SidebarIconButton testid="context-panel-collapse" label={t("hideContextPanel")} onClick={onCollapse}>
             <PanelRight aria-hidden className={ICON_SIZE_CLASS} />
           </SidebarIconButton>
-        ) : null}
+        )}
       </div>
     </div>
   );

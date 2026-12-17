@@ -1,50 +1,33 @@
 "use client";
 
-import { QueryCache, QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useCallback, useState } from "react";
 
 import { AppUpdateBanner } from "@/components/app/app-settings";
 import { ThemeColorSync } from "@/components/shell/theme-color-sync";
 import { ToastHost } from "@/components/notifications/toast";
 import { MessagesProvider } from "@/i18n/messages-provider";
-import { AuthProvider, notifySessionInvalid, useAuth } from "@/lib/auth/auth-context";
+import { AuthProvider, notifySessionInvalid } from "@/lib/auth/auth-context";
 import type { Browser } from "@/lib/browser/browser";
 import { BrowserProvider } from "@/lib/browser/browser-provider";
 import { browser as systemBrowser } from "@/lib/browser/system-browser";
 import type { AppNavigation } from "@/lib/browser/navigation/navigation";
 import { NavigationProvider } from "@/lib/browser/navigation/navigation-provider";
 import { SystemNavigationProvider } from "@/lib/browser/navigation/system-navigation";
-import { API_BASE, ApiError } from "@/lib/transport/api";
-import { normalizeThemeMode, type ThemeMode, type ThemeRuntime } from "@/lib/layout/theme-runtime";
+import { ApiError } from "@/lib/transport/api";
+import type { ThemeRuntime } from "@/lib/layout/theme-runtime";
 import type { Api } from "@/lib/transport/api";
-import { useDocumentVisible } from "@/lib/layout/use-document-visible";
 import { NonceProvider } from "@/lib/auth/nonce-context";
-import { RuntimeTimelinePoolProvider } from "@/lib/timeline/use-runtime-timeline";
-import { StreamHub } from "@/lib/transport/stream/stream-hub";
-import { systemStreamTransport } from "@/lib/transport/system-transport";
-import { ApiProvider, StreamHubProvider, WallClockProvider } from "@/lib/transport/transport-context";
-import { EventStreamProvider, SseRuntimeContext } from "@/lib/transport/useEventStream";
-import { initTelemetry } from "@/lib/telemetry/telemetry";
-import { setNavFallbackMs, useNavTimingReport } from "@/lib/telemetry/nav-timing";
-import { SEPARATE_SSE_CHANNELS } from "@/lib/state/sse-merge";
-import { legacyConversationId } from "@/lib/contracts/types";
+import { systemPagePort, systemWallNow } from "@/lib/transport/system-transport";
+import type { PagePort } from "@/lib/transport/transport";
+import { ApiProvider, PageProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
-import { SETTINGS_QUERY_KEY, useUserSettings } from "@/lib/state/use-user-settings";
 
 // QueryClientProvider: TanStack Query's global cache container; provides
-// the data layer for hooks like useAgents (replaces the manual useState
-// + setInterval polling pattern). useState holds the client instance —
+// the data layer for the host reads. useState holds the client instance —
 // a module-level `new QueryClient()` would share one client across
 // requests under SSR and leak data between users; useState gives each
 // mount its own client (standard App Router approach).
-//
-// EventStreamProvider lives here, above the route tree, so the global
-// `/api/system` broadcast survives page navigation (Main / Fleet / Settings /
-// Memory share one EventSource instead of tearing it down and reopening on
-// every switch; it does close while the tab is hidden — useEventStream.tsx).
-// The fold owner (useFoldOwner inside EventStreamProvider) is the single root
-// writer folding SSE into the query caches. The all-events, high-frequency
-// stream stays scoped to the conversation view (page.tsx).
 export function createQueryClient(): QueryClient {
   return new QueryClient({
     queryCache: new QueryCache({
@@ -56,19 +39,17 @@ export function createQueryClient(): QueryClient {
     }),
     defaultOptions: {
       queries: {
-        // Page switches should hit cache, not refetch: with the global
-        // connection now persistent, a 5min staleTime keeps a just-visited
-        // page's data warm across navigation (SSE-driven queries override
-        // to Infinity; polling queries set their own refetchInterval).
+        // Page switches should hit cache, not refetch: a 5min staleTime keeps a
+        // just-visited page's data warm across navigation (polling queries set
+        // their own refetchInterval).
         staleTime: 5 * 60_000,
         // Retain inactive (unobserved) query caches long enough that
         // returning to a page after a detour still hot-hits instead of
         // cold-fetching with a spinner.
         gcTime: 30 * 60_000,
-        // Default-refetch-on-window-focus would shadow SSE-pushed
-        // live data (e.g. timeline) with stray GETs; turn it off and
-        // declare refetchInterval explicitly on useQueries that
-        // actually want polling (e.g. status).
+        // Default-refetch-on-window-focus would add stray GETs; turn it off
+        // and declare refetchInterval explicitly on useQueries that actually
+        // want polling (e.g. status).
         refetchOnWindowFocus: false,
         retry: (failureCount, error) => {
           if (error instanceof ApiError) {
@@ -81,7 +62,7 @@ export function createQueryClient(): QueryClient {
             }
           }
           // Transient failures get at most two retries. Read paths
-          // recover through their own polls / SSE invalidations, so a longer
+          // recover through their own polls, so a longer
           // burst against a struggling backend only multiplies load.
           return failureCount < 2;
         },
@@ -97,26 +78,23 @@ function RootContexts({
   children,
   nonce,
   client,
-  hub,
+  page,
   browser,
 }: {
   children: React.ReactNode;
   nonce?: string;
   client: Api;
-  hub: StreamHub;
+  page: PagePort;
   browser: Browser;
 }) {
-  const wallNow = useCallback(() => hub.transport.wallNow(), [hub]);
   return (
     <BrowserProvider browser={browser}>
       <ApiProvider api={client}>
-        <StreamHubProvider hub={hub}>
-          <WallClockProvider wallNow={wallNow}>
-            <RuntimeTimelinePoolProvider>
-              <NonceProvider value={nonce}>{children}</NonceProvider>
-            </RuntimeTimelinePoolProvider>
+        <PageProvider page={page}>
+          <WallClockProvider wallNow={systemWallNow}>
+            <NonceProvider value={nonce}>{children}</NonceProvider>
           </WallClockProvider>
-        </StreamHubProvider>
+        </PageProvider>
       </ApiProvider>
     </BrowserProvider>
   );
@@ -140,15 +118,15 @@ function NavigationRoot({
 }
 
 // meiva:note
-// The composition root: it builds the app's one gateway client and hands it to every reader
-// through <ApiProvider>. `client` names that input, so a test can compose the same tree with
+// The composition root: it hands the app's one host client to every reader through
+// <ApiProvider>. `client` names that input, so a test can compose the same tree with
 // its own fake instead of replacing the transport module.
 export function Providers({
   children,
   nonce,
   theme,
   client,
-  hub,
+  page,
   browser = systemBrowser,
   navigation,
 }: {
@@ -156,7 +134,7 @@ export function Providers({
   nonce?: string;
   theme: ThemeRuntime;
   client: Api;
-  hub?: StreamHub;
+  page?: PagePort;
   browser?: Browser;
   navigation?: AppNavigation;
 }) {
@@ -166,38 +144,22 @@ export function Providers({
     useStore.getState().setActiveId(null);
   }, [queryClient]);
   // meiva:note
-  // The host serves no frontend telemetry sink, so the pipeline stays disabled.
-  // meiva:link ui/web/src/docs/frontend.md
-  useLayoutEffect(() => initTelemetry(null), []);
-  // meiva:note
   // What rides at the root, and why each is here rather than on a page: the theme colour sync,
-  // the navigation timing report, the connection banner, the toast host (an error must reach the
-  // user on every route).
-  const [streamHub] = useState(
-    () =>
-      hub ??
-      new StreamHub(
-        systemStreamTransport(),
-        { checkAuth: () => client.checkAuth(), sessionInvalid: notifySessionInvalid },
-        API_BASE,
-      ),
-  );
+  // the app update banner and the toast host (an error must reach the user on every route).
+  const [pagePort] = useState(() => page ?? systemPagePort());
   return (
     <NavigationRoot navigation={navigation}>
-      <RootContexts nonce={nonce} client={client} hub={streamHub} browser={browser}>
+      <RootContexts nonce={nonce} client={client} page={pagePort} browser={browser}>
         <QueryClientProvider client={queryClient}>
           <AuthProvider onSessionEnd={clearSession}>
-            <RootEventStreams>
-              <theme.Provider nonce={nonce}>
-                <MessagesProvider>
-                  <ThemedSlots theme={theme} />
-                  <NavTimingReporter />
-                  <AppUpdateBanner />
-                  {children}
-                  <ToastHost />
-                </MessagesProvider>
-              </theme.Provider>
-            </RootEventStreams>
+            <theme.Provider nonce={nonce}>
+              <MessagesProvider>
+                <ThemedSlots theme={theme} />
+                <AppUpdateBanner />
+                {children}
+                <ToastHost />
+              </MessagesProvider>
+            </theme.Provider>
           </AuthProvider>
         </QueryClientProvider>
       </RootContexts>
@@ -206,74 +168,9 @@ export function Providers({
 }
 
 // meiva:note
-// The host transport has no gateway event stream: conversations read the host's own live
-// stream, so the root SSE runtime stays snapshot-only and never opens a connection.
-function RootEventStreams({ children }: { children: React.ReactNode }) {
-  const { status: authStatus } = useAuth();
-  const isVisible = useDocumentVisible();
-  const activeId = useStore((state) => legacyConversationId(state.activeId));
-  const reconnectNonce = useStore((state) => state.reconnectNonce);
-  const bumpReconnect = useStore((state) => state.bumpReconnect);
-  const runtime = {
-    authStatus,
-    isVisible,
-    snapshotOnly: true,
-    activeId,
-    reconnectNonce,
-    bumpReconnect,
-    mergedChannels: SEPARATE_SSE_CHANNELS,
-  };
-  return (
-    <SseRuntimeContext.Provider value={runtime}>
-      <EventStreamProvider>{children}</EventStreamProvider>
-    </SseRuntimeContext.Provider>
-  );
-}
-
-// meiva:note
 // The surface that paints from the current scheme takes it as a value: this is the one place that
-// reads the theme provider, so it is driven by a prop a test can set. It pushes the
-// DB-backed `display.theme` preference into the theme runtime only on initial hydration or when this
-// tab's own `display.theme` changes, and invalidates `SETTINGS_QUERY_KEY` once when `activeTheme`
-// moves externally via cross-tab `localStorage` sync so background tabs never ping-pong.
+// reads the theme provider, so it is driven by a prop a test can set.
 // meiva:link ui/web/src/docs/frontend-components/palette.md
 function ThemedSlots({ theme }: { theme: ThemeRuntime }) {
-  const queryClient = useQueryClient();
-  const resolvedTheme = theme.useResolvedTheme();
-  const themeMode = theme.useThemeMode?.();
-  const { settings, isLoading } = useUserSettings();
-  const desiredTheme = normalizeThemeMode(settings["display.theme"]);
-  const activeTheme = themeMode?.theme;
-  const applyTheme = themeMode?.setTheme;
-  const appliedDesiredRef = useRef<ThemeMode | null>(null);
-  const lastInvalidatedExternalRef = useRef<ThemeMode | null>(null);
-  useEffect(() => {
-    if (isLoading || !applyTheme) return;
-    if (appliedDesiredRef.current !== desiredTheme) {
-      appliedDesiredRef.current = desiredTheme;
-      lastInvalidatedExternalRef.current = null;
-      if (activeTheme !== desiredTheme) {
-        applyTheme(desiredTheme);
-      }
-      return;
-    }
-    if (!activeTheme) return;
-    const normalizedActive = normalizeThemeMode(activeTheme);
-    if (normalizedActive === desiredTheme) {
-      lastInvalidatedExternalRef.current = null;
-      return;
-    }
-    if (lastInvalidatedExternalRef.current !== normalizedActive) {
-      lastInvalidatedExternalRef.current = normalizedActive;
-      void queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
-    }
-  }, [isLoading, applyTheme, activeTheme, desiredTheme, queryClient]);
-  return <ThemeColorSync resolvedTheme={resolvedTheme} />;
-}
-
-function NavTimingReporter() {
-  const { settings } = useUserSettings();
-  useNavTimingReport();
-  setNavFallbackMs(Number(settings["behavior.navFallbackMs"] ?? 0));
-  return null;
+  return <ThemeColorSync resolvedTheme={theme.useResolvedTheme()} />;
 }

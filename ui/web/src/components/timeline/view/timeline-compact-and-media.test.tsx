@@ -1,91 +1,11 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { announceBeforeCompactDisplayChange, captureCompactTransition, type CompactTransitionBuffer } from "@/lib/layout/compact-transition";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, historyWheel, makeItem, pullOlderAtTop, render, timelineLayout } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, historyWheel, makeItem, pullOlderAtTop, render } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
 afterEach(cleanupTimelineTest);
 describe("continuous compact history", () => {
-  it("preserves buffered history and masks canonical duplicates", () => {
-    const oldSummary = makeItem({ item_id: "s1.previous.1.0", kind: "inbound_compact_summary", payload: "old summary" });
-    const oldest = makeItem({ item_id: "s1.previous.2.0", kind: "agent_chat", payload: "oldest reply" });
-    const newSummary = makeItem({ item_id: "1.0", kind: "inbound_compact_summary", payload: "recent summary" });
-    const recent = makeItem({ item_id: "2.0", kind: "agent_chat", payload: "recent reply" });
-    const compactBuffer: CompactTransitionBuffer = {
-      threadId: 42,
-      epoch: 3,
-      rows: [
-        { item: oldSummary, rank: 2, needsCanonicalRow: false },
-        { item: oldest, rank: 2, needsCanonicalRow: true },
-        { item: newSummary, rank: 1, needsCanonicalRow: false },
-        { item: recent, rank: 1, needsCanonicalRow: true },
-      ],
-      oldestRealByRank: new Map([[2, oldest.item_id], [1, recent.item_id]]),
-      tailReady: false,
-    };
-    const { container } = render(<TimelineView
-      items={[
-        makeItem({ item_id: "s2.previous.2.0", kind: "agent_chat", payload: "oldest reply" }),
-        makeItem({ item_id: "s1.current.2.0", kind: "agent_chat", payload: "recent reply" }),
-        makeItem({ item_id: "1.0", kind: "agent_chat", payload: "new current" }),
-      ]}
-      compactBuffer={compactBuffer}
-    />);
-    expect(screen.queryByTestId("compact-history-divider")).toBeNull();
-    expect(screen.getAllByText("oldest reply")).toHaveLength(1);
-    expect(screen.getAllByText("recent reply")).toHaveLength(1);
-    expect(container.querySelectorAll('[data-timeline-source="buffer"][data-display-rank="1"]')).not.toHaveLength(0);
-    expect(container.querySelectorAll('[data-timeline-source="canonical"][data-item-id="1.0"]')).not.toHaveLength(0);
-  });
-  // meiva:note
-  // A compact re-keys the reader's rows twice: into the buffer one rank older, then into the
-  // canonical rows that replace it. The row being read keeps its place through both.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
-  it("keeps a middle reply at its offset while a compact re-keys it into the buffer and then into canonical rows", () => {
-    const preItems = [
-      makeItem({ item_id: "s1.prev.1.0", kind: "agent_chat", payload: "FIRST_REPLY" }),
-      makeItem({ item_id: "s1.prev.2.0", kind: "agent_chat", payload: "FIRST_TAIL" }),
-      makeItem({ item_id: "0.0", kind: "system_prompt", payload: "sys" }),
-      makeItem({ item_id: "1.0", kind: "agent_chat", payload: "BETWEEN_REPLY" }),
-      makeItem({ item_id: "2.0", kind: "agent_chat", payload: "BETWEEN_TAIL" }),
-    ];
-    const heights: Record<string, number> = {
-      "s1.prev.1.0": 45, "s1.prev.2.0": 1158, "0.0": 32, "1.0": 45, "2.0": 1158,
-      "s2.prev.1.0": 45, "s2.prev.2.0": 1158, "s1.next.0.0": 45, "s1.next.1.0": 1158,
-    };
-    const layout = timelineLayout({ viewportHeight: 613.5, rowHeight: (row) => heights[row.dataset.itemId ?? ""] });
-    const { rerender } = render(<TimelineView items={preItems} />);
-    // meiva:note
-    // Row 1.0 is the first row below the header bar at 1300: the reader's anchor.
-    const reply = () => layout.viewport().querySelector<HTMLElement>('[data-item-id="1.0"]')!;
-    layout.scrollTo(layout.max());
-    layout.scrollTo(1300);
-    const beforeTop = reply().getBoundingClientRect().top;
-    expect(beforeTop).toBe(31);
-
-    const nextBuffer = captureCompactTransition(preItems, null, 42, 1, false)!;
-    const postItems = [makeItem({ item_id: "0.0", kind: "system_prompt", payload: "new sys" })];
-    act(() => {
-      announceBeforeCompactDisplayChange({ items: preItems, buffer: null, rankShift: 1 });
-      rerender(<TimelineView items={postItems} compactBuffer={nextBuffer} />);
-    });
-    expect(reply().dataset.timelineSource).toBe("buffer");
-    expect(reply().getBoundingClientRect().top).toBe(beforeTop);
-
-    const canonicalItems = [
-      makeItem({ item_id: "s2.prev.1.0", kind: "agent_chat", payload: "FIRST_REPLY" }),
-      makeItem({ item_id: "s2.prev.2.0", kind: "agent_chat", payload: "FIRST_TAIL" }),
-      makeItem({ item_id: "s1.next.0.0", kind: "agent_chat", payload: "BETWEEN_REPLY" }),
-      makeItem({ item_id: "s1.next.1.0", kind: "agent_chat", payload: "BETWEEN_TAIL" }),
-      ...postItems,
-    ];
-    act(() => {
-      announceBeforeCompactDisplayChange({ items: postItems, buffer: nextBuffer, rankShift: 0 });
-      rerender(<TimelineView items={canonicalItems} />);
-    });
-    expect(layout.rowTop("s1.next.0.0")).toBe(beforeTop);
-  });
   it("renders each segment in order without compact separators", () => {
     const items = [
       makeItem({

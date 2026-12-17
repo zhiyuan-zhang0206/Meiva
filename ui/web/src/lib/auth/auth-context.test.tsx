@@ -13,15 +13,15 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, type Api } from "../transport/api";
-import { cacheOnlyApi } from "../transport/tests/api/api-provider";
+import { transport } from "@/lib/transport/tests/fake-api";
 import { ApiProvider } from "../transport/transport-context";
-import { AuthProvider, useAuth } from "./auth-context";
+import { AuthProvider, notifySessionInvalid, useAuth } from "./auth-context";
 
 const checkAuth = vi.fn<Api["checkAuth"]>();
 const login = vi.fn<Api["login"]>();
 const logout = vi.fn<Api["logout"]>();
 const testApi: Api = {
-  ...cacheOnlyApi(),
+  ...transport,
   checkAuth,
   login,
   logout,
@@ -68,16 +68,16 @@ describe("AuthProvider mount check", () => {
 describe("login / logout", () => {
   it("login success flips status to authenticated and returns 'ok'", async () => {
     checkAuth.mockResolvedValue({ authenticated: false });
-    login.mockResolvedValue({ ok: true });
+    login.mockResolvedValue(undefined);
     const { result } = renderHook(() => useAuth(), { wrapper });
     await waitFor(() => expect(result.current.status).toBe("unauthenticated"));
 
     let outcome!: string;
     await act(async () => {
-      outcome = await result.current.login("admin", "secret");
+      outcome = await result.current.login("secret");
     });
     expect(outcome).toBe("ok");
-    expect(login).toHaveBeenCalledWith("admin", "secret");
+    expect(login).toHaveBeenCalledWith("secret");
     expect(result.current.status).toBe("authenticated");
   });
 
@@ -89,7 +89,7 @@ describe("login / logout", () => {
 
     let outcome!: string;
     await act(async () => {
-      outcome = await result.current.login("admin", "wrong");
+      outcome = await result.current.login("wrong");
     });
     expect(outcome).toBe("invalid-credentials");
     expect(result.current.status).toBe("unauthenticated");
@@ -103,7 +103,7 @@ describe("login / logout", () => {
 
     let outcome!: string;
     await act(async () => {
-      outcome = await result.current.login("admin", "wrong");
+      outcome = await result.current.login("wrong");
     });
     expect(outcome).toBe("invalid-credentials");
   });
@@ -118,7 +118,7 @@ describe("login / logout", () => {
 
     let outcome!: string;
     await act(async () => {
-      outcome = await result.current.login("admin", "wrong");
+      outcome = await result.current.login("wrong");
     });
     expect(outcome).toBe("rate-limited");
     expect(result.current.status).toBe("unauthenticated");
@@ -132,7 +132,7 @@ describe("login / logout", () => {
 
     let outcome!: string;
     await act(async () => {
-      outcome = await result.current.login("admin", "secret");
+      outcome = await result.current.login("secret");
     });
     expect(outcome).toBe("network-error");
     expect(result.current.status).toBe("unauthenticated");
@@ -146,14 +146,14 @@ describe("login / logout", () => {
 
     let outcome!: string;
     await act(async () => {
-      outcome = await result.current.login("admin", "secret");
+      outcome = await result.current.login("secret");
     });
     expect(outcome).toBe("network-error");
   });
 
   it("logout flips status to unauthenticated", async () => {
     checkAuth.mockResolvedValue({ authenticated: true });
-    logout.mockResolvedValue({ ok: true });
+    logout.mockResolvedValue(undefined);
     const { result } = renderHook(() => useAuth(), { wrapper });
     await waitFor(() => expect(result.current.status).toBe("authenticated"));
 
@@ -174,6 +174,16 @@ describe("login / logout", () => {
     await act(async () => {
       await expect(result.current.logout()).rejects.toThrow("boom");
     });
+    expect(result.current.status).toBe("unauthenticated");
+  });
+});
+
+describe("session invalidation", () => {
+  it("a host 401 reported through notifySessionInvalid ends the session", async () => {
+    checkAuth.mockResolvedValue({ authenticated: true });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.status).toBe("authenticated"));
+    act(() => notifySessionInvalid());
     expect(result.current.status).toBe("unauthenticated");
   });
 });

@@ -8,7 +8,7 @@ import en from "../../../messages/en";
 import { ToUserDocumentView } from "./to-user-document";
 import { WallClockProvider } from "@/lib/transport/transport-context";
 
-import { resetTransport, transport } from "@/test-support/fake-api";
+import { resetTransport } from "@/lib/transport/tests/fake-api";
 beforeEach(() => {
   resetTransport();
 });
@@ -19,7 +19,6 @@ const originalHistory: unknown = window.history.state;
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/");
-  transport.getToUser.mockImplementation(() => new Promise(() => undefined));
 });
 
 afterEach(() => {
@@ -38,8 +37,7 @@ function renderEmpty() {
       <QueryClientProvider client={qc}>
         <NextIntlClientProvider locale="en" messages={{ toUser: en.toUser }}>
           <ToUserDocumentView
-            agentId={7}
-            document={{ content: null, version: null, modified_at: null, legacy_html: false, resources: {} }}
+            document={{ content: null, modified_at: null }}
             failure={null}
             pending={false}
           />
@@ -60,7 +58,6 @@ describe("To user empty state", () => {
     expect(en.toUser.empty).toBe("No content");
     const view = renderEmpty();
     expect(screen.getByText("No content")).toBeTruthy();
-    expect(transport.getToUser).not.toHaveBeenCalled();
     const { browser } = view;
     expect(browser.actions.traversals).toBe(0);
     view.unmount();

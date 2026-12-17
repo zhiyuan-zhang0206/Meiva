@@ -1,16 +1,14 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { USER_SETTING_DEFAULTS, type BackendTimelineItem } from "@/lib/contracts/types";
-import { SETTINGS_QUERY_KEY } from "@/lib/state/use-user-settings";
+import type { BackendTimelineItem } from "@/lib/contracts/types";
 import {
   ChatMarkdownMock,
   ScrollAreaMock,
   cleanupTimelineTest,
-  displayLimits,
+  windowLimits,
   makeItem,
   render,
   timelineLayout,
-  timelineQueryClient,
 } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
@@ -64,8 +62,8 @@ describe("scroll-to-bottom control presence", () => {
   });
 
   it("reaches the true bottom in one click across multi-wave virtualized height shifts", () => {
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", 20);
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_MEASURE_ROWS", 5);
+    windowLimits.set("activationRows", 20);
+    windowLimits.set("measureRows", 5);
     // meiva:note
     // The rows open at the window's 80px estimate and land at their real heights while the reader
     // is far above them, so the end the ride heads for moves as they mount and are measured.
@@ -129,10 +127,6 @@ describe("scroll-to-bottom control presence", () => {
   });
 
   it("drives to the true bottom in one click even when an expanded live work block grows", () => {
-    timelineQueryClient.setQueryData(SETTINGS_QUERY_KEY, {
-      ...USER_SETTING_DEFAULTS,
-      "display.expand_working_block": true,
-    });
     const layout = timelineLayout({ rowHeight: 300 });
     const step = (i: number) => makeItem({ item_id: `2.${i}`, kind: "agent_reasoning", payload: `Step ${i + 1}` });
     const live = (count: number): BackendTimelineItem[] => [
@@ -140,6 +134,9 @@ describe("scroll-to-bottom control presence", () => {
       ...Array.from({ length: count }, (_, i) => step(i)),
     ];
     const view = render(<TimelineView items={live(15)} threadKey="live-block-ride" turnActive />);
+    fireEvent.click(screen.getByTestId("turn-toggle"));
+    layout.resize();
+    layout.scrollTo(layout.max());
     expect(layout.top()).toBe(layout.naturalEnd());
 
     // meiva:note
@@ -209,25 +206,15 @@ describe("the arrow's target", () => {
 });
 
 // meiva:note
-// The pending strip floats over the timeline's bottom edge: its height reaches the log's padding and
-// the arrow through one variable on the timeline wrapper.
+// The composer/pending dock floats over the timeline's bottom edge: its risen height reaches the log's
+// padding and the arrow through one variable on the timeline wrapper.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/send-anchor.md
-describe("the footer", () => {
-  it("floats over the bottom edge and publishes its height on the timeline wrapper", () => {
-    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
-    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
-      configurable: true,
-      get(this: HTMLElement) { return this.hasAttribute("data-timeline-footer") ? 40 : 0; },
-    });
-    try {
-      render(<TimelineView items={[chat("1.0")]} footer={<div data-testid="footer-probe" />} />);
-      const footer = screen.getByTestId("footer-probe").closest<HTMLElement>("[data-timeline-footer]");
-      expect(footer).not.toBeNull();
-      expect(footer!.parentElement!.style.getPropertyValue("--timeline-footer-h")).toBe("40px");
-    } finally {
-      if (original) Object.defineProperty(HTMLElement.prototype, "offsetHeight", original);
-      else Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
-    }
+describe("the bottom overlay", () => {
+  it("publishes its height on the timeline wrapper and opens the same slack below the log", () => {
+    render(<TimelineView items={[chat("1.0")]} bottomOverlayHeight={39.2} />);
+    const wrapper = screen.getByTestId("scroll-area").parentElement!;
+    expect(wrapper.style.getPropertyValue("--timeline-footer-h")).toBe("40px");
+    expect(wrapper.querySelector<HTMLElement>("[data-timeline-overlay-slack]")!.style.height).toBe("40px");
   });
 });
 
@@ -241,8 +228,8 @@ describe("header toggle", () => {
     [true, true, false], [true, false, false], [false, true, false],
     [false, false, false], [true, false, true], [false, false, true],
   ])("keeps the clicked header in place on expansion (live=%s, following=%s, ride=%s)", (turnActive, following, ride) => {
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", 20);
-    displayLimits.set("MEIVA_TIMELINE_WINDOW_TURN_ROWS", 20);
+    windowLimits.set("activationRows", 20);
+    windowLimits.set("turnRows", 20);
     // meiva:note
     // A tall reply above the collapsed turn gives the timeline its scroll range.
     const layout = timelineLayout({ rowHeight: (row) => row.dataset.itemId === "1.0" ? 1500 : 80 });

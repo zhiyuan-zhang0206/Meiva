@@ -5,7 +5,7 @@ import { preloadChatMarkdown } from "@/components/content/markdown";
 import { cleanupTimelineTest, makeItem, render } from "../view/timeline-test-mock";
 
 import { TimelineView } from "..";
-import { isQuietTailReturn, tailDeparture, unreadBoundary } from "../anchor/unread";
+import { tailDeparture, unreadBoundary } from "../anchor/unread";
 afterEach(cleanupTimelineTest);
 
 it.each([
@@ -61,9 +61,8 @@ it("does not use an invisible reply as an unread destination or tail watermark",
   const before = makeItem({ item_id: "2.0", kind: "agent_chat", payload: "seen prose" });
   const hidden = makeItem({ item_id: "3.0", kind: "agent_chat", payload: "<!-- metadata -->" });
   const later = makeItem({ item_id: "4.0", kind: "agent_chat", payload: "unread prose" });
-  const departure = tailDeparture([before], null, classify);
-  expect(tailDeparture([before, hidden], null, classify)).toEqual(departure);
-  expect(isQuietTailReturn([before, hidden], departure, null, classify)).toBe(true);
-  expect(unreadBoundary([before, hidden, later], { itemId: hidden.item_id }, departure, null, classify).row?.itemId)
+  const departure = tailDeparture([before], classify);
+  expect(tailDeparture([before, hidden], classify)).toEqual(departure);
+  expect(unreadBoundary([before, hidden, later], { itemId: hidden.item_id }, departure, classify).row?.itemId)
     .toBe(later.item_id);
 });

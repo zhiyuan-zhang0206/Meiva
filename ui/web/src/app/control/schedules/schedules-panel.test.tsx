@@ -3,16 +3,20 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { fakeBrowser, type FakeBrowser } from "@/lib/browser/testing";
-import type { NodeScheduleTarget, ScheduleSummary, ScheduleView } from "@/lib/contracts/types";
+import type { NodeSchedulesSnapshot, NodeScheduleTarget, ScheduleSummary, ScheduleView } from "@/lib/contracts/types";
 import type { NodeSchedulesClient } from "@/lib/transport/api";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
-import { resetTransport, transport } from "@/test-support/fake-api";
+import { resetTransport, transport } from "@/lib/transport/tests/fake-api";
 import { renderWithBrowser } from "@/test-support/render";
 
 import { SchedulesPanel } from "./schedules-panel";
 
 const SCHEDULE: ScheduleSummary = {
   id: 12,
+  schedule_key: "gateway:machine::12",
+  host: "gateway",
+  scope: "machine",
+  scope_agent: null,
   name: "custom-nightly",
   description: "consolidate nightly",
   command: "python schedule.py",
@@ -35,6 +39,20 @@ const SCHEDULE: ScheduleSummary = {
   timeout_seconds: 600,
   next_launch_at: "2026-06-29T10:00:00Z",
 };
+
+// A schedule on the default host and scope; its key follows its id unless the override names one.
+function scheduleRow(over: Partial<ScheduleSummary>): ScheduleSummary {
+  const id = over.id ?? SCHEDULE.id;
+  return { ...SCHEDULE, schedule_key: `gateway:machine::${id}`, ...over };
+}
+
+function target(id: number): NodeScheduleTarget {
+  return { host: "gateway", scope: "machine", id, scope_agent: null };
+}
+
+function snapshot(schedules: ScheduleSummary[]): NodeSchedulesSnapshot {
+  return { observed_at: "2026-06-29T09:00:00Z", schedules, unavailable_nodes: [] };
+}
 
 const FULL: ScheduleView = {
   ...SCHEDULE,
@@ -66,19 +84,19 @@ function wrap(ui: React.ReactElement, browser?: FakeBrowser) {
 
 describe("SchedulesPanel", () => {
   it("shows loading spinner", () => {
-    transport.listSchedules.mockReturnValue(new Promise<ScheduleSummary[]>(() => undefined));
+    transport.nodeSchedules.list.mockReturnValue(new Promise<NodeSchedulesSnapshot>(() => undefined));
     wrap(<SchedulesPanel />);
     expect(document.querySelector(".animate-spin")).toBeTruthy();
   });
 
   it("shows error state", async () => {
-    transport.listSchedules.mockRejectedValue(new Error("fail"));
+    transport.nodeSchedules.list.mockRejectedValue(new Error("fail"));
     wrap(<SchedulesPanel />);
     await waitFor(() => expect(screen.getByText(/Couldn't load schedules/)).toBeTruthy());
   });
 
   it("shows empty state without natural-language create input", async () => {
-    transport.listSchedules.mockResolvedValue([]);
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([]));
     wrap(<SchedulesPanel />);
     await waitFor(() => expect(screen.getByText(/No schedules configured/)).toBeTruthy());
     expect(screen.queryByRole("button", { name: "Create schedule" })).toBeNull();
@@ -86,7 +104,7 @@ describe("SchedulesPanel", () => {
   });
 
   it("renders #ID, scope badge, status, trigger, and description without raw-create or edit controls", async () => {
-    transport.listSchedules.mockResolvedValue([SCHEDULE]);
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
     wrap(<SchedulesPanel />);
     await waitFor(() => expect(screen.getByText("custom-nightly")).toBeTruthy());
     expect(screen.getByText("#12")).toBeTruthy();
@@ -101,34 +119,30 @@ describe("SchedulesPanel", () => {
   });
 
   it("hides completed and cancelled schedules, counts only registered rows, and omits Completed filter", async () => {
-    const disabled: ScheduleSummary = {
-      ...SCHEDULE,
+    const disabled = scheduleRow({
       id: 2,
       name: "paused-job",
       enabled: false,
       status: "stopped",
-    };
-    const agentOwned: ScheduleSummary = {
-      ...SCHEDULE,
+    });
+    const agentOwned = scheduleRow({
       id: 3,
       name: "agent-job",
       host_agent_id: 42,
-    };
-    const completed: ScheduleSummary = {
-      ...SCHEDULE,
+    });
+    const completed = scheduleRow({
       id: 4,
       name: "finished-job",
       enabled: false,
       status: "completed",
-    };
-    const cancelled: ScheduleSummary = {
-      ...SCHEDULE,
+    });
+    const cancelled = scheduleRow({
       id: 5,
       name: "cancelled-job",
       enabled: false,
       status: "cancelled",
-    };
-    transport.listSchedules.mockResolvedValue([SCHEDULE, disabled, agentOwned, completed, cancelled]);
+    });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE, disabled, agentOwned, completed, cancelled]));
     wrap(<SchedulesPanel />);
 
     await screen.findByText("agent-job");
@@ -155,37 +169,35 @@ describe("SchedulesPanel", () => {
   });
 
   it("switch toggles an enabled schedule off and a paused schedule on", async () => {
-    const paused: ScheduleSummary = {
-      ...SCHEDULE,
+    const paused = scheduleRow({
       id: 2,
       name: "memory-arbiter",
       enabled: false,
       status: "stopped",
       managed: true,
-    };
-    transport.listSchedules.mockResolvedValue([SCHEDULE, paused]);
-    const stop = transport.stopSchedule.mockResolvedValue({ ...FULL, enabled: false });
-    const start = transport.startSchedule.mockResolvedValue({ ...FULL, id: 2, enabled: true });
+    });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE, paused]));
+    const stop = transport.nodeSchedules.stop.mockResolvedValue({ ...FULL, enabled: false });
+    const start = transport.nodeSchedules.start.mockResolvedValue({ ...FULL, id: 2, enabled: true });
     wrap(<SchedulesPanel />);
 
     await screen.findByText("memory-arbiter");
     fireEvent.click(screen.getByRole("switch", { name: "Disable custom-nightly" }));
-    await waitFor(() => expect(stop).toHaveBeenCalledWith(12));
+    await waitFor(() => expect(stop).toHaveBeenCalledWith(target(12)));
 
     fireEvent.click(screen.getByRole("switch", { name: "Enable memory-arbiter" }));
-    await waitFor(() => expect(start).toHaveBeenCalledWith(2));
+    await waitFor(() => expect(start).toHaveBeenCalledWith(target(2)));
   });
 
-  it("run now: calls restartSchedule when enabled and is disabled when paused", async () => {
-    const paused: ScheduleSummary = {
-      ...SCHEDULE,
+  it("run now: calls runNow when enabled and is disabled when paused", async () => {
+    const paused = scheduleRow({
       id: 2,
       name: "paused-job",
       enabled: false,
       status: "stopped",
-    };
-    transport.listSchedules.mockResolvedValue([SCHEDULE, paused]);
-    const restart = transport.restartSchedule.mockResolvedValue(FULL);
+    });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE, paused]));
+    const restart = transport.nodeSchedules.runNow.mockResolvedValue(FULL);
     wrap(<SchedulesPanel />);
 
     await screen.findByText("paused-job");
@@ -198,25 +210,23 @@ describe("SchedulesPanel", () => {
     expect(pausedRunNow.disabled).toBe(true);
 
     fireEvent.click(enabledRunNow);
-    await waitFor(() => expect(restart).toHaveBeenCalledWith(12));
+    await waitFor(() => expect(restart).toHaveBeenCalledWith(target(12)));
   });
 
   it("hides Delete for managed (built-in and plugin) schedules and allows Delete for custom schedules", async () => {
-    const builtin: ScheduleSummary = {
-      ...SCHEDULE,
+    const builtin = scheduleRow({
       id: 1,
       name: "memory-arbiter",
       managed: true,
-    };
-    const plugin: ScheduleSummary = {
-      ...SCHEDULE,
+    });
+    const plugin = scheduleRow({
       id: 2,
       name: "ops:sync",
       host_plugin: "ops",
       managed: true,
-    };
-    transport.listSchedules.mockResolvedValue([builtin, plugin, SCHEDULE]);
-    const del = transport.deleteSchedule.mockResolvedValue({ status: "deleted" });
+    });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([builtin, plugin, SCHEDULE]));
+    const del = transport.nodeSchedules.delete.mockResolvedValue({ status: "deleted" });
     window.confirm = vi.fn(() => true);
     wrap(<SchedulesPanel />);
 
@@ -231,14 +241,14 @@ describe("SchedulesPanel", () => {
     expect(within(pluginRow).queryByRole("button", { name: "Delete" })).toBeNull();
 
     fireEvent.click(within(customRow).getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(del).toHaveBeenCalledWith(12));
+    await waitFor(() => expect(del).toHaveBeenCalledWith(target(12)));
   });
 
   it("expand: shows last_error, logs, and run history without Reported state or script preview", async () => {
-    const errored: ScheduleSummary = { ...SCHEDULE, last_error: "boom traceback" };
-    transport.listSchedules.mockResolvedValue([errored]);
-    transport.scheduleLogs.mockResolvedValue({ source: "latest", lines: ["log-line-1"] });
-    transport.scheduleRuns.mockResolvedValue([
+    const errored = scheduleRow({ last_error: "boom traceback" });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([errored]));
+    transport.nodeSchedules.logs.mockResolvedValue({ source: "latest", lines: ["log-line-1"] });
+    transport.nodeSchedules.runs.mockResolvedValue([
       { id: 7, ran_at: "2026-06-29T09:00:00Z", ok: true, agent_id: 5, note: "did the thing" },
     ]);
     wrap(<SchedulesPanel />);
@@ -250,13 +260,13 @@ describe("SchedulesPanel", () => {
     expect(screen.getByText(/did the thing/)).toBeTruthy();
     expect(screen.queryByText(/Last reported:/i)).toBeNull();
     expect(screen.queryByText("Script")).toBeNull();
-    expect(transport.getSchedule).not.toHaveBeenCalled();
+    expect(transport.nodeSchedules.get.mock.calls).toEqual([]);
   });
 
   it("expand: an in-progress run renders as … (ok=null), an interrupted one as ✗", async () => {
-    transport.listSchedules.mockResolvedValue([SCHEDULE]);
-    transport.scheduleLogs.mockResolvedValue({ source: "none", lines: [] });
-    transport.scheduleRuns.mockResolvedValue([
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
+    transport.nodeSchedules.logs.mockResolvedValue({ source: "none", lines: [] });
+    transport.nodeSchedules.runs.mockResolvedValue([
       { id: 9, ran_at: "2026-06-30T09:00:00Z", ok: null, agent_id: null, note: null },
       { id: 8, ran_at: "2026-06-29T09:00:00Z", ok: false, agent_id: null, note: "interrupted" },
       { id: 7, ran_at: "2026-06-29T08:00:00Z", ok: true, agent_id: null, note: null },
@@ -269,9 +279,9 @@ describe("SchedulesPanel", () => {
   });
 
   it("does not refetch expanded schedule logs before 15 seconds", async () => {
-    transport.listSchedules.mockResolvedValue([SCHEDULE]);
-    const logs = transport.scheduleLogs.mockResolvedValue({ source: "none", lines: [] });
-    transport.scheduleRuns.mockResolvedValue([]);
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
+    const logs = transport.nodeSchedules.logs.mockResolvedValue({ source: "none", lines: [] });
+    transport.nodeSchedules.runs.mockResolvedValue([]);
     const view = wrap(<SchedulesPanel />);
     await screen.findByText("custom-nightly");
 
@@ -299,10 +309,10 @@ describe("SchedulesPanel", () => {
   });
 
   it("deep-links to ?schedule=<id> by expanding, highlighting, and scrolling that row into view", async () => {
-    const second: ScheduleSummary = { ...SCHEDULE, id: 2, name: "linked-schedule" };
-    transport.listSchedules.mockResolvedValue([SCHEDULE, second]);
-    transport.scheduleLogs.mockResolvedValue({ source: "latest", lines: ["linked-log"] });
-    transport.scheduleRuns.mockResolvedValue([]);
+    const second = scheduleRow({ id: 2, name: "linked-schedule" });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE, second]));
+    transport.nodeSchedules.logs.mockResolvedValue({ source: "latest", lines: ["linked-log"] });
+    transport.nodeSchedules.runs.mockResolvedValue([]);
 
     const browser = fakeBrowser({ href: "/control?schedule=2#schedules" });
     wrap(<SchedulesPanel />, browser);
@@ -316,20 +326,20 @@ describe("SchedulesPanel", () => {
   });
 
   it("ignores invalid ?schedule query parameters", async () => {
-    transport.listSchedules.mockResolvedValue([SCHEDULE]);
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
     const browser = fakeBrowser({ href: "/control?schedule=not-a-number#schedules" });
     wrap(<SchedulesPanel />, browser);
 
     const cell = await screen.findByText("custom-nightly");
     expect(cell.closest("tr")?.getAttribute("data-highlighted")).toBeNull();
-    expect(transport.scheduleLogs).not.toHaveBeenCalled();
+    expect(transport.nodeSchedules.logs.mock.calls).toEqual([]);
   });
 
   it("expands and highlights the focusedScheduleId passed from the Settings modal", async () => {
-    const second: ScheduleSummary = { ...SCHEDULE, id: 2, name: "modal-linked-schedule" };
-    transport.listSchedules.mockResolvedValue([SCHEDULE, second]);
-    transport.scheduleLogs.mockResolvedValue({ source: "latest", lines: ["modal-log"] });
-    transport.scheduleRuns.mockResolvedValue([]);
+    const second = scheduleRow({ id: 2, name: "modal-linked-schedule" });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE, second]));
+    transport.nodeSchedules.logs.mockResolvedValue({ source: "latest", lines: ["modal-log"] });
+    transport.nodeSchedules.runs.mockResolvedValue([]);
 
     wrap(<SchedulesPanel focusedScheduleId={2} />);
 
@@ -342,35 +352,32 @@ describe("SchedulesPanel", () => {
 
 describe("Schedule 3-state status", () => {
   it("shows only Enabled, Paused, and Host offline across backend states", async () => {
-    const enabledStopped: ScheduleSummary = {
-      ...SCHEDULE,
+    const enabledStopped = scheduleRow({
       id: 1,
       name: "enabled-job",
       enabled: true,
       status: "stopped",
       placement_status: "ok",
-    };
-    const pausedRunning: ScheduleSummary = {
-      ...SCHEDULE,
+    });
+    const pausedRunning = scheduleRow({
       id: 2,
       name: "paused-job",
       enabled: false,
       status: "running",
       placement_status: "offline",
       placement_reason: "machine 'box' is offline",
-    };
-    const hostOffline: ScheduleSummary = {
-      ...SCHEDULE,
+    });
+    const hostOffline = scheduleRow({
       id: 3,
       name: "offline-job",
       enabled: true,
       status: "error",
       placement_status: "offline",
       placement_reason: "machine 'main-mini' is offline (3 failed probes)",
-    };
-    transport.listSchedules.mockResolvedValue([enabledStopped, pausedRunning, hostOffline]);
-    transport.scheduleLogs.mockResolvedValue({ source: "none", lines: [] });
-    transport.scheduleRuns.mockResolvedValue([]);
+    });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([enabledStopped, pausedRunning, hostOffline]));
+    transport.nodeSchedules.logs.mockResolvedValue({ source: "none", lines: [] });
+    transport.nodeSchedules.runs.mockResolvedValue([]);
     wrap(<SchedulesPanel />);
 
     const enabledRow = (await screen.findByText("enabled-job")).closest("tr")!;
@@ -394,8 +401,7 @@ describe("Schedule 3-state status", () => {
 
 describe("Node mode multi-host schedules", () => {
   it("disambiguates colliding numeric IDs across hosts, routes controls by target, and shows unavailable_nodes", async () => {
-    const airMachine: ScheduleSummary = {
-      ...SCHEDULE,
+    const airMachine = scheduleRow({
       id: 1,
       schedule_key: "laptop-air:machine::1",
       host: "laptop-air",
@@ -404,9 +410,8 @@ describe("Node mode multi-host schedules", () => {
       name: "air-machine-job",
       machine: "laptop-air",
       managed: true,
-    };
-    const miniMachine: ScheduleSummary = {
-      ...SCHEDULE,
+    });
+    const miniMachine = scheduleRow({
       id: 1,
       schedule_key: "main-mini:machine::1",
       host: "main-mini",
@@ -415,9 +420,8 @@ describe("Node mode multi-host schedules", () => {
       name: "mini-machine-job",
       machine: "main-mini",
       managed: true,
-    };
-    const miniExternal: ScheduleSummary = {
-      ...SCHEDULE,
+    });
+    const miniExternal = scheduleRow({
       id: 1,
       schedule_key: "main-mini:external::1",
       host: "main-mini",
@@ -426,7 +430,7 @@ describe("Node mode multi-host schedules", () => {
       name: "mini-external-job",
       machine: "main-mini",
       managed: false,
-    };
+    });
     const stopMock = vi.fn().mockResolvedValue({ ...miniMachine, enabled: false, status: "stopped" });
     const runNowMock = vi.fn().mockResolvedValue(airMachine);
     const deleteMock = vi.fn().mockResolvedValue({ status: "deleted" });

@@ -1,19 +1,17 @@
 "use client";
 
 import { useStore } from "@/lib/state/store";
-import { EyeOff, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { liveConversationAddress, liveConversationLabel, type AgentRow, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
+import { liveConversationAddress, liveConversationLabel, type ConversationAddress, type LiveConversationLink } from "@/lib/contracts/types";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
 import { compareLiveAliases } from "./live-tree";
-import { DirectoryControls, useSidebarDirectory } from "./directory";
 
-const SEARCH_DELAY_MS = 200;
 const MAX_QUERY_LENGTH = 200;
 
 export function SearchOverlay({
@@ -21,8 +19,6 @@ export function SearchOverlay({
   onClose,
   searchQuery,
   onSearchQueryChange,
-  agents,
-  onSelect,
   liveAgents,
   onSelectLive,
 }: {
@@ -30,23 +26,12 @@ export function SearchOverlay({
   onClose: () => void;
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
-  agents: AgentRow[];
-  onSelect: (agent: AgentRow) => void;
   liveAgents?: readonly LiveConversationLink[];
   onSelectLive?: (id: ConversationAddress) => void;
 }) {
   const t = useTranslations("sidebar");
-  const agentText = useTranslations("agentRow");
   const showHidden = useStore((s) => s.showHiddenLiveAgents);
   const query = searchQuery.trim().slice(0, MAX_QUERY_LENGTH);
-  const [settledQuery, setSettledQuery] = useState("");
-  useEffect(() => {
-    if (!open) return;
-    const timer = setTimeout(() => setSettledQuery(query), SEARCH_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [open, query]);
-  const searching = liveAgents === undefined && open && query !== "" && query === settledQuery;
-  const directory = useSidebarDirectory(searching, { query: settledQuery });
 
   // Esc closes the overlay.
   useEffect(() => {
@@ -60,17 +45,12 @@ export function SearchOverlay({
 
   if (!open) return null;
 
-  const results = query
-    ? (searching ? directory.data?.pages.flatMap((page) => page.agents) ?? [] : [])
-    : agents.filter((agent) => agent.display_to_user !== false)
-      .sort((a, b) => b.agent_id - a.agent_id);
   const term = query.toLowerCase();
   const liveResults = (liveAgents ?? []).filter((agent) =>
     (showHidden || !agent.chat_view?.hidden) &&
     (agent.agent.includes(term) || liveConversationLabel(agent).toLowerCase().includes(term))
   ).sort(compareLiveAliases);
-  const reportNoMatch = results.length === 0 && liveResults.length === 0 &&
-    (!query || liveAgents !== undefined || (searching && directory.isSuccess));
+  const reportNoMatch = liveResults.length === 0;
 
   return (
     <div className="fixed inset-x-0 top-0 z-50 h-[var(--visual-viewport-height,100dvh)] w-[var(--visual-viewport-width,100%)] pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
@@ -119,28 +99,6 @@ export function SearchOverlay({
                 {query ? t("noMatch", { query }) : t("emptySearch")}
               </li>
             )}
-            {results.map((a) => (
-              <li key={a.agent_id}>
-                <button
-                  type="button"
-                  data-testid={`overlay-result-${a.agent_id}`}
-                  onClick={() => {
-                    onSelect(a);
-                    onClose();
-                  }}
-                  className={cn("w-full items-center gap-2 px-3 py-2 text-left font-mono text-xs text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground", FLEX)}
-                >
-                  {/* Same shape as sidebar rows: `#id · label`, or
-                      bare `#id` when there is no label. */}
-                  {a.display_to_user === false && (
-                    <EyeOff role="img" aria-label={agentText("hidden")} className="size-3 shrink-0 opacity-60" />
-                  )}
-                  <span className={cn("truncate", a.display_to_user === false && "opacity-65")}>
-                    {a.label ? `#${a.agent_id} · ${a.label}` : `#${a.agent_id}`}
-                  </span>
-                </button>
-              </li>
-            ))}
             {liveResults.map((agent) => (
               <li key={agent.agent}>
                 <button
@@ -156,7 +114,6 @@ export function SearchOverlay({
               </li>
             ))}
           </ul>
-          {searching && <DirectoryControls directory={directory} />}
         </ScrollArea>
       </div>
     </div>

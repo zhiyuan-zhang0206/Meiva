@@ -13,7 +13,6 @@ import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatCli
 import { ApiError } from "@/lib/transport/api";
 import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
 import { renderWithProviders } from "@/test-support/render";
-import { transport } from "@/test-support/fake-api";
 
 import { useLiveReadState } from "./read-state";
 import { useLiveConversation } from "./view";
@@ -434,7 +433,6 @@ const fileId = "0190a000-0000-4840-8b4d-71db5a30c58f";
 const stageQueue = { seq: 1, files: [new File(["x"], "draft.txt", { type: "text/plain" })] };
 
 function renderPendingConversation({ upload = false } = {}) {
-  transport.newOperationKey.mockImplementation(() => crypto.randomUUID());
   const row: LiveChatAgent = { ...agent, capabilities: { ...agent.capabilities, attachments: true } };
   const files = [
     { id: fileId, name: "notes.txt", size: 1, content_type: "text/plain" },
@@ -490,7 +488,6 @@ function renderPendingConversation({ upload = false } = {}) {
         <Composer
           diagnostics={{ warn: vi.fn(), error: vi.fn() }}
           mode={turn.hasActiveWork ? "busy" : "idle"}
-          supportsRichDelivery={false}
           quoteSelection={{ quote, revision: 1 }}
           quoteAddress={row.agent}
           onSend={turn.submit}
@@ -1032,7 +1029,6 @@ it("renders external display_to_user entries, quick-reply suggestions, persisten
           diagnostics={{ warn: vi.fn(), error: vi.fn() }}
           mode={turn.canSend ? "idle" : "disabled"}
           canSend={turn.canSend}
-          supportsRichDelivery={false}
           suggestions={turn.suggestions}
           onSend={(content, files, key, quote) => turn.submit(content, files, key, quote)}
           onStop={() => turn.stop()}

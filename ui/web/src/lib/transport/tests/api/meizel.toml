@@ -1,7 +1,0 @@
-exports = ["api-provider.tsx"]
-
-[uses]
-"api-provider.tsx" = ["uncancellable-fetch.ts"]
-
-[purity]
-"uncancellable-fetch.ts" = "strict"

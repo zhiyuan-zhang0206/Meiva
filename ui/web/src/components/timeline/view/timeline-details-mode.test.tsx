@@ -1,6 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards, setUserSettings } from "./timeline-test-mock";
+import { ChatMarkdownMock, ScrollAreaMock, cleanupTimelineTest, makeItem, render, revealCollapsedCards } from "./timeline-test-mock";
 vi.mock("@/components/content/markdown", () => ({ ChatMarkdown: ChatMarkdownMock }));
 vi.mock("@/components/ui/scroll-area", () => ({ ScrollArea: ScrollAreaMock }));
 import { TimelineView } from "..";
@@ -50,7 +50,6 @@ describe("Settled vs live expansion behavior", () => {
   // A live turn opens its items like a settled one: only the agent's text
   // output starts open.
   it("live trailing turn keeps secondary items collapsed and clicking card header reveals content", () => {
-    setUserSettings({ "display.expand_working_block": true });
     render(
       <TimelineView
         turnActive
@@ -59,6 +58,8 @@ describe("Settled vs live expansion behavior", () => {
         ]}
       />,
     );
+    expect(screen.queryByText("the open thought")).toBeNull();
+    fireEvent.click(screen.getByTestId("turn-toggle"));
     expect(screen.queryByText("the open thought")).toBeNull();
     fireEvent.click(screen.getByTestId("card-toggle"));
     expect(screen.getByText("the open thought")).toBeTruthy();
@@ -111,40 +112,6 @@ describe("Settled turn expansion keeps non-chat child blocks collapsed", () => {
     fireEvent.click(turnToggle());
     expect(screen.getByText("hidden thought")).toBeTruthy();
     expect(screen.queryByTestId("python-code")).toBeNull();
-  });
-});
-
-describe("streamingCode last-item only", () => {
-  it("last is agent_code + streamingCode=true → last streaming=1, previous agent_code streaming=0", () => {
-    setUserSettings({ "display.expand_working_block": true });
-    render(
-      <TimelineView
-        turnActive
-        items={[
-          makeItem({ item_id: "1", kind: "agent_code", payload: "first" }),
-          makeItem({ item_id: "2", kind: "agent_code", payload: "last" }),
-        ]}
-        streamingCode
-      />,
-    );
-    revealCollapsedCards();
-    const blocks = screen.getAllByTestId("python-code");
-    expect(blocks).toHaveLength(2);
-    expect(blocks[0].getAttribute("data-streaming")).toBe("0");
-    expect(blocks[1].getAttribute("data-streaming")).toBe("1");
-  });
-  it("last is agent_chat (not agent_code) + streamingCode=true → previous agent_code not marked streaming", () => {
-    render(
-      <TimelineView
-        items={[
-          makeItem({ item_id: "1", kind: "agent_code", payload: "code" }),
-          makeItem({ item_id: "2", kind: "agent_chat", payload: "follow-up chat" }),
-        ]}
-        streamingCode
-      />,
-    );
-    revealCollapsedCards();
-    expect(screen.getByTestId("python-code").getAttribute("data-streaming")).toBe("0");
   });
 });
 

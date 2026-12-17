@@ -27,31 +27,12 @@ interface UISlice {
   composerFocusToken: number;
   focusComposer: () => void;
 
-  // meiva:note
-  // The agent whose newest delivery the reader is looking at right now: its conversation is open,
-  // the document is visible and the timeline rests at the latest position. Sidebar rows hide that
-  // agent's unread dot, so a delivery arriving under the reader's eyes never lights it up just
-  // to put it out.
-  // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-  readingAgentId: number | null;
-  setReadingAgentId: (id: number | null) => void;
-
   showHiddenLiveAgents: boolean;
   setShowHiddenLiveAgents: (show: boolean) => void;
 
   /** Mobile sidebar drawer toggle */
   mobileSidebarOpen: boolean;
   setMobileSidebarOpen: (open: boolean) => void;
-
-  /** Mobile inspector overlay toggle — session-scoped, never persisted (see
-   *  inspector-panel-store.ts: the inspector is a workspace preference on
-   *  desktop but a full-screen overlay on mobile, so its mobile open state is
-   *  per-session view state like the sidebar drawer). */
-  mobileInspectorOpen: boolean;
-  setMobileInspectorOpen: (open: boolean) => void;
-
-  inspectorFocus: { agentId: number; section: InspectorActivitySection } | null;
-  setInspectorFocus: (request: UISlice["inspectorFocus"]) => void;
 
   /** Inspector aggregate window. Session-scoped selection for the panel's
    *  cost and activity reads; null = all time. */
@@ -84,31 +65,6 @@ interface UISlice {
 }
 
 // =============================================================
-// Cluster-coordination Slice
-// =============================================================
-//
-// A bumped reconnectNonce asks the shared transport's leader to replace its
-// EventSources; the legacy per-page path reopens its own. The SSE heartbeat
-// watchdog also repairs a half-dead socket, directly through the shared
-// transport or through bumpReconnect() on the legacy path.
-
-import type { ConnectionState } from "../contracts/types";
-
-interface ClusterSlice {
-  /** Monotonic token requesting fresh system EventSources after a gateway bounce. */
-  reconnectNonce: number;
-  /** Bump reconnectNonce for the cluster-update and legacy watchdog paths. */
-  bumpReconnect: () => void;
-
-  /** Global SSE connection health, tracked here so any component can read it
-   * without subscribing to the EventStream itself. */
-  connState: ConnectionState;
-  setConnState: (s: ConnectionState) => void;
-
-
-}
-
-// =============================================================
 // Combined Store
 // =============================================================
 
@@ -120,29 +76,21 @@ export interface SettingsModalState {
   scheduleId: number | null;
 }
 
-export type Store = UISlice & ClusterSlice;
+export type Store = UISlice;
 
 export const useStore = create<Store>()((set) => ({
   // -- UI defaults --
   activeId: null,
-  setActiveId: (id) => set((s) => s.activeId === id ? s : { activeId: id, inspectorFocus: null }),
+  setActiveId: (id) => set((s) => s.activeId === id ? s : { activeId: id }),
 
   composerFocusToken: 0,
   focusComposer: () => set((s) => ({ composerFocusToken: s.composerFocusToken + 1 })),
 
-  readingAgentId: null,
-  setReadingAgentId: (id) => set({ readingAgentId: id }),
   showHiddenLiveAgents: false,
   setShowHiddenLiveAgents: (show) => set({ showHiddenLiveAgents: show }),
 
   mobileSidebarOpen: false,
   setMobileSidebarOpen: (open) => set({ mobileSidebarOpen: open }),
-
-  mobileInspectorOpen: false,
-  setMobileInspectorOpen: (open) => set({ mobileInspectorOpen: open }),
-
-  inspectorFocus: null,
-  setInspectorFocus: (request) => set({ inspectorFocus: request }),
 
   inspectorHours: 24,
   setInspectorHours: (hours) => set({ inspectorHours: hours }),
@@ -208,12 +156,4 @@ export const useStore = create<Store>()((set) => ({
       const next = onlyOpen(s.questionDrafts, agentId, openIds);
       return next === s.questionDrafts ? s : { questionDrafts: next };
     }),
-
-  // -- Cluster-coordination defaults --
-  reconnectNonce: 0,
-  bumpReconnect: () => set((s) => ({ reconnectNonce: s.reconnectNonce + 1 })),
-
-
-  connState: "open",
-  setConnState: (s) => set({ connState: s }),
 }));

@@ -5,20 +5,17 @@ import { useTranslations } from "next-intl";
 
 import { ZoomableImage } from "@/components/content/zoomable-image";
 import { type SlashAutocompleteHandle } from "@/components/conversation/slash-autocomplete";
-import type { DeliveredUploadStatus } from "@/lib/contracts/types";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { isImeComposition, isSendEnter, type KeyStroke } from "@/lib/input/enter-to-send";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
 
 export interface StagedAttachment {
   readonly key: string;
-  readonly agentId: number | null;
   readonly file: File | null;
   readonly name: string;
   readonly size: number;
   readonly contentType: string;
   readonly previewUrl: string | null;
-  readonly operationKey: string;
   readonly status: "uploading" | "ready" | "error";
   readonly progress: number;
   readonly fileId: string | null;
@@ -38,55 +35,6 @@ export function ComposerMetaRow({
       <span data-testid="composer-meta" className={cn("truncate italic", MIN_W_0)}>
         {commandHint}
       </span>
-    </div>
-  );
-}
-
-export function ComposerHeldBatchBanner({
-  heldBatch,
-  composerLocked,
-  onRestore,
-  onRetry,
-}: {
-  heldBatch: DeliveredUploadStatus | null;
-  composerLocked: boolean;
-  onRestore: () => void;
-  onRetry: () => void;
-}) {
-  const t = useTranslations("common");
-  if (heldBatch?.state !== "hold") return null;
-  return (
-    <div
-      role="alert"
-      data-testid="composer-held-batch"
-      className={cn(
-        "items-center justify-between gap-2 rounded-md border border-destructive/35 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive",
-        FLEX,
-      )}
-    >
-      <span className={cn("truncate text-destructive", MIN_W_0)}>
-        {t("heldUploadNotice", { reason: heldBatch.reason ?? "delivery failed" })}
-      </span>
-      <div className={cn("shrink-0 items-center gap-1.5", FLEX)}>
-        <button
-          type="button"
-          data-testid="composer-held-restore"
-          onClick={onRestore}
-          disabled={composerLocked}
-          className="rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent disabled:opacity-50"
-        >
-          {t("heldUploadRestore")}
-        </button>
-        <button
-          type="button"
-          data-testid="composer-held-retry"
-          onClick={onRetry}
-          disabled={composerLocked}
-          className="rounded border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent disabled:opacity-50"
-        >
-          {t("heldUploadRetry")}
-        </button>
-      </div>
     </div>
   );
 }
@@ -228,7 +176,6 @@ export function handleComposerKeyDown(
     composerLocked: boolean;
     suggestions: readonly string[] | null;
     replyIndex: number;
-    agentId: number | null;
     mode: "disabled" | "idle" | "busy";
     coarsePointer: boolean;
     acceptSuggestion: (text: string) => void;

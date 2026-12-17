@@ -1,4 +1,4 @@
-exports = ["api.ts", "live.ts", "live-wire.ts", "node-session-test-mock.ts", "host-files.ts"]
+exports = ["api.ts", "host-files.ts", "live-wire.ts", "live.ts", "node-session-test-mock.ts", "schedules.ts"]
 
 [uses]
 "api.test.ts" = ["api.ts", "node-session-test-mock.ts"]

@@ -7,7 +7,6 @@
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 
 import * as Popover from "@radix-ui/react-popover";
-import { CircleQuestionMark } from "lucide-react";
 import { useTranslations } from "next-intl";
 import {
   createContext,
@@ -20,19 +19,17 @@ import {
   type RefObject,
 } from "react";
 
-import { formatRelativeTime } from "@/lib/agents/sidebar";
 import { modelLabel, reasoningEffortLabel } from "@/lib/contracts/models";
-import { type AgentRow, type LiveAgentStatus, type LiveConversationLink } from "@/lib/contracts/types";
+import type { LiveAgentStatus, LiveConversationLink } from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
+import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
-import { harnessDisplayName, harnessLabel } from "@/lib/harness/harness";
+import { harnessDisplayName } from "@/lib/harness/harness";
 import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
 import { FLEX, MIN_W_0 } from "@/lib/layout/layout";
-import { ATTENTION_LABEL_KEY } from "@/lib/agents/agent-attention";
-import { useAgentAttention } from "@/lib/agents/use-agent-attention";
 
-export const AGENT_HOVER_OPEN_DELAY_MS = 400;
-export const AGENT_HOVER_WARMUP_MS = 300;
+const AGENT_HOVER_OPEN_DELAY_MS = 400;
+const AGENT_HOVER_WARMUP_MS = 300;
 
 type AgentRowKey = Parameters<ReturnType<typeof useTranslations<"agentRow">>>[0];
 
@@ -186,91 +183,9 @@ export function useAgentRowHover(
   };
 }
 
-function parseSpawnerAgentId(spawner: string): number | null {
-  if (!spawner.startsWith("agent:")) return null;
-  const parsed = Number(spawner.slice("agent:".length));
-  return Number.isFinite(parsed) ? parsed : null;
+function UnreadMark() {
+  return <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-meiva-sunset-orange" />;
 }
-
-// meiva:note
-// The same mark the sidebar row shows for the same state: the question mark when a question
-// awaits an answer, the orange dot otherwise. It deliberately does not follow the question
-// priority colors, which put an Ask in blue and disagreed with the row.
-// meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-function AttentionMark({ question }: { question: boolean }) {
-  return question ? (
-    <CircleQuestionMark aria-hidden className="size-3 shrink-0 text-meiva-sunset-orange" />
-  ) : (
-    <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-meiva-sunset-orange" />
-  );
-}
-
-export function AgentHoverCard({
-  agent,
-  displayLabel,
-}: {
-  agent: AgentRow;
-  displayLabel: string;
-}) {
-  const t = useTranslations("agentRow");
-
-  const attention = useAgentAttention(agent);
-  const launchFailed = agent.availability?.reason.startsWith("launch_") === true;
-  const spawnerAgentId = parseSpawnerAgentId(agent.spawner);
-  // meiva:note
-  // The model and reasoning effort the agent's calls run with, each on its own row: a hover
-  // answers "what is this row doing" before the reader opens the inspector. Both arrive resolved
-  // from the roster — the pin, else the model's own default, else the selection a subscription
-  // harness settled at launch — so a name here is what the provider is asked for, not what
-  // somebody typed. Both read through the shared presentation labels the inspector uses. A missing half renders nothing rather than a placeholder: the roster could
-  // not resolve it (model catalog unavailable), and the card does not guess.
-  // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-  return (
-    <AgentHoverContent>
-        <p className="font-mono text-xs font-semibold leading-snug break-words">
-          {displayLabel}
-          {agent.display_to_user === false && (
-            <span className="ml-2 rounded bg-sidebar-accent px-1 py-0.5 text-[10px] font-normal text-muted-foreground">{t("hidden")}</span>
-          )}
-        </p>
-
-        <div className="mt-1.5 space-y-1 text-[11px]">
-          <p className={cn("items-center gap-1.5 text-muted-foreground", MIN_W_0, FLEX)}>
-            <span>{harnessLabel(agent.harness)}</span>
-            <span aria-hidden>·</span>
-            <span className="truncate font-mono">{agent.machine}</span>
-          </p>
-
-          <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />
-
-          {agent.fork_source_agent_id != null ? (
-            <p className="font-mono text-[10.5px] text-muted-foreground">
-              {t("hoverForkedFrom", { id: agent.fork_source_agent_id })}
-            </p>
-          ) : spawnerAgentId != null ? (
-            <p className="font-mono text-[10.5px] text-muted-foreground">
-              {t("hoverCreatedBy", { id: spawnerAgentId })}
-            </p>
-          ) : null}
-
-          {launchFailed ? (
-            <p className="text-[10.5px] text-destructive">
-              {t("launchFailed")}
-            </p>
-          ) : null}
-
-          {attention !== null ? (
-            <p className={cn("items-center gap-1.5 text-[10.5px]", FLEX)}>
-              <AttentionMark question={attention === "question"} />
-              <span>{t(ATTENTION_LABEL_KEY[attention])}</span>
-            </p>
-          ) : null}
-
-        </div>
-      </AgentHoverContent>
-  );
-}
-
 
 function AgentHoverContent({ children }: { children: ReactNode }) {
   return (
@@ -301,7 +216,7 @@ const LIVE_STATUS_LABEL_KEY: Record<LiveAgentStatus, AgentRowKey> = {
 export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
   const t = useTranslations("agentRow");
   const now = useWallDate();
-  const activeTime = agent.last_seen_at ? formatRelativeTime(agent.last_seen_at, now) : null;
+  const activeTime = agent.last_seen_at ? formatRelative(agent.last_seen_at, now) : null;
   return (
     <AgentHoverContent>
       <p className="font-mono text-xs font-semibold leading-snug break-words">
@@ -330,7 +245,7 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
         <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />
         {agent.chat_view?.unread && (
           <p className={cn("items-center gap-1.5 text-[10.5px]", FLEX)}>
-            <AttentionMark question={false} />
+            <UnreadMark />
             <span>
               {agent.chat_view.manual_unread_revision !== null
                 ? t("statusManualUnread")

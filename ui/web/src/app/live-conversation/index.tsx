@@ -9,7 +9,8 @@ import { useStore } from "@/lib/state/store";
 import { isRetryableLiveRosterError, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
-import { LiveChatViewProvider, useApi, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
+import { newOperationKey } from "@/lib/transport/operation-key";
+import { LiveChatViewProvider, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
 
 import {
   chatViewScope,
@@ -47,7 +48,6 @@ export function LiveChat({ children, client, getJournal }: {
     () => new Map(),
   );
   const nextViewOpId = useRef(1);
-  const { newOperationKey } = useApi();
   const scope = useId();
   const selected = useStore((state) => state.activeId);
   const rosterKey = useMemo(() => ["live-chat", "roster", scope] as const, [scope]);
@@ -187,7 +187,7 @@ export function LiveChat({ children, client, getJournal }: {
       setPendingViewOps((prev) => prev.filter((op) => op.id !== opId));
       throw error;
     }
-  }, [client, invalidateRoster, newOperationKey, queryClient, rosterKey]);
+  }, [client, invalidateRoster, queryClient, rosterKey]);
   const onReadingTail = useLiveReadState(continuing, continuation.observedPublication, updateView);
   const liveAgents = useMemo<readonly LiveChatAgent[]>(() => {
     let statusTarget: { readonly agent: AgentUuid; readonly status: LiveChatAgent["status"] } | undefined;

@@ -1,17 +1,11 @@
 "use client";
 
 import { useTranslations } from "next-intl";
-import { useMemo } from "react";
 
-import { AgentHoverGroup, AgentRow as AgentRowItem } from "@/components/agents/agent-row";
-import { SpawnPopover } from "./spawn-popover";
-import { DirectoryControls } from "./directory";
+import { AgentHoverGroup } from "@/components/agents/agent-row";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
-import { buildAgentTree, type AgentNode } from "@/lib/agents/agent-tree";
-import type { AgentRow } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
-import { useStore } from "@/lib/state/store";
 
 import { LiveAgentTree } from "./live-tree";
 import type { InnerProps } from "./types";
@@ -19,17 +13,9 @@ import { FLEX, FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
 
 export function SidebarBody(props: InnerProps) {
   const t = useTranslations("sidebar");
-  const openSettingsModal = useStore((s) => s.openSettingsModal);
-  const { agents, ancestors, directory, showHidden, isLoading, pendingSpawnCount, onSpawn } = props;
-  const tree = useMemo(() => {
-    if (showHidden) return buildAgentTree(agents, { ancestors });
-    return buildAgentTree(agents.filter((agent) => agent.display_to_user !== false), {
-      ancestors: [...(ancestors ?? []), ...agents],
-    });
-  }, [agents, ancestors, showHidden]);
+  const { showHidden, isLoading } = props;
   const liveAgents = props.liveAgents ?? [];
   const hasVisibleLiveAgents = liveAgents.some((agent) => showHidden || !agent.chat_view?.hidden);
-  const treeProps = pendingSpawnCount > 0 ? { ...props, activeId: null } : props;
 
   return (
     <AgentHoverGroup>
@@ -38,124 +24,22 @@ export function SidebarBody(props: InnerProps) {
           <div className={cn("items-center justify-center py-8", FLEX)}>
             <Spinner label={t("loadingAgents")} />
           </div>
-        ) : tree.length === 0 && !hasVisibleLiveAgents && pendingSpawnCount === 0 &&
-          (props.liveAgents !== undefined || !showHidden || directory.isSuccess) ? (
-          // meiva:note
-          // Zero agents is the one moment the create action needs words: a bare
-          // + does not explain itself to someone who has never spawned (the
-          // header keeps the icon for every other visit).
-          // meiva:link ui/web/src/docs/frontend-components/frontend-components.md
+        ) : !hasVisibleLiveAgents ? (
           <div className="px-4 py-4 text-xs text-muted-foreground">
-            <div className="space-y-2">
-              {showHidden ? <p>{t("emptyAgents")}</p> : (
-                <p>
-                  {t("emptyVisibleAgents")}{" "}
-                  <button
-                    type="button"
-                    onClick={() => openSettingsModal({ anchor: "display-sidebar" })}
-                    className="underline"
-                  >
-                    {t("hiddenAgentsSettings")}
-                  </button>
-                </p>
-              )}
-              <SpawnPopover variant="cta" onSpawn={onSpawn} />
-            </div>
+            <p>{showHidden ? t("emptyAgents") : t("emptyVisibleAgents")}</p>
           </div>
         ) : (
           <ul className="py-1 px-1.5">
-            {Array.from({ length: pendingSpawnCount }, (_, i) => (
-              <SpawningRow key={`spawning-${i}`} active={i === 0} />
-            ))}
-            {tree.map((node) => (
-              <TreeNode
-                key={node.agent.agent_id}
-                node={node}
-                depth={0}
-                ancestorsIsLast={[]}
-                {...treeProps}
-              />
-            ))}
             <LiveAgentTree
               agents={liveAgents}
               showHidden={showHidden}
-              active={treeProps.activeId}
-              onSelect={(address) => props.onSelectLive?.(address)}
+              active={props.activeId}
+              onSelect={props.onSelectLive}
               onInspectActivity={props.onInspectLiveActivity}
             />
           </ul>
         )}
-        {props.liveAgents === undefined && showHidden && !isLoading && <DirectoryControls directory={directory} />}
       </ScrollArea>
     </AgentHoverGroup>
-  );
-}
-
-function SpawningRow({ active }: { active: boolean }) {
-  return (
-    <li className="agent-row-item relative" data-testid="spawning-row">
-      <div
-        className={cn(
-          "agent-row-pill w-full text-left pr-2.5 font-mono text-xs leading-4 items-center gap-2",
-          active
-            ? "agent-row-pill-active bg-sidebar-accent text-sidebar-accent-foreground"
-            : "text-muted-foreground",
-          FLEX,
-        )}
-        style={{ paddingLeft: "10px" }}
-      >
-        <span className={cn("items-center min-h-5 pointer-coarse:min-h-6", FLEX_1, FLEX)}>
-          <span className="text-[10px] opacity-60 leading-none">…</span>
-        </span>
-        <span className="w-9 shrink-0" />
-      </div>
-    </li>
-  );
-}
-
-interface TreeNodeProps extends InnerProps {
-  node: AgentNode;
-  depth: number;
-  ancestorsIsLast: readonly boolean[];
-}
-
-function TreeNode({ node, depth, ancestorsIsLast, ...rest }: TreeNodeProps) {
-  const childAncestors = [...ancestorsIsLast, node.isLast];
-  return (
-    <>
-      <SidebarAgentRow agent={node.agent} depth={depth} ancestorsIsLast={childAncestors} {...rest} />
-      {node.children.map((child) => (
-        <TreeNode
-          key={child.agent.agent_id}
-          node={child}
-          depth={depth + 1}
-          ancestorsIsLast={childAncestors}
-          {...rest}
-        />
-      ))}
-    </>
-  );
-}
-
-function SidebarAgentRow({
-  agent, depth, ancestorsIsLast, ...props
-}: InnerProps & { agent: AgentRow; depth: number; ancestorsIsLast: readonly boolean[] }) {
-  const { agent_id: id } = agent;
-  return (
-    <AgentRowItem
-      agent={agent}
-      label={agent.label ?? undefined}
-      active={props.activeId === id}
-      pending={props.pendingActions[id]}
-      depth={depth}
-      ancestorsIsLast={ancestorsIsLast}
-      onSelect={() => props.onSelect(agent)}
-      onInspect={props.onInspect && ((section) => props.onInspect?.(id, section))}
-      onVisibility={props.onVisibility && ((visible) => props.onVisibility?.(id, visible))}
-      onRestart={(msg) => props.onRestart(id, msg)}
-      onFork={(prompt) => props.onFork(id, prompt)}
-      onCompact={() => props.onCompact(id)}
-      onRename={(label) => props.onRename(id, label)}
-    />
   );
 }

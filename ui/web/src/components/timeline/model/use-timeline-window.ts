@@ -1,7 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useDisplayLimit } from "@/lib/format/display-limits";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TIMELINE_TURN_ROW_GAP_PX } from "@/lib/layout/layout";
 
 
@@ -15,21 +14,27 @@ const BOOTSTRAP_WINDOW_ROWS = 24;
 const BOOTSTRAP_PIN_LEAD_ROWS = BOOTSTRAP_WINDOW_ROWS / 2;
 // KEEP: 500 keys cover twice the default 250-item follower slice before cache sweeping; this is housekeeping.
 const HEIGHT_CACHE_SWEEP_FLOOR = 500;
-const ACTIVATION_ROWS_FALLBACK = 100;
-const TURN_ROWS_FALLBACK = 100;
-const MEASURE_ROWS_FALLBACK = 75;
+// meiva:note
+// The row counts at which the history window switches on, at which an expanded turn windows its
+// own rows, and below which a window still measures every row. A test lowers them through the
+// provider so a short history exercises the window.
+// meiva:link ui/web/src/docs/frontend-components/timeline-view/bounded-window.md
+export interface TimelineWindowLimits {
+  readonly activationRows: number;
+  readonly turnRows: number;
+  readonly measureRows: number;
+}
+
+export const TIMELINE_WINDOW_LIMITS: TimelineWindowLimits = { activationRows: 100, turnRows: 100, measureRows: 75 };
+
+const TimelineWindowLimitsContext = createContext<TimelineWindowLimits>(TIMELINE_WINDOW_LIMITS);
+
+export const TimelineWindowLimitsProvider = TimelineWindowLimitsContext.Provider;
 
 export function useTimelineWindowLimits() {
-  const configuredActivationRows = useDisplayLimit("MEIVA_TIMELINE_WINDOW_ACTIVATION_ROWS", ACTIVATION_ROWS_FALLBACK);
-  const activationRows = useDeferredValue(configuredActivationRows);
-  const turnRows = useDisplayLimit("MEIVA_TIMELINE_WINDOW_TURN_ROWS", TURN_ROWS_FALLBACK);
-  // A lower runtime threshold first renders with measurement active, then switches
-  // the DOM window on the next commit so the parked row can be pinned.
-  const measureRows = Math.min(
-    useDisplayLimit("MEIVA_TIMELINE_WINDOW_MEASURE_ROWS", MEASURE_ROWS_FALLBACK),
-    configuredActivationRows - 1, activationRows - 1,
-  );
-  return { activationRows, turnRows, measureRows };
+  const { activationRows, turnRows, measureRows } = useContext(TimelineWindowLimitsContext);
+  // Measurement starts below activation, so the rows are measured before the window switches on.
+  return { activationRows, turnRows, measureRows: Math.min(measureRows, activationRows - 1) };
 }
 
 export interface WindowGroup {

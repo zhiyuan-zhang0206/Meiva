@@ -1,15 +1,14 @@
 "use client";
 
-import { isHostQuote, type AgentUuid, type ChatQuote } from "@/lib/contracts/types";
+import type { AgentUuid, ChatQuote, CommandItem } from "@/lib/contracts/types";
 import type { HostAttachmentUpload } from "@/lib/transport/frozen-chat/live";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ComposerAttachmentStrip,
-  ComposerHeldBatchBanner,
   ComposerMetaRow,
   handleComposerKeyDown,
 } from "@/components/conversation/composer-helpers";
@@ -18,11 +17,9 @@ import {
   quoteKey,
   readQuote,
   isAttempt,
-  readSendAttempt,
   readSession,
   removeSession,
   resolveSendAttempt,
-  sendAttemptKey,
   writeSession,
   type SendAttempt,
 } from "@/components/conversation/composer-session";
@@ -38,13 +35,10 @@ import {
 import { QuotePreview } from "./quote-preview";
 import { SendButton } from "@/components/ui/send-button";
 import { Textarea } from "@/components/ui/textarea";
-import { MessageDeliveryUnknownError } from "@/lib/transport/api";
-import { useApi, useWallNow, type HostCommandCatalog } from "@/lib/transport/transport-context";
+import { newOperationKey } from "@/lib/transport/operation-key";
+import type { HostCommandCatalog } from "@/lib/transport/transport-context";
 import type { Diagnostics } from "@/lib/transport/transport";
 import { errMsg } from "@/lib/contracts/errors";
-import { clearMessageSent, markMessageSent } from "@/lib/format/interaction-timing";
-import { track } from "@/lib/telemetry/telemetry";
-import type { CommandItem, DeliveredUploadStatus } from "@/lib/contracts/types";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { cn } from "@/lib/format/utils";
 import { useCoarsePointer } from "@/lib/input/use-coarse-pointer";
@@ -66,7 +60,7 @@ import {
 const COMPOSER_BAND_CLASS = "border-t border-border pt-3 pb-6";
 const COMPOSER_BAND_ROW_CLASS = "min-h-9";
 
-const NO_COMMANDS: Awaited<ReturnType<ReturnType<typeof useApi>["getCommands"]>> = [];
+const NO_COMMANDS: CommandItem[] = [];
 
 export type ComposerMode = "disabled" | "idle" | "busy";
 export type { StageQueueBatch } from "@/components/conversation/composer-uploads";
@@ -79,7 +73,6 @@ interface Props {
   diagnostics: Diagnostics;
   mode: ComposerMode;
   canSend?: boolean;
-  supportsRichDelivery?: boolean;
   hostUploads?: HostAttachmentUpload;
   hostCommands?: HostCommandCatalog;
   emptyConversation?: boolean;
@@ -88,24 +81,17 @@ interface Props {
   quoteSelection?: { quote: ChatQuote; revision: number } | null;
   quoteAddress?: AgentUuid;
   onStop: () => void;
-  onUploadFiles?: (files: File[]) => void;
   stageQueue?: StageQueueBatch | null;
-  onDeliveringBatchChange?: (batch: DeliveredUploadStatus | null) => void;
-  onUploadError?: (msg: string) => void;
-  filesUploading?: boolean;
   focusToken?: number;
-  agentId?: number | null;
   draftAddress?: AgentUuid;
   maxWidthCss?: string;
   suggestions?: readonly string[] | null;
-  suggestionOfferId?: number | null;
 }
 
 export function Composer({
   diagnostics,
   mode,
   canSend = true,
-  supportsRichDelivery = true,
   hostUploads,
   hostCommands,
   emptyConversation = false,
@@ -113,57 +99,39 @@ export function Composer({
   onStop,
   quoteSelection,
   quoteAddress,
-  onUploadFiles,
   stageQueue = null,
-  onDeliveringBatchChange,
-  onUploadError,
-  filesUploading = false,
   focusToken,
-  agentId = null,
   draftAddress,
   maxWidthCss,
   suggestions = null,
-  suggestionOfferId = null,
   children,
 }: Props) {
-  const client = useApi();
-  const queryClient = useQueryClient();
-  const acceptedCandidate = useRef<{ agentId: number; offerId: number; index: number; text: string } | null>(null);
-  const wallNow = useWallNow();
   const t = useTranslations("common");
   const browser = useBrowser();
   const session = browser.session;
   const objectUrls = browser.objectUrls;
-  const prevAgentIdRef = useRef(agentId);
-  const draftId = draftAddress ?? agentId;
+  const draftId = draftAddress;
   const [value, setValue] = useState(() => {
-    if (draftId === null) return "";
+    if (draftId === undefined) return "";
     return readSession(session, draftKey(draftId)) ?? "";
   });
-  const quoteId = quoteAddress ?? agentId;
-  const [quote, setQuote] = useState<ChatQuote | null>(() => quoteId == null ? null : readQuote(session, quoteId));
+  const quoteId = quoteAddress;
+  const [quote, setQuote] = useState<ChatQuote | null>(() => quoteId === undefined ? null : readQuote(session, quoteId));
   const quoteRef = useRef(quote);
   useEffect(() => { quoteRef.current = quote; }, [quote]);
   const [replySelection, setReplySelection] = useState<{
     options: readonly string[];
-    agentId: number | null;
     index: number;
     consumed: boolean;
   } | null>(null);
   const currentReplySelection =
-    replySelection !== null && replySelection.options === suggestions && replySelection.agentId === agentId
-      ? replySelection
-      : null;
+    replySelection !== null && replySelection.options === suggestions ? replySelection : null;
   const replyIndex = currentReplySelection?.index ?? 0;
-  useEffect(() => { acceptedCandidate.current = null; }, [agentId]);
   const [caret, setCaret] = useState(() => value.length);
   const [dragOver, setDragOver] = useState(false);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
-  const [initialSendAttempt] = useState<SendAttempt | null>(() =>
-    agentId == null ? null : readSendAttempt(session, agentId),
-  );
-  const sendAttemptRef = useRef<SendAttempt | null>(initialSendAttempt);
+  const sendAttemptRef = useRef<SendAttempt | null>(null);
   // meiva:note
   // The in-flight lock gates submission and attachments — never the textarea's
   // readOnly/disabled state: on Android that tears down the IME connection and
@@ -175,37 +143,25 @@ export function Composer({
     attachments,
     readyFileIds,
     hasPendingStage,
-    deliveryInFlight,
-    heldBatch,
     stageFiles,
     removeAttachment,
     retryAttachment,
     clearSubmittedAttachments,
-    recordBatchAccepted,
-    restoreHeldBatch,
-    retryHeldBatch,
   } = useComposerUploads({
-    agentId,
-    client,
-    session,
     objectUrls,
     composerLocked,
     sendingRef,
     stageQueue,
-    onUploadFiles,
     hostUploads,
-    onDeliveringBatchChange,
-    onUploadError,
   });
 
-  const hasCommands = hostCommands !== undefined || supportsRichDelivery;
   const { data: commandCatalog = NO_COMMANDS } = useQuery({
-    queryKey: hostCommands ? ["host-agent-commands", hostCommands.key] : ["agent-commands", agentId],
-    enabled: hasCommands,
+    queryKey: ["host-agent-commands", hostCommands?.key],
+    enabled: hostCommands !== undefined,
     queryFn: async ({ signal }) => {
       try {
-        if (hostCommands) return await hostCommands.load(signal);
-        return await (agentId == null ? client.getCommands() : client.getCommands(agentId));
+        if (hostCommands === undefined) return NO_COMMANDS;
+        return await hostCommands.load(signal);
       } catch (e) {
         diagnostics.warn(`[composer] getCommands failed: ${errMsg(e)}`);
         throw new Error("command catalog unavailable", { cause: e });
@@ -214,7 +170,7 @@ export function Composer({
     staleTime: Infinity,
     retry: false,
   });
-  const commands = hasCommands ? commandCatalog : NO_COMMANDS;
+  const commands = hostCommands !== undefined ? commandCatalog : NO_COMMANDS;
   const taRef = useRef<HTMLTextAreaElement>(null);
   const consumedQuoteRevision = useRef<number | null>(null);
   useEffect(() => {
@@ -227,7 +183,7 @@ export function Composer({
   }, [quoteSelection, quoteId, session]);
   const clearQuote = () => {
     setQuote(null);
-    if (quoteId != null) removeSession(session, quoteKey(quoteId));
+    if (quoteId !== undefined) removeSession(session, quoteKey(quoteId));
   };
   const acRef = useRef<SlashAutocompleteHandle>(null);
   const pendingCaret = useRef<number | null>(null);
@@ -264,34 +220,8 @@ export function Composer({
     ta.setSelectionRange(pos, pos);
   }, [value, caret]);
 
-  const valueRef = useRef(value);
   useEffect(() => {
-    valueRef.current = value;
-  }, [value]);
-  useEffect(() => {
-    const prevId = prevAgentIdRef.current;
-    if (prevId != null && prevId !== agentId) {
-      const snapshot = valueRef.current;
-      const trimmed = snapshot.trim();
-      if (trimmed) {
-        writeSession(session, draftKey(prevId), snapshot);
-      } else {
-        removeSession(session, draftKey(prevId));
-      }
-    }
-    if (agentId != null && agentId !== prevId) {
-      const draft = readSession(session, draftKey(agentId)) ?? "";
-      setValue(draft);
-      setQuote(readQuote(session, quoteAddress ?? agentId));
-      setCaret(draft.length);
-      const attempt = readSendAttempt(session, agentId);
-      sendAttemptRef.current = attempt;
-    }
-    prevAgentIdRef.current = agentId;
-  }, [agentId, quoteAddress, session]);
-
-  useEffect(() => {
-    if (draftId === null) return;
+    if (draftId === undefined) return;
     const trimmed = value.trim();
     if (trimmed) {
       writeSession(session, draftKey(draftId), value);
@@ -301,91 +231,33 @@ export function Composer({
   }, [value, draftId, session]);
 
   const send = async (content: string, fileIds: string[]) => {
-    const sendingAgentId = agentId;
     if (sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     const sendingQuote = quote;
-    const accepted = acceptedCandidate.current;
-    let activeAttempt: SendAttempt | null = null;
     try {
       const attempt = resolveSendAttempt(
-        session,
         sendAttemptRef.current,
-        sendingAgentId,
         content,
         fileIds,
-        fileIds.length === 0 ? () => `web-send:${client.newOperationKey()}` : client.newOperationKey,
+        fileIds.length === 0 ? () => `web-send:${newOperationKey()}` : newOperationKey,
         sendingQuote ?? undefined,
       );
-      activeAttempt = attempt;
       sendAttemptRef.current = attempt;
-      if (sendingAgentId != null) {
-        writeSession(session, sendAttemptKey(sendingAgentId), JSON.stringify(attempt));
-        markMessageSent(sendingAgentId, wallNow());
+      const ok = await onSend(content, fileIds, attempt.clientMessageId, attempt.quote);
+      if (!ok) return;
+      if (suggestions) {
+        setReplySelection({ options: suggestions, index: replyIndex, consumed: true });
       }
-      let ok = false;
-      if (!hostUploads && fileIds.length > 0 && sendingAgentId != null) {
-        try {
-          const acceptedBatch = await client.submitUploadedFiles(
-            sendingAgentId,
-            fileIds,
-            content,
-            attempt.clientMessageId,
-            attempt.quote && !isHostQuote(attempt.quote) ? attempt.quote : undefined,
-          );
-          recordBatchAccepted(acceptedBatch, content, attempt.quote && !isHostQuote(attempt.quote) ? attempt.quote : undefined);
-          void queryClient.invalidateQueries({ queryKey: ["pending", sendingAgentId] });
-          void queryClient.invalidateQueries({ queryKey: ["timeline", sendingAgentId] });
-          ok = true;
-        } catch (err: unknown) {
-          onUploadError?.(errMsg(err));
-          ok = false;
-        }
-      } else {
-        ok = await onSend(content, fileIds, attempt.clientMessageId, attempt.quote);
+      setValue((current) => (current.trim() === content ? "" : current));
+      if (quoteRef.current === sendingQuote) setQuote(null);
+      setCaret(0);
+      clearSubmittedAttachments();
+      if (quoteId !== undefined && sendingQuote && JSON.stringify(readQuote(session, quoteId)) === JSON.stringify(sendingQuote)) {
+        removeSession(session, quoteKey(quoteId));
       }
-      if (ok) {
-        track("composer-send");
-        if (accepted?.agentId === sendingAgentId) {
-          void client.recordSuggestionFeedback(accepted.agentId, {
-            offer_id: accepted.offerId, candidate_index: accepted.index,
-            outcome: content === accepted.text ? "accepted" : "edited", sent_text: content,
-          }, `feedback:${attempt.clientMessageId}`).catch((error: unknown) => diagnostics.warn(`Suggestion feedback failed: ${errMsg(error)}`));
-          if (acceptedCandidate.current === accepted) acceptedCandidate.current = null;
-        }
-        if (prevAgentIdRef.current === sendingAgentId) {
-          if (suggestions) {
-            setReplySelection({
-              options: suggestions,
-              agentId: sendingAgentId,
-              index: replyIndex,
-              consumed: true,
-            });
-          }
-          setValue((current) => (current.trim() === content ? "" : current));
-          if (quoteRef.current === sendingQuote) setQuote(null);
-          setCaret(0);
-          clearSubmittedAttachments();
-        }
-        if (sendingAgentId != null) {
-          removeSession(session, draftKey(sendingAgentId));
-
-          removeSession(session, sendAttemptKey(sendingAgentId));
-        }
-        if (quoteId !== null && sendingQuote && JSON.stringify(readQuote(session, quoteId)) === JSON.stringify(sendingQuote)) {
-          removeSession(session, quoteKey(quoteId));
-        }
-        if (isAttempt(sendAttemptRef.current, attempt.clientMessageId)) {
-          sendAttemptRef.current = null;
-        }
-      } else if (sendingAgentId != null) {
-        clearMessageSent(sendingAgentId);
-      }
-    } catch (error: unknown) {
-      if (!(error instanceof MessageDeliveryUnknownError)) {
-        if (activeAttempt?.agentId != null) clearMessageSent(activeAttempt.agentId);
-        throw error;
+      if (isAttempt(sendAttemptRef.current, attempt.clientMessageId)) {
+        sendAttemptRef.current = null;
       }
     } finally {
       sendingRef.current = false;
@@ -394,7 +266,7 @@ export function Composer({
   };
 
   const submit = () => {
-    if (!canSend || composerLocked || hasPendingStage || deliveryInFlight) return;
+    if (!canSend || composerLocked || hasPendingStage) return;
     const content = value.trim();
     if (quote && !content) return;
     if (!content && readyFileIds.length === 0) return;
@@ -422,13 +294,12 @@ export function Composer({
       ? `[${replyIndex + 1}/${suggestions.length}] ${offeredSuggestion}`
       : offeredSuggestion;
   const acceptSuggestion = (text: string) => {
-    if (agentId !== null && suggestionOfferId !== null) acceptedCandidate.current = { agentId, offerId: suggestionOfferId, index: replyIndex, text };
     pendingCaret.current = text.length;
     setCaret(text.length);
     setValue(text);
   };
 
-  const canReceiveFiles = (supportsRichDelivery || hostUploads !== undefined) && canSend && !composerLocked && mode !== "disabled";
+  const canReceiveFiles = hostUploads !== undefined && canSend && !composerLocked && mode !== "disabled";
   const handleDrop = (e: React.DragEvent) => {
     if (!canReceiveFiles) return;
     e.preventDefault();
@@ -457,7 +328,7 @@ export function Composer({
   const buttonDisabled =
     composerLocked ||
     mode === "disabled" ||
-    (!showStop && (!canSend || hasPendingStage || deliveryInFlight || !hasContent));
+    (!showStop && (!canSend || hasPendingStage || !hasContent));
 
   return (
     <div
@@ -501,29 +372,6 @@ export function Composer({
           </div>
         )}
         <ComposerMetaRow commandHint={commandHint} />
-        {filesUploading || deliveryInFlight ? (
-          <div
-            role="status"
-            data-testid="composer-upload-hint"
-            className="px-0.5 text-xs leading-4 text-muted-foreground"
-          >
-            {deliveryInFlight ? t("deliveringUploadsHint") : t("filesUploadingHint")}
-          </div>
-        ) : null}
-        <ComposerHeldBatchBanner
-          heldBatch={heldBatch}
-          composerLocked={composerLocked}
-          onRestore={() =>
-            restoreHeldBatch((restoredText, restoredQuote) => {
-              if (restoredQuote) {
-                setQuote(restoredQuote);
-                if (agentId != null) writeSession(session, quoteKey(agentId), JSON.stringify(restoredQuote));
-              }
-              setValue((cur) => (cur.trim() ? cur : restoredText));
-            })
-          }
-          onRetry={() => void retryHeldBatch()}
-        />
         <ComposerAttachmentStrip
           attachments={attachments}
           composerLocked={composerLocked}
@@ -575,7 +423,6 @@ export function Composer({
                   composerLocked,
                   suggestions,
                   replyIndex,
-                  agentId,
                   mode,
                   coarsePointer,
                   acceptSuggestion,
@@ -583,7 +430,6 @@ export function Composer({
                     if (!suggestions) return;
                     setReplySelection({
                       options: suggestions,
-                      agentId,
                       index: nextIndex,
                       consumed: false,
                     });
@@ -599,7 +445,6 @@ export function Composer({
               disabled={buttonDisabled}
               onClick={() => {
                 if (showStop) {
-                  track("composer-stop");
                   onStop();
                 } else {
                   submit();

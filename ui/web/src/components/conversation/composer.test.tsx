@@ -1,42 +1,11 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-support/render";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { interactionTimingResetForTest, noteTurnStart } from "@/lib/format/interaction-timing";
-import { telemetryTestControl } from "@/lib/telemetry/telemetry";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { pressEnter } from "@/test-support/enter-key";
 import { Composer } from "./composer";
 
-import { resetTransport, transport } from "@/test-support/fake-api";
-beforeEach(() => {
-  resetTransport();
-  transport.getCommands.mockImplementation((_agentId?: number | null) => Promise.resolve(commandList));
-  transport.getContextBreakdown.mockImplementation(() =>
-      Promise.resolve({
-        total_input_tokens: 1000,
-        estimated: false,
-        exact_fraction: 1,
-        max_input_tokens: 1_000_000,
-        soft_compact_tokens: 600_000,
-        hard_compact_tokens: 800_000,
-        sections: [],
-        categories: [{ kind: "system_prompt", tokens: 1000, estimated: false, exact_fraction: 1 }],
-      }));
-});
-
-let commandList: { name: string; description: string; instruction_hint: string }[] = [];
-
-const getCommandsMock = transport.getCommands;
-beforeEach(() => {
-  interactionTimingResetForTest();
-  telemetryTestControl.reset();
-  getCommandsMock.mockImplementation((_agentId?: number | null) =>
-    Promise.resolve(commandList),
-  );
-});
 afterEach(() => {
   cleanup();
-  commandList = [];
-  getCommandsMock.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -46,13 +15,12 @@ afterEach(() => {
 const diagnostics = { warn: vi.fn<(message: string) => void>(), error: vi.fn<(message: string, cause: unknown) => void>() };
 const baseProps = {
   diagnostics,
-  contextTokens: 0,
   onSend: vi.fn(() => Promise.resolve(true)),
   onStop: vi.fn(),
 };
 
-function renderComposerTree(ui: React.ReactElement, wallNow: () => number = () => Date.now()) {
-  return renderWithProviders(ui, { wallNow });
+function renderComposerTree(ui: React.ReactElement) {
+  return renderWithProviders(ui);
 }
 
 describe("Composer placeholder", () => {
@@ -152,15 +120,11 @@ describe("Composer reply suggestion", () => {
     rerender(<Composer {...baseProps} mode="idle" onSend={onSend} suggestions={["Continue.", "Stop here."]} />);
     expect(input().placeholder).toBe("[1/2] Continue.");
   });
-  it("resets to the first candidate for a new response or another agent", () => {
-    const options = ["Use A.", "Use B."];
-    const { rerender } = renderComposerTree(<Composer {...baseProps} mode="idle" agentId={7} suggestions={options} />);
+  it("resets to the first candidate for a new response", () => {
+    const { rerender } = renderComposerTree(<Composer {...baseProps} mode="idle" suggestions={["Use A.", "Use B."]} />);
     fireEvent.keyDown(input(), { key: "ArrowDown" });
     expect(input().placeholder).toBe("[2/2] Use B.");
-    rerender(<Composer {...baseProps} mode="idle" agentId={8} suggestions={options} />);
-    expect(input().placeholder).toBe("[1/2] Use A.");
-    fireEvent.keyDown(input(), { key: "ArrowDown" });
-    rerender(<Composer {...baseProps} mode="idle" agentId={8} suggestions={["Explain X.", "Explain Y."]} />);
+    rerender(<Composer {...baseProps} mode="idle" suggestions={["Explain X.", "Explain Y."]} />);
     expect(input().placeholder).toBe("[1/2] Explain X.");
   });
   it.each(["ArrowUp", "ArrowDown", "ArrowRight"])("leaves %s to the input method during composition", (key) => {
@@ -339,22 +303,6 @@ describe("Composer button mode dispatch", () => {
     expect(onSend).toHaveBeenCalledWith("hello", [], expect.any(String), undefined);
     expect(onStop).not.toHaveBeenCalled();
   });
-  it("marks send latency at submit time before message delivery starts", () => {
-    let now = 100;
-    let latencyRecordedBeforeSendResolves = 0;
-    const onSend = vi.fn(() => {
-      telemetryTestControl.reset();
-      now = 150;
-      noteTurnStart(42, now);
-      latencyRecordedBeforeSendResolves = telemetryTestControl.bufferSize();
-      return new Promise<boolean>(() => undefined);
-    });
-    renderComposerTree(<Composer {...baseProps} agentId={42} mode="idle" onSend={onSend} />, () => now);
-    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "hello" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    expect(onSend).toHaveBeenCalledOnce();
-    expect(latencyRecordedBeforeSendResolves).toBe(1);
-  });
   it("mode='busy' + non-empty input → click triggers onSend (goes through inbound queue, doesn't stop turn)", async () => {
     const onSend = vi.fn(() => Promise.resolve(true));
     const onStop = vi.fn();
@@ -494,22 +442,9 @@ describe("Composer Enter / IME / Shift+Enter", () => {
   });
 });
 
-it("records an accepted candidate only after sending the edited draft", async () => {
-  transport.recordSuggestionFeedback.mockResolvedValue({ saved: true });
-  renderComposerTree(<Composer {...baseProps} mode="idle" agentId={7} suggestions={["Ship"]} suggestionOfferId={42} />);
-  const input = screen.getByTestId("composer-input");
-  fireEvent.keyDown(input, { key: "ArrowRight" });
-  expect(transport.recordSuggestionFeedback).not.toHaveBeenCalled();
-  fireEvent.change(input, { target: { value: "Ship to staging" } });
-  fireEvent.click(screen.getByTestId("composer-send"));
-  await waitFor(() => expect(transport.recordSuggestionFeedback).toHaveBeenCalledWith(7, {
-    offer_id: 42, candidate_index: 0, outcome: "edited", sent_text: "Ship to staging",
-  }, expect.any(String)));
-});
-
 it("lets the user send their own reply without dismissing the suggestion", async () => {
   const onSend = vi.fn(() => Promise.resolve(true));
-  renderComposerTree(<Composer {...baseProps} onSend={onSend} mode="idle" agentId={7} suggestions={["Ship"]} suggestionOfferId={42} />);
+  renderComposerTree(<Composer {...baseProps} onSend={onSend} mode="idle" suggestions={["Ship"]} />);
   const input = screen.getByTestId<HTMLTextAreaElement>("composer-input");
   expect(input.placeholder).toBe("Ship");
   expect(screen.queryByRole("button", { name: "Reject suggestion" })).toBeNull();
@@ -517,5 +452,4 @@ it("lets the user send their own reply without dismissing the suggestion", async
   fireEvent.click(screen.getByTestId("composer-send"));
   await waitFor(() => expect(input.value).toBe(""));
   expect(onSend).toHaveBeenCalledWith("Hold the release", [], expect.any(String), undefined);
-  expect(transport.recordSuggestionFeedback).not.toHaveBeenCalled();
 });

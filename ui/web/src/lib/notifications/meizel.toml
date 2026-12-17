@@ -1,4 +1,0 @@
-exports = ["use-firing-alerts.ts", "use-cluster-health.ts"]
-
-[uses]
-"use-firing-alerts.test.ts" = ["use-firing-alerts.ts"]

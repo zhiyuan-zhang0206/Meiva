@@ -2,7 +2,7 @@
 
 import { QueryClientProvider, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 
@@ -17,26 +17,20 @@ const fakeTheme: ThemeRuntime = {
   useResolvedTheme: () => "light",
 };
 
-// meiva:note
-// Authentication stays pending while real root readers own their explicit wire
-// boundaries. Settings and themes still read.
-// meiva:link ui/web/src/docs/frontend.md
-
 import { ApiError } from "@/lib/transport/api";
-import { setSessionInvalidHandler, useAuth } from "@/lib/auth/auth-context";
+import { AuthProvider, useAuth } from "@/lib/auth/auth-context";
 import { useNonce } from "@/lib/auth/nonce-context";
-import { useApi } from "@/lib/transport/transport-context";
+import { ApiProvider, useApi } from "@/lib/transport/transport-context";
 import { fakeNavigation } from "@/lib/browser/navigation/testing";
-import type { ThemeMode, ThemeRuntime } from "@/lib/layout/theme-runtime";
-import { SETTINGS_QUERY_KEY } from "@/lib/state/use-user-settings";
-import { resetTransport, transport as fakeTransport } from "@/test-support/fake-api";
-import { fakeStreamHub } from "@/test-support/fake-stream";
+import type { ThemeRuntime } from "@/lib/layout/theme-runtime";
+import { resetTransport, transport as fakeTransport } from "@/lib/transport/tests/fake-api";
+import { fakePagePort } from "@/test-support/page";
 
 import { createQueryClient, Providers } from "./providers";
 
 // meiva:note
 // The tree's navigation value: the real one comes from the app router, which does not exist in this
-// suite, so the composition root is given one — the same way it is given a client and a hub.
+// suite, so the composition root is given one — the same way it is given a client and a page.
 const navigation = fakeNavigation();
 
 const clients = new Set<QueryClient>();
@@ -53,7 +47,6 @@ afterEach(() => {
   clients.clear();
   document.documentElement.lang = originalLang;
   vi.restoreAllMocks();
-  setSessionInvalidHandler(null);
   vi.useRealTimers();
 });
 
@@ -83,19 +76,32 @@ function QueryProbe({ queryFn }: { queryFn: () => Promise<unknown> }) {
 
 describe("QueryClient defaults", () => {
   it("routes a 401 to auth without retrying the query", async () => {
-    const sessionInvalidHandler = vi.fn();
+    fakeTransport.checkAuth.mockResolvedValue({ authenticated: true });
     const queryFn = vi
       .fn()
       .mockRejectedValue(new ApiError(401, "authentication required"));
-    setSessionInvalidHandler(sessionInvalidHandler);
+    function AuthedProbe() {
+      const { status } = useAuth();
+      return (
+        <>
+          <span data-testid="auth-status">{status}</span>
+          {status === "authenticated" ? <QueryProbe queryFn={queryFn} /> : null}
+        </>
+      );
+    }
 
     render(
-      <QueryClientProvider client={testQueryClient()}>
-        <QueryProbe queryFn={queryFn} />
-      </QueryClientProvider>,
+      <ApiProvider api={fakeTransport}>
+        <QueryClientProvider client={testQueryClient()}>
+          <AuthProvider>
+            <AuthedProbe />
+          </AuthProvider>
+        </QueryClientProvider>
+      </ApiProvider>,
     );
 
-    await waitFor(() => expect(sessionInvalidHandler).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(queryFn).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId("auth-status").textContent).toBe("unauthenticated"));
     expect(queryFn).toHaveBeenCalledTimes(1);
   });
 
@@ -138,23 +144,17 @@ describe("QueryClient defaults", () => {
 
 describe("Providers", () => {
   it("passes children through and provides the running app's client", () => {
-    const { hub, tab } = fakeStreamHub();
     const view = render(
-      <Providers client={fakeTransport} hub={hub} navigation={navigation} theme={fakeTheme}>
+      <Providers client={fakeTransport} page={fakePagePort()} navigation={navigation} theme={fakeTheme}>
         <RootProbe />
         <span data-testid="child">child</span>
       </Providers>,
     );
     expect(screen.getByTestId("child")).toBeTruthy();
     // meiva:note
-    // The composition root's job is to hand the app's own client to every reader; the
-    // readers of settings / contributions then read through it, so this asserts the
-    // identity the provider supplies rather than counting calls on a replaced module.
+    // The composition root's job is to hand the app's own client to every reader, so this
+    // asserts the identity the provider supplies rather than counting calls on a replaced module.
     expect(screen.getByTestId("provider-client").getAttribute("data-is-app-client")).toBe("true");
-    // meiva:note
-    // Mounting must not open the stream: the hub's tab constructs a source per channel, so an
-    // empty record here is the same statement a spy on the global would make.
-    expect(tab.sources).toHaveLength(0);
     view.unmount();
     for (const client of clients) {
       expect(client.getQueryCache().getAll().every((query) => query.getObserversCount() === 0)).toBe(true);
@@ -165,7 +165,7 @@ describe("Providers", () => {
     render(
       <Providers
         client={fakeTransport}
-        hub={fakeStreamHub().hub}
+        page={fakePagePort()}
         navigation={navigation}
         nonce="request-nonce"
         theme={fakeTheme}
@@ -186,7 +186,7 @@ describe("Providers", () => {
     render(
       <Providers
         client={fakeTransport}
-        hub={fakeStreamHub().hub}
+        page={fakePagePort()}
         navigation={navigation}
         nonce="request-nonce"
         theme={fakeTheme}
@@ -197,85 +197,5 @@ describe("Providers", () => {
     );
 
     expect(screen.getByTestId("nonce-probe").textContent).toBe("request-nonce");
-  });
-
-  it("does not reverse-overwrite setTheme on cross-tab storage sync and invalidates user-settings once", async () => {
-    let notifyExternalStorage: ((next: ThemeMode) => void) | null = null;
-    const setTheme = vi.fn<(next: ThemeMode) => void>();
-    const ThemeCtx = createContext<ThemeMode>("system");
-    const dynamicTheme: ThemeRuntime = {
-      Provider: ({ children }) => {
-        const [mode, setMode] = useState<ThemeMode>("system");
-        useEffect(() => {
-          setTheme.mockImplementation((next: ThemeMode) => setMode(next));
-          notifyExternalStorage = (next: ThemeMode) => setMode(next);
-          return () => {
-            notifyExternalStorage = null;
-          };
-        }, []);
-        return <ThemeCtx.Provider value={mode}>{children}</ThemeCtx.Provider>;
-      },
-      useResolvedTheme: () => (useContext(ThemeCtx) === "light" ? "light" : "dark"),
-      useThemeMode: () => ({ theme: useContext(ThemeCtx), setTheme }),
-    };
-
-    let serverTheme: ThemeMode = "system";
-    fakeTransport.getSettings.mockImplementation(() =>
-      Promise.resolve({
-        settings: [{ key: "display.theme", value: serverTheme, updated_at: "2026-11-18T00:00:00Z" }],
-      }),
-    );
-
-    let capturedClient: QueryClient | null = null;
-    function ClientCapture() {
-      const client = useQueryClient();
-      useEffect(() => {
-        clients.add(client);
-        capturedClient = client;
-      }, [client]);
-      return null;
-    }
-
-    const hub = fakeStreamHub().hub;
-    render(
-      <Providers client={fakeTransport} hub={hub} navigation={navigation} theme={dynamicTheme}>
-        <ClientCapture />
-      </Providers>,
-    );
-
-    await waitFor(() =>
-      expect(capturedClient?.getQueryState(SETTINGS_QUERY_KEY)?.status).toBe("success"),
-    );
-    expect(fakeTransport.getSettings).toHaveBeenCalledTimes(1);
-    expect(setTheme).not.toHaveBeenCalled();
-
-    // meiva:note
-    // Simulate another tab updating DB `display.theme` to `"light"` and broadcasting
-    // `localStorage.theme = "light"` via `storage` while this tab's query cache is still `"system"`.
-    // Repeated external updates before refetch settles must neither reverse-call `setTheme("system")` nor storm `getSettings`.
-    serverTheme = "light";
-    act(() => {
-      notifyExternalStorage?.("light");
-    });
-    act(() => {
-      notifyExternalStorage?.("light");
-    });
-
-    expect(setTheme).not.toHaveBeenCalled();
-    await waitFor(() => expect(fakeTransport.getSettings).toHaveBeenCalledTimes(2));
-    await waitFor(() =>
-      expect(
-        capturedClient?.getQueryData<Record<string, unknown>>(SETTINGS_QUERY_KEY)?.["display.theme"],
-      ).toBe("light"),
-    );
-    expect(setTheme).not.toHaveBeenCalled();
-
-    // meiva:note
-    // An explicit local `display.theme` change in this tab still calls `setTheme` immediately.
-    act(() => {
-      capturedClient?.setQueryData(SETTINGS_QUERY_KEY, { "display.theme": "dark" });
-    });
-    await waitFor(() => expect(setTheme).toHaveBeenCalledTimes(1));
-    expect(setTheme).toHaveBeenLastCalledWith("dark");
   });
 });

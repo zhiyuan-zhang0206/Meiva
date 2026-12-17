@@ -1,4 +1,4 @@
-import { ApiError } from "../gateway/plans";
+import { ApiError } from "../api-error";
 
 export type LiveChatFrame =
   | { readonly kind: "reset" | "timeline_head" | "steps_updated" }

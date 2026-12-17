@@ -1,5 +1,4 @@
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { isDisplayOnlyItemId, isLiveOverlayId, isReattachedTimelineContext, parseItemIdParts, standingHeadNoteIds } from "@/lib/timeline/timeline";
 
 import { isSilentTimelineItem, type MarkdownMetadataClassifier } from "../model/runs";
@@ -12,19 +11,18 @@ const isReply = (item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataCla
   item.kind === "agent_chat" && item.user_facing !== false && !isLiveOverlayId(item.item_id) &&
   !isSilentTimelineItem(item, isMetadataOnly);
 const sourceBlock = (item: BackendTimelineItem) => item.source_block_idx ?? parseItemIdParts(item.item_id)?.block;
-const refOf = (item: BackendTimelineItem, buffer: CompactTransitionBuffer | null): RowRef => ({
+const refOf = (item: BackendTimelineItem): RowRef => ({
   itemId: item.item_id,
-  rank: rankOf(item, buffer),
+  rank: rankOf(item),
 });
 
 export function tailDeparture(
-  items: readonly BackendTimelineItem[], buffer: CompactTransitionBuffer | null,
-  isMetadataOnly?: MarkdownMetadataClassifier,
+  items: readonly BackendTimelineItem[], isMetadataOnly?: MarkdownMetadataClassifier,
 ): TailDeparture {
   const last = items.findLast((item) => !isDisplayOnlyItemId(item.item_id) &&
     (isHumanMessage(item) ? !isSilentTimelineItem(item) : isReply(item, isMetadataOnly)));
   return last ? {
-    last: identify(refOf(last, buffer), items, buffer),
+    last: identify(refOf(last), items),
     ...(last.partial ? { partialPayload: last.payload } : {}),
     ...(last.source_message_id ? { sourceMessage: { id: last.source_message_id, block: sourceBlock(last) } } : {}),
   } : { last: null };
@@ -66,7 +64,7 @@ function archivedDepartureIndex(items: readonly BackendTimelineItem[], locator: 
 }
 
 function departureIndex(
-  items: readonly BackendTimelineItem[], departure: TailDeparture, buffer: CompactTransitionBuffer | null,
+  items: readonly BackendTimelineItem[], departure: TailDeparture,
 ): number {
   const { last, partialPayload, sourceMessage } = departure;
   if (last === null) return -1;
@@ -79,45 +77,18 @@ function departureIndex(
     return items.findIndex((item) => item.source_message_id === sourceMessage.id &&
       item.kind === last.content?.kind && sourceBlock(item) === sourceMessage.block);
   }
-  return items.findIndex((item) => item.item_id === last.row.itemId && rankOf(item, buffer) === last.row.rank &&
+  return items.findIndex((item) => item.item_id === last.row.itemId && rankOf(item) === last.row.rank &&
     item.kind === last.content?.kind && (partialPayload !== undefined || item.payload === last.content.payload));
-}
-
-export function isQuietTailReturn(
-  items: readonly BackendTimelineItem[],
-  departure: TailDeparture,
-  buffer: CompactTransitionBuffer | null,
-  isMetadataOnly?: MarkdownMetadataClassifier,
-): boolean {
-  if (departure.last === null) {
-    return !items.some((item) => isReply(item, isMetadataOnly));
-  }
-  const watermark = departureIndex(items, departure, buffer);
-  if (watermark < 0) return false;
-  const partialPrefix = departure.partialPayload?.trimEnd();
-  if (
-    partialPrefix !== undefined &&
-    partialPrefix.length > 0 &&
-    items[watermark].payload.startsWith(partialPrefix) &&
-    items[watermark].payload.trimEnd().length > partialPrefix.length
-  ) {
-    return false;
-  }
-  for (let position = watermark + 1; position < items.length; position += 1) {
-    if (isReply(items[position], isMetadataOnly)) return false;
-  }
-  return true;
 }
 
 export function unreadBoundary(
   items: readonly BackendTimelineItem[], reveal: { itemId: string | null },
   departure: TailDeparture | undefined,
-  buffer: CompactTransitionBuffer | null,
   isMetadataOnly?: MarkdownMetadataClassifier,
 ): { row: RowRef | null; needsOlder: boolean } {
   const { itemId } = reveal;
   const delivery = itemId === null ? -1 : items.findIndex((item) => item.item_id === itemId && !isSilentTimelineItem(item, isMetadataOnly));
-  const watermark = departure ? departureIndex(items, departure, buffer) : -1;
+  const watermark = departure ? departureIndex(items, departure) : -1;
   const missingDeparture = departure?.last != null && watermark === -1;
   let index = delivery;
   if (departure && !(missingDeparture && delivery >= 0)) {
@@ -132,14 +103,14 @@ export function unreadBoundary(
   }
   if (index < 0) return { row: null, needsOlder: missingDeparture };
   const reply = items[index];
-  const row = refOf(reply, buffer);
+  const row = refOf(reply);
   if (reply.kind !== "agent_chat" || reply.nonHumanWake) return { row, needsOlder: missingDeparture };
   const headNotes = standingHeadNoteIds(items);
   for (let before = index - 1; before >= 0; before--) {
     const item = items[before];
     if (isSilentTimelineItem(item, isMetadataOnly)) continue;
-    if (rankOf(item, buffer) === row.rank) {
-      if (isHumanMessage(item)) return { row: refOf(item, buffer), needsOlder: missingDeparture };
+    if (rankOf(item) === row.rank) {
+      if (isHumanMessage(item)) return { row: refOf(item), needsOlder: missingDeparture };
       if (item.kind === "inbound_compact_summary" && row.rank > 0) return { row, needsOlder: missingDeparture };
       if (isReattachedTimelineContext(item) || headNotes.has(item.item_id)) continue;
       if (item.kind === "agent_reasoning" || item.kind === "agent_code" || item.kind === "code_output" ||

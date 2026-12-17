@@ -68,11 +68,6 @@ export interface ViewportAnchor {
   // meiva:note
   // The reader follows the tail or has reached the dock-safe end of a bounded return.
   atTail: () => boolean;
-  // meiva:note
-  // Rename the anchor row in place (a compact re-ranks it) without moving the viewport. Until the
-  // view commits the re-keyed rows (rekeySettled), a row that cannot be found is not reported lost.
-  rekey: (row: RowRef) => void;
-  rekeySettled: () => void;
 }
 
 export function useViewportAnchor({
@@ -99,7 +94,6 @@ export function useViewportAnchor({
   // The reader is in rows that are not mounted (a scrollbar or Home jump into a virtual spacer):
   // nothing is written until rows mount there and the place can be read.
   const freeRef = useRef(false);
-  const rekeyPendingRef = useRef(false);
   const latest = useRef({ thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd });
   useLayoutEffect(() => {
     latest.current = { thresholds, onChange, onUnresolved, pinnedHead, onFree, onRideEnd };
@@ -287,7 +281,7 @@ export function useViewportAnchor({
     } else {
       const hit = findRowNode(vp, anchor.row);
       if (!hit) {
-        if (!rekeyPendingRef.current) latest.current.onUnresolved(anchor.row);
+        latest.current.onUnresolved(anchor.row);
         refreshEnd(vp);
         return;
       }
@@ -529,20 +523,13 @@ export function useViewportAnchor({
 
   const current = useCallback(() => anchorRef.current, []);
   const riding = useCallback(() => rideRef.current !== null, []);
-  const rekey = useCallback((row: RowRef) => {
-    const current = anchorRef.current;
-    if (!current || current.kind === "tail") return;
-    anchorRef.current = { ...current, row };
-    rekeyPendingRef.current = true;
-  }, []);
-  const rekeySettled = useCallback(() => { rekeyPendingRef.current = false; }, []);
   const atTail = useCallback(() => {
     const vp = viewport();
     return anchorRef.current?.kind === "tail" ||
       (anchorRef.current?.kind === "bounded-tail" && vp !== null && boundedEnd(vp) - vp.scrollTop <= TAIL_ROUNDING_PX);
   }, [boundedEnd, viewport]);
   const controls = useMemo<ViewportAnchor>(() => ({
-    viewport, current, place, apply, releaseTail, overlaySlackHeight, riding, atTail, rekey, rekeySettled,
-  }), [apply, atTail, current, overlaySlackHeight, place, rekey, rekeySettled, releaseTail, riding, viewport]);
+    viewport, current, place, apply, releaseTail, overlaySlackHeight, riding, atTail,
+  }), [apply, atTail, current, overlaySlackHeight, place, releaseTail, riding, viewport]);
   return { controls, atEnd, dragging: scrollbarDragging };
 }

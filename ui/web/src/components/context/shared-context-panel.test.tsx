@@ -1,30 +1,24 @@
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, type RenderOptions, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, type RenderOptions, screen } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { useState, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { USER_SETTING_DEFAULTS } from "@/lib/contracts/types";
-import { ApiProvider, WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
+import type { AgentUuid } from "@/lib/contracts/types";
+import { WallClockProvider, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { ApiError } from "@/lib/transport/api";
-import { liveWorkspaceQueryKey, type useToUser } from "@/lib/context/use-to-user";
+import { liveWorkspaceQueryKey } from "@/lib/context/use-to-user";
 
 notifyManager.setScheduler((cb) => {
   cb();
 });
 
 // meiva:note
-// The panel renders the real InspectorPanel directly. A test that cares whether Inspector mode
+// The panel renders the real CurrentInspector directly. A test that cares whether Inspector mode
 // is mounted reads `shared-inspector`, the panel's own wrapper, so nothing replaces the
 // inspector module.
-import { CurrentSharedContextPanel, SharedContextPanel } from "./shared-context-panel";
+import { CurrentSharedContextPanel } from "./shared-context-panel";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-
-import { resetTransport, transport } from "@/test-support/fake-api";
-import { resetStreamHandlers, TestStreamProvider } from "@/test-support/fake-stream";
-beforeEach(() => {
-  resetTransport();
-});
 
 let qc: QueryClient;
 
@@ -33,9 +27,7 @@ let qc: QueryClient;
 function PanelWrapper({ children }: { children: ReactNode }) {
   return (
     <WallClockProvider wallNow={() => Date.now()}>
-      <QueryClientProvider client={qc}>
-        <TestStreamProvider>{children}</TestStreamProvider>
-      </QueryClientProvider>
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
     </WallClockProvider>
   );
 }
@@ -44,71 +36,49 @@ function renderPanel(ui: ReactElement, options?: RenderOptions) {
   return renderWithBrowser(ui, { wrapper: PanelWrapper, ...options });
 }
 
-const snapshot = {
-  set inspectorOpen(open: boolean) {
-    act(() => {
-      qc.setQueryData<Record<string, unknown>>(["user-settings"], (old) => ({
-        ...(old ?? USER_SETTING_DEFAULTS),
-        "display.inspector_open": open,
-      }));
-    });
-  },
-};
+const AGENT: AgentUuid = "0190a000-0000-7000-8000-000000000007";
+const emptyDocument: NonNullable<LiveContinuationView["readDocument"]> = () =>
+  Promise.resolve({ content: null, modified_at: null });
 
-type DocumentQuery = ReturnType<typeof useToUser>;
-
-function documentQuery(): DocumentQuery {
-  return {
-    data: undefined,
-    isError: false,
-    isFetching: false,
-    refetch: vi.fn(),
-  } as unknown as DocumentQuery;
-}
-
-function renderPanelView({ mobile = false, onClose = vi.fn(), onCollapse }: {
+function EmptyPanel({ agent = AGENT, mobile = false, onClose = vi.fn() }: {
+  agent?: AgentUuid;
   mobile?: boolean;
   onClose?: () => void;
-  onCollapse?: () => void;
-} = {}) {
-  return renderPanel(
-    <ApiProvider api={transport}>
-      <SharedContextPanel
-        agentId={7}
-        document={documentQuery()}
-        mobile={mobile}
-        onClose={onClose}
-        onCollapse={onCollapse}
-      />
-    </ApiProvider>,
+}) {
+  return (
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{ agent, generation: 0, readDocument: emptyDocument }}
+      mobile={mobile}
+      onClose={onClose}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onInspect={vi.fn()}
+    />
   );
 }
 
+function renderPanelView(props: Parameters<typeof EmptyPanel>[0] = {}) {
+  return renderPanel(<EmptyPanel {...props} />);
+}
+
 beforeEach(() => {
-  useWorkspaceFileStore.setState({ activeFile: null, tabs: {}, maximized: false });
-  window.history.replaceState(null, "", "/?agent_id=7");
+  useWorkspaceFileStore.setState({ maximized: false });
+  window.history.replaceState(null, "", "/");
   qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  qc.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "display.inspector_open": false });
-  transport.getSettings.mockImplementation(() => new Promise(() => undefined));
-  transport.putSetting.mockImplementation(() => new Promise(() => undefined));
-  transport.getToUser.mockImplementation(() => new Promise(() => undefined));
-  transport.getAgentRoster.mockResolvedValue({ agents: [], ancestors: [] });
-  transport.getAgentInspectLive.mockImplementation(() => new Promise(() => undefined));
-  transport.getAgentInspectStatistics.mockImplementation(() => new Promise(() => undefined));
 });
 
 afterEach(() => {
   cleanup();
-  resetStreamHandlers();
   vi.restoreAllMocks();
 });
 
 // meiva:note
 // The panel's tabs are files: the document is the first one; the inspector
 // stays behind its toggle, never a tab.
-it("shows the document as the first file tab and keeps the inspector out of the tabs", () => {
+it("shows the document as the first file tab and keeps the inspector out of the tabs", async () => {
   renderPanelView();
-  expect(screen.getByText("No content")).toBeTruthy();
+  expect(await screen.findByText("No content")).toBeTruthy();
   expect(screen.queryByTestId("shared-inspector")).toBeNull();
   const tabs = screen.getAllByRole("tab");
   expect(tabs.map((tab) => tab.textContent)).toEqual(["Shared context"]);
@@ -135,7 +105,7 @@ it.each([false, true])("renders current workspace document and separates absence
       />
     );
   }
-  renderPanel(<ApiProvider api={transport}><CurrentPanel /></ApiProvider>);
+  renderPanel(<CurrentPanel />);
   expect(await screen.findByRole("heading", { name: "Current work" })).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Private" })).toBeNull();
   expect(screen.getByTestId("path-bar").textContent).toContain("to_user.md");
@@ -147,28 +117,6 @@ it.each([false, true])("renders current workspace document and separates absence
   readDocument.mockResolvedValueOnce({ content: "## New work", modified_at: "2026-12-13T09:00:00Z" });
   await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node, generation), "to-user"] }));
   expect(await screen.findByRole("heading", { name: "New work" })).toBeTruthy();
-  expect(transport.getWorkspaceFile).not.toHaveBeenCalled();
-  expect(transport.getToUser).not.toHaveBeenCalled();
-});
-
-it("renders WorkspaceFileView when activeFile is set for this agent", async () => {
-  transport.getWorkspaceFile.mockResolvedValue({
-    path: "src/app.py",
-    name: "app.py",
-    extension: ".py",
-    content: "x = 42\n",
-    size: 7,
-    binary: false,
-    modified_at: "2026-11-07T12:00:00Z",
-  });
-  useWorkspaceFileStore.getState().openFile({ agentId: 7, path: "src/app.py", lineRange: "1" });
-
-  renderPanelView();
-
-  await waitFor(() => {
-    expect(screen.getByTestId("workspace-file-view")).toBeTruthy();
-    expect(screen.getByTestId("workspace-code-content")).toBeTruthy();
-  });
 });
 
 function readingArea(): HTMLDivElement {
@@ -176,10 +124,9 @@ function readingArea(): HTMLDivElement {
 }
 
 it("starts a new agent's document at the top of the shared reading area", () => {
-  const props = { agentId: 7, document: documentQuery(), mobile: false, onClose: vi.fn() };
-  const { rerender } = renderPanel(<SharedContextPanel {...props} />);
+  const { rerender } = renderPanel(<EmptyPanel />);
   readingArea().scrollTop = 500;
-  rerender(<SharedContextPanel {...props} agentId={8} />);
+  rerender(<EmptyPanel agent="0190a000-0000-7000-8000-000000000008" />);
   // meiva:note
   // The document is keyed by agent, so switching agents rebuilds the reading
   // area: it starts at the top instead of carrying the previous agent's offset.
@@ -192,25 +139,9 @@ function follows(first: Element, second: Element): boolean {
 }
 
 it.each([false, true])("leaves no bottom region, and no gap, when there is no question (mobile=%s)", (mobile) => {
-  qc.setQueryData(["user-messages", 7], {
-    mode: "prefix",
-    seen_id: 0,
-    items: [
-      {
-        id: 1,
-        agent_id: 7,
-        mode: "prefix",
-        source_key: "assistant:message-1:0.0",
-        content: "Published summary",
-        suggestions: null,
-        created_at: "2026-11-07T00:00:00Z",
-      },
-    ],
-  });
   renderPanelView({ mobile });
   expect(screen.queryByTestId("question-region")).toBeNull();
   expect(screen.queryByRole("region", { name: "Ask" })).toBeNull();
-  expect(screen.queryByText("Published summary")).toBeNull();
 });
 
 it.each([false])("pins the title bar outside the reading viewport, so a scroll moves only the content (inspector=%s)", async (inspector) => {
@@ -219,7 +150,6 @@ it.each([false])("pins the title bar outside the reading viewport, so a scroll m
   // out of the scrolling element, so a scroll never carries it away. Shared
   // Context and Inspector each scroll only their own body.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
-  snapshot.inspectorOpen = inspector;
   renderPanelView();
   if (inspector) expect(await screen.findByTestId("shared-inspector")).toBeTruthy();
   const bar = screen.getByTestId("panel-bar");
@@ -227,7 +157,7 @@ it.each([false])("pins the title bar outside the reading viewport, so a scroll m
   expect(readingArea.contains(bar)).toBe(false);
   expect(follows(bar, readingArea)).toBe(true);
   if (!inspector) {
-    expect(readingArea.contains(screen.getByText("No content"))).toBe(true);
+    expect(readingArea.contains(await screen.findByText("No content"))).toBe(true);
     expect(screen.queryByRole("region", { name: "Ask" })).toBeNull();
   }
 });
@@ -301,7 +231,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
       mobile={false} inspecting={false}
       onDocument={vi.fn()} onClose={vi.fn()} onInspect={vi.fn()} />;
   }
-  renderPanel(<ApiProvider api={transport}><Panel /></ApiProvider>);
+  renderPanel(<Panel />);
   const image = await screen.findByRole("img", { name: "Plot" });
   expect(image.className).toContain("cursor-zoom-in");
   expect(loadImage).toHaveBeenCalledWith("./plot.png", expect.anything(), source, undefined);
@@ -341,17 +271,15 @@ it.each([false, true])("renders CurrentInspector directly without shared-context
   const agent = "0190a000-0000-7000-8000-000000000017";
   const generation = 0;
   renderPanel(
-    <ApiProvider api={transport}>
-      <CurrentSharedContextPanel
-        metadata={{ node: "mac-mini", harness: "claude_duet" }}
-        conversation={{ agent, generation }}
-        mobile={mobile}
-        onClose={vi.fn()}
-        inspecting={false}
-        onDocument={vi.fn()}
-        onInspect={vi.fn()}
-      />
-    </ApiProvider>,
+    <CurrentSharedContextPanel
+      metadata={{ node: "mac-mini", harness: "claude_duet" }}
+      conversation={{ agent, generation }}
+      mobile={mobile}
+      onClose={vi.fn()}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onInspect={vi.fn()}
+    />,
   );
 
   expect(screen.getByTestId("shared-inspector")).toBeTruthy();
@@ -362,6 +290,4 @@ it.each([false, true])("renders CurrentInspector directly without shared-context
   expect(screen.queryByTestId("path-bar")).toBeNull();
   expect(screen.queryByTestId("document-failure")).toBeNull();
   expect(screen.queryByText(/This file can't be shown here/i)).toBeNull();
-  expect(transport.getWorkspaceFile).not.toHaveBeenCalled();
-  expect(transport.getToUser).not.toHaveBeenCalled();
 });

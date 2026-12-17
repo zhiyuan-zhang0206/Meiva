@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { renderWithBrowser } from "@/test-support/render";
 import { Profiler, StrictMode, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { USER_SETTING_DEFAULTS, type BackendTimelineItem } from "@/lib/contracts/types";
-import { resetTransport, transport } from "@/test-support/fake-api";
+import type { BackendTimelineItem } from "@/lib/contracts/types";
+import { resetTransport, transport } from "@/lib/transport/tests/fake-api";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { TimelineView, type RevealDecision } from "..";
@@ -16,15 +16,11 @@ import {
   RELOAD_BOOKMARK_TTL_MS,
   RELOAD_BOOKMARKS_STORAGE_KEY,
   RELOAD_RESTORE_SEARCH_TIMEOUT_MS,
-  runtimeReadingSequence,
   saveReloadBookmark,
-  timelineReadingKey,
 } from "../model/reading-position";
-import { TestStreamProvider } from "@/test-support/fake-stream";
 
 beforeEach(() => {
   resetTransport();
-  transport.getConfig.mockResolvedValue({ fields: [] });
 });
 vi.mock("../../content/markdown", () => ({ ChatMarkdown: ({ content }: { content: string }) => <div>{content}</div> }));
 vi.mock("../../ui/scroll-area", () => ({
@@ -99,11 +95,9 @@ function conversation(agentId: number | null, entry: string, reveal?: RevealDeci
     <QueryClientProvider client={client}>
       <WallClockProvider wallNow={wallNow}>
         <ApiProvider api={gateway}>
-          <TestStreamProvider>
-            <Profiler id="timeline" onRender={recordFrame}>
-              <Conversation agentId={agentId} entry={entry} reveal={reveal} key={entry} />
-            </Profiler>
-          </TestStreamProvider>
+          <Profiler id="timeline" onRender={recordFrame}>
+            <Conversation agentId={agentId} entry={entry} reveal={reveal} key={entry} />
+          </Profiler>
         </ApiProvider>
       </WallClockProvider>
     </QueryClientProvider>
@@ -141,8 +135,6 @@ function rowIndex(node: HTMLElement) {
 }
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  client.setQueryData(["config", null], { fields: [] });
-  client.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS });
   rowsByAgent.clear();
   top = 0;
   height = 5000;
@@ -395,11 +387,9 @@ function tabs(agentId: number, entry: string, turnActive = false) {
     <QueryClientProvider client={client}>
       <WallClockProvider wallNow={wallNow}>
         <ApiProvider api={gateway}>
-          <TestStreamProvider>
-            <Profiler id="timeline" onRender={recordFrame}>
-              <AgentTabs agentId={agentId} entry={entry} turnActive={turnActive} />
-            </Profiler>
-          </TestStreamProvider>
+          <Profiler id="timeline" onRender={recordFrame}>
+            <AgentTabs agentId={agentId} entry={entry} turnActive={turnActive} />
+          </Profiler>
         </ApiProvider>
       </WallClockProvider>
     </QueryClientProvider>
@@ -1093,7 +1083,7 @@ describe("cross-reload reading position restore", () => {
     expect(viewport().scrollTop).toBe(17400);
   });
 
-  it("ends a stalled search at its time bound, cancels the page, and unblocks the reader's pull", () => {
+  it("ends a stalled search at its time bound and unblocks the reader's pull", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     const browser = fakeBrowser({ session: {} });
     saveReloadBookmark(browser.session, "42", { readingLocator: "loc-stalled", itemId: "1.0", rank: 0, viewportTop: 0, scrollTop: 300, savedAt: Date.now() }, Date.now());
@@ -1104,15 +1094,10 @@ describe("cross-reload reading position restore", () => {
       origins.push(origin);
       loadingOlder = true;
     });
-    const onCancelBackgroundLoadOlder = vi.fn(() => {
-      if (!loadingOlder) return false;
-      loadingOlder = false;
-      return true;
-    });
     const renderTimed = () => host(
       <TimelineView items={tailItems} threadKey="42" scrollMemoryKey="reload-timeout:agent:42"
         reloadRestore={{ state: "enabled", session: browser.session, now: () => Date.now() }}
-        hasMoreOlder loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} onCancelBackgroundLoadOlder={onCancelBackgroundLoadOlder} />,
+        hasMoreOlder loadingOlder={loadingOlder} onLoadOlder={onLoadOlder} />,
       () => Date.now(),
     );
 
@@ -1125,9 +1110,9 @@ describe("cross-reload reading position restore", () => {
     act(() => { vi.advanceTimersByTime(RELOAD_RESTORE_SEARCH_TIMEOUT_MS - 1); });
     expect(rowsShown()).toBe(false);
     act(() => { vi.advanceTimersByTime(1); });
+    loadingOlder = false;
     act(() => { view.rerender(renderTimed()); });
 
-    expect(onCancelBackgroundLoadOlder).toHaveBeenCalledTimes(1);
     expect(rowsShown()).toBe(true);
     expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
     expect(viewport().scrollTop).toBe(2000);
@@ -1316,27 +1301,4 @@ describe("virtualized restore", () => {
       expect(viewport().scrollTop).toBe(nextTop);
     }
   });
-});
-
-
-it("keeps reading bookmarks and around cursors within the authenticated Chat manifest", () => {
-  const { session } = fakeBrowser();
-  const now = 100;
-  const v2 = timelineReadingKey(42, true);
-  const v3 = timelineReadingKey(42, true, "a".repeat(64));
-  const next = timelineReadingKey(42, true, "b".repeat(64));
-  expect(timelineReadingKey(42, false)).toBeUndefined();
-  expect(v2).toBe("42");
-  const bookmark = { itemId: "row", rank: 0, viewportTop: 10, scrollTop: 20, savedAt: now };
-  const oldLocator = "runtime:v2:17";
-  saveReloadBookmark(session, v2!, { ...bookmark, readingLocator: oldLocator }, now);
-  expect(readReloadBookmark(session, v3!, now)).toBeNull();
-  const newLocator = `frozen-chat:${"a".repeat(64)}:17`;
-  saveReloadBookmark(session, v3!, { ...bookmark, readingLocator: newLocator }, now);
-  expect(readReloadBookmark(session, v3!, now)?.readingLocator).toBe(newLocator);
-  expect(readReloadBookmark(session, next!, now)).toBeNull();
-  expect(runtimeReadingSequence(oldLocator, v2)).toBe("17");
-  expect(runtimeReadingSequence(oldLocator, v3)).toBeNull();
-  expect(runtimeReadingSequence(newLocator, next)).toBeNull();
-  expect(runtimeReadingSequence(newLocator, v3)).toBe("17");
 });
