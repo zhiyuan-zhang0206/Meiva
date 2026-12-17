@@ -4,4 +4,9 @@ exports = ["__init__.py", "contracts.py", "peer.py", "service.py"]
 "__init__.py" = ["contracts.py", "peer.py", "service.py"]
 "peer.py" = ["contracts.py"]
 "service.py" = ["contracts.py", "peer.py"]
-"tests" = ["contracts.py", "peer.py", "service.py"]
+"plan.py" = []
+"triggers.py" = ["plan.py"]
+"tests" = ["contracts.py", "peer.py", "plan.py", "service.py", "triggers.py"]
+
+[purity]
+"plan.py" = "strict"
