@@ -143,7 +143,7 @@ def _unwrap_commands_response(response: Response) -> Response:
 
 
 def _cancel_values(
-    inbox_id: int, submission: CancelSubmission, generation: int | None
+    inbox_id: ConfirmedSeq, submission: CancelSubmission, generation: int | None
 ) -> dict[str, object]:
     pinned = submission.generation
     if generation is not None and pinned is not None and generation != pinned:

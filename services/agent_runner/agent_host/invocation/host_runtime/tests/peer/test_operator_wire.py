@@ -75,6 +75,7 @@ from services.agent_runner.browser_http.server import local_route_caller
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
 _RELAY_AGENT = UUID("0190a000-0000-7000-8000-000000000405")
 _JSON_OBJ = TypeAdapter(dict[str, object])
+_OPEN = TypeAdapter(dict[str, list[dict[str, object]]])
 
 
 class _NoWake:
@@ -360,8 +361,7 @@ async def test_cross_node_questions_need_no_generation(
     async with _relay_http(tmp_path, stale_home=stale_home) as http:
         read = await http.get(f"/api/agents/{_RELAY_AGENT}/questions")
         assert read.status_code == 200
-        open_questions = _JSON_OBJ.validate_json(read.content)["open"]
-        assert isinstance(open_questions, list)
+        open_questions = _OPEN.validate_json(read.content)["open"]
         assert [question["title"] for question in open_questions] == ["Ship it?"]
         answers = {"expected_ids": [1], "results": [{"id": 1, "reply": "yes"}]}
         submission = {
@@ -381,8 +381,7 @@ async def test_local_questions_are_served_at_the_current_placement(tmp_path: Pat
     body = canonical_json({"agent": str(_RELAY_AGENT)})
     status, raw, _ = await handlers["POST", "/host-local/questions"](body)
     assert status == 200
-    open_questions = _JSON_OBJ.validate_json(raw)["open"]
-    assert isinstance(open_questions, list)
+    open_questions = _OPEN.validate_json(raw)["open"]
     assert [question["id"] for question in open_questions] == [1]
     status, raw, _ = await handlers["POST", "/host-local/steps"](body)
     assert status == 200
