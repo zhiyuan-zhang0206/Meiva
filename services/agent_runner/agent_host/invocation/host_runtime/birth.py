@@ -490,13 +490,6 @@ class ManagedBirthService:
         with self._number_write() as conn:
             self._numbers.record_remote(conn, agent, alias)
 
-    def remote_agents(self) -> tuple[UUID, ...]:
-        if self._numbers is None:
-            return ()
-        node = self._writes.node
-        with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
-            return self._numbers.remote_agents(conn)
-
     def _active_profiles(self) -> tuple[ChatBirthConfig, ...]:
         if self._numbers is None or self._stopping.is_set():
             return ()
@@ -693,11 +686,11 @@ class ManagedBirthService:
         parent_alias: int | None,
         request: SpawnAgent,
         scope: BirthCallerScope,
-    ) -> tuple[UUID, int, tuple[PlacementLink, ...]]:
+    ) -> tuple[UUID, int]:
         if parent_alias is not None:
             await asyncio.to_thread(self.record_remote_alias, parent, parent_alias)
         entry, alias = await self._commit_child(parent, request, scope, remote=True)
-        return entry.agent, alias, tuple(entry.chain())
+        return entry.agent, alias
 
 
 def _birth_parent_key(parent: UUID | None, spawner: UUID | None) -> str:

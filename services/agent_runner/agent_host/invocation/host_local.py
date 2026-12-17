@@ -37,20 +37,11 @@ from base.agents.to_user.delivery.read_state import (
     read_publication_attention,
 )
 from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
-from base.cluster.authority.peer_contract.authority import (
-    AuthorityState,
-    AuthorityStatus,
-    authorize_agent_origin,
-)
+from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import PlacementLink, PlacementPrefix
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.trust import (
-    ClusterTrust,
-    MembershipDocument,
-    PeerRequest,
-    authenticate_peer,
-)
+from base.cluster.authority.peer_contract.trust import ClusterTrust, MembershipDocument
 from base.daemon.schedules.occurrence import (
     ClaimStoreResult,
     CustodyGate,
@@ -73,7 +64,6 @@ from base.daemon.schedules.sqlite_store import (
 from base.db.sqlite.agent_migration import ensure_agent_db_migrated, migrate_agent_db
 from base.db.sqlite.write import read_transaction, write_transaction
 
-from .agent_message_wire import INBOX_ACCEPT, PeerInbound
 from .host_turn_types import HostScopeCheck
 
 _log = logging.getLogger(__name__)
@@ -368,26 +358,6 @@ class HostLocalWrites:
                 ):
                     raise NotCurrentHostError(f"agent {agent} is owned by another node")
                 yield conn, database.parent, chain
-
-    def accept_peer(self, target: UUID, envelope: PeerRequest, body: bytes) -> DeliveryResult:
-        with self.node.commit_gate:
-            trust = self._read_trust()
-            peer = authenticate_peer(
-                trust,
-                envelope,
-                audience_node=self.node.local_node,
-                action=INBOX_ACCEPT,
-                body=body,
-            )
-            with self._transaction(self._agent_database(peer.agent)) as source:
-                held = self._authority(peer.agent).read(source)
-            origin = authorize_agent_origin(trust, peer, local_node=self.node.local_node, held=held)
-            inbound = PeerInbound.model_validate_json(origin.peer.body)
-            request = inbound.inbound(OriginPrincipal(origin.principal))
-            with self._transaction(self._agent_database(target)) as conn:
-                result = self.stage_inbound(conn, request, target=target)
-        self.waker.wake(request.agent)
-        return result
 
     def occurrence_store(
         self, agent: UUID, *, settle_while_frozen: bool = False

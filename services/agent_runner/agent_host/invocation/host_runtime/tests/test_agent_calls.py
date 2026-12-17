@@ -50,6 +50,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.agent_message_delivery import (
+    AgentHome,
     AgentMessageDelivery,
     PeerMessageExchange,
 )
@@ -96,6 +97,14 @@ from .birth_fixture import (
 from .birth_fixture import (
     two_node_birth_cluster as _two_node_cluster,
 )
+
+
+class _AirHostsTarget:
+    async def locate(self, agent: UUID) -> AgentHome | None:
+        return AgentHome("air", 0) if agent == OTHER_AGENT else None
+
+    def forget(self, agent: UUID) -> None:
+        del agent
 
 
 class _Wake:
@@ -152,15 +161,15 @@ async def _unexpected(_turn: HostTurnInput) -> HostTurnResult:
 async def _wire(
     owner: HostLocalWrites, turns: HostTurnExecutor, *, lose_ack: bool
 ) -> AsyncGenerator[tuple[PeerMessageExchange, asyncio.Server]]:
-    signer = AgentMessageDelivery(owner, KEYS[owner.node.local_node].sign)
-    service = AgentPeerCalls(owner, turns, _nonce_factory(), signer)
+    receiver = AgentMessageDelivery(owner)
+    service = AgentPeerCalls(owner, turns, _nonce_factory(), receiver)
     route = ("POST", AGENT_MESSAGE_PEER_PATH)
     server = await start_daemon_http(
         host="127.0.0.1",
         port=0,
         health_response=lambda: (200, b"{}"),
         extra_routes={
-            route: agent_message_peer_route(signer, agent_call=(AGENT_CALL, service.receive))
+            route: agent_message_peer_route(receiver, agent_call=(AGENT_CALL, service.receive))
         },
     )
     address = object_of(server.sockets[0].getsockname)
@@ -269,7 +278,7 @@ async def test_agent_peer_reads_and_interrupt_replay_leave_the_next_turn_running
             ingress,
             turns if not remote else HostTurnExecutor(ingress, _unexpected, _now),
             _nonce_factory(),
-            AgentMessageDelivery(ingress, KEYS["mini"].sign),
+            AgentMessageDelivery(ingress, locator=_AirHostsTarget()),
             exchange,
         )
         status = ReadAgentStatus(target=42)

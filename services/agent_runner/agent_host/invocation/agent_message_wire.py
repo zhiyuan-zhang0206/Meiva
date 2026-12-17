@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
@@ -10,17 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.cluster.authority.peer_contract.placement import PlacementLink
 from base.cluster.authority.peer_contract.trust import (
     PeerContractError,
-    PeerRequest,
     body_digest,
     canonical_json,
 )
 
 INBOX_ACCEPT = "inbox.accept"
 INBOX_ACK = "inbox.ack"
-INBOX_REDIRECT = "inbox.redirect"
 MAX_AGENT_MESSAGE_BODY_BYTES = 256 * 1024
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -78,47 +74,30 @@ class AckBody(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class AgentMessagePacket:
-    envelope: PeerRequest
-    body: bytes
-    placement: tuple[PlacementLink, ...] = ()
+    """One request or reply on the Agent message peer route.
 
-    @property
-    def attempt_digest(self) -> str:
-        return body_digest(self.envelope.signing_bytes() + self.envelope.signature)
+    The packet is not signed. The peer listener requires the cluster token, the receiving route
+    requires `sender` to be another active member of the signed membership, and the audience
+    checks locally that it hosts the addressed Agent. `agent` is the source Agent of a request and
+    the target Agent of a reply.
+    """
 
-
-@dataclass(frozen=True, slots=True)
-class AgentMessageScope:
-    cluster: str
     sender: str
     audience: str
     agent: UUID
-    generation: int
+    action: str
+    body: bytes
 
-
-def signed_message_packet(
-    sign: Callable[[bytes], bytes],
-    scope: AgentMessageScope,
-    *,
-    action: str,
-    body: bytes,
-    placement: tuple[PlacementLink, ...] = (),
-) -> AgentMessagePacket:
-    unsigned = PeerRequest(
-        scope.cluster,
-        scope.sender,
-        scope.audience,
-        scope.agent,
-        scope.generation,
-        action,
-        body_digest(body),
-        b"",
-    )
-    return AgentMessagePacket(
-        replace(unsigned, signature=sign(unsigned.signing_bytes())), body, placement
-    )
-
-
-def redirect_body(attempt: AgentMessagePacket, placement: tuple[PlacementLink, ...]) -> bytes:
-    evidence = [body_digest(link.signing_bytes() + link.signature) for link in placement]
-    return canonical_json({"attempt": attempt.attempt_digest, "placement": evidence})
+    @property
+    def attempt_digest(self) -> str:
+        return body_digest(
+            canonical_json(
+                {
+                    "sender": self.sender,
+                    "audience": self.audience,
+                    "agent": str(self.agent),
+                    "action": self.action,
+                    "body": body_digest(self.body),
+                }
+            )
+        )

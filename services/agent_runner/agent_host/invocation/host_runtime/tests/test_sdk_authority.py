@@ -288,7 +288,7 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
         configs = HostHarnessConfig(
             Harness.CLAUDE_CODE, home, {"HOME": str(home)}, Path(sys.executable), home
         )
-        delivery = AgentMessageDelivery(writes, KEYS["mini"].sign)
+        delivery = AgentMessageDelivery(writes)
         async with AsyncExitStack() as lifetime:
             path = host_sdk_socket_path(home, lifetime)
             sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery)

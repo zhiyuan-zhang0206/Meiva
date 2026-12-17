@@ -31,12 +31,12 @@ from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
 from ..config import NodeConfig, PeerConfig, read_local_token
 from .agent_calls import AgentPeerCalls
+from .directory import PeerDirectory
 from .endpoint import peer_endpoint, resolve_peer_endpoint
 from .host_deliver import HostDeliverClient, host_deliver_peer_route
 from .host_status import HostStatusPeer
 from .listener import PeerRoute, StreamPeerRoute, serve_peer_listener
-from .machine_peer import MachineSchedulePeer
-from .machine_peer_wire import MACHINE_LOOKUP, MACHINE_SUBMIT, MachineScheduleGrant
+from .machine_peer import MACHINE_LOOKUP, MACHINE_SUBMIT, MachineSchedulePeer
 from .operator_relay import OperatorRelay
 from .operator_roster import OperatorWorkersPeer
 from .operator_wire import (
@@ -64,8 +64,9 @@ class PeerWorker:
     exchange: AgentMessagePeerExchange
     config: PeerConfig
     sign: Callable[[bytes], bytes]
-    machine: MachineSchedulePeer | None
+    machine: MachineSchedulePeer
     bearer_token: str
+    directory: PeerDirectory
     status: HostStatusPeer | None = None
     agent_calls: AgentPeerCalls | None = None
     host_deliver: HostDeliverClient | None = None
@@ -85,7 +86,6 @@ async def start_peer_worker(
     writes: HostLocalWrites,
     home: Path,
     *,
-    grants: Mapping[str, MachineScheduleGrant],
     owner_uid: int,
     wake_outbox: Callable[[UUID], None],
     timeout_s: float = 5.0,
@@ -102,7 +102,6 @@ async def start_peer_worker(
     endpoints = {node: peer_endpoint(url, peer) for node, url in peer.endpoints.items()}
     for node in endpoints:
         _ = trust.require_active(node)
-    delivery = AgentMessageDelivery(writes, signer.sign, wake_outbox)
     client = await serving.enter_async_context(
         httpx.AsyncClient(timeout=timeout_s, trust_env=False)
     )
@@ -114,7 +113,9 @@ async def start_peer_worker(
         bearer_token=bearer_token,
         local_node=writes.node.local_node,
     )
-    machine = None if not grants else MachineSchedulePeer(writes, signer.sign, grants)
+    directory = PeerDirectory(exchange, writes.node.local_node, frozenset(endpoints))
+    delivery = AgentMessageDelivery(writes, wake_outbox, directory)
+    machine = MachineSchedulePeer(writes, delivery)
     host_deliver = HostDeliverClient(
         client=client,
         endpoints=endpoints,
@@ -138,6 +139,7 @@ async def start_peer_worker(
         signer.sign,
         machine,
         bearer_token,
+        directory,
         status,
         host_deliver=host_deliver,
         http_client=client,
@@ -195,7 +197,7 @@ async def serve_peer_worker(
     calls = peer.agent_calls
     handler = agent_message_peer_route(
         peer.delivery,
-        additional_receiver=None if peer.machine is None else peer.machine.receive,
+        additional_receiver=peer.machine.receive,
         additional_actions=frozenset({MACHINE_SUBMIT, MACHINE_LOOKUP}),
         agent_call=None if calls is None else calls.peer_handler(),
     )
