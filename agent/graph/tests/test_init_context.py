@@ -39,11 +39,11 @@ from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
+from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.turn_identity import HostedTurnResources
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import (
     EMPTY,
     ContextNote,

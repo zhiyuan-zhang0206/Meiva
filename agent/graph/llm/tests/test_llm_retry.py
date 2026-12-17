@@ -35,9 +35,9 @@ from agent.llm.errors import (
 from agent.state import AgentState
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
+from base.lm.providers.registry import build_model_catalog
 from base.lm.registry import ModelSpec, ModelTuning
 from base.log.tests.log_records import LogRecords
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 
 

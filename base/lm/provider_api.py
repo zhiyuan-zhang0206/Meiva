@@ -1,31 +1,28 @@
 # meiva:note
-# Provider plugin contract — what a plugin's ``provider.py`` declares.
+# Provider contract — what a built-in provider's ``provider.py`` declares.
 #
-# A provider plugin makes one more vendor's models *nameable*. It never decides
+# A provider makes one more vendor's models *nameable*. It never decides
 # which model an agent runs on — no routing or provider-selected fallback
-# (``base/lm/docs/model-providers-as-plugins.md``,
+# (``base/lm/docs/model-providers.md``,
 # ``docs/decisions/engineering/design/simplification/2026-07-29-no-runtime-model-routing.md``). A ``provider.py`` registers nothing: it
-# exports ``contribute()`` returning a ``PluginContributions`` whose ``providers`` hold one
-# ``ProviderContribution`` each (the binding, the model rows and the prices). The process's model
-# catalog (``base/lm/catalog/__init__.py``) is built by ``base/packages/plugin_providers.py``, which loads every
-# enabled plugin's ``provider.py`` once per process, before the first build / spawn validation /
-# model list, and installs each declaration into the catalog builder; the prefix map is flat — a
+# exposes module-level ``PROVIDERS`` (``DECISION_PROVIDERS`` for decision models), each a
+# ``ProviderContribution`` (the binding, the model rows and the prices). The process's model
+# catalog (``base/lm/catalog/__init__.py``) is built by ``base/lm/providers/registry.py``, which lists
+# every built-in provider and installs each declaration into the catalog builder once per
+# process, before the first build / spawn validation / model list; the prefix map is flat — a
 # duplicate prefix, or one that nests inside another (``foo-`` vs ``foo-bar-``), fails fast at
 # installation.
-# Core registers no providers; enabled plugins are the sole source of bindings,
+# Core registers no providers; the built-in provider packages are the sole source of bindings,
 # chat-model rows, provider vocabularies, media fallbacks, keys, and live prices.
 #
 # A ``provider.py`` module may import ``base`` and LangChain packages only —
 # never ``meiva`` / ``agent`` (the gateway, the labeler daemon, and the eval
-# harness load it, and none of those processes has an agent runtime). Plugin
-# discovery is keyed on ``plugin.py``, so a provider plugin ships one even when
-# it contributes nothing agent-side (an empty stub satisfies discovery and the
-# enable switch).
+# harness load it, and none of those processes has an agent runtime).
 #
 # ``ProviderBinding.key_env`` declares the key's `.env` delivery channel: the
-# gateway reads the file at spawn validation, bootstrap relays enabled bindings'
+# gateway reads the file at spawn validation, bootstrap relays bindings'
 # present keys to split runners, and every agent process and exec child holds the key
-# from its own boot of that channel as a ``ProviderKeys`` value. Plugin config images do not
+# from its own boot of that channel as a ``ProviderKeys`` value. Config images do not
 # carry provider secrets.
 #
 # Builder contract (plain Python, documented rather than schema'd — see
@@ -42,7 +39,7 @@
 #   ``base.lm.effort.validate_effort``. Supported grades pass through verbatim;
 #   unsupported grades fail instead of remapping.
 # - ``thinking={"type": "disabled"}`` is honored per provider capability
-#   (mirror onto the local switch, or log-and-ignore like the Moonshot plugin)
+#   (mirror onto the local switch, or log-and-ignore like the Moonshot provider)
 #   — the core dispatch resolves the cross-provider knobs first;
 #   the builder owns only the wire shape.
 # - A builder wrapping ``ChatAnthropic`` must set ``anthropic_protocol=True``

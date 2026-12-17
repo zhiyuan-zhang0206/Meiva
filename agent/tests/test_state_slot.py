@@ -80,8 +80,8 @@ from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping
+from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.sdk_surface import process_context

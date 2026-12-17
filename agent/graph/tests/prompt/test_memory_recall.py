@@ -38,8 +38,8 @@ from base.host.boundary.fields import (
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.env.agent_slices import AgentSlices
+from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)

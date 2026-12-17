@@ -43,8 +43,8 @@ from base.agents.questions.render import reminder_text
 from base.agents.to_user import DOCUMENT_FILENAME
 from base.events.live.projection import Cancelled, CompactDone, CompactionMode, CompactionStatus
 from base.host.env.agent_slices import AgentSlices
+from base.lm.attach.context_budget import latest_input_tokens, resolve_context_budget
 from base.lm.catalog import ModelCatalog
-from base.lm.context_budget import latest_input_tokens, resolve_context_budget
 from base.lm.errors import ErrorClass, classify_error, is_retryable_provider_error
 from base.lm.system_note import wrap_system_note
 from base.log import logger

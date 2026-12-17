@@ -14,7 +14,7 @@ import openai
 import pytest
 
 from base.lm.call import invoke_response
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 
 

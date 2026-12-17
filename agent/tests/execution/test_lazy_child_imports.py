@@ -17,7 +17,7 @@
 # - importing `agent.process_boot` must stay off the LM stack;
 # - importing `base.lm.registry` (the media-capability data leaf) must not
 #   pull `base.lm.factory` / `base.lm.provider_api`;
-# - the provider-registration surface (`base.lm.provider_api` plus the `lm_*`
+# - the provider-registration surface (`base.lm.provider_api` plus the built-in
 #   provider plugins loaded by `model_catalog`) must stay off
 #   the LM chat-model stack;
 # - the child's plugin autoload surface form (`meiva.ensure_plugins_loaded(surface=True)`)

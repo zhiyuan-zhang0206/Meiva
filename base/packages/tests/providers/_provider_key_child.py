@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from base.lm.factory import process_provider_keys
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 
 

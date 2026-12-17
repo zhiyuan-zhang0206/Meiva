@@ -13,7 +13,7 @@ from base.clock import Clock
 from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.env.agent_slices import AgentSlices
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import ExtensionRegistry
 from base.paths import meiva_home
 from base.paths.home import resolve_meiva_home

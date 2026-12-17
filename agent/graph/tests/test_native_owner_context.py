@@ -19,9 +19,9 @@ from base.agents.tests.langgraph_views import command_update
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.clock import Clock
 from base.config.tests.configuration import defaults, fixture_slices
+from base.lm.providers.registry import build_model_catalog
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import ContextNote, ExtensionRegistry, PluginContributions
 from base.paths import skills_dir
 

@@ -19,7 +19,7 @@ from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.config.tests.configuration import defaults, fixture_slices
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 
 

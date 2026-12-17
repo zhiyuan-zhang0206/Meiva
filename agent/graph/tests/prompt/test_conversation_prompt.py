@@ -13,7 +13,7 @@ from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER, R
 from base.api_contracts.agent_contract import Harness
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home
 

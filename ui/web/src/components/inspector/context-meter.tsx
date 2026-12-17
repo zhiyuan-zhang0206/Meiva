@@ -27,7 +27,7 @@ export interface ContextMeterProps {
 // turns red past either the soft (wind-down) threshold or the hard
 // (force-compact) ceiling, with tick marks at both, plus an optional numeric
 // summary. The soft/hard values are the agent model's own — a fraction of its
-// context window (see `base/lm/context_budget.py`), so a 200K-window model
+// context window (see `base/lm/attach/context_budget.py`), so a 200K-window model
 // shows smaller marks than a 1M-window one.
 //
 // The caller only mounts this once `contextTokens > 0` (an agent that has run at

@@ -1,4 +1,4 @@
-exports = ["test_provider_plugins.py"]
+exports = ["test_builtin_providers.py"]
 
 [uses]
 "model_config_process.py" = ["_model_config_cases.py"]

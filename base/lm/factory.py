@@ -21,7 +21,7 @@ Current provider matrix:
 kimi uses `ChatMoonshot` (`langchain-moonshot`) and captures reasoning in
 `additional_kwargs["reasoning_content"]` (not canonical content blocks) — the
 streaming fan-out (`RedisStreamHandler`) and timeline (`base/agents/history/timeline.py`)
-handle that style. Its binding lives in `meiva_builtins/plugins/lm_moonshot`.
+handle that style. Its binding lives in `base/lm/providers/moonshot`.
 
 glm / mimo / qwen use `ReasoningContentChatModel` (`base/lm/compat/openai_reasoning.py`), a
 ChatOpenAI subclass folding `reasoning_content` deltas into canonical
@@ -29,7 +29,7 @@ ChatOpenAI subclass folding `reasoning_content` deltas into canonical
 (`langchain-zhipuai` unmaintained; `langchain_zhipu` needs `langchain<0.3.0`;
 MiMo has none at all; Alibaba ships a `dashscope` SDK that is not a LangChain
 client and its own docs drive the OpenAI-compatible endpoint with the OpenAI SDK).
-Their bindings live in the corresponding provider plugins.
+Their bindings live in the corresponding `base/lm/providers/<vendor>/` packages.
 
 **deepseek-* goes through ChatAnthropic, not langchain-deepseek**:
 langchain-deepseek 1.0.1 on the thinking + tool calls + streaming path
@@ -42,9 +42,9 @@ the Anthropic Messages protocol instead (thinking in `content[type=thinking]`
 blocks with signature, echoed transparently) — ChatAnthropic handles it out
 of the box, bypassing the broken reasoning_content roundtrip entirely.
 
-Adding a provider means adding a `provider.py` beside a plugin's `plugin.py`
-(`base/lm/docs/model-providers-as-plugins.md`; contract in
-`base/lm/provider_api.py`, loaded by `base/packages/plugin_providers.py`).
+Adding a provider means adding a `base/lm/providers/<vendor>/provider.py` and listing it in
+`base/lm/providers/registry.py` (`base/lm/docs/model-providers.md`; contract in
+`base/lm/provider_api.py`).
 
 **`max_tokens` + reasoning effort dispatching** — per-model facts (output caps,
 effort vocabularies) live in `base/lm/registry.py` (`ModelSpec`, held by the catalog); the
@@ -147,8 +147,8 @@ def vision_capable_provider_names(*, catalog: ModelCatalog) -> list[str]:
 def provider_key_of_model(model: str, *, catalog: ModelCatalog) -> str | None:
     """Provider key for a model name, or None for an unregistered prefix.
 
-    Each registered plugin's explicit provider key or stripped dispatch
-    prefix. None means the model id matches no registered plugin.
+    Each registered provider's explicit provider key or stripped dispatch
+    prefix. None means the model id matches no registered provider.
     """
     return catalog.provider_key_of(model)
 
@@ -326,7 +326,7 @@ def _ensure_provider_key(
         )
     raise ValueError(
         f"no provider mapping for model {effective_model!r} — "
-        "enable the provider plugin that owns its prefix"
+        "register the provider that owns its prefix"
     )
 
 
@@ -386,7 +386,7 @@ def _metered(
 # at use site via `llm.bind_tools([execute_code])`. This way paths that
 # don't need tools (compaction etc.) can use the same ChatModel instance.
 #
-# Dispatches to a registered provider-plugin binding (each documents its own
+# Dispatches to a registered provider binding (each documents its own
 # key / thinking / reasoning-effort wiring). The
 # cross-provider resolution shared by every branch happens here:
 # `MEIVA_LLM_OVERRIDE`, the streaming default, and the reasoning-effort knob
@@ -526,7 +526,7 @@ def build_chat_model_bound(
         )
 
     # The composition root supplies a complete catalog, including for services
-    # that never load agent-side plugin.py.
+    # that never load the agent runtime.
 
     requested_model = model
     _reject_decision_model(model, catalog=catalog)

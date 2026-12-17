@@ -158,7 +158,7 @@ def build_sdk_model_catalog(
     clients: ClientSet,
     machine: MachineIdentityReader,
 ) -> ModelCatalog:
-    from base.packages.plugin_providers import build_model_catalog
+    from base.lm.providers.registry import build_model_catalog
 
     catalog = build_model_catalog(home=home)
     return replace(catalog, usage_ledger=partial(_sdk_usage_ledger, home, config, clients, machine))

@@ -32,6 +32,7 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import build_chat_model_bound
+from base.lm.providers.registry import build_model_catalog
 from base.native_process.runtime_incarnation import (
     HOSTED_WRITE_ACTIVATION_VERSION,
     RuntimeIncarnation,
@@ -40,7 +41,6 @@ from base.native_process.runtime_incarnation import (
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S, INTERRUPT_POLL_S
 from base.native_process.turn_identity import HostedServiceResources
 from base.packages.composer_commands import CommandCatalog
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills

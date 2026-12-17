@@ -38,10 +38,10 @@ from base.events.live.publisher import AgentEventPublisher
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping, object_of
+from base.lm.providers.registry import build_model_catalog
 from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources
 from base.packages.composer_commands import CommandCatalog
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 

@@ -291,7 +291,7 @@ repos:
         entry: .venv/bin/python -m scripts.model_registry.check_plugin_price_drift
         language: system
         stages: [manual]
-        files: ^(base/lm/pricing/pricing_catalog_archive\.json|meiva_builtins/plugins/lm_[^/]+/[^/]+\.py)$
+        files: ^(base/lm/pricing/pricing_catalog_archive\.json|base/lm/providers/[^/]+/[^/]+\.py)$
         pass_filenames: false
         verbose: true
 

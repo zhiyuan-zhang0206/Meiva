@@ -36,9 +36,9 @@ from base.events.live.projection import Cancelled, Event
 from base.events.live.publisher import AgentEventPublisher
 from base.events.live.tests.live_capture import LiveEvents
 from base.host.env.agent_slices import AgentSlices, LlmCallPolicy
+from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.native_process.turn_identity import HostedTurnResources
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 

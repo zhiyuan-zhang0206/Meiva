@@ -14,7 +14,7 @@ from base.config import get_field
 from base.config.tests.configuration import defaults, fixture_slices
 from base.daemon.endpoints import ServiceEndpoints
 from base.host.env.agent_slices import AgentSlices
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import ContextNote, ExtensionRegistry
 from base.paths import meiva_home, memory_dir, run_dir, workspace_dir, workspace_path
 from base.paths.home import resolve_meiva_home

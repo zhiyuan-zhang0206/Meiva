@@ -1,7 +1,7 @@
 exports = ["lm", "model_catalog.py", "plugin_config"]
 
 [uses]
-"bootstrap" = ["providers"]
+"bootstrap" = ["lm"]
 "conftest.py" = ["model_catalog.py"]
 "lm" = ["model_catalog.py"]
 "providers" = ["lm", "model_catalog.py"]

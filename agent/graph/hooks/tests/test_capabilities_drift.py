@@ -38,9 +38,9 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
 from base.host.env.agent_slices import AgentSlices
+from base.lm.providers.registry import build_model_catalog
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 

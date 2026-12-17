@@ -1,0 +1,5 @@
+exports = ["google", "registry.py"]
+
+[uses]
+"registry.py" = ["alibaba", "anthropic", "deepseek", "google", "moonshot", "openai", "typesafe", "xiaomi", "zhipu"]
+"tests" = ["registry.py"]

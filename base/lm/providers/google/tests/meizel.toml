@@ -1,0 +1,5 @@
+exports = ["gemini_server.py"]
+
+[uses]
+"conftest.py" = ["gemini_server.py"]
+"test_sampling_parameters.py" = ["gemini_server.py"]

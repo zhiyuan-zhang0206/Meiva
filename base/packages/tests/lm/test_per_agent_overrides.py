@@ -9,9 +9,9 @@ from langchain_anthropic import ChatAnthropic
 from base.config import get_field
 from base.config.tests.configuration import defaults, model_overrides
 from base.host.env.agent_slices import AgentSlices, ModelOverrides
+from base.lm.attach.context_budget import resolve_context_budget
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
-from base.lm.context_budget import resolve_context_budget
 from base.lm.factory import build_chat_model
 from base.lm.registry import resolve_setting
 

@@ -33,8 +33,8 @@ from base.host.net.resilience import (
     retry_jittered,
     retry_sleep,
 )
+from base.lm.providers.registry import build_model_catalog
 from base.lm.registry import ModelSpec
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 from scripts.model_registry.doh_session import (
     DOH_ENDPOINTS as DOH_ENDPOINTS,

@@ -27,7 +27,7 @@ from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_sequence
 from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 
 

@@ -6,18 +6,11 @@ from pathlib import Path
 from base.lm import pricing
 from base.lm.catalog import ModelCatalog
 from base.lm.compat import stop
-from base.packages.plugins import enable_config
-from base.paths import meiva_home
 
 
-def test_repo_anthropic_provider_is_enabled_and_registers_complete_contract(
+def test_repo_anthropic_provider_registers_complete_contract(
     *, model_catalog: ModelCatalog
 ) -> None:
-    discovered = enable_config.discover_plugins(home=meiva_home())
-    config = enable_config.load_for_runtime(set(discovered), home=meiva_home())
-
-    assert config.plugins["lm_anthropic"].enabled
-
     claude_models = {
         "claude-sonnet-5",
         "claude-sonnet-5-5",
@@ -194,14 +187,7 @@ def test_gpt6_1_terra_capabilities_and_display_successor(*, model_catalog: Model
     assert model_catalog.models["gpt-6.1-terra-fast"].fast_of == "gpt-6.1-terra"
 
 
-def test_repo_openai_provider_is_enabled_and_registers_complete_contract(
-    *, model_catalog: ModelCatalog
-) -> None:
-    discovered = enable_config.discover_plugins(home=meiva_home())
-    config = enable_config.load_for_runtime(set(discovered), home=meiva_home())
-
-    assert config.plugins["lm_openai"].enabled
-
+def test_repo_openai_provider_registers_complete_contract(*, model_catalog: ModelCatalog) -> None:
     gpt_models = {
         "gpt-5.6-sol",
         "gpt-5.6-terra",
@@ -308,7 +294,7 @@ def test_docs_state_the_actual_plugin_catalog_size(*, model_catalog: ModelCatalo
     assert plugin_prices == mappings
     documented = (
         ("base/lm/pricing/docs/pricing.md", r"all (\d+) repository plugin prices"),
-        ("base/lm/docs/model-providers-as-plugins.md", r"all (\d+) model/vendor mappings"),
+        ("base/lm/docs/model-providers.md", r"all (\d+) model/vendor mappings"),
     )
     for relative, pattern in documented:
         match = re.search(pattern, (repo_root / relative).read_text())

@@ -7,6 +7,7 @@ import pytest
 
 from base.config import field_names, get_field
 from base.lm.catalog import ModelCatalog
+from base.lm.providers.registry import build_model_catalog
 from base.lm.registry import (
     DEFAULT_TUNING,
     ModelSpec,
@@ -14,7 +15,6 @@ from base.lm.registry import (
     resolve_available_model,
     resolve_setting,
 )
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 
 

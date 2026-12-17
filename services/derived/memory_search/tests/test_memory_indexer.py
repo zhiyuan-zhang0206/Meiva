@@ -26,7 +26,7 @@ import pytest
 
 from base.clock.tests.seeded_rng import seeded_rng
 from base.daemon.health import Liveness
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 from services.derived.memory_indexer import config, daemon
 from services.derived.memory_indexer.backends.base import (

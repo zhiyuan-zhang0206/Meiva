@@ -1,8 +1,8 @@
-"""Provider-plugin API-key delivery across bootstrap and agent spawn."""
+"""Provider API-key delivery across bootstrap and agent spawn."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from pathlib import Path
 
 import pytest
@@ -10,11 +10,10 @@ import pytest
 from base import paths
 from base.config.service_read import ConfigAuthority
 from base.host.env.dotenv_file import upsert_env
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.config_registration import plugin_bootstrap_config
+from base.packages.tests.lm.providers.fake_provider import catalog_of, fake_provider
 from base.paths import meiva_home
-
-pytest_plugins = ("base.packages.tests.providers.test_provider_plugins",)
 
 
 @pytest.fixture
@@ -45,21 +44,19 @@ def _write_bootstrap_env(path: Path, contents: str) -> None:
     upsert_env(path, {"MEIVA_RUNNER_DB_PASSWORD": "abc"})
 
 
-def test_bootstrap_serves_an_enabled_plugin_key_from_the_env_file(
-    provider_plugin: Callable[..., None], plugin_env: Path, bootstrap_authority: ConfigAuthority
+def test_bootstrap_serves_a_provider_key_from_the_env_file(
+    plugin_env: Path, bootstrap_authority: ConfigAuthority
 ) -> None:
     """A split runner receives the raw key text from the gateway's `.env` file."""
     from base import config
     from base.host.env.registry import PLUGIN_CLUSTER_CONFIG_ENV
 
-    provider_plugin()
+    catalog = catalog_of(fake_provider())
     _write_bootstrap_env(plugin_env, "TESTP_API_KEY=sk-x\n")
 
     payload = config.bootstrap_config_values(
         bootstrap_authority,
-        provider_key_envs=(
-            binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
-        ),
+        provider_key_envs=(binding.key_env for binding in catalog.bindings.values()),
         plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
     )
     assert payload["TESTP_API_KEY"] == "sk-x"
@@ -67,60 +64,34 @@ def test_bootstrap_serves_an_enabled_plugin_key_from_the_env_file(
     assert set(payload) <= valid | {"TESTP_API_KEY", PLUGIN_CLUSTER_CONFIG_ENV}
 
 
-def test_bootstrap_omits_an_absent_plugin_key(
-    provider_plugin: Callable[..., None], plugin_env: Path, bootstrap_authority: ConfigAuthority
+def test_bootstrap_omits_an_absent_provider_key(
+    plugin_env: Path, bootstrap_authority: ConfigAuthority
 ) -> None:
     """A plugin key missing from the raw `.env` file is not synthesized."""
     from base import config
 
-    provider_plugin()
+    catalog = catalog_of(fake_provider())
     _write_bootstrap_env(plugin_env, "")
 
     assert "TESTP_API_KEY" not in config.bootstrap_config_values(
         bootstrap_authority,
-        provider_key_envs=(
-            binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
-        ),
+        provider_key_envs=(binding.key_env for binding in catalog.bindings.values()),
         plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
     )
 
 
-def test_bootstrap_omits_a_disabled_plugin_key(
-    provider_plugin: Callable[..., None], plugin_env: Path, bootstrap_authority: ConfigAuthority
-) -> None:
-    """A file key for a disabled plugin never crosses the bootstrap boundary."""
-    from base import config
-
-    provider_plugin()
-    _write_bootstrap_env(plugin_env, "TESTP_API_KEY=sk-x\n")
-    (paths.meiva_home() / "plugins_config.json").write_text(
-        '{"plugins": {"test_provider": {"enabled": false}}}'
-    )
-
-    assert "TESTP_API_KEY" not in config.bootstrap_config_values(
-        bootstrap_authority,
-        provider_key_envs=(
-            binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
-        ),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
-    )
-
-
-def test_bootstrap_serves_a_duplicate_plugin_key_once(
-    provider_plugin: Callable[..., None], plugin_env: Path, bootstrap_authority: ConfigAuthority
+def test_bootstrap_serves_a_duplicate_provider_key_once(
+    plugin_env: Path, bootstrap_authority: ConfigAuthority
 ) -> None:
     """Two bindings may share a key without duplicating or rejecting bootstrap."""
     from base import config
 
-    provider_plugin()
-    provider_plugin(prefix="testq-", model="testq-1", dir_name="test_provider_q")
+    catalog = catalog_of(fake_provider(), fake_provider(prefix="testq-", model="testq-1"))
     _write_bootstrap_env(plugin_env, "TESTP_API_KEY=sk-x\n")
 
     payload = config.bootstrap_config_values(
         bootstrap_authority,
-        provider_key_envs=(
-            binding.key_env for binding in build_model_catalog(home=meiva_home()).bindings.values()
-        ),
+        provider_key_envs=(binding.key_env for binding in catalog.bindings.values()),
         plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
     )
     assert payload["TESTP_API_KEY"] == "sk-x"

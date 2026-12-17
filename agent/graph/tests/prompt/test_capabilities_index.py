@@ -15,9 +15,9 @@ from agent.preparation.prompt.skill_selection import indexed_skill_identifiers
 from agent.preparation.prompt.system_prompt import build_system_prompt, delegation_check_section
 from base.config import FIELD_INFOS
 from base.config.tests.configuration import defaults, fixture_slices
+from base.lm.providers.registry import build_model_catalog
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home, skills_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home

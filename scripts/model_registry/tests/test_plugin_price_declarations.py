@@ -98,8 +98,8 @@ DECISION_PROVIDER = DecisionProviderContribution(
 
 
 _SPLIT_FACE = """from base.lm.provider_api import ProviderContribution, with_fast_variants
-from meiva_builtins.plugins.lm_split.models import MODELS
-from meiva_builtins.plugins.lm_split.prices import FAST_PRICES, PRICES
+from base.lm.providers.split.models import MODELS
+from base.lm.providers.split.prices import FAST_PRICES, PRICES
 
 
 def build(ctx):
@@ -214,10 +214,7 @@ def _repo(
 ) -> tuple[Path, Path]:
     return _write_repo(
         tmp_path,
-        {
-            f"meiva_builtins/plugins/{plugin}/provider.py": source
-            for plugin, source in sources.items()
-        },
+        {f"base/lm/providers/{plugin}/provider.py": source for plugin, source in sources.items()},
         models,
     )
 
@@ -227,10 +224,10 @@ def test_a_decision_provider_contribution_is_synchronized(
 ) -> None:
     root, archive = _repo(
         tmp_path,
-        {"lm_fixture": _DECISION_PLUGIN},
+        {"fixture": _DECISION_PLUGIN},
         {"jev-9.9.9": _entry(("0.05", "0.05", "0"), checked_at="2026-10-20")},
     )
-    provider = root / "meiva_builtins/plugins/lm_fixture/provider.py"
+    provider = root / "base/lm/providers/fixture/provider.py"
 
     result = pricing_updater.sync_plugin_rates(archive, root)
 
@@ -241,7 +238,7 @@ def test_a_decision_provider_contribution_is_synchronized(
     )
     assert "periods=(" not in rewritten
     assert (
-        "meiva_builtins/plugins/lm_fixture/provider.py: PROVIDER — 1 priced model(s), 1 drifted\n"
+        "base/lm/providers/fixture/provider.py: PROVIDER — 1 priced model(s), 1 drifted\n"
         in capsys.readouterr().out
     )
 
@@ -251,13 +248,13 @@ def test_every_declaration_in_one_provider_file_is_synchronized(
 ) -> None:
     root, archive = _repo(
         tmp_path,
-        {"lm_fixture": _CHAT_AND_DECISION_PLUGIN},
+        {"fixture": _CHAT_AND_DECISION_PLUGIN},
         {
             "chat-model": _entry(("2.0", "0.2", "6.0"), checked_at="2026-10-20"),
             "decision-model": _entry(("0.07", "0.07", "0"), checked_at="2026-10-20"),
         },
     )
-    provider = root / "meiva_builtins/plugins/lm_fixture/provider.py"
+    provider = root / "base/lm/providers/fixture/provider.py"
 
     result = pricing_updater.sync_plugin_rates(archive, root)
 
@@ -289,12 +286,12 @@ def test_a_malformed_declaration_fails_loudly_and_writes_nothing(tmp_path: Path)
     )
     root, archive = _repo(
         tmp_path,
-        {"lm_broken": broken, "lm_fixture": _DECISION_PLUGIN},
+        {"broken": broken, "fixture": _DECISION_PLUGIN},
         {
             "jev-9.9.9": _entry(("0.05", "0.05", "0"), checked_at="2026-10-20"),
         },
     )
-    healthy = root / "meiva_builtins/plugins/lm_fixture/provider.py"
+    healthy = root / "base/lm/providers/fixture/provider.py"
     before = healthy.read_text(encoding="utf-8")
 
     with pytest.raises(RuntimeError, match="must have one literal models= mapping"):
@@ -320,7 +317,7 @@ def test_a_lattice_the_module_does_not_import_is_refused(tmp_path: Path) -> None
             ],
         }
     )
-    root, archive = _repo(tmp_path, {"lm_fixture": _DECISION_PLUGIN}, {"jev-9.9.9": drifted})
+    root, archive = _repo(tmp_path, {"fixture": _DECISION_PLUGIN}, {"jev-9.9.9": drifted})
 
     with pytest.raises(RuntimeError, match="does not import from the provider contract"):
         pricing_updater.sync_plugin_rates(archive, root)
@@ -334,9 +331,9 @@ def test_a_declaration_split_across_sibling_modules_is_synchronized(tmp_path: Pa
     root, archive = _write_repo(
         tmp_path,
         {
-            "meiva_builtins/plugins/lm_split/provider.py": _SPLIT_FACE,
-            "meiva_builtins/plugins/lm_split/models.py": _SPLIT_MODELS,
-            "meiva_builtins/plugins/lm_split/prices.py": _SPLIT_PRICES,
+            "base/lm/providers/split/provider.py": _SPLIT_FACE,
+            "base/lm/providers/split/models.py": _SPLIT_MODELS,
+            "base/lm/providers/split/prices.py": _SPLIT_PRICES,
         },
         {
             "split-chat": _entry(("2.0", "0.2", "6.0"), checked_at="2026-10-20"),
@@ -344,7 +341,7 @@ def test_a_declaration_split_across_sibling_modules_is_synchronized(tmp_path: Pa
             "split-fast-base-fast": _entry(("5.0", "0.5", "15.0"), checked_at="2026-10-20"),
         },
     )
-    package = root / "meiva_builtins/plugins/lm_split"
+    package = root / "base/lm/providers/split"
     face = (package / "provider.py").read_text(encoding="utf-8")
 
     result = pricing_updater.sync_plugin_rates(archive, root)
@@ -367,16 +364,16 @@ def test_a_declaration_split_across_sibling_modules_is_synchronized(tmp_path: Pa
 # That boundary is what makes reading a whole package safe, so it is asserted as a refusal.
 def test_a_declaration_named_from_another_package_is_refused(tmp_path: Path) -> None:
     face = _SPLIT_FACE.replace(
-        "from meiva_builtins.plugins.lm_split.prices import FAST_PRICES, PRICES",
-        "from meiva_builtins.plugins.lm_other.prices import FAST_PRICES, PRICES",
+        "from base.lm.providers.split.prices import FAST_PRICES, PRICES",
+        "from base.lm.providers.other.prices import FAST_PRICES, PRICES",
     )
     root, archive = _write_repo(
         tmp_path,
         {
-            "meiva_builtins/plugins/lm_split/provider.py": face,
-            "meiva_builtins/plugins/lm_split/models.py": _SPLIT_MODELS,
-            "meiva_builtins/plugins/lm_other/provider.py": _OTHER_PLUGIN,
-            "meiva_builtins/plugins/lm_other/prices.py": _SPLIT_PRICES,
+            "base/lm/providers/split/provider.py": face,
+            "base/lm/providers/split/models.py": _SPLIT_MODELS,
+            "base/lm/providers/other/provider.py": _OTHER_PLUGIN,
+            "base/lm/providers/other/prices.py": _SPLIT_PRICES,
         },
         {
             "split-chat": _entry(("2.0", "0.2", "6.0"), checked_at="2026-10-20"),
@@ -387,7 +384,7 @@ def test_a_declaration_named_from_another_package_is_refused(tmp_path: Path) -> 
             "other-chat": _entry(("7.0", "0.7", "21.0"), checked_at="2026-10-20"),
         },
     )
-    package = root / "meiva_builtins/plugins"
+    package = root / "base/lm/providers"
     before = {path: path.read_text(encoding="utf-8") for path in sorted(package.glob("*/**/*.py"))}
 
     with pytest.raises(RuntimeError, match="must have one literal pricing= mapping"):
