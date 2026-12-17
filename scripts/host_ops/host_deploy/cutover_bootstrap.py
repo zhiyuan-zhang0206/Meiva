@@ -392,7 +392,7 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
     return installs
 
 
-def _drain_host(ops: Ops, target: FleetHostTarget, release: str) -> int:
+def drain_host(ops: Ops, target: FleetHostTarget, release: str) -> int:
     """Quiesce the running host and wait for its turns; refuse when they could not be settled."""
     q, wait = shlex.quote, target.drain_timeout_s
     py = f"PYTHONPATH={q(release)} {release}/.venv/bin/python"
@@ -450,7 +450,7 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
     ops.require(f"chmod 755 {q(release)}/bin/meiva", "meiva entry")
 
 
-def _cutover_script(
+def cutover_script(
     target: FleetHostTarget,
     plan: TargetPlan,
     installs: Sequence[str],
@@ -500,11 +500,11 @@ def apply_target(
     h, stage = target.host_home, f"{target.host_home}/state/deploy-staging/cutover-{rid}"
     installs = _stage(ops, plan, stage, bundle)
     _build_release(ops, target, stage, rid)
-    drain_code = _drain_host(ops, target, f"{target.host_home}/releases/{rid}")
+    drain_code = drain_host(ops, target, f"{target.host_home}/releases/{rid}")
     user_home = ops.user_home()
     agents = f"{user_home}/Library/LaunchAgents"
     script_path = f"{stage}/cutover.sh"
-    script = _cutover_script(target, plan, list(installs), agents, sha, rid, user_home)
+    script = cutover_script(target, plan, list(installs), agents, sha, rid, user_home)
     ops.write(script_path, script.encode())
     outcome = f"{h}/state/deploy-runs/cutover-{rid}.json"
     if detached_local and target.ssh_target is None:

@@ -2,7 +2,7 @@
 
 import { CheckCircle2, ChevronUp, Circle, MinusCircle, PauseCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 
@@ -124,7 +124,7 @@ export function AgentStepsCard({ snapshot, maxWidthCss }: {
             <ScrollArea
               viewportTestId="agent-steps-viewport"
               viewportClassName="max-h-[var(--agent-steps-max-height)] overscroll-y-contain"
-              style={{ "--agent-steps-max-height": maxHeightCss } as CSSProperties}
+              style={Object.fromEntries([["--agent-steps-max-height", maxHeightCss]])}
             >
               {list}
             </ScrollArea>

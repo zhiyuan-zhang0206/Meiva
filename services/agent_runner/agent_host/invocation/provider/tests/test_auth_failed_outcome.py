@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import cast
 
 from base.lm.harness.events import TurnCompleted, Usage
-from services.agent_runner.agent_host.invocation.provider.foreground import _outcome
+from services.agent_runner.agent_host.invocation.provider.foreground import host_outcome
 
 
 def _terminal(**overrides: object) -> TurnCompleted:
@@ -30,7 +30,7 @@ def _terminal(**overrides: object) -> TurnCompleted:
 
 
 def _status(terminal: TurnCompleted) -> str:
-    return _outcome(terminal, "s", cast("object", None), agy=False).status  # type: ignore[arg-type]
+    return host_outcome(terminal, "s", cast("object", None), agy=False).status  # type: ignore[arg-type]
 
 
 def test_error_code_authentication_failed_is_auth_failed() -> None:

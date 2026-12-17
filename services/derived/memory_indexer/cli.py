@@ -67,7 +67,7 @@ def parse_explicit_launch(
     _ = parser.add_argument("--embedding-revision", default=None)
     _ = parser.add_argument("--embed-timeout", type=float, default=DEFAULT_EMBED_TIMEOUT_S)
     ns = parser.parse_args(argv, namespace=_Args())
-    home = ns.home.expanduser().resolve()
+    home = ns.home.resolve()
     health_port = ns.health_port
     if not 0 < health_port < 65536:
         parser.error("--health-port must be in 1..65535")
@@ -88,11 +88,11 @@ def parse_explicit_launch(
     pidfile, memory = ns.pidfile, ns.memory_dir
     return ExplicitLaunch(
         home=home,
-        memory_dir=(memory or memory_dir(home=home)).expanduser().resolve(),
+        memory_dir=(memory or memory_dir(home=home)).resolve(),
         endpoint=ServiceEndpoint(
             "memory_indexer",
             health_port,
-            (pidfile or home / "run" / "memory_indexer.pid").expanduser(),
+            (pidfile or home / "run" / "memory_indexer.pid"),
         ),
         inputs=MemoryIndexerInputs(
             embedding_name=name,

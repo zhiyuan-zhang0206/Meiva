@@ -46,6 +46,7 @@ import { useStore, type InspectorActivitySection, type Store } from "@/lib/state
 import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
+import { overlayHeight } from "@/lib/layout/bottom-overlay";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
 import { type LiveContinuationView, type LiveRosterState, useApi, useFrozenChat, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
 
@@ -659,7 +660,7 @@ function HomeContent({
   const measureBottomOverlayHeight = useCallback(() => {
     const slot = dockSlotRef.current;
     const dock = bottomDockRef.current;
-    return slot && dock ? Math.max(0, Math.ceil(dock.offsetHeight - slot.offsetHeight)) : 0;
+    return slot && dock ? overlayHeight(dock, slot) : 0;
   }, []);
   useLayoutEffect(() => {
     const slot = dockSlotRef.current;

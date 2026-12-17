@@ -232,7 +232,9 @@ def run_browser_daemon(
     mcp_socket: Path | None = None,
 ) -> None:
     companion = (
-        McpCompanion(companion_argv(home=home, cdp_port=cdp_port, socket=mcp_socket))
+        McpCompanion(
+            companion_argv(python=sys.executable, home=home, cdp_port=cdp_port, socket=mcp_socket)
+        )
         if mcp_socket is not None
         else None
     )
