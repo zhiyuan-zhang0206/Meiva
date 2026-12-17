@@ -98,7 +98,19 @@ def dirty_paths(
     return dirty
 
 
-def write_pidfile(endpoint: ServiceEndpoint) -> None:
+def _pidfile(config: ConfigBoot, *, runtime: Path) -> Path:
+    return _endpoint(config, runtime=runtime).pidfile
+
+
+def _is_running(config: ConfigBoot, *, runtime: Path) -> bool:
+    return _endpoint_running(_endpoint(config, runtime=runtime))
+
+
+def write_pidfile(config: ConfigBoot, *, runtime: Path) -> None:
+    _claim_pidfile(_endpoint(config, runtime=runtime))
+
+
+def _claim_pidfile(endpoint: ServiceEndpoint) -> None:
     if not acquire_pidfile(
         endpoint.pidfile, "services.derived.memory_indexer.daemon", pid=os.getpid()
     ):
@@ -109,7 +121,7 @@ def write_pidfile(endpoint: ServiceEndpoint) -> None:
         sys.exit(1)
 
 
-def _is_running(endpoint: ServiceEndpoint) -> bool:
+def _endpoint_running(endpoint: ServiceEndpoint) -> bool:
     """Whether a daemon is already running (via its pidfile).
 
     Pid-reuse-safe: a live pid whose argv does not name this daemon's module
@@ -492,11 +504,11 @@ async def run(
     rng: random.Random,
 ) -> None:
     endpoint.pidfile.parent.mkdir(parents=True, exist_ok=True)
-    if _is_running(endpoint):
+    if _endpoint_running(endpoint):
         _log.info("[indexer] daemon already running (pidfile=%s), exiting", endpoint.pidfile)
         sys.exit(1)
 
-    write_pidfile(endpoint)
+    _claim_pidfile(endpoint)
     _log.info("[indexer] pidfile written: %s", endpoint.pidfile)
 
     # Fail fast before deriving liveness or binding healthz: an unknown
