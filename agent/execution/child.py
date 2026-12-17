@@ -429,8 +429,6 @@ def _request_context(
     context: MeivaContext,
     model: object,
 ) -> MeivaContext:
-    from base.clock import SYSTEM_TIMERS
-
     rng = context.require_rng()
     return replace(
         MeivaContext.from_description(
