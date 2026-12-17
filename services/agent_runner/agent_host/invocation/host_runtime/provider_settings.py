@@ -11,6 +11,11 @@ from base.agents.incarnation.host_sdk import SpawnAgent
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
+from base.paths import repo_root
+from services.agent_runner.agent_host.invocation.external.harness_skills import (
+    EXTERNAL_HARNESSES,
+    HarnessSkills,
+)
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
@@ -34,6 +39,13 @@ from .peer.subscription_balances import LocalSubscriptionBalances
 def default_provider_home(harness: Harness | str, user_home: Path) -> Path:
     name = harness.value if isinstance(harness, Harness) else harness
     return NodeConfig.default_external_provider_home(name, user_home)
+
+
+def prepared_harness_skills(user_home: Path) -> HarnessSkills:
+    """This code tree's built-in skills, already converged into every external harness home."""
+    skills = HarnessSkills.load(repo_root())
+    skills.prepare_all({h: default_provider_home(h, user_home) for h in EXTERNAL_HARNESSES})
+    return skills
 
 
 def harness_config(

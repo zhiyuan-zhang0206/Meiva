@@ -18,7 +18,6 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
     BrowserListenerConfig,
@@ -28,7 +27,6 @@ from services.agent_runner.tailscale_keeper.keeper import health_extra
 
 from ..agent_message_delivery import AgentMessageDelivery
 from ..agent_message_http import unconfigured_exchange
-from ..external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
 from ..host_boot import HostLocalBoot
 from ..host_local import HostLocalWrites
 from ..host_schedules import HostScheduleEngine
@@ -78,10 +76,10 @@ from .peer.operator_roster import OperatorWorkersPeer
 from .peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
 from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
 from .provider_settings import (
-    default_provider_home,
     harness_config,
     harness_configs_for,
     initial_known_principals,
+    prepared_harness_skills,
 )
 from .provision import ProvisionedNode, ensure_placement_directory, provision, vault_memory_root
 from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
@@ -276,11 +274,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         else e
         for e in config.agents
     ]
-    skills = await asyncio.to_thread(HarnessSkills.load, repo_root())
-    await asyncio.to_thread(
-        skills.prepare_all,
-        {h: default_provider_home(h, process.user_home) for h in EXTERNAL_HARNESSES},
-    )
+    skills = await asyncio.to_thread(prepared_harness_skills, process.user_home)
     harness_configs = harness_configs_for(
         config.model_copy(update={"agents": effective}),
         home,
