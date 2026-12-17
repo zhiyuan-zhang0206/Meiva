@@ -132,7 +132,8 @@ def _fake_pnpm(calls: list[str]):
         if args[0] == "cp":
             return 1, "no clone"
         if "build" in args:
-            nxt = Path(args[2]) / ".next"
+            assert cwd is not None
+            nxt = cwd / ".next"
             nxt.mkdir()
             (nxt / "BUILD_ID").write_text("b1")
             (nxt / "required-server-files.json").write_text(
@@ -160,7 +161,7 @@ def test_pools_hit_miss_server_file_rewrite_and_gc(tmp_path: Path) -> None:
     r2 = _web_release(tmp_path / "rel", "r2", "v1")
     assert shared_pools.ensure_shared_node_modules(host, r2, pnpm_bin="pnpm", run=run) is True
     assert shared_pools.ensure_web_build(host, r2, pnpm_bin="pnpm", run=run) is True
-    assert calls.count("install") == 1 and calls.count("--dir") == 1
+    assert calls.count("install") == 1 and calls.count("build") == 1
     server = json.loads((r2 / "ui/web/.next/required-server-files.json").read_text())
     expected = str((r2 / "ui" / "web").resolve())
     assert server["appDir"] == expected and server["config"]["outputFileTracingRoot"] == expected

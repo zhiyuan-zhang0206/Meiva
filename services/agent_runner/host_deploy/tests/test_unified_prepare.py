@@ -71,7 +71,8 @@ class Recorder:
                 (cwd / "node_modules").mkdir()
             else:
                 self.build += 1
-                web = Path(args[args.index("--dir") + 1])
+                assert cwd is not None
+                web = cwd
                 (web / ".next").mkdir()
                 _ = (web / ".next" / "BUILD_ID").write_text("b", encoding="utf-8")
             return 0, ""
