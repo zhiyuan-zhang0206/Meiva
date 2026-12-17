@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import plistlib
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,12 @@ SIDECAR_MODULES: Final[dict[str, str]] = {
     "memory-search": "services.derived.memory_search.daemon",
     "pty-sessions": "services.agent_runner.pty_sessions.daemon",
 }
+
+
+def cloudflared_plist_label(node_name: str) -> str:
+    # A sidecar by name and lifecycle (opt-in per host, never restarted by a release diff), but not
+    # a Python module, so it stays out of SIDECAR_MODULES and the release-driven restart set.
+    return f"io.meiva.host.{validate_node_name(node_name)}.sidecar.cloudflared"
 
 
 def sidecar_plist_label(node_name: str, kind: str) -> str:
@@ -349,6 +356,58 @@ def render_sidecar_plist(
         "StandardOutPath": str(resolved_home / "logs" / f"sidecar-{kind}.out.log"),
         "StandardErrorPath": str(resolved_home / "logs" / f"sidecar-{kind}.err.log"),
         "EnvironmentVariables": env_vars,
+    }
+    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
+    validate_clean_plist(rendered)
+    return rendered
+
+
+def render_cloudflared_config(
+    *, tunnel: str, credentials_file: Path, hostnames: Sequence[str], origin_port: int
+) -> str:
+    """cloudflared `config.yml`: every hostname goes to the single-origin front door."""
+    if not hostnames:
+        raise ValueError("cloudflared needs at least one hostname")
+    if not (1 <= origin_port <= 65535):
+        raise ValueError(f"Invalid origin_port: {origin_port}")
+    for value in (tunnel, *hostnames):
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
+            raise ValueError(f"Unsafe cloudflared value: {value!r}")
+    lines = [f"tunnel: {tunnel}", f"credentials-file: {credentials_file}", "ingress:"]
+    for hostname in hostnames:
+        lines += [f"  - hostname: {hostname}", f"    service: http://127.0.0.1:{origin_port}"]
+    lines.append("  - service: http_status:404")
+    return "\n".join(lines) + "\n"
+
+
+def render_cloudflared_plist(
+    *,
+    host_home: Path,
+    user_home: Path,
+    cloudflared_bin: Path,
+    config_path: Path,
+    node_name: str,
+    extra_path: str = DEFAULT_EXTRA_PATH,
+) -> bytes:
+    resolved_home = host_home.resolve()
+    payload: dict[str, object] = {
+        "Label": cloudflared_plist_label(node_name),
+        "ProgramArguments": [
+            str(cloudflared_bin),
+            "tunnel",
+            "--config",
+            str(config_path),
+            "--no-autoupdate",
+            "run",
+        ],
+        "KeepAlive": True,
+        "RunAtLoad": True,
+        "ThrottleInterval": 5,
+        "ExitTimeOut": 30,
+        "WorkingDirectory": str(resolved_home),
+        "StandardOutPath": str(resolved_home / "logs" / "cloudflared.out.log"),
+        "StandardErrorPath": str(resolved_home / "logs" / "cloudflared.err.log"),
+        "EnvironmentVariables": {"HOME": str(user_home.resolve()), "PATH": extra_path},
     }
     rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
     validate_clean_plist(rendered)
