@@ -150,7 +150,7 @@ def test_execution_tally_stays_with_its_context_and_out_of_description() -> None
         sdk_calls=tally,
     )
     tally.add("files.read")
-    assert set(context.describe()) == {"identity", "gateway_url"}
+    assert set(context.describe()) == {"identity"}
     assert MeivaContext().sdk_calls is None
     assert context.sdk_calls is tally
     assert tally.snapshot() == {"files.read": 1}

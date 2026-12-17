@@ -107,18 +107,16 @@ def test_child_clients_are_lazy_and_released_when_the_process_ends(tmp_path: Pat
     marker = tmp_path / "closed"
     code = f"""
 import meiva
-from base.agents.context.clients import ClientSet
 from pathlib import Path
 
 class Conn:
     def close(self):
         Path({str(marker)!r}).write_text("closed")
 
-ClientSet._build_gateway = lambda self: Conn()
 clients = meiva.context.clients
-print("before:", clients._gateway is None)
-clients.gateway
-print("after:", clients._gateway.__class__.__name__)
+print("before:", Conn not in clients._made)
+clients.get(Conn)
+print("after:", clients._made[Conn].__class__.__name__)
 print("marker before exit:", Path({str(marker)!r}).exists())
 """
     proc, _request, result = spawn_real_child(tmp_path, code)

@@ -224,7 +224,7 @@ def test_every_known_dynamic_entry_still_has_its_call() -> None:
 def test_the_real_e2e_walk_understands_every_import() -> None:
     reached = e2e_scope.e2e_reached_unit_tests(_REPO_ROOT)
     assert reached is not None
-    assert "base/clock/tests/seeded_rng.py" in reached
+    assert "base/paths/tests/homes.py" in reached
 
 
 def test_the_real_e2e_imports_are_all_in_the_reached_set() -> None:

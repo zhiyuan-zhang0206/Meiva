@@ -19,7 +19,6 @@ from typing import Unpack
 from base.agents.context.clients import ClientSet
 from base.api_contracts.usage import UsageLedger
 from base.cluster.machine import MachineIdentityReader
-from base.config import ConfigBoot
 from base.lm.catalog import ModelCatalog
 from base.packages.plugins.loading import FaceMode, StateGate
 from base.packages.plugins.loading.faces import LoadedExtensions, import_faces
@@ -154,21 +153,19 @@ def _restore_installation(prior: Installation, failure: Exception) -> None:
 
 def build_sdk_model_catalog(
     home: Path,
-    config: ConfigBoot,
     clients: ClientSet,
     machine: MachineIdentityReader,
 ) -> ModelCatalog:
     from base.lm.providers.registry import build_model_catalog
 
     catalog = build_model_catalog(home=home)
-    return replace(catalog, usage_ledger=partial(_sdk_usage_ledger, home, config, clients, machine))
+    return replace(catalog, usage_ledger=partial(_sdk_usage_ledger, home, clients, machine))
 
 
 def _sdk_usage_ledger(
     home: Path,
-    config: ConfigBoot,
     clients: ClientSet,
     machine: MachineIdentityReader,
 ) -> UsageLedger | None:
-    del home, config, clients, machine
+    del home, clients, machine
     return None

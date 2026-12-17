@@ -33,7 +33,6 @@ from base.agents.context.identity import AgentIdentity, ExternalLease
 from base.api_contracts.agent_contract import Harness
 from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
-from base.config import ConfigBoot
 from base.config.agent_pins import resolve_agent_config_pins
 from base.host.env.agent_slices import PluginConfigView
 from base.log import guard_default_logging
@@ -292,7 +291,7 @@ def open_attachment(
         store=store,
     )
     bound = attachable_context()
-    boot = own_external_process(ConfigBoot()) if bound is None else borrow_external_process(bound)
+    boot = own_external_process(os.environ) if bound is None else borrow_external_process(bound)
     try:
         return HarnessAttachment(
             HarnessInputs(
