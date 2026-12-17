@@ -1,4 +1,4 @@
-exports = []
+exports = ["service_fixture.py"]
 
 [uses]
 "test_sdk_socket.py" = ["child_schedules.py", "service_fixture.py"]

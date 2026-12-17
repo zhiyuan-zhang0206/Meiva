@@ -16,6 +16,9 @@ def main() -> None:
             action = line.strip()
             if action == "identity":
                 reply = str(client.identity().agent)
+            elif action == "schedule-send":
+                client.send_from_schedule(42, "tick")
+                reply = "accepted"
             elif action == "spawn-flexible":
                 reply = str(
                     client.spawn(SpawnAgent(model="gpt-6.3-astra", reasoning_effort="xhigh"))

@@ -17,6 +17,7 @@ from uuid import UUID
 from .plan import FireDecision, RunObservation, RunState, decide_fire, settle_run
 from .store import (
     NewSchedule,
+    RunRow,
     ScheduleRow,
     advance_schedule,
     delete_schedule,
@@ -28,6 +29,8 @@ from .store import (
     install_schedule_schema,
     next_due,
     read_schedule,
+    read_schedules,
+    recent_runs,
     running_runs,
     set_schedule_enabled,
     start_run,
@@ -348,6 +351,21 @@ class HostScheduleEngine:
             return self.databases.node_transaction(write=False)
         return self.databases.agent_transaction(scope, write=False)
 
+    # The schedules of one scope and, for the node, the ids with a run still running.
+    def snapshot(self, scope: ScheduleScope) -> tuple[tuple[ScheduleRow, ...], frozenset[int]]:
+        with self._read(scope) as conn:
+            rows = read_schedules(conn)
+            running = (
+                frozenset(run.schedule_id for run in running_runs(conn))
+                if scope is None
+                else frozenset[int]()
+            )
+        return rows, running
+
+    def runs(self, schedule_id: int, *, limit: int) -> tuple[RunRow, ...]:
+        with self.databases.node_transaction(write=False) as conn:
+            return recent_runs(conn, schedule_id, limit=limit)
+
     def create(self, scope: ScheduleScope, new: NewSchedule) -> ScheduleRow:
         if scope is not None and new.action != "message":
             raise ValueError("an agent schedule only delivers a message")
@@ -391,6 +409,8 @@ class HostScheduleEngine:
     def run_now(self, scope: ScheduleScope, schedule_id: int) -> ScheduleRow:
         with self._lock:
             row = self.read(scope, schedule_id)
+            if any(key[0] == schedule_id for key in self._runs) and scope is None:
+                raise ValueError(f"schedule {schedule_id} is already running")
             now = self.now()
             self._deliver(scope, row, now, now)
             return self.read(scope, schedule_id)

@@ -4,8 +4,6 @@ import logging
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
-from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
@@ -21,13 +19,11 @@ from base.agents.inbox.host_write import (
     InboundRequest,
     Insert,
     NotCurrentHostError,
-    OperationKey,
     OriginPrincipal,
     PrincipalNotAuthorizedError,
     StaleHostRouteError,
     UnprovenFutureHostError,
     decide_inbound,
-    machine_schedule_principal,
     require_inbound_authority,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
@@ -42,25 +38,6 @@ from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import PlacementLink, PlacementPrefix
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import ClusterTrust, MembershipDocument
-from base.daemon.schedules.occurrence import (
-    ClaimStoreResult,
-    CustodyGate,
-    OccurrenceKey,
-    OccurrenceRecord,
-    OccurrenceState,
-    OccurrenceStorePort,
-    OccurrenceTransition,
-    TransitionDecision,
-    TransitionRejectionReason,
-    TransitionStoreResult,
-)
-from base.daemon.schedules.sqlite_store import (
-    MachineScheduleScope,
-    claim_occurrence,
-    install_occurrence_schema,
-    read_occurrence,
-    transition_occurrence,
-)
 from base.db.sqlite.agent_migration import ensure_agent_db_migrated, migrate_agent_db
 from base.db.sqlite.write import read_transaction, write_transaction
 
@@ -223,7 +200,6 @@ class HostLocalWrites:
                 authority.create_schema(conn)
                 authority.activate(conn, trust=trust, chain=chain)
                 sqlite_store.install_inbox_schema(conn)
-                install_occurrence_schema(conn)
                 ensure_publication_schema(conn)
                 initialize_read_state(conn)
 
@@ -264,55 +240,6 @@ class HostLocalWrites:
         self.waker.wake(request.agent)
         return result
 
-    def accept_local_schedule_message(
-        self,
-        owner: UUID | str,
-        slot: OccurrenceKey,
-        generation: int,
-        target: UUID,
-        key: OperationKey,
-        content: str,
-    ) -> DeliveryResult:
-        with self.node.commit_gate:
-            trust = self._read_trust()
-            principal = self._require_schedule_sender(owner, slot, generation, trust)
-            database = self._agent_database(target)
-            if not database.is_file():
-                raise NotCurrentHostError("approved schedule target has no local Agent database")
-            with self._transaction(database) as conn:
-                state = self._authority(target).read(conn)
-                self._require_local_head(state)
-                request = InboundRequest(
-                    target, state.placement.generation, principal, key, "chat", content
-                )
-                result = self.stage_inbound(conn, request, target=target)
-        self.waker.wake(target)
-        return result
-
-    def _require_schedule_sender(
-        self, owner: UUID | str, slot: OccurrenceKey, generation: int, trust: ClusterTrust
-    ) -> OriginPrincipal:
-        node = self.node
-        database = self._agent_database(owner) if isinstance(owner, UUID) else node.node_database
-        if isinstance(owner, UUID):
-            self.ensure_agent_migrated(database)
-        with read_transaction(database, timeout_s=node.timeout_s) as conn:
-            if isinstance(owner, UUID):
-                state = self._authority(owner).read(conn)
-                self._require_local_head(state)
-                if not state.writable or state.placement.generation != generation:
-                    raise NotCurrentHostError("schedule caller has lost local Agent authority")
-                principal = OriginPrincipal(f"agent:{owner}")
-            else:
-                if owner != node.local_node or generation != 0:
-                    raise NotCurrentHostError("schedule caller is outside its original machine")
-                MachineScheduleScope(trust.cluster_id, owner).require(conn)
-                principal = machine_schedule_principal(owner)
-            claim = read_occurrence(conn, slot)
-            if claim != OccurrenceRecord(slot, OccurrenceState.CLAIMED, generation):
-                raise NotCurrentHostError("schedule caller no longer has its claimed slot")
-        return principal
-
     @contextmanager
     def local_turn_transaction(
         self, agent: UUID, *, write: bool, authorize: HostScopeCheck | None = None
@@ -339,6 +266,17 @@ class HostLocalWrites:
                     authorize(trust, state)
                 yield conn, state
 
+    # meiva:note
+    # One connection to an agent's `agent.db` for the schedule engine. It is the custody check
+    # of `local_turn_transaction`: it raises unless this host holds the agent, and a write also
+    # raises while the agent is frozen for transfer.
+    @contextmanager
+    def schedule_connection(self, agent: UUID, *, write: bool) -> Generator[Connection]:
+        with self.local_turn_transaction(agent, write=write) as (conn, state):
+            if write and state.status is AuthorityStatus.FROZEN:
+                raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
+            yield conn
+
     @contextmanager
     def local_history_snapshot(
         self, agent: UUID
@@ -358,95 +296,6 @@ class HostLocalWrites:
                 ):
                     raise NotCurrentHostError(f"agent {agent} is owned by another node")
                 yield conn, database.parent, chain
-
-    def occurrence_store(
-        self, agent: UUID, *, settle_while_frozen: bool = False
-    ) -> OccurrenceStorePort:
-        agent = parse_agent_uuid(agent)
-        return _AgentOccurrences(
-            partial(self._read_occurrence, agent),
-            partial(self.claim_occurrence, agent),
-            partial(self.transition_occurrence, agent, settle_while_frozen=settle_while_frozen),
-        )
-
-    @contextmanager
-    def schedule_transaction(
-        self, agent: UUID, *, write: bool
-    ) -> Generator[tuple[Connection, CustodyGate]]:
-        with self.local_turn_transaction(agent, write=write) as (conn, state):
-            yield conn, self._custody(state)
-
-    def schedule_state(self, agent: UUID) -> Path:
-        directory = self._agent_database(agent).parent / "schedule-runs"
-        if directory.resolve() != directory:
-            raise ValueError("schedule evidence directory must belong to the owner database")
-        return directory
-
-    def _read_occurrence(self, agent: UUID, key: OccurrenceKey) -> OccurrenceRecord | None:
-        with self._local_agent_transaction(agent) as (conn, state):
-            custody = self._custody(state)
-            if not custody.is_host:
-                raise NotCurrentHostError(f"agent {agent} is not active on this host; re-route")
-            if custody.frozen:
-                raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
-            return read_occurrence(conn, key)
-
-    def claim_occurrence(self, agent: UUID, key: OccurrenceKey) -> ClaimStoreResult:
-        with self._local_agent_transaction(agent) as (conn, state):
-            return claim_occurrence(conn, key, self._custody(state))
-
-    def start_occurrence[Run](
-        self,
-        agent: UUID,
-        key: OccurrenceKey,
-        *,
-        start: Callable[[OccurrenceRecord], Run],
-        admitted_at: datetime | None = None,
-    ) -> tuple[ClaimStoreResult, Run | None]:
-        with self.node.commit_gate:
-            _ = self._read_trust()
-            with self._transaction(self._agent_database(agent)) as conn:
-                state = self._authority(agent).read(conn)
-                claim = claim_occurrence(conn, key, self._custody(state), admitted_at=admitted_at)
-            if not claim.inserted or claim.record is None:
-                return claim, None
-            return claim, start(claim.record)
-
-    def transition_occurrence(
-        self,
-        agent: UUID,
-        key: OccurrenceKey,
-        transition: OccurrenceTransition,
-        *,
-        expected_generation: int,
-        settle_while_frozen: bool = False,
-    ) -> TransitionStoreResult:
-        with self._local_agent_transaction(agent) as (conn, state):
-            custody = self._custody(state)
-            if not custody.is_host:
-                decision = TransitionDecision(
-                    admitted=False, reason=TransitionRejectionReason.NOT_HOST, next_record=None
-                )
-                return TransitionStoreResult(decision, None, transitioned=False)
-            if custody.frozen and not settle_while_frozen:
-                decision = TransitionDecision(
-                    admitted=False, reason=TransitionRejectionReason.FROZEN, next_record=None
-                )
-                return TransitionStoreResult(decision, None, transitioned=False)
-            current = read_occurrence(conn, key)
-            if current is None:
-                raise KeyError(key)
-            if custody.frozen and current.state is OccurrenceState.CLAIMED:
-                custody = CustodyGate(
-                    is_host=True, frozen=False, host_generation=custody.host_generation
-                )
-            return transition_occurrence(
-                conn,
-                current,
-                OccurrenceTransition(transition),
-                custody,
-                expected_generation=expected_generation,
-            )
 
     def stage_inbound(
         self, conn: Connection, request: InboundRequest, *, target: UUID
@@ -469,15 +318,6 @@ class HostLocalWrites:
                 conn, request, generation=generation, digest=decision.digest
             ),
             inserted=True,
-        )
-
-    def _custody(self, state: AuthorityState) -> CustodyGate:
-        is_host = state.placement.host_node == self.node.local_node and state.status in {
-            AuthorityStatus.ACTIVE,
-            AuthorityStatus.FROZEN,
-        }
-        return CustodyGate(
-            is_host, state.status is AuthorityStatus.FROZEN, max(0, state.placement.generation)
         )
 
     def _require_local_head(self, state: AuthorityState) -> None:
@@ -525,10 +365,3 @@ class HostLocalWrites:
 
     def _transaction(self, database: Path) -> AbstractContextManager[Connection]:
         return write_transaction(database, darwin=self.node.darwin, timeout_s=self.node.timeout_s)
-
-
-@dataclass(frozen=True, slots=True)
-class _AgentOccurrences:
-    read_occurrence: partial[OccurrenceRecord | None]
-    claim_occurrence: partial[ClaimStoreResult]
-    transition_occurrence: partial[TransitionStoreResult]

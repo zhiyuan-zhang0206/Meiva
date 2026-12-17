@@ -18,10 +18,12 @@ from base.api_contracts.live_chat import LiveShell, LiveSubagent
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import ClusterTrust
-from base.daemon.schedules.host_read import ScheduleReadRow, read_local_schedule_rows
-from base.daemon.schedules.host_read_store import ScheduleReadUnavailableError
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_schedules.store import (
+    has_schedule_table,
+    read_schedules,
+)
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
     latest_turn,
@@ -368,11 +370,7 @@ class OperatorActivity:
         if activity is not None:
             last_active = activity[1] if last_active is None else max(last_active, activity[1])
         node = self.writes.node.local_node
-        platform = (
-            None
-            if identity.alias is None
-            else _read_agent_schedules(conn, node, identity.alias, generation)
-        )
+        platform = None if identity.alias is None else _read_agent_schedules(conn)
         return LiveSubagent(
             agent=agent,
             alias=None if identity.alias is None else str(identity.alias),
@@ -451,11 +449,7 @@ class OperatorActivity:
         )
         platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
         chat_view = read_chat_view(conn, generation) if _reads_chat_view(capabilities) else None
-        schedules = (
-            _read_agent_schedules(conn, node, alias, generation)
-            if include_schedules and alias is not None
-            else None
-        )
+        schedules = _read_agent_schedules(conn) if include_schedules and alias is not None else None
         return LiveOperatorAgent(
             agent=agent,
             generation=generation,
@@ -607,34 +601,29 @@ def _harness_subagents(
     return tuple(workers)
 
 
-def _read_agent_schedules(
-    conn: Connection, node: str, alias: int, generation: int
-) -> tuple[ActiveSchedule, ...] | None:
+def _read_agent_schedules(conn: Connection) -> tuple[ActiveSchedule, ...] | None:
     try:
-        facts = read_local_schedule_rows(
-            conn, machine=node, host_agent_id=alias, generation=generation, paused=False
+        if not has_schedule_table(conn):
+            return None
+        rows = read_schedules(conn)
+    except (SQLiteError, ValueError):
+        return None
+    return tuple(
+        ActiveSchedule(
+            id=row.id,
+            external_id=None,
+            source="platform",
+            name=row.name,
+            status="scheduled",
+            trigger_kind=row.trigger.kind,
+            cron_expr=row.trigger.cron_expr,
+            interval_seconds=row.trigger.interval_seconds,
+            run_at=row.trigger.run_at,
+            timezone=row.trigger.timezone,
+            next_launch_at=row.next_fire_at,
         )
-        return tuple(item for row in facts.rows if (item := _active_platform_schedule(row)))
-    except (ScheduleReadUnavailableError, SQLiteError, ValueError):
-        return None
-
-
-def _active_platform_schedule(row: ScheduleReadRow) -> ActiveSchedule | None:
-    status = row.status
-    if not row.enabled or status in ("completed", "cancelled"):
-        return None
-    return ActiveSchedule(
-        id=row.id,
-        external_id=None,
-        source="platform",
-        name=row.name,
-        status=status,
-        trigger_kind=row.trigger_kind,
-        cron_expr=row.cron_expr,
-        interval_seconds=row.interval_seconds,
-        run_at=row.run_at,
-        timezone=row.timezone,
-        next_launch_at=row.next_launch_at,
+        for row in rows
+        if row.enabled
     )
 
 

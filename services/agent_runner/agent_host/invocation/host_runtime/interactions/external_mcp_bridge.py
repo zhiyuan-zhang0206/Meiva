@@ -20,6 +20,7 @@ from base.api_contracts.user_delivery import parse_steps_items
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_schedules import HostScheduleEngine
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.external_mcp import (
     AuthConfig,
@@ -36,7 +37,6 @@ from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
-    ExternalScheduleStore,
     HostRuntimeStateMixin,
     ensure_host_db,
     host_db_connection,
@@ -90,6 +90,8 @@ class HostExternalMcpBridge(
     provider_roster: Mapping[UUID, Harness]
     aliases: LegacyAgentAliases | None
     turns: HostTurnExecutor
+    schedule_engine: HostScheduleEngine
+    default_timezone: str | None
     birth_service: ManagedBirthService | None = None
     loop: asyncio.AbstractEventLoop | None = None
     delivery: AgentMessageDelivery | None = None
@@ -106,7 +108,6 @@ class HostExternalMcpBridge(
     memory_http_client: httpx.AsyncClient | None = None
     memory_semantic: SemanticMemory | None = None
     store: ExternalAgentStore = field(default_factory=ExternalAgentStore)
-    schedule_store: ExternalScheduleStore = field(default_factory=ExternalScheduleStore)
     external_watch: ExternalWatch = field(default_factory=lambda: ExternalWatch("ext-mcp-watch"))
     capabilities: HostCapabilityService = field(init=False)
 
@@ -117,13 +118,9 @@ class HostExternalMcpBridge(
             now_iso=self.now_iso,
             local_node=self.local_node,
             agents=self.store,
-            schedules=self.schedule_store,
-            routing=CapabilityRouting(
-                self.resolve_target,
-                self._cluster_alias_for,
-                self._read_local_schedules,
-                self.send_message,
-            ),
+            engine=self.schedule_engine,
+            default_timezone=self.default_timezone,
+            routing=CapabilityRouting(self.resolve_target, self._cluster_alias_for),
             memory=MemoryAccess(
                 self.memory_root,
                 self.memory_search_uri,
@@ -738,6 +735,8 @@ def build_external_mcp_router(
     provider_roster: Mapping[UUID, Harness],
     aliases: LegacyAgentAliases | None,
     turns: HostTurnExecutor,
+    schedule_engine: HostScheduleEngine,
+    default_timezone: str | None,
     birth_service: ManagedBirthService | None = None,
     loop: asyncio.AbstractEventLoop | None = None,
     issuer_url: str | None = None,
@@ -768,6 +767,8 @@ def build_external_mcp_router(
         provider_roster=provider_roster,
         aliases=aliases,
         turns=turns,
+        schedule_engine=schedule_engine,
+        default_timezone=default_timezone,
         birth_service=birth_service,
         loop=loop,
         delivery=delivery,

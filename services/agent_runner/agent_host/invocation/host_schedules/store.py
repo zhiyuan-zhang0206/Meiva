@@ -4,7 +4,9 @@ import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Final, Literal, cast
+from typing import Final, Literal
+
+from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -217,8 +219,17 @@ def _row(values: Sequence[object]) -> ScheduleRow:
     )
 
 
+# meiva:note
+# One fetched row as its column values; anything but a tuple is a fault of the query.
+_ROW: Final = TypeAdapter(tuple[object, ...])
+
+
+def row_values(row: object) -> tuple[object, ...]:
+    return _ROW.validate_python(row, strict=True)
+
+
 def _rows(cursor: sqlite3.Cursor) -> tuple[ScheduleRow, ...]:
-    return tuple(_row(cast("Sequence[object]", row)) for row in object_sequence(cursor.fetchall()))
+    return tuple(_row(row_values(row)) for row in object_sequence(cursor.fetchall()))
 
 
 def read_schedules(conn: sqlite3.Connection) -> tuple[ScheduleRow, ...]:
@@ -243,7 +254,7 @@ def next_due(conn: sqlite3.Connection) -> datetime | None:
     row = object_of(
         conn.execute("SELECT min(next_fire_at) FROM schedules WHERE enabled = 1").fetchone
     )
-    return None if row is None else _instant(cast("Sequence[object]", row)[0])
+    return None if row is None else _instant(row_values(row)[0])
 
 
 def due_schedules(conn: sqlite3.Connection, now: datetime) -> tuple[ScheduleRow, ...]:
@@ -413,7 +424,7 @@ def running_runs(conn: sqlite3.Connection) -> tuple[RunRow, ...]:
     rows = conn.execute(
         f"SELECT {_RUN_COLUMNS} FROM schedule_runs WHERE state = 'running'"  # noqa: S608
     ).fetchall()
-    return tuple(_run(cast("Sequence[object]", row)) for row in object_sequence(rows))
+    return tuple(_run(row_values(row)) for row in object_sequence(rows))
 
 
 def recent_runs(conn: sqlite3.Connection, schedule_id: int, *, limit: int) -> tuple[RunRow, ...]:
@@ -424,4 +435,4 @@ def recent_runs(conn: sqlite3.Connection, schedule_id: int, *, limit: int) -> tu
         "ORDER BY nominal_fire_at DESC LIMIT ?",
         (schedule_id, limit),
     ).fetchall()
-    return tuple(_run(cast("Sequence[object]", row)) for row in object_sequence(rows))
+    return tuple(_run(row_values(row)) for row in object_sequence(rows))

@@ -4,9 +4,11 @@ import asyncio
 import hashlib
 import json
 import os
+import sqlite3
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
@@ -18,7 +20,7 @@ import pytest
 from fastapi import FastAPI, Response
 from pydantic import TypeAdapter
 
-from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from base.agents.incarnation.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
@@ -47,6 +49,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
     prepare_managed_birth,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+    RecordedSink,
+    recorded_schedule_engine,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     NodeConfig,
@@ -55,7 +61,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     AgentSummaryInput,
-    ExternalScheduleStore,
     ensure_host_db,
     host_db_connection,
     upsert_local_agent_summary,
@@ -63,9 +68,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
     build_external_mcp_router,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.external_mcp_ops import (
-    run_schedule_loop_once,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     AgentPeerCalls,
@@ -80,6 +82,15 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry.host_regi
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_operator_routes,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.schedules import (
+    HostScheduleDatabases,
+    HostScheduleSink,
+    import_legacy_if_due,
+)
+from services.agent_runner.agent_host.invocation.host_schedules import (
+    HostScheduleEngine,
+    ScriptLaunch,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -183,7 +194,11 @@ def _setup_bridge_app(
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
-    known = {OriginPrincipal(f"operator:{CLUSTER}"), OriginPrincipal(f"agent:{AGENT}")}
+    known = {
+        OriginPrincipal(f"operator:{CLUSTER}"),
+        OriginPrincipal(f"agent:{AGENT}"),
+        machine_schedule_principal("mini"),
+    }
     active: set[UUID] = set()
     writes = HostLocalWrites(
         HostLocalNode(
@@ -248,6 +263,10 @@ def _setup_bridge_app(
     )
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(home / "state"),
+        schedule_engine=recorded_schedule_engine(
+            ensure_host_db(home / "state"), home / "state", lambda: now
+        ),
+        default_timezone="UTC",
         local_node="mini",
         darwin=False,
         clock=lambda: now,
@@ -508,14 +527,12 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
         assert any(row.get("alias") == alias for row in listed)
 
 
-async def test_bridge_schedules_and_dispatch_loop(tmp_path: Path) -> None:
-    now_box = [datetime(2026, 12, 15, 12, 0, tzinfo=UTC)]
+async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path: Path) -> None:
     app, bridge, _reg = _setup_bridge_app(tmp_path)
-    bridge.clock = lambda: now_box[0]
 
     async with _mcp_client(app) as client:
         await _init_session(client)
-        alias = await _claim_alias(client)
+        _ = await _claim_alias(client)
         _ = await _tool_call(
             client,
             "create_schedule",
@@ -524,7 +541,7 @@ async def test_bridge_schedules_and_dispatch_loop(tmp_path: Path) -> None:
                 "trigger_kind": "every",
                 "interval_seconds": 60,
                 "script": "print(1)",
-                "target_agent": alias,
+                "target_agent": 405,
             },
             expect_error=True,
         )
@@ -536,29 +553,86 @@ async def test_bridge_schedules_and_dispatch_loop(tmp_path: Path) -> None:
                 "trigger_kind": "every",
                 "interval_seconds": 60,
                 "message": "Tick",
-                "target_agent": alias,
+                "target_agent": 405,
             },
         )
         sid = sched["id"]
         assert isinstance(sid, int)
+        assert sched["source"] == "machine"
+        assert str(sched["creator_agent_uuid"] or "") == ""
         assert (await _tool_call(client, "get_schedule", {"schedule_id": sid}))["name"] == "Ping"
+        assert len(await _call_rows(client, "list_schedules", {}, "schedules")) == 1
         run_now = await _tool_call(
             client, "manage_schedule", {"schedule_id": sid, "action": "run_now"}
         )
         assert run_now["action"] == "run_now"
-        assert len(await _call_rows(client, "get_inbox", {}, "messages")) == 1
-        now_box[0] = now_box[0] + timedelta(seconds=61)
-        await run_schedule_loop_once(
-            open_db=bridge.open_db,
-            schedule_store=ExternalScheduleStore(),
-            clock=bridge.clock,
-            send_message=bridge.send_message,
-        )
-        assert len(await _call_rows(client, "get_inbox", {}, "messages")) == 2
+        sink = bridge.schedule_engine.sink
+        assert isinstance(sink, RecordedSink)
+        assert [(sent[0], sent[1], sent[3]) for sent in sink.sent] == [("node", AGENT, "Tick")]
         cancelled = await _tool_call(
             client, "manage_schedule", {"schedule_id": sid, "action": "cancel"}
         )
         assert cancelled["status"] == "cancelled"
+        _ = await _tool_call(client, "get_schedule", {"schedule_id": sid}, expect_error=True)
+
+
+async def test_a_legacy_host_db_is_imported_and_the_engine_delivers_a_node_message(
+    tmp_path: Path,
+) -> None:
+    _app, bridge, _reg = _setup_bridge_app(tmp_path)
+    writes = bridge.writes
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+    definition: dict[str, object] = {
+        "schedule_id": 7,
+        "trigger_kind": "every",
+        "script": "",
+        "timeout_seconds": 60,
+        "next_launch_at": "2026-12-15T11:00:00Z",
+        "enabled": True,
+        "run_at": None,
+        "cron_expr": None,
+        "interval_seconds": 3600,
+        "timezone": "UTC",
+        "secret_env_vars": [],
+        "wake": {"agent": str(AGENT), "content": "good morning"},
+    }
+    # The host.db of a host that last ran the previous release.
+    with closing(sqlite3.connect(writes.node.node_database)) as conn:
+        _ = conn.execute(
+            "CREATE TABLE host_schedule_definitions (schedule_id INTEGER PRIMARY KEY, "
+            "definition_json TEXT NOT NULL)"
+        )
+        _ = conn.execute(
+            "CREATE TABLE host_schedule_read_entries (schedule_id INTEGER PRIMARY KEY, "
+            "payload TEXT)"
+        )
+        _ = conn.execute(
+            "INSERT INTO host_schedule_definitions VALUES (7, ?)", (json.dumps(definition),)
+        )
+        _ = conn.execute(
+            "INSERT INTO host_schedule_read_entries VALUES (7, ?)",
+            (json.dumps({"id": 7, "name": "morning"}),),
+        )
+        conn.commit()
+
+    import_legacy_if_due(writes, home=tmp_path / "host", legacy_workspace=None, now=now)
+    engine = HostScheduleEngine(
+        HostScheduleDatabases(writes, lambda: (AGENT,)),
+        HostScheduleSink(writes, None),
+        ScriptLaunch(Path("python"), tmp_path, {}, tmp_path / "work"),
+        lambda: now,
+    )
+    engine.recover()
+    _ = engine.tick()
+
+    rows, _running = engine.snapshot(None)
+    assert [(row.id, row.name, row.last_error) for row in rows] == [(7, "morning", None)]
+    with read_transaction(
+        writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
+    ) as conn:
+        assert object_of(conn.execute("SELECT principal, content FROM host_inbox").fetchall) == [
+            ("machine-schedule:mini", "good morning")
+        ]
 
 
 async def test_bridge_memory_and_subscriptions(tmp_path: Path) -> None:
@@ -786,6 +860,8 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         provider_roster=bridge.provider_roster,
         aliases=bridge.aliases,
         turns=bridge.turns,
+        schedule_engine=bridge.schedule_engine,
+        default_timezone="UTC",
         issuer_url=over.external_mcp_issuer_url,
         allow_fake_ip_webhooks=over.external_mcp_allow_fake_ip_webhooks,
     )

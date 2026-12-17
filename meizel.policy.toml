@@ -59,7 +59,6 @@ files = "reasons"
 "scripts/audit/module_moves.py" = "imports the old and new module names the operator passes on the command line"
 "scripts/ci/tests/test_watch_pr.py" = "executes the watcher template the workflow embeds"
 "services/derived/embeddinggemma/engine.py" = "imports the LiteRT-LM runtime (litert_lm) by name at startup: it is installed outside the repository environment, in the interpreter or directory the host configures"
-"services/wake/schedule_manager/engine.py" = "runs schedule scripts (the one materialized from the database under $MEIVA_HOME/schedules, and the built-in templates in schedules/); run content, not a dependency"
 "tests/ci/test_structure_codegen.py" = "executes the selector script embedded in the CI workflow"
 
 [dynamic-attrs]

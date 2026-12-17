@@ -22,7 +22,12 @@ from base.agents.incarnation.host_capability_wire import (
     ScheduleWritten,
     SearchMemory,
 )
-from base.agents.incarnation.host_sdk import HostSDKRefusal
+from base.agents.incarnation.host_sdk import (
+    HostSDKRefusal,
+    ReadScheduleDetails,
+    ReadScheduleDirectory,
+    ScheduleDirectoryRead,
+)
 
 from .decisions import schedule_spec, sdk_schedule_row
 from .reads import memory_hits
@@ -71,7 +76,9 @@ async def answer(
             return ScheduleWritten(row=sdk_schedule_row(row))
         case ManageSchedule():
             try:
-                row = await service.manage_schedule(request.schedule_id, request.operation)
+                row = await service.manage_schedule(
+                    request.schedule_id, request.operation, caller=agent
+                )
             except LookupError:
                 return HostSDKRefusal(reason="schedule_not_found")
             return ScheduleWritten(row=sdk_schedule_row(row))
@@ -89,3 +96,28 @@ async def answer(
             return BornChainRead(ancestors=service.born_chain(agent))
         case _:
             assert_never(request)
+
+
+# meiva:note
+# `meiva.schedules.list()` and `get()` of an agent the host runs: its own schedules, read from
+# its `agent.db` through the engine. A schedule that is not the caller's is unknown to it.
+async def read_schedules(
+    service: HostCapabilityService,
+    agent: UUID,
+    request: ReadScheduleDirectory | ReadScheduleDetails,
+    allowed: Callable[[str], bool],
+    require_active: Callable[[], None],
+) -> ScheduleDirectoryRead | HostSDKRefusal:
+    if not allowed(
+        "schedules.list" if isinstance(request, ReadScheduleDirectory) else "schedules.get"
+    ):
+        return HostSDKRefusal(reason="unauthorized")
+    await asyncio.to_thread(require_active)
+    if isinstance(request, ReadScheduleDirectory):
+        rows = await service.list_schedules(agent)
+        return ScheduleDirectoryRead(rows=tuple(sdk_schedule_row(row) for row in rows))
+    try:
+        row = await service.get_schedule(request.schedule_id, agent)
+    except LookupError:
+        return HostSDKRefusal(reason="schedule_not_found")
+    return ScheduleDirectoryRead(rows=(sdk_schedule_row(row),))

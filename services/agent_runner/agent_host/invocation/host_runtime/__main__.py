@@ -25,7 +25,6 @@ from base.host.net.auth import new_session_id
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.log import guard_default_logging
 from base.native_process.loaded_commit import LoadedCommit
-from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths.home import home_from_env, is_default_home_of
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.live_labels import LiveChatLabels
@@ -40,7 +39,7 @@ from .process import HostProcess, serve_host
 from .provider_settings import linked_file_policy
 from .registry.host_registry import HostRegistry
 from .registry.registry_import import import_legacy_registry
-from .sdk.schedules import ScheduleLaunch
+from .schedules import ScheduleLaunch
 
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
 
@@ -379,14 +378,7 @@ def main() -> None:
             environment,
             sys.platform == "darwin",
             clock,
-            ScheduleLaunch(
-                Path(sys.executable),
-                schedule_environment,
-                SYSTEM_PROCESS_CONTROL,
-                home,
-                os.geteuid(),
-                image.source_root,
-            ),
+            ScheduleLaunch(Path(sys.executable), schedule_environment, image.source_root),
             os.geteuid(),
             os.getpid(),
             native,
@@ -399,6 +391,9 @@ def main() -> None:
             user_home=user_home,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
+            legacy_schedule_workspace=(
+                None if config.machine_schedules is None else config.machine_schedules.workspace
+            ),
         )
         asyncio.run(_run(instance, process))
     finally:

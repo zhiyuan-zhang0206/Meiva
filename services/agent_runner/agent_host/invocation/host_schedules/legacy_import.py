@@ -4,12 +4,14 @@ import json
 import logging
 import shutil
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Final, cast
+from typing import Final
 from uuid import UUID
+
+from pydantic import TypeAdapter
 
 from base.db.sqlite.write import backup_to, read_transaction, write_transaction
 from base.host.boundary.untyped import object_of, object_sequence
@@ -21,6 +23,7 @@ from .store import (
     install_node_schedule_schema,
     install_schedule_schema,
     parse_instant,
+    row_values,
 )
 
 # meiva:note
@@ -36,6 +39,7 @@ from .store import (
 
 _log = logging.getLogger(__name__)
 
+_OBJECT: Final = TypeAdapter(dict[str, object])
 BACKUP_SUFFIX: Final[str] = ".pre-schedule-import"
 
 _AGENT_LEGACY: Final[tuple[str, ...]] = (
@@ -80,7 +84,7 @@ class _Legacy:
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
     rows = conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'").fetchall()
-    return {str(cast("Sequence[object]", row)[0]) for row in object_sequence(rows)}
+    return {str(row_values(row)[0]) for row in object_sequence(rows)}
 
 
 def import_due(host_db: Path) -> bool:
@@ -88,10 +92,22 @@ def import_due(host_db: Path) -> bool:
         return bool(_tables(conn) & set(_NODE_LEGACY))
 
 
+def _text(value: object) -> str:
+    if not isinstance(value, str):
+        raise LegacyImportError("legacy schedule column is not text")
+    return value
+
+
+def _number(value: object) -> int:
+    if not isinstance(value, int):
+        raise LegacyImportError("legacy schedule column is not an integer")
+    return value
+
+
 def _object(raw: object) -> Mapping[str, object]:
     if not isinstance(raw, dict):
         raise LegacyImportError("legacy schedule payload is not an object")
-    return cast("Mapping[str, object]", raw)
+    return _OBJECT.validate_python(raw)
 
 
 def _opt_str(payload: Mapping[str, object], name: str) -> str | None:
@@ -144,9 +160,9 @@ def _read_entries(conn: sqlite3.Connection) -> dict[int, Mapping[str, object]]:
     rows = conn.execute("SELECT schedule_id, payload FROM host_schedule_read_entries").fetchall()
     entries: dict[int, Mapping[str, object]] = {}
     for row in object_sequence(rows):
-        schedule_id, payload = cast("Sequence[object]", row)
-        decoded = object_of(json.loads, cast("str", payload))
-        entries[cast("int", schedule_id)] = _object(decoded)
+        schedule_id, payload = row_values(row)
+        decoded = object_of(json.loads, _text(payload))
+        entries[_number(schedule_id)] = _object(decoded)
     return entries
 
 
@@ -159,17 +175,17 @@ def _definitions(conn: sqlite3.Connection, created_by: str, now: datetime) -> li
     ).fetchall()
     found: list[_Legacy] = []
     for row in object_sequence(rows):
-        schedule_id, raw = cast("Sequence[object]", row)
-        decoded = object_of(json.loads, cast("str", raw))
+        schedule_id, raw = row_values(row)
+        decoded = object_of(json.loads, _text(raw))
         definition = _object(decoded)
         if definition.get("secret_env_vars"):
             raise LegacyImportError(f"schedule {schedule_id} uses secret environment variables")
         wake = definition.get("wake")
-        info = meta.get(cast("int", schedule_id), {})
+        info = meta.get(_number(schedule_id), {})
         error = info.get("last_error")
         found.append(
             _Legacy(
-                schedule_id=cast("int", schedule_id),
+                schedule_id=_number(schedule_id),
                 name=_opt_str(info, "name") or f"schedule-{schedule_id}",
                 description=_opt_str(info, "description"),
                 created_at=_instant(_opt_str(info, "created_at")) or now,
@@ -191,15 +207,11 @@ def _definitions(conn: sqlite3.Connection, created_by: str, now: datetime) -> li
 def _external(conn: sqlite3.Connection, now: datetime) -> list[_Legacy]:
     if "external_schedules" not in _tables(conn):
         return []
-    conn.row_factory = sqlite3.Row
-    try:
-        rows = conn.execute("SELECT * FROM external_schedules ORDER BY id").fetchall()
-        records: list[Mapping[str, object]] = [
-            {key: cast("sqlite3.Row", row)[key] for key in cast("sqlite3.Row", row).keys()}  # noqa: SIM118
-            for row in object_sequence(rows)
-        ]
-    finally:
-        conn.row_factory = None
+    cursor = conn.execute("SELECT * FROM external_schedules ORDER BY id")
+    names = [str(column[0]) for column in cursor.description]
+    records: list[Mapping[str, object]] = [
+        dict(zip(names, row_values(row), strict=True)) for row in object_sequence(cursor.fetchall())
+    ]
     found: list[_Legacy] = []
     for record in records:
         creator = _opt_str(record, "creator_agent_uuid")
