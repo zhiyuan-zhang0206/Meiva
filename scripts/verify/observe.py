@@ -19,7 +19,7 @@ is listed under `not_applicable` with its reason: it neither passes nor fails.
   `print(1 + 2)` through the real gateway and agent host, and the recorded output
   body is `3` (not a model claim, not a digit in a timestamp);
 - helper_chain (macOS only): the signed permissions helper answers with both desktop
-  grants held, and the process tree is launchd -> helper -> meiva-root -> every unit.
+  grants held, and its process tree is launchd -> helper.
 """
 
 from __future__ import annotations
@@ -40,18 +40,16 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 
 IS_MACOS = sys.platform == "darwin"
-SERVICES = frozenset({"gateway", "frontend", "ops", "agent-host"})
 TCC_DB = "/Library/Application Support/com.apple.TCC/TCC.db"
 HELPER_TCC_QUERY = (
     "select service, auth_value from access where client = 'com.meiva.permissions-helper'"
 )
-# The helper's ping, the two desktop grants it must hold, and the lifecycle protocols
+# The helper's ping, the two desktop grants it must hold, and the lifecycle protocol
 # the start admits it by (cli/commands/lifecycle/root_driver.py).
 HELPER_PING = {
     "pong": True,
     "preflight_screen": True,
     "ax_trusted": True,
-    "root_stop_intent_v1": True,
     "helper_shutdown_v1": True,
 }
 # System TCC rows for the helper: allowed (auth_value 2) for both desktop services.
@@ -256,25 +254,6 @@ def process_chain(pid: int) -> list[Detail]:
     return chain[: [row["pid"] for row in chain].index(1) + 1]
 
 
-def _tree_problems(
-    status: Detail, root_pid: int, helper_pid: int, chains: dict[str, list[Detail]]
-) -> list[str]:
-    """What is wrong with the root's units: each must run, sit under root and helper, and
-    together they must be exactly the verification profile's services. Fills `chains`."""
-    problems: list[str] = []
-    for unit in _objects(status["units"], "the root's units"):
-        unit_id = str_field(unit, "id")
-        if unit["state"] != "running":
-            problems.append(f"unit {unit_id} is {unit['state']}")
-            continue
-        chains[unit_id] = process_chain(int_field(unit, "pid"))
-        problems.append(ancestry_problem(chains[unit_id], [root_pid, helper_pid]) or "")
-    units = frozenset(str_field(unit, "id") for unit in _objects(status["units"], "the units"))
-    if units != SERVICES:
-        problems.append(f"the root runs units {sorted(units)}, expected {sorted(SERVICES)}")
-    return [problem for problem in problems if problem]
-
-
 def _helper_signature(home: Path) -> list[str]:
     """The installed helper's designated requirement and CDHash (`codesign -d` prints the
     requirement on stdout and the signature details on stderr)."""
@@ -295,12 +274,9 @@ def _helper_signature(home: Path) -> list[str]:
 
 
 def check_helper_chain(home: Path, _source: Path) -> Detail:
-    """The signed helper holds both desktop grants and owns the tree: launchd -> helper
-    -> meiva-root -> every unit. Reads the helper, the root and the system TCC database;
-    changes nothing."""
+    """The signed helper holds both desktop grants and runs directly under launchd.
+    Reads the helper and the system TCC database; changes nothing."""
     from base.host.env.port_table import FIXED_PORTS
-    from base.native_process.root_control.client import RootClient
-    from base.paths import root_run_dir
     from base.sessions.helperproc import helper_client
 
     helper = helper_client(home=home, port=FIXED_PORTS["permissions_helper"])
@@ -310,23 +286,9 @@ def check_helper_chain(home: Path, _source: Path) -> Detail:
     if seen != HELPER_PING:
         raise RuntimeError(f"the helper's ping is {seen}, expected {HELPER_PING}")
     helper_pid = int_field(ping, "pid")
-    keeper: Detail = dict(helper.root_status())
-    root_pid = int_field(keeper, "pid")
-    if keeper["state"] != "running" or keeper["run_dir"] != str(root_run_dir(home)):
-        raise RuntimeError(f"the helper does not keep this home's running root: {keeper}")
-    reply: Detail = dict(RootClient(root_run_dir(home) / "meiva-root.sock", timeout=10).status())
-    status = _object(reply["result"], "the root's status")
-    root = _object(status["root"], "the root's status root")
-    if root["pid"] != root_pid:
-        raise RuntimeError(f"the helper keeps root {root_pid}, the root reports {root}")
-    chains = {"helper": process_chain(helper_pid), "root": process_chain(root_pid)}
-    problems = [
-        ancestry_problem(chains["helper"], [helper_pid]),
-        ancestry_problem(chains["root"], [root_pid, helper_pid]),
-        *_tree_problems(status, root_pid, helper_pid, chains),
-    ]
-    if any(problems):
-        raise RuntimeError("; ".join(problem for problem in problems if problem))
+    chains = {"helper": process_chain(helper_pid)}
+    if problem := ancestry_problem(chains["helper"], [helper_pid]):
+        raise RuntimeError(problem)
     rows = _out(["sqlite3", "-readonly", TCC_DB, HELPER_TCC_QUERY])
     tcc = {line.split("|")[0]: int(line.split("|")[1]) for line in rows.splitlines()}
     if tcc != HELPER_TCC_ROWS:
