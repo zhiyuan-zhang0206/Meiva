@@ -211,8 +211,8 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
 
 Use the same local service account and the existing installed Meiva
 configuration home. Keep the new host home separate. Installed gateways read
-their normal local configuration. Pure runners use the existing signed mirror
-for their locally installed unit capability. The existing node name and runner
+their normal local configuration. Pure runners read the installed home's `.env`
+and their locally installed unit capability. The existing node name and runner
 role must match the new host profile. This choice never contacts the old
 gateway or starts old services.
 
@@ -233,10 +233,9 @@ Active managed Claude entries require the installed subscription setting.
 Claude uses the provider's child-process isolation and requires the provider's
 platform isolation support. The ordinary host launch is unchanged.
 
-A pure runner needs its same-machine signed configuration mirror to remain
-current. Use the existing fleet-update mirror staging flow while the authorized
-configuration gateway is available. A missing mirror, expiry, or machine
-mismatch blocks the managed startup.
+A pure runner needs its installed home's `.env` to name this node and authorize
+an agent runner. An unreadable configuration, a node-name mismatch, or a missing
+runner authorization blocks the managed startup.
 
 ## Creating a new local Agent
 
