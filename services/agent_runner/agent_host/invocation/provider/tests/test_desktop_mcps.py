@@ -17,7 +17,7 @@ from base.paths import (
     computer_mcp_socket,
     ensure_mcp_socket_parent,
 )
-from meiva import boot_external, mcps
+from meiva import mcps
 from services.agent_runner.agent_host.invocation.provider import desktop_mcps
 from services.desktop.browser import mcp_wrapper as browser_wrapper
 from services.desktop.computer import mcp_wrapper as computer_wrapper
@@ -75,8 +75,6 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
         assert dict(scopes[0].server.env)[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
         assert dict(scopes[1].server.env)[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
 
-        assert boot_external.desktop_mcp_socket_from_environ("chrome", base_env) == chrome_sock
-        assert boot_external.desktop_mcp_socket_from_environ("computer_use", base_env) == comp_sock
         assert mcps.direct_desktop_proxy("chrome", base_env) is not None
         assert mcps.direct_desktop_proxy("computer_use", base_env) is not None
         assert (

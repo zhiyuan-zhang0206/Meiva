@@ -76,10 +76,6 @@ def _bound_context() -> MeivaContext:
         launched = bind_launched_context()
         if launched is not None:
             return launched
-        from .self.harness import ensure_identity
-
-        if ensure_identity() is not None:
-            return process_context.require_bound_context()
     return process_context.require_bound_context()
 
 
@@ -186,14 +182,8 @@ def __getattr__(name: str) -> Any:
         # Reached only when the slot property raised (an AttributeError falls through to here).
         raise process_context.outside_exec_turn(name)
     if name == "context":
-        from .self.harness import ensure_identity
-
-        ensure_identity()
         raise process_context.outside_process("context")
     if not name.startswith("_") and _init_complete:
-        from .self.harness import ensure_identity
-
-        ensure_identity()
         from .boot import maybe_load_plugins_for_missing
 
         maybe_load_plugins_for_missing(name)
@@ -298,9 +288,6 @@ def _current_help_profile() -> _ModelHelpProfile:
     context = process_context.ambient_context()
     if context is None:
         return _ModelHelpProfile()
-    external_attach = context.sdk_capture is not None and (
-        getattr(context.sdk_capture, "handle", None) is not None
-    )
     from .sdk_surface import settings as sdk_settings
 
     try:
@@ -311,7 +298,6 @@ def _current_help_profile() -> _ModelHelpProfile:
         model_setting = None
     return _ModelHelpProfile.for_process(
         harness=context.harness,
-        external_attach=external_attach,
         model_setting=model_setting,
         catalog=catalog,
     )

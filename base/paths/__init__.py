@@ -292,16 +292,6 @@ def external_preparation_journal_dir(*, home: Path) -> Path:
 
 
 # meiva:note
-# Where a live external session's attachment document lives: one document per agent,
-# read by `meiva.self.harness` when an attached child resolves its handle. Kept apart
-# from the resume registry beside it: this one describes a live attachment, that one
-# describes a transcript.
-# meiva:link base/lm/harness/docs/harness.md
-def harness_registrations_dir(*, home: Path) -> Path:
-    return _root(home) / "harness" / "registrations"
-
-
-# meiva:note
 # Per-unit exec-subprocess scratch dir (`<home>/run/exec`) — request /
 # result envelopes for one execute_code run each (agent/execution/protocol.py),
 # pruned per agent subdir. Pure: the writer of an envelope creates it.

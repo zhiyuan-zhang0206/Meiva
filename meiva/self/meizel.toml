@@ -1,8 +1,7 @@
-exports = ["harness", "lifecycle_plans.py"]
+exports = ["lifecycle_plans.py"]
 
 [uses]
-"__init__.py" = ["harness", "lifecycle_plans.py"]
-"harness" = []
+"__init__.py" = ["lifecycle_plans.py"]
 
 [dynamic-attrs]
 "__init__.py" = "the module hook lazily serves AGENT_ID and MACHINE_SPEC by name, each resolved on first read because an eager import would close a cycle through the bound context"

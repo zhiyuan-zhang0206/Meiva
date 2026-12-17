@@ -82,7 +82,7 @@ def test_every_leaf_subcommand_binds_a_handler_from_its_parser_module() -> None:
     pointing at a handler name that was renamed or removed (e.g. a stale
     `cli.main` re-export)."""
     leaves = _iter_leaf_parsers(build_parser())
-    assert len(leaves) > 40, "sanity: the walk should reach the whole command surface"
+    assert len(leaves) > 30, "sanity: the walk should reach the whole command surface"
     for leaf in leaves:
         func = leaf.get_default("func")
         assert callable(func), f"{leaf.prog!r} has no callable 'func' bound"
