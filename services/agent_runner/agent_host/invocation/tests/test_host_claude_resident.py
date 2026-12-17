@@ -120,6 +120,12 @@ def _record_dir(config: HostHarnessConfig) -> Path:
     return config.provider_home / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(config.workspace))
 
 
+async def _holding_work(host: _Host, generation: int) -> None:
+    """Waits for the CLI's report of background work, which may follow the turn's record proof."""
+    while not host.adapter.schedule_work(AGENT, generation):
+        await asyncio.sleep(0.02)
+
+
 def _host(
     tmp_path: Path,
     *,
@@ -158,7 +164,7 @@ async def test_turns_share_one_cli_and_background_work_finishes_after_its_turn(
         session = first.result.session_id
         (pid,) = host.pids()
         assert psutil.pid_exists(pid), "a settled turn leaves the agent's CLI running"
-        assert host.adapter.schedule_work(AGENT, first.generation)
+        await _holding_work(host, first.generation)
 
         host.accept("while it runs")
         second = await host.next()
@@ -186,6 +192,7 @@ async def test_a_scheduled_wakeup_fires_after_its_turn_settled(tmp_path: Path) -
     async with asyncio.timeout(30), host.adapter.resident_scope():
         host.accept("fixture schedule wakeup")
         first = await host.next()
+        await _holding_work(host, first.generation)
         kinds = [item.kind for item in host.adapter.schedule_work(AGENT, first.generation)]
         assert kinds == [BackgroundKind.WAKEUP]
         host.release("release-wakeup-fixture")
@@ -201,7 +208,7 @@ async def test_a_killed_cli_frees_the_resident_and_the_next_turn_resumes(tmp_pat
         first = await host.next()
         assert first.result is not None
         (pid,) = host.pids()
-        assert host.adapter.schedule_work(AGENT, first.generation)
+        await _holding_work(host, first.generation)
 
         os.kill(pid, signal.SIGKILL)
         while host.adapter.schedule_work(AGENT, first.generation):
@@ -229,7 +236,7 @@ async def test_closing_the_host_tells_the_agent_and_a_restart_resumes_the_record
             first = await host.next()
             assert first.result is not None
             (pid,) = host.pids()
-            assert host.adapter.schedule_work(AGENT, first.generation)
+            await _holding_work(host, first.generation)
             host.wake.woken.clear()
         assert not psutil.pid_exists(pid), "closing the host stops the CLI and its work"
         assert host.wake.woken.is_set(), "the stopped work is reported to the agent's inbox"
