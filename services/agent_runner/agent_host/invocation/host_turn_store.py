@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -744,6 +744,14 @@ def _entry_work_steps(
     return steps.get(fg_id, ())
 
 
+def _without_unclaimed_legacy(
+    claimed: Iterable[tuple[HostTurnRecord | None, HostInboundFact]],
+) -> tuple[tuple[HostTurnRecord | None, HostInboundFact], ...]:
+    return tuple(
+        pair for pair in claimed if pair[0] is not None or pair[1].kind != LEGACY_HARNESS_TURN_KIND
+    )
+
+
 def timeline_entries(
     conn: Connection,
     facts: Sequence[HostInboundFact],
@@ -752,7 +760,7 @@ def timeline_entries(
     may_replay_work: bool,
 ) -> tuple[HostTimelineEntry, ...]:
     exists = has_turn_schema(conn)
-    claimed = tuple(
+    claimed = _without_unclaimed_legacy(
         (_turn_for_fact(conn, fact, exists=exists, generation=generation), fact) for fact in facts
     )
     page_ids = {fact.receipt.inbox_id for _, fact in claimed}
@@ -766,8 +774,6 @@ def timeline_entries(
     timings = read_turn_timings(conn, tuple(fact.receipt.inbox_id for fact in facts))
     entries: list[HostTimelineEntry] = []
     for turn, fact in claimed:
-        if turn is None and fact.kind == LEGACY_HARNESS_TURN_KIND:
-            continue
         inbox_id = fact.receipt.inbox_id
         fg_id = None if turn is None else steered.get(inbox_id)
         work = _entry_work_steps(inbox_id, fg_id, steps, orphan_carriers)
