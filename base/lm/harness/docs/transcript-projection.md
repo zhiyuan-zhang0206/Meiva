@@ -51,7 +51,17 @@ Antigravity reads the main full transcript in file order. The adapter ledger (`m
   usage once (`Projection.usage`) and tallies it per turn. It does no I/O and reads no clock; an entry whose
   key was projected gives nothing a second time unless it supplies a missing call ID for a previously shown non-opening notice. The update keeps the notice's original position and identity. Its output is `TimelineDraft`s (`drafts.py`) in the
   `TimelineItem` kind vocabulary, `Delivery` conclusions, turn observations and closings, usage tallies
-  and `Anomaly` reports.
+  and `Anomaly` reports. An input of ours that the record shows a second time after it was delivered (Claude Code
+  runs again, after `--resume`, an input it had absorbed mid-turn and that was sent again) is reported in
+  `Projection.redelivered` and attributed to nothing.
+- **The turn ledger** (`TurnLedger` in `projection.py`): the turns of a conversation folded from the
+  projection, each with its origin (one of our inputs, or the CLI itself over a finished task or a fired timer),
+  the keys of our inputs it consumed (the one that opened it and every one absorbed into it) and its status
+  (open, completed, failed, interrupted; a turn the record left for a later one without closing it is
+  interrupted). `pending` names the inputs the record shows no turn consumed, which is what an input is
+  redelivered by ([the decision](../../../../docs/decisions/2026-12-18-external-cli-owns-its-truth.md)).
+  `claude/transcript/ledger.py` reads a Claude record stretch into it; the Claude host checks each record
+  proof against it in shadow (`claude_ledger_shadow_mismatch`).
 
 Reply visibility (`resolve_agent_reply`) and the rendering of a tool call's payload are not here: they live
 above `base/lm` (`base/agents`, `agent/graph/claim`), so whoever turns a draft into an item applies them.

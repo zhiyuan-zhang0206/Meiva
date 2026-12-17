@@ -89,6 +89,18 @@ seven-day expiry; `CronList` replaces the cron set when it is in the stream. Whi
 this is pending, the host keeps the session out of the idle TTL
 ([background work](../../docs/background-work.md)).
 
+Probed on CLI 2.1.322 (2026-12-18, `--input-format stream-json`), a fired `ScheduleWakeup` opens a turn
+of the CLI's own whose record row is an `isMeta` `user` row with `turnOrigin` `scheduled`,
+`wakeupSource` `loop_wakeup` and the timer's prompt as its text, and no `origin` field; on stdout the
+CLI reports it as a `command_lifecycle` of a uuid it made up, carrying `wakeup_source` and
+`scheduled_for`. The transcript reader takes that row as a scheduled-wake origin
+(`parse.py`, fixture `transcript/tests/fixtures/scheduled_wakeup`). Closing stdin is not the same
+for every kind of pending work: the CLI waits for a background Bash, an async sub-agent and a
+`Monitor` to end, answers their reports in turns of its own and then exits by itself, but it exits at
+once while only a `ScheduleWakeup` or a session `CronCreate` is pending, and the timer is lost
+(`CronCreate` says so in its result: "Session-only (not written to disk, dies when Claude exits)").
+A host that reclaims an idle CLI by closing its stdin therefore counts a pending timer as work.
+
 ## Outliving a host turn
 
 Every host turn of a Claude agent runs in the agent's one resident CLI (`HostClaudeResident` in

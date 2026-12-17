@@ -1,0 +1,24 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "flags": "-p --input-format stream-json --output-format stream-json --verbose --replay-user-messages --model haiku",
+  "scenario": "input bbbb...bbb4 calls ScheduleWakeup (delaySeconds 60) and ends its turn; about two minutes later the timer fires and the CLI opens its own turn with an isMeta user row (turnOrigin scheduled, wakeupSource loop_wakeup, no origin field) whose text is the timer's prompt",
+  "recording": "probe 2026-12-18 (scheduled_wakeup)",
+  "sanitization": [
+    "dropped row types session-owner, api-request, api-request-shape, api-request-blob, cost-state, file-history-snapshot, atis-latch, tools-used, last-prompt",
+    "kept attachment rows only of type queued_command, date, total_tokens_reminder",
+    "cleared thinking signatures",
+    "replaced /private/tmp/... paths with /work/path, cwd with /work/<scenario>, the local user name with user; dropped gitBranch, slug and turnAttributionKey",
+    "every field the parser reads is unchanged"
+  ],
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "num_turns": 3
+    },
+    {
+      "subtype": "success",
+      "num_turns": 1
+    }
+  ]
+}
