@@ -18,6 +18,7 @@ from uuid import UUID
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from base.agents.inbox.host_write import (
+    EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
     OperationKey,
     OperationKeyConflictError,
@@ -634,7 +635,9 @@ class ManagedBirthService:
             if facts is None or facts.alias is None:
                 raise PeerContractError("Managed child has no Agent number")
             if request.prompt is not None:
-                origin = OriginPrincipal("external:mcp" if parent is None else f"agent:{parent}")
+                origin = (
+                    EXTERNAL_MCP_PRINCIPAL if parent is None else OriginPrincipal(f"agent:{parent}")
+                )
                 _ = await asyncio.to_thread(
                     self._writes.accept,
                     InboundRequest(

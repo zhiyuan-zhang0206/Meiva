@@ -68,6 +68,10 @@ class OperationKey:
         _ = _token("operation key", self.value)
 
 
+# An external MCP client without a claimed identity, on whichever host its call lands.
+EXTERNAL_MCP_PRINCIPAL = OriginPrincipal("external:mcp")
+
+
 def machine_schedule_principal(node: str) -> OriginPrincipal:
     return OriginPrincipal(f"machine-schedule:{node}")
 

@@ -366,6 +366,7 @@ async def _start_peer_node(
         delivery,
         exchange,
         remote_birth=birth.create_remote_child,
+        external_birth=birth.create_external_child,
         on_remote_child=on_remote_child,
     )
     workers_peer = OperatorWorkersPeer(name, activity, exchange)

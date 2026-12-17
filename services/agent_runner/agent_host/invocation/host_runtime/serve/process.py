@@ -451,7 +451,6 @@ async def _run_live_services(
             loop=asyncio.get_running_loop(),
             issuer_url=config.external_mcp_issuer_url,
             allow_fake_ip_webhooks=config.external_mcp_allow_fake_ip_webhooks,
-            delivery=delivery,
             host_deliver=_peer_host_deliver(peer),
             agent_calls=None if peer is None else peer.agent_calls,
             peer_status=live_status.peer,
@@ -673,6 +672,7 @@ def _register_agent_calls(
         delivery,
         None if peer is None else peer.exchange,
         remote_birth=None if birth_service is None else birth_service.create_remote_child,
+        external_birth=None if birth_service is None else birth_service.create_external_child,
         on_remote_child=on_remote_child,
     )
     sdk.register_peer_calls(agent_calls)
