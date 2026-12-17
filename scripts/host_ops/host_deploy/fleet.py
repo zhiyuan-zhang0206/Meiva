@@ -1,40 +1,44 @@
+"""Peer-only fleet rollout of one unified release, in two barrier-separated phases.
+
+Phase 1 prepares the release on every selected host concurrently; only when every host prepared
+does phase 2 activate them concurrently. A prepare failure on any host aborts before any host is
+activated.
+"""
+
 from __future__ import annotations
 
 import re
 import secrets
 import time
 from collections.abc import Callable, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
 import httpx
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.native_process.code_version import first_parent_count
+from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy import (
-    BundleArtifact,
     Clock,
-    ComponentName,
     Monotonic,
     PeerControllerConfig,
     SignedReleaseAnnouncement,
     Sleep,
     StageRecord,
     StageRecorder,
+    activate_and_wait_via_peer,
     build_signed_announcement,
-    deploy_target_via_peer,
+    prepare_target_via_peer,
     stage_release_artifacts,
     summarize_timings,
 )
+from services.agent_runner.host_deploy.fs_ops import default_run_subprocess, read_symlink_target
+from services.agent_runner.host_deploy.git_store import StagedBundles
 
-from .fleet_config import (
-    ArchiveBuilder as ArchiveBuilder,
-)
-from .fleet_config import (
-    ComponentRolloutResult as ComponentRolloutResult,
-)
 from .fleet_config import (
     FleetConfig as FleetConfig,
 )
@@ -51,12 +55,6 @@ from .fleet_config import (
     Runner as Runner,
 )
 from .fleet_config import (
-    TransportMode as TransportMode,
-)
-from .fleet_config import (
-    default_archive_builder as default_archive_builder,
-)
-from .fleet_config import (
     default_runner as default_runner,
 )
 from .fleet_config import (
@@ -65,212 +63,48 @@ from .fleet_config import (
 from .fleet_config import (
     load_peer_controller as load_peer_controller,
 )
-from .fleet_config import (
-    skipped_web as _skipped_web,
-)
-from .fleet_ssh import deploy_ssh_host
 
 _HEX_SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
-
-def _parse_peer_component(raw: object, default_component: str) -> ComponentRolloutResult | None:
-    if not is_object_dict(raw):
-        return None
-    rid = raw.get("release_id")
-    prev = raw.get("previous_target")
-    return ComponentRolloutResult(
-        component=str(raw.get("component", default_component)),
-        status=str(raw.get("status", "failed")),
-        ok=bool(raw.get("ok", False)),
-        release_id=rid if isinstance(rid, str) else None,
-        previous_target=prev if isinstance(prev, str) else None,
-        rolled_back=bool(raw.get("rolled_back", False)),
-        message=str(raw.get("message", "")),
-    )
+BundleStager = Callable[[PeerControllerConfig, Path, str, str, str | None], StagedBundles]
+PrepareFn = Callable[..., dict[str, object]]
+ActivateFn = Callable[..., dict[str, object]]
 
 
-def _deploy_peer_host(
-    target: FleetHostTarget,
-    *,
-    peer_node: str,
-    peer_url: str,
+def default_bundle_stager(
+    controller: PeerControllerConfig,
+    repo_path: Path,
     release_id: str,
     sha: str,
-    backend: bool,
-    web: bool,
-    artifacts: dict[ComponentName, BundleArtifact],
-    controller: PeerControllerConfig,
-    client: httpx.Client,
-    clock: Clock,
-    monotonic: Monotonic,
-    sleep: Sleep,
-    mint_nonce: Callable[[], str],
-    force_rebuild: bool = False,
-) -> HostRolloutResult:
-    host_components: list[ComponentName] = []
-    if backend:
-        host_components.append("backend")
-    if web and target.web_label is not None:
-        host_components.append("web")
-
-    if not host_components:
-        return HostRolloutResult(
-            target.name,
-            target.ssh_target,
-            ok=True,
-            backend=None,
-            web=_skipped_web("web_label is not configured"),
-            message="ok",
-        )
-
-    host_artifacts: dict[ComponentName, BundleArtifact] = {
-        comp: artifacts[comp] for comp in host_components
-    }
-    signed_ann = build_signed_announcement(
-        controller=controller,
+    base_release_id: str | None,
+) -> StagedBundles:
+    """Store the release commit in the controller's `deploy.git` and write its bundles."""
+    done = default_run_subprocess(
+        ["git", "-C", str(repo_path), "show", "-s", "--format=%cI", sha], None
+    )
+    committed = (
+        datetime.fromisoformat(done[1].strip()).astimezone(UTC).isoformat()
+        if done[0] == 0 and done[1].strip()
+        else datetime.now(UTC).isoformat()
+    )
+    record = ReleaseRecord(
+        commit=sha, code_version=first_parent_count(repo_path, sha), committed_at=committed
+    )
+    return stage_release_artifacts(
+        artifacts_root=controller.host_home / "state" / "deploy-artifacts",
+        controller_home=controller.host_home,
         release_id=release_id,
         commit_sha=sha,
-        artifacts=host_artifacts,
-        clock=clock,
-        mint_nonce=mint_nonce,
-    )
-    host_rec = StageRecorder(
-        release_id=release_id, leg="controller", clock=clock, monotonic=monotonic
-    )
-    try:
-        with host_rec.stage("total_host", host=target.name):
-            doc = _deploy_peer_host_via_peer(
-                host_rec,
-                target=target,
-                peer_node=peer_node,
-                peer_url=peer_url,
-                controller=controller,
-                client=client,
-                signed_ann=signed_ann,
-                force_rebuild=force_rebuild,
-                clock=clock,
-                monotonic=monotonic,
-                sleep=sleep,
-                mint_nonce=mint_nonce,
-            )
-    except Exception as exc:
-        failed = ComponentRolloutResult(
-            host_components[0],
-            "failed",
-            ok=False,
-            release_id=release_id,
-            message=str(exc),
-        )
-        return HostRolloutResult(
-            target.name,
-            target.ssh_target,
-            ok=False,
-            backend=failed if backend else None,
-            web=_skipped_web("Skipped because peer deploy failed") if web else None,
-            message=str(exc),
-            stages=tuple(host_rec.stages()),
-            timings=summarize_timings(host_rec.stages()),
-        )
-
-    stages = [*host_rec.stages(), *_target_stages(doc)]
-    backend_res = _parse_peer_component(doc.get("backend"), "backend") if backend else None
-    if not web:
-        web_res = None
-    elif target.web_label is None:
-        web_res = _skipped_web("web_label is not configured")
-    else:
-        web_res = _parse_peer_component(doc.get("web"), "web")
-    host_ok = bool(doc.get("ok", False)) and doc.get("status") == "active"
-    return HostRolloutResult(
-        target.name,
-        target.ssh_target,
-        ok=host_ok,
-        backend=backend_res,
-        web=web_res,
-        message=str(doc.get("message", "ok" if host_ok else "peer deploy failed")),
-        stages=tuple(stages),
-        timings=summarize_timings(stages),
+        repo_path=repo_path,
+        release_record=record,
+        base_release_id=base_release_id,
+        run=default_run_subprocess,
     )
 
 
-def _target_stages(doc: dict[str, object]) -> list[StageRecord]:
-    raw = doc.get("stages")
-    return [dict(s) for s in raw if is_object_dict(s)] if is_object_list(raw) else []
-
-
-def _deploy_peer_host_via_peer(
-    host_rec: StageRecorder,
-    *,
-    target: FleetHostTarget,
-    peer_node: str,
-    peer_url: str,
-    controller: PeerControllerConfig,
-    client: httpx.Client,
-    signed_ann: SignedReleaseAnnouncement,
-    force_rebuild: bool,
-    clock: Clock,
-    monotonic: Monotonic,
-    sleep: Sleep,
-    mint_nonce: Callable[[], str],
-) -> dict[str, object]:
-    return deploy_target_via_peer(
-        client=client,
-        controller=controller,
-        target_node=peer_node,
-        target_peer_url=peer_url,
-        signed_announcement=signed_ann,
-        drain_timeout_s=target.drain_timeout_s,
-        health_timeout_s=target.health_timeout_s,
-        web_health_timeout_s=target.web_health_timeout_s,
-        force=target.force,
-        clock=clock,
-        monotonic=monotonic,
-        sleep=sleep,
-        mint_nonce=mint_nonce,
-        force_rebuild=force_rebuild,
-        recorder=host_rec,
-    )
-
-
-def _plan_host(
-    target: FleetHostTarget,
-    *,
-    release_id: str,
-    backend: bool,
-    web: bool,
-    peer_url: str | None = None,
-) -> HostRolloutResult:
-    via = f" via peer ({peer_url})" if peer_url is not None else ""
-    b_msg = f"Would deploy backend {release_id} to {target.host_home} ({target.host_label}){via}"
-    backend_res = (
-        ComponentRolloutResult("backend", "planned", ok=True, release_id=release_id, message=b_msg)
-        if backend
-        else None
-    )
-    if not web:
-        web_res = None
-    elif target.web_label is None:
-        web_res = _skipped_web("web_label is not configured")
-    else:
-        w_msg = f"Would deploy web {release_id} to {target.host_home}/web ({target.web_label}){via}"
-        web_res = ComponentRolloutResult(
-            "web", "planned", ok=True, release_id=release_id, message=w_msg
-        )
-    return HostRolloutResult(
-        target.name,
-        target.ssh_target,
-        ok=True,
-        backend=backend_res,
-        web=web_res,
-        message="dry-run plan",
-    )
-
-
-def _select_validated_targets(
-    config: FleetConfig, *, ref: str, target_names: Sequence[str] | None, backend: bool, web: bool
+def _select_targets(
+    config: FleetConfig, *, ref: str, target_names: Sequence[str] | None
 ) -> tuple[str, list[FleetHostTarget]]:
-    if not backend and not web:
-        raise ValueError("At least one of backend or web must be enabled")
     if not config.hosts:
         raise ValueError("FleetConfig.hosts must not be empty")
     cleaned_ref = ref.strip()
@@ -296,214 +130,13 @@ def _resolve_git_sha(repo_path: Path, ref: str, runner: Runner) -> str:
     return sha.lower()
 
 
-def _resolve_host_transports(
-    selected: Sequence[FleetHostTarget],
-    *,
-    transport: TransportMode,
-    controller: PeerControllerConfig | None,
-) -> list[tuple[FleetHostTarget, Literal["peer", "ssh"], str, str | None]]:
-    plan: list[tuple[FleetHostTarget, Literal["peer", "ssh"], str, str | None]] = []
-    for target in selected:
-        peer_node = target.node_name or target.name
-        peer_url = target.peer_url or (
-            controller.endpoints.get(peer_node)
-            if controller is not None and controller.endpoints is not None
-            else None
-        )
-        if transport == "ssh":
-            plan.append((target, "ssh", peer_node, None))
-        elif transport == "peer":
-            if controller is None or peer_url is None:
-                raise ValueError(
-                    f"Peer transport requested for {target.name!r} without controller or peer endpoint"
-                )
-            plan.append((target, "peer", peer_node, peer_url))
-        else:
-            mode: Literal["peer", "ssh"] = (
-                "peer" if (controller is not None and peer_url is not None) else "ssh"
-            )
-            plan.append((target, mode, peer_node, peer_url if mode == "peer" else None))
-    return plan
-
-
-def _stage_peer_artifacts(
-    *,
-    peer_targets: Sequence[tuple[FleetHostTarget, Literal["peer", "ssh"], str, str | None]],
-    eff_controller: PeerControllerConfig | None,
-    repo_path: Path,
-    sha: str,
-    release_id: str,
-    backend: bool,
-    web: bool,
-    archive_builder: ArchiveBuilder,
-    clock: Clock,
-    recorder: StageRecorder | None = None,
-) -> dict[ComponentName, BundleArtifact]:
-    if not peer_targets:
-        return {}
-    if eff_controller is None:
-        raise ValueError("Peer controller config is required for peer transport")
-    needed: list[ComponentName] = []
-    if backend:
-        needed.append("backend")
-    if web and any(t.web_label is not None for t, _, _, _ in peer_targets):
-        needed.append("web")
-    if not needed:
-        return {}
-    return stage_release_artifacts(
-        artifacts_root=eff_controller.host_home / "state" / "deploy-artifacts",
-        release_id=release_id,
-        commit_sha=sha,
-        repo_path=repo_path,
-        components=needed,
-        archive_builder=archive_builder,
-        clock=clock,
-        recorder=recorder,
-    )
-
-
-def _submit_host_rollout(
-    pool: ThreadPoolExecutor,
-    entry: tuple[FleetHostTarget, Literal["peer", "ssh"], str, str | None],
-    *,
-    release_id: str,
-    sha: str,
-    backend: bool,
-    web: bool,
-    artifacts: dict[ComponentName, BundleArtifact],
-    eff_controller: PeerControllerConfig | None,
-    active_client: httpx.Client | None,
-    backend_archive: bytes,
-    web_archive: bytes,
-    runner: Runner,
-    clock: Clock,
-    monotonic: Monotonic,
-    sleep: Sleep,
-    mint_nonce: Callable[[], str],
-    force_rebuild: bool,
-) -> Future[HostRolloutResult]:
-    target, mode, peer_node, peer_url = entry
-    if mode != "peer":
-        return pool.submit(
-            deploy_ssh_host,
-            target,
-            release_id=release_id,
-            backend=backend,
-            web=web,
-            backend_archive=backend_archive,
-            web_archive=web_archive,
-            runner=runner,
-        )
-    if eff_controller is None or peer_url is None or active_client is None:
-        raise ValueError(f"Missing peer configuration for {target.name!r}")
-    return pool.submit(
-        _deploy_peer_host,
-        target,
-        peer_node=peer_node,
-        peer_url=peer_url,
-        release_id=release_id,
-        sha=sha,
-        backend=backend,
-        web=web,
-        artifacts=artifacts,
-        controller=eff_controller,
-        client=active_client,
-        clock=clock,
-        monotonic=monotonic,
-        sleep=sleep,
-        mint_nonce=mint_nonce,
-        force_rebuild=force_rebuild,
-    )
-
-
-def _build_ssh_archives(
-    ssh_targets: Sequence[tuple[FleetHostTarget, Literal["peer", "ssh"], str, str | None]],
-    *,
-    repo_path: Path,
-    sha: str,
-    backend: bool,
-    web: bool,
-    archive_builder: ArchiveBuilder,
-) -> tuple[bytes, bytes]:
-    if not ssh_targets:
-        return b"", b""
-    backend_archive = archive_builder(repo_path, sha, None) if backend else b""
-    needs_web = web and any(t.web_label is not None for t, _, _, _ in ssh_targets)
-    web_archive = archive_builder(repo_path, sha, "ui/web") if needs_web else b""
-    return backend_archive, web_archive
-
-
-def _execute_fleet_rollout(
-    *,
-    host_plan: Sequence[tuple[FleetHostTarget, Literal["peer", "ssh"], str, str | None]],
-    repo_path: Path,
-    sha: str,
-    release_id: str,
-    backend: bool,
-    web: bool,
-    eff_controller: PeerControllerConfig | None,
-    archive_builder: ArchiveBuilder,
-    runner: Runner,
-    clock: Clock,
-    monotonic: Monotonic,
-    sleep: Sleep,
-    mint_nonce: Callable[[], str],
-    peer_client: httpx.Client | None,
-    force_rebuild: bool,
-    recorder: StageRecorder,
-) -> tuple[HostRolloutResult, ...]:
-    peer_targets = [item for item in host_plan if item[1] == "peer"]
-    ssh_targets = [item for item in host_plan if item[1] == "ssh"]
-    artifacts = _stage_peer_artifacts(
-        peer_targets=peer_targets,
-        eff_controller=eff_controller,
-        repo_path=repo_path,
-        sha=sha,
-        release_id=release_id,
-        backend=backend,
-        web=web,
-        archive_builder=archive_builder,
-        clock=clock,
-        recorder=recorder,
-    )
-    backend_archive, web_archive = _build_ssh_archives(
-        ssh_targets,
-        repo_path=repo_path,
-        sha=sha,
-        backend=backend,
-        web=web,
-        archive_builder=archive_builder,
-    )
-    client_ctx = httpx.Client(trust_env=False) if (peer_client is None and peer_targets) else None
-    active_client = client_ctx if client_ctx is not None else peer_client
-    try:
-        with ThreadPoolExecutor(max_workers=len(host_plan)) as pool:
-            futures = [
-                _submit_host_rollout(
-                    pool,
-                    entry,
-                    release_id=release_id,
-                    sha=sha,
-                    backend=backend,
-                    web=web,
-                    artifacts=artifacts,
-                    eff_controller=eff_controller,
-                    active_client=active_client,
-                    backend_archive=backend_archive,
-                    web_archive=web_archive,
-                    runner=runner,
-                    clock=clock,
-                    monotonic=monotonic,
-                    sleep=sleep,
-                    mint_nonce=mint_nonce,
-                    force_rebuild=force_rebuild,
-                )
-                for entry in host_plan
-            ]
-            return tuple(f.result() for f in futures)
-    finally:
-        if client_ctx is not None:
-            client_ctx.close()
+def _peer_url(target: FleetHostTarget, controller: PeerControllerConfig | None) -> str | None:
+    node = target.node_name or target.name
+    if target.peer_url is not None:
+        return target.peer_url
+    if controller is not None and controller.endpoints is not None:
+        return controller.endpoints.get(node)
+    return None
 
 
 def _resolve_controller(
@@ -528,16 +161,157 @@ def _resolve_controller(
     return load_peer_controller(raw, owner_uid=owner_uid)
 
 
+def _str_tuple(raw: object) -> tuple[str, ...]:
+    return tuple(x for x in raw if isinstance(x, str)) if is_object_list(raw) else ()
+
+
+def _seconds(raw: object) -> float | None:
+    return float(raw) if isinstance(raw, int | float) and not isinstance(raw, bool) else None
+
+
+def _target_stages(doc: dict[str, object]) -> list[StageRecord]:
+    raw = doc.get("stages")
+    return [dict(s) for s in raw if is_object_dict(s)] if is_object_list(raw) else []
+
+
+def _plan_host(
+    target: FleetHostTarget, *, release_id: str, peer_url: str | None
+) -> HostRolloutResult:
+    via = f" via peer ({peer_url})" if peer_url is not None else ""
+    return HostRolloutResult(
+        target.name,
+        target.ssh_target,
+        ok=True,
+        message=f"Would deploy {release_id} to {target.host_home} ({target.host_label}){via}",
+    )
+
+
+def _failed(
+    target: FleetHostTarget, message: str, rec: StageRecorder | None = None
+) -> HostRolloutResult:
+    stages = [] if rec is None else rec.stages()
+    return HostRolloutResult(
+        target.name,
+        target.ssh_target,
+        ok=False,
+        message=message,
+        stages=tuple(stages),
+        timings=summarize_timings(stages),
+    )
+
+
+class _HostRun:
+    """Per-host state carried across the prepare and activate phases."""
+
+    def __init__(self, target: FleetHostTarget, peer_node: str, peer_url: str, rec: StageRecorder):
+        self.target, self.peer_node, self.peer_url, self.rec = target, peer_node, peer_url, rec
+        self.signed: SignedReleaseAnnouncement | None = None
+        self.prepared: dict[str, object] = {}
+        self.error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Ctx:
+    client: httpx.Client
+    controller: PeerControllerConfig
+    release_id: str
+    sha: str
+    bundles: StagedBundles
+    base_release_id: str | None
+    clock: Clock
+    monotonic: Monotonic
+    sleep: Sleep
+    nonce: Callable[[], str]
+    force_rebuild: bool
+    prepare_fn: PrepareFn
+    activate_fn: ActivateFn
+
+
+def _prepare(run: _HostRun, ctx: _Ctx) -> None:
+    run.signed = build_signed_announcement(
+        controller=ctx.controller,
+        release_id=ctx.release_id,
+        commit_sha=ctx.sha,
+        bundles=ctx.bundles,
+        base_release_id=ctx.base_release_id,
+        clock=ctx.clock,
+        mint_nonce=ctx.nonce,
+    )
+    try:
+        run.prepared = ctx.prepare_fn(
+            client=ctx.client,
+            controller=ctx.controller,
+            target_node=run.peer_node,
+            target_peer_url=run.peer_url,
+            signed_announcement=run.signed,
+            force_rebuild=ctx.force_rebuild,
+            recorder=run.rec,
+        )
+    except Exception as exc:
+        run.error = str(exc)
+
+
+def _activate(run: _HostRun, ctx: _Ctx) -> dict[str, object] | None:
+    try:
+        return ctx.activate_fn(
+            client=ctx.client,
+            controller=ctx.controller,
+            target_node=run.peer_node,
+            target_peer_url=run.peer_url,
+            release_id=ctx.release_id,
+            drain_timeout_s=run.target.drain_timeout_s,
+            health_timeout_s=run.target.health_timeout_s,
+            web_health_timeout_s=run.target.web_health_timeout_s,
+            force=run.target.force,
+            clock=ctx.clock,
+            monotonic=ctx.monotonic,
+            sleep=ctx.sleep,
+            mint_nonce=ctx.nonce,
+            recorder=run.rec,
+        )
+    except Exception as exc:
+        run.error = str(exc)
+        return None
+
+
+def _two_phase(runs: Sequence[_HostRun], ctx: _Ctx) -> tuple[list[HostRolloutResult], float, float]:
+    """Prepare every host, and only if all prepared, activate every host."""
+    started = ctx.monotonic()
+    with ThreadPoolExecutor(max_workers=len(runs)) as pool:
+        futures = [pool.submit(_prepare, r, ctx) for r in runs]
+        for fut in futures:
+            fut.result()
+    prepare_wall_s = ctx.monotonic() - started
+    if any(r.error is not None for r in runs):
+        failed = [
+            _failed(
+                r.target,
+                f"prepare failed: {r.error}"
+                if r.error is not None
+                else "not activated: another host failed prepare",
+                r.rec,
+            )
+            for r in runs
+        ]
+        return failed, prepare_wall_s, 0.0
+    started = ctx.monotonic()
+    with ThreadPoolExecutor(max_workers=len(runs)) as pool:
+        docs = [f.result() for f in [pool.submit(_activate, r, ctx) for r in runs]]
+    activate_wall_s = ctx.monotonic() - started
+    return (
+        [_host_result(r, doc) for r, doc in zip(runs, docs, strict=True)],
+        prepare_wall_s,
+        activate_wall_s,
+    )
+
+
 def deploy_fleet(
     config: FleetConfig,
     *,
     repo_path: Path,
     ref: str = "origin/main",
     target_names: Sequence[str] | None = None,
-    backend: bool = True,
-    web: bool = True,
     dry_run: bool = False,
-    transport: TransportMode = "auto",
     controller: PeerControllerConfig | None = None,
     controller_home: Path | None = None,
     owner_uid: int | None = None,
@@ -546,15 +320,18 @@ def deploy_fleet(
     monotonic: Monotonic | None = None,
     sleep: Sleep | None = None,
     mint_nonce: Callable[[], str] | None = None,
-    archive_builder: ArchiveBuilder = default_archive_builder,
     peer_client: httpx.Client | None = None,
     force_rebuild: bool = False,
+    stage_bundles: BundleStager = default_bundle_stager,
+    prepare_fn: PrepareFn = prepare_target_via_peer,
+    activate_fn: ActivateFn = activate_and_wait_via_peer,
 ) -> FleetRolloutResult:
-    cleaned_ref, selected = _select_validated_targets(
-        config, ref=ref, target_names=target_names, backend=backend, web=web
-    )
+    cleaned_ref, selected = _select_targets(config, ref=ref, target_names=target_names)
     eff_clock: Clock = (lambda: datetime.now(UTC)) if clock is None else clock
-    _ = eff_clock()
+    eff_mono: Monotonic = time.monotonic if monotonic is None else monotonic
+    eff_sleep: Sleep = time.sleep if sleep is None else sleep
+    nonce: Callable[[], str] = (lambda: secrets.token_hex(16)) if mint_nonce is None else mint_nonce
+    fleet_started = eff_mono()
     eff_controller = _resolve_controller(
         config,
         controller=controller,
@@ -562,90 +339,191 @@ def deploy_fleet(
         owner_uid=owner_uid,
         dry_run=dry_run,
     )
-    host_plan = _resolve_host_transports(selected, transport=transport, controller=eff_controller)
-    eff_monotonic: Monotonic = time.monotonic if monotonic is None else monotonic
-    sha_started = eff_monotonic()
+    sha_started = eff_mono()
     sha = _resolve_git_sha(repo_path, cleaned_ref, runner)
-    git_sha_s = eff_monotonic() - sha_started
+    git_sha_s = eff_mono() - sha_started
     release_id = f"rel-{sha[:10]}"
-    recorder = StageRecorder(
-        release_id=release_id,
-        leg="controller",
-        clock=eff_clock,
-        monotonic=eff_monotonic,
-        status_path=None
-        if eff_controller is None
-        else eff_controller.host_home / "state" / "deploy-runs" / f"{release_id}.controller.json",
-    )
-    recorder.add("git_sha", duration_s=git_sha_s)
-
     if dry_run:
         planned = tuple(
-            _plan_host(t, release_id=release_id, backend=backend, web=web, peer_url=p_url)
-            for t, _mode, _pnode, p_url in host_plan
+            _plan_host(t, release_id=release_id, peer_url=_peer_url(t, eff_controller))
+            for t in selected
         )
         msg = f"Planned fleet rollout {release_id} for {len(planned)} host(s)"
         return FleetRolloutResult(
             cleaned_ref, sha, release_id, dry_run=True, ok=True, hosts=planned, message=msg
         )
-
-    host_results = _execute_fleet_rollout(
-        host_plan=host_plan,
+    return _rollout(
+        selected,
+        eff_controller,
         repo_path=repo_path,
+        ref=cleaned_ref,
         sha=sha,
-        release_id=release_id,
-        backend=backend,
-        web=web,
-        eff_controller=eff_controller,
-        archive_builder=archive_builder,
-        runner=runner,
-        clock=eff_clock,
-        monotonic=eff_monotonic,
-        sleep=time.sleep if sleep is None else sleep,
-        mint_nonce=(lambda: secrets.token_hex(16)) if mint_nonce is None else mint_nonce,
+        git_sha_s=git_sha_s,
+        fleet_started=fleet_started,
+        env=_Env(eff_clock, eff_mono, eff_sleep, nonce),
         peer_client=peer_client,
         force_rebuild=force_rebuild,
-        recorder=recorder,
+        stage_bundles=stage_bundles,
+        prepare_fn=prepare_fn,
+        activate_fn=activate_fn,
     )
-    controller_timings = _controller_timings(recorder.stages())
-    _persist_controller_record(recorder, host_results)
-    all_ok = all(item.ok for item in host_results)
+
+
+@dataclass(frozen=True, slots=True)
+class _Env:
+    clock: Clock
+    monotonic: Monotonic
+    sleep: Sleep
+    nonce: Callable[[], str]
+
+
+def _rollout(
+    selected: Sequence[FleetHostTarget],
+    eff_controller: PeerControllerConfig | None,
+    *,
+    repo_path: Path,
+    ref: str,
+    sha: str,
+    git_sha_s: float,
+    fleet_started: float,
+    env: _Env,
+    peer_client: httpx.Client | None,
+    force_rebuild: bool,
+    stage_bundles: BundleStager,
+    prepare_fn: PrepareFn,
+    activate_fn: ActivateFn,
+) -> FleetRolloutResult:
+    cleaned_ref = ref
+    release_id = f"rel-{sha[:10]}"
+    eff_clock, eff_mono, eff_sleep, nonce = env.clock, env.monotonic, env.sleep, env.nonce
+    if eff_controller is None:
+        raise ValueError("Peer controller config is required for a fleet rollout")
+    missing = [t.name for t in selected if _peer_url(t, eff_controller) is None]
+    if missing:
+        raise ValueError(f"No peer endpoint for host(s): {', '.join(missing)}")
+
+    recorder = StageRecorder(
+        release_id=release_id,
+        leg="controller",
+        clock=eff_clock,
+        monotonic=eff_mono,
+        status_path=eff_controller.host_home
+        / "state"
+        / "deploy-runs"
+        / f"{release_id}.controller.json",
+    )
+    recorder.add("git_sha", duration_s=git_sha_s)
+    current = read_symlink_target(eff_controller.host_home / "current")
+    base_release_id = None if current is None else current.name
+    stage_started = eff_mono()
+    bundles = stage_bundles(eff_controller, repo_path, release_id, sha, base_release_id)
+    bundle_stage_s = eff_mono() - stage_started
+    recorder.add("bundle_stage", duration_s=bundle_stage_s)
+
+    owns_client = peer_client is None
+    client = httpx.Client(trust_env=False) if peer_client is None else peer_client
+    runs = [
+        _HostRun(
+            t,
+            t.node_name or t.name,
+            _peer_url(t, eff_controller) or "",
+            StageRecorder(
+                release_id=release_id, leg="controller", clock=eff_clock, monotonic=eff_mono
+            ),
+        )
+        for t in selected
+    ]
+
+    ctx = _Ctx(
+        client=client,
+        controller=eff_controller,
+        release_id=release_id,
+        sha=sha,
+        bundles=bundles,
+        base_release_id=base_release_id,
+        clock=eff_clock,
+        monotonic=eff_mono,
+        sleep=eff_sleep,
+        nonce=nonce,
+        force_rebuild=force_rebuild,
+        prepare_fn=prepare_fn,
+        activate_fn=activate_fn,
+    )
+    try:
+        hosts, prepare_wall_s, activate_wall_s = _two_phase(runs, ctx)
+    finally:
+        if owns_client:
+            client.close()
+
+    return _finish(
+        recorder,
+        hosts,
+        bundles,
+        ref=cleaned_ref,
+        sha=sha,
+        release_id=release_id,
+        timings={
+            "git_sha_s": git_sha_s,
+            "bundle_stage_s": bundle_stage_s,
+            "prepare_wall_s": prepare_wall_s,
+            "activate_wall_s": activate_wall_s,
+            "fleet_wall_s": eff_mono() - fleet_started,
+        },
+    )
+
+
+def _finish(
+    recorder: StageRecorder,
+    hosts: Sequence[HostRolloutResult],
+    bundles: StagedBundles,
+    *,
+    ref: str,
+    sha: str,
+    release_id: str,
+    timings: dict[str, float],
+) -> FleetRolloutResult:
+    """Assemble the fleet result; ``fleet_wall_s`` arrives pre-measured, never a per-host sum."""
+    timings["full_bytes"] = float(bundles.full.size_bytes)
+    timings["delta_bytes"] = 0.0 if bundles.delta is None else float(bundles.delta.size_bytes)
+    stages = recorder.stages()
+    for host in hosts:
+        stages.extend(s for s in host.stages if s.get("leg") == "controller")
+    with suppress(OSError):
+        recorder.flush(stages=stages)
+    all_ok = bool(hosts) and all(h.ok for h in hosts)
     summary = (
-        f"Fleet rollout {release_id} succeeded on {len(host_results)} host(s)"
+        f"Fleet rollout {release_id} succeeded on {len(hosts)} host(s)"
         if all_ok
         else f"Fleet rollout {release_id} failed on one or more host(s)"
     )
     return FleetRolloutResult(
-        cleaned_ref,
+        ref,
         sha,
         release_id,
         dry_run=False,
         ok=all_ok,
-        hosts=host_results,
+        hosts=tuple(hosts),
         message=summary,
-        controller_timings=controller_timings,
+        controller_timings=timings,
     )
 
 
-def _controller_timings(stages: list[StageRecord]) -> dict[str, float]:
-    """``git_sha_s``, ``archive_stage_s`` and the archive byte counts of this rollout."""
-    timings = summarize_timings(stages)
-    for stage in stages:
-        meta = stage.get("meta")
-        if stage.get("name") == "archive_stage" and is_object_dict(meta):
-            for key in ("backend_bytes", "web_bytes"):
-                value = meta.get(key)
-                if isinstance(value, int | float):
-                    timings[key] = float(value)
-    return timings
-
-
-def _persist_controller_record(
-    recorder: StageRecorder, host_results: Sequence[HostRolloutResult]
-) -> None:
-    """Write controller and per-host controller stages next to the controller's run records."""
-    stages = recorder.stages()
-    for host in host_results:
-        stages.extend(s for s in host.stages if s.get("leg") == "controller")
-    with suppress(OSError):
-        recorder.flush(stages=stages)
+def _host_result(run: _HostRun, doc: dict[str, object] | None) -> HostRolloutResult:
+    if doc is None:
+        return _failed(run.target, f"activate failed: {run.error}", run.rec)
+    stages = [*run.rec.stages(), *_target_stages(run.prepared), *_target_stages(doc)]
+    ok = bool(doc.get("ok", False)) and doc.get("status") == "active"
+    return HostRolloutResult(
+        run.target.name,
+        run.target.ssh_target,
+        ok=ok,
+        message=str(doc.get("message", "ok" if ok else "peer deploy failed")),
+        restarted_services=_str_tuple(doc.get("restarted_services")),
+        skipped_services=_str_tuple(doc.get("skipped_services")),
+        bundle_kind=str(kind) if isinstance(kind := run.prepared.get("bundle_kind"), str) else None,
+        cache_hits=_str_tuple(run.prepared.get("cache_hits")),
+        host_downtime_external_s=_seconds(doc.get("host_downtime_external_s")),
+        host_downtime_internal_s=_seconds(doc.get("host_downtime_internal_s")),
+        stages=tuple(stages),
+        timings=summarize_timings(stages),
+    )

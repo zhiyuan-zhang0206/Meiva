@@ -421,6 +421,7 @@ def _activate(
     posts: list[tuple[str, dict[str, object]]] | None = None,
     post_status: int = 200,
     probe_url_ok: bool = True,
+    post_body: dict[str, object] | None = None,
 ) -> tuple[DeployResult, list[list[str]], dict[str, object], HostLayout]:
     layout = _activate_env(tmp_path)
     spec = _spec(tmp_path, force=force)
@@ -431,7 +432,7 @@ def _activate(
         url: str, body: dict[str, object] | object, _t: str | None, _s: float
     ) -> tuple[int, dict[str, object]]:
         seen.append((url, dict(TypeAdapter(dict[str, object]).validate_python(body))))
-        return post_status, {"ready_at": _NOW.timestamp() + 1.5}
+        return post_status, post_body or {"ready_at": _NOW.timestamp() + 1.5}
 
     res = run_transient_update(
         spec,
@@ -502,3 +503,15 @@ def test_failed_web_readiness_rolls_back_tree_and_restarts_web(tmp_path: Path) -
     assert layout.previous_link.resolve() == (layout.releases_dir / "rel-old").resolve()
     restarts = [c for c in calls if c[:3] == ["launchctl", "kickstart", "-k"] or "bootout" in c]
     assert restarts  # web was restarted again on the restored tree
+
+
+def test_iso_timestamps_from_quiesce_endpoint_give_internal_downtime(tmp_path: Path) -> None:
+    body: dict[str, object] = {
+        "quiesce_started_at": "2026-12-16T12:00:00Z",
+        "ready_at": "2026-12-16T12:00:02.500000+00:00",
+    }
+    res, _calls, doc, _layout = _activate(
+        tmp_path, changed=("services/agent_runner/x.py",), post_body=body
+    )
+    assert res.status == "active"
+    assert doc["host_downtime_internal_s"] == 2.5

@@ -117,25 +117,6 @@ class PruneResult:
 
 
 @dataclass(frozen=True, slots=True)
-class AdoptionAction:
-    kind: str
-    target: str
-    detail: str
-
-
-@dataclass(frozen=True, slots=True)
-class AdoptionReport:
-    host_home: str
-    node_name: str
-    dry_run: bool
-    backup_dir: str
-    host_plist_path: str
-    web_plist_path: str
-    actions: tuple[AdoptionAction, ...]
-    legacy_staging_warnings: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class ActivateSpec:
     """One unified release activation: single tree, diff-driven service restarts."""
 

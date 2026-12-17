@@ -63,6 +63,20 @@ _log = logging.getLogger(__name__)
 DiffFn = Callable[..., tuple[str, ...] | None]
 
 
+def _parse_ts(value: object) -> float | None:
+    """Epoch seconds from an ISO-8601 string or a number; None when unparseable."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
 class _Activation:
     """One activation attempt; the instance holds the injected effects shared by every step."""
 
@@ -114,14 +128,15 @@ class _Activation:
         token = read_local_token(Path(spec.config_path), spec.local_token_file)
         url = f"http://127.0.0.1:{spec.port}/host-local/quiesce"
         started = self.clock().timestamp()
+        body: dict[str, object] = {}
         try:
-            status, _body = self.http_post(
+            status, body = self.http_post(
                 url, {"timeout_s": spec.drain_timeout_s}, token, spec.drain_timeout_s + 5.0
             )
         except OSError:
             status = 0
         if status == 200:
-            self.quiesce_started_at = started
+            self.quiesce_started_at = _parse_ts(body.get("quiesce_started_at")) or started
         elif status in (0, 404):
             self._wait_for_drain()
         else:
@@ -139,10 +154,7 @@ class _Activation:
             )
         except OSError:
             return None
-        ready = body.get("ready_at")
-        if status == 200 and isinstance(ready, (int, float)) and not isinstance(ready, bool):
-            return float(ready)
-        return None
+        return _parse_ts(body.get("ready_at")) if status == 200 else None
 
     def wait_host_healthy(self, expected_sha: str | None) -> bool:
         spec = self.spec

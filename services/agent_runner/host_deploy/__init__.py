@@ -3,8 +3,6 @@ from __future__ import annotations
 from .config import DEFAULT_EXTRA_PATH, LocalDeployConfig
 from .contracts import (
     ActivateSpec,
-    AdoptionAction,
-    AdoptionReport,
     Clock,
     DeployResult,
     DetachedSpawner,
@@ -118,8 +116,6 @@ __all__ = [
     "MAX_DEPLOY_CLOCK_SKEW_MS",
     "RELEASE_ANNOUNCEMENT_DOMAIN",
     "ActivateSpec",
-    "AdoptionAction",
-    "AdoptionReport",
     "Clock",
     "CoreNodeDeployer",
     "DeployActionRequest",

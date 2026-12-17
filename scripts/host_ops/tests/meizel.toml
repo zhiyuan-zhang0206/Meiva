@@ -1,2 +1,8 @@
 [uses]
 "test_admission_run.py" = ["admission_support.py"]
+
+[debt.test-subclass-override]
+"test_cutover_bootstrap.py#subclass scripts.host_ops.host_deploy.cutover_bootstrap.Ops.ls" = { count = 1, owner = "#9879", until = "waits for cutover_bootstrap.Ops to take an injected shell runner so the test passes a fake instead of subclassing it" }
+"test_cutover_bootstrap.py#subclass scripts.host_ops.host_deploy.cutover_bootstrap.Ops.read" = { count = 1, owner = "#9879", until = "waits for cutover_bootstrap.Ops to take an injected shell runner so the test passes a fake instead of subclassing it" }
+"test_cutover_bootstrap.py#subclass scripts.host_ops.host_deploy.cutover_bootstrap.Ops.sh" = { count = 1, owner = "#9879", until = "waits for cutover_bootstrap.Ops to take an injected shell runner so the test passes a fake instead of subclassing it" }
+"test_cutover_bootstrap.py#subclass scripts.host_ops.host_deploy.cutover_bootstrap.Ops.user_home" = { count = 1, owner = "#9879", until = "waits for cutover_bootstrap.Ops to take an injected shell runner so the test passes a fake instead of subclassing it" }

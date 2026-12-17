@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import plistlib
+import pwd
 import shlex
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,10 +50,11 @@ from services.agent_runner.host_deploy.shared_pools import (
 def run(args, env, /, *, cwd=None):
     p = subprocess.run(args, env=env, cwd=cwd, capture_output=True, text=True, check=False)
     return p.returncode, p.stdout + p.stderr
-home, rel, py, pnpm = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
-ensure_shared_venv(home, rel, python_bin=py, run=run)
-ensure_shared_node_modules(home, rel, pnpm_bin=pnpm, run=run)
-ensure_web_build(home, rel, pnpm_bin=pnpm, run=run)
+home, rel, py, pnpm = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
+uv, node, port = Path(sys.argv[5]), Path(sys.argv[6]), int(sys.argv[7])
+ensure_shared_venv(home, rel, python_bin=py, run=run, uv_bin=uv)
+ensure_shared_node_modules(home, rel, pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port)
+ensure_web_build(home, rel, pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port)
 """
 
 _MATERIALIZE_SH: Final[str] = """\
@@ -85,8 +89,7 @@ ok=false
 for _ in $(seq 1 {tries}); do
   curl -fsS "http://127.0.0.1:{sidecar_port}/healthz" >/dev/null 2>&1 \
   && curl -fsS "http://127.0.0.1:{browser_port}/healthz" 2>/dev/null | grep -q {sha} \
-  && [ "$(curl -s -o /dev/null -w '%{{http_code}}' http://127.0.0.1:{web_port}/login)" = 200 ] \
-  && ok=true && break
+{web_check}  && ok=true && break
   sleep 2
 done
 if [ "$ok" != true ]; then
@@ -154,7 +157,10 @@ class Ops:
         return done.returncode, done.stdout
 
     def user_home(self) -> str:
-        return self.sh('printf %s "$HOME"')[1].decode()
+        if not self.prefix:
+            return pwd.getpwuid(os.getuid()).pw_dir
+        script = "python3 -c 'import os,pwd;print(pwd.getpwuid(os.getuid()).pw_dir,end=\"\")'"
+        return self.sh(script)[1].decode()
 
     def read(self, path: str) -> bytes | None:
         rc, out = self.sh(f"cat {shlex.quote(path)}")
@@ -318,14 +324,15 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
         _MATERIALIZE_SH.format(home=q(h), rid=q(rid), ref=q(release_ref(rid)), stage=q(stage)),
         "materialize",
     )
-    bins = ":".join(str(Path(b).parent) for b in (target.node_bin, target.uv_bin))
+    bins = ":".join(str(Path(b).parent) for b in (target.node_bin, target.uv_bin, target.pnpm_bin))
     env = f"PATH={q(bins)}:{q(target.extra_path)} PYTHONPATH={q(release)}"
     gateway = f"MEIVA_NODE_GATEWAY_URL=http://127.0.0.1:{target.browser_port}"
     preflight = "import base.config, services.agent_runner.agent_host.invocation.host_runtime"
     for what, cmd in (
         (
             "shared pools",
-            f"{env} {gateway} {py} -c {q(_POOLS_PY)} {q(h)} {q(release)} {py} {q(target.pnpm_bin)}",
+            f"{env} {gateway} {py} -c {q(_POOLS_PY)} {q(h)} {q(release)} {py} {q(target.pnpm_bin)} "
+            f"{q(target.uv_bin)} {q(target.node_bin)} {target.browser_port}",
         ),
         ("backend preflight", f"PYTHONPATH={q(release)} .venv/bin/python -c {q(preflight)}"),
     ):
@@ -356,7 +363,12 @@ def _cutover_script(
         tries=max(1, int(target.health_timeout_s / 2)),
         sidecar_port=SIDECAR_HEALTH_PORT,
         browser_port=target.browser_port,
-        web_port=target.web_port,
+        web_check=(
+            ""
+            if target.web_label is None
+            else "  && [ \"$(curl -s -o /dev/null -w '%{{http_code}}' "
+            f'http://127.0.0.1:{target.web_port}/login)" = 200 ] \\\n'
+        ),
         sha=q(sha),
     )
 
@@ -417,8 +429,8 @@ def run_cutover(
             run=_local_run,
         )
         bundle = staged.full.path
-    rows: list[dict[str, object]] = []
-    for target in targets:
+
+    def one(target: FleetHostTarget) -> dict[str, object]:
         ops = ops_factory(target, ssh_config)
         plan = plan_target(ops, target)
         row = plan.report()
@@ -426,7 +438,15 @@ def run_cutover(
             row["apply"] = apply_target(
                 ops, target, plan, sha=sha, rid=rid, bundle=bundle, detached_local=detached_local
             )
-        rows.append(row)
+        return row
+
+    done: dict[str, dict[str, object]] = {}
+    remote = [t for t in targets if t.ssh_target is not None]
+    if apply and len(targets) > 1 and remote:
+        with ThreadPoolExecutor(max_workers=len(remote)) as pool:
+            futures = {t.name: pool.submit(one, t) for t in remote}
+            done = {name: fut.result() for name, fut in futures.items()}
+    rows = [done[t.name] if t.name in done else one(t) for t in targets]
     return {"mode": "apply" if apply else "dry-run", "sha": sha, "release_id": rid, "targets": rows}
 
 
