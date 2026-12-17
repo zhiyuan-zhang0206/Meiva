@@ -40,6 +40,7 @@ SIGNALS: dict[str, Signal] = {
     ),
     "meiva-ops-schedule-not-progressing": Signal("schedule_not_progressing", "0m", "warning"),
     "meiva-ops-turn-unreadable": Signal("turn_unreadable", "0m", "warning"),
+    "meiva-ops-turn-quarantined": Signal("turn_quarantined", "0m", "warning"),
     "meiva-ops-llm-usage-metering-failed": Signal("llm_usage_metering_failed", "0m", "warning"),
     "meiva-ops-llm-usage-unpriced": Signal("llm_usage_unpriced", "0m", "error"),
     "meiva-ops-exec-node-timeout": Signal("exec_node_timeout", "0m", "warning"),
