@@ -195,13 +195,6 @@ func axTrustedOrPrompt() -> Bool { trusted }
 func AXIsProcessTrusted() -> Bool { trusted }
 func CGPreflightScreenCaptureAccess() -> Bool { false }
 let axGrantError = "Accessibility grant missing"
-struct RootSeed { static func from(_ raw: [String: Any]) throws -> RootSeed { RootSeed() } }
-class Keeper {
-    func configure(_ seed: RootSeed) throws { }
-    func status() -> [String: Any] { [:] }
-    func requestStop() throws -> [String: Any] { [:] }
-}
-let rootKeeper = Keeper()
 /// Each badge request: the method, and how many events had been posted by then.
 var holdCalls: [(method: String, postedBefore: Int)] = []
 func holdIndicatorForInput(_ method: String, _ req: [String: Any]) {

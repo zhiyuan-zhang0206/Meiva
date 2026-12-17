@@ -31,8 +31,8 @@ from base.paths import logs_path, permissions_helper_socket, run_dir
 from base.sessions.protocol import SessionBackend
 from base.sessions.record import SessionRecord
 
-# What a helper must answer `ping` with before the lifecycle trusts it with a root's custody.
-HELPER_PROTOCOLS = ("root_stop_intent_v1", "helper_shutdown_v1")
+# What a helper must answer `ping` with before the lifecycle trusts it.
+HELPER_PROTOCOLS = ("helper_shutdown_v1",)
 _GONE = (psutil.NoSuchProcess, psutil.AccessDenied, OSError)
 _CREATE_TIME_TOLERANCE_S = 2.0
 _DEAD_CHILD_SENTINEL = -1.0

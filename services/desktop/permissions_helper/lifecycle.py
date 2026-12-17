@@ -402,7 +402,7 @@ def install_and_load(
         executable=str(app_executable(app)),
         log=str(log),
         socket=str(sock),
-        root_seed=str(base.paths.root_run_dir(home) / "seed.json"),
+        run_dir_path=str(base.paths.root_run_dir(home) / "seed.json"),
     )
     path = helper_job_plist_path(home, facts=facts)
     if repair := repair_job_plist_mode(path, uid=facts.uid):

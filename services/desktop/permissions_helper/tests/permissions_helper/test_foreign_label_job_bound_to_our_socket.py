@@ -112,12 +112,10 @@ def test_overlong_socket_is_typed_unavailability() -> None:
         PermissionsHelperClient("/" + "x" * 200).ping()
 
 
-@pytest.mark.parametrize("capability", ["root_stop_intent_v1", "helper_shutdown_v1"])
-def test_helper_ping_refuses_missing_stop_capability(capability: str) -> None:
+def test_helper_ping_refuses_missing_stop_capability() -> None:
     from services.desktop.permissions_helper import lifecycle
 
-    reply = {"pong": True, "root_stop_intent_v1": True, "helper_shutdown_v1": True}
-    reply.pop(capability)
+    reply = {"pong": True}
     with pytest.raises(lifecycle.PermissionsHelperBuildError, match="upgrade its signed artifact"):
         lifecycle.helper_answers_ping(
             serve(ScriptedHelper(ping=reply)), timers=ManualTimers(), settle_seconds=0.0

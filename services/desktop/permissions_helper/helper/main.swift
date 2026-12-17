@@ -17,9 +17,8 @@
 // mirroring the shared-daemon pattern used elsewhere in the system. Automation
 // calls are served serially:
 // the work is GUI automation against a single desktop, which is inherently
-// serial on the main thread; root keeper calls (root_seed/root_status/root_stop) are answered on
-// their connection's thread so a long automation call never blocks them. Child spawning, keeper
-// callbacks and SIGCHLD handling also run on dispatch queues; their shared native ownership is guarded separately below.
+// serial on the main thread. Child spawning and SIGCHLD handling run on dispatch queues; their
+// shared native ownership is guarded separately below.
 //
 //   Request:  {"id": 1, "method": "ping"}
 //             {"id": 2, "method": "screencapture_region", "x":0,"y":0,"w":800,"h":600,"path":"/tmp/x.png"}
@@ -76,15 +75,6 @@ enum OpError: Error { case bad(String) }
 
 private let maxFileReadBytes: Int64 = 32 * 1024 * 1024
 
-/// Skip the first-run permission-list registration when set to "1". A test
-/// affordance, not a runtime switch: the two-section chain smoke boots a
-/// throwaway-signed helper in a live Aqua session, where a fresh code identity
-/// would otherwise raise Screen Recording / Accessibility dialogs on a
-/// machine nobody is sitting at. Production plists never set it, and it only
-/// skips the System Settings registration nudge — every enforcement point is
-/// untouched (default behavior is byte-for-byte the old one).
-private let skipRegistrationEnvironment = "MEIVA_PERMISSIONS_HELPER_SKIP_REGISTRATION"
-
 struct Child {
     let pid: pid_t
     let startedAt: Date
@@ -93,7 +83,6 @@ struct Child {
 // One ownership boundary covers native spawn/publication, signals, and waitpid
 // itself. An exited direct child retains its PID until waitpid reaps it, so a
 // signal under this lock cannot race reaping and target a reused foreign PID.
-// RootKeeper shares this non-recursive lock; its *Locked methods never acquire it.
 private let childOwnershipLock = NSLock()
 private var children: [String: Child] = [:]
 private var helperStopping = false
@@ -111,7 +100,6 @@ func childIsAlive(_ pid: pid_t) -> Bool {
 
 func reapExitedChildren() {
     withChildOwnership {
-        rootKeeper.reapExitedChildLocked()
         // Do not reap Foundation-owned Process children (e.g. screen capture).
         // Each owner consumes only the direct children it actually published.
         for (name, child) in children {
@@ -222,7 +210,7 @@ func spawnProcess(_ req: [String: Any]) throws -> [String: Any] {
     }
 }
 
-/// The shared low-level spawn the session table and the root keeper both use:
+/// The low-level spawn of the session table:
 /// one detached child (SETSID | CLOEXEC_DEFAULT, stdio redirected to
 /// append-only files, cwd set) with no bookkeeping. `environment` must be the
 /// child's full environment; `MEIVA_PERMISSIONS_HELPER_PID` is stamped here.
@@ -266,11 +254,9 @@ func spawnDetachedChild(
 
     // Reset the child's signal state explicitly: children inherit the calling
     // thread's signal mask and the process's dispositions through posix_spawn,
-    // and the root keeper spawns from a GCD worker thread, where libdispatch
-    // blocks most signals including SIGTERM — without this reset a
-    // keeper-spawned meiva-root never sees SIGTERM (empirically confirmed
-    // 2026-09-12; same fix family as services/agent_runner/pty_sessions/session.py's SIG_DFL
-    // reset before spawning a shell).
+    // and a spawn from a GCD worker thread inherits libdispatch's blocked signals including
+    // SIGTERM — without this reset the child never sees SIGTERM (same fix family as
+    // services/agent_runner/pty_sessions/session.py's SIG_DFL reset before spawning a shell).
     let spawnFlags = Int16(
         POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF
             | POSIX_SPAWN_SETSIGMASK
@@ -1927,760 +1913,78 @@ func axAct(_ req: [String: Any]) throws -> [String: Any] {
     return result
 }
 
-// MARK: - Root keeper
+// MARK: - Helper stop intent
 
-/// Environment variable naming the JSON seed file the keeper loads when the
-/// helper comes up (see `RootSeed`). Unset leaves the keeper dormant: the
-/// helper behaves exactly as before this feature existed.
-private let rootSeedEnvironment = "MEIVA_PERMISSIONS_HELPER_ROOT_SEED"
+/// Environment variable the launchd job sets to `<home>/run/meiva-root/seed.json`. Only its
+/// directory is read: that run dir holds the durable `helper-stopped` intent. The file named
+/// here no longer exists.
+private let helperRunDirPathEnvironment = "MEIVA_PERMISSIONS_HELPER_ROOT_SEED"
 
-/// Timing knobs of the keeper state machine, in seconds.
-private enum RootKeeperTiming {
-    // Three consecutive failures leave two waits (20 s, then 40 s): the budget spans a
-    // minute, so a root executable that is briefly absent during an update is retried.
-    static let baseBackoffS = 20.0
-    static let maxBackoffS = 40.0
-    static let stableAfterS = 10.0
-    static let conflictPollS = 5.0
-    static let adoptedPollS = 1.0
-    /// Consecutive unstable failures (exits before `stableAfterS`, or failed spawns)
-    /// after which the keeper stops restarting root and rests in `exited`.
-    static let maxConsecutiveFailures = 3
-}
-
-func rootKeeperLog(_ message: String) {
-    FileHandle.standardError.write(Data("MeivaPermissionsHelper: root-keeper: \(message)\n".utf8))
-}
-
-/// Everything needed to launch one meiva-root (the K3 `spawn_root` face),
-/// validated fail-fast. Absolute paths only: the keeper runs without a shell
-/// and under launchd's minimal environment, so nothing may rely on a shell or
-/// on PATH resolution.
-struct RootSeed {
-    let argv: [String]
-    let cwd: String
-    let runDir: String
-    let stdoutPath: String
-    let stderrPath: String
-    let environment: [String: String]
-
-    static func from(_ raw: [String: Any]) throws -> RootSeed {
-        guard let argv = raw["argv"] as? [String], !argv.isEmpty else {
-            throw OpError.bad("root seed: argv must be a non-empty string list")
-        }
-        guard (argv[0] as NSString).isAbsolutePath else {
-            throw OpError.bad("root seed: argv[0] must be an absolute path")
-        }
-        for (index, part) in argv.enumerated() where part.isEmpty {
-            throw OpError.bad("root seed: argv[\(index)] must be non-empty")
-        }
-        guard let cwd = raw["cwd"] as? String, (cwd as NSString).isAbsolutePath else {
-            throw OpError.bad("root seed: cwd must be an absolute path")
-        }
-        var isDirectory = ObjCBool(false)
-        guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDirectory),
-              isDirectory.boolValue
-        else {
-            throw OpError.bad("root seed: cwd is not an existing directory: \(cwd)")
-        }
-        guard let runDir = raw["run_dir"] as? String, (runDir as NSString).isAbsolutePath else {
-            throw OpError.bad("root seed: run_dir must be an absolute path")
-        }
-        guard let stdoutPath = raw["stdout"] as? String,
-              (stdoutPath as NSString).isAbsolutePath
-        else {
-            throw OpError.bad("root seed: stdout must be an absolute path")
-        }
-        guard let stderrPath = raw["stderr"] as? String,
-              (stderrPath as NSString).isAbsolutePath
-        else {
-            throw OpError.bad("root seed: stderr must be an absolute path")
-        }
-        let environment: [String: String]
-        if let rawEnvironment = raw["env"] {
-            guard let parsedEnvironment = rawEnvironment as? [String: String] else {
-                throw OpError.bad("root seed: env must be a map of string to string")
-            }
-            environment = parsedEnvironment
-        } else {
-            environment = [:]
-        }
-        return RootSeed(
-            argv: argv,
-            cwd: cwd,
-            runDir: runDir,
-            stdoutPath: stdoutPath,
-            stderrPath: stderrPath,
-            environment: environment
-        )
-    }
-
-    /// Read a seed file (the startup path, `MEIVA_PERMISSIONS_HELPER_ROOT_SEED`).
-    static func load(path: String) throws -> RootSeed {
-        guard let data = FileManager.default.contents(atPath: path) else {
-            throw OpError.bad("root seed: cannot read \(path)")
-        }
-        guard let mapping = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw OpError.bad("root seed: \(path) is not a JSON object")
-        }
-        return try from(mapping)
-    }
-}
-
-/// Non-blocking liveness probe of `<run_dir>/meiva-root.lock`, the run dir's
-/// instance lock (flock; see `base/native_process/root_control/instance_lock.py`). The lock is
-/// the authority: the kernel releases it with its owner, so acquiring it
-/// proves no live root holds the dir — no pid-reuse window. The pid recorded
-/// in the file is read for reporting only. Both held and unknown ownership
-/// block a spawn; root's own flock is the final single-instance arbiter.
-enum RootDirLock {
-    case free
-    case held(pid: pid_t?)
-    case unknown
-}
-
-func probeRootDirLock(runDir: String) -> RootDirLock {
-    let lockPath = (runDir as NSString).appendingPathComponent("meiva-root.lock")
-    guard FileManager.default.fileExists(atPath: lockPath) else { return .free }
-    let fd = open(lockPath, O_RDWR | O_CLOEXEC)
-    guard fd >= 0 else { return .unknown }
-    defer { close(fd) }
-    if flock(fd, LOCK_EX | LOCK_NB) == 0 {
-        _ = flock(fd, LOCK_UN)
-        return .free
-    }
-    guard errno == EWOULDBLOCK else { return .unknown }
-    var recordedPID: pid_t?
-    if let text = try? String(contentsOfFile: lockPath, encoding: .utf8) {
-        recordedPID = pid_t(text.split(separator: "\n").first ?? "")
-    }
-    return .held(pid: recordedPID)
-}
-
-/// Durable stop intent belongs to the outer owner. A restarted helper must
-/// not revive a root that an acknowledged stop deliberately held down.
-enum StopOwner: String {
-    case root = "root-stopped"
-    case helper = "helper-stopped"
-}
-
+/// The durable stop intent of an acknowledged helper shutdown: a restarted helper exits
+/// instead of serving again until the job is unregistered.
 struct StopIntent {
-    static func path(_ runDir: String, owner: StopOwner) -> String {
-        (runDir as NSString).appendingPathComponent(owner.rawValue)
+    static func path(_ runDir: String) -> String {
+        (runDir as NSString).appendingPathComponent("helper-stopped")
     }
 
     static func flushDirectory(_ runDir: String) throws {
         let fd = open(runDir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard fd >= 0 else { throw OpError.bad("cannot open root intent directory") }
+        guard fd >= 0 else { throw OpError.bad("cannot open helper intent directory") }
         defer { close(fd) }
-        guard fsync(fd) == 0 else { throw OpError.bad("cannot flush root intent directory") }
+        guard fsync(fd) == 0 else { throw OpError.bad("cannot flush helper intent directory") }
     }
 
-    static func exists(_ runDir: String, owner: StopOwner) throws -> Bool {
+    static func exists(_ runDir: String) throws -> Bool {
         var info = stat()
-        let result = lstat(path(runDir, owner: owner), &info)
+        let result = lstat(path(runDir), &info)
         if result != 0, errno == ENOENT { return false }
         guard result == 0, (info.st_mode & S_IFMT) == S_IFREG,
               info.st_uid == getuid(), (info.st_mode & 0o077) == 0,
-              try String(contentsOfFile: path(runDir, owner: owner), encoding: .utf8) == "stopped\n"
-        else { throw OpError.bad("root stop intent is unreadable or invalid") }
+              try String(contentsOfFile: path(runDir), encoding: .utf8) == "stopped\n"
+        else { throw OpError.bad("helper stop intent is unreadable or invalid") }
         return true
     }
 
-    static func store(_ runDir: String, owner: StopOwner) throws {
-        if try exists(runDir, owner: owner) {
+    static func store(_ runDir: String) throws {
+        if try exists(runDir) {
             try flushDirectory(runDir)
             return
         }
-        let target = path(runDir, owner: owner)
+        let target = path(runDir)
         let fd = open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw OpError.bad("cannot retain root stop intent") }
+        guard fd >= 0 else { throw OpError.bad("cannot retain helper stop intent") }
         defer { close(fd) }
         let bytes = Array("stopped\n".utf8)
         let count = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
         guard count == bytes.count, fsync(fd) == 0 else {
-            throw OpError.bad("root stop intent was not durably written")
-        }
-        try flushDirectory(runDir)
-    }
-
-    static func clear(_ runDir: String, owner: StopOwner) throws {
-        if try exists(runDir, owner: owner) {
-            guard unlink(path(runDir, owner: owner)) == 0 else { throw OpError.bad("cannot release root stop intent") }
+            throw OpError.bad("helper stop intent was not durably written")
         }
         try flushDirectory(runDir)
     }
 }
 
 func helperRunDir() throws -> String {
-    guard let path = ProcessInfo.processInfo.environment[rootSeedEnvironment],
+    guard let path = ProcessInfo.processInfo.environment[helperRunDirPathEnvironment],
           (path as NSString).isAbsolutePath,
           (path as NSString).lastPathComponent == "seed.json" else {
-        throw OpError.bad("helper lacks its home-bound root seed path")
+        throw OpError.bad("helper lacks its home-bound run dir path")
     }
     return (path as NSString).deletingLastPathComponent
 }
 
 func helperShouldExitBeforeStart() throws -> Bool {
-    try StopIntent.exists(helperRunDir(), owner: .helper)
+    try StopIntent.exists(helperRunDir())
 }
 
 func requestHelperShutdown(runDir: String) throws -> [String: Any] {
     try withChildOwnership {
         guard runDir == (try helperRunDir()) else { throw OpError.bad("helper shutdown home differs") }
         guard children.isEmpty else { throw OpError.bad("helper still owns execution children") }
-        try rootKeeper.requireStoppedForHelperExitLocked()
-        guard case .free = probeRootDirLock(runDir: runDir) else {
-            throw OpError.bad("root native custody is live or unknown")
-        }
-        try StopIntent.store(runDir, owner: .helper)
+        try StopIntent.store(runDir)
         helperStopping = true
         return ["stopping": true, "pid": Int(getpid()), "run_dir": runDir]
     }
 }
-
-/// A live process pinned by more than its PID: PIDs are reused, a start time plus an
-/// executable path are not (within one boot). Used to re-adopt a root that outlived
-/// its helper without ever signalling a stranger.
-struct ProcessIdentity: Codable, Equatable {
-    var pid: Int32
-    var startSec: Int
-    var startUsec: Int
-    var executable: String
-}
-
-struct ProcessProbe {
-    var identity: ProcessIdentity
-    var uid: uid_t
-    var ppid: pid_t
-}
-
-func probeProcess(_ pid: pid_t) -> ProcessProbe? {
-    guard pid > 0 else { return nil }
-    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-    var info = kinfo_proc()
-    var size = MemoryLayout<kinfo_proc>.stride
-    guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0,
-          info.kp_proc.p_pid == pid else { return nil }
-    var buffer = [CChar](repeating: 0, count: 4096)
-    let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-    guard length > 0 else { return nil }
-    let start = info.kp_proc.p_un.__p_starttime
-    return ProcessProbe(
-        identity: ProcessIdentity(
-            pid: pid,
-            startSec: Int(start.tv_sec),
-            startUsec: Int(start.tv_usec),
-            executable: String(cString: buffer)
-        ),
-        uid: info.kp_eproc.e_ucred.cr_uid,
-        ppid: info.kp_eproc.e_ppid
-    )
-}
-
-/// Whether `pid` is still exactly the process `identity` describes, owned by us.
-func processMatches(_ identity: ProcessIdentity) -> Bool {
-    guard let probe = probeProcess(identity.pid) else { return false }
-    return probe.identity == identity && probe.uid == geteuid()
-}
-
-/// Whether `pid` descends from `ancestor` (bounded walk through parent links).
-func isDescendant(_ pid: pid_t, of ancestor: pid_t) -> Bool {
-    var current = pid
-    for _ in 0 ..< 32 {
-        guard let probe = probeProcess(current), probe.ppid > 1 else { return false }
-        if probe.ppid == ancestor { return true }
-        current = probe.ppid
-    }
-    return false
-}
-
-/// The custody record of the root the keeper spawned, persisted beside the lock so
-/// a restarted helper can recognise the orphan it left running. It never grants
-/// authority by itself: adoption re-verifies the live process against it.
-enum RootCustodyRecord {
-    static func path(_ runDir: String) -> String {
-        (runDir as NSString).appendingPathComponent("root-child.json")
-    }
-
-    static func store(_ identity: ProcessIdentity, runDir: String) {
-        guard let data = try? JSONEncoder().encode(identity) else { return }
-        try? data.write(to: URL(fileURLWithPath: path(runDir)), options: .atomic)
-    }
-
-    static func load(runDir: String) -> ProcessIdentity? {
-        guard let data = FileManager.default.contents(atPath: path(runDir)) else { return nil }
-        return try? JSONDecoder().decode(ProcessIdentity.self, from: data)
-    }
-
-    static func clear(runDir: String) {
-        unlink(path(runDir))
-    }
-
-    /// The live process that may be adopted given the lock holder `lockPID`, or nil.
-    /// Same uid and unchanged start time and executable are mandatory. The holder is
-    /// either the recorded root, a descendant of it (the root's own worker holding the
-    /// lock), or - once the recorded root is gone - a same-executable process started
-    /// after it.
-    static func adoptable(runDir: String, lockPID: pid_t?) -> ProcessIdentity? {
-        guard let record = load(runDir: runDir) else { return nil }
-        let recordLive = processMatches(record)
-        guard let lockPID else { return recordLive ? record : nil }
-        if lockPID == record.pid { return recordLive ? record : nil }
-        guard let holder = probeProcess(lockPID), holder.uid == geteuid() else { return nil }
-        if recordLive { return isDescendant(lockPID, of: record.pid) ? record : nil }
-        let startedAfter = (holder.identity.startSec, holder.identity.startUsec)
-            >= (record.startSec, record.startUsec)
-        return holder.identity.executable == record.executable && startedAfter ? holder.identity : nil
-    }
-}
-
-/// Owns the life of one meiva-root process: seed it, keep it alive, and never
-/// let it fight another instance for the same run dir.
-///
-/// The root is spawned as a direct child of the helper with the same detached
-/// contract the helper uses for its sessions (posix_spawn, SETSID | CLOEXEC).
-/// Per the K3 adapter contract, SETSID here is a session boundary only: the
-/// root stays the launcher's direct child, ppid unchanged, no reparent —
-/// I2's setsid prohibition is scoped to the units below the root.
-///
-/// Single instance: `meiva-root.lock` is the authority. Before every spawn the
-/// keeper probes it non-blockingly; a held lock means another live root owns
-/// the run dir, so the keeper rests in `conflict` — the serving tree is left
-/// alone, nothing is killed, and there is no crash loop ("lose attribution,
-/// not service"). Foreign roots are never signalled; only a proven free run
-/// directory permits another spawn.
-///
-/// An unexpected exit restarts root with bounded exponential backoff, but only
-/// until `maxConsecutiveFailures` consecutive unstable failures: a root that cannot
-/// stay up is left in `exited` for the operator (`meiva start` re-seeds it with a
-/// fresh budget) instead of being restarted for ever. An exit this keeper
-/// requested does not restart. Dormant when no seed is configured.
-final class RootKeeper {
-    private let lock = childOwnershipLock
-    private let queue = DispatchQueue(label: "meiva.permissions-helper.root-keeper")
-
-    // Everything below is guarded by `lock`.
-    private var seed: RootSeed?
-    private var seedError: String?
-    private var state = "unseeded"
-    private var childPID: pid_t?
-    private var childStartedAt: Date?
-    private var stopRequested = false
-    private var failures = 0
-    private var restarts = 0
-    private var nextRestartAt: Date?
-    private var lastExit: [String: Any]?
-    private var conflictPID: pid_t?
-    private var conflictSince: Date?
-    // Set while the root is an adopted orphan (not our child): liveness is polled,
-    // not waitpid-reaped, and every signal re-verifies this identity first.
-    private var adoptedIdentity: ProcessIdentity?
-
-    // MARK: Wire surface
-
-    /// Load the seed named by the environment (when present) and bring root
-    /// up. Called once when the server starts; absent environment = dormant.
-    func startIfConfigured() {
-        guard let path = ProcessInfo.processInfo.environment[rootSeedEnvironment],
-              !path.isEmpty
-        else {
-            return
-        }
-        do {
-            try configure(try RootSeed.load(path: path), resume: false)
-        } catch let OpError.bad(message) {
-            lock.lock()
-            seedError = message
-            lock.unlock()
-            rootKeeperLog("seed rejected: \(message)")
-        } catch {
-            lock.lock()
-            seedError = "\(error)"
-            lock.unlock()
-            rootKeeperLog("seed rejected: \(error)")
-        }
-    }
-
-    /// Store `newSeed` (replacing any previous one) and bring root up when
-    /// the run dir allows. A seed never disrupts a live or stopping root —
-    /// it applies to the next spawn. Re-seeding clears a previous stop intent.
-    func configure(_ newSeed: RootSeed, resume: Bool = true) throws {
-        lock.lock()
-        if helperStopping || newSeed.runDir != (try? helperRunDir()) {
-            lock.unlock()
-            throw OpError.bad("helper admission is closed or root seed home differs")
-        }
-        let inFlight = childPID != nil || state == "stopping"
-        if inFlight, seed?.runDir != newSeed.runDir {
-            lock.unlock()
-            throw OpError.bad("cannot replace the home of an owned root")
-        }
-        do {
-            if resume && !inFlight { try StopIntent.clear(newSeed.runDir, owner: .root) }
-            stopRequested = try StopIntent.exists(newSeed.runDir, owner: .root)
-        } catch {
-            lock.unlock()
-            throw error
-        }
-        seed = newSeed
-        seedError = nil
-        if !inFlight { failures = 0 }
-        if stopRequested { state = "stopped" }
-        let shouldSpawn = !inFlight && !stopRequested
-        lock.unlock()
-        guard shouldSpawn else { return }
-        queue.async { [weak self] in self?.attemptSpawn() }
-    }
-
-    /// Keeper snapshot for `root_status` and every mutating reply.
-    func status() -> [String: Any] {
-        lock.lock()
-        defer { lock.unlock() }
-        if childPID == nil, state == "conflict" { _ = adoptOrphanLocked() }
-        return statusLocked()
-    }
-
-    func requireStoppedForHelperExitLocked() throws {
-        guard childPID == nil,
-              (state == "stopped" && stopRequested) || (state == "unseeded" && seed == nil) else {
-            throw OpError.bad("helper root custody is active or unknown")
-        }
-    }
-
-    /// Retain stop intent before signalling the owned child. Unknown custody
-    /// is never converted into authority to signal a foreign PID.
-    func requestStop() throws -> [String: Any] {
-        lock.lock()
-        defer { lock.unlock() }
-        if childPID == nil, state == "conflict" { _ = adoptOrphanLocked() }
-        if adoptedIdentity != nil { reapExitedChildLocked() }
-        let child = childPID
-        let inConflict = state == "conflict"
-        if child == nil, inConflict {
-            throw OpError.bad("root custody is foreign or lost; explicit native recovery is required")
-        }
-        guard let seed else {
-            throw OpError.bad("no retained root seed; cannot acknowledge durable stop")
-        }
-        try StopIntent.store(seed.runDir, owner: .root)
-        stopRequested = true
-        nextRestartAt = nil
-        state = child == nil ? "stopped" : "stopping"
-        if let child {
-            _ = kill(child, SIGTERM)
-            rootKeeperLog("stop requested; SIGTERM to root pid \(child)")
-        }
-        return statusLocked()
-    }
-
-    /// Called only inside withChildOwnership. Reaping and forgetting this PID
-    /// are indivisible with root_stop's ownership check and signal delivery.
-    func reapExitedChildLocked() {
-        guard let pid = childPID else { return }
-        var exitStatus: Int32 = 0
-        let adopted = adoptedIdentity
-        if let adopted {
-            // Not our child: no SIGCHLD, no waitpid. Gone means the identity no longer matches.
-            guard !processMatches(adopted) else { return }
-        } else {
-            guard waitpid(pid, &exitStatus, WNOHANG) == pid else { return }
-        }
-        childPID = nil
-        adoptedIdentity = nil
-        if let seed { RootCustodyRecord.clear(runDir: seed.runDir) }
-        let startedAt = childStartedAt
-        childStartedAt = nil
-        let requested = stopRequested || state == "stopping"
-        if requested {
-            lastExit = ["kind": "stopped", "at": Date().timeIntervalSince1970]
-            state = "stopped"
-            rootKeeperLog("root stopped by request")
-            return
-        }
-        let exit = adopted == nil
-            ? Self.describeExit(exitStatus)
-            : ["kind": "lost", "at": Date().timeIntervalSince1970] as [String: Any]
-        lastExit = exit
-        let uptime = startedAt.map { Date().timeIntervalSince($0) } ?? 0
-        if uptime >= RootKeeperTiming.stableAfterS {
-            failures = 0
-        }
-        let delay = min(
-            RootKeeperTiming.maxBackoffS,
-            RootKeeperTiming.baseBackoffS * pow(2.0, Double(failures))
-        )
-        failures += 1
-        if failures >= RootKeeperTiming.maxConsecutiveFailures {
-            nextRestartAt = nil
-            state = "exited"
-            rootKeeperLog(
-                "root exited unexpectedly (\(exit["kind"] ?? "?")) \(failures) times in a row; not restarting"
-            )
-            return
-        }
-        restarts += 1
-        nextRestartAt = Date().addingTimeInterval(delay)
-        state = "backoff"
-        rootKeeperLog("root exited unexpectedly (\(exit["kind"] ?? "?")); restart in \(delay)s")
-        queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.attemptSpawn() }
-    }
-
-    // MARK: Internals
-
-    /// One spawn attempt: probe the lock, then either rest or launch root.
-    private func attemptSpawn() {
-        lock.lock()
-        guard let seed = self.seed, !helperStopping, !stopRequested,
-              childPID == nil, state != "conflict" else {
-            lock.unlock()
-            return
-        }
-        lock.unlock()
-
-        switch probeRootDirLock(runDir: seed.runDir) {
-        case .held(let pid):
-            lock.lock()
-            if adoptOrphanLocked(lockPID: pid) {
-                lock.unlock()
-                return
-            }
-            state = "conflict"
-            conflictPID = pid
-            conflictSince = Date()
-            nextRestartAt = nil
-            lock.unlock()
-            let detail = pid.map { "pid \($0)" } ?? "pid unreadable"
-            rootKeeperLog("another root owns \(seed.runDir) (\(detail)); waiting, not spawning")
-            scheduleConflictPoll()
-            return
-        case .free:
-            break
-        case .unknown:
-            lock.lock()
-            seedError = "root ownership lock is unreadable; custody is unknown"
-            state = "conflict"
-            lock.unlock()
-            return
-        }
-
-        var environment = ProcessInfo.processInfo.environment
-        for (key, value) in seed.environment {
-            environment[key] = value
-        }
-        // Spawn and ownership accounting share one lock domain with
-        // native waitpid and `reapExitedChildLocked`: a root that exits before
-        // its pid is recorded would
-        // otherwise be reaped by the SIGCHLD drain against a still-nil
-        // `childPID`, dropping that exit and parking the keeper on a dead pid
-        // it never restarts. Under one lock, a fast exit drains only after
-        // `childPID` is set and is attributed like any other exit (the same
-        // discipline the session table's spawn uses; an earlier QA).
-        lock.lock()
-        guard !helperStopping, !stopRequested, childPID == nil, state != "stopping",
-              self.seed?.runDir == seed.runDir else {
-            lock.unlock()
-            return
-        }
-        do {
-            if try StopIntent.exists(seed.runDir, owner: .root) {
-                stopRequested = true
-                state = "stopped"
-                lock.unlock()
-                return
-            }
-            let pid = try spawnDetachedChild(
-                argv: seed.argv,
-                environment: environment,
-                cwd: seed.cwd,
-                stdoutPath: seed.stdoutPath,
-                stderrPath: seed.stderrPath
-            )
-            childPID = pid
-            childStartedAt = Date()
-            adoptedIdentity = nil
-            state = "running"
-            nextRestartAt = nil
-            conflictPID = nil
-            conflictSince = nil
-            if let identity = probeProcess(pid)?.identity {
-                RootCustodyRecord.store(identity, runDir: seed.runDir)
-            }
-            lock.unlock()
-            rootKeeperLog("meiva-root started (pid \(pid))")
-        } catch {
-            // scheduleSpawnRetry takes the same lock; release before reporting.
-            lock.unlock()
-            if let opFailure = error as? OpError, case .bad(let message) = opFailure {
-                scheduleSpawnRetry(reason: message)
-            } else {
-                scheduleSpawnRetry(reason: "\(error)")
-            }
-        }
-    }
-
-    /// Idempotently claim a root this keeper spawned in a previous helper life and
-    /// that still holds the run dir's lock. Caller holds `lock`. Returns whether the
-    /// keeper now owns a running root. Foreign holders (no matching custody record,
-    /// other uid, changed start time or executable) are left in `conflict`.
-    private func adoptOrphanLocked(lockPID knownLockPID: pid_t?? = nil) -> Bool {
-        guard childPID == nil, let seed, !helperStopping, state != "stopping" else {
-            return childPID != nil
-        }
-        let holder: pid_t?
-        if let knownLockPID {
-            holder = knownLockPID
-        } else {
-            guard case .held(let pid) = probeRootDirLock(runDir: seed.runDir) else { return false }
-            holder = pid
-        }
-        guard let identity = RootCustodyRecord.adoptable(runDir: seed.runDir, lockPID: holder) else {
-            return false
-        }
-        RootCustodyRecord.store(identity, runDir: seed.runDir)
-        childPID = identity.pid
-        childStartedAt = Date()
-        adoptedIdentity = identity
-        state = "running"
-        nextRestartAt = nil
-        conflictPID = nil
-        conflictSince = nil
-        rootKeeperLog("re-adopted live meiva-root (pid \(identity.pid)) after helper restart")
-        scheduleAdoptedWatch()
-        return true
-    }
-
-    /// An adopted root is not our child, so nothing signals its exit: poll its identity.
-    private func scheduleAdoptedWatch() {
-        queue.asyncAfter(deadline: .now() + RootKeeperTiming.adoptedPollS) { [weak self] in
-            guard let self else { return }
-            withChildOwnership { self.reapExitedChildLocked() }
-            self.lock.lock()
-            let watching = self.adoptedIdentity != nil
-            self.lock.unlock()
-            if watching { self.scheduleAdoptedWatch() }
-        }
-    }
-
-    private func scheduleSpawnRetry(reason: String) {
-        lock.lock()
-        lastExit = ["kind": "spawn-failed", "detail": reason, "at": Date().timeIntervalSince1970]
-        let delay = min(
-            RootKeeperTiming.maxBackoffS,
-            RootKeeperTiming.baseBackoffS * pow(2.0, Double(failures))
-        )
-        failures += 1
-        if failures >= RootKeeperTiming.maxConsecutiveFailures {
-            nextRestartAt = nil
-            state = "exited"
-            lock.unlock()
-            rootKeeperLog("root spawn failed (\(reason)) \(failures) times in a row; not retrying")
-            return
-        }
-        nextRestartAt = Date().addingTimeInterval(delay)
-        state = "backoff"
-        lock.unlock()
-        rootKeeperLog("root spawn failed (\(reason)); retry in \(delay)s")
-        queue.asyncAfter(deadline: .now() + delay) { [weak self] in self?.attemptSpawn() }
-    }
-
-    /// While a foreign root holds the run dir, watch it; the moment the dir
-    /// frees, seed again (unless a stop intent is standing).
-    private func scheduleConflictPoll() {
-        queue.asyncAfter(deadline: .now() + RootKeeperTiming.conflictPollS) { [weak self] in
-            self?.pollConflict()
-        }
-    }
-
-    private func pollConflict() {
-        lock.lock()
-        guard state == "conflict", let seed = self.seed else {
-            lock.unlock()
-            return
-        }
-        if adoptOrphanLocked() {
-            lock.unlock()
-            return
-        }
-        let stopWanted = stopRequested
-        lock.unlock()
-        if case .free = probeRootDirLock(runDir: seed.runDir) {
-            lock.lock()
-            conflictPID = nil
-            conflictSince = nil
-            state = "stopped"
-            lock.unlock()
-            rootKeeperLog("run dir is free again")
-            if !stopWanted {
-                attemptSpawn()
-            }
-        } else {
-            scheduleConflictPoll()
-        }
-    }
-
-    private static func describeExit(_ status: Int32) -> [String: Any] {
-        // Decode the BSD wait status by hand: WIFEXITED / WEXITSTATUS and
-        // friends are function-like C macros Swift cannot import.
-        let signalBits = status & 0x7f
-        if signalBits == 0 {
-            let code = Int((status >> 8) & 0xff)
-            let kind = code == 0 ? "clean" : (code == 1 ? "refused" : "crash")
-            return ["kind": kind, "code": code, "at": Date().timeIntervalSince1970]
-        }
-        return [
-            "kind": "crash",
-            "signal": Int(signalBits),
-            "at": Date().timeIntervalSince1970,
-        ]
-    }
-
-    private func statusLocked() -> [String: Any] {
-        var out: [String: Any] = [
-            "state": state,
-            "seeded": seed != nil,
-            "restarts": restarts,
-            "stop_requested": stopRequested,
-        ]
-        if let seed {
-            out["run_dir"] = seed.runDir
-            // The launch face this keeper would spawn next (crash restart). The
-            // environment is withheld: it carries the root's private secrets.
-            out["seed"] = [
-                "argv": seed.argv,
-                "cwd": seed.cwd,
-                "run_dir": seed.runDir,
-                "stdout": seed.stdoutPath,
-                "stderr": seed.stderrPath,
-            ]
-        }
-        if let seedError {
-            out["seed_error"] = seedError
-        }
-        if let childPID {
-            out["pid"] = Int(childPID)
-        }
-        if let lastExit {
-            out["last_exit"] = lastExit
-        }
-        if let nextRestartAt {
-            out["next_restart_in_s"] = max(0, nextRestartAt.timeIntervalSinceNow)
-        }
-        if state == "conflict" {
-            var conflict: [String: Any] = [:]
-            if let conflictPID {
-                conflict["pid"] = Int(conflictPID)
-            }
-            if let conflictSince {
-                conflict["since"] = conflictSince.timeIntervalSince1970
-            }
-            out["conflict"] = conflict
-        }
-        return out
-    }
-}
-
-private let rootKeeper = RootKeeper()
 
 // MARK: - Capture indicator
 
@@ -3001,8 +2305,8 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         let result: Any
         switch method {
         case "ping":
-            result = ["pong": true, "pid": Int(getpid()), "root_stop_intent_v1": true, "helper_shutdown_v1": true,
-                      "root_seed_report_v1": true, "ax_tree_v1": true, "ax_act_v1": true, "ax_act_v2": true, "ax_target_v1": true, "native_input_v1": true, "corner_failsafe_v1": true, "capture_indicator_v1": true, "clipboard_v1": true, "mouse_hold_v1": true, "request_grants_v1": true,
+            result = ["pong": true, "pid": Int(getpid()), "helper_shutdown_v1": true,
+                      "ax_tree_v1": true, "ax_act_v1": true, "ax_act_v2": true, "ax_target_v1": true, "native_input_v1": true, "corner_failsafe_v1": true, "capture_indicator_v1": true, "clipboard_v1": true, "mouse_hold_v1": true, "request_grants_v1": true,
                       "preflight_screen": CGPreflightScreenCaptureAccess(),
                       "ax_trusted": AXIsProcessTrusted()]
         case "request_grants": result = try requestGrants(req)
@@ -3037,16 +2341,6 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         case "session_list": result = try sessionList(req)
         case "session_has": result = try sessionHas(req)
         case "signal": result = try signalSession(req)
-        case "root_seed":
-            guard let config = req["config"] as? [String: Any] else {
-                throw OpError.bad("root_seed needs a config object")
-            }
-            try rootKeeper.configure(try RootSeed.from(config))
-            result = rootKeeper.status()
-        case "root_status": result = rootKeeper.status()
-        case "root_stop":
-            if req["force"] != nil { throw OpError.bad("root_stop does not accept foreign-PID force") }
-            result = try rootKeeper.requestStop()
         case "helper_shutdown":
             guard let runDir = req["run_dir"] as? String else {
                 throw OpError.bad("helper_shutdown needs its bound run_dir")
@@ -3563,12 +2857,6 @@ func socketPath() -> String {
 /// through the once-per-process gates: a granted helper raises nothing, and an unanswered
 /// grant costs this process the one dialog the first start spends.
 func registerPermissions() {
-    if ProcessInfo.processInfo.environment[skipRegistrationEnvironment] == "1" {
-        FileHandle.standardError.write(
-            Data("MeivaPermissionsHelper: permission registration skipped (test affordance)\n".utf8)
-        )
-        return
-    }
     _ = screenGrantOrPrompt()
     _ = axTrustedOrPrompt()
 }
@@ -3629,21 +2917,15 @@ func serve() {
         perror("fcntl"); exit(1)
     }
     startChildReaper()
-    rootKeeper.startIfConfigured()
     FileHandle.standardError.write(Data("MeivaPermissionsHelper: listening on \(path)\n".utf8))
 
     // Accepting and connection IO run off the main thread so one slow command can never
-    // starve root_status; the main thread only executes automation work, one item at a time.
+    // starve another connection; the main thread only executes automation work, one item at a time.
     let acceptor = Thread { acceptLoop(listenFD: fd, path: path) }
     acceptor.name = "meiva.permissions-helper.accept"
     acceptor.start()
     automationQueue.runForever()
 }
-
-/// Wire methods that touch only the root keeper's own lock domain. They are answered on
-/// the connection's thread; everything else is desktop automation (AppKit, AX, capture)
-/// and keeps its single-threaded, one-at-a-time execution on the main thread.
-let lightweightMethods: Set<String> = ["root_seed", "root_status", "root_stop"]
 
 final class AutomationQueue {
     private let signal = DispatchSemaphore(value: 0)
@@ -3679,8 +2961,6 @@ final class AutomationQueue {
 let automationQueue = AutomationQueue()
 
 func dispatchRouted(_ req: [String: Any]) -> [String: Any] {
-    let method = req["method"] as? String ?? ""
-    if lightweightMethods.contains(method) { return dispatch(req) }
     return automationQueue.run { dispatch(req) }
 }
 

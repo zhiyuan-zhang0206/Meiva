@@ -305,20 +305,18 @@ def test_replacement_guard_names_a_live_process_running_the_artifact(
 )
 def test_helper_stop_intent_survives_new_reader_and_refuses_corruption(tmp_path: Path) -> None:
     source = lifecycle.SOURCE.read_text()
-    implementation = source.split("enum StopOwner", 1)[1].split("func helperRunDir", 1)[0]
+    implementation = source.split("struct StopIntent", 1)[1].split("func helperRunDir", 1)[0]
     program = tmp_path / "intent.swift"
     program.write_text(
         "import Foundation\nimport Darwin\nenum OpError: Error { case bad(String) }\n"
-        + "enum StopOwner"
+        + "struct StopIntent"
         + implementation
         + "\nlet directory = CommandLine.arguments[1]\n"
-        + "try StopIntent.store(directory, owner: .root)\n"
-        + "let retained = try StopIntent.exists(directory, owner: .root); assert(retained)\n"
-        + "try StopIntent.store(directory, owner: .root)\n"
-        + "try StopIntent.clear(directory, owner: .root)\n"
-        + "let cleared = try StopIntent.exists(directory, owner: .root); assert(!cleared)\n"
-        + 'try "corrupt".write(toFile: StopIntent.path(directory, owner: .root), atomically: true, encoding: .utf8)\n'
-        + 'do { _ = try StopIntent.exists(directory, owner: .root); fatalError("corrupt intent admitted") } catch {}\n'
+        + "try StopIntent.store(directory)\n"
+        + "let retained = try StopIntent.exists(directory); assert(retained)\n"
+        + "try StopIntent.store(directory)\n"
+        + 'try "corrupt".write(toFile: StopIntent.path(directory), atomically: true, encoding: .utf8)\n'
+        + 'do { _ = try StopIntent.exists(directory); fatalError("corrupt intent admitted") } catch {}\n'
     )
     result = subprocess.run(
         ["swift", str(program), str(tmp_path)],
@@ -561,8 +559,7 @@ def test_idle_shutdown_retry_requires_native_success_and_retained_intent(
 # the stop protocol, owns no root and no sessions, and acknowledges (or not) a shutdown request.
 def _helper_of(pid: int, shutdown: object) -> ScriptedHelper:
     return _RetiringHelper(
-        ping={"pong": True, "pid": pid, "root_stop_intent_v1": True, "helper_shutdown_v1": True},
-        root_status={"state": "unseeded", "seeded": False},
+        ping={"pong": True, "pid": pid, "helper_shutdown_v1": True},
         session_list=[],
         shutdown_helper=shutdown,
     )

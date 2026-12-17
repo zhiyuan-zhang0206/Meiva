@@ -33,7 +33,6 @@ from .wire import (
     MoveResult,
     PingResult,
     RequestGrantsResult,
-    RootStatus,
     ScreencaptureResult,
     ScreenSize,
     ScrollResult,
@@ -135,11 +134,6 @@ class StatefulCalls:
 
     @overload
     def call(self, method: Literal["signal"], **args: object) -> SignalResult: ...
-
-    @overload
-    def call(
-        self, method: Literal["root_seed", "root_status", "root_stop"], **args: object
-    ) -> RootStatus: ...
 
     @overload
     def call(self, method: Literal["helper_shutdown"], **args: object) -> HelperShutdownResult: ...

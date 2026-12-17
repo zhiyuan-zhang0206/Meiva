@@ -11,8 +11,6 @@ from base.host.permissions_helper.client import (
     HelperShutdownResult,
     PermissionsHelperClient,
     PingResult,
-    RootSeedConfig,
-    RootStatus,
 )
 
 __all__ = ["ScriptedHelper", "scripted_at", "serve"]
@@ -36,15 +34,6 @@ class ScriptedHelper:
 
     def ping(self) -> PingResult:
         return self._answer("ping")
-
-    def root_status(self) -> RootStatus:
-        return self._answer("root_status")
-
-    def seed_root(self, config: RootSeedConfig) -> RootStatus:
-        return self._answer("seed_root", config)
-
-    def stop_root(self) -> RootStatus:
-        return self._answer("stop_root")
 
     def shutdown_helper(self, run_dir: Path) -> HelperShutdownResult:
         return self._answer("shutdown_helper", run_dir)

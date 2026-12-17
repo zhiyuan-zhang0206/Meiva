@@ -295,11 +295,7 @@ def retirement_owner(
     if leader_owns_pids(owner, {caller_pid}):
         raise RuntimeError("cannot unregister the caller's permissions-helper ancestor")
     reply = connect(socket_path).ping()
-    if (
-        reply.get("pid") != owner.pid
-        or reply.get("root_stop_intent_v1") is not True
-        or reply.get("helper_shutdown_v1") is not True
-    ):
+    if reply.get("pid") != owner.pid or reply.get("helper_shutdown_v1") is not True:
         raise RuntimeError("helper socket does not prove this native job and stop protocol")
     _require_empty_helper(owner, socket_path, connect=connect)
     return owner
@@ -309,11 +305,6 @@ def _require_empty_helper(
     owner: OwnedProcess, socket_path: Path, *, connect: HelperAtSocket
 ) -> None:
     client = connect(socket_path)
-    root = client.root_status()
-    stopped = root["state"] == "stopped" and root["stop_requested"] is True
-    unseeded = root["state"] == "unseeded" and root["seeded"] is False
-    if root.get("pid") is not None or not (stopped or unseeded):
-        raise RuntimeError("helper still owns an active or uncertain root")
     if client.session_list() or capture_tree(owner) != {owner}:
         raise RuntimeError("helper still owns native children; stop them before unregistering")
 

@@ -276,7 +276,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "runs scripts/worktree.sh clean as a process against throwaway repositories",
     ),
-    "tests/components/services/test_meiva_root_custody_contract.py": (
+    "tests/components/services/test_helper_child_custody_contract.py": (
         "contract",
         "compiles the permissions helper's Swift source with tests/components/services/helper_child_custody.swift and checks the native reaper cannot race owned signal delivery",
     ),

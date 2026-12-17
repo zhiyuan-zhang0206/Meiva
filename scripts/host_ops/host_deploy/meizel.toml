@@ -1,4 +1,4 @@
-exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover_bootstrap.py", "deploy_report.py", "fleet.py", "fleet_config.py", "fleet_services.py", "launchd.py", "node_deploy.py", "node_entry.py", "plist.py", "retire_root.py", "sidecar_units.py", "single_origin.py", "tailscale_keeper.py", "web_entry.py"]
+exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover_bootstrap.py", "deploy_report.py", "fleet.py", "fleet_config.py", "fleet_services.py", "launchd.py", "node_deploy.py", "node_entry.py", "plist.py", "sidecar_units.py", "single_origin.py", "tailscale_keeper.py", "web_entry.py"]
 
 [uses]
 "cutover_bootstrap.py" = ["cluster_token.py", "fleet_config.py", "fleet_services.py", "sidecar_units.py"]
@@ -10,7 +10,6 @@ exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover
 "cli.py" = ["contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "node_deploy.py"]
 "deploy_report.py" = ["contracts.py", "fleet_config.py"]
 "fleet.py" = ["fleet_config.py"]
-"retire_root.py" = ["cutover_bootstrap.py", "fleet_config.py", "tailscale_keeper.py"]
 "tailscale_keeper.py" = ["cutover_bootstrap.py", "fleet_config.py"]
 
 [roots]
@@ -20,7 +19,6 @@ exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover
 "node_entry.py" = { kinds = ["argv", "environ", "home"], why = "launchd host entrypoint parses its CLI arguments, resolves current release symlinks inside the host home, sets child PYTHONPATH, and execs the host_runtime module cleanly" }
 "web_entry.py" = { kinds = ["argv", "environ", "home"], why = "launchd web entrypoint parses its CLI arguments, resolves web/current symlink inside the host home, sets production Next.js env, and execs node cleanly" }
 "single_origin.py" = { kinds = ["argv", "clock"], why = "one-shot single-origin switch CLI parses argv and stamps its run id with the UTC clock" }
-"retire_root.py" = { kinds = ["argv", "clock"], why = "one-shot root retirement CLI parses argv, stamps its run id with the UTC clock and, as the host-side `ctl` command, hands the wall clock and sleep to the helper polling loops once" }
 "tailscale_keeper.py" = { kinds = ["argv", "clock"], why = "one-shot installer CLI parses argv and stamps its run id with the UTC clock" }
 "node_deploy.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "host self-deploy and rollback CLI parses subcommands, reads UTC timestamps for release IDs and timeouts, resolves default home paths, and runs detached activation/launchctl commands" }
 "cutover_bootstrap.py" = { kinds = ["argv", "environ", "pid", "random"], why = "one-shot cutover CLI parses argv, resolves the local user from the process identity, stages bundles in a fresh temp directory, and mints the cluster peer token" }

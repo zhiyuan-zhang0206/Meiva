@@ -7,7 +7,7 @@ import pytest
 
 from services.desktop.permissions_helper import activation_plan as plan
 
-_STOP_PROTOCOL = {"root_stop_intent_v1": True, "helper_shutdown_v1": True}
+_STOP_PROTOCOL = {"helper_shutdown_v1": True}
 
 
 @pytest.mark.parametrize(
@@ -56,8 +56,6 @@ def test_an_unloaded_helper_is_bootstrapped(plist_changed: bool, rebuilt: bool) 
         ({}, "no_answer"),
         ({"pong": False, **_STOP_PROTOCOL}, "no_answer"),
         ({"pong": True}, "needs_upgrade"),
-        ({"pong": True, "root_stop_intent_v1": True}, "needs_upgrade"),
-        ({"pong": True, "helper_shutdown_v1": True}, "needs_upgrade"),
         ({"pong": True, **_STOP_PROTOCOL}, "answered"),
     ],
 )
@@ -71,7 +69,7 @@ def test_the_plist_pins_the_binary_the_socket_and_a_restart_on_failure() -> None
         executable="/h/Contents/MacOS/MeivaPermissionsHelper",
         log="/logs/permissions-helper.log",
         socket="/run/permissions-helper.1.sock",
-        root_seed="/run/seed.json",
+        run_dir_path="/run/seed.json",
     )
 
     assert result["Label"] == "com.meiva.permissions-helper.x"

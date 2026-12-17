@@ -12,9 +12,7 @@ from typing import NotRequired, TypedDict
 class PingResult(TypedDict):
     pong: bool
     pid: NotRequired[int]
-    root_stop_intent_v1: NotRequired[bool]
     helper_shutdown_v1: NotRequired[bool]
-    root_seed_report_v1: NotRequired[bool]  # `root_status.seed` is reported
     preflight_screen: bool  # Screen Recording grant held
     ax_trusted: bool  # Accessibility grant held
     ax_tree_v1: NotRequired[bool]  # the helper serves `ax_tree`
@@ -255,65 +253,6 @@ class AliveResult(TypedDict):
 
 class SignalResult(TypedDict):
     sent: bool
-
-
-class RootSeedConfig(TypedDict):
-    """The root keeper's launch config (wire `root_seed.config`).
-
-    All paths absolute; `env` entries override the helper's own environment
-    for the root process.
-    """
-
-    argv: list[str]
-    cwd: str
-    run_dir: str
-    stdout: str
-    stderr: str
-    env: NotRequired[dict[str, str]]
-
-
-class RootSeedReport(TypedDict):
-    """The seed the keeper holds for its next spawn; its environment is withheld."""
-
-    argv: list[str]
-    cwd: str
-    run_dir: str
-    stdout: str
-    stderr: str
-
-
-class RootExitInfo(TypedDict):
-    """How the root process last ended (a `last_exit` on `RootStatus`)."""
-
-    kind: str  # clean | refused | crash | stopped | spawn-failed
-    at: float
-    code: NotRequired[int]
-    signal: NotRequired[int]
-    detail: NotRequired[str]
-
-
-class RootConflictInfo(TypedDict):
-    """A live root that holds the run dir but was not seeded by this helper."""
-
-    pid: NotRequired[int]  # omitted when the lock's pid line was unreadable
-    since: NotRequired[float]
-
-
-class RootStatus(TypedDict):
-    """The root keeper's state (wire `root_status`, and every mutating reply)."""
-
-    # unseeded | running | backoff | conflict | stopping | stopped | exited (restart budget spent)
-    state: str
-    seeded: bool
-    restarts: int
-    stop_requested: bool
-    run_dir: NotRequired[str]
-    seed: NotRequired[RootSeedReport]  # present while seeded (`root_seed_report_v1`)
-    pid: NotRequired[int]  # the keeper's live root child
-    last_exit: NotRequired[RootExitInfo]
-    next_restart_in_s: NotRequired[float]
-    conflict: NotRequired[RootConflictInfo]
-    seed_error: NotRequired[str]  # startup seed file was rejected
 
 
 class HelperShutdownResult(TypedDict):

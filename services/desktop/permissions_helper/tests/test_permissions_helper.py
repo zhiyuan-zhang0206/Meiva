@@ -313,81 +313,13 @@ def test_spawn_core_resets_child_signal_state() -> None:
     ).read_text()
     spawn_source = source.split("func spawnDetachedChild", 1)[1].split("func sessionList", 1)[0]
 
-    # Children inherit the calling thread's signal mask through posix_spawn, and
-    # the root keeper spawns from a GCD worker thread where libdispatch blocks
-    # most signals including SIGTERM. Without the reset below, a keeper-spawned
-    # meiva-root never receives SIGTERM (confirmed empirically 2026-09-12).
+    # Children inherit the calling thread's signal mask through posix_spawn, and a spawn from a
+    # GCD worker thread inherits libdispatch's blocked signals including SIGTERM. Without the
+    # reset below the child never receives SIGTERM.
     assert "POSIX_SPAWN_SETSIGMASK" in spawn_source
     assert "posix_spawnattr_setsigmask(&attributes, &emptySignalMask)" in spawn_source
     assert "POSIX_SPAWN_SETSIGDEF" in spawn_source
     assert "posix_spawnattr_setsigdefault(&attributes, &signalsToDefault)" in spawn_source
-
-
-def _assert_spawn_core_and_lock_file_pinned(keeper_source: str) -> None:
-    # The CTO-ruled session-boundary sentence must live where root is spawned.
-    assert "session boundary only" in keeper_source
-    assert "ppid unchanged, no reparent" in keeper_source
-    # Single instance rides on the root's own lock file, probed non-blockingly.
-    assert '(runDir as NSString).appendingPathComponent("meiva-root.lock")' in keeper_source
-    assert "flock(fd, LOCK_EX | LOCK_NB)" in keeper_source
-    # Root goes through the shared detached-child spawn core, never the
-    # session table.
-    assert "spawnDetachedChild(" in keeper_source
-    assert "children[" not in keeper_source
-
-
-def _assert_stop_seed_and_wiring_pinned(keeper_source: str, source: str) -> None:
-    # A stop the keeper requested must never restart root.
-    assert 'let requested = stopRequested || state == "stopping"' in keeper_source
-    # The SIGCHLD drain uses one ownership boundary for both child owners.
-    assert "rootKeeper.reapExitedChildLocked()" in source
-    # Startup seeding is opt-in via the seed environment; absent = dormant.
-    assert 'rootSeedEnvironment = "MEIVA_PERMISSIONS_HELPER_ROOT_SEED"' in source
-    assert "rootKeeper.startIfConfigured()" in source
-    # The wire surface is wired into dispatch.
-    for method in ("root_seed", "root_status", "root_stop"):
-        assert f'case "{method}"' in source
-
-
-def _assert_spawn_and_reap_share_one_lock_domain(keeper_source: str) -> None:
-    # Spawn and ownership accounting share one lock domain with the SIGCHLD
-    # reap: no unlock may sit between the spawn call and the pid record, or a
-    # root that exits inside the spawn window drains unattributed and parks
-    # the keeper on a dead pid.
-    attempt = keeper_source.split("private func attemptSpawn", 1)[1].split(
-        "private func scheduleSpawnRetry", 1
-    )[0]
-    spawn_at = attempt.index("spawnDetachedChild(")
-    account_at = attempt.index("childPID = pid")
-    lock_at = attempt.rindex("lock.lock()", 0, spawn_at)
-    assert "lock.unlock()" not in attempt[spawn_at:account_at]
-    assert lock_at < spawn_at
-    assert "StopIntent.exists(seed.runDir, owner: .root)" in attempt[lock_at:spawn_at]
-
-
-def test_root_keeper_contract_is_pinned_in_the_swift_source() -> None:
-    source = (
-        Path(__file__).parents[4] / "services/desktop/permissions_helper/helper/main.swift"
-    ).read_text()
-    keeper_source = source.split("// MARK: - Root keeper", 1)[1].split("// MARK: - Dispatch", 1)[0]
-
-    _assert_spawn_core_and_lock_file_pinned(keeper_source)
-    _assert_stop_seed_and_wiring_pinned(keeper_source, source)
-    _assert_spawn_and_reap_share_one_lock_domain(keeper_source)
-
-
-def test_root_seed_env_rejects_a_non_string_map() -> None:
-    source = (
-        Path(__file__).parents[4] / "services/desktop/permissions_helper/helper/main.swift"
-    ).read_text()
-    seed_source = source.split("struct RootSeed", 1)[1].split("static func load", 1)[0]
-
-    # A present-but-mistyped `env` fails fast like every other seed field,
-    # instead of the cast collapsing to an empty map and silently dropping
-    # the child's environment.
-    assert 'raw["env"] as? [String: String]) ?? [:]' not in seed_source
-    assert "root seed: env must be a map of string to string" in seed_source
-    assert "environment = [:]" in seed_source
 
 
 @pytest.mark.parametrize(

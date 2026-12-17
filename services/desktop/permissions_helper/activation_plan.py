@@ -72,11 +72,11 @@ PingVerdict = Literal["answered", "no_answer", "needs_upgrade"]
 
 # meiva:note
 # What one ping answer means. `None` is no answer (the call failed). A helper that answers but
-# lacks the durable stop/shutdown protocol cannot be retired safely and needs a new artifact.
+# lacks the durable shutdown protocol cannot be retired safely and needs a new artifact.
 def ping_verdict(reply: Mapping[str, object] | None) -> PingVerdict:
     if reply is None or reply.get("pong") is not True:
         return "no_answer"
-    if reply.get("root_stop_intent_v1") is not True or reply.get("helper_shutdown_v1") is not True:
+    if reply.get("helper_shutdown_v1") is not True:
         return "needs_upgrade"
     return "answered"
 
@@ -84,14 +84,14 @@ def ping_verdict(reply: Mapping[str, object] | None) -> PingVerdict:
 # meiva:note
 # The LaunchAgent plist of this home's helper job.
 def helper_plist(
-    *, label: str, executable: str, log: str, socket: str, root_seed: str
+    *, label: str, executable: str, log: str, socket: str, run_dir_path: str
 ) -> dict[str, object]:
     return {
         "Label": label,
         "ProgramArguments": [executable],
         "EnvironmentVariables": {
             "MEIVA_PERMISSIONS_HELPER_SOCKET": socket,
-            "MEIVA_PERMISSIONS_HELPER_ROOT_SEED": root_seed,
+            "MEIVA_PERMISSIONS_HELPER_ROOT_SEED": run_dir_path,
         },
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
