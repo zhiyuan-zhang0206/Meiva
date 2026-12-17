@@ -37,7 +37,7 @@ class KeeperOps(Protocol):
     def sh(self, script: str, stdin: bytes = b"") -> tuple[int, bytes]: ...
 
 
-_INSTALL_SH: Final[str] = """\
+_LOAD_JOB_SH: Final[str] = """\
 set -u
 H={home}; A={agents}; S={stage}; L={label}; R={rid}; U=$(id -u)
 B="$H/state/backups/tailscale-keeper-$R"; OUT="$H/state/deploy-runs/tailscale-keeper-$R.json"
@@ -128,7 +128,7 @@ def apply_target(
     agents = f"{ops.user_home()}/Library/LaunchAgents"
     stage = f"{target.host_home}/state/deploy-staging/tailscale-keeper-{rid}"
     ops.write(f"{stage}/{plan.label}.plist", plan.plist)
-    script = _INSTALL_SH.format(
+    script = _LOAD_JOB_SH.format(
         home=shlex.quote(target.host_home),
         agents=shlex.quote(agents),
         stage=shlex.quote(stage),

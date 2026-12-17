@@ -177,7 +177,7 @@ def run_pass(
         state_path(home).parent.mkdir(parents=True, exist_ok=True)
         write_text_atomic(state_path(home), json.dumps(payload))
     except OSError as exc:
-        sys.stderr.write(f"tailscale-keeper: cannot write state: {exc}\n")
+        _ = sys.stderr.write(f"tailscale-keeper: cannot write state: {exc}\n")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

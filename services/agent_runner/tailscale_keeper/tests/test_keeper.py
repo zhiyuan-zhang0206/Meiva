@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
@@ -23,8 +23,11 @@ class _Runner:
         return CommandResult(0, "", "")
 
 
-def _which(path: str | None):
-    return lambda name: path if name == "tailscale" else None
+def _which(path: str | None) -> Callable[[str], str | None]:
+    def which(name: str) -> str | None:
+        return path if name == "tailscale" else None
+
+    return which
 
 
 def _status(state: str, rc: int = 0) -> CommandResult:
@@ -89,7 +92,7 @@ def test_a_pass_on_a_host_without_the_cli_records_it_and_runs_nothing(tmp_path: 
 def test_health_field_states(tmp_path: Path, record: dict[str, object], expected: str) -> None:
     path = keeper.state_path(tmp_path)
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(record))
+    _ = path.write_text(json.dumps(record))
     assert keeper.health_field(tmp_path, now=110.0)["state"] == expected
 
 
@@ -102,7 +105,7 @@ def test_a_degraded_tailscale_is_visible_without_failing_healthz(tmp_path: Path)
 
     path = keeper.state_path(tmp_path)
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"cli": True, "backend_state": "Stopped", "checked_at": 100.0}))
+    _ = path.write_text(json.dumps({"cli": True, "backend_state": "Stopped", "checked_at": 100.0}))
     status, body = health_schema.render(
         {"name": "agent_host"},
         [],
