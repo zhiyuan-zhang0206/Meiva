@@ -72,8 +72,11 @@ H={home}; R={rid}; S={stage}; A={agents}; U=$(id -u); B="$H/state/backups/cutove
 OUT="$H/state/deploy-runs/cutover-$R.json"; mkdir -p "$H/state/deploy-runs" "$B" "$H/bin"
 finish() {{ printf '{{"ok":%s,"release_id":"%s","detail":"%s"}}\\n' "$1" "$R" "$2" > "$OUT"; \
 [ "$1" = true ]; exit $?; }}
-reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true
-  launchctl bootstrap "gui/$U" "$A/$1.plist" && launchctl kickstart -k "gui/$U/$1"; }}
+boot() {{ for _ in 1 2 3 4 5; do launchctl bootstrap "gui/$U" "$A/$1.plist" && break; sleep 1; done
+  launchctl kickstart -k "gui/$U/$1"; }}
+reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true; sleep 1; boot "$1"; }}
+restart() {{ if launchctl print "gui/$U/$1" >/dev/null 2>&1; then launchctl kickstart -k "gui/$U/$1"
+  else boot "$1"; fi; }}
 BB="$H/state/backups/cutover-$R/bin"; mkdir -p "$BB"
 for f in {backup_files}; do [ -f "$A/$f" ] && cp -p "$A/$f" "$B/$f"; done
 for e in node_entry.py web_entry.py; do [ -f "$H/bin/$e" ] && cp -p "$H/bin/$e" "$BB/$e"; done
@@ -85,7 +88,13 @@ rollback() {{
   [ -n "$OLD" ] && flip current "$OLD"; [ -n "$OLD_PREV" ] && flip previous "$OLD_PREV"
   for e in node_entry.py web_entry.py; do [ -f "$BB/$e" ] && cp -p "$BB/$e" "$H/bin/$e"; done
   for f in $NEWF; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; rm -f "$A/$f"; done
-  for f in {backup_files}; do [ -f "$B/$f" ] && cp -p "$B/$f" "$A/$f" && reload "${{f%.plist}}"; done
+  RESTORED=" "
+  for f in {backup_files}; do
+    [ -f "$B/$f" ] && cp -p "$B/$f" "$A/$f" && reload "${{f%.plist}}" && RESTORED="$RESTORED${{f%.plist}} "
+  done
+  for l in {reload_labels}; do
+    case "$RESTORED" in *" $l "*) ;; *) [ -f "$A/$l.plist" ] && restart "$l";; esac
+  done
   launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
 }}
 install -m 755 "$S/node_entry.py" "$S/web_entry.py" "$H/bin/"
@@ -94,7 +103,9 @@ flip current "releases/$R"
 for f in {retired_files}; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; \
 rm -f "$A/$f"; done
 for f in {install_files}; do cp "$S/plists/$f" "$A/$f"; done
-for l in {reload_labels}; do reload "$l"; done
+for l in {reload_labels}; do
+  case " {install_labels} " in *" $l "*) reload "$l";; *) restart "$l";; esac
+done
 launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
 ok=false
 for _ in $(seq 1 {tries}); do
@@ -397,6 +408,7 @@ def _cutover_script(
         backup_files=" ".join(q(n) for n in [*installs, *retired]),
         retired_files=" ".join(q(n) for n in retired),
         install_files=" ".join(q(n) for n in installs),
+        install_labels=" ".join(n.removesuffix(".plist") for n in installs),
         reload_labels=" ".join(q(n) for n in reloads),
         host_label=q(target.host_label),
         tries=max(1, int(target.health_timeout_s / 2)),
@@ -405,7 +417,7 @@ def _cutover_script(
         web_check=(
             ""
             if target.web_label is None
-            else "  && [ \"$(curl -s -o /dev/null -w '%{{http_code}}' "
+            else "  && [ \"$(curl -s -o /dev/null -w '%{http_code}' "
             f'http://127.0.0.1:{target.web_port}/login)" = 200 ] \\\n'
         ),
         sha=q(sha),
