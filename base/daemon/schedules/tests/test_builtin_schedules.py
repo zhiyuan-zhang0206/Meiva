@@ -31,7 +31,6 @@ class TestLoadManifest:
         assert {name: s.klass for name, s in by_name.items()} == {
             "c9-daily-report": "product",
             "debt-sweep-daily": "product",
-            "adversarial-eval-weekly": "product",
             "memory-arbiter": "product",
             "model-update-tracker": "product",
             "harness-cli-update": "product",
@@ -43,7 +42,6 @@ class TestLoadManifest:
         assert {name for name, s in by_name.items() if s.default_enabled} == {
             "c9-daily-report",
             "debt-sweep-daily",
-            "adversarial-eval-weekly",
             "memory-arbiter",
             "model-update-tracker",
             "harness-cli-update",
