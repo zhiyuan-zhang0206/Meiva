@@ -440,6 +440,31 @@ def test_subset_shard_fails_on_planning_or_pytest(
     assert all("--file-shard-group=1" in call for call in calls if call[1] == "pytest")
 
 
+# meiva:note
+# The repository's own shell over a scratch directory the test owns: no input reaches a shell.
+def test_static_only_selected_subset_is_an_empty_native_shard(tmp_path: Path) -> None:
+    script = _step(_workflow_jobs()["backend-selected"], "Run selected pytest subset")["run"]
+    work = tmp_path / "work"
+    (work / "tmp" / "selected").mkdir(parents=True)
+    (work / "tmp" / "selected" / "tests.txt").write_text("tests/a.py\ntests/b.py\n")
+    (work / "tmp" / "selected" / "static-1.txt").write_text("tests/a.py\ntests/b.py\n")
+    output = tmp_path / "github-output"
+    closed = script.replace("${{ needs.classify.outputs.shards }}", "2").replace(
+        "${{ matrix.group }}", "1"
+    )
+    result = subprocess.run(  # noqa: S603
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", closed],
+        cwd=work,
+        env=os.environ | {"GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.read_text() == "empty=true\n"
+    assert 'tests="0"' in (work / "tmp" / "junit-backend-selected-1.xml").read_text()
+
+
 def test_zero_execution_never_reads_green() -> None:
     guard = _step(_workflow_jobs()["backend-selected"], "Validate native test results")
     assert guard["if"] == "${{ !cancelled() }}"
