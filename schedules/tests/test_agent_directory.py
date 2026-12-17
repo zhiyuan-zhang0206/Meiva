@@ -10,12 +10,10 @@
 
 from __future__ import annotations
 
-from uuid import UUID
-
 import pytest
 
 from base.agents.context import MeivaContext
-from meiva.gateway_client import use_client
+from base.agents.incarnation.host_sdk import HostSDKError, ReadAgentDirectory, SendFromSchedule
 from schedules.jobs.agent_directory import (
     AgentDispatch,
     ensure_agent,
@@ -33,10 +31,10 @@ from schedules.plans.directory_plan import (
     report_recipient,
 )
 from schedules.plans.schedule_identity import parse_schedule_id
-from schedules.tests.support.gateway_directory import (
+from schedules.tests.support.host_directory import (
     AgentRowSpec,
     DirectoryPage,
-    serve_gateway,
+    serve_host,
 )
 
 _LEAD = ReportRecipient("probe-schedule", "MEIVA_PROBE_REPORT_AGENT", "lead", None)
@@ -138,27 +136,22 @@ def _steward_pages() -> tuple[DirectoryPage, ...]:
 def test_an_agent_found_on_a_later_page_is_messaged(
     sdk_environment: MeivaContext,
 ) -> None:
-    with serve_gateway(_steward_pages()) as gateway, gateway.client() as client, use_client(client):
+    with serve_host(_steward_pages()) as host:
         dispatch = ensure_agent("steward", "work")
 
     assert dispatch == AgentDispatch(200, "messaged")
-    assert gateway.directory_cursors() == [None, "300"]
-    message = gateway.requests[-1]
-    assert message.path == "/api/agents/200/messages"
-    assert message.body == {"content": "work", "source": "agent:1"}
+    assert host.directory_cursors() == [None, 300]
+    assert host.messages() == [SendFromSchedule(target=200, ordinal=1, content="work")]
 
 
 def test_a_live_agent_is_messaged_instead_of_woken(sdk_environment: MeivaContext) -> None:
     pages = (DirectoryPage("steward", None, (AgentRowSpec(200, "steward", "running"),), None),)
-    with serve_gateway(pages) as gateway, gateway.client() as client, use_client(client):
+    with serve_host(pages) as host:
         dispatch = ensure_agent("steward", "work")
 
     assert dispatch == AgentDispatch(200, "messaged")
-    [directory, message] = gateway.requests
-    assert directory.path == "/api/agents"
-    assert message.path == "/api/agents/200/messages"
-    assert message.body["content"] == "work"
-    assert message.body["source"] == "agent:1"
+    assert isinstance(host.requests[0], ReadAgentDirectory)
+    assert [(m.target, m.content) for m in host.messages()] == [(200, "work")]
 
 
 def test_a_missing_agent_is_spawned_once_every_page_is_exhausted(
@@ -168,16 +161,15 @@ def test_a_missing_agent_is_spawned_once_every_page_is_exhausted(
         DirectoryPage("steward", None, (AgentRowSpec(300, "steward-old"),), next_cursor=300),
         DirectoryPage("steward", 300, (), next_cursor=None),
     )
-    with serve_gateway(pages) as gateway, gateway.client() as client, use_client(client):
+    with serve_host(pages) as host:
         dispatch = ensure_agent("steward", "work")
 
-    assert dispatch == AgentDispatch(gateway.spawned_agent_id, "spawned")
-    assert gateway.directory_cursors() == [None, "300"]
-    spawn = gateway.requests[-1]
-    assert spawn.path == "/api/keyed/v1/agents"
-    assert spawn.body["prompt"] == "work"
-    assert spawn.body["label"] == "steward"
-    assert str(UUID(spawn.headers["idempotency-key"])) == spawn.headers["idempotency-key"]
+    assert dispatch == AgentDispatch(host.spawned_agent_id, "spawned")
+    assert host.directory_cursors() == [None, 300]
+    [spawn] = host.spawns()
+    assert spawn is host.requests[-1]
+    assert (spawn.prompt, spawn.label, spawn.model) == ("work", "steward", "deepseek-flash")
+    assert host.messages() == []
 
 
 def test_the_report_recipient_can_sit_beyond_the_first_page(sdk_environment: MeivaContext) -> None:
@@ -185,26 +177,24 @@ def test_the_report_recipient_can_sit_beyond_the_first_page(sdk_environment: Mei
         DirectoryPage("lead", None, (AgentRowSpec(31, "another", "running"),), next_cursor=31),
         DirectoryPage("lead", 31, (AgentRowSpec(17, "lead", "idling"),), next_cursor=None),
     )
-    with serve_gateway(pages) as gateway, gateway.client() as client, use_client(client):
+    with serve_host(pages) as host:
         assert report_agent_id(_LEAD) == 17
 
-    assert gateway.directory_cursors() == [None, "31"]
+    assert host.directory_cursors() == [None, 31]
 
 
 def test_an_operator_named_recipient_needs_no_directory_read(sdk_environment: MeivaContext) -> None:
     named = ReportRecipient("probe-schedule", "MEIVA_PROBE_REPORT_AGENT", "lead", 42)
-    with serve_gateway() as gateway, gateway.client() as client, use_client(client):
+    with serve_host() as host:
         assert report_agent_id(named) == 42
 
-    assert gateway.requests == []
+    assert host.requests == []
 
 
 def test_a_report_with_no_agent_to_receive_it_fails_loudly(sdk_environment: MeivaContext) -> None:
     pages = (DirectoryPage("lead", None, (), None),)
     with (
-        serve_gateway(pages) as gateway,
-        gateway.client() as client,
-        use_client(client),
+        serve_host(pages),
         pytest.raises(RuntimeError, match="no report agent labelled 'lead' is available"),
     ):
         report_agent_id(_LEAD)
@@ -212,23 +202,16 @@ def test_a_report_with_no_agent_to_receive_it_fails_loudly(sdk_environment: Meiv
 
 def test_a_notification_reaches_the_resolved_agent(sdk_environment: MeivaContext) -> None:
     pages = (DirectoryPage("lead", None, (AgentRowSpec(17, "lead", "idling"),), None),)
-    with serve_gateway(pages) as gateway, gateway.client() as client, use_client(client):
+    with serve_host(pages) as host:
         notify_report_agent(_LEAD, "collector failed")
 
-    message = gateway.requests[-1]
-    assert message.path == "/api/agents/17/messages"
-    assert message.body["content"] == "collector failed"
+    assert [(m.target, m.content) for m in host.messages()] == [(17, "collector failed")]
 
 
 def test_a_failed_notification_is_named_and_raised(
     sdk_environment: MeivaContext, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with (
-        serve_gateway(()) as gateway,
-        gateway.client() as client,
-        use_client(client),
-        pytest.raises(Exception, match="404"),
-    ):
+    with serve_host(()), pytest.raises(HostSDKError, match="refused the operation"):
         notify_report_agent(_LEAD, "collector failed")
 
     assert "probe-schedule could not notify the P0 lead" in capsys.readouterr().out
@@ -239,9 +222,9 @@ def test_every_agent_is_read_across_pages(sdk_environment: MeivaContext) -> None
         DirectoryPage("", None, (AgentRowSpec(300, "a"), AgentRowSpec(250, None)), 250),
         DirectoryPage("", 250, (AgentRowSpec(200, "b"),), None),
     )
-    with serve_gateway(pages) as gateway, gateway.client() as client, use_client(client):
+    with serve_host(pages) as host:
         ids = [row.agent_id for row in iter_agents(limit=2)]
 
     assert ids == [300, 250, 200]
-    assert gateway.directory_cursors() == [None, "250"]
-    assert all(request.query["limit"] == "2" for request in gateway.requests)
+    assert host.directory_cursors() == [None, 250]
+    assert all(isinstance(r, ReadAgentDirectory) and r.limit == 2 for r in host.requests)

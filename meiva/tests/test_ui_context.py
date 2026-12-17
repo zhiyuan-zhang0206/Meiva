@@ -1,5 +1,5 @@
 # meiva:note
-# UI writes use the resolved caller and runtime retry identity with controlled HTTP only.
+# UI writes go to the host that launched the process, with the runtime retry identity.
 
 import asyncio
 import json
@@ -14,14 +14,21 @@ from tempfile import TemporaryDirectory
 from typing import cast
 from uuid import NAMESPACE_URL, uuid5
 
-import httpx
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from base.agents.context import MeivaContext
-from base.agents.context.clients import ClientSet
-from base.agents.context.gateway_client.transport import GatewayTransportInputs
-from base.agents.context.identity import AgentIdentity, ExternalLease
+from base.agents.context.identity import AgentIdentity
+from base.agents.incarnation.host_sdk import (
+    AskUser,
+    CloseUserQuestion,
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+    QuestionClosed,
+    QuestionsAsked,
+)
+from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
 from base.agents.sdk.operation_ids import ExecutionIdentity, OperationIds
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva import ui
@@ -39,59 +46,19 @@ def restore_context() -> Iterator[None]:
             process_context.bind_context(previous)
 
 
+def _answer(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
+    if isinstance(request, AskUser):
+        return QuestionsAsked(ids=[11, 12])
+    if isinstance(request, CloseUserQuestion):
+        return QuestionClosed()
+    raise AssertionError(f"unexpected host request: {request!r}")
+
+
 @pytest.mark.usefixtures("restore_context")
-@pytest.mark.parametrize("external", [False, True])
-def test_ui_batch_and_retry_use_the_resolved_native_or_external_identity(external: bool) -> None:
-    requests: list[httpx.Request] = []
-    admissions: list[int] = []
-    revoked = False
-
-    def validate() -> int:
-        if revoked:
-            raise RuntimeError("attachment expired")
-        admissions.append(41)
-        return 41
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        return httpx.Response(
-            200,
-            json={"ids": [11, 12]}
-            if request.url.path.endswith("/asks")
-            else {
-                "id": 19,
-                "content": "Milestone",
-                "suggestions": [],
-                "agent_id": 41,
-                "mode": "sdk",
-                "source_key": "controlled",
-                "created_at": "2026-11-12T00:00:00Z",
-                "seen": False,
-            },
-        )
-
-    with httpx.Client(
-        base_url="http://controlled", transport=httpx.MockTransport(answer)
-    ) as client:
+def test_ui_ask_retry_reuses_the_runtime_operation_key_and_close_reaches_the_host() -> None:
+    with host_sdk_stub(_answer) as stub:
         context = MeivaContext(
-            identity=AgentIdentity(
-                agent_id=None if external else 41,
-                owns_loop=not external,
-                lease=ExternalLease(agent_id=41, validate=validate, config=lambda: None)
-                if external
-                else None,
-            ),
-            clients=ClientSet(
-                gateway_url="http://controlled",
-                gateway=lambda _: client,
-                factories={
-                    GatewayTransportInputs: lambda: GatewayTransportInputs(
-                        max_retries_reader=lambda: 1,
-                        retry_delay_reader=lambda: 0,
-                        memory_deadline_reader=lambda: 4,
-                    )
-                },
-            ),
+            identity=AgentIdentity(agent_id=41, owns_loop=True), environ=stub.environ
         )
 
         def replay() -> None:
@@ -112,21 +79,15 @@ def test_ui_batch_and_retry_use_the_resolved_native_or_external_identity(externa
         assert ui.ask(questions) == [11, 12]
         replay()
         assert ui.ask(questions) == [11, 12]
-        assert requests[0].headers["Idempotency-Key"] == requests[1].headers["Idempotency-Key"]
-        assert all(r.url.path == "/api/agents/41/asks" for r in requests)
-        assert b'"type":"text"' in requests[0].content
-        assert ui.publish("Milestone") == 19
+        first, second = stub.requests
+        assert isinstance(first, AskUser) and isinstance(second, AskUser)
+        assert first.operation_key == second.operation_key
         ui.close_question(11)
-        count = len(requests)
+        assert stub.requests[-1] == CloseUserQuestion(id=11)
+        count = len(stub.requests)
         with pytest.raises(ValueError):
             ui.ask([{"title": "x", "unknown": True}])
-        assert len(requests) == count
-        if external:
-            assert admissions
-            revoked = True
-            with pytest.raises(RuntimeError, match="attachment expired"):
-                ui.ask(questions)
-            assert len(requests) == count
+        assert len(stub.requests) == count
 
 
 @pytest.mark.usefixtures("restore_context")

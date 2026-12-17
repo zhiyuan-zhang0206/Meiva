@@ -2,61 +2,46 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any, cast
-from uuid import uuid4
 
-import httpx
 import pytest
 
 from base.agents.context import MeivaContext
-from base.agents.context.identity import AgentIdentity, ExternalLease
+from base.agents.incarnation.host_sdk import (
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+    SendAccepted,
+    SendToAgent,
+    SpawnAccepted,
+    SpawnAgent,
+)
 from meiva import agents
-from meiva.gateway_client import use_client
 from meiva.sdk_surface import process_context
+from meiva.tests.fixtures.host_sdk import bound_host
 
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
 
-@pytest.fixture
-def gateway_requests(sdk_environment: MeivaContext) -> Iterator[list[httpx.Request]]:
-    requests: list[httpx.Request] = []
-
-    def capture(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        responses = {
-            "/api/keyed/v1/agents": {"id": 42},
-            "/api/agents/7/system-note": {"inbound_id": 81},
-            "/api/agents/7/messages": None,
-        }
-        return httpx.Response(200, json=responses[request.url.path])
-
-    with (
-        httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(capture)) as client,
-        use_client(client),
-    ):
-        yield requests
+def _answer(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
+    if isinstance(request, SpawnAgent):
+        return SpawnAccepted(alias=42)
+    if isinstance(request, SendToAgent):
+        return SendAccepted()
+    raise AssertionError(f"invalid input reached the host: {request!r}")
 
 
 @pytest.fixture
-def no_gateway_http(sdk_environment: MeivaContext) -> Iterator[None]:
-    def unexpected(request: httpx.Request) -> httpx.Response:
-        raise AssertionError(f"invalid input reached HTTP: {request.method} {request.url.path}")
-
-    with (
-        httpx.Client(
-            base_url="http://gateway", transport=httpx.MockTransport(unexpected)
-        ) as client,
-        use_client(client),
-    ):
-        yield
+def host_requests(sdk_environment: MeivaContext) -> Iterator[list[HostSDKRequest]]:
+    with bound_host(_answer) as stub:
+        yield stub.requests
 
 
 class TestAgentsEntries:
-    def test_spawn_prompt_unwraps_before_gateway_call(
-        self, gateway_requests: list[httpx.Request]
+    def test_spawn_prompt_unwraps_before_the_host_call(
+        self, host_requests: list[HostSDKRequest]
     ) -> None:
         result = agents.spawn(
             config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
@@ -64,16 +49,14 @@ class TestAgentsEntries:
             machine="test-machine",
         )
         assert result == 42
-        [request] = gateway_requests
-        assert (request.method, request.url.path) == ("POST", "/api/keyed/v1/agents")
-        assert json.loads(request.content) == {
-            "prompt": "hello",
-            "prompt_source": "agent:1",
-            "spawner": "agent:1",
-            "machine": "test-machine",
-            "display_to_user": False,
-            "config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"},
-        }
+        assert host_requests == [
+            SpawnAgent(
+                prompt="hello",
+                model="deepseek-flash",
+                reasoning_effort="max",
+                machine="test-machine",
+            )
+        ]
 
     @pytest.mark.parametrize(
         "prompt",
@@ -83,54 +66,36 @@ class TestAgentsEntries:
         ],
     )
     def test_spawn_prompt_multi_element_type_errors(
-        self, no_gateway_http: None, prompt: object
+        self, host_requests: list[HostSDKRequest], prompt: object
     ) -> None:
         with pytest.raises(TypeError, match="prompt must be a string"):
             agents.spawn(
                 prompt=prompt,  # pyright: ignore[reportArgumentType]
             )
+        assert host_requests == []
 
-    def test_spawn_fork_from_never_unwraps(self, no_gateway_http: None) -> None:
+    def test_spawn_fork_from_never_unwraps(self, host_requests: list[HostSDKRequest]) -> None:
         with pytest.raises(TypeError, match="fork_from must be int"):
             agents.spawn(
                 fork_from=(5,),  # pyright: ignore[reportArgumentType]
             )
+        assert host_requests == []
 
-    def test_send_message_content_unwraps(self, gateway_requests: list[httpx.Request]) -> None:
-        agents.send_message(7, ("hi",))  # pyright: ignore[reportArgumentType]
-        [request] = gateway_requests
-        assert (request.method, request.url.path) == ("POST", "/api/agents/7/messages")
-        assert json.loads(request.content) == {"content": "hi", "source": "agent:1"}
+    def test_a_fork_is_refused_by_the_host_sdk(self, host_requests: list[HostSDKRequest]) -> None:
+        with pytest.raises(ValueError, match="fresh Agent"):
+            agents.spawn(fork_from=5, config_overlay={"llm_model": "deepseek-flash"})
+        assert host_requests == []
 
-    def test_send_message_blocks_pass_through(self, gateway_requests: list[httpx.Request]) -> None:
-        blocks: list[dict[str, object]] = [{"type": "text", "text": "hi"}]
+    def test_send_message_content_unwraps(self, host_requests: list[HostSDKRequest]) -> None:
+        agents.send_message(7, ("hi",), operation_key="op-1")  # pyright: ignore[reportArgumentType]
+        assert host_requests == [SendToAgent(target=7, operation_key="op-1", content="hi")]
 
-        agents.send_message(7, blocks)  # pyright: ignore[reportArgumentType]
-        [request] = gateway_requests
-        assert json.loads(request.content) == {"content": blocks, "source": "agent:1"}
-
-    def test_send_message_multi_element_type_errors(self, no_gateway_http: None) -> None:
+    def test_send_message_multi_element_type_errors(
+        self, host_requests: list[HostSDKRequest]
+    ) -> None:
         with pytest.raises(TypeError, match="content must be a string"):
             agents.send_message(7, ("a", "b"))  # pyright: ignore[reportArgumentType]
-
-    def test_send_system_note_unwraps_content_and_tag(
-        self, gateway_requests: list[httpx.Request]
-    ) -> None:
-        result = agents.send_system_note(
-            7,
-            ("note",),  # pyright: ignore[reportArgumentType]
-            tag=("context",),  # pyright: ignore[reportArgumentType]
-            idempotency_key="note-intent",
-        )
-        assert result == 81
-        [request] = gateway_requests
-        assert (request.method, request.url.path) == ("POST", "/api/agents/7/system-note")
-        assert json.loads(request.content) == {
-            "content": "note",
-            "note_tag": "context",
-            "source": "agent:1",
-        }
-        assert request.headers["Idempotency-Key"] == "note-intent"
+        assert host_requests == []
 
     @pytest.mark.parametrize(
         ("call", "match"),
@@ -148,78 +113,24 @@ class TestAgentsEntries:
             pytest.param(
                 lambda: agents.get_status(("7",)),  # pyright: ignore[reportArgumentType]
                 "agent_id must be int",
-                id="get_status",  # pyright: ignore[reportArgumentType]
-            ),  # pyright: ignore[reportArgumentType]
-            pytest.param(
-                lambda: agents.send_message(("7",), "hi"),  # pyright: ignore[reportArgumentType]
-                "agent_id must be int",
-                id="send_message-id",
-            ),  # pyright: ignore[reportArgumentType]
-            pytest.param(
-                lambda: agents.send_system_note(
-                    ("7",),  # pyright: ignore[reportArgumentType]
-                    "hi",
-                    tag="context",
-                    idempotency_key=str(uuid4()),
-                ),
-                "agent_id must be int",
-                id="send_system_note-id",
-            ),  # pyright: ignore[reportArgumentType]
+                id="get_status",
+            ),
         ],
     )
-    def test_agent_ids_never_unwrap(self, no_gateway_http: None, call: Any, match: str) -> None:
+    def test_agent_ids_never_unwrap(
+        self, host_requests: list[HostSDKRequest], call: Any, match: str
+    ) -> None:
         with pytest.raises(TypeError, match=match):
             call()
+        assert host_requests == []
 
 
-def test_core_spawn_forwards_caller_key(gateway_requests: list[httpx.Request]) -> None:
-    assert (
-        agents.spawn(
-            config_overlay={"llm_model": "deepseek-flash", "reasoning_effort": "max"},
-            prompt="goal",
-            machine="test-machine",
-        )
-        == 42
-    )
-    [request] = gateway_requests
-    assert (request.method, request.url.path) == ("POST", "/api/keyed/v1/agents")
-    assert json.loads(request.content) == {
-        "prompt": "goal",
-        "prompt_source": "agent:1",
-        "spawner": "agent:1",
-        "machine": "test-machine",
-        "display_to_user": False,
-        "config": {"llm_model": "deepseek-flash", "reasoning_effort": "max"},
-    }
-    assert "require_idempotency" not in json.loads(request.content)
-    assert request.headers["Idempotency-Key"]
-    assert request.headers["Idempotency-Scope"] == "principal-v1"
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"require_idempotency": 1, "idempotency_key": "key"},
-        {"require_idempotency": True},
-        {"idempotency_key": None},
-        {"idempotency_key": ""},
-        {"idempotency_key": "x" * 129},
-    ],
-)
-def test_core_spawn_invalid_strong_admission_before_actor_or_http(
-    sdk_environment: MeivaContext, no_gateway_http: None, kwargs: dict[str, Any]
-) -> None:
-    def unexpected() -> int:
-        raise AssertionError("invalid strong admission must precede actor lookup")
-
-    lease = ExternalLease(agent_id=1, validate=unexpected, config=lambda: None)
-    context = replace(
-        sdk_environment, identity=AgentIdentity(agent_id=1, owns_loop=False, lease=lease)
-    )
-    previous = process_context.current_context()
-    process_context.bind_context(context)
+def test_a_process_without_a_host_connection_is_refused(sdk_environment: MeivaContext) -> None:
+    process_context.bind_context(replace(sdk_environment, environ={}))
     try:
-        with pytest.raises((TypeError, ValueError)):
-            agents.spawn(**kwargs)
+        with pytest.raises(
+            RuntimeError, match=r"meiva\.agents\.spawn requires an active node host"
+        ):
+            agents.spawn(prompt="goal", config_overlay={"llm_model": "deepseek-flash"})
     finally:
-        process_context.bind_context(previous)
+        process_context.bind_context(sdk_environment)

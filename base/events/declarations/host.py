@@ -5,14 +5,6 @@ from __future__ import annotations
 from base.events.vocabulary import EventSpec, telemetry_event
 
 EVENTS: dict[str, EventSpec] = {
-    # Write-side counterpart to wake-time host_config_normalized.
-    "spawn_config_normalized": telemetry_event(
-        "spawn_config_normalized",
-        "a spawn request's config_overlay carried a withdrawn llm_model — the "
-        "gateway settled it to the registered fallback before the row was "
-        "created, and the response carries the receipt (requested, resolved)",
-        tier="anomaly",
-    ),
     "host_turn_stall_timeout": telemetry_event(
         "host_turn_stall_timeout",
         "the hosted stall guard aborted a graph.ainvoke whose turn clock "

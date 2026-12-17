@@ -3,8 +3,8 @@
 #
 # What it reports is decided from values (the slot's window and day, the summary of the ledger
 # rows). The reading half runs against `gh` answers of the real shape through the host's command
-# runner and a real ledger file; the failure path wakes the P0 lead through a gateway on a
-# loopback port and leaves the slot claimed.
+# runner and a real ledger file; the failure path wakes the P0 lead through a host SDK
+# listener on a Unix socket and leaves the slot claimed.
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from base.host.system.tests.fake_commands import FakeCommands, Reply, fake_host
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva.gateway_client import use_client
 from schedules.jobs.c9_report import C9Report, reconcile_window, report_day
 from schedules.plans.c9_window import (
     CiRun,
@@ -32,7 +31,7 @@ from schedules.plans.c9_window import (
     window_bounds,
 )
 from schedules.plans.directory_plan import ReportRecipient
-from schedules.tests.support.gateway_directory import AgentRowSpec, DirectoryPage, serve_gateway
+from schedules.tests.support.host_directory import AgentRowSpec, DirectoryPage, serve_host
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SLOT = datetime(2026, 9, 6, 21, 0, tzinfo=UTC)
@@ -207,12 +206,12 @@ def test_a_failed_reconciliation_wakes_the_p0_lead(
     )
     pages = (DirectoryPage("lead", None, (AgentRowSpec(17, "lead", "idling"),), None),)
 
-    with serve_gateway(pages) as gateway, gateway.client() as client, use_client(client):
+    with serve_host(pages) as host:
         report_day(_SLOT, None, job=job, inputs=inputs)
 
-    [message] = [request for request in gateway.requests if request.path.endswith("/messages")]
-    assert message.path == "/api/agents/17/messages"
-    content = str(message.body["content"])
+    [message] = host.messages()
+    assert message.target == 17
+    content = message.content
     assert content.startswith("C9 daily reconciliation failed:\nCiUsageReadError:")
     assert "GitHub query failed (exit 1)" in content
     assert "backfill the missed window manually" in content

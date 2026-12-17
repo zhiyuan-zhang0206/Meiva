@@ -29,6 +29,7 @@ Total: ~28 agents / 7 waves
 
 import json
 import shlex
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -370,6 +371,11 @@ Please revise your judgment based on the new information:
 2. meiva.files.write("{hf(5, f"revision_{target}")}", <a JSON summary of what you changed>)
 Message no one — the file IS the handoff.
 """,
+                # The key is derived from the run and the target, so a re-run of this
+                # feedback round re-delivers nothing.
+                operation_key=str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, f"{HANDOFF}|feedback|{wid}|{target}")
+                ),
             )
             feedback_count += 1
             log(f"  Feedback -> #{wid} ({registry[wid]['role']}): {len(critiques)} critiques")

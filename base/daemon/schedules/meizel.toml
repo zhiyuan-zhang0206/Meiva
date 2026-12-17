@@ -1,4 +1,4 @@
-exports = ["builtin_schedules.py", "heartbeat.py", "host_definition.py", "host_read.py", "host_read_store.py", "inputs.py", "legacy_wake.py", "occurrence.py", "sqlite_store.py", "sqlite_wake.py", "watcher.py"]
+exports = ["builtin_schedules.py", "heartbeat.py", "host_definition.py", "host_read.py", "host_read_store.py", "inputs.py", "legacy_wake.py", "occurrence.py", "sqlite_store.py", "sqlite_wake.py"]
 
 [uses]
 "host_read.py" = ["host_definition.py", "host_read_store.py", "occurrence.py", "sqlite_store.py"]

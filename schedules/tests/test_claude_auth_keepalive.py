@@ -59,7 +59,7 @@ def test_manifest_declares_the_keepalive_per_machine() -> None:
 
 
 def test_schedule_fires_every_six_hours_off_the_workday_peaks() -> None:
-    from base.daemon.schedules.watcher import next_fire
+    from base.clock.recurring import next_fire
 
     script = _REPO_ROOT / "schedules" / "jobs" / "harness" / "claude-auth-keepalive-schedule.py"
     assert 'CRON = "10 0,6,12,18 * * *"' in script.read_text(encoding="utf-8")

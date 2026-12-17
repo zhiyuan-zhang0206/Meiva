@@ -1,3 +1,4 @@
 [roots]
 "codebase_sweep_orchestrator.py" = { kinds = ["clock", "home"], why = "Reference orchestrator script stamps runs with UTC time, and resolves workspace home" }
 "deep_research_orchestrator.py" = { kinds = ["clock"], why = "Reference orchestrator script stamps runs with UTC time" }
+"gather_files.py" = { kinds = ["random"], why = "Reference watcher script mints one operation key per launch for its single wake" }

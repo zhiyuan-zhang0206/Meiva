@@ -19,7 +19,7 @@ from base.agents.incarnation.host_sdk import (
     HostSDKRequest,
     HostSDKResult,
 )
-from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
+from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV, HOST_SDK_SOCKET_ENV
 
 type HostSDKAnswer = Callable[[HostSDKRequest], HostSDKResult | HostSDKRefusal]
 
@@ -32,6 +32,11 @@ class HostSDKStub:
     @property
     def environ(self) -> dict[str, str]:
         return {HOST_SDK_SOCKET_ENV: str(self.path)}
+
+    # The environment of a host schedule process, whose SDK calls dial the schedule socket.
+    @property
+    def schedule_environ(self) -> dict[str, str]:
+        return {HOST_SCHEDULE_SDK_SOCKET_ENV: str(self.path)}
 
 
 def _serve(

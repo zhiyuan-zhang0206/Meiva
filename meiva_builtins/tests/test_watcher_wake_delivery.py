@@ -1,7 +1,7 @@
 # meiva:note
 # Wake-delivery tests for the skill reference watchers, plus the meiva-dynamic-workflow orchestrator scripts' handoff-dir resolution.
 #
-# Two reference watchers wake the launching agent with a single send at their trigger point: ``watch_idle.py`` (meiva-goal) and ``gather_files.py`` (meiva-dynamic-workflow). The send is made once; the SDK's own bounded same-key retries are the only retry. A send that still fails is not silent: the one-shot watchers log it and exit 2 (the exit notice reaches the launcher). These tests pin the single send, the channel routing, and the exit-2 contract against a real gateway listener on port 0: the SDK client dials it through its real transport, the stub answers (or refuses) the sends, and every assertion reads what reached it.
+# Two reference watchers wake the launching agent with a single send at their trigger point: ``watch_idle.py`` (meiva-goal) and ``gather_files.py`` (meiva-dynamic-workflow). The send is made once; the SDK's own bounded same-key retries are the only retry. A send that still fails is not silent: the one-shot watchers log it and exit 2 (the exit notice reaches the launcher). These tests pin the single send, its operation key, and the exit-2 contract against a real host SDK listener on a Unix socket: the SDK client dials it through its real transport, the stub answers (or refuses) the sends, and every assertion reads what reached it.
 #
 # The handoff-dir tests below (2026-09-28 fix, an earlier PR follow-up P2-1) lock `codebase_sweep_lite.py`, `deep_research_lite.py` (`meiva-dynamic-workflow/scripts/`), `codebase_sweep_orchestrator.py`, `deep_research_orchestrator.py`, and `orchestrator_template.py` (`meiva-dynamic-workflow/references/`, alongside `gather_files.py` above) to `base.paths.workspace_dir` instead of a hardcoded `Path.home() / ".meiva/workspaces"` that never read `MEIVA_HOME` at all. On a non-default home cluster (a worktree cluster, home `~/.meiva-<dir>`) that silently wrote scratch/handoff state into the WRONG cluster's workspace tree.
 
@@ -14,13 +14,23 @@ from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 import meiva
+from base.agents.incarnation.host_sdk import (
+    CallerIdentity,
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+    IdentifyCaller,
+    SendAccepted,
+    SendToAgent,
+)
+from base.agents.incarnation.tests.host_sdk_stub import HostSDKStub
 from base.paths import workspace_dir
-from meiva.tests.fixtures.gateway_wire import GatewayStub, GatewayWire
-from meiva.tests.fixtures.gateway_wire import gateway_stub as gateway_stub
+from meiva.tests.fixtures.host_sdk import bound_host
 from meiva.tests.fixtures.pin_agent import pin_agent
 
 _REPO = Path(__file__).parents[2]
@@ -31,8 +41,7 @@ _DYNAMIC_WORKFLOW_REFERENCES = (
     _REPO / "meiva_builtins" / "skills" / "coordination" / "meiva-dynamic-workflow" / "references"
 )
 _LAUNCHER = 42
-_LAUNCHER_MESSAGES = f"/api/agents/{_LAUNCHER}/messages"
-_SDK_ATTEMPTS = 2
+_LAUNCHER_UUID = UUID("01890000-0000-7000-8000-000000000042")
 
 
 def _load(name: str, path: Path) -> ModuleType:
@@ -55,56 +64,70 @@ gather_files = _load(
 
 
 @pytest.fixture
-def launcher(sdk_environment: object, gateway_stub: GatewayStub) -> Iterator[GatewayWire]:
-    """The gateway as the launching agent sees it: a listener on port 0 and the SDK client that
-    dials it, with the process pinned to an agent (the launcher the watchers wake). The SDK
-    makes its bounded same-key attempts without waiting between them."""
-    with GatewayWire.open(gateway_stub, retries=_SDK_ATTEMPTS) as wire:
-        pin_agent(_LAUNCHER, clients=wire.context.clients)
-        yield wire
-
-
-def _accept_messages(wire: GatewayWire, agent_id: int = _LAUNCHER) -> None:
-    wire.stub.reply("POST", f"/api/agents/{agent_id}/messages", {"status": "enqueued"}, status=201)
-
-
-def _refuse_messages(wire: GatewayWire, agent_id: int = _LAUNCHER) -> None:
-    wire.stub.reply("POST", f"/api/agents/{agent_id}/messages", {}, status=503)
+def launcher(sdk_environment: object) -> Iterator[HostSDKStub]:
+    """The host as the launching agent sees it: a listener on a Unix socket that accepts every
+    send, with the process pinned to an agent (the launcher the watchers wake)."""
+    pin_agent(_LAUNCHER)
+    with bound_host(_accept) as host:
+        yield host
 
 
 # meiva:note
-# The watcher added no retry of its own: every request the gateway saw carries the one key of the SDK's single bounded send (its configured attempts, no more).
-def _assert_one_logical_send_that_was_refused(wire: GatewayWire) -> None:
-    assert len(wire.sent) == _SDK_ATTEMPTS
-    assert len({sent.headers["idempotency-key"] for sent in wire.sent}) == 1
+# `meiva.self.AGENT_ID` asks the host who the caller is; the launcher's alias is 42.
+def _identity() -> CallerIdentity:
+    return CallerIdentity(agent=_LAUNCHER_UUID, workspace=Path("/workspace"), alias=_LAUNCHER)
 
 
-def test_watch_idle_sends_the_reminder_once(launcher: GatewayWire) -> None:
-    """The idle reminder reaches the launching agent with one send."""
-    _accept_messages(launcher)
+def _accept(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
+    if isinstance(request, IdentifyCaller):
+        return _identity()
+    assert isinstance(request, SendToAgent)
+    return SendAccepted()
 
+
+def _refuse(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
+    if isinstance(request, IdentifyCaller):
+        return _identity()
+    assert isinstance(request, SendToAgent)
+    return HostSDKRefusal(reason="unavailable")
+
+
+@pytest.fixture
+def refusing_launcher(sdk_environment: object) -> Iterator[HostSDKStub]:
+    pin_agent(_LAUNCHER)
+    with bound_host(_refuse) as host:
+        yield host
+
+
+def _one_send_to_the_launcher(host: HostSDKStub) -> SendToAgent:
+    [sent] = [request for request in host.requests if isinstance(request, SendToAgent)]
+    assert sent.target == _LAUNCHER  # meiva.self.AGENT_ID — the launching agent
+    assert sent.operation_key
+    return sent
+
+
+def test_watch_idle_sends_the_reminder_once(launcher: HostSDKStub) -> None:
+    """The idle reminder reaches the launching agent with one keyed send."""
     watch_idle._notify(7)
 
-    [sent] = launcher.sent
-    assert sent.path == _LAUNCHER_MESSAGES  # meiva.self.AGENT_ID — the launching agent
-    assert "target agent 7 idled" in sent.body["content"]
+    sent = _one_send_to_the_launcher(launcher)
+    assert sent.operation_key == watch_idle.WAKE_OPERATION_KEY
+    assert "target agent 7 idled" in sent.content
 
 
 # meiva:note
-# A refused send is not a silent nothing and not a ten-minute retry loop: the watcher logs it and exits 2 after the single send.
+# A refused send is not a silent nothing and not a retry loop: the watcher logs it and exits 2 after the single send.
 def test_watch_idle_failed_send_exits_2_without_a_retry_window(
-    launcher: GatewayWire, capsys: pytest.CaptureFixture[str]
+    refusing_launcher: HostSDKStub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _refuse_messages(launcher)
-
     with pytest.raises(SystemExit) as excinfo:
         watch_idle._notify(7)
 
     assert excinfo.value.code == 2
-    _assert_one_logical_send_that_was_refused(launcher)
+    _ = _one_send_to_the_launcher(refusing_launcher)
     out = capsys.readouterr().out
     assert "wake delivery failed" in out
-    assert "503 Service Unavailable" in out
+    assert "refused the operation: unavailable" in out
 
 
 # meiva:note
@@ -115,29 +138,25 @@ def _checkpoint(tmp_path: Path) -> Any:
     return gather_files.Checkpoint(str(tmp_path), ("a.json", "b.json"), "", 0, _LAUNCHER)
 
 
-def test_gather_files_sends_the_checkpoint_once(launcher: GatewayWire, tmp_path: Path) -> None:
-    _accept_messages(launcher)
-
+def test_gather_files_sends_the_checkpoint_once(launcher: HostSDKStub, tmp_path: Path) -> None:
     gather_files.watch(_checkpoint(tmp_path), 0)
 
-    [sent] = launcher.sent
-    assert sent.path == _LAUNCHER_MESSAGES
-    assert "checkpoint reached" in sent.body["content"] and "(2/2)" in sent.body["content"]
+    sent = _one_send_to_the_launcher(launcher)
+    assert sent.operation_key == gather_files.WAKE_OPERATION_KEY
+    assert "checkpoint reached" in sent.content and "(2/2)" in sent.content
 
 
 def test_gather_files_failed_send_exits_2_without_a_retry_window(
-    launcher: GatewayWire, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    refusing_launcher: HostSDKStub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _refuse_messages(launcher)
-
     with pytest.raises(SystemExit) as excinfo:
         gather_files.watch(_checkpoint(tmp_path), 0)
 
     assert excinfo.value.code == 2
-    _assert_one_logical_send_that_was_refused(launcher)
+    _ = _one_send_to_the_launcher(refusing_launcher)
     out = capsys.readouterr().out
     assert "wake delivery failed" in out
-    assert "503 Service Unavailable" in out
+    assert "refused the operation: unavailable" in out
 
 
 # --------------------------------------------------------------------------- #

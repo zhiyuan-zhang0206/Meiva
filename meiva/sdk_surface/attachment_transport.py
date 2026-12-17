@@ -104,18 +104,33 @@ def register(path: str | Path, *, label: str | None, base: Path, user_home: Path
     record_media(process_context.get_state_update(), entry)
 
 
+# meiva:note
+# The environment that names this process's host sockets: the bound context's recorded launch
+# environment when it carries one (the exec child, an attachment, a test's context), else the
+# process's own, for a bare script that has bound nothing yet.
+def _sdk_environ() -> Mapping[str, str]:
+    bound = process_context.ambient_context()
+    if bound is not None and bound.environ is not None:
+        return bound.environ
+    return os.environ
+
+
 def node_host_client() -> HostSDKClient | None:
-    return host_sdk_client(os.environ)
+    return host_sdk_client(_sdk_environ())
 
 
 # meiva:note
 # The host SDK client an SDK call that exists only on a host needs; outside a host-launched
-# process there is no capability to reach, so the call fails before it does anything.
+# process there is no capability to reach, so the call fails before it does anything. A host
+# schedule process holds only the schedule socket, which serves the directory, schedule messages
+# and schedule reads: an agent-socket call from it is refused by name rather than dialled.
 def require_node_host_client(operation: str) -> HostSDKClient:
     client = node_host_client()
-    if client is None:
-        raise RuntimeError(f"{operation} requires an active node host SDK socket")
-    return client
+    if client is not None:
+        return client
+    if host_schedule_sdk_socket_from(_sdk_environ()) is not None:
+        raise RuntimeError(f"{operation} is not available to host schedule processes")
+    raise RuntimeError(f"{operation} requires an active node host SDK socket")
 
 
 def host_process_environ() -> Mapping[str, str]:
@@ -123,7 +138,7 @@ def host_process_environ() -> Mapping[str, str]:
 
 
 def node_schedule_client() -> HostSDKClient | None:
-    configured = host_schedule_sdk_socket_from(os.environ)
+    configured = host_schedule_sdk_socket_from(_sdk_environ())
     if configured is None:
         return None
     if not configured:

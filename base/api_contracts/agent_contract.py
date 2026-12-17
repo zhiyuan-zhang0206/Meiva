@@ -401,21 +401,6 @@ class HarnessNotLaunchable(MeivaAgentError):  # noqa: N818
     http_status = 400
 
 
-class GatewayUnavailable(Exception):  # noqa: N818 — state description, no Error suffix, same style as AgentNotFound
-    """SDK-only: gateway HTTP unreachable (connect / read / pool /
-    write timeout, connection refused, DNS failure, protocol error,
-    etc.).
-
-    Meiva is localhost-only; gateway is a hard dependency of the agent
-    gateway and must be up before spawn / resurrect /
-    send_message. This does not go into
-    `EXCEPTION_BY_REASON` — it never appears in a gateway response
-    body (the response never arrives). SDK `gateway_client` raises
-    this to the caller on the `httpx.TransportError` family (general
-    network-layer failure); the agent decides whether to retry / exit.
-    """
-
-
 class MachineNotRegistered(MeivaAgentError):  # noqa: N818 — state description, same style as AgentNotFound
     """During cross-machine spawn the target machine has not registered
     itself yet, or the machine name is misspelled.
@@ -484,12 +469,8 @@ class CrossMachineGatewayUnavailable(MeivaAgentError):  # noqa: N818
     machine's runner did not pick up the row within the timeout, or the
     target machine reported an unrecognized failure.
 
-    Pairs with `GatewayUnavailable` (SDK -> gateway HTTP unreachable);
-    this one is wire-encoded because the gateway is still
-    alive and can return a normal response to the SDK. The SDK reconstructs
-    this exception for the caller, clearly distinguishing from "the
-    gateway itself is unreachable" (one cluster node down vs the entire
-    gateway down).
+    It is wire-encoded: the gateway is alive and returns a normal response
+    naming the unreachable machine.
     """
 
     reason = ErrorReason.CROSS_MACHINE_GATEWAY_UNAVAILABLE

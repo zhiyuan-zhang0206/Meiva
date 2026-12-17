@@ -58,15 +58,12 @@ from .interactions.questions import HostQuestions
 from .sdk.host_sdk import HostSDKServer
 
 _log = logging.getLogger(__name__)
-_DISCONNECTED_GATEWAY = "http://127.0.0.1:1"
-_UNAVAILABLE_SDK = ("files", "mcps", "schedules", "ui.publish", "understand")
+_UNAVAILABLE_SDK = ("files", "mcps", "schedules", "understand")
 _LEGACY_SDK = (
-    "agents.send_system_note",
     "agents.spawn",
     "agents.spawn_impl",
     "self.attach",
     "self.compact",
-    "self.set_label",
 )
 
 
@@ -179,7 +176,7 @@ class NativeGraph:
             ),
             catalog=self.catalog,
             identity=AgentIdentity(self.thread_id, owns_loop=True),
-            clients=ClientSet(gateway_url=_DISCONNECTED_GATEWAY),
+            clients=ClientSet(),
             meiva_home=home,
             user_home=home,
             environ=self.parent.environ,
@@ -317,7 +314,6 @@ def native_graphs(
     environment = {
         **environ,
         "MEIVA_MACHINE_NAME": config.node,
-        "MEIVA_GATEWAY_URL": _DISCONNECTED_GATEWAY,
         "MEIVA_TIMEZONE": "UTC",
     }
     # meiva:note

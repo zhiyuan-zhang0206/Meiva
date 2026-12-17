@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import Field, field_validator
 from pydantic_settings import NoDecode
 
-from base.api_contracts.user_delivery import UserDeliveryMode
+from base.api_contracts.user_delivery import RETIRED_SDK_DELIVERY, UserDeliveryMode
 from base.config.base import EnvSettings
 
 
@@ -18,8 +18,8 @@ class AgentPromptSettings(EnvSettings):
         alias="MEIVA_USER_DELIVERY_MODE",
         description=(
             "User delivery protocol: naive displays ordinary assistant text; prefix requires "
-            "an explicit display/Details prefix; sdk delivers through meiva.ui.publish and meiva.ui.ask. "
-            "Publishing never ends the agent turn. Details remain expandable by the user."
+            "an explicit display/Details prefix. Details remain expandable by the user. "
+            "sdk is retired and refused."
         ),
         json_schema_extra={
             "capability": "common",
@@ -508,6 +508,13 @@ class AgentPromptSettings(EnvSettings):
             ),
         },
     )
+
+    @field_validator("user_delivery_mode")
+    @classmethod
+    def _refuse_retired_sdk_delivery(cls, v: UserDeliveryMode) -> UserDeliveryMode:
+        if v is UserDeliveryMode.SDK:
+            raise ValueError(RETIRED_SDK_DELIVERY)
+        return v
 
     @field_validator(
         "sdk_disable",

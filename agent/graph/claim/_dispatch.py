@@ -51,7 +51,6 @@ from base.agents.messages.lifecycle_text import (
     fast_acknowledgement_note,
     restart_accepted_text,
 )
-from base.agents.messages.reply_intent import delivery_disabled_entries
 from base.events.live.projection import CompactionMode, CompactionStatus
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
@@ -360,10 +359,7 @@ async def _handle_fork(
 
         note = fork_tail_skills_note(
             [s for s in tail_skills if isinstance(s, str)],
-            (
-                *slices.prompt.sdk_disable,
-                *delivery_disabled_entries(slices.prompt.user_delivery_mode),
-            ),
+            slices.prompt.sdk_disable,
             home=ctx.require_meiva_home(),
             environ=ctx.require_environ(),
             created_at=now,

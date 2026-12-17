@@ -9,7 +9,7 @@
 #
 # The wake is sent once; the SDK's own bounded retries are the only retry. If
 # the send still fails the watcher logs the error and exits 2, so the launcher
-# gets an exit notice and re-launches; a wake that lands in a gateway / agent
+# gets an exit notice and re-launches; a wake that lands in a host / agent
 # restart window is not redelivered.
 #
 # The condition comes from the placeholders below:
@@ -39,6 +39,7 @@
 # there is no lost event to prevent by launching before an uncertain spawn.
 
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,6 +51,11 @@ EXPECTED_FILES: list[str] = []  # e.g. ["flights.json", "hotels.json"]
 MATCH_GLOB = ""  # e.g. "w5_feedback_*.json" — instead of naming the files
 REQUIRED_COUNT = 0  # 0 = all of EXPECTED_FILES; K > 0 = wake at K of them
 ORCHESTRATOR_ID = 0  # the agent to wake at this checkpoint
+
+# meiva:note
+# The host refuses a message without an operation key; one key per launch keeps the single
+# wake idempotent across the SDK's own retries.
+WAKE_OPERATION_KEY = f"gather-wake-{uuid.uuid4()}"
 
 
 # meiva:note
@@ -93,7 +99,7 @@ def wake_message(checkpoint: Checkpoint, ready: list[str], need: int) -> str:
 def _wake(orchestrator_id: int, message: str) -> None:
     """Deliver the checkpoint wake once; a failed send logs and exits 2."""
     try:
-        meiva.agents.send_message(orchestrator_id, message)
+        meiva.agents.send_message(orchestrator_id, message, operation_key=WAKE_OPERATION_KEY)
     except Exception as exc:  # a lost wake must surface as an exit notice
         print(f"wake delivery failed: {exc!r}", flush=True)
         raise SystemExit(2) from None

@@ -42,9 +42,9 @@ def module_hides_from_parent() -> None:
 def attribute_keeps_module() -> None:
     assert hasattr(meiva, "self"), "meiva.self module should remain"
     assert hasattr(meiva.self, "compact"), "compact should remain"
-    assert not hasattr(meiva.self, "set_label"), "set_label should be gone"
+    assert not hasattr(meiva.self, "attach"), "attach should be gone"
     try:
-        _ = meiva.self.set_label
+        _ = meiva.self.attach
     except AttributeError:
         print("ok")
 
@@ -69,7 +69,7 @@ def nested_module_sentinel() -> None:
 def multiple_disables() -> None:
     assert not hasattr(meiva, "schedules")
     assert not hasattr(meiva, "agents")
-    assert not hasattr(meiva.self, "set_label")
+    assert not hasattr(meiva.self, "attach")
     assert hasattr(meiva, "shell"), "shell not in disable list, should remain"
     print("ok")
 
@@ -118,11 +118,11 @@ def apply_is_cumulative() -> None:
 def apply_dotted_cumulative() -> None:
     from meiva.sdk_surface.sdk_disable import apply_sdk_disable
 
-    # The env baseline disabled self.set_label at install time.
-    assert not hasattr(meiva.self, "set_label")
+    # The env baseline disabled self.attach at install time.
+    assert not hasattr(meiva.self, "attach")
     assert hasattr(meiva.self, "compact"), "compact should remain"
     apply_sdk_disable(["self.compact"])
-    assert not hasattr(meiva.self, "set_label"), "set_label still gone"
+    assert not hasattr(meiva.self, "attach"), "attach still gone"
     assert not hasattr(meiva.self, "compact"), "compact now gone too"
     print("ok")
 

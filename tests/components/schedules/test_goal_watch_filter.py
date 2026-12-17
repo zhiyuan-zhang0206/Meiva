@@ -1,24 +1,36 @@
 from __future__ import annotations
 
 import importlib.util
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 from pathlib import Path
 from types import ModuleType
+from uuid import UUID
 
 import pytest
 
+from base.agents.context import MeivaContext
+from base.agents.context.identity import AgentIdentity
+from base.agents.incarnation.host_sdk import (
+    AgentStatusRead,
+    CallerIdentity,
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+    IdentifyCaller,
+    ReadAgentStatus,
+    SendAccepted,
+    SendToAgent,
+)
+from base.agents.incarnation.tests.host_sdk_stub import HostSDKStub, host_sdk_stub
 from meiva.sdk_surface import process_context
-from meiva.tests.fixtures.gateway_wire import (
-    GatewayStub,
-    GatewayWire,
-    Reply,
-)
-from meiva.tests.fixtures.gateway_wire import (
-    gateway_stub as gateway_stub,
-)
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SNIPPET_PATH = "meiva_builtins/skills/coordination/meiva-goal/scripts/watch_idle.py"
+
+type Answer = HostSDKResult | HostSDKRefusal
+
+_LAUNCHER = UUID("0190a5b8-0000-7000-8000-000000000007")
 
 
 def _load_snippet() -> ModuleType:
@@ -29,50 +41,68 @@ def _load_snippet() -> ModuleType:
     return module
 
 
+# meiva:note
+# The watcher runs in the launching agent's background shell, so it reaches the host through
+# that agent's SDK socket: status reads answer in the order a test scripts them, and the wake is
+# accepted.
+def _host(statuses: list[Answer]) -> Callable[[HostSDKRequest], Answer]:
+    def answer(request: HostSDKRequest) -> Answer:
+        if isinstance(request, ReadAgentStatus) and statuses:
+            return statuses.pop(0)
+        if isinstance(request, IdentifyCaller):
+            return CallerIdentity(agent=_LAUNCHER, workspace=Path("/workspace"), alias=7)
+        if isinstance(request, SendToAgent):
+            return SendAccepted()
+        return HostSDKRefusal(reason="invalid_request")
+
+    return answer
+
+
 @pytest.fixture
-def watcher_wire(gateway_stub: GatewayStub) -> Iterator[GatewayStub]:
+def bound_watcher() -> Iterator[Callable[[list[Answer]], HostSDKStub]]:
     previous = process_context.bound_context()
-    with GatewayWire.open(gateway_stub, agent_id=7, retries=1) as opened:
-        process_context.bind_context(opened.context)
-        try:
-            yield gateway_stub
-        finally:
-            if previous is None:
-                process_context.unbind_context()
-            else:
-                process_context.bind_context(previous)
+    stack = ExitStack()
+
+    def bind(statuses: list[Answer]) -> HostSDKStub:
+        stub = stack.enter_context(host_sdk_stub(_host(statuses)))
+        process_context.bind_context(
+            MeivaContext(identity=AgentIdentity(agent_id=7, owns_loop=False), environ=stub.environ)
+        )
+        return stub
+
+    try:
+        with stack:
+            yield bind
+    finally:
+        if previous is None:
+            process_context.unbind_context()
+        else:
+            process_context.bind_context(previous)
 
 
-def test_an_already_idle_target_wakes_on_the_first_read(watcher_wire: GatewayStub) -> None:
-    module = _load_snippet()
-    watcher_wire.reply("GET", "/api/agents/42", {"status": "idling"})
-    watcher_wire.reply("POST", "/api/agents/7/messages", {"status": "accepted"})
-    vars(module)["watch"](42, interval_s=0)
-    assert [(r.method, r.path) for r in watcher_wire.received] == [
-        ("GET", "/api/agents/42"),
-        ("POST", "/api/agents/7/messages"),
-    ]
-
-
-def test_watch_reads_status_until_idle_through_a_gateway_restart(
-    watcher_wire: GatewayStub,
+def test_an_already_idle_target_wakes_on_the_first_read(
+    bound_watcher: Callable[[list[Answer]], HostSDKStub],
 ) -> None:
-    module = _load_snippet()
-    watcher_wire.reply_in_turn(
-        "GET",
-        "/api/agents/42",
+    host = bound_watcher([AgentStatusRead(status="idling")])
+    vars(_load_snippet())["watch"](42, interval_s=0)
+    [read, _identity, wake] = host.requests
+    assert read == ReadAgentStatus(target=42)
+    assert isinstance(wake, SendToAgent)
+    assert wake.target == 7
+
+
+def test_watch_reads_status_until_idle_through_a_host_refusal(
+    bound_watcher: Callable[[list[Answer]], HostSDKStub],
+) -> None:
+    host = bound_watcher(
         [
-            Reply(503, {"detail": "gateway restarting"}),
-            Reply(200, {"status": "running"}),
-            Reply(200, {"status": "idling"}),
-        ],
+            HostSDKRefusal(reason="unavailable"),
+            AgentStatusRead(status="running"),
+            AgentStatusRead(status="idling"),
+        ]
     )
-    watcher_wire.reply("POST", "/api/agents/7/messages", {"status": "accepted"})
-    vars(module)["watch"](42, interval_s=0)
-    assert [(r.method, r.path) for r in watcher_wire.received] == [
-        ("GET", "/api/agents/42"),
-        ("GET", "/api/agents/42"),
-        ("GET", "/api/agents/42"),
-        ("POST", "/api/agents/7/messages"),
-    ]
-    assert "target an agent idled" in watcher_wire.received[-1].body["content"]
+    vars(_load_snippet())["watch"](42, interval_s=0)
+    *reads, _identity, wake = host.requests
+    assert reads == [ReadAgentStatus(target=42)] * 3
+    assert isinstance(wake, SendToAgent)
+    assert "target an agent idled" in wake.content

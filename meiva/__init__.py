@@ -350,21 +350,11 @@ def _current_help_profile() -> _ModelHelpProfile:
     except RuntimeError:
         catalog = None
         model_setting = None
-    user_delivery_mode: str | None
-    if context.agent is not None:
-        user_delivery_mode = context.agent.prompt.user_delivery_mode
-    else:
-        try:
-            raw_mode = sdk_settings.agent_setting("user_delivery_mode")
-            user_delivery_mode = raw_mode if isinstance(raw_mode, str) else None
-        except RuntimeError:
-            user_delivery_mode = None
     return _ModelHelpProfile.for_process(
         harness=context.harness,
         external_attach=external_attach,
         model_setting=model_setting,
         catalog=catalog,
-        user_delivery_mode=user_delivery_mode,
     )
 
 

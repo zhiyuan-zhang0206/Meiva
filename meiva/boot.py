@@ -25,12 +25,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import assert_never
 
+import httpx
+
 from base.agents.context import MeivaContext, deferred_event_bus
-from base.agents.context.clients import (
-    ClientSet,
-    GatewayHandle,
-)
-from base.agents.context.gateway_client.transport import GatewayTransportInputs
+from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.external_caller import external_caller
 from base.agents.sdk import call_policy
@@ -79,8 +77,7 @@ def gateway_endpoint(config: ConfigBoot) -> Callable[[], str]:
     return endpoint
 
 
-def _gateway(url: str, *, config: ConfigBoot) -> GatewayHandle:
-    import httpx
+def _gateway(url: str, *, config: ConfigBoot) -> httpx.Client:
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
     from base.cluster.machine import gateway_bearer
@@ -123,7 +120,7 @@ def process_clients(
     *,
     config: ConfigBoot,
     machine: MachineIdentityReader,
-    gateway_url: str | Callable[[], str],
+    gateway_url: str | Callable[[], str] | None,
     home: Path | None = None,
     rng: random.SystemRandom | None = None,
 ) -> ClientSet:
@@ -156,14 +153,7 @@ def process_clients(
         gateway_url=gateway_url,
         pipeline_factory=pipeline,
         gateway=lambda url: _gateway(url, config=config),
-        factories={
-            McpClients: mcp_clients,
-            GatewayTransportInputs: lambda: GatewayTransportInputs(
-                max_retries_reader=lambda: config.view.gateway.gateway_client_max_retries,
-                retry_delay_reader=lambda: config.view.gateway.gateway_client_retry_delay_seconds,
-                memory_deadline_reader=lambda: config.view.services.memory_search_deadline_seconds,
-            ),
-        },
+        factories={McpClients: mcp_clients},
     )
 
 
@@ -200,8 +190,8 @@ def context_from_description(
     original_incarnation: RuntimeIncarnation | None = None,
 ) -> MeivaContext:
     gateway_url = description["gateway_url"]
-    if not isinstance(gateway_url, str):
-        raise TypeError(f"context description gateway_url must be a str: {gateway_url!r}")
+    if gateway_url is not None and not isinstance(gateway_url, str):
+        raise TypeError(f"context description gateway_url must be a str or None: {gateway_url!r}")
     machine = ConfiguredMachineIdentity(config)
     return MeivaContext.from_description(
         description,

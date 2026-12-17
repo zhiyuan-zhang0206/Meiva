@@ -35,32 +35,6 @@ class GatewaySettings(EnvSettings):
         },
     )
 
-    gateway_client_max_retries: int = Field(
-        title="Gateway request retries",
-        default=3,
-        alias="MEIVA_GATEWAY_MAX_RETRIES",
-        description="SDK -> Gateway transient-failure retry count (transport errors + HTTP 429/5xx, idempotent requests only). Gateway cold start is ~0.6s; 3 retries are sufficient.",
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    gateway_client_retry_delay_seconds: float = Field(
-        title="Gateway request initial retry delay (seconds)",
-        default=1.0,
-        alias="MEIVA_GATEWAY_RETRY_DELAY_SECONDS",
-        description="SDK -> Gateway HTTP retry base interval (seconds); each retry doubles it (bounded exponential backoff, 8s cap) plus a per-agent jitter offset.",
-        json_schema_extra={
-            "restart_required": "agent",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     gateway_client_http_timeout_seconds: float = Field(
         title="Gateway request timeout (seconds)",
         default=20.0,

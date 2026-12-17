@@ -1,4 +1,0 @@
-exports = ["retry.py"]
-
-[purity]
-"." = "strict"

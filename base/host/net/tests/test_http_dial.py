@@ -123,8 +123,8 @@ class TestHostnameTargetsUseStandardResolution:
 
 class TestExceptionMapping:
     """Errors from the pinned path must surface as the same httpx exception
-    types the stock backend raises — existing callers (base/host/env/bootstrap.py,
-    meiva/gateway_client/__init__.py) catch httpx.ConnectError / httpx.ConnectTimeout /
+    types the stock backend raises — existing callers (base/host/env/bootstrap.py)
+    catch httpx.ConnectError / httpx.ConnectTimeout /
     httpx.TransportError specifically, not raw httpcore/socket errors."""
 
     def test_connection_refused_raises_httpx_connect_error(self) -> None:

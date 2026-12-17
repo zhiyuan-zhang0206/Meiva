@@ -128,7 +128,7 @@ class SpawnAgentRequest(BaseModel):
     machine: str | None = Field(default=None, min_length=1, max_length=64)
     config: dict[str, object] | None = Field(default=None)
     # Optional initial label (spawner-assigned role). Stored sticky so the
-    # labeler does not overwrite it; the agent can change it via meiva.self.set_label.
+    # labeler does not overwrite it.
     label: str | None = Field(default=None, max_length=64)
     # meiva:note
     # `config` may name the runtime loop the agent is born on as `config["harness"]`, beside the

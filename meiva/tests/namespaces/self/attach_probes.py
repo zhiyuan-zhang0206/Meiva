@@ -29,7 +29,6 @@ def main() -> None:
         operation = sys.argv[3]
         calls = {
             "ask": lambda: meiva.ui.ask([{"title": "Isolated invalid-session probe"}]),
-            "publish": lambda: meiva.ui.publish("Isolated invalid-session probe"),
             "close": lambda: meiva.ui.close_question(1),
         }
         attempt("ui_first", calls[operation])
