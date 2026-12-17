@@ -1,11 +1,7 @@
 from __future__ import annotations
 
 import ast
-import inspect
 from pathlib import Path
-from uuid import uuid4
-
-import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _SYSTEM_NOTE_WRITER_DIRS = ("agent", "meiva_builtins", "demos")
@@ -56,23 +52,3 @@ def test_system_note_writers_use_notetag_values() -> None:
                 f"{path.relative_to(_REPO_ROOT)}:{node.lineno} must pass tag=NoteTag.<member> "
                 "or the validated inbound NoteTag helper"
             )
-
-
-def test_send_system_note_requires_a_tag() -> None:
-    from meiva.agents import send_system_note
-
-    default = inspect.signature(send_system_note).parameters["tag"].default
-    assert default is inspect.Parameter.empty
-
-
-def test_send_system_note_rejects_unknown_notetag_before_gateway() -> None:
-    from meiva.agents import peers
-
-    with pytest.raises(ValueError) as exc_info:
-        peers.validate_system_note(
-            7,
-            "note",
-            tag="unrecognized",
-            idempotency_key=str(uuid4()),
-        )
-    assert "lifecycle_fork" in str(exc_info.value)

@@ -10,16 +10,20 @@ import pytest
 import meiva
 import meiva.agents
 from agent.preparation.prompt.system_prompt import build_system_prompt
+from base.agents.incarnation.host_sdk import (
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+    SpawnAccepted,
+    SpawnAgent,
+)
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home
 from meiva.sdk_surface.installation import installed
-from meiva.tests.fixtures.gateway_wire import GatewayWire
-from meiva.tests.fixtures.gateway_wire import gateway_stub as gateway_stub
-from meiva.tests.fixtures.gateway_wire import wire as wire
-from meiva.tests.fixtures.pin_agent import pin_agent
+from meiva.tests.fixtures.host_sdk import bound_host
 from meiva_builtins.plugins.meiva_fleet.tests.registry_support import (
     fleet_registry,
     installed_fleet_surface,
@@ -202,47 +206,45 @@ def test_plugin_keeps_core_ask_without_legacy_notice_members(load_activity_plugi
     assert not {"notify", "edit_notice", "dismiss_notice"}.intersection(meiva.ui.__all_for_meiva__)
 
 
-def test_fleet_spawn_uses_internal_creation_uid(
-    load_activity_plugin: None, wire: GatewayWire
-) -> None:
-    wire.stub.reply("POST", "/api/keyed/v1/agents", {"id": 42})
-    pin_agent(7, clients=wire.context.clients)
-    assert (
-        meiva.agents.spawn(
-            config_overlay={
-                "harness": "codex",
-                "llm_model": "gpt-6.2-sol",
-                "reasoning_effort": "medium",
-            },
-            prompt="one goal",
+def _spawned(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
+    assert isinstance(request, SpawnAgent)
+    return SpawnAccepted(alias=42)
+
+
+def test_fleet_spawn_reaches_the_host_with_its_child_profile(load_activity_plugin: None) -> None:
+    with bound_host(_spawned) as host:
+        assert (
+            meiva.agents.spawn(
+                config_overlay={
+                    "harness": "codex",
+                    "llm_model": "gpt-6.2-sol",
+                    "reasoning_effort": "medium",
+                },
+                prompt="one goal",
+                operation_key="spawn-1",
+            )
+            == 42
         )
-        == 42
+    [sent] = host.requests
+    assert isinstance(sent, SpawnAgent)
+    assert (sent.operation_key, sent.model, sent.reasoning_effort, sent.label) == (
+        "spawn-1",
+        "gpt-6.2-sol",
+        "medium",
+        None,
     )
-    [sent] = wire.sent
-    assert sent.headers["idempotency-key"]
-    assert "label" not in sent.body
     assert "idempotency_key" not in inspect.signature(meiva.agents.spawn).parameters
 
 
-def test_fleet_spawn_forwards_keyed_fork_without_mode_flag(
-    load_activity_plugin: None, wire: GatewayWire
-) -> None:
-    wire.stub.reply("POST", "/api/keyed/v1/agents", {"id": 42})
-    pin_agent(7, clients=wire.context.clients)
-    assert (
-        meiva.agents.spawn(
-            fork_from=1,
-        )
-        == 42
-    )
-    [sent] = wire.sent
-    assert sent.body["fork_from"] == 1
-    assert sent.headers["idempotency-key"]
-    assert "require_idempotency" not in inspect.signature(meiva.agents.spawn).parameters
-    obsolete: dict[str, Any] = {"require_idempotency": True}
-    with pytest.raises(TypeError, match="require_idempotency"):
-        meiva.agents.spawn(**obsolete)
-    assert len(wire.sent) == 1
+def test_fleet_spawn_refuses_a_fork_and_obsolete_keywords(load_activity_plugin: None) -> None:
+    with bound_host(_spawned) as host:
+        with pytest.raises(ValueError, match="fresh Agent"):
+            meiva.agents.spawn(fork_from=1, config_overlay={"llm_model": "gpt-6.2-sol"})
+        assert "require_idempotency" not in inspect.signature(meiva.agents.spawn).parameters
+        obsolete: dict[str, Any] = {"require_idempotency": True}
+        with pytest.raises(TypeError, match="require_idempotency"):
+            meiva.agents.spawn(**obsolete)
+    assert host.requests == []
 
 
 def test_fleet_declares_compact_preparation_in_its_manifest() -> None:

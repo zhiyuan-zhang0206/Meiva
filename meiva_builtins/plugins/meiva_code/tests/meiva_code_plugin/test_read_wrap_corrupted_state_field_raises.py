@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import inspect
 import json
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +29,6 @@ from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import PluginContributions, SdkNamespace, SdkWrap
 from base.paths import meiva_home
 from meiva.sdk_surface import install, process_context
-from meiva.tests.fixtures.gateway_wire import GatewayStub
-from meiva.tests.fixtures.gateway_wire import gateway_stub as gateway_stub
 from meiva.tests.fixtures.scripted_chat_model import Script
 from meiva_builtins.plugins.meiva_code.tests.surface_support import (
     authority_with,
@@ -338,38 +339,65 @@ def _wire_model(ctx: BuildContext, *, endpoint: str, client: httpx.Client) -> Ba
     )
 
 
-def test_understand_wrap_forwards_effort(
-    gateway_stub: GatewayStub, model_catalog: ModelCatalog, config_authority: ConfigAuthority
-):
-    gateway_stub.reply(
-        "POST",
-        "/v1/responses",
+_RESPONSE = {
+    "id": "resp_effort",
+    "object": "response",
+    "created_at": 1,
+    "status": "completed",
+    "model": "gpt-6-sol",
+    "service_tier": "default",
+    "error": None,
+    "output": [
         {
-            "id": "resp_effort",
-            "object": "response",
-            "created_at": 1,
+            "id": "msg_1",
+            "type": "message",
             "status": "completed",
-            "model": "gpt-6-sol",
-            "service_tier": "default",
-            "error": None,
-            "output": [
-                {
-                    "id": "msg_1",
-                    "type": "message",
-                    "status": "completed",
-                    "role": "assistant",
-                    "content": [
-                        {"type": "output_text", "text": "ok", "annotations": list[object]()}
-                    ],
-                }
-            ],
-            "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
-        },
-    )
-    with httpx.Client(trust_env=False) as client:
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "ok", "annotations": list[object]()}],
+        }
+    ],
+    "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+}
+
+
+# meiva:note
+# A Responses endpoint on a loopback port: every POST is recorded as its parsed JSON body and
+# answered with one completed response.
+@contextmanager
+def _responses_endpoint() -> Generator[tuple[str, list[Any]]]:
+    received: list[Any] = []
+
+    class _Reply(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers["Content-Length"])
+            received.append(json.loads(self.rfile.read(length)))
+            body = json.dumps(_RESPONSE).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            _ = self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            del format, args
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), _Reply) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_address[1]}/v1", received
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_understand_wrap_forwards_effort(
+    model_catalog: ModelCatalog, config_authority: ConfigAuthority
+):
+    with _responses_endpoint() as (endpoint, received), httpx.Client(trust_env=False) as client:
         binding = replace(
             model_catalog.bindings["gpt-"],
-            build=partial(_wire_model, endpoint=gateway_stub.url + "/v1", client=client),
+            build=partial(_wire_model, endpoint=endpoint, client=client),
         )
         catalog = replace(model_catalog, bindings={**model_catalog.bindings, "gpt-": binding})
         authority = authority_with(
@@ -380,7 +408,7 @@ def test_understand_wrap_forwards_effort(
         targets: list[dict[str, str | list[str]]] = [{"prompt": "p", "text": "t"}]
         assert meiva.understand(targets) == ["ok"]
         assert meiva.understand(targets, effort="low") == ["ok"]
-    assert [request.body["reasoning"]["effort"] for request in gateway_stub.received] == [
+    assert [request["reasoning"]["effort"] for request in received] == [
         "max",
         "low",
     ]

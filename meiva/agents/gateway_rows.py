@@ -1,9 +1,9 @@
 # meiva:note
-# Gateway JSON -> SDK types: the one place that turns a reply row into an
-# public `AgentRow` type. The gateway client
-# answers `dict[str, object]`, so every field arrives here as `object`; these
-# readers decide what a row may contain, and a wrong-typed field raises with
-# its name instead of flowing on as a wrong-typed value.
+# Directory JSON -> SDK types: the one place that turns a host directory row into
+# the public `AgentRow` type. The row arrives as `dict[str, object]`, so every
+# field arrives here as `object`; these readers decide what a row may contain,
+# and a wrong-typed field raises with its name instead of flowing on as a
+# wrong-typed value.
 # meiva:link meiva/agents/docs/agents.md
 
 from __future__ import annotations
@@ -14,13 +14,11 @@ from datetime import datetime
 from typing import Literal, assert_never
 
 from base.api_contracts.agent_contract import AgentStatus
-from base.host.boundary.json_values import is_object_dict, is_object_list
 from meiva.agents import row_text
 
 __all_for_meiva__ = [
     "AgentDirectoryPage",
     "AgentRow",
-    "object_rows",
     "row_from_dict",
 ]
 
@@ -88,12 +86,6 @@ def integer(value: object, name: str) -> int:
     return value
 
 
-def optional_integer(value: object, name: str) -> int | None:
-    if value is None:
-        return None
-    return integer(value, name)
-
-
 def boolean(value: object, name: str) -> bool:
     if not isinstance(value, bool):
         raise TypeError(f"{name} must be a boolean, got {type(value).__name__}")
@@ -112,18 +104,6 @@ def agent_status(value: object) -> Literal["running", "idling"]:
         case AgentStatus.IDLING:
             return "idling"
     assert_never(status)
-
-
-def object_rows(value: object, name: str) -> list[Mapping[str, object]]:
-    """A JSON array of objects; one wrong entry refuses the whole row list."""
-    if not is_object_list(value):
-        raise TypeError(f"{name} must be a list, got {type(value).__name__}")
-    rows: list[Mapping[str, object]] = []
-    for index, row in enumerate(value):
-        if not is_object_dict(row):
-            raise TypeError(f"{name}[{index}] must be an object, got {type(row).__name__}")
-        rows.append(row)
-    return rows
 
 
 def row_from_dict(data: Mapping[str, object]) -> AgentRow:

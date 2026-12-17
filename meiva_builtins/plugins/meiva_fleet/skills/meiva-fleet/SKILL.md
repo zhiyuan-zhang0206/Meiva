@@ -128,8 +128,8 @@ a valid line in a brief — but the default is silence between milestones.
 
 Use Ask for questions only the user can answer, in live and asynchronous
 conversations. Deliver qualifying information once through the configured
-publish/text protocol. Required process narration stays in Details in prefix
-mode and unpublished in SDK mode; naive text delivery has no hidden-text prefix.
+text protocol. Required process narration stays in Details in prefix mode;
+naive text delivery has no hidden-text prefix.
 
 ## Artifacts: File + Message, Never Shared Mutable State
 

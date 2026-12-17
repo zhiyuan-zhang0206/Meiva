@@ -35,4 +35,4 @@
 
 ## Notes
 
-- `GatewayUnavailable` represents a transport failure raised by the SDK. Wire errors are indexed by `EXCEPTION_BY_REASON`.
+- Wire errors are indexed by `EXCEPTION_BY_REASON`.

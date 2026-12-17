@@ -26,7 +26,6 @@ __all_for_meiva__ = [
     "MachineSpec",
     "attach",
     "compact",
-    "set_label",
 ]
 
 # AGENT_ID is the agent-facing read of this process's identity. The canonical
@@ -130,23 +129,6 @@ def attach(path: str | Path, *, label: str | None = None) -> None:
         base=workspace_base_for(context),
         user_home=context.require_user_home(),
     )
-
-
-def set_label(text: str) -> None:
-    """Set your role label: a stable name for what you own, not a task summary.
-
-    Peers find you by this label with `meiva.agents.list_agents(query=...)`. The
-    label is stated in your own agent-ID context note whenever a context window
-    is established. Keep it stable (a role such as "health steward"; a task name
-    is a fair label for an ephemeral worker) and put current status in your
-    replies. A label you set is never replaced automatically; call again to
-    change it, or pass an empty string to clear it.
-    """
-    text = coerce_str(text, "text", allow_none=True)
-    from meiva import gateway_client
-    from meiva.sdk_surface import agent_identity
-
-    gateway_client.patch_label(agent_identity.require_agent_id(), text or "", source="self")
 
 
 def compact(summary: str) -> NoReturn:

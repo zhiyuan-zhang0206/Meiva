@@ -42,7 +42,7 @@ When the human is live, their attention anchors on one **primary surface**:
 
 - **Conversation stream**: direct rapid Q&A, alignment, or live triage in chat.
 - **Live visual or app surface**: a shared document, chart, presentation, app
-  preview, or context panel (`to_user.md` / `meiva.ui.publish()`).
+  preview, or context panel (`to_user.md`).
 - **Physical or multimodal output**: audio test tones on speakers, GUI actions,
   or hardware probes the human perceives directly.
 

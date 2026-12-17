@@ -55,7 +55,7 @@ Agent-to-agent and external-to-agent communication:
     secrets; always go through `meiva agents send` so provenance and idempotency
     contracts hold.
 
-Each agent can have a **label** (`meiva.self.set_label`) — a
+Each agent can have a **label** (`meiva.agents.spawn(..., label=...)`) — a
 human-readable role/name that persists once set; it is also stated in the
 agent's own agent-ID context note at each window establishment.
 

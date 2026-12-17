@@ -591,9 +591,6 @@ reportUnusedCallResult = "warning"
 # leaves that file, that is when reportAny is a global error.
 # BEGIN GENERATED pyright tests environments (scripts/codegen/gen_pyright_test_environments.py; edit nothing between the markers)
 [[tool.pyright.executionEnvironments]]
-root = "base/agents/context/gateway_client/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/agents/context/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1231,11 +1228,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "services/entrypoints"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva/gateway_client"
 reportAny = "error"
 reportExplicitAny = "error"
 

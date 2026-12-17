@@ -1,0 +1,2 @@
+[roots]
+"watch_idle.py" = { kinds = ["random"], why = "Reference watcher script mints one operation key per launch for its single wake" }

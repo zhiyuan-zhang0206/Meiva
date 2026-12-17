@@ -8,7 +8,7 @@
 #
 # The wake is sent once; the SDK's own bounded retries are the only retry. If
 # the send still fails the watcher logs the error and exits 2, so the launcher
-# gets an exit notice and re-launches; a wake that lands in a gateway / agent
+# gets an exit notice and re-launches; a wake that lands in a host / agent
 # restart window is not redelivered.
 #
 # Runtime notes:
@@ -21,6 +21,7 @@
 #   first read and no event-stream connection is needed.
 
 import time
+import uuid
 
 import meiva
 
@@ -34,13 +35,18 @@ TARGET_AGENT_ID = 0
 # check whether the goal is met.
 IDLE_STATUS = "idling"
 
+# meiva:note
+# The host refuses a message without an operation key; one key per launch keeps the single
+# wake idempotent across the SDK's own retries.
+WAKE_OPERATION_KEY = f"goal-idle-wake-{uuid.uuid4()}"
+
 
 def _notify(target_id: int) -> None:
     message = (
         f"target agent {target_id} idled -- inspect its recent output and judge it against the goal"
     )
     try:
-        meiva.agents.send_message(meiva.self.AGENT_ID, message)
+        meiva.agents.send_message(meiva.self.AGENT_ID, message, operation_key=WAKE_OPERATION_KEY)
     except Exception as exc:
         print(f"wake delivery failed: {exc!r}", flush=True)
         raise SystemExit(2) from None

@@ -9,4 +9,4 @@ exports = ["room.py"]
 "chatroom_wake.py" = "strict"
 
 [roots]
-"room.py" = { kinds = ["argv", "clock", "pid", "platform"], why = "Skill script entry: reads its command line, the clock, standard input and the host name once, and hands them to main() through World" }
+"room.py" = { kinds = ["argv", "clock", "pid", "platform", "random"], why = "Skill script entry: reads its command line, the clock, standard input and the host name once, and hands them to main() through World; its real-world send mints one operation key per wake" }

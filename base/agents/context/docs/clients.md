@@ -32,16 +32,9 @@ back to process settings.
 
 ## One owner per set
 
-`meiva.gateway_client.use_client` routes the SDK's gateway calls through a client the caller hands
-in — a FastAPI `TestClient` for an in-process gateway, or any `httpx.Client` — by binding a derived
-context for the block and restoring the previous binding afterwards. A caller on another thread
-keeps the client its own set answers. `use_client` never closes the derived sibling, so the client
-it hands in stays the caller's; closing a sibling would close whatever its builder returned.
-Because the sibling builds its gateway client from the shared endpoint, a parent set without a
-resolvable gateway endpoint cannot derive one; the block's builder still receives that endpoint and
-ignores it.
-
-A ClientSet closes every client it builds, the gateway client included; its constructors' builders are the only way a client enters it. A with_gateway sibling shares the endpoint and the other builders and builds no event pipeline; it closes the gateway client its builder returns, so use_client — which hands in a caller-owned client — never closes the sibling, and the caller keeps ownership of that client.
+A ClientSet closes every client it builds, the gateway client included; its constructors' builders
+are the only way a client enters it. A set built without a gateway endpoint refuses a gateway
+client instead of guessing one.
 
 ## The event bus
 

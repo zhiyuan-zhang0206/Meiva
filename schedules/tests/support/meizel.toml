@@ -1,1 +1,1 @@
-exports = ["gateway_directory.py"]
+exports = ["host_directory.py"]

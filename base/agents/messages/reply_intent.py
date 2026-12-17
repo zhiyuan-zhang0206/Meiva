@@ -114,20 +114,3 @@ def normalize_last_message_text(text: str) -> str:
     if not matched:
         return text
     return body if body.strip() else ""
-
-
-SDK_DELIVERY_RULE = (
-    "Deliver user-facing information through meiva.ui.publish(content, "
-    "suggestions=[...]). Suggestions are optional candidates "
-    "for the independent composer service. Ask questions with meiva.ui.ask([{...}, ...]), "
-    "a list of questions answered together by the user in one reply. Every question "
-    "has a user-editable Note. Publishing or asking never ends execution: continue "
-    "independent work. Ordinary assistant text, including final summaries, is folded "
-    "into Details which the user can expand. Before a natural turn end, publish, ask, "
-    "or explicitly record no update with meiva.ui.publish(None). "
-    "Reading is not answering or authorizing. Questions persist until answered or closed."
-)
-
-
-def delivery_disabled_entries(mode: str) -> tuple[str, ...]:
-    return () if UserDeliveryMode(mode) is UserDeliveryMode.SDK else ("ui.publish",)

@@ -6,7 +6,7 @@
 # lifecycle change that would let a timer seize the agent whose identity it
 # borrowed. Scheduled batches can still send messages, spawn workers and read the cluster.
 #
-# The refusal runs before the gateway call, so a refused target never reaches the network, and the
+# The refusal runs before the host call, so a refused target never reaches the host, and the
 # source scan below fails if any entry loses its guard.
 
 from __future__ import annotations
@@ -43,18 +43,9 @@ _STEERING: tuple[tuple[str, Callable[[int], object]], ...] = (
 _SPEAKING = frozenset({"send_message"})
 
 # meiva:note
-# What an entry may call on `gateway_client` without changing the target's runtime state. Anything
-# else it calls there is a mutation, and a mutation aimed by `agent_id` needs the guard.
-_READS = frozenset(
-    {
-        "get_agent",
-        "get_born_chain",
-        "get_last_message",
-        "get_status",
-        "list_agents",
-        "list_open_pages",
-    }
-)
+# What an entry may call on its host SDK client without changing the target's runtime state.
+# Anything else it calls there is a mutation, and a mutation aimed by `agent_id` needs the guard.
+_READS = frozenset({"agent_last_message", "agent_status", "read_agents"})
 
 
 def test_a_schedule_may_not_steer_the_agent_it_speaks_for() -> None:
@@ -86,7 +77,7 @@ def test_a_process_without_an_identity_is_never_refused() -> None:
 
 # meiva:note
 # The guard is wired at each entry, not only in the plan: a schedule process calling one of these
-# against its owner gets the refusal before the gateway is touched. Without the guard the call would
+# against its owner gets the refusal before the host is touched. Without the guard the call would
 # fail differently (a transport or argument error), which is what makes this a test of the wiring.
 @pytest.mark.parametrize(("action", "call"), _STEERING, ids=[name for name, _ in _STEERING])
 def test_a_schedule_process_is_refused_at_the_entry(
@@ -100,7 +91,7 @@ def test_a_schedule_process_is_refused_at_the_entry(
 
 # meiva:note
 # The expectation set the rule needs. The source scan asks the question that survives a new entry: does each public `meiva.agents` function
-# that names a target `agent_id` and mutates that agent through the gateway carry the guard? An
+# that names a target `agent_id` and mutates that agent through the host carry the guard? An
 # entry that speaks (`send_message`) is exempt by design; anything else that mutates without the
 # guard fails here, which is the "a new lifecycle entry cannot ship unguarded" half of the rule.
 def _calls_guard(node: ast.FunctionDef) -> bool:
@@ -113,22 +104,21 @@ def _calls_guard(node: ast.FunctionDef) -> bool:
 
 
 # meiva:note
-# The `gateway_client.<name>` calls in this entry that change an agent's runtime state: everything it
-# calls there that is not in `_READS`.
-def _gateway_mutations(node: ast.FunctionDef) -> set[str]:
+# The `host.<name>` calls in this entry that change an agent's runtime state: everything it calls
+# on its host SDK client that is not in `_READS`.
+def _host_mutations(node: ast.FunctionDef) -> set[str]:
     found: set[str] = set()
     for call in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
         func = call.func
         if not isinstance(func, ast.Attribute) or not isinstance(func.value, ast.Name):
             continue
-        if func.value.id == "gateway_client" and func.attr not in _READS:
+        if func.value.id == "host" and func.attr not in _READS:
             found.add(func.attr)
     return found
 
 
 # meiva:note
-# The module's declared agent-visible functions (`__all_for_meiva__`), not every non-underscore name:
-# `send_system_note` is a real helper there but not part of the surface an agent is offered.
+# The module's declared agent-visible functions (`__all_for_meiva__`), not every non-underscore name.
 def _surface_entries() -> dict[str, ast.FunctionDef]:
     tree = ast.parse(_AGENTS.read_text(encoding="utf-8"), filename=str(_AGENTS))
     surface: set[str] = set()
@@ -157,7 +147,7 @@ def test_every_entry_that_mutates_a_named_agent_carries_the_guard() -> None:
         args = [arg.arg for arg in node.args.posonlyargs + node.args.args]
         if "agent_id" not in args or name in _SPEAKING:
             continue
-        mutations = _gateway_mutations(node)
+        mutations = _host_mutations(node)
         if mutations and not _calls_guard(node):
             unguarded.append(f"{name} ({', '.join(sorted(mutations))})")
     assert unguarded == [], (

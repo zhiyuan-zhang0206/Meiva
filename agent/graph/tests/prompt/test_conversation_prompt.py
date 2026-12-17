@@ -45,7 +45,7 @@ def _blocks(prompt: str) -> tuple[str, str]:
     return syntax.strip(), policy.strip()
 
 
-@pytest.mark.parametrize("mode", ["prefix", "sdk", "naive"])
+@pytest.mark.parametrize("mode", ["prefix", "naive"])
 @pytest.mark.parametrize("fast_ack", [False, True])
 def test_user_attention_is_shared_across_modes(mode: str, fast_ack: bool) -> None:
     inputs = _inputs(_slices(agent__user_delivery_mode=mode, agent__fast_acknowledgement=fast_ack))
@@ -89,19 +89,20 @@ def test_prefix_syntax_explains_folding_and_correction() -> None:
     assert DISPLAY_TO_USER not in attention and HIDE_FROM_USER not in attention
 
 
-@pytest.mark.parametrize("mode", ["sdk", "naive"])
-def test_nonprefix_modes_use_their_own_delivery_syntax(mode: str) -> None:
-    syntax, _ = _blocks(user_reply_section(_inputs(_slices(agent__user_delivery_mode=mode))))
+def test_naive_mode_uses_its_own_delivery_syntax() -> None:
+    syntax, _ = _blocks(user_reply_section(_inputs(_slices(agent__user_delivery_mode="naive"))))
     assert DISPLAY_TO_USER not in syntax and HIDE_FROM_USER not in syntax
-    if mode == "sdk":
-        assert "meiva.ui.publish(None)" in syntax
-        assert "including final summaries, is folded into Details" in syntax
-    else:
-        assert "Ordinary assistant text is user-visible" in syntax
-        assert "meiva.ui.publish" not in syntax
+    assert "Ordinary assistant text is user-visible" in syntax
 
 
-@pytest.mark.parametrize("mode", ["prefix", "sdk", "naive"])
+def test_the_retired_sdk_delivery_mode_is_refused_by_configuration() -> None:
+    from base.config.domains.agent.settings import AgentSettings
+
+    with pytest.raises(ValueError, match="sdk user-delivery mode is retired"):
+        _ = AgentSettings.model_validate({"MEIVA_USER_DELIVERY_MODE": "sdk"})
+
+
+@pytest.mark.parametrize("mode", ["prefix", "naive"])
 def test_only_claude_prefix_handoff_has_terminal_summary_guidance(mode: str) -> None:
     slices = _slices(agent__user_delivery_mode=mode)
     claude = harness_user_reply_section(_inputs(slices, harness=Harness.CLAUDE_CODE))

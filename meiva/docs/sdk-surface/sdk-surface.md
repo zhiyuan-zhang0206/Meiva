@@ -21,17 +21,12 @@ context and plugin installation; neither cold client owner repeats dotenv
 delivery, mutates the environment, or opens connections at construction.
 Explicit process roots retain their supplied configuration owner and overlays.
 
-Gateway retry counts, each retry delay, and the default memory-search deadline
-come from live readers on that context's client owner. An explicit host context
-uses its own inputs without requiring an SDK installation; the transport input
-object performs no reads at construction and owns no second HTTP connection.
-
-`base.agents.context.gateway_client` owns transport, launch-retry receipts and
-memory-search results. Its HTTP operations require the caller's `MeivaContext` and
-never select an SDK process context. The Meiva gateway entry resolves the process
-context for typed operations, `get` and `use_client`; an explicit context takes
-precedence for `get`, and a shared host must supply one. Borrowed identity
-jitter revalidates its lease before using the agent ID.
+Host capabilities (agents, schedules, questions, memory search and born-chain
+reads) go through the host SDK socket named by the bound context's environment
+(`MEIVA_HOST_SDK_SOCKET`, or `MEIVA_HOST_SCHEDULE_SDK_SOCKET` in a host schedule
+process); `attachment_transport.py` resolves the client. A call with no socket
+fails before it does anything. Borrowed identity jitter revalidates its lease
+before using the agent ID.
 
 The decisions of the surface are strict modules under `meiva/sdk_surface/pure/`: the plugin-load plan and the batch `max_concurrent` contract (`plans/`), the installation slot, wrap and carry-over rules (`plans/installation/`), the recorder and call identity of metering (`plans/metering/`), the caller identity and actor rules, the media-registration gate, refusals and file facts (`media/attach/`), and the stub text of a signature (`render/`). `agent_identity.py` reads the process, builds facts and executes the answer; `attachment_transport.py`, `batch.py`, `extensions.py`, `install.py`, `metering.py` and `wraps.py` are `none` shells that run a plan against threads, files or the live `meiva` module.
 

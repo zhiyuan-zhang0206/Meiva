@@ -33,7 +33,7 @@ class LogFile:
 
 
 # meiva:note
-# The names to evict once the ring is over its size, oldest first. A log whose session is still alive is never evicted, even past the ring size: a long-lived watcher's log keeps its spawn-time mtime for its whole lifetime (a time watcher sleeps between fires and only writes its schedule-state announcement lines, template v3, see base/daemon/schedules/watcher.py), so mtime-LRU alone would evict it while its process still holds the fd, orphaning the output and breaking the exit notice's tail. Live sessions outrank the ring cap; the cap re-applies once they end.
+# The names to evict once the ring is over its size, oldest first. A log whose session is still alive is never evicted, even past the ring size: a long-lived watcher's log keeps its spawn-time mtime for its whole lifetime (a long-running session can sleep for hours between writes), so mtime-LRU alone would evict it while its process still holds the fd, orphaning the output and breaking the exit notice's tail. Live sessions outrank the ring cap; the cap re-applies once they end.
 def evictions(logs: Sequence[LogFile], live: Collection[int], keep: int = OUTPUT_KEEP) -> list[str]:
     ordered = sorted(logs, key=lambda log: log.modified)
     victims: list[str] = []

@@ -55,8 +55,9 @@ The frontend generates the marker constants from
 `UserDeliveryMode` in `base/api_contracts/user_delivery.py` owns `naive`, `prefix`
 and `sdk`. `MEIVA_USER_DELIVERY_MODE` configures the cluster default; the frozen
 per-agent `user_delivery_mode` overlay selects another mode. `naive` displays
-ordinary text; `sdk` folds all assistant text into expandable Details and uses
-`meiva.ui.publish` for user delivery. A publication never ends a turn.
+ordinary text; `prefix` requires an explicit display/Details prefix. `sdk` is
+retired: configuration refuses it, and it survives only as the label of stored
+publications and turn rows written before the retirement.
 
 `meiva_user_delivery_mode` records the mode as a plain string on native messages,
 so checkpoint serialization needs no custom Enum type. `delivery_mode`

@@ -4,7 +4,7 @@ Read when using Fleet labels, questions or delegated work. These
 contracts govern the chosen capability; they do not require task creation,
 fixed roles, or a management tree.
 
-When a role label helps coordination, set it with `meiva.self.set_label(text)` — a stable name for what you own, not a task summary and not a status line (status goes in your replies). Other agents find you by label with `meiva.agents.list_agents(query=...)` and can read your recorded spawner from `AgentRow.spawner`.
+When a role label helps coordination, give it at creation with `meiva.agents.spawn(..., label=text)` — a stable name for what the agent owns, not a task summary and not a status line (status goes in your replies). Other agents find you by label with `meiva.agents.list_agents(query=...)` and can read your recorded spawner from `AgentRow.spawner`.
 
 Use `meiva.ui.ask` for a decision or answer only the user can provide. Each
 question has its own durable identity and editable Note. Several questions may
@@ -13,7 +13,7 @@ closure settle the queue, so do not erase unanswered questions on the user's beh
 Apply the core user-attention test before choosing a user delivery route. A
 completion, milestone, error, standing role or lack of a delegator is not by
 itself a reason to occupy the user's attention. Deliver qualifying results once
-with `publish` in SDK mode or the configured text protocol; they retain unread
+through the configured text protocol; they retain unread
 history. Required narration can stay internal without suppressing useful answers,
 changed commitments, adverse outcomes or corrections the user needs.
 

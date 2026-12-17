@@ -108,8 +108,11 @@ def test_a_dead_session_keeps_what_needs_no_identity(marker: Path) -> None:
     assert report["has_memory_at_import"] is False
     assert report["files_read"] == {"ok": "'marker'"}
     assert report["shell_run"] == {"ok": "'hi'"}
-    for label in ("agent_id", "agent_id_again", "context", "memory", "agents_send"):
+    for label in ("agent_id", "agent_id_again", "context", "memory"):
         assert report[label]["error"] == "HarnessAttachError", label
+    # A host capability needs the host's socket, which an external harness process lacks.
+    assert report["agents_send"]["error"] == "RuntimeError"
+    assert "requires an active node host SDK socket" in report["agents_send"]["message"]
     assert "no harness session matches this handle" in report["agent_id"]["message"]
     assert (
         "Meiva SDK could not verify this harness session's identity"
@@ -157,11 +160,11 @@ def _handle() -> str:
     return base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
 
 
-@pytest.mark.parametrize("operation", ["ask", "publish", "close"])
-def test_first_ui_call_resolves_and_reports_the_harness_admission_failure(
+@pytest.mark.parametrize("operation", ["ask", "close"])
+def test_a_first_ui_call_without_a_host_socket_names_the_missing_host(
     marker: Path, tmp_path: Path, operation: str
 ) -> None:
     report = _run_probe(marker, handle="hx_no_registration", home=tmp_path, ui_first=operation)
     assert Path(report["ui_source"]).is_relative_to(_REPO_ROOT)
-    assert report["ui_first"]["error"] == "HarnessAttachError"
-    assert "no harness session matches this handle" in report["ui_first"]["message"]
+    assert report["ui_first"]["error"] == "RuntimeError"
+    assert "requires an active node host SDK socket" in report["ui_first"]["message"]

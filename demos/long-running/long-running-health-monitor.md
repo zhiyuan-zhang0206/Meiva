@@ -6,7 +6,6 @@ message, and personal memory holds the record it needs on the next turn.
 ## Prompt
 
 ```
-Set your label to "health-reminders" with meiva.self.set_label.
 Create a daily schedule with meiva.schedules.cron("0 9 * * *", ...), using the
 user's timezone and a message that wakes you for the daily reminder. Record the
 schedule ID and the latest reminder in personal memory. Deliver the first

@@ -44,11 +44,7 @@ from .pure.render.const import (
 from .pure.render.const import (
     is_documented_const,
 )
-from .pure.render.hidden import (
-    HARNESS_HIDDEN_SELF_MEMBERS,
-    NON_SDK_DELIVERY_HIDDEN_UI_MEMBERS,
-    delivery_hidden_members,
-)
+from .pure.render.hidden import HARNESS_HIDDEN_SELF_MEMBERS
 from .pure.render.signature import format_signature as format_signature
 
 
@@ -78,8 +74,6 @@ class _Render:
 _DEFAULT_RENDER = _Render()
 
 _HARNESS_SELF_SUMMARY = "Your own runtime: AGENT_ID, MACHINE_SPEC."
-_NON_SDK_UI_SUMMARY = "User questioning namespace — ask questions."
-
 # meiva:note
 # What a model reads of the SDK — which members and in which words — is declared on its
 # `ModelSpec`; this module only resolves it. The two lookups below are the whole coupling.
@@ -128,8 +122,6 @@ def _doc_for(obj: object, own_doc: str | None, render: "_Render") -> str | None:
         mod_name = getattr(obj, "__name__", None)
         if mod_name == "meiva.self" and render.hidden_members >= HARNESS_HIDDEN_SELF_MEMBERS:
             return _HARNESS_SELF_SUMMARY
-        if mod_name == "meiva.ui" and render.hidden_members >= NON_SDK_DELIVERY_HIDDEN_UI_MEMBERS:
-            return _NON_SDK_UI_SUMMARY
     variant = _variant_text(obj, render.doc_style)
     return variant if variant is not None else own_doc
 
@@ -155,7 +147,6 @@ class ModelHelpProfile:
         *,
         catalog: ModelCatalog,
         harness: Harness = Harness.MEIVA,
-        user_delivery_mode: str | None = None,
     ) -> "ModelHelpProfile":
         spec = catalog.models.get(model)
         declared: frozenset[str] = spec.sdk_hidden_members if spec is not None else frozenset()
@@ -163,14 +154,8 @@ class ModelHelpProfile:
         harness_hidden = (
             HARNESS_HIDDEN_SELF_MEMBERS if harness is not Harness.MEIVA else frozenset[str]()
         )
-        delivery_hidden = delivery_hidden_members(user_delivery_mode)
         return cls(
-            hidden_members=(
-                media_gated_members(model, catalog=catalog)
-                | declared
-                | harness_hidden
-                | delivery_hidden
-            ),
+            hidden_members=media_gated_members(model, catalog=catalog) | declared | harness_hidden,
             doc_style=style if isinstance(style, str) and style else None,
         )
 
@@ -188,13 +173,11 @@ class ModelHelpProfile:
         external_attach: bool,
         model_setting: str | None,
         catalog: ModelCatalog | None,
-        user_delivery_mode: str | None = None,
     ) -> "ModelHelpProfile":
         is_external = external_attach or harness is not Harness.MEIVA
-        delivery_hidden = delivery_hidden_members(user_delivery_mode)
         if model_setting is None or catalog is None:
             harness_hidden = HARNESS_HIDDEN_SELF_MEMBERS if is_external else frozenset[str]()
-            return cls(hidden_members=harness_hidden | delivery_hidden)
+            return cls(hidden_members=harness_hidden)
         resolved = (
             harness
             if harness is not Harness.MEIVA
@@ -204,7 +187,6 @@ class ModelHelpProfile:
             running_model(model_setting, catalog=catalog),
             catalog=catalog,
             harness=resolved,
-            user_delivery_mode=user_delivery_mode,
         )
 
 

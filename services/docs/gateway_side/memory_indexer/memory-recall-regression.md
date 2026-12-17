@@ -29,20 +29,22 @@ A results file maps a case id to the ranked matches a fresh run returned, best f
 ```
 
 Produce it with whatever runs the ranking — the same request passive recall makes, so `purpose`
-must be `recall` and `k` at least the 30 candidates the ranking considers. Inside an agent or any
-process holding a `MeivaContext`:
+must be `recall` and `k` at least the 30 candidates the ranking considers. Inside a process the
+host launched (it holds the host SDK socket):
 
 ```python
-from base.agents.context.gateway_client import transport
+import os
 
+from base.agents.incarnation.host_capability_wire import SearchMemory
+from base.agents.incarnation.host_sdk import host_sdk_client
+
+host = host_sdk_client(os.environ)
+assert host is not None, "run inside a host-launched agent process"
 for case in load_cases():
-    body = transport.post(
-        "/api/memory/search",
-        json={"query": case.message[-2000:], "k": 30, "purpose": "recall"},
-        timeout=180,
-        context=ctx,
-    ).json()
-    results[case.id] = [{"path": m["path"], "score": m["score"]} for m in body["results"]]
+    hits = host.search_memory(
+        SearchMemory(query=case.message[-2000:], k=30, purpose="recall")
+    )
+    results[case.id] = [{"path": hit.path, "score": hit.score} for hit in hits]
 ```
 
 Then:

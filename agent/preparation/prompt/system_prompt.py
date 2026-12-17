@@ -52,7 +52,6 @@ def sdk_expand_section(inputs: SectionInputs) -> str:
         model=inputs.slices.brain.llm_model,
         catalog=inputs.catalog,
         report=True,
-        user_delivery_mode=inputs.slices.prompt.user_delivery_mode,
     )
 
 
@@ -473,7 +472,6 @@ def harness_sdk_expand_section(inputs: SectionInputs) -> str:
         catalog=inputs.catalog,
         report=False,
         extra_hidden_members=HARNESS_HIDDEN_SELF_MEMBERS,
-        user_delivery_mode=inputs.slices.prompt.user_delivery_mode,
     )
 
 

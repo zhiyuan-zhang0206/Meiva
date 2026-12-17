@@ -1,7 +1,0 @@
-exports = ["transport.py"]
-
-[uses]
-"tests" = ["transport.py"]
-
-[purity]
-"__init__.py" = "strict"
