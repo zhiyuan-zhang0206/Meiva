@@ -297,7 +297,7 @@ def seed_old_publications(home: Path) -> tuple[Path, Path]:
     scope = sha256(b"fixture frozen import").hexdigest()
     created = datetime(2026, 9, 1, tzinfo=UTC)
     publications = [
-        StoredPublication(12000, "inline", "sdk", created, content="A published answer"),
+        StoredPublication(12000, "inline", "naive", created, content="A published answer"),
         StoredPublication(9007199254740993, "ref", "prefix", created, runtime_source_key=b"A" * 32),
     ]
     with write_transaction(database, darwin=False, timeout_s=3) as conn:

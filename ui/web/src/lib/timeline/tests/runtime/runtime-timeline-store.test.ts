@@ -896,7 +896,6 @@ describe("RuntimeTimelineStore", () => {
 
   it.each([
     ["naive", true],
-    ["sdk", false],
   ] as const)("respects %s delivery_mode for live reply drafts without stripping markers", (deliveryMode, expectedUserFacing) => {
     const store = new RuntimeTimelineStore(42);
     store.acceptPage(page({ delivery_mode: deliveryMode }), "tail");

@@ -52,12 +52,11 @@ The frontend generates the marker constants from
 
 ## Delivery modes and durable attention
 
-`UserDeliveryMode` in `base/api_contracts/user_delivery.py` owns `naive`, `prefix`
-and `sdk`. `MEIVA_USER_DELIVERY_MODE` configures the cluster default; the frozen
+`UserDeliveryMode` in `base/api_contracts/user_delivery.py` owns `naive` and
+`prefix`. `MEIVA_USER_DELIVERY_MODE` configures the cluster default; the frozen
 per-agent `user_delivery_mode` overlay selects another mode. `naive` displays
-ordinary text; `prefix` requires an explicit display/Details prefix. `sdk` is
-retired: configuration refuses it, and it survives only as the label of stored
-publications and turn rows written before the retirement.
+ordinary text; `prefix` requires an explicit display/Details prefix. Any other
+value, including the removed `sdk`, fails validation.
 
 `meiva_user_delivery_mode` records the mode as a plain string on native messages,
 so checkpoint serialization needs no custom Enum type. `delivery_mode`
@@ -66,21 +65,20 @@ attention record attached to the same bubble across streaming and compaction.
 Historical messages without the field retain their existing metadata semantics.
 
 Visible native/prefix and harness messages create durable `agent_publications`
-records. SDK publications may carry reply suggestions for the independent
-composer service. Each agent has one seen position, the newest delivery id the user has
+records. Each agent has one seen position, the newest delivery id the user has
 seen (`agent_publication_seen`, monotonic); unread means a delivery past it. Opening the agent in a
 visible page advances it (`POST /api/keyed/v1/agents/{id}/user-messages/seen`, `up_to_id` bounded by
 the agent's newest delivery) and the user-messages feed returns it as `seen_id`
 ([decision](../../../../docs/decisions/frontend/ui/2026-11-10-restore-unread-dot.md)). A delivery
 carries no per-record read state. Ask stores persistent questions
 separately; their pending state clears only on answer or explicit close. These records live
-independently of `to_user.md`. Pending excerpts are reinjected after compaction,
-and the SDK reader retrieves complete records.
+independently of `to_user.md`. Pending excerpts are reinjected after compaction.
 
 Native and harness delivery mirrors attach to loaded Timeline items without
 injecting unloaded history or changing item IDs. The unread queue retains those
-records across pagination and compaction. SDK publications remain independent
-Timeline entries because they have no corresponding assistant-text item.
+records across pagination and compaction. A personal or external agent's
+`display_to_user` posts live in the host's `external_agent_replies`, not in
+`agent_publications`.
 
 See [the delivery-mode decision](../../../../docs/decisions/engineering/notifications/2026-11-06-user-delivery-modes.md)
 and [meiva.ui — User Interface](../../../../meiva/docs/ui.md).

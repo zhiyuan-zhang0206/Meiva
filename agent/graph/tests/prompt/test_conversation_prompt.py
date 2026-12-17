@@ -95,10 +95,10 @@ def test_naive_mode_uses_its_own_delivery_syntax() -> None:
     assert "Ordinary assistant text is user-visible" in syntax
 
 
-def test_the_retired_sdk_delivery_mode_is_refused_by_configuration() -> None:
+def test_the_removed_sdk_delivery_mode_is_an_unknown_value() -> None:
     from base.config.domains.agent.settings import AgentSettings
 
-    with pytest.raises(ValueError, match="sdk user-delivery mode is retired"):
+    with pytest.raises(ValueError, match="'naive' or 'prefix'"):
         _ = AgentSettings.model_validate({"MEIVA_USER_DELIVERY_MODE": "sdk"})
 
 

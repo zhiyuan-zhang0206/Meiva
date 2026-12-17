@@ -8,9 +8,9 @@ from typing import Final, Literal
 from pydantic import TypeAdapter
 
 from base.api_contracts.user_delivery import PublishMessage
-from base.host.boundary.untyped import object_of, object_sequence
+from base.host.boundary.untyped import object_of
 
-PublicationMode = Literal["naive", "prefix", "sdk"]
+PublicationMode = Literal["naive", "prefix"]
 _KEY_BYTES: Final = 32
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 MAX_PUBLICATION_ID: Final = 2**63 - 1
@@ -30,22 +30,16 @@ _SELECT: Final = (
     "FROM agent_publications "
 )
 
-_PRESENT: Final = _SELECT + (
-    "WHERE id > ? AND (content IS NOT NULL OR runtime_source_key IS NOT NULL) "
-)
-_PRESENT_OLDEST: Final = _PRESENT + "ORDER BY id ASC LIMIT ?"
-_PRESENT_NEWEST: Final = _PRESENT + "ORDER BY id DESC LIMIT ?"
-
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS agent_publications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source_key TEXT NOT NULL UNIQUE CHECK (source_key <> ''),
     runtime_source_key BLOB CHECK (runtime_source_key IS NULL OR length(runtime_source_key) = 32),
-    mode TEXT NOT NULL CHECK (mode IN ('naive', 'prefix', 'sdk')),
+    mode TEXT NOT NULL CHECK (mode IN ('naive', 'prefix')),
     content TEXT,
     suggestions TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
-    CHECK (runtime_source_key IS NULL OR (content IS NULL AND mode IN ('naive', 'prefix')))
+    CHECK (runtime_source_key IS NULL OR content IS NULL)
 )
 """
 
@@ -91,30 +85,11 @@ def append_publication_reference(
     mode: PublicationMode,
     created_at: datetime,
 ) -> StoredPublication:
-    if len(runtime_source_key) != _KEY_BYTES or mode == "sdk":
+    if len(runtime_source_key) != _KEY_BYTES:
         raise ValueError("Expected a canonical automatic reply reference")
     return _append(
         conn,
         StoredPublication(0, business_key, mode, created_at, runtime_source_key=runtime_source_key),
-    )
-
-
-def append_publication_content(
-    conn: sqlite3.Connection,
-    business_key: str,
-    content: str,
-    *,
-    mode: PublicationMode,
-    suggestions: tuple[str, ...] = (),
-    created_at: datetime,
-) -> StoredPublication:
-    if not content:
-        raise ValueError("Inline publication content must be non-empty")
-    return _append(
-        conn,
-        StoredPublication(
-            0, business_key, mode, created_at, content=content, suggestions=suggestions
-        ),
     )
 
 
@@ -140,24 +115,6 @@ def has_present_publication_after(conn: sqlite3.Connection, seen_id: int) -> boo
         (seen_id,),
     )
     return object_of(cursor.fetchone) == (1,)
-
-
-def read_present_publications(
-    conn: sqlite3.Connection, *, after_id: int, limit: int, newest: bool
-) -> list[StoredPublication]:
-    cursor = conn.execute(_PRESENT_NEWEST if newest else _PRESENT_OLDEST, (after_id, limit))
-    rows = [_stored(row) for row in object_sequence(cursor.fetchall())]
-    return rows[::-1] if newest else rows
-
-
-def read_publications(
-    conn: sqlite3.Connection, *, after_id: int = 0, limit: int
-) -> list[StoredPublication]:
-    cursor = conn.execute(
-        _SELECT + "WHERE id > ? ORDER BY id LIMIT ?",
-        (after_id, limit),
-    )
-    return [_stored(row) for row in object_sequence(cursor.fetchall())]
 
 
 def _plan(conn: sqlite3.Connection, batch: list[StoredPublication]) -> list[bool]:
@@ -194,7 +151,7 @@ def normalized_publication(row: StoredPublication) -> StoredPublication:
     except OverflowError as error:
         raise ValueError("A publication timestamp has no UTC representation") from error
     message = PublishMessage(content=row.content, suggestions=list(row.suggestions))
-    if row.mode not in ("naive", "prefix", "sdk") or message.content != row.content:
+    if row.mode not in ("naive", "prefix") or message.content != row.content:
         raise ValueError("Malformed publication")
     if row.runtime_source_key is not None:
         _validate_reference(row)
@@ -217,7 +174,6 @@ def _validate_reference(row: StoredPublication) -> None:
         type(row.runtime_source_key) is not bytes
         or len(row.runtime_source_key) != _KEY_BYTES
         or row.content is not None
-        or row.mode == "sdk"
     ):
         raise ValueError("Expected a canonical automatic reply reference")
 
@@ -282,7 +238,7 @@ def _stored(row: object) -> StoredPublication:
 
 def _mode(value: str) -> PublicationMode:
     match value:
-        case "naive" | "prefix" | "sdk":
+        case "naive" | "prefix":
             return value
         case _:
             raise ValueError("Malformed publication mode")
