@@ -21,7 +21,7 @@ built-in packages; removing a project entry does not remove those packages.
 On checkouts with `core.symlinks=false`, mirrors may appear as plain files;
 Meiva's built-in loading remains independent of this directory.
 
-Real project skills here are not fleet-wide convergence sources. Meiva's Code
-plugin discovers project-local skills from the current checkout; `.claude/skills`
+Real project skills here are not fleet-wide convergence sources. Meiva's `meiva_code`
+feature discovers project-local skills from the current checkout; `.claude/skills`
 and `.meiva/skills` point here for the same repository context. Built-in skills
 converge from `meiva_builtins/skills/` through their existing install/update policy.

@@ -12,7 +12,7 @@
 
 Both machine values resolve lazily from the bound `MeivaContext.machine`. A bare SDK
 process without a context rejects these reads. An explicitly bound context can
-supply a machine without an agent, plugins, a database or execution state; a
+supply a machine without an agent, built-in features, a database or execution state; a
 context without its machine owner fails at first machine use. Attachments either
 own an independent identity or borrow and restore the prior context's exact one.
 

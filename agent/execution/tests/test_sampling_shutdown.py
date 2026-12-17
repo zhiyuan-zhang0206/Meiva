@@ -2,7 +2,6 @@ import errno
 import os
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from loguru import logger
@@ -11,11 +10,10 @@ from agent.execution import child
 from agent.execution.protocol import ResultPayload
 from base.agents.sdk import call_policy
 from base.agents.sdk.tests.sampling_owners import gated_sampling_owner
-from base.packages.plugin_config_images import DiskPluginConfigImages
-from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions, SdkNamespace
-from base.paths.home import resolve_meiva_home
 from meiva.sdk_surface import install
+from meiva.sdk_surface.installation import NO_SURFACE
 from meiva.tests.fixtures.pin_agent import pin_agent
+from meiva.tests.fixtures.probe_namespace import add_probe_namespace
 
 
 def _assert_outcome(
@@ -54,7 +52,9 @@ def _writer_once_read(fifo: Path, *, timeout_s: float = 2.0) -> int:
 
 @pytest.mark.usefixtures("emitted_events")
 @pytest.mark.parametrize("outcome", ["blocked", "body_failure", "refresh_failure"])
-def test_run_code_collects_sampling_at_its_result_boundary(outcome: str, tmp_path: Path) -> None:
+def test_run_code_collects_sampling_at_its_result_boundary(
+    outcome: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     body_error = ValueError("agent body failed")
     fifo = tmp_path / ".env"
     sampling = gated_sampling_owner(fifo)
@@ -71,20 +71,8 @@ def test_run_code_collects_sampling_at_its_result_boundary(outcome: str, tmp_pat
             raise body_error
 
     install.uninstall()
-    install.install(
-        ExtensionRegistry(
-            (
-                (
-                    "probe",
-                    PluginContributions(
-                        sdk_namespaces=(SdkNamespace("probe", SimpleNamespace(body=body)),)
-                    ),
-                ),
-            )
-        ),
-        sampling=sampling,
-        config_images=DiskPluginConfigImages(resolve_meiva_home()),
-    )
+    add_probe_namespace(monkeypatch, "probe", body=body)
+    install.install(NO_SURFACE, sampling=sampling)
     pin_agent(37)
     payload = ResultPayload(kind="done")
     reports: list[str] = []

@@ -45,6 +45,7 @@ from agent.preparation.inbound import (
 )
 from agent.preparation.prompt import context_notes
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import ExtensionRegistry
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, ClaimedInbound, InboundKind
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.messages.lifecycle_text import (
@@ -54,7 +55,6 @@ from base.agents.messages.lifecycle_text import (
 from base.events.live.projection import CompactionMode, CompactionStatus
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
-from base.packages.plugins.extensions import ExtensionRegistry
 
 from ._routing import ClaimGoto, Routing
 
@@ -393,7 +393,7 @@ async def _dispatch_item(
     elif kind == InboundKind.RESTART:
         await handle_restart(ctx, state, item, st)
     elif kind == InboundKind.FORK:
-        await _handle_fork(agent_id, item, st, ctx.require_agent(), ctx.plugin_registry(), ctx)
+        await _handle_fork(agent_id, item, st, ctx.require_agent(), ctx.feature_registry(), ctx)
     else:
         raise ValueError(f"Unknown inbound kind: {kind!r} (id={item.id})")
 

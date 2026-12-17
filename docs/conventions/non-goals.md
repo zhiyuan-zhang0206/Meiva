@@ -4,12 +4,12 @@ Things explicitly **not done** at the current stage, and their respective trigge
 from blowing up the scope. Adding items is easier than removing them — when you see something getting built, come here
 first and ask "what changed that made it worth doing".
 
-- **Framework-layer "patch agent mistakes" plugins / hooks**: dangerous API blacklist,
+- **Framework-layer "patch agent mistakes" features / hooks**: dangerous API blacklist,
   SyntaxError self-rescue, retry budget, permission checks, model fallback,
-  model retry budget, etc. — designs where the plugin layer babysits the model — trigger: basically
+  model retry budget, etc. — designs where a framework layer babysits the model — trigger: basically
   won't do. Reasons: (a) retry is resolved inside the tool function; (b) dangerous APIs are handled by
   sandbox + tool-internal hardcoding (e.g. SDK hardcoded to draft-only); (c) with a strong model,
-  fail-fast lets the agent see the error and fix it itself, which beats plugin shimming.
+  fail-fast lets the agent see the error and fix it itself, which beats framework shimming.
 - **Runtime model routing / fallback as an error-recovery shim or opaque cost/load router**
   (today's single-user positioning): no framework-level mechanism swaps an agent's model mid-run to
   paper over a provider error, or picks one via an opaque/random cost-or-load router — trigger: not
@@ -17,8 +17,8 @@ first and ask "what changed that made it worth doing".
   no (carve-out below). Reasons: (a) a mid-run model swap invalidates the provider's prompt cache
   (DeepSeek's server-side auto cache today; Anthropic `cache_control` once adopted, see below),
   undoing the exact savings routing would chase; (b) a hidden runtime router that silently picks the
-  model for you is the same "plugin babysits the model" indirection already rejected in the item
-  above for model-fallback / model-retry-budget plugins — opaque, hard to audit turn-to-turn, and
+  model for you is the same "framework babysits the model" indirection already rejected in the item
+  above for model-fallback / model-retry-budget shims — opaque, hard to audit turn-to-turn, and
   today a single operator is present and can just swap config instead; (c) the right decision-maker
   already has the context — `meiva.agents.spawn(config_overlay={"llm_model": ...})` and the
   `meiva-guide/models` skill's selection guidance put the model choice
@@ -160,7 +160,7 @@ first and ask "what changed that made it worth doing".
   the metrics/dashboard/anomaly rejection above still stands.)
 
 - **Grouping `base/` / `scripts/` files into subpackages by folder shape alone**
-  (proposed groupings `cluster_*` / `machine_*` / `plugin_*`, or scripts by lint/devops/delete):
+  (proposed groupings `cluster_*` / `machine_*` / `feature_*`, or scripts by lint/devops/delete):
   not done on that basis. Trigger: a candidate group develops genuine internal cohesion that a
   package `__init__` could hide behind a narrow surface. Reasons: (a) a "deep module" (Ousterhout) is
   a narrow interface over a thick implementation — that's the interface/impl ratio of one module,

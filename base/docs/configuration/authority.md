@@ -7,7 +7,7 @@ reader explicitly. `flat_dump()` retains the owner's validated model values;
 `current_field_values()` freshly decodes the owner's file on every call. Missing
 file fields keep that owner's model values, including profile-excluded domains;
 invalid values fail validation. The reader neither memoizes fresh values nor
-mutates the runtime. Bootstrap provider keys and plugin configuration are explicit
+mutates the runtime. Bootstrap provider keys and feature configuration are explicit
 projection inputs, retaining their declaration and secret-delivery boundaries.
 
 Profiled hosts and lite SDK roots use `ConfigAuthority.deferred()` with their

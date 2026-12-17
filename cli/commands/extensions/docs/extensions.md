@@ -35,8 +35,7 @@ A server reaches an agent through one of these layers, merged in this order, lat
 earlier:
 
 1. **built-in** — ships in the repo (`<repo>/meiva_builtins/mcps/*`; today just `chrome`)
-2. **plugin** — a built-in feature's `.mcp.json` under `<repo>/meiva_builtins/plugins/<p>/`
-3. **machine** — `meiva mcp add` writes an entry straight into `$MEIVA_HOME/mcp.json`
+2. **machine** — `meiva mcp add` writes an entry straight into `$MEIVA_HOME/mcp.json`
 
 A disabled server (`mcp_enabled.json`, per-host overlay) stays defined but is dropped from the
 set the agent connects; `--include-disabled` callers still see it. MCP enable can also be toggled
@@ -48,7 +47,7 @@ a `mcpServers` object pasted from any vendor's README works as-is.
 - **Launch form**: built-in servers declare a *relative* interpreter (`.venv/bin/python`) and are
   spawned from the repo root (`meiva/mcps/config.py:server_cwd`). Never `uv run`: that leaves a
   resident wrapper process per agent per server, pure overhead at the target agent density.
-  Plugin and machine entries keep cwd `None`; their command line is the third party's own.
+  Machine entries keep cwd `None`; their command line is the third party's own.
 - **Secrets**: a spawned server's environment is `get_default_environment()` (only `HOME` /
   `LOGNAME` / `PATH` / `SHELL` / `TERM` / `USER` on POSIX) merged with its `.mcp.json` `env`, so
   **that `env` dict is the only channel** by which a token reaches a server. A value in

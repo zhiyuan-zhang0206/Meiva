@@ -65,7 +65,7 @@ They are of three different kinds, and the package treated them as one.
 
 6. **`MeivaContext` is light to import.** The exec child builds it at boot, so the module imports no
    psycopg, redis or langchain at runtime: the handle types are annotation-only and the plugin
-   registry is read through `plugin_registry()`.
+   registry is read through `feature_registry()`.
 
 Agent-visible behavior: `meiva.context` exists (documented: identity, read-only; connection objects
 are provided by the framework). **Amended 2026-11-12:** `meiva.context` is no longer shown to agents; see

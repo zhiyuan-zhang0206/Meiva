@@ -16,24 +16,6 @@ from pathlib import Path
 _CHILD = Path(__file__).with_name("child_sdk_disable.py")
 
 
-def _write_isolated_home(home: Path) -> None:
-    # meiva:note
-    # The disable tests need no plugin surface; an empty package store keeps each
-    # subprocess hermetic without loading DB-backed builtins.
-
-    import json
-
-    from base import paths
-
-    builtins = [
-        p.name
-        for p in paths.repo_plugins_dir().iterdir()
-        if p.is_dir() and (p / "plugin.py").exists()
-    ]
-    config = {"plugins": {name: {"enabled": False} for name in builtins}}
-    (home / "plugins.json").write_text(json.dumps(config))
-
-
 def _run(scenario: str, *, env_disable: str | None = None) -> tuple[int, str, str]:
     env: dict[str, str] = {}
     if env_disable is not None:
@@ -41,7 +23,6 @@ def _run(scenario: str, *, env_disable: str | None = None) -> tuple[int, str, st
     import tempfile
 
     with tempfile.TemporaryDirectory() as home:
-        _write_isolated_home(Path(home))
         proc = subprocess.run(  # noqa: S603 — fixed argv, sys.executable is trusted
             [sys.executable, str(_CHILD), scenario],
             capture_output=True,

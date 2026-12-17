@@ -73,7 +73,7 @@ exception checks already belong to Ruff and the diagnostics lint.
 Vulture can suggest candidates at `--min-confidence 80`; it cannot prove
 absence of dynamic registration. Exclude framework registrations only after
 reading their consumers: FastAPI handlers, SDK exports, pytest fixtures,
-LangGraph nodes, plugin callbacks, wire schemas, watchdog methods and transport
+LangGraph nodes, feature callbacks, wire schemas, watchdog methods and transport
 protocol signatures. Check parse failures before claiming scan coverage. Do
 not delete code from confidence scores or expand automation to new frameworks
 without evidence.

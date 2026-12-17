@@ -31,7 +31,7 @@ checkpoint and recovers retired attempts from checkpoint evidence. External
 harnesses reconcile their inputs against their own durable records.
 
 The process entry owns one captured code image and one `ProcessDbGate` for its
-database factory, workload pool and control pool. Host logging and the plugin
+database factory, workload pool and control pool. Host logging and the feature
 installation capture that same ClientSet producer; the heartbeat alert and
 checkpoint interval retain live readers from this configuration owner.
 `agent_host/lifecycle/configuration.py` owns these startup inputs, while the

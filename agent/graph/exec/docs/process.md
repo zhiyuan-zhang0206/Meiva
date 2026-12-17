@@ -35,7 +35,7 @@ constructs the adapter with its own `ParentFacts` (a changed copy of
 `live_parent_facts()` from `tests/process_inputs.py`) or hands one to the backend; none subclasses the adapter or
 patches the environment. Graph tests can supply scripted
 sum/envelope outcomes without replacing interruption, payload validation, elapsed
-measurement or reducer commits. A plugin's base messages channel still requires
+measurement or reducer commits. A feature's base messages channel still requires
 its real registry declaration; a scripted result cannot bypass that validation.
 
 The process operation does not enter the shared context schema or public SDK.

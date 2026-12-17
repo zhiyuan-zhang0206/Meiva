@@ -27,6 +27,7 @@ from base.telemetry.delivery.pipeline import EventPipeline
 from base.telemetry.delivery.receipts import DrainStatus, Event
 from base.telemetry.otlp.telemetry_otlp import bind_exporter
 from meiva.sdk_surface import metering, process_context
+from meiva.sdk_surface.installation import NO_SURFACE
 from meiva.tests.sdk_events.recording_backend import recording_backend
 
 _CHILD = Path(__file__).with_name("sdk_exit_child.py")
@@ -231,13 +232,12 @@ def test_first_bound_plugin_load_does_not_lend_attachment_writer_to_bare_calls(
         install.clear_load_attempt()
         if prior is not None:
             install.install(
-                prior.registry,
+                NO_SURFACE,
                 catalog=prior.catalog,
                 authority=prior.authority,
                 sampling=prior.sampling,
                 clock=prior.clock,
                 clients=prior.clients,
-                config_images=prior.config_images,
             )
 
 

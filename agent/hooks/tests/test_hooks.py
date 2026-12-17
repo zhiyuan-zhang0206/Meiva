@@ -3,7 +3,7 @@
 Test the runner's merge semantics, Command(goto=) routing (including hook override), fail-fast
 exception propagation and activation attribution. A hook is a `Hook` subclass instance; the runner
 is built from `(plugin, hook)` pairs in run order and calls each with `hook(state, runtime,
-config)` (instance is callable). Plugins declare hooks through `PluginContributions`, the framework's
+config)` (instance is callable). Plugins declare hooks through `FeatureContributions`, the framework's
 own come from `framework_hooks()`.
 """
 
@@ -18,6 +18,8 @@ from langgraph.types import Command
 from agent.hooks import Hook, make_hook_runner
 from agent.state import AgentState
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import ExtensionRegistry, FeatureContributions
+from base.agents.context.extensions.activation import PLUGIN_ACTIVATION_EVENT
 from base.agents.tests.langgraph_views import command_update, update_messages
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
@@ -27,8 +29,6 @@ from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugins.activation import PLUGIN_ACTIVATION_EVENT
-from base.packages.plugins.extensions import ExtensionRegistry, PluginContributions
 from base.paths import meiva_home
 
 
@@ -210,7 +210,7 @@ async def test_runner_propagates_hook_exceptions():
 def test_registry_routes_each_hook_to_its_declared_point():
     h1 = _ReturnHook(None)
     h2 = _ReturnHook(None)
-    registry = ExtensionRegistry((("demo", PluginContributions(before_turn=(h1, h2))),))
+    registry = ExtensionRegistry((("demo", FeatureContributions(before_turn=(h1, h2))),))
 
     assert list(registry.hooks("before_turn")) == [("demo", h1), ("demo", h2)]
 
@@ -309,22 +309,6 @@ async def test_framework_hook_records_nothing(loguru_records: LogRecords):
     ledger and from activation telemetry alike."""
     await _runner(_ReturnHook({"halted": True}))(_empty_state(), _empty_runtime(), _empty_config())
     assert _activations(loguru_records) == []
-
-
-async def test_activation_key_matches_the_ledger_entry(loguru_records: LogRecords):
-    """The whole point of reusing `(plugin, surface, identifier)`: an activation
-    joins onto the `Contribution` the same declaration yields, with no second
-    identifier space to keep in sync."""
-    hook = _ReturnHook({"halted": True})
-    registry = ExtensionRegistry((("myplugin", PluginContributions(before_turn=(hook,))),))
-    ledger = registry.records("myplugin")
-
-    runner = make_hook_runner("before_turn", "llm", list(registry.hooks("before_turn")))
-    await runner(_empty_state(), _empty_runtime(), _empty_config())
-    assert [(c.plugin, c.surface, c.identifier) for c in ledger] == [
-        (plugin, surface, identifier)
-        for plugin, surface, identifier, _ in _activations(loguru_records)
-    ]
 
 
 async def test_runner_emits_one_hook_timing_event_per_pass(loguru_records: LogRecords):

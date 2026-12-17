@@ -45,7 +45,7 @@ exponential-backoff retry (`base/lm/call.py`, `agent/graph/llm/_retry.py`).
 The graph is the eight-node self-loop `after_init -> init_context -> claim ->
 before_llm -> llm -> before_exec -> exec -> after_exec`. Claim returns to init
 context for compaction and to END for idle or lifecycle control. Routing uses
-`Command(goto=...)`; plugins extend the hook containers.
+`Command(goto=...)`; features extend the hook containers.
 
 ## Responsibilities
 

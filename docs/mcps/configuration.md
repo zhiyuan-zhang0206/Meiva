@@ -2,10 +2,9 @@
 
 ## The layers (merged, later overrides earlier)
 1. **Builtin**: `<repo>/meiva_builtins/mcps/<name>/.mcp.json` — shipped with code (currently only `meiva_builtins/mcps/chrome/.mcp.json`)
-2. **Plugin**: a plugin's `.mcp.json`
-3. **Machine**: user-custom `$MEIVA_HOME/mcp.json` — highest priority
+2. **Machine**: user-custom `$MEIVA_HOME/mcp.json` — highest priority
 
-Enable control: `~/.meiva/mcp_enabled.json` — `meiva mcp enable/disable` per-machine toggle across all three layers.
+Enable control: `~/.meiva/mcp_enabled.json` — `meiva mcp enable/disable` per-machine toggle across both layers.
 
 ## `requires` preconditions
 `.mcp.json` entries may declare an optional `requires` precondition map.

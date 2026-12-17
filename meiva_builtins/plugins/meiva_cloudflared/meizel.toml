@@ -1,1 +1,0 @@
-exports = ["default_config.py", "plugin.py"]

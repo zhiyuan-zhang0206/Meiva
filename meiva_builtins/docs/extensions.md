@@ -1,33 +1,26 @@
-# Extensions
+# Built-in wiring
 
 ## What is it
-Meiva's extension system — three independent mechanisms that give agents additional capabilities beyond the core runtime. Plugins modify agent behavior via hook injection; Skills are reusable instruction packages loaded on-demand by agents; MCP integrations (MCPs) allow agents to call external tool servers.
-
-The three systems are decoupled — plugins don't need skills, skills don't depend on MCP — but they share the same file discovery and configuration patterns.
+How the repository's bundled packages reach an agent. Meiva has two extension mechanisms, both outside the kernel: **Skills** (markdown instruction packages loaded on demand) and **MCP servers** (external tool servers). The five built-in features (`meiva_builtins/features/`) are static kernel modules, not an extension mechanism. See [Extensions](../../docs/extensions/extensions.md).
 
 ## Core Responsibilities
-- **Plugin system**: modifies agent runtime behavior via graph-edge hooks (before_llm / before_exec / after_exec), SDK namespace registration, system prompt injection, and state field extension; additionally, it can **register an ops background service** — a plugin provides `plugins/<name>/services.py` exposing `services(*, home) -> tuple[ServiceSpec,...]`; `services/supervision/roster/plugin_services.py:plugin_services()` discovers by plugin code **existence** and folds into the single-source `build_services()` roster (session name conflicts fail-fast). The watchdog covers this too. "Plugin declares, ops discovers", no reverse dependency on plugin domain code. Note that this discovery path **only looks at code presence, not agent-side plugin enable/disable** (the roster is machine-side; the service's own switch uses `ServiceSpec.gate` reading explicit settings).
 - **Skill system**: markdown instruction packages loaded on demand — agents read the full SKILL.md at the path `meiva.help(meiva.skills.<path>)` shows
-- **MCP integration**: calls external MCP tool servers via `meiva.mcps.<server>.<tool>()`; the server set is a three-layer merge of **built-in `<repo>/meiva_builtins/mcps/*` (chrome) + plugin `.mcp.json` + per-machine `mcpServers` JSON** (`meiva/mcps/config.py`) — machine file is an override/enable-disable layer, not the sole source
+- **MCP integration**: calls external MCP tool servers via `meiva.mcps.<server>.<tool>()`; the server set is a two-layer merge of **built-in `<repo>/meiva_builtins/mcps/*` (chrome) + per-machine `mcpServers` JSON** (`meiva/mcps/config.py`) — the machine file is an override/enable-disable layer, not the sole source
+- **Built-in features**: graph contributions are listed in one place, `meiva_builtins/features/registry.py`; the SDK surface an exec child gets is `meiva_builtins/features/exec_surface.py` — [Built-in features](../features/README.md)
 
 ## Key Dependencies
-- [Agent Graph (LangGraph Execution Graph)](../../agent/graph/docs/graph.md) — plugin hook container nodes reside in the execution graph
-- [Agent State](../../agent/docs/state.md) — plugins extend AgentState by declaring state classes in `contribute()`
-- [System Prompt — System Prompt](../../agent/graph/docs/system-prompt/system-prompt.md) — both plugins and skills inject system prompts
+- [Agent Graph (LangGraph Execution Graph)](../../agent/graph/docs/graph.md) — the `before_turn` hook container node lives in the execution graph
+- [Agent State](../../agent/docs/state.md) — features extend AgentState by declaring state classes in `contribute()`
+- [System Prompt — System Prompt](../../agent/graph/docs/system-prompt/system-prompt.md) — both features and skills inject system prompt content
 - [MCP Daemon](../../agent/docs/mcp-daemon.md) — MCP daemon subprocess management
-- [Agent Cross-Process Contract](../../base/docs/agents-contract.md) — contracts for plugin context and configuration registration
 
 ## Entry Points
-- `base/packages/plugins/enable_config.py:discover_plugins()` — scans builtin + external plugin directories; `installed_plugin_dirs()` = plugins present on this machine (for service discovery, judged by presence regardless of enable state)
-- `plugins/<name>/services.py:services()` + `services/supervision/roster/plugin_services.py:plugin_services()` — hook for plugin registering ops background services + the discovery side
-- `base/packages/plugins/config_registration.py:bind_plugin_config()` — binds a declared Config image into the SDK installer's owned mapping; `Installation.configs` supplies agent views.
-- `base/packages/plugins/extensions.py:PluginContributions` — hooks, state, sections and notes a plugin declares
+- `meiva_builtins/features/registry.py:builtin_registry()` — the static `ExtensionRegistry` of the five features
+- `base/agents/context/extensions/__init__.py:FeatureContributions` — hooks, state, sections and notes a feature declares ([Feature Contributions](../features/docs/contributions.md))
 - `agent/state.py:plugin_state_schema()` — state field validation
-- `agent/extensions/catalog.py:SURFACES` — the enumeration of every plugin injection surface, with each entry point's live signature; it lists what each plugin may register ([Plugin System](../../docs/plugins/plugins.md))
 - `meiva/skills/__init__.py` — skill loading and help() rendering
 - `meiva/mcps/__init__.py` — MCP client interface
 
 ## Notes
-- Plugins and MCPs can be enabled/disabled per machine (`~/.meiva/plugins_config.json` / `~/.meiva/mcp_enabled.json`)
-- 6 built-in plugins are all enabled by default, but can be turned off per machine
+- MCP servers can be enabled/disabled per machine (`~/.meiva/mcp_enabled.json`); the five features have no enable switch
 - Skills are pure markdown files, with no runtime state — the lightest extension method

@@ -7,27 +7,27 @@ The handoff is a wire format, not an internal dataclass: the waking agent reads
 it as the first message of a fresh session, and its rendered size is a per-wake
 cost the host reports (`Handoff.size_bytes()`, and a `HandoffInjected` event).
 
-Section order is fixed — identity, cluster, entry points, boundaries, plugin sections,
+Section order is fixed — identity, cluster, entry points, boundaries, feature sections,
 reporting, instructions — because an agent that skims it still meets the instructions last.
 `HANDOFF_VERSION` pins the dataclass field set across adapters (3: `home` and `sections` were added).
 
 Section 3 names where to start, not an inventory: `DEFAULT_ENTRIES` holds the
 `meiva` entry — which attaches this session's identity on first use — plus
-`meiva.agents` and `meiva.self` (`restart`, `terminate`), while plugins
+`meiva.agents` and `meiva.self` (`restart`, `terminate`), while built-in features
 contribute their own cluster namespaces (`meiva.memory`,
 `meiva.schedules`). External harnesses use their own native file, shell, search,
 and in-turn background tools, so `meiva.files` is not exposed in `DEFAULT_ENTRIES`.
 Listing every namespace there would become a second copy of `meiva.help()` that
 drifts from the SDK; the entry point and its pointer are enough to start.
 
-## Plugin sections
+## Feature sections
 
-A plugin that has facts an external agent needs in a section of their own, beyond a one-line entry
+A built-in feature that has facts an external agent needs in a section of their own, beyond a one-line entry
 point or rule, contributes a `HarnessContribution.sections` builder: a function from the `Handoff`
 being built to a `HandoffSection(title, lines)`, run by `Handoff.with_contributions` and rendered
 between the boundaries and the reporting rules. It takes the handoff because what such a section
 states is mostly absolute paths under this agent's `home` and `workspace`, which only the handoff
-knows. The memory plugin uses it for `Meiva Memory`: both memory folders, their indexes and what
+knows. The memory feature uses it for `Meiva Memory`: both memory folders, their indexes and what
 each is for. Core `handoff.py` holds no memory knowledge.
 
 ## Where the CLI's own tools end
@@ -36,8 +36,8 @@ The harness owns the work inside one context; Meiva owns identity, persistence, 
 the human's attention. Section 4 therefore tells an external agent, by preference and with a
 reason for each, to use Meiva rather than the CLI's own feature in two places and to split a
 third by purpose. Durable memory (shared and personal memory under `meiva.memory`, contributed
-by the memory plugin) replaces the CLI's memory or notes file, since peers and later agents never
-read the latter; questions for the user (`meiva.ui.ask`, contributed by the fleet plugin) replace
+by the memory feature) replaces the CLI's memory or notes file, since peers and later agents never
+read the latter; questions for the user (`meiva.ui.ask`, contributed by the fleet feature) replace
 the CLI's ask-user tool, since a CLI prompt never reaches the person in Meiva. Delegation is split
 by purpose, in two lines of the default section: a one-off delegation within a turn, whose result
 returns to the current context (searching code, reading a batch of files, checking several things
@@ -51,7 +51,7 @@ The same section says the CLI's own shell, in-turn background commands, monitors
 stay in use, while recommending `meiva.shell.run_background` and `meiva.schedules` for
 long-running commands or scheduled/periodic checks that should outlive the turn. This is
 prompt guidance only: no CLI tool is disabled and no CLI system prompt is replaced, so the
-agent can still judge the edge cases. A guidance line lives with the plugin
+agent can still judge the edge cases. A guidance line lives with the feature
 that owns the entry it names, so it renders only when that entry does.
 
 ## The saved copy and compaction

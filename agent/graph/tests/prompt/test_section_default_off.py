@@ -1,10 +1,10 @@
 import os
 
 from agent.preparation.prompt.system_prompt import build_system_prompt
+from base.agents.context.extensions import EMPTY
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
-from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home
 
 ENVIRON = dict(os.environ)

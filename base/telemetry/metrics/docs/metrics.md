@@ -27,9 +27,9 @@ whole-fleet digest (`/api/metrics`), the per-agent `/api/agents/{id}/inspect/met
 
 ## SDK event collection
 
-The SDK wraps its public static functions at import and after plugin loading; dynamic
+The SDK wraps its public static functions at import and after the SDK surface loads; dynamic
 MCP tools share a wrapped call funnel. Each public entry records independently,
-including nested fan-out and recursion. Plugin layers retain one installed recorder
+including nested fan-out and recursion. Wrap layers retain one installed recorder
 for their public function. Async wrappers measure the awaited call, including errors
 and cancellation. The execution owner supplies its complete unsampled tally through
 `MeivaContext.sdk_calls`; calls and ordinary threads share that owner explicitly.

@@ -125,7 +125,7 @@ def test_the_within_skill_file_guard_is_not_a_site(source: str, rel_path: str) -
         (
             "import sys\nfrom pathlib import Path\n"
             "sys.path.insert(0, str(Path(__file__).resolve().parent))\n",
-            "meiva_builtins/plugins/meiva_code/foo.py",
+            "meiva_builtins/features/code/foo.py",
         ),
         (
             "import sys\nfrom pathlib import Path\n"

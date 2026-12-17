@@ -39,41 +39,34 @@ Collecting is the point on its own — grow the dataset on every batch, even in 
 
 ### 2. Detect what changed
 
-Kernel-resident skills and plugins (L4 of the four-layer modification model —
+Kernel-resident skills and features (L4 of the modification model —
 `docs/decisions/extensions/skills/2026-08-19-four-layer-modification-model.md`):
 
 ```
 git -C <meiva-checkout> fetch -q origin
-git -C <meiva-checkout> log origin/main --since='1 day ago' --name-only --pretty='%h %cI %s' -- meiva_builtins/skills/ meiva_builtins/plugins/ .agents/skills/
+git -C <meiva-checkout> log origin/main --since='1 day ago' --name-only --pretty='%h %cI %s' -- meiva_builtins/skills/ meiva_builtins/features/ .agents/skills/
 ```
 
 `<meiva-checkout>` is any git clone of the kernel repository; the running release
 (`<host_home>/current`) is not a git working tree.
 
-External extensions (L1–L3) never appear in the kernel repo's log — a plugin
-developed in its own repo would otherwise be invisible to this loop exactly
-where user modification concentrates. Sweep them too:
+External extensions (L1–L2: installed skills and MCP servers) never appear in the kernel
+repo's log. Sweep the install registry too:
 
 ```python
-import json, subprocess
+import json
 from datetime import UTC, datetime, timedelta
-from base.paths import meiva_home, plugins_dir
+from base.paths import meiva_home
 home = meiva_home()  # $MEIVA_HOME, else ~/.meiva
 cutoff = (datetime.now(UTC) - timedelta(days=1)).isoformat()
 reg = json.loads((home / "installed.json").read_text())  # install registry
 print([p["name"] for p in reg["packages"] if (p.get("updated_at") or "") >= cutoff])
-for d in plugins_dir(home=home).iterdir():                # hand-cloned plugin repos
-    if (d / ".git").is_dir():
-        log = subprocess.run(["git", "-C", str(d), "log", "--since=7 days ago",
-                              "--pretty=%h %cI %s"], capture_output=True, text=True).stdout
-        if log.strip():
-            print(d.name, "\n", log)
 ```
 
 (When issue #39's cluster registry lands, its version-change feed replaces
 this per-machine sweep.)
 
-For each batch, list the skills/plugins whose files changed in the past day,
+For each batch, list the skills/features whose files changed in the past day,
 with dates — these are your suspects. On Monday, use the past week's changes.
 If nothing changed, write a short report noting the dataset grew and stop early.
 
@@ -85,13 +78,13 @@ python $MEIVA_HOME/skills/meiva-self-evolution/scripts/mine.py
 
 Clusters the active window's `failed`/`fumbled` runs and prints a markdown digest —
 which run ids, what went wrong — in two passes: by the skill they touched, and
-by the plugin contribution (`<plugin>/<surface>/<identifier>`) that fired in
-them. The plugin pass reads `plugins_activated` — each time a plugin hook,
+by the feature contribution (`<feature>/<surface>/<identifier>`) that fired in
+them. The feature pass reads `plugins_activated` — each time a feature hook,
 wrap, or prompt section actually acted in the run — so a silently-firing
 hook's regression is attributable to the exact contribution rather than
 invisible.
 
-For each cluster that (a) has several bad runs AND (b) overlaps a skill/plugin
+For each cluster that (a) has several bad runs AND (b) overlaps a skill/feature
 that changed in the active window, ask the original agents directly with
 `evaluate.debrief()` (80% of signal), then spawn one deep-dive worker with
 `meiva.agents.spawn` for the remaining 20%:
@@ -147,7 +140,7 @@ listed as `invalid` and excluded from the mean.
 Write `$MEIVA_HOME/self_evolution/reports/<window>.md`:
 
 1. **Dataset** — runs collected in the batch or Monday summary (ok / fumbled / failed), batches accrued.
-2. **Changes** — skills/plugins that changed in the active window.
+2. **Changes** — skills/features that changed in the active window.
 3. **Findings** — per confirmed regression: skill, real run ids, root cause,
    the fix, and (if run) re-run scores. Mark fixes you are opening as PRs.
 4. **No-signal changes** — changes with no related regression, so the next

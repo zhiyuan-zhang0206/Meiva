@@ -1,6 +1,6 @@
 # Published Model Rates
 
-The provider plugins and `pricing_catalog_archive.json` hold these reviewed rates.
+The provider declarations and `pricing_catalog_archive.json` hold these reviewed rates.
 
 ## Fast inference services
 
@@ -50,7 +50,7 @@ not charged, so cache hit and miss carry the same rate. All hosted decision mode
 
 ## Published model rates
 
-- **gpt-5.6-sol carries its promotional price** ($4 in / $0.4 cached / $20 out per 1M, official model page checked 2026-09-06, valid at least through 2026-11-21). The revert to the standard rates ($5 / $0.5 / $30) is a deliberate manual flip in the plugin + archive, not an automatic period boundary (405 ruling 2026-09-07).
+- **gpt-5.6-sol carries its promotional price** ($4 in / $0.4 cached / $20 out per 1M, official model page checked 2026-09-06, valid at least through 2026-11-21). The revert to the standard rates ($5 / $0.5 / $30) is a deliberate manual flip in the provider declaration + archive, not an automatic period boundary (405 ruling 2026-09-07).
 - **claude-fable-5-2** costs $8 input / $0.20 cache read (0.025x) / $40 output per 1M tokens ($10 5m / $16 1h cache writes; [Anthropic pricing](https://www.anthropic.com/pricing), checked 2026-11-16). `claude-fable-5` and `claude-fable-5-1` remain spawnable and are display-superseded.
 - **gemini-4-carbon and gemini-4-argon** share Google's launch rate of $2 input / $0.10 implicit cache read / $10 output per 1M tokens through 2026-11-30, rising to $4 / $0.20 / $20 from 2026-12-01 (activated at `2026-11-30T10:00:00Z`, UTC+14); **gemini-4-hydrogen** is flat at $1.50 / $0.075 / $7.50 per 1M tokens ([Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing), checked 2026-11-16); **gemini-4-neon** is flat at $3.00 / $0.15 / $15.00 per 1M tokens ([Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing), checked 2026-11-22).
 - **claude-opus-5-5** costs $4 input / $0.20 cache read / $20 output per 1M tokens ([Anthropic pricing](https://www.anthropic.com/pricing), checked 2026-09-25). Cache writes cost $5 for 5m and $8 for 1h per 1M; Meiva bills the reported write TTL separately from ordinary input. `claude-opus-5` remains spawnable but is display-superseded by Opus 5.5.

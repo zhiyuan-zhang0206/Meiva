@@ -1,8 +1,8 @@
 # Memory checkout operations
 
 `memory_repo.py` owns Git operations and bundle installation on an explicit
-checkout. The builtin memory plugin setup owns provisioning decisions. Steward and arbiter agents own authoring, push/PR and consolidation;
-this module does not schedule those responsibilities. The plugin's scaffold derives its paths from the home in its `ScaffoldFacts`
+checkout. The builtin memory feature setup owns provisioning decisions. Steward and arbiter agents own authoring, push/PR and consolidation;
+this module does not schedule those responsibilities. The feature's scaffold derives its paths from the home in its `ScaffoldFacts`
 through the foundation path layer, avoiding a dependency on the SDK's memory facade. Repository operations do not discover
 a home, global settings or a default working directory.
 
@@ -23,7 +23,7 @@ Initialization's `subprocess.run` calls use argv lists with the Git executable
 fixed; configured remote and checkout values remain individual operands, never
 shell source. The existing S603 annotations preserve that reviewed call shape.
 The named memory exceptions describe observable states and are consumed by CLI
-and plugin setup; N818 annotations retain those existing names.
+and feature setup; N818 annotations retain those existing names.
 
 A fresh split runner without a remote bootstraps the gateway bundle or fails loudly; it never silently starts with an empty shared pool. Bundle ancestry and advertised HEAD are checked before installation, and the temporary bundle origin is removed. An existing initialized checkout is not re-bootstrapped.
 

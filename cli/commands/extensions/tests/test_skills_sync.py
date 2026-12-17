@@ -29,7 +29,7 @@ def fake_repo(tmp_path: Path) -> Path:
     """A synthetic source tree: one repo skill + one built-in feature skill."""
     repo = tmp_path / "repo"
     _write_skill(repo / "meiva_builtins" / "skills", "goal")
-    _write_skill(repo / "meiva_builtins" / "plugins" / "superpowers" / "skills", "brainstorming")
+    _write_skill(repo / "meiva_builtins" / "features" / "superpowers" / "skills", "brainstorming")
     return repo
 
 
@@ -42,11 +42,11 @@ def _loaded_names() -> set[str]:
 
 def test_first_converge_copies_and_surfaces(unit_home: Path, fake_repo: Path) -> None:
     result = converge_skills(fake_repo, unit_home, PROD_ELSEWHERE)
-    assert sorted(result.copied) == ["goal", "superpowers"]
+    assert sorted(result.copied) == ["goal", "meiva_superpowers"]
     assert result.warnings == []
 
     assert (unit_home / "skills" / "goal" / "SKILL.md").is_file()
-    assert (unit_home / "skills" / "superpowers" / "brainstorming" / "SKILL.md").is_file()
+    assert (unit_home / "skills" / "meiva_superpowers" / "brainstorming" / "SKILL.md").is_file()
     assert _loaded_names() == {"goal", "brainstorming"}
 
 
@@ -54,7 +54,7 @@ def test_second_converge_is_noop(unit_home: Path, fake_repo: Path) -> None:
     converge_skills(fake_repo, unit_home, PROD_ELSEWHERE)
     result = converge_skills(fake_repo, unit_home, PROD_ELSEWHERE)
     assert result.copied == []
-    assert sorted(result.unchanged) == ["goal", "superpowers"]
+    assert sorted(result.unchanged) == ["goal", "meiva_superpowers"]
 
 
 def test_grouped_repo_skill_converges_flat(unit_home: Path, fake_repo: Path) -> None:
@@ -172,23 +172,25 @@ def test_agents_project_skills_not_converged(unit_home: Path, tmp_path: Path) ->
 def test_cross_source_same_key_conflict_is_reported_not_duplicated(
     unit_home: Path, fake_repo: Path
 ) -> None:
-    """A repo skill `foo-bar/` and a feature skill `foo_bar/` fold to one key: converge reports
+    """A repo skill `meiva-bar/` and a feature skill `meiva_bar/` fold to one key: converge reports
     the conflict instead of landing both."""
-    _write_skill(fake_repo / "meiva_builtins" / "skills", "foo-bar")
-    _write_skill(fake_repo / "meiva_builtins" / "plugins" / "foo_bar" / "skills", "sub")
+    _write_skill(fake_repo / "meiva_builtins" / "skills", "meiva-bar")
+    _write_skill(fake_repo / "meiva_builtins" / "features" / "bar" / "skills", "sub")
     result = converge_skills(fake_repo, unit_home, PROD_ELSEWHERE)
     assert any("already provided" in w for w in result.warnings)
-    landed = [d.name for d in (unit_home / "skills").iterdir() if d.name in ("foo-bar", "foo_bar")]
-    assert landed == ["foo-bar"]
+    landed = [
+        d.name for d in (unit_home / "skills").iterdir() if d.name in ("meiva-bar", "meiva_bar")
+    ]
+    assert landed == ["meiva-bar"]
 
 
-def test_installed_plugin_dirs_are_not_a_source(unit_home: Path, fake_repo: Path) -> None:
+def test_home_plugin_dirs_are_not_a_source(unit_home: Path, fake_repo: Path) -> None:
     """`$MEIVA_HOME/plugins/` is not a skill source: only the repo's built-in dirs are."""
     _write_skill(unit_home / "plugins" / "third-party" / "skills", "extra")
 
     sources, _conflicts = iter_sources(fake_repo)
 
-    assert {s.name for s in sources} == {"goal", "superpowers"}
+    assert {s.name for s in sources} == {"goal", "meiva_superpowers"}
     result = converge_skills(fake_repo, unit_home, PROD_ELSEWHERE)
     assert "third-party" not in result.copied
 

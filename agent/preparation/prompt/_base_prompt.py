@@ -70,7 +70,7 @@ def get_meiva_overview() -> str:
 # The {_MEIVA_OVERVIEW} placeholder is filled by get_meiva_overview() lazy capture
 # the first time build_system_prompt() is called — by then load_extensions() has
 # run and all plugin namespaces are visible.
-# Plugins add extension content through `PluginContributions.system_prompt_sections`.
+# Plugins add extension content through `FeatureContributions.system_prompt_sections`.
 # CODE_ACTION_PREAMBLE is shared with the bare identity used when the SDK overview is disabled.
 # Its {_SEQUENTIAL_TOOL_CALLS} placeholder takes SEQUENTIAL_TOOL_CALLS_NOTE when
 # `prompt_sequential_tool_calls_enabled` is on for the agent, else "".

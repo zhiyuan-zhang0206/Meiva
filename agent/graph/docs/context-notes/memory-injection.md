@@ -2,14 +2,14 @@
 
 ## Responsibility
 
-`meiva_memory` owns every memory context note; disabling the plugin removes the
+`meiva_memory` owns every memory context note; disabling the feature removes the
 stores, the SDK surface, the notes, and the write-discipline section together
 (`notes.py` builds the two index notes —
-[Memory index notes — the two stores' standing context notes](../../../../meiva_builtins/plugins/meiva_memory/docs/memory-index-notes.md) — `inheritance/inherit.py` the
+[Memory index notes — the two stores' standing context notes](../../../../meiva_builtins/features/memory/docs/memory-index-notes.md) — `inheritance/inherit.py` the
 inherited one —
-[Memory inheritance — INHERIT.md read off the birth chain](../../../../meiva_builtins/plugins/meiva_memory/docs/memory-inheritance.md) — and `agent_runtime.py`
+[Memory inheritance — INHERIT.md read off the birth chain](../../../../meiva_builtins/features/memory/docs/memory-inheritance.md) — and `agent_runtime.py`
 registers all three, the `memory_discipline_section` prompt section, and the recall
-hook; `plugin.py` declares the `meiva.memory` SDK surface). All are laid down by `init_context` behind
+hook; the `meiva.memory` SDK surface is `meiva/memory.py`). All are laid down by `init_context` behind
 the SystemMessage; see [[agent/graph/docs/context-notes/context-notes.md|Standing
 Context]] for the registry itself.
 

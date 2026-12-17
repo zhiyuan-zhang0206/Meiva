@@ -15,7 +15,7 @@ gates only.
 
 Files come from `base.packages.skills.index.SkillIndex.build` — the same
 builder the runtime loader mounts from, so the lint and the loader cannot
-drift (doorplate ⑤). Roots: `meiva_builtins/skills/`, `meiva_builtins/plugins/`
+drift (doorplate ⑤). Roots: `meiva_builtins/skills/`, `meiva_builtins/features/`
 and the repo's own `.agents/skills/` (`.meiva/skills` and `.claude/skills` are
 links back to it). Entries whose SKILL.md resolves to the same real file are
 reported once. The 2026-08 malformed-frontmatter incident (an
@@ -23,7 +23,7 @@ reported once. The 2026-08 malformed-frontmatter incident (an
 description) shipped green because the old glob scanned only one and two
 levels; the depth fix is pinned by tests.
 
-Every repo-shipped SKILL.md under meiva_builtins/skills/, meiva_builtins/plugins/ and .agents/skills/ is materialized through the same SkillIndex.build the runtime loader uses, so the lint cannot drift from the loader; entries resolving to the same real file are reported once, and an entry whose frontmatter fails the runtime parse or lacks required fields is reported as an error and skipped for the remaining gates.
+Every repo-shipped SKILL.md under meiva_builtins/skills/, meiva_builtins/features/ and .agents/skills/ is materialized through the same SkillIndex.build the runtime loader uses, so the lint cannot drift from the loader; entries resolving to the same real file are reported once, and an entry whose frontmatter fails the runtime parse or lacks required fields is reported as an error and skipped for the remaining gates.
 
 ## Description length
 
@@ -52,9 +52,9 @@ A description over the 80-unit hard ceiling prints one error and exits 1 and nam
 
 The frontmatter `name:` must fold to the same key as the skill's own directory
 (dash and underscore are one name). The check runs against the name the skill
-converges to in the load dir: a plugin's root SKILL.md sits at
-`plugins/<p>/skills/SKILL.md` in the source tree but lands at
-`skills/<p>/SKILL.md` — the load-dir leaf is the plugin name, not the
+converges to in the load dir: a feature's root SKILL.md sits at
+`features/<f>/skills/SKILL.md` in the source tree but lands at
+`skills/<id>/SKILL.md` — the load-dir leaf is the feature id, not the
 `skills` container. The runtime loader refuses a mismatch at scan time; a
 repo skill must never ship one.
 

@@ -48,7 +48,7 @@ shows what is left. See [recorded debt](https://github.com/zhiyuan-zhang0206/mei
   uses `services.agent_runner.agent_host`. That puts `services` below `cli`, above `base` and outside the
   agent kernel. Nothing names a direction between `services` and `gateway`, `meiva` or `ops`.
 - **`ops`** is above `base` and below `services`, `gateway` and `cli`; it does not import `meiva` or `agent`.
-- **`meiva_builtins`** (built-in plugins and skills) imports `base`, `meiva`, `agent` and `services`.
+- **`meiva_builtins`** (built-in features, skills and MCP servers) imports `base`, `meiva`, `agent` and `services`.
 - **`scripts/`, `tests/`, `schedules/` and `demos/`** are directories of the root like any other: what
   they import is declared in the root manifest, and their own tests under a package are judged in that package.
 

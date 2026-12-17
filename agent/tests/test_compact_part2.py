@@ -39,6 +39,7 @@ from agent.graph.hooks.compact import (
 from agent.state import AgentState, CompactState, ContextReset
 from agent.tests.scripted_model import ScriptedChatModel
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import EMPTY
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
@@ -47,7 +48,6 @@ from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
 from base.lm.providers.registry import build_model_catalog
-from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home, resolve_meiva_home
 
 

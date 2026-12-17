@@ -12,9 +12,6 @@ that the rendered section reflects the wildcard, and that the field default is
 the stable production P95 module set.
 """
 
-from collections.abc import Callable
-from typing import cast
-
 import pytest
 
 from agent.graph.tests.prompt.skill_support import write_skill
@@ -50,7 +47,7 @@ FRAMEWORK_NAMESPACES = {
 
 
 def _live(disabled: tuple[str, ...] = ()) -> LiveSdk:
-    return LiveSdk(SkillView(("*",), (), disabled, ()), (), ())
+    return LiveSdk(SkillView(("*",), (), disabled, ()), ())
 
 
 def _slices(
@@ -63,7 +60,7 @@ def _slices(
 
 
 def _expand(configured: list[str], *, disabled: tuple[str, ...] = ()) -> list[str]:
-    return effective_sdk_expand(configured, disabled=disabled, plugin_expansions=())
+    return effective_sdk_expand(configured, disabled=disabled)
 
 
 def test_wildcard_expands_all_public_namespaces() -> None:
@@ -229,16 +226,6 @@ def test_disabled_expand_path_is_skipped_without_a_warning(
     assert caplog.text == ""
 
 
-def test_plugin_expansions_lead_the_wildcard() -> None:
-    """Plugin-promoted paths keep their lead position ahead of the discovered
-    set even when the configured list is just `["*"]`."""
-    result = effective_sdk_expand(["*"], disabled=(), plugin_expansions=("cwd",))
-
-    assert result[0] == "cwd"
-    assert "watcher" not in result
-    assert set(result) >= FRAMEWORK_NAMESPACES
-
-
 def test_section_renders_all_wildcard_namespaces(model_catalog: ModelCatalog) -> None:
     """The rendered section carries one `## meiva.<name>` contract per discovered
     namespace and no heading for the skipped top-level functions."""
@@ -258,18 +245,6 @@ def test_field_default_is_production_p95() -> None:
     factory = FIELD_INFOS["sdk_expand_in_system_prompt"].default_factory
     assert factory is not None
     assert factory() == ["shell", "files", "agents"]  # type: ignore[call-arg]
-
-
-def test_plugin_expansions_merge_with_p95_without_duplicates() -> None:
-    factory = FIELD_INFOS["sdk_expand_in_system_prompt"].default_factory
-    assert factory is not None
-
-    defaults_list = cast("Callable[[], list[str]]", factory)()
-    assert effective_sdk_expand(
-        defaults_list,
-        disabled=(),
-        plugin_expansions=("cwd", "files"),
-    ) == ["cwd", "files", "shell", "agents"]
 
 
 def test_env_comma_string_with_wildcard_parses() -> None:

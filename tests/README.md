@@ -29,8 +29,8 @@ A test lives in a `tests/` directory: the top-level `tests/`, or a package's own
 `<pkg>/**/tests/` beside the code it proves. What the test needs decides which:
 
 - **Unit test**: the `tests/` directory of the package it tests
-  (`base/packages/plugins/tests/test_manifest.py` tests
-  `base/packages/plugins/manifest.py`).
+  (`agent/hooks/tests/test_hooks.py` tests
+  `agent/hooks/_registry.py`).
 - **Integration test across packages**: the lowest package that may legally import
   everything the test uses under the repo's import layering.
 - **End-to-end tests, and contract tests that read repository artifacts** (workflows,
@@ -71,7 +71,7 @@ all); a test moved elsewhere gets its file named in the destination directory's 
 
 | Source | Test |
 |------|------|
-| `base/packages/plugins/manifest.py` | `base/packages/plugins/tests/test_manifest.py` |
+| `agent/hooks/_registry.py` | `agent/hooks/tests/test_hooks.py` |
 | `agent/graph/exec/node.py` | `agent/graph/exec/tests/test_exec_output.py` |
 | `gateway/agents/history/timeline.py` | `gateway/tests/history/test_timeline.py` |
 | `meiva/shell.py` | `meiva/tests/namespaces/shell/test_shell.py` |

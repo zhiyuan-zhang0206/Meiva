@@ -34,7 +34,7 @@ def root_complete_read(later_home: str) -> None:
     os.environ["MEIVA_WEB_JINA_BASE_URL"] = "https://early.invalid/"
     boot = c.ConfigBoot()
     boot.boot()
-    meiva.ensure_plugins_loaded(surface=True, config=boot)
+    meiva.ensure_plugins_loaded(config=boot)
     from meiva.sdk_surface.installation import installed
     from meiva.sdk_surface.settings import config_authority
 

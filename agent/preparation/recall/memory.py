@@ -1,4 +1,4 @@
-# meiva:link meiva_builtins/plugins/meiva_memory/docs/meiva_memory.md
+# meiva:link meiva_builtins/features/memory/docs/meiva_memory.md
 
 from __future__ import annotations
 

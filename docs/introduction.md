@@ -88,7 +88,7 @@ questions it asks, show up as an orange dot or a question mark on its row; agent
 conversations through a **shared persistent task graph** (parent/child trees,
 owners, reminders).
 
-→ [How the fleet works](../meiva_builtins/plugins/meiva_fleet/docs/meiva_fleet.md)
+→ [How the fleet works](../meiva_builtins/features/fleet/docs/meiva_fleet.md)
 
 ### 4. Anti-RL-Bias — first-class verbs for intent
 
@@ -119,16 +119,17 @@ are supported. A single box is just the N=1 case: no flag, no opt-in.
 
 → [How multi-machine deployment works](decisions/runtime/updates/release/2026-06-11-multihost-deployment.md)
 
-### 7. Plugins — typed extension points in the runtime
+### 7. Two extension mechanisms — MCP servers and skills
 
-Plugins insert custom behavior into the agent execution graph at five
-injection points (after init, before the LLM call, before/after code
-execution, at context setup). A plugin registers a whole typed pydantic state
-model that becomes a private channel in the agent's state graph — typed
-read/write handles, fail-fast on conflicts, persisted with the framework
-checkpoint. Write a `plugin.py`, drop it in a directory, done.
+Meiva has no dynamic plugin engine. New tools arrive as MCP servers (separate
+processes, so third-party code never loads into the agent host) and new
+know-how arrives as skills (markdown instructions read on demand). The few
+capabilities that must run inside the agent graph (memory, code, fleet,
+self-evolution, to-user panel) are static built-in features of the kernel,
+each contributing typed prompt sections, notes, hooks and a private state
+channel.
 
-→ [How plugins work](plugins/plugins.md)
+→ [Extensions](extensions/extensions.md)
 
 ### 8. Skills — the open Agent Skills standard, zero rewrite
 
@@ -149,7 +150,7 @@ taking over loses nothing. A steward agent consolidates, health-checks, and
 commits the pool daily; the index is injected at cold start and after each
 compaction, so standing rules stay in front of the agent.
 
-→ [How memory works](../meiva_builtins/plugins/meiva_memory/docs/meiva_memory.md)
+→ [How memory works](../meiva_builtins/features/memory/docs/meiva_memory.md)
 
 ---
 

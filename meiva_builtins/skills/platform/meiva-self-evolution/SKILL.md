@@ -1,6 +1,6 @@
 ---
 name: meiva-self-evolution
-description: "Mines real Meiva runs for skill/plugin regressions. Use when collecting trace datasets, investigating quality trends, or proposing evidence-based fixes."
+description: "Mines real Meiva runs for skill/feature regressions. Use when collecting trace datasets, investigating quality trends, or proposing evidence-based fixes."
 ---
 
 # Self-Evolution
@@ -8,9 +8,9 @@ description: "Mines real Meiva runs for skill/plugin regressions. Use when colle
 Meiva improves by looking at its own real usage. Every ~100 accumulated runs
 (daily traffic is ~100-270, so roughly daily), the batch flow builds a **trace
 dataset**, finds the runs that went badly, ties them to recently changed
-skills/plugins, and proposes concrete fixes. Monday is a summary pass over the
+skills/features, and proposes concrete fixes. Monday is a summary pass over the
 whole week. The dataset is durable — it grows batch by batch and is the
-material you iterate skills and plugins against.
+material you iterate skills and features against.
 
 This is NOT a pre-merge gate, a benchmark, or a synthetic test suite. It reads
 what actually happened.
@@ -26,7 +26,7 @@ When repeated user corrections or persistent-system friction warrant a fix,
 read [RL bias heuristics](references/rl-bias-heuristics.md). Use its four
 diagnostic hypotheses and evaluate the five mitigation levels strictly
 top-down: runtime primitives, Memory, Skill, conditional Schedule, isolated
-Plugin. Record trace evidence and why earlier levels are insufficient; keep
+MCP server. Record trace evidence and why earlier levels are insufficient; keep
 case-specific primitives out of Core.
 
 ## The batch flow

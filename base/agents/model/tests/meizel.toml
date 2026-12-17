@@ -1,0 +1,2 @@
+[uses]
+"test_overlay_fresh_process.py" = ["_overlay_child.py"]

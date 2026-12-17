@@ -64,11 +64,11 @@ every time:
    chronic healing escalates — a reconciler that fires constantly is masking a
    bug. (Decision: fail-fast vs reconcile boundary — see git log)
 
-6. **Plugins are the quarantine zone for model-weakness shims.** Core never
-   shims (rule 4); a shim that pays for itself today lives in a plugin,
-   removable, maintained at full standard while alive, and measures its own
+6. **Built-in features are the quarantine zone for model-weakness shims.** Core never
+   shims (rule 4); a shim that pays for itself today lives in a built-in feature
+   (`meiva_builtins/features/`), removable, maintained at full standard while alive, and measures its own
    obsolescence (activation telemetry per model) — "removable" as a gauge, not
-   a vibe. The gauge is `base/packages/plugins/activation.py`: every plugin hook, wrap,
+   a vibe. The gauge is `base/agents/context/extensions/activation.py`: every feature hook, wrap,
    and prompt section that fires emits one event carrying the model in force,
    counted per contribution by the `plugin_activation` metric.
 

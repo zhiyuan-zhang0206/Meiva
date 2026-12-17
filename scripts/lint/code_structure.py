@@ -28,7 +28,6 @@ if __name__ == "__main__":
     enter_scratch_home()
 
 from meizel.api import (  # noqa: E402
-    Fact,
     GitRepo,
     MeizelError,
     Sources,
@@ -388,18 +387,6 @@ class _TypeContext:
         ]
         return errors + decisions.import_errors(scan.facts) + decisions.access_errors(rel, tree)
 
-    def preparation_errors(self) -> list[str]:
-        def facts(rel: str, tree: ast.Module) -> tuple[Fact, ...]:
-            return tuple(
-                scan_tree(
-                    self.universe, rel, tree, self.sources, walrus=False, policy=self.policy
-                ).facts
-            )
-
-        return decisions.preparation_import_errors(
-            self.universe.files, read=self.universe.repo.load_text, scan=facts
-        )
-
 
 def _load_type_context(argv: list[str], repo_root: Path) -> tuple[_TypeContext | None, list[str]]:
     universe = load_universe(repo_root)
@@ -489,8 +476,7 @@ def _check_ast_and_quality(
     measurements: dict[str, dict[str, int]] = {kind: {} for kind in quality_budget.QUALITY_SECTIONS}
     sites: dict[str, locality.Sites] = {kind: {} for kind in _MEASURED_SECTIONS}
     scanned: set[str] = set()
-    errors = type_ctx.preparation_errors()
-    errors.extend(_shallow_split_errors(files | ast_files | type_ctx.files, repo_root))
+    errors = _shallow_split_errors(files | ast_files | type_ctx.files, repo_root)
     for path in sorted(files | ast_files | type_ctx.files):
         try:
             rel = path.relative_to(repo_root).as_posix()

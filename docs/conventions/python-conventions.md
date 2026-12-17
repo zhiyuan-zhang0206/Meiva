@@ -33,7 +33,7 @@ The TYPE_CHECKING ban follows the checked repository's application, standalone, 
 test roles, including helper modules and root/package `conftest.py`; direct `test_*.py`
 modules are excluded. Its reviewed allowances come from that repository's own policy.
 
-A script shipped with a skill or plugin gets no exemption. When one outgrows
+A script shipped with a skill or built-in feature gets no exemption. When one outgrows
 the budget, its logic moves into a governed package the script imports
 normally (so the script only parses arguments and calls the governed package). Splitting it into path-imported
 siblings is refused by Rule 6 below. Moving implementation into a governed
@@ -95,7 +95,7 @@ use which, and a name another file uses is public. Reaching a private name or mo
 pass the required dependency explicitly, or verify public behavior. Agent visibility remains owned
 by the existing SDK surface metadata and Installation; do not introduce another SDK member list.
 
-- **Rule 6 — no path imports under `meiva_builtins/`.** A skill or plugin
+- **Rule 6 — no path imports under `meiva_builtins/`.** A skill or feature
   module may not edit `sys.path`, call `site.addsitedir`, or load a module
   by file path (`spec_from_file_location`, `SourceFileLoader`,
   `runpy.run_path`); [`scripts/rules/language/path_imports.py`](../../scripts/rules/language/path_imports.py) finds them. Shared
@@ -106,7 +106,7 @@ by the existing SDK surface metadata and Installation; do not introduce another 
   is derived from `__file__` and resolves inside that same `<skill>/` tree
   (its own `scripts/`, or a sibling sub-skill's) — recognized by AST, so it
   is not counted as a site at all. A guard reaching outside the skill (another
-  skill, `meiva_builtins/skills/` itself, or `meiva_builtins/plugins/`), or any
+  skill, `meiva_builtins/skills/` itself, or `meiva_builtins/features/`), or any
   file-loader call regardless of its argument, is still a violation. The
   Every measured path-import site fails directly, with no baseline allowance.
 - **Rule 5 — single decision authorities.** [`scripts/rules/owners/decisions.py:decision_table`](../../scripts/rules/owners/decisions.py)
@@ -337,7 +337,7 @@ refactoring options; the measured thresholds and scan scope remain the rules.
 ## No `print()` in framework code
 
 Framework code logs via `base.log.logger`. `print()` is banned in framework
-code by ruff `T20`. Exempt: `cli/` (terminal output), `meiva/` + `plugins/`
+code by ruff `T20`. Exempt: `cli/` (terminal output), `meiva/` + `meiva_builtins/features/`
 (agent-facing dump), `scripts/` (tooling).
 One-off legitimate cases use inline `# noqa: T201` with a reason.
 
@@ -444,11 +444,11 @@ requires an active runnable context and is not a process-wide service locator.
 The disposable execution child has no LangGraph runtime. Its bootstrap initializes
 `meiva.context`, `meiva.state` and `meiva.state_update` before user code runs; normal
 imports and threads in that one execution use those same child-local slots.
-SDK modules read context through `meiva.context` (framework and plugin access; it is not
+SDK modules read context through `meiva.context` (framework and built-in feature access; it is not
 in the agent-visible surface), not a separate context variable,
 thread inheritance patch or hidden host-current getter. Shared-host code receives
 `Runtime[MeivaContext]`, an explicit context or the narrower dependency it needs.
-Plugin context-note builders receive `MeivaContext` explicitly. See the
+Feature context-note builders receive `MeivaContext` explicitly. See the
 [process-local SDK decision](../decisions/agents/context/2026-10-09-process-local-sdk-context.md).
 
 

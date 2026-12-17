@@ -48,11 +48,10 @@ at all, replacing the ~63MB per-agent wrapper. `"shared": true` (x) keeps one da
 
 ## Where Servers Come From
 
-The server set is determined by config (not enumerated in `meiva/` source code). `meiva/mcps/config.py:load_mcp_config` **four-layer merge** (later overwrites same name):
-1. builtin `<repo>/meiva_builtins/mcps/*/.mcp.json` (builtin layer, symmetric with builtin skills/plugins);
-2. bundled `.mcp.json` under each plugin root (`mcpServers` section);
-3. machine-level `$MEIVA_HOME/mcp.json` (applied last, overwrites defaults of same name).
-On top of this, per-host **disabled overlay** (`base/packages/plugins/mcp_enabled.py:read_enabled`) — servers marked disabled are excluded from the returned map by default.
+The server set is determined by config (not enumerated in `meiva/` source code). `meiva/mcps/config.py:load_mcp_config` **two-layer merge** (later overwrites same name):
+1. builtin `<repo>/meiva_builtins/mcps/*/.mcp.json` (builtin layer, symmetric with builtin skills);
+2. machine-level `$MEIVA_HOME/mcp.json` (applied last, overwrites defaults of same name).
+On top of this, per-host **disabled overlay** (`base/packages/mcp_enabled.py:read_enabled`) — servers marked disabled are excluded from the returned map by default.
 An absent overlay uses the existing default-on policy. An unreadable or invalid
 overlay raises a configuration error before server selection; it never becomes
 an empty server list or enables servers by default. `meiva mcp list` reports the
@@ -62,7 +61,7 @@ Each tool request checks that its server remains enabled before reusing a daemon
 existing sessions or cancelling an already-started call. Warm help metadata can
 still list prior tools; it does not authorize their execution.
 
-Built-in servers spawn with the repo root as cwd; plugin/machine returns None (keeping daemon cwd).
+Built-in servers spawn with the repo root as cwd; machine returns None (keeping daemon cwd).
 
 Server entries may carry `requires` host-capability pre-checks. The shared
 `meiva/mcps/config.py:validate_requirements` accepts missing, null or an empty map

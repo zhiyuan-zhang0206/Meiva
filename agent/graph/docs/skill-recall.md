@@ -1,6 +1,6 @@
 # Skill recall
 
-The `# Capabilities` index asks the agent to match every task against it by hand, and an index of hundreds of skills is easy to skim past. Skill recall is the push side: before a turn woken by new inbound, decision-model scoring evaluates every skill against the recent conversation (in one request, or in parallel batches when the catalog exceeds the model's `max_questions`) and names the best matches in one system note (`NoteTag.SKILL_RECALL`). It is a sibling of passive memory recall ([Memory Recall — Passive Memory Recall](../../../meiva_builtins/plugins/meiva_memory/docs/memory-recall.md)) with its own switch, model, deadline and record.
+The `# Capabilities` index asks the agent to match every task against it by hand, and an index of hundreds of skills is easy to skim past. Skill recall is the push side: before a turn woken by new inbound, decision-model scoring evaluates every skill against the recent conversation (in one request, or in parallel batches when the catalog exceeds the model's `max_questions`) and names the best matches in one system note (`NoteTag.SKILL_RECALL`). It is a sibling of passive memory recall ([Memory Recall — Passive Memory Recall](../../../meiva_builtins/features/memory/docs/memory-recall.md)) with its own switch, model, deadline and record.
 
 ## When it fires
 

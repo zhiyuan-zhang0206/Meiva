@@ -60,7 +60,7 @@ What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
   `retire` phase boots them out and keeps their plists. Retire only after the public hostname
   works through the new ingress. After cutover, `~/.codex/staging` and `~/.meiva/source` are
   archived on every host and removed later.
-- The `meiva_cloudflared` plugin (started by `meiva_root`) must not run beside the managed sidecar:
+- The retired `meiva_cloudflared` plugin's keepalive (formerly started by `meiva_root`) must not run beside the managed sidecar:
   two connectors on one tunnel split traffic, one of them to the dead httpd route. Stop it before
   the switch and set `cloudflared_enabled=false` in the cluster config so a `meiva_root` restart
   cannot bring it back. The same `meiva_root` also still runs a `pty_sessions` daemon that duplicates

@@ -21,16 +21,13 @@ __all__ = ["main"]
 
 # meiva:note
 # What the policy declares for this rule, read once by the entry and handed down: the directories and
-# extra files it walks, the files it exempts, the files that ARE the plugin-config mechanism (the
-# registry owns the process-global map, the view layers an agent's overrides over it) and the config
-# fields every file is judged by. Nothing here is read at import, so importing this module opens no
+# extra files it walks, the files it exempts and the config fields every file is judged by. Nothing here is read at import, so importing this module opens no
 # file and a caller decides which policy the run is judged by.
 @dataclass(frozen=True, slots=True)
 class _Rule:
     scan_dirs: tuple[str, ...]
     extra_files: tuple[str, ...]
     allowed_files: frozenset[str]
-    plugin_mechanism_files: frozenset[str]
     rule_inputs: tuple[str, ...]
 
     @classmethod
@@ -40,7 +37,6 @@ class _Rule:
             policy.names(section, "scan-dirs"),
             policy.names(section, "extra-files"),
             frozenset(policy.reasons(section, "files")),
-            frozenset(policy.reasons(section, "plugin-mechanism-files")),
             policy.names(section, "rule-inputs"),
         )
 
@@ -67,7 +63,7 @@ def _report(heading: str, entries: list[str]) -> None:
 
 
 # meiva:note
-# Collect one file's bare, layered and process-global plugin config reads. The label is the resolved
+# Collect one file's bare and layered config reads. The label is the resolved
 # path, so a link into the scan scope is judged as what it points at, and the skip decisions are
 # asked of the plan with both that label and the name the scan reached.
 def _scan(
@@ -76,7 +72,6 @@ def _scan(
     per_agent: set[str],
     errors: list[str],
     layered_errors: list[str],
-    plugin_errors: list[str],
     *,
     root: Path,
     rule: _Rule,
@@ -89,7 +84,6 @@ def _scan(
         return
     layered_errors.extend(plan.layered_reads(text, rel, per_agent))
     errors.extend(plan.settings_reads(text, rel, per_agent))
-    plugin_errors.extend(plan.plugin_config_reads(text, rel, rule.plugin_mechanism_files))
 
 
 # meiva:note
@@ -120,11 +114,9 @@ def main(
     per_agent = set(per_agent_field_names())
     errors: list[str] = []
     layered_errors: list[str] = []
-    plugin_errors: list[str] = []
     files = _iter_files(resolved, root, explicit=bool(argv), rule=rule)
     for path in lint_common.restrict(files, scope, root):
-        _scan(tree, path, per_agent, errors, layered_errors, plugin_errors, root=root, rule=rule)
-    _report(plan.PLUGIN_HEADING, plugin_errors)
+        _scan(tree, path, per_agent, errors, layered_errors, root=root, rule=rule)
     _report(plan.LAYERED_HEADING, layered_errors)
     _report(plan.SINGLETON_HEADING, errors)
-    return 1 if (errors or plugin_errors or layered_errors) else 0
+    return 1 if (errors or layered_errors) else 0

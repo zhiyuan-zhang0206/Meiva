@@ -76,7 +76,7 @@ to clarify goals, calibrate assumptions, plan, delegate, and evaluate work.
 belongs. Kernel contributors follow `AGENTS.md`, `docs/contributing.md`, and
 the project-local `meiva-self-development` skill.
 
-A built-in skill or plugin edit is a kernel contribution (L4), even when its
+A built-in skill or feature edit is a kernel contribution (L4), even when its
 content resembles a local extension (L2/L3). Develop in an isolated checkout;
 the production source is the tree from which the live cluster boots. Kernel
 integration and operator rollout are separate actions. Guide membership does

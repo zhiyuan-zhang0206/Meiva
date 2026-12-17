@@ -16,7 +16,7 @@ repository code.
 ## Development is not deployment
 
 Kernel changes belong in a development clone and isolated worktree, never in
-the production checkout, virtualenv, or active plugin image. Do not create a
+the production checkout, virtualenv, or active deployment image. Do not create a
 development worktree from production. Do not edit, reset, switch branches,
 reinstall packages, or reload modules in a running production tree.
 
@@ -58,7 +58,7 @@ drain timeouts or assume old code understands a new flag. Record before rollout:
 - Exact machine, user, unit home and ports. Local process listings cannot
   establish remote machine state.
 - Fixed target SHA; current installed/running versions; host runtime,
-  schema and plugin compatibility.
+  schema compatibility.
 - No conflicting rollout, live lease or unauthorized lifecycle actor.
 - Validation evidence for the target revision and its compatibility boundaries.
 - Verified recovery point and supported rollback or fix-forward plan.

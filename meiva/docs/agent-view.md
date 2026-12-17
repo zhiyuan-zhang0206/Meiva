@@ -17,7 +17,7 @@ This is the agent's "view" at runtime — from the LLM's perspective, what the a
 - [schedules](../schedules/__init__.py) — declarative scheduled work
 - [self](../self/README.md) — agent self
 - [meiva.ui — User Interface](ui.md) — user interface
-- [meiva.memory — Long-term Memory Pool (Plugin Provided)](../../meiva_builtins/plugins/meiva_memory/docs/memory-api.md) — long-term memory pool
+- [meiva.memory — Long-term Memory Pool (Feature Provided)](../../meiva_builtins/features/memory/docs/memory-api.md) — long-term memory pool
 - [Skill System](../skills/README.md) — skill registry
 
 ### System Prompt & Messages
@@ -31,4 +31,4 @@ This is the agent's "view" at runtime — from the LLM's perspective, what the a
 ## Relationship to Other Domains
 - [Agent Runtime](../../agent/docs/agent-runtime/agent-runtime.md) — runtime implementation (parallel perspective)
 - [Cross-Cutting Concerns](../../agent/docs/cross-cutting.md) — cross-cutting concerns (environment variables, logging)
-- [Extensions](../../meiva_builtins/docs/extensions.md) — extension system (plugin, skill)
+- [Extensions](../../meiva_builtins/docs/extensions.md) — built-in wiring (features, skills, MCP)

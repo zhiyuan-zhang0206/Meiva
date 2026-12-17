@@ -12,10 +12,8 @@ from collections.abc import Collection
 
 __all__ = [
     "LAYERED_HEADING",
-    "PLUGIN_HEADING",
     "SINGLETON_HEADING",
     "layered_reads",
-    "plugin_config_reads",
     "settings_reads",
     "skips",
 ]
@@ -25,15 +23,6 @@ _SETTINGS_ATTR = re.compile(r"\bsettings\.([a-z_]+)\.([a-z_]+)")
 # A per-agent field read through the model layering or `get_field` by its literal name; the first
 # group is the field, the second the rest of the call (to see whether it names `overrides`).
 _LAYERED_READ = re.compile(r"\b(?:resolve_setting|get_field)\(\s*[\"']([a-z_]+)[\"']([^)]*)\)")
-# meiva:note
-# Subscript only — `name in _PLUGIN_CONFIGS` is a registration probe, not a read.
-_PLUGIN_CONFIGS_READ = re.compile(r"\b_PLUGIN_CONFIGS\[")
-
-PLUGIN_HEADING = (
-    "plugin config read straight out of the process-global _PLUGIN_CONFIGS in turn-scoped "
-    "code — use `get_plugin_config(<plugin>, slices)` (or `process_plugin_config` in the "
-    "exec child); in hosted mode the map holds whichever agent booted the process:"
-)
 LAYERED_HEADING = (
     "per-agent setting resolved from the cluster value in turn-scoped code — pass the "
     "agent's `overrides` slice to `resolve_setting`, and read other per-agent fields "
@@ -79,17 +68,4 @@ def settings_reads(text: str, rel: str, per_agent: Collection[str]) -> list[str]
         if not line.lstrip().startswith("#")
         for match in _SETTINGS_ATTR.finditer(line)
         if match.group(2) in per_agent
-    ]
-
-
-# meiva:note
-# `file:line: line` for each subscript read of the process-global plugin map, in line order, for a
-# file that is not the mechanism itself.
-def plugin_config_reads(text: str, rel: str, mechanism_files: Collection[str]) -> list[str]:
-    if rel in mechanism_files:
-        return []
-    return [
-        f"{rel}:{lineno}: {line.strip()}"
-        for lineno, line in enumerate(text.splitlines(), start=1)
-        if not line.lstrip().startswith("#") and _PLUGIN_CONFIGS_READ.search(line)
     ]

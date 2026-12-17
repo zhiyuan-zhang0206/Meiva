@@ -1,23 +1,15 @@
 # Package primitives
 
-`base/packages/` owns documentation parsing, package installation, plugin configuration
+`base/packages/` owns documentation parsing, package installation, MCP configuration, the memory configuration image
 and the shared text-length budget primitive. Its component nodes describe the current
 contracts and implementation.
 
-`plugin_config_images.py` owns whole-image validation, revisions and the locked
-atomic writer shared by plugin installation and the config admin API. It stays
-independent of Settings and admin metadata so first-time plugin installation in
-an execution child preserves the boot-lite config boundary.
+`memory_config.py` owns the schema of the memory feature's one config image,
+`<home>/configs/meiva_memory/config.json`; `read_memory_config` reads it directly (a
+missing file is the default, an invalid one raises) and no process writes it.
 
-First-time binding uses the writer's create-only CAS. When another boot creates
-the image first, binding reads and validates that winning whole image before
-publishing the plugin config. Binding also rereads an image created after its
-initial missing-image read. Invalid images, disappearing files and unexpected
-read/write errors still fail binding; the default writer never overwrites an
-existing authority.
-
-Configuration upgrades reconcile the declared schema in memory before the image is
-rewritten; retired fields follow the schema merge's existing removal rule.
+`mcp_config.py` and `mcp_enabled.py` own MCP server definitions (built-in and machine
+layers) and the per-host enable overlay.
 
 `composer_commands.py` owns the composer `/name` commands: where their files live, the
 merged and sorted catalog, and how a message expands. the skill scan reads the
@@ -39,5 +31,3 @@ mid-sentence names and an unrecognized `/recap/review` token are ordinary text.
 
 - [Composer commands](composer-commands.md) — Composer command discovery and expansion.
 - [Text length budgets](text-budget.md) — Text-length budgets: CJK-aware measurement and the soft/hard verdict.
-- [Plugin Enable Config](../plugins/docs/enable_config.md) — Plugin Enable Config.
-- [Plugin config images and agent views](../plugins/docs/plugin-config/plugin-config.md) — Plugin Config Images and Agent Views.

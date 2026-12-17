@@ -11,7 +11,7 @@ it. (The per-agent ``inspector`` surface — `/api/agents/{id}/inspect/metrics` 
 ``{{agent_id}}`` placeholder — was removed with the ``telemetry_events`` readers.)
 
 A plugin declares its metrics as data: its ``metrics.py`` exports ``contribute()``, a pure
-function returning a ``PluginContributions`` with ``metrics``. The data registry
+function returning a ``FeatureContributions`` with ``metrics``. The data registry
 (``base/packages/plugins/data_registry.py``) validates each spec (query safety below, name
 uniqueness across plugins) and fills ``plugin`` from the registry entry; nothing is registered
 process-wide.

@@ -2,7 +2,7 @@
 
 ## What it is
 
-Persistent file operation interface for agents. Relative paths resolve to the agent's private workspace directory (each agent independent). `~/...` resolves to the user home. (The `meiva_code` plugin overlays mutable `meiva.cwd` tracking on top; core baseline always uses the workspace, never silently falls back to `$HOME`.)
+Persistent file operation interface for agents. Relative paths resolve to the agent's private workspace directory (each agent independent). `~/...` resolves to the user home. (The `meiva_code` feature overlays mutable `meiva.cwd` tracking on top; core baseline always uses the workspace, never silently falls back to `$HOME`.)
 
 ## Core API
 

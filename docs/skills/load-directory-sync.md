@@ -9,8 +9,8 @@ source types into it, bootstrap-only (a missing copy is landed; an existing copy
 is never touched, and a copy whose source vanished is not removed):
 
 1. **Repo built-in**: `<repo>/meiva_builtins/skills/` → `~/.meiva/skills/<name>/`.
-2. **Built-in feature skills**: `<repo>/meiva_builtins/plugins/<p>/skills/` →
-   `~/.meiva/skills/<p>/`.
+2. **Built-in feature skills**: `<repo>/meiva_builtins/features/<f>/skills/` →
+   `~/.meiva/skills/<feature id>/`.
 
 `meiva skill update` replaces a differing copy (reported; local copies are
 derived state) and lands missing ones. Subtrees holding a `.preserved` marker

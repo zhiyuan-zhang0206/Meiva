@@ -13,4 +13,4 @@
 ## Key Dependencies
 
 - [Memory-Indexer — Memory Pool Vector Index](memory-indexer.md) — the indexer that writes the rows
-- [meiva.memory — Long-term Memory Pool (Plugin Provided)](../../../../meiva_builtins/plugins/meiva_memory/docs/memory-api.md) — the SDK surface and wire result
+- [meiva.memory — Long-term Memory Pool (Feature Provided)](../../../../meiva_builtins/features/memory/docs/memory-api.md) — the SDK surface and wire result

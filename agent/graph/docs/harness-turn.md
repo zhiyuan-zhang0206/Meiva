@@ -19,7 +19,7 @@ Restart uses the shared lifecycle owner, with the exact claimed row and
 incarnation. Fork markers stay in the inbox until the provider confirms
 delivery. Unsupported compaction control is consumed at the inbox boundary.
 
-The driver uses graph-free handoff and prompt assembly. The External plugin registry is
+The driver uses graph-free handoff and prompt assembly. The External feature registry is
 selected before loading faces. Preparation records share the original input key, and the
 provider's in-context event commits the corresponding hook delta with the row settlement
 when the forward marker is present.

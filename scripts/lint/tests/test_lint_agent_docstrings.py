@@ -216,29 +216,17 @@ def test_is_in_scope_consults_provided_surface_set(
     monkeypatch.chdir(tmp_path)
     surface = {(tmp_path / "meiva" / "files.py").resolve()}
 
-    assert is_in_scope(Path("meiva/files.py"), set(), surface) is True
-    assert is_in_scope(Path("meiva/framework_core.py"), set(), surface) is False
+    assert is_in_scope(Path("meiva/files.py"), surface) is True
+    assert is_in_scope(Path("meiva/framework_core.py"), surface) is False
 
 
-def test_is_in_scope_plugin_paths_unchanged(
+def test_is_in_scope_feature_surface_modules_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    namespace_helper = (tmp_path / "meiva_builtins/plugins/x/_walk.py").resolve()
-    plugin_namespace_files = {namespace_helper}
 
-    assert (
-        is_in_scope(Path("meiva_builtins/plugins/x/plugin.py"), plugin_namespace_files, set())
-        is True
-    )
-    assert (
-        is_in_scope(Path("meiva_builtins/plugins/x/_walk.py"), plugin_namespace_files, set())
-        is True
-    )
-    assert (
-        is_in_scope(Path("meiva_builtins/plugins/x/other_helper.py"), plugin_namespace_files, set())
-        is False
-    )
+    assert is_in_scope(Path("meiva_builtins/features/x/surface.py"), set()) is True
+    assert is_in_scope(Path("meiva_builtins/features/x/other_helper.py"), set()) is False
 
 
 def test_real_repo_surface_excludes_underscore_and_includes_init_modules() -> None:
@@ -250,7 +238,7 @@ def test_real_repo_surface_excludes_underscore_and_includes_init_modules() -> No
     assert (repo_root / "meiva/shell/__init__.py").resolve() in surface
     assert (repo_root / "meiva/sdk_surface/agent_identity.py").resolve() not in surface
     assert (repo_root / "meiva/sdk_surface/wraps.py").resolve() not in surface
-    assert (repo_root / "base/packages/plugins/loading/plugin_loader.py").resolve() not in surface
+    assert (repo_root / "base/packages/mcp_enabled.py").resolve() not in surface
 
 
 def test_doc_variant_text_is_held_to_the_docstring_rules() -> None:

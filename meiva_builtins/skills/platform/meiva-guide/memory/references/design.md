@@ -1,9 +1,9 @@
 # Memory design
 
 Read this reference to understand how Meiva Memory is organized well enough to
-find and interpret notes. The `meiva_memory` plugin owns the contract
-(`meiva_builtins/plugins/meiva_memory/` in the Meiva checkout, with `docs/` and
-`skills/` beside its code); where this page and the plugin differ, the plugin
+find and interpret notes. The `meiva_memory` feature owns the contract
+(`meiva_builtins/features/memory/` in the Meiva checkout, with `docs/` and
+`skills/` beside its code); where this page and the feature differ, the feature
 wins. The write rule for standalone agents is in the entrypoint: read freely,
 write only with the user's approval.
 
@@ -103,7 +103,7 @@ the machine. A note may take up to about a day to appear on another machine.
 | `gateway/vault/` | consolidated checkout the indexer reads (gateway machine) |
 | `workspaces/<agent_id>/memory/` | personal notes |
 
-Plugin documents for deeper detail, under `meiva_builtins/plugins/meiva_memory/`:
+Feature documents for deeper detail, under `meiva_builtins/features/memory/`:
 `docs/meiva_memory.md` (surface and configuration), `docs/memory-pool-scaffold.md`
 (Vault, validator, LFS), `skills/SKILL.md` and `skills/consolidation/SKILL.md`
 (note discipline and the Dream procedure).

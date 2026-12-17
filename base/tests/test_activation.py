@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+from base.agents.context.extensions import activation
 from base.log import logger
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
-from base.packages.plugins import activation
 
 
 def _emitted_tuples(loguru_records: LogRecords) -> list[tuple[str, str, str, str]]:

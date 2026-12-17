@@ -2,7 +2,7 @@
 
 ## Soft preparation delivery
 
-Soft preparation fires once per compact version, only above the soft threshold and at or below the hard ceiling with conversation to preserve. Enabled plugin builders run in declaration order; blank text opts out, non-string results fail before the bookmark is committed, and peer traffic does not starve delivery.
+Soft preparation fires once per compact version, only above the soft threshold and at or below the hard ceiling with conversation to preserve. Enabled feature builders run in declaration order; blank text opts out, non-string results fail before the bookmark is committed, and peer traffic does not starve delivery.
 
 ## Unanswered questions in the reminder
 

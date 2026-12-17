@@ -72,10 +72,10 @@ document cannot do it either, so the SDK makes the attachment itself — on the
 
 | Read | Path it passes through |
 |---|---|
-| `meiva.context` (framework and plugin code), `meiva.DB`, `meiva.REDIS` | the context slot |
+| `meiva.context` (framework and built-in feature code), `meiva.DB`, `meiva.REDIS` | the context slot |
 | `meiva.self.AGENT_ID`, every `meiva.agents` call | `agent_identity._bound()` |
 | `meiva.ui.ask`, `publish`, `close_question` | the context slot, followed by caller validation |
-| a plugin namespace (`meiva.memory`, …) | `boot.maybe_load_plugins_for_missing` |
+| a lazily loaded namespace (`meiva.memory`, …) | `boot.maybe_load_plugins_for_missing` |
 
 The first attached call opens the database to load pinned settings from agent
 metadata. Importing `meiva` keeps the SDK cold and preserves its import budget (#3816).
@@ -116,9 +116,9 @@ transcript. A process with an old handle cannot adopt the replacement identity.
 An attached tool re-reads the current registration so that both renewals and
 revocations take effect on its next SDK call.
 
-**The External Host owns before-turn plugin state.** The SDK attachment
+**The External Host owns before-turn feature state.** The SDK attachment
 binds identity, authorized SDK calls and pinned settings. The Host prepares
-notes and commits durable plugin deltas when the provider accepts input.
+notes and commits durable feature deltas when the provider accepts input.
 
 **There is no capability gate.** A stored declaration is a record, not a check
 (user ruling, 2026-10-19), so an attached harness agent has the same rights as a

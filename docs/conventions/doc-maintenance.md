@@ -144,7 +144,8 @@ paths:
 | Base library / LM providers / config / migrations | `base/docs/base.md` |
 | Background services | `services/docs/services.md` |
 | GitHub Actions / CI workflows | `.github/README.md` |
-| Plugins / extension points | `docs/plugins/plugins.md` |
+| Extension mechanisms (MCP servers + skills) | `docs/extensions/extensions.md` |
+| Built-in features | `meiva_builtins/features/README.md` |
 | Skills | `docs/skills/skills.md` |
 | MCP integrations | `docs/mcps/mcps.md` |
 | Test suite | `tests/docs/tests.md` |

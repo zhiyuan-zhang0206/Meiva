@@ -13,8 +13,8 @@ from base.agents.incarnation.host_sdk import (
     SpawnAccepted,
     SpawnAgent,
 )
+from base.agents.model.overlay_validation import InvalidConfigOverlay
 from base.api_contracts.agent_contract import Harness
-from base.packages.plugins.plugin_errors import InvalidConfigOverlay
 from meiva import agents
 from meiva.tests.fixtures.host_sdk import bound_host
 

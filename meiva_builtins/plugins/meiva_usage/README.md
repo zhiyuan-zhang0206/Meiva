@@ -2,44 +2,26 @@
 
 ## What is it
 
-`meiva_usage` is a built-in plugin that reads subscription usage windows from the
+`meiva_usage` is a plain built-in module (not a feature and not an extension) that reads subscription usage windows from the
 `claude`, `codex` and `antigravity` CLIs. Its live surface is the host-local
 subscription balance publisher (`host_snapshot.py`), which records provider windows in
 an Agent Host's private store.
 
 The scheduled Postgres collector that wrote `plugin_stats` cards is retired, and so are
-the per-provider card probes it called (the DeepSeek balance probe, the OpenAI and
-Anthropic admin cost probes, and the card formatters). The collector configuration
-schema stays.
+the per-provider card probes it called and the collector configuration schema.
 
 ## Architecture & Components
 
-### 1. Collector configuration (`default_config.py`)
-
-`UsageConfig` carries a tuple of `CollectorConfig` items scoped as `cluster-pinned`:
-- `provider`: One of `claude`, `codex`, `antigravity`, `deepseek`, `openai`, `anthropic`.
-- `machine`: Cluster machine the collector is assigned to.
-- `interval_minutes`: Polling cadence in minutes. The default and minimum for `claude` and
-  `antigravity` are 15 minutes because each poll starts an interactive CLI and opens its quota panel.
-- `key_env`: Environment variable name supplying the provider API key (e.g. `DEEPSEEK_API_KEY`, `OPENAI_ADMIN_KEY`, `ANTHROPIC_ADMIN_KEY`).
-- `credentials_path`: Codex home directory override.
-- `account_email`: Account identifier (for Codex RPC multi-account selectors).
-- `known_balance_usd`: Optional prepaid dollar baseline for `openai` and `anthropic` cost collectors.
-- `balance_as_of`: Optional UTC ISO date (`YYYY-MM-DD`) anchoring the prepaid baseline; spend on or after this date is subtracted from `known_balance_usd`.
-
-Validation checks each collector's card IDs (`stat_cards()`); an Antigravity collector owns
-two IDs, `<id>-gemini` and `<id>-claude-gpt`.
-
-### 2. Probes (`probes/`)
+### 1. Probes (`probes/`)
 
 `probes/` holds what the publisher reads: the interactive CLI quota panel capture
 (`terminal.py`), the Claude and Antigravity panel parsers, and the Codex app-server
 JSON-RPC runner (`codex.py`).
 
-### 3. Interactive CLI quota probes (`claude`, `antigravity`)
+### 2. Interactive CLI quota probes (`claude`, `antigravity`)
 
-The collector starts the installed, unmodified `claude` or `agy` executable in a PTY
-with a private temporary working directory. Claude's collector receives the same
+The probe starts the installed, unmodified `claude` or `agy` executable in a PTY
+with a private temporary working directory. Claude's probe receives the same
 `CLAUDE_CODE_OAUTH_TOKEN` setup-token setting as the Claude Code harness from
 the unit's normal configuration boot. Claude uses its stored login when that
 boot supplies no setup token. Antigravity uses its own stored login. The probe submits

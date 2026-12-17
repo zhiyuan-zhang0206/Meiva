@@ -27,7 +27,7 @@ Only the closed lists in the `[ambient-state]` tables of `meizel.policy.toml` (`
 
 ## Scope and baseline
 
-Governed: the framework packages plus `schedules/`. Out of scope: tests, `__main__.py`, an `if __name__ == "__main__":` block, and skill scripts (`meiva_builtins/skills/**`, `meiva_builtins/plugins/*/**/skills/**`), which run as programs. Today's sites are frozen in the `ambient_state` section of the baseline shards as `path::rule:name -> site count`, matched exactly in both directions. Against the base revision the section is shrink-only with no pairing, so a renamed or moved site is fixed, not carried (a `git -M` rename carries keys once migrated). Adding a lint or changing its measurement rule does not permit freezing new exemptions; every key remains shrink-only.
+Governed: the framework packages plus `schedules/`. Out of scope: tests, `__main__.py`, an `if __name__ == "__main__":` block, and skill scripts (`meiva_builtins/skills/**`, `meiva_builtins/features/*/**/skills/**`), which run as programs. Today's sites are frozen in the `ambient_state` section of the baseline shards as `path::rule:name -> site count`, matched exactly in both directions. Against the base revision the section is shrink-only with no pairing, so a renamed or moved site is fixed, not carried (a `git -M` rename carries keys once migrated). Adding a lint or changing its measurement rule does not permit freezing new exemptions; every key remains shrink-only.
 
 ## Where the world is read
 

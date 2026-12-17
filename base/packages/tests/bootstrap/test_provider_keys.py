@@ -11,7 +11,6 @@ from base import paths
 from base.config.service_read import ConfigAuthority
 from base.host.env.dotenv_file import upsert_env
 from base.lm.providers.registry import build_model_catalog
-from base.packages.plugins.config_registration import plugin_bootstrap_config
 from base.packages.tests.lm.providers.fake_provider import catalog_of, fake_provider
 from base.paths import meiva_home
 
@@ -57,7 +56,7 @@ def test_bootstrap_serves_a_provider_key_from_the_env_file(
     payload = config.bootstrap_config_values(
         bootstrap_authority,
         provider_key_envs=(binding.key_env for binding in catalog.bindings.values()),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+        plugin_cluster_config="{}",
     )
     assert payload["TESTP_API_KEY"] == "sk-x"
     valid = {config.field_alias(name) for name in config.BOOTSTRAP_FIELDS}
@@ -76,7 +75,7 @@ def test_bootstrap_omits_an_absent_provider_key(
     assert "TESTP_API_KEY" not in config.bootstrap_config_values(
         bootstrap_authority,
         provider_key_envs=(binding.key_env for binding in catalog.bindings.values()),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+        plugin_cluster_config="{}",
     )
 
 
@@ -92,7 +91,7 @@ def test_bootstrap_serves_a_duplicate_provider_key_once(
     payload = config.bootstrap_config_values(
         bootstrap_authority,
         provider_key_envs=(binding.key_env for binding in catalog.bindings.values()),
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+        plugin_cluster_config="{}",
     )
     assert payload["TESTP_API_KEY"] == "sk-x"
     assert list(payload).count("TESTP_API_KEY") == 1
@@ -107,7 +106,7 @@ def test_optional_local_decision_key_uses_the_catalog_secret_delivery_channel(
     catalog = build_model_catalog(home=meiva_home())
     payload = bootstrap_authority.bootstrap_config_values(
         provider_key_envs=catalog.key_envs,
-        plugin_cluster_config=plugin_bootstrap_config(home=meiva_home()),
+        plugin_cluster_config="{}",
     )
     assert "LOCAL_DECISION_API_KEY" in catalog.key_envs
     if credential is None:

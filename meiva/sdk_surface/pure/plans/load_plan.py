@@ -1,5 +1,5 @@
 # meiva:note
-# What a plugin-load request does, decided from facts its caller read. The caller reads the
+# What an SDK-install request does, decided from facts its caller read. The caller reads the
 # installation slot, the bound context and the launch environment once and builds the facts;
 # these functions only choose the step, so the order of the checks (a recorded failure first,
 # then an installation that already satisfies the request, then a load in flight) is tested
@@ -17,7 +17,6 @@ class LoadStep(Enum):
     BIND_CATALOG = auto()
     NOTHING = auto()
     LOAD_SURFACE = auto()
-    UPGRADE_FACES = auto()
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,9 +37,7 @@ class LaunchFacts:
 
 @dataclass(frozen=True, slots=True)
 class LoadFacts:
-    surface: bool
     installed: bool
-    faces: bool
     attempted: bool
     failed: bool
     config_supplied: bool
@@ -70,12 +67,10 @@ def launched_process(facts: LaunchFacts) -> bool:
 def plan_load(facts: LoadFacts) -> LoadPlan:
     if facts.failed:
         return LoadPlan(LoadStep.RAISE_FAILURE)
-    if facts.installed and (facts.surface or facts.faces):
+    if facts.installed:
         return LoadPlan(LoadStep.BIND_CATALOG)
     if facts.attempted:
         return LoadPlan(LoadStep.NOTHING)
-    if facts.installed:
-        return LoadPlan(LoadStep.UPGRADE_FACES)
     own_launch = not facts.config_supplied and not facts.context_bound and facts.launched
     return LoadPlan(LoadStep.LOAD_SURFACE, prepare_launched=own_launch)
 

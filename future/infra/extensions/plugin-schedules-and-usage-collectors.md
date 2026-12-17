@@ -216,7 +216,7 @@ Consolidates the four external collectors into `meiva_builtins/plugins/meiva_usa
 - **Config:** See the [current collector configuration](../../../meiva_builtins/plugins/meiva_usage/README.md#1-multi-account-collector-configuration-default_configpy).
 
 - **Faces**:
-  - `plugin.py`: empty SDK surface (`PluginContributions()`), so agent and exec
+  - `plugin.py`: empty SDK surface (`FeatureContributions()`), so agent and exec
     processes carry zero overhead.
   - `schedules.py`: maps each `CollectorConfig` to one declarative `every`
     `ScheduleSpec` on `collector.machine`, declaring `secret_env_vars` from

@@ -21,8 +21,8 @@ source, transport, maintenance, and installation instructions when using it.
 | [Google Workspace CLI](https://github.com/googleworkspace/cli) | Workspace tool skills and recipes; check the required CLI and account access. |
 
 Use [Agent Skills](https://agentskills.io/) for the format, not as a package
-catalog. A listed folder must actually contain `SKILL.md`; a plugin must have
-its manifest. Search GitHub and the publisher's own site for domains not covered
+catalog. A listed folder must actually contain `SKILL.md`; an MCP server must have
+its launch command. Search GitHub and the publisher's own site for domains not covered
 here. Prefer an official source when it meets the job; compare useful community
 alternatives rather than assuming official publication proves quality.
 

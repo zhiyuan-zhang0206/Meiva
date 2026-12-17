@@ -1,7 +1,4 @@
-exports = ["meiva_fleet", "meiva_usage"]
-
-[uses]
-"tests" = ["meiva_code", "meiva_memory"]
+exports = ["meiva_usage"]
 
 [purity]
 "__init__.py" = "strict"

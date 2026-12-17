@@ -13,10 +13,10 @@ from agent.preparation.prompt.live import LiveSdk, SectionInputs
 from agent.preparation.prompt.sdk_scope import disabled_by_sdk_config
 from agent.preparation.prompt.skill_selection import indexed_skill_identifiers
 from agent.preparation.prompt.system_prompt import build_system_prompt, delegation_check_section
+from base.agents.context.extensions import EMPTY
 from base.config import FIELD_INFOS
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
-from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home, skills_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
@@ -36,7 +36,7 @@ def _delegation_check(root: Path, *, inject: list[str], servers: tuple[McpServer
                 )
             ),
             build_model_catalog(home=meiva_home()),
-            LiveSdk(view, servers, ()),
+            LiveSdk(view, servers),
         )
     )
 

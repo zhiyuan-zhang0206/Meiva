@@ -51,7 +51,7 @@ tech debt.
 
 | Skill | Purpose | Detail |
 |------|------|------|
-| meiva-self-evolution | Weekly collect real runs into trace dataset, mine skill/plugin regressions and produce fix reports | [meiva-self-evolution skill — Mining regressions from real runs](platform/meiva-self-evolution/docs/meiva-self-evolution.md) |
+| meiva-self-evolution | Weekly collect real runs into trace dataset, mine skill/feature regressions and produce fix reports | [meiva-self-evolution skill — Mining regressions from real runs](platform/meiva-self-evolution/docs/meiva-self-evolution.md) |
 | skill-creator | Create / improve / review skill | [skill-creator skill — Create/modify/review skill](platform/skill-creator/README.md) |
 
 ## Not indexed here
@@ -59,7 +59,7 @@ The remaining top-level built-ins (such as `meiva-corp`,
 `meiva-serious-engineering` and `meiva-serious-research`)
 have no OKF node; their `SKILL.md` is the reference. Capability/timescale
 calibration belongs to `meiva-workflow`; deployment, incident operations,
-modification layers, installation, plugin development, schedules, and external
+modification layers, installation, schedules, and external
 agent execution and page composition belong to `meiva-guide`. Timed and recurring trigger contracts belong to `meiva.schedules`; bounded waits
 use `meiva.shell.run_background`. Model speed and feedback settings belong to `meiva-guide`'s models skill.
 

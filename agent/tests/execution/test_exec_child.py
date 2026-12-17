@@ -592,7 +592,7 @@ def test_child_help_hides_attach_for_withdrawn_model(
         "spawnable=False, unavailable_fallback='glm-5.3', "
         "media_types=frozenset({'image'}))\n"
         "fixture = replace(catalog, models={**catalog.models, 'glm-vision-fixture': withdrawn})\n"
-        "meiva.__plugin_installation__ = replace(meiva.__plugin_installation__, catalog=fixture)\n"
+        "meiva.__sdk_installation__ = replace(meiva.__sdk_installation__, catalog=fixture)\n"
         "process_context.bind_context(replace(meiva.context, catalog=fixture))\n"
         "buf = io.StringIO()\n"
         "with contextlib.redirect_stdout(buf):\n"

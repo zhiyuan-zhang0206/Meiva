@@ -6,13 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Protocol, Self, TypedDict
 
-from base.host.runtime_interpreter import external_plugin_read_root
 from base.log import logger
 from base.packages.docs.frontmatter import FrontmatterError, parse_frontmatter
-from base.packages.plugins.flags import read_declared_flag
 from base.packages.skills.names import display_name, match_key
 from base.packages.skills.tree import Skill, identifier, target
-from base.paths import repo_plugins_dir, repo_root
+from base.paths import repo_root
 
 
 # meiva:link base/packages/docs/composer-commands.md
@@ -38,16 +36,12 @@ class Command(TypedDict):
 class CommandSources:
     builtin_commands: Path
     user_commands: Path
-    builtin_plugins: Path
-    external_plugins: Path
 
     @classmethod
     def system(cls, *, home: Path) -> Self:
         return cls(
             builtin_commands=repo_root() / "meiva_builtins" / "commands",
             user_commands=home / "commands",
-            builtin_plugins=repo_plugins_dir(),
-            external_plugins=external_plugin_read_root(home=home),
         )
 
 
@@ -77,13 +71,6 @@ def command_dirs(
         (sources.builtin_commands, ()),
         (sources.user_commands, ()),
     ]
-    for base in (sources.builtin_plugins, sources.external_plugins):
-        if base.is_dir():
-            dirs.extend(
-                (p / "commands", (p.name,))
-                for p in sorted(base.iterdir())
-                if p.is_dir() and not p.name.startswith((".", "_"))
-            )
     for sk in skills:
         dirs.append((Path(sk["path"]) / "commands", (*sk["namespace"], sk["name"])))
     return dirs
