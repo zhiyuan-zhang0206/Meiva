@@ -445,7 +445,13 @@ def test_machine_schedule_boot_uses_only_the_enrolled_peer_key_custody(
     key = (home / "node-key").rename(custody / "node-key.hex")
     config_path = home / "node.json"
     config = NodeConfig.model_validate_json(config_path.read_bytes())
-    config.peer = PeerConfig(port=_port(), node_key_file=key, node_key_home=custody, endpoints={})
+    config.peer = PeerConfig(
+        port=_port(),
+        node_key_file=key,
+        node_key_home=custody,
+        cluster_token_file=home / "token",
+        endpoints={},
+    )
     machine = config.machine_schedules
     assert machine is not None
     if same_key_path:

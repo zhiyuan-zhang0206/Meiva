@@ -78,9 +78,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls i
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
     OperatorRelay,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
-    OperatorPeerGrant,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.provider_settings import (
     resolve_target_machine,
 )
@@ -457,19 +454,10 @@ async def test_cross_machine_operator_relay_rolls_up_remote_hidden_worker(
         async def unused(*_args: object) -> tuple[int, bytes, str]:
             raise AssertionError("Live roster must use the read-only activity path")
 
-        grant = OperatorPeerGrant(
-            domain="meiva.operator-peer-grant.v1",
-            cluster=CLUSTER,
-            ingress="mini",
-            audience="mini",
-            agent=AGENT,
-            generation=0,
-            actions=("timeline",),
-        )
         relay = OperatorRelay(
             mini.writes,
             unused,
-            (grant,),
+            lambda: (AGENT,),
             None,
             lambda: mini.now_box[0],
             mini.activity.read,

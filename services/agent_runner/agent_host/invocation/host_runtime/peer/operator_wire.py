@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue
 
 from base.api_contracts.live_chat import (
     ActiveSchedule,
@@ -18,42 +18,37 @@ from base.api_contracts.live_chat import (
 from base.api_contracts.live_chat import (
     LiveNodeID as NodeID,
 )
-from base.cluster.authority.peer_contract.placement import PlacementPrefix
-from base.cluster.authority.peer_contract.trust import (
-    ClusterTrust,
-    PeerContractError,
-    canonical_json,
-    check_signature,
-)
+from base.cluster.authority.peer_contract.trust import canonical_json
 
 OPERATOR_PEER_PATH = "/host-local/operator-peer"
+OPERATOR_DIRECTORY_PATH = "/host-local/operator-peer-directory"
+OPERATOR_ROSTER_PATH = "/host-local/operator-peer-roster"
 MAX_OPERATOR_REQUEST = 64 << 10
 MAX_OPERATOR_REPLY = 8 << 20
 
-type OperatorPermission = (
-    Literal["timeline", "send", "cancel", "workspace_document", "workspace_files", "attachment"]
+type OperatorAction = (
+    Literal[
+        "timeline",
+        "send",
+        "cancel",
+        "workspace_document",
+        "workspace_files",
+        "attachment",
+        "questions",
+        "answer_questions",
+        "steps",
+        "activity",
+        "commands",
+    ]
     | ChatViewAction
 )
-type OperatorAction = (
-    OperatorPermission | Literal["questions", "answer_questions", "steps", "activity", "commands"]
-)
-type OperatorQuery = OperatorAction | Literal["capabilities"]
-
-
-def operator_permission(action: OperatorQuery) -> OperatorPermission:
-    match action:
-        case "capabilities" | "questions" | "steps" | "activity" | "commands":
-            return "timeline"
-        case "answer_questions":
-            return "send"
-        case _:
-            return action
-
 
 __all__ = [
     "MAX_OPERATOR_REPLY",
     "MAX_OPERATOR_REQUEST",
+    "OPERATOR_DIRECTORY_PATH",
     "OPERATOR_PEER_PATH",
+    "OPERATOR_ROSTER_PATH",
     "ActiveSchedule",
     "Digest",
     "Generation",
@@ -64,19 +59,16 @@ __all__ = [
     "LiveSubagent",
     "NodeID",
     "OperatorAction",
-    "OperatorCall",
-    "OperatorPeerGrant",
-    "OperatorPermission",
-    "OperatorQuery",
     "OperatorReply",
+    "PeerDirectoryReply",
+    "PeerDirectoryRequest",
+    "PeerHostedAgent",
+    "PeerOperatorRequest",
+    "PeerRosterReply",
     "ReplyStatus",
     "ScopedOperatorCall",
     "WorkerObservation",
     "live_operations",
-    "operator_permission",
-    "permits_operator_payload",
-    "require_operator_scope",
-    "verify_operator_grant",
 ]
 
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -90,45 +82,38 @@ class _Wire(BaseModel):
         return canonical_json(self.model_dump(mode="json"))
 
 
-class OperatorPeerGrant(_Wire):
-    domain: Literal["meiva.operator-peer-grant.v1"]
-    cluster: NodeID
-    ingress: NodeID
-    audience: NodeID
-    agent: UUID7
-    generation: Generation
-    actions: Annotated[tuple[OperatorPermission, ...], Field(min_length=1)]
+class PeerOperatorRequest(_Wire):
+    """One operator call from the node that serves the frontend to the node that hosts the Agent."""
 
-    @model_validator(mode="after")
-    def validate_scope(self) -> "OperatorPeerGrant":
-        if len(set(self.actions)) != len(self.actions):
-            raise ValueError("operator relay grant requires unique actions")
-        return self
-
-
-def verify_operator_grant(
-    trust: ClusterTrust, payload: bytes, signature: bytes
-) -> OperatorPeerGrant:
-    check_signature(trust.verify, trust.operator_key, payload, signature)
-    grant = OperatorPeerGrant.model_validate_json(payload)
-    if payload != grant.wire() or grant.cluster != trust.cluster_id:
-        raise PeerContractError("operator relay grant is outside the committed cluster")
-    _ = trust.require_active(grant.ingress)
-    _ = trust.require_active(grant.audience)
-    return grant
-
-
-class OperatorCall(_Wire):
     ingress: NodeID
     agent: UUID7
     generation: Generation
-    action: OperatorQuery
+    action: OperatorAction
     values: dict[str, JsonValue]
 
 
 class OperatorReply(_Wire):
     status: ReplyStatus
     values: dict[str, JsonValue]
+
+
+class PeerDirectoryRequest(_Wire):
+    ingress: NodeID
+
+
+class PeerHostedAgent(_Wire):
+    agent: UUID7
+    generation: Generation
+
+
+class PeerDirectoryReply(_Wire):
+    node: NodeID
+    agents: tuple[PeerHostedAgent, ...]
+
+
+class PeerRosterReply(_Wire):
+    node: NodeID
+    agents: tuple[LiveOperatorAgent, ...]
 
 
 class ScopedOperatorCall(_Wire):
@@ -138,46 +123,16 @@ class ScopedOperatorCall(_Wire):
     values: dict[str, JsonValue]
 
 
-def live_operations(grant: OperatorPeerGrant) -> LiveOperations:
+def live_operations() -> LiveOperations:
+    """A cluster member may do everything an operator can do; the cluster token is the gate."""
     return LiveOperations(
-        submit="send" in grant.actions,
-        stop="cancel" in grant.actions,
-        set_chat_visibility=True if "set_chat_visibility" in grant.actions else None,
-        advance_chat_seen=True if "advance_chat_seen" in grant.actions else None,
-        mark_chat_unread=True if "mark_chat_unread" in grant.actions else None,
-        clear_chat_unread=True if "clear_chat_unread" in grant.actions else None,
-        workspace_files=True if "workspace_files" in grant.actions else None,
-        attachments=True if {"attachment", "send"} <= set(grant.actions) else None,
-        activity=True if "timeline" in grant.actions else None,
-    )
-
-
-def require_operator_scope(
-    grant: OperatorPeerGrant,
-    target: PlacementPrefix,
-    action: OperatorQuery,
-) -> None:
-    required = operator_permission(action)
-    if action == "attachment" and "send" not in grant.actions:
-        raise PeerContractError("Attachment operations require the granted send action")
-    if required not in grant.actions or (
-        target.cluster_id,
-        target.agent,
-        target.host_node,
-        target.generation,
-    ) != (grant.cluster, grant.agent, grant.audience, grant.generation):
-        raise PeerContractError("operator relay requires the granted current Agent placement")
-
-
-def permits_operator_payload(
-    grant: OperatorPeerGrant, action: OperatorAction, values: dict[str, JsonValue]
-) -> bool:
-    if action == "workspace_files" and (source := values.get("source_item_id")) is not None:
-        if isinstance(source, str) and source.startswith("host-doc:"):
-            return "workspace_document" in grant.actions
-        return "timeline" in grant.actions
-    return (
-        action not in {"send", "attachment"}
-        or values.get("quote") is None
-        or "timeline" in grant.actions
+        submit=True,
+        stop=True,
+        set_chat_visibility=True,
+        advance_chat_seen=True,
+        mark_chat_unread=True,
+        clear_chat_unread=True,
+        workspace_files=True,
+        attachments=True,
+        activity=True,
     )

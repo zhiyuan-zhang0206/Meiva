@@ -39,7 +39,23 @@ from .machine_peer import MachineSchedulePeer
 from .machine_peer_wire import MACHINE_LOOKUP, MACHINE_SUBMIT, MachineScheduleGrant
 from .operator_relay import OperatorRelay
 from .operator_roster import OperatorWorkersPeer
-from .operator_wire import MAX_OPERATOR_REQUEST, OPERATOR_PEER_PATH
+from .operator_wire import (
+    MAX_OPERATOR_REQUEST,
+    OPERATOR_DIRECTORY_PATH,
+    OPERATOR_PEER_PATH,
+    OPERATOR_ROSTER_PATH,
+)
+
+
+def read_cluster_token(peer: PeerConfig, home: Path) -> str:
+    """The cluster-wide peer bearer token; a missing or unreadable file stops the host at boot."""
+    try:
+        return read_local_token(peer.cluster_token_file, home=home)
+    except (OSError, ValueError) as error:
+        raise ValueError(
+            f"cluster token file {peer.cluster_token_file} is unusable ({error}); every peer Node "
+            "needs the same private cluster token, provisioned by the host_deploy cutover"
+        ) from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,12 +65,12 @@ class PeerWorker:
     config: PeerConfig
     sign: Callable[[bytes], bytes]
     machine: MachineSchedulePeer | None
+    bearer_token: str
     status: HostStatusPeer | None = None
     agent_calls: AgentPeerCalls | None = None
     host_deliver: HostDeliverClient | None = None
     http_client: httpx.AsyncClient | None = None
     endpoints: Mapping[str, httpx.URL] | None = None
-    bearer_token: str | None = None
     mint_nonce: Callable[[], str] | None = None
 
 
@@ -90,11 +106,7 @@ async def start_peer_worker(
     client = await serving.enter_async_context(
         httpx.AsyncClient(timeout=timeout_s, trust_env=False)
     )
-    bearer_token = (
-        None
-        if peer.cluster_token_file is None
-        else read_local_token(peer.cluster_token_file, home=home)
-    )
+    bearer_token = read_cluster_token(peer, home)
     exchange = AgentMessagePeerExchange(
         client,
         endpoints.__getitem__,
@@ -132,11 +144,11 @@ async def start_peer_worker(
         peer,
         signer.sign,
         machine,
+        bearer_token,
         status,
         host_deliver=host_deliver,
         http_client=client,
         endpoints=endpoints,
-        bearer_token=bearer_token,
         mint_nonce=nonce,
     )
 
@@ -217,16 +229,18 @@ async def serve_peer_worker(
         None
         if operator is None
         else PeerRoute(OPERATOR_PEER_PATH, operator.receive, MAX_OPERATOR_REQUEST),
+        None
+        if operator is None
+        else PeerRoute(OPERATOR_DIRECTORY_PATH, operator.receive_directory, MAX_OPERATOR_REQUEST),
+        None
+        if operator is None
+        else PeerRoute(OPERATOR_ROSTER_PATH, operator.receive_roster, MAX_OPERATOR_REQUEST),
         None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
         *_deploy_peer_routes(peer, home, route_clock, deploy_context),
         *extra_routes,
     )
-    cluster_token_digest = (
-        None
-        if peer.config.cluster_token_file is None
-        else digest_local_token(read_local_token(peer.config.cluster_token_file, home=home))
-    )
+    cluster_token_digest = digest_local_token(peer.bearer_token)
     await serve_peer_listener(
         peer.config,
         home,

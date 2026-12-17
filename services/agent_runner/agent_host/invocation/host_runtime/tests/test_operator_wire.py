@@ -47,9 +47,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_rela
     OperatorRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    OPERATOR_DIRECTORY_PATH,
     OPERATOR_PEER_PATH,
+    OPERATOR_ROSTER_PATH,
     LiveOperatorAgent,
-    OperatorPeerGrant,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
@@ -107,7 +108,7 @@ def _build_node(home: Path, node_name: str, *, host_node: str) -> HostLocalWrite
     return writes
 
 
-def _build_remote_owner_relay(tmp_path: Path, grant: OperatorPeerGrant) -> OperatorRelay:
+def _build_remote_owner_relay(tmp_path: Path) -> OperatorRelay:
     writes_b = _build_node(tmp_path / "node-b", "mini", host_node="mini")
     prices = PriceBook(load_archive(), {})
     with writes_b.local_turn_transaction(_RELAY_AGENT, write=True) as (conn, _):
@@ -184,7 +185,7 @@ def _build_remote_owner_relay(tmp_path: Path, grant: OperatorPeerGrant) -> Opera
     return OperatorRelay(
         writes_b,
         routes_b.apply_operator,
-        (grant,),
+        lambda: (_RELAY_AGENT,),
         None,
         lambda: _NOW,
         activity_b.read,
@@ -217,16 +218,22 @@ def test_host_model_is_optional_and_preserves_explicit_default_effort() -> None:
             )
 
 
+async def _serve_peer(relay: OperatorRelay, request: httpx.Request) -> tuple[int, bytes, str]:
+    handlers = {
+        OPERATOR_PEER_PATH: relay.receive,
+        OPERATOR_DIRECTORY_PATH: relay.receive_directory,
+        OPERATOR_ROSTER_PATH: relay.receive_roster,
+    }
+    return await handlers[request.url.path](request.content)
+
+
 @asynccontextmanager
-async def _relay_http(
-    tmp_path: Path, grant: OperatorPeerGrant
-) -> "AsyncGenerator[httpx.AsyncClient]":
-    relay_b = _build_remote_owner_relay(tmp_path, grant)
+async def _relay_http(tmp_path: Path) -> "AsyncGenerator[httpx.AsyncClient]":
+    relay_b = _build_remote_owner_relay(tmp_path)
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == OPERATOR_PEER_PATH
-        status, body, content_type = await relay_b.receive(request.content)
+        status, body, content_type = await _serve_peer(relay_b, request)
         return httpx.Response(
             status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
         )
@@ -250,11 +257,12 @@ async def _relay_http(
         relay_a = OperatorRelay(
             writes_a,
             routes_a.apply_operator,
-            (grant,),
+            tuple,
             exchange,
             lambda: _NOW,
             activity_a.read,
             activity_a.children,
+            peer_nodes=frozenset({"mini"}),
         )
         token = "t" * 40
         app = create_browser_app(
@@ -274,16 +282,7 @@ async def _relay_http(
 
 
 async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
-    grant = OperatorPeerGrant(
-        domain="meiva.operator-peer-grant.v1",
-        cluster=CLUSTER,
-        ingress="air",
-        audience="mini",
-        agent=_RELAY_AGENT,
-        generation=0,
-        actions=("timeline",),
-    )
-    async with _relay_http(tmp_path, grant) as http:
+    async with _relay_http(tmp_path) as http:
         r_1h = await http.get(f"/api/agents/{_RELAY_AGENT}/activity?hours=1&generation=0")
         assert r_1h.status_code == 200
         data_1h = _JSON_OBJ.validate_json(r_1h.content)
@@ -308,16 +307,7 @@ async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
 
 
 async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
-    grant = OperatorPeerGrant(
-        domain="meiva.operator-peer-grant.v1",
-        cluster=CLUSTER,
-        ingress="air",
-        audience="mini",
-        agent=_RELAY_AGENT,
-        generation=0,
-        actions=("timeline",),
-    )
-    async with _relay_http(tmp_path, grant) as http:
+    async with _relay_http(tmp_path) as http:
         r_steps = await http.get(f"/api/agents/{_RELAY_AGENT}/steps?generation=0")
         assert r_steps.status_code == 200
         snap = AgentStepsSnapshot.model_validate_json(r_steps.content)
@@ -333,15 +323,6 @@ async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
 
 
 async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Path) -> None:
-    grant = OperatorPeerGrant(
-        domain="meiva.operator-peer-grant.v1",
-        cluster=CLUSTER,
-        ingress="air",
-        audience="mini",
-        agent=_RELAY_AGENT,
-        generation=0,
-        actions=("timeline",),
-    )
     local_home = tmp_path / "home-air"
     remote_home = tmp_path / "home-mini"
     (local_home / "commands").mkdir(parents=True, exist_ok=True)
@@ -370,7 +351,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
     relay_b = OperatorRelay(
         writes_b,
         routes_b.apply_operator,
-        (grant,),
+        lambda: (_RELAY_AGENT,),
         None,
         lambda: _NOW,
         activity_b.read,
@@ -383,8 +364,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
     async def peer_handler(request: httpx.Request) -> httpx.Response:
         if not reachable[0]:
             raise httpx.ConnectError("peer offline")
-        assert request.url.path == OPERATOR_PEER_PATH
-        status, body, content_type = await relay_b.receive(request.content)
+        status, body, content_type = await _serve_peer(relay_b, request)
         return httpx.Response(
             status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
         )
@@ -411,11 +391,12 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         relay_a = OperatorRelay(
             writes_a,
             routes_a.apply_operator,
-            (grant,),
+            tuple,
             exchange_a,
             lambda: _NOW,
             activity_a.read,
             activity_a.children,
+            peer_nodes=frozenset({"mini"}),
         )
         token = "t" * 40
         app = create_browser_app(
@@ -456,16 +437,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
 
 
 async def test_live_roster_marks_cluster_activity_capability(tmp_path: Path) -> None:
-    grant = OperatorPeerGrant(
-        domain="meiva.operator-peer-grant.v1",
-        cluster=CLUSTER,
-        ingress="air",
-        audience="mini",
-        agent=_RELAY_AGENT,
-        generation=0,
-        actions=("timeline",),
-    )
-    async with _relay_http(tmp_path, grant) as http:
+    async with _relay_http(tmp_path) as http:
         r_roster = await http.get("/api/chat/live/agents")
         assert r_roster.status_code == 200
         roster_payload = _JSON_OBJ.validate_json(r_roster.content)

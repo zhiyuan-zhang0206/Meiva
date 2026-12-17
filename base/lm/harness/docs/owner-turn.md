@@ -86,9 +86,9 @@ may have been submitted.
 
 ## Live Chat
 
-A signed operator timeline grant also admits a watch of the same Agent and
-placement generation. The gateway uses the existing signed Node exchange with
-the active owner and serves one authenticated SSE connection per selected
+An operator on any cluster Node can watch an Agent at its current placement
+generation. The gateway uses the cluster-token Node exchange with the active
+owner and serves one authenticated SSE connection per selected
 conversation. The owner waits for events in a bounded in-memory queue. No
 history import or event broker is needed. A reconnect or expired cursor starts
 with a reset, and the browser reloads the committed timeline. Drafts use
