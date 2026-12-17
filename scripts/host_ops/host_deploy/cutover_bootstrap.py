@@ -197,7 +197,7 @@ class TargetPlan:
                 "daemon_args": list(c.daemon_args),
                 "retire": list(c.retire),
                 "changed": c.changed,
-                "blocked": c.blocked,
+                **({"blocked": c.blocked} if c.blocked else {}),
             }
             for c in self.sidecars
         ]
@@ -309,10 +309,14 @@ def _env_of(plist: dict[str, object]) -> dict[str, str]:
 _STRIPPED_ENV: Final[frozenset[str]] = frozenset({"HOME", "PATH", "MEIVA_CONFIG_FETCH"})
 
 
-def _discover(ops: Ops, agents: str, node: str) -> dict[str, dict[str, dict[str, object]]]:
+def _discover(
+    ops: Ops, agents: str, node: str, *, skip: frozenset[str] = frozenset()
+) -> dict[str, dict[str, dict[str, object]]]:
     found: dict[str, dict[str, dict[str, object]]] = {}
     for filename in ops.ls(agents):
         hit = match_sidecar(filename, node)
+        if hit is not None and hit[0] in skip:
+            hit = None
         raw = ops.read(f"{agents}/{filename}") if hit else None
         if hit is not None and raw is not None:
             found.setdefault(hit[0], {})["legacy" if hit[1] else "canonical"] = _load(raw)
@@ -416,14 +420,17 @@ def plan_target(
     services = FleetServices() if services is None else services
     home = Path(ops.user_home())
     agents = f"{home}/Library/LaunchAgents"
-    found = _discover(ops, agents, target.node_name or target.name)
+    # Without a fleet `services` block the binary units (LGTM, collector) are not ours to touch:
+    # their legacy plists are neither discovered, retired nor re-rendered.
+    skip = frozenset() if services.enabled else BINARY_KINDS
+    found = _discover(ops, agents, target.node_name or target.name, skip=skip)
     refusal = lgtm_refusal(services, target.name, set(found))
     planned = {k: _plan_sidecar(target, home, k, v) for k, v in found.items()}
     if refusal is not None:
         planned = {
             k: replace(p, blocked=refusal) if k in LGTM_KINDS else p for k, p in planned.items()
         }
-    wanted = wanted_kinds(services, target.name) if services != FleetServices() else ()
+    wanted = wanted_kinds(services, target.name) if services.enabled else ()
     for kind in wanted:
         if kind not in planned:
             planned[kind] = _new_sidecar(ops, target, home, kind, services)

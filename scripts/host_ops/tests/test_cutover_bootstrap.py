@@ -102,8 +102,10 @@ def _snapshot(root: Path, skip: Path) -> dict[Path, bytes]:
 
 def _untouchable(directory: Path) -> list[str]:
     names = [
+        "io.meiva.metaharness.sidecar.otel-collector.plist",
+        "io.meiva.metaharness.sidecar.lgtm-grafana.plist",
+        "io.meiva.metaharness.sidecar.lgtm-prometheus.plist",
         "io.meiva.bridge.antigravity.18.plist",
-        "io.meiva.metaharness.sidecar.unknown-kind.plist",
     ]
     for name in names:
         _ = _write_plist(directory, name, {"Label": name.removesuffix(".plist")})

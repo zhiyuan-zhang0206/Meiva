@@ -255,3 +255,29 @@ def test_resolve_binary_requires_an_executable_absolute_path(tmp_path: Path) -> 
     for bad in ([], ["relative/bin"], [str(tmp_path / "missing")], [str(plain)]):
         with pytest.raises(SystemExit):
             _ = resolve_binary(bad)
+
+
+def test_without_a_services_block_the_plan_ignores_lgtm_and_collector(tmp_path: Path) -> None:
+    agents = tmp_path / "Library" / "LaunchAgents"
+    _legacy(agents, "lgtm-grafana", ["/opt/grafana", "server"], "/g")
+    _legacy(agents, "otel-collector", ["/opt/otelcol"])
+    _legacy(agents, "browser", ["/py", "-m", "mod", "--a", "1"])
+    before = {p.name: p.read_bytes() for p in agents.iterdir()}
+    target = _target(tmp_path, "mini")
+    assert not FleetServices().enabled
+    default = plan_target(_ops(target, tmp_path), target)
+    explicit = plan_target(_ops(target, tmp_path), target, FleetServices())
+    assert [c.kind for c in default.sidecars] == ["browser"]
+    assert default.report() == explicit.report()
+    assert all(
+        "blocked" not in row
+        for row in TypeAdapter(list[dict[str, object]]).validate_python(
+            default.report()["sidecars"]
+        )
+    )
+    assert all(c.blocked is None for c in default.sidecars)
+    assert before == {p.name: p.read_bytes() for p in agents.iterdir()}
+
+
+def test_a_services_block_enables_the_binary_units() -> None:
+    assert _services().enabled

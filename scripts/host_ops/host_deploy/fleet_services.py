@@ -61,6 +61,11 @@ class FleetServices:
     lgtm_host: str | None = None
     memory: MemoryPlacement | None = None
 
+    @property
+    def enabled(self) -> bool:
+        """False when the fleet config has no `services` block: nothing here then takes effect."""
+        return self.lgtm_host is not None or self.memory is not None
+
 
 def _text(raw: Mapping[str, object], key: str, where: str) -> str:
     value = raw.get(key)

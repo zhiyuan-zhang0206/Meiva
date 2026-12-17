@@ -19,3 +19,28 @@ Decision (2026-12-17):
   `meiva-alerts-webhook` contact point. Open: a real receiver (an agent_host alert entry on the
   LGTM node that turns Grafana's webhook payload into a message to a named agent) needs a choice
   of target agent.
+
+## Inert until configured
+
+Without a `services` block in the fleet config, `cutover_bootstrap` neither discovers, retires,
+re-renders nor adds any LGTM or collector unit; the plan is the one it was before this change.
+
+## Placement to enable later (not a default; enable only after the cluster-token deploy)
+
+LGTM stays on macbook-air (data reused in place). The three memory sidecars all run on macmini:
+its vault is the fullest (69M against 32M on macbook-air), legacy-agents live there, and it is
+always on while macbook-air is a laptop.
+
+```json
+"services": {
+  "lgtm_host": "macbook-air",
+  "memory": {
+    "search_host": "macmini",
+    "indexer_host": "macmini",
+    "embeddinggemma": {
+      "host": "macmini", "address": "127.0.0.1", "model_path": "<path>", "revision": "<64-hex sha256>",
+      "cache_dir": "<path>", "device": "<device>", "max_input_length": 512, "bind_host": "127.0.0.1"
+    }
+  }
+}
+```
