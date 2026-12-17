@@ -8,12 +8,10 @@ from pydantic import ValidationError
 from services.agent_runner.agent_host.invocation.host_schedules.plan import (
     FireDecision,
     RunObservation,
-    RunOutcome,
     RunState,
     RunVerdict,
     ScheduleTrigger,
     decide_fire,
-    retry_after,
     settle_run,
 )
 from services.agent_runner.agent_host.invocation.host_schedules.triggers import (
@@ -81,88 +79,54 @@ def test_catch_up_fires_once_and_never_replays_missed_slots() -> None:
 
 
 @pytest.mark.parametrize(
-    ("next_fire_at", "retry_at", "running", "expected"),
+    ("next_fire_at", "running", "expected"),
     [
-        (None, None, False, FireDecision.NOT_DUE),
-        (_NOW + timedelta(seconds=1), None, False, FireDecision.NOT_DUE),
-        (_NOW, _NOW + timedelta(seconds=30), False, FireDecision.WAIT),
-        (_NOW, _NOW - timedelta(seconds=1), False, FireDecision.FIRE),
-        (_NOW, None, True, FireDecision.SKIP_OVERRUN),
-        (_NOW - timedelta(days=2), None, False, FireDecision.FIRE),
+        (None, False, FireDecision.NOT_DUE),
+        (_NOW + timedelta(seconds=1), False, FireDecision.NOT_DUE),
+        (_NOW, False, FireDecision.FIRE),
+        (_NOW, True, FireDecision.SKIP_OVERRUN),
+        (_NOW - timedelta(days=2), False, FireDecision.FIRE),
     ],
 )
 def test_fire_decision(
-    next_fire_at: datetime | None,
-    retry_at: datetime | None,
-    running: bool,
-    expected: FireDecision,
+    next_fire_at: datetime | None, running: bool, expected: FireDecision
 ) -> None:
-    assert (
-        decide_fire(next_fire_at=next_fire_at, retry_at=retry_at, running=running, now=_NOW)
-        is expected
-    )
-
-
-def test_retry_backoff_grows_and_is_capped() -> None:
-    delays = [retry_after(attempt=n, now=_NOW) - _NOW for n in (1, 2, 3, 20)]
-    assert delays == [
-        timedelta(seconds=30),
-        timedelta(seconds=60),
-        timedelta(seconds=120),
-        timedelta(minutes=30),
-    ]
-    with pytest.raises(ValueError, match="at least one"):
-        _ = retry_after(attempt=0, now=_NOW)
+    assert decide_fire(next_fire_at=next_fire_at, running=running, now=_NOW) is expected
 
 
 def _observe(
     *,
-    alive: bool | None,
-    outcome: RunOutcome = RunOutcome.MISSING,
+    alive: bool,
+    returncode: int | None = None,
     past_deadline: bool = False,
     restarted: bool = False,
-    member: bool = True,
 ) -> RunVerdict | None:
     return settle_run(
         RunObservation(
             group_alive=alive,
             past_deadline=past_deadline,
             host_restarted=restarted,
-            outcome=outcome,
-            member_started=member,
+            returncode=returncode,
         )
     )
 
 
-def test_live_runs_keep_running_until_deadline_or_host_restart() -> None:
+def test_a_live_run_keeps_running_until_its_deadline() -> None:
     assert _observe(alive=True) is None
-    assert _observe(alive=None, past_deadline=True) is None
     assert _observe(alive=True, past_deadline=True) == RunVerdict(
         kill=True, state=RunState.FAILED, error="timed out"
     )
-    assert _observe(alive=True, restarted=True) == RunVerdict(
-        kill=True, state=RunState.INTERRUPTED, error="host restarted"
+
+
+@pytest.mark.parametrize("alive", [True, False], ids=["live-group", "ended"])
+def test_a_run_never_outlives_the_host_that_started_it(alive: bool) -> None:
+    assert _observe(alive=alive, restarted=True) == RunVerdict(
+        kill=alive, state=RunState.INTERRUPTED, error="host restarted"
     )
 
 
-@pytest.mark.parametrize(
-    ("outcome", "member", "restarted", "state"),
-    [
-        (RunOutcome.SUCCEEDED, True, False, RunState.SUCCEEDED),
-        (RunOutcome.SUCCEEDED, False, False, RunState.FAILED),
-        (RunOutcome.FAILED, True, False, RunState.FAILED),
-        (RunOutcome.TIMED_OUT, True, False, RunState.FAILED),
-        (RunOutcome.INVALID, True, False, RunState.FAILED),
-        (RunOutcome.MISSING, False, False, RunState.FAILED),
-        (RunOutcome.MISSING, True, True, RunState.INTERRUPTED),
-        (RunOutcome.SUCCEEDED, True, True, RunState.SUCCEEDED),
-    ],
-)
-def test_an_empty_group_always_settles(
-    outcome: RunOutcome,
-    member: bool,
-    restarted: bool,
-    state: RunState,
-) -> None:
-    verdict = _observe(alive=False, outcome=outcome, member=member, restarted=restarted)
-    assert verdict is not None and not verdict.kill and verdict.state is state
+def test_an_ended_run_settles_by_its_exit_status() -> None:
+    assert _observe(alive=False, returncode=0) == RunVerdict(kill=False, state=RunState.SUCCEEDED)
+    assert _observe(alive=False, returncode=3) == RunVerdict(
+        kill=False, state=RunState.FAILED, error="exit status 3"
+    )
