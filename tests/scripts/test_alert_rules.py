@@ -365,6 +365,7 @@ def test_unit_one_gauges_render_with_the_ratio_suffix() -> None:
 # the label and render "unknown" instead.
 _PER_AGENT_RULES = {
     "meiva-ops-turn-unreadable": False,
+    "meiva-ops-turn-quarantined": False,
     "meiva-ops-exec-node-timeout": True,
     "meiva-ops-exec-subprocess-killed": True,
     "meiva-ops-exec-child-boot-failed": False,
