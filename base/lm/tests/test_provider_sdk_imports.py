@@ -18,11 +18,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _OWNERS = Path(__file__).resolve().parents[1] / "compat" / "provider_sdks"
 
 # meiva:note
-# The directories whose runtime modules reach a provider SDK: the providers and `base/lm`. A
+# The directories whose runtime modules reach a provider SDK: `base/lm`, which holds the providers. A
 # site outside them is caught by nothing here, so its directory joins this list when provider code
 # moves. Tests are out of scope: they run in one process that has already imported what it asserts
 # on, and the child above is the one that exercises a cold process.
-_SCANNED = ("base/lm", "meiva_builtins/plugins")
+_SCANNED = ("base/lm",)
 
 # meiva:note
 # The packages whose submodule a race can hand to a thread half-built. A root import of the same

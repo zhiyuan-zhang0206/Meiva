@@ -307,7 +307,6 @@ check-typed-exception = true
 "cli/*" = ["T20"]
 "meiva/*" = ["T20"]
 "meiva_builtins/features/*" = ["T20"]
-"meiva_builtins/plugins/*" = ["T20"]
 # ops CLI runs cron / curl — all hardcoded commands + static args;
 # S603 (subprocess untrusted input) is meaningless.
 "cli/commands/*.py" = ["S603"]
@@ -849,12 +848,6 @@ root = "meiva_builtins/features/memory/tests"
 root = "meiva_builtins/features/to_user/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_usage/probes/tests"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_usage/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/skills/coordination/meiva-chatroom/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1293,11 +1286,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/features/to_user"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_usage"
 reportAny = "error"
 reportExplicitAny = "error"
 

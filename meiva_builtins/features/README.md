@@ -16,6 +16,4 @@ The contribution types, hook contract and activation telemetry are in
 | [meiva_self_evolution — Self-Evolution](self_evolution/README.md) | Self-evolution hooks and compact reminder |
 | [meiva_to_user — To-User Panel Soft-Limit Reminder](to_user/docs/meiva_to_user.md) | To-user panel soft-limit reminder |
 
-Skills a feature carries live under its own `skills/` directory. Usage and balance collectors
-(`meiva_builtins/plugins/meiva_usage/`, kept only for `host_snapshot.py`) are not a feature;
-see its [README](../plugins/meiva_usage/README.md).
+Skills a feature carries live under its own `skills/` directory.

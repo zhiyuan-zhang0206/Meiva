@@ -56,7 +56,7 @@ and requires both an explicit `MEIVA_TIMEZONE` and at least one recipient; see [
   machine runs one minimal `claude -p` (model `haiku`, no tools, no session persistence, fixed
   prompt on stdin, 120 s timeout) so the CLI refreshes its own login and writes the rotated
   credentials back; a machine that goes days without a Claude Code run would otherwise let the
-  access token expire (the `meiva_usage` Claude card then waits on it) and eventually lose the login.
+  access token expire and eventually lose the login.
   The schedule never calls the OAuth refresh endpoint and never reads or writes a credentials file:
   the refresh token is single-use and a second refresher would race a running CLI for it. It checks
   `claude auth status --json` first and makes no model call when `loggedIn` is false or its `loginExpiresAt` has passed (`login_expired`).
