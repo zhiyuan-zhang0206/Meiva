@@ -42,7 +42,6 @@ from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.clock import Timers
 from base.log import logger
 from base.native_process.exec_domain import KILL_GRACE_S, ExecProcessDomain
-from base.native_process.exec_kill_notice import read_notice
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.telemetry.host_telemetry import resolve_otel_endpoint
 from base.telemetry.tracing import exec_trace_environment
@@ -279,9 +278,8 @@ async def _run_local_child(
 # meiva:note
 # Run `code` in one disposable child process; poll every 50ms monitoring
 # exit / cancel_event / deadline (same priority as the old thread loop:
-# cancel > deadline > natural completion). When `exec-host.sock` is listening
-# in `exec_dir.parent`, delegates child spawn and process-group supervision to
-# `exec-host`; otherwise spawns `agent.execution.child` locally.
+# cancel > deadline > natural completion). The child is `agent.execution.child`,
+# spawned locally in its own process group.
 #
 # Returns the `ExecResult` sum type the exec node dispatches plus the raw
 # child envelope (None when the child never wrote one — SIGKILL / watchdog /
@@ -356,7 +354,6 @@ async def run_in_subprocess(
                 timed_out=timed_out,
                 envelope_error=envelope_error,
                 stream_cap=stream.cap(),
-                memory_guard_notice=read_notice(result_path),
                 returncode=returncode,
             ),
             payload,

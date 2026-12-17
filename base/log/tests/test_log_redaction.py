@@ -129,7 +129,7 @@ def test_a_process_writes_masked_records_to_its_own_file(tmp_path: Path) -> None
 
 # meiva:note
 # The other half of the wiring: a unit that opens its own sink and never calls an `init_*`
-# (`exec_host`, `pty_sessions`, the MCP daemon) is covered because the patcher is installed at
+# (`pty_sessions`, the MCP daemon) is covered because the patcher is installed at
 # `add_sink`, the one funnel every sink passes through.
 def test_a_process_that_opens_its_own_sink_is_masked_too(tmp_path: Path) -> None:
     target = tmp_path / "own-sink.log"

@@ -14,7 +14,6 @@ Source of truth = services in `services/supervision/roster/composition.py` `buil
 | permissions-helper | macOS permission ancestor and desktop automation | [Permissions Helper — macOS Desktop Automation Daemon](permissions-helper/permissions-helper.md) |
 | computer-mcp | computer-use executor: desktop actions through the signed permissions helper, screen-coordinated (lease + FIFO) + audited (task #1101) | [Computer-mcp — computer-use executor (task #1101)](computer-mcp/computer-mcp.md) |
 | agent-host | Executes local agents as isolated asyncio turns in one daemon; its background loops include the understanding-chunk consumer ([Chunk-triggered Understanding](../../../base/agents/history/hierarchy/docs/chunks.md)) | `services/agent_runner/agent_host/` |
-| exec-host | Spawns and supervises disposable `agent.execution.child` process groups over `exec-host.sock` and runs the host memory-pressure guard | `services/agent_runner/exec_host/` |
 
 ## Also Under agent-runner Capability
 - **browser-mcp** — shared chrome-devtools-mcp upstream. Gate = browser's; see [Browser — Headed Chrome Reuse Service](browser/browser/browser.md)

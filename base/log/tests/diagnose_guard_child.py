@@ -2,7 +2,7 @@
 # Child process for the diagnose guard: one interpreter per way a process ends up with a loguru
 # handler, each holding the same sentinel in a failing frame's local variable.
 #
-#   own-sink   -- a sink opened through `add_sink`, which is what an exec host, the MCP daemon, the
+#   own-sink   -- a sink opened through `add_sink`, which is what the MCP daemon, the
 #                 pty session server and the exec child do; loguru's own default stderr handler is
 #                 still registered when it opens, so this is the shape that used to render values.
 #   raw-add    -- a sink added by calling `logger.add` directly. The lint refuses that call outside

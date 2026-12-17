@@ -23,14 +23,11 @@ each call's request and result envelope identities from (`req-<uuid>.json`,
 `res-<uuid>.json`; the root builds a cryptographically secure one, a test a seeded one).
 Before it writes a request, `run_in_subprocess` prunes the agent's stale result files
 against its context's clock (`protocol.prune_stale`). After editable-install admission and writing the
-request envelope, `run_in_subprocess` connects to the per-home `exec-host` service
-over `<home>/run/exec-host.sock` (`_remote.py` / `base.sessions.exec_host`) when
-available, streaming output frames into `StreamingTextIO`, forwarding cancellation
-in-band, and letting `exec-host` own child spawning and process-group supervision;
-when `exec-host.sock` is not listening (such as in standalone unit tests), it falls
-back to spawning `agent.execution.child` directly. Both routes converge on the same
-result-envelope decode, `result_from_payload` mapping, and request/result file
-cleanup. A test that must change what the child inherits
+request envelope, `run_in_subprocess` spawns `agent.execution.child` itself
+(`_run_local_child`), streams its output into `StreamingTextIO`, forwards cancellation
+and the deadline, and supervises the child's process group. It then decodes the
+result envelope, maps it with `result_from_payload`, and deletes the request and
+result files. A test that must change what the child inherits
 constructs the adapter with its own `ParentFacts` (a changed copy of
 `live_parent_facts()` from `tests/process_inputs.py`) or hands one to the backend; none subclasses the adapter or
 patches the environment. Graph tests can supply scripted
@@ -54,7 +51,7 @@ the assertion reads the committed tool result.
 ## SDK write replay
 
 The graph derives an execution identity from the checkpointed assistant
-message, its tool call and the agent ID. Both launch paths pass that identity
+message, its tool call and the agent ID. The launch passes that identity
 through the request envelope. The child derives a distinct operation UID for
 each keyed SDK write in execution order. Replaying that execution with the
 same writes in the same order yields the same UIDs, even in a different child.

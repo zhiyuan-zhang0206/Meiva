@@ -20,8 +20,8 @@ interception; the event-pipeline sink stays in `base/log/process.py`.
   - `add_sink` forces `diagnose=False` and refuses `diagnose=True`.
   - `add_sink` also disables it on every handler already registered at that
     moment. loguru creates its own default stderr handler at `import loguru`, and
-    a process that never calls `prepare_process_logging` — an exec host or the
-    MCP daemon with its own sink, the pty session server, the exec child — keeps
+    a process that never calls `prepare_process_logging` — the MCP
+    daemon with its own sink, the pty session server, the exec child — keeps
     it; its output went to `<home>/run/*/logs/<unit>/output.log`. Every process
     this repository starts opens a sink or runs the prelude, so this seam covers
     them all; a process that logs without opening a sink is outside the guard,

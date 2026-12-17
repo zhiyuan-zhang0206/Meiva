@@ -141,7 +141,6 @@ def result_from_payload(
     timed_out: bool,
     envelope_error: str | None = None,
     stream_cap: StreamCap | None = None,
-    memory_guard_notice: str | None = None,
     returncode: int | None = None,
 ) -> ExecResult:
     """Map the child's outcome onto the `ExecResult` sum type.
@@ -151,16 +150,9 @@ def result_from_payload(
     lifecycle — the envelope carries the `LifecycleExit` class name, which the
     parent reconstructs for the dispatcher's isinstance match. A missing
     envelope with a non-zero exit (agent called os._exit) becomes a crash with
-    an explanatory error; when the host memory guard killed the child, that
-    error and the agent-visible output state the guard's reason instead.
+    an explanatory error.
     """
-    if memory_guard_notice is not None and payload is None:
-        output = f"{output}\n{memory_guard_notice}\n" if output else f"{memory_guard_notice}\n"
-        outcome: ExecLifecycleKind | BaseException | None = ExecChildError(
-            "exec_memory_guard_killed", memory_guard_notice, None
-        )
-    else:
-        outcome = _child_outcome(payload, envelope_error, returncode=returncode)
+    outcome = _child_outcome(payload, envelope_error, returncode=returncode)
     result = construct_exec_result(
         output,
         outcome,

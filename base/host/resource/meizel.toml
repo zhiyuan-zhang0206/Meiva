@@ -1,10 +1,9 @@
-exports = ["memory_pressure.py", "reading.py", "sample.py"]
+exports = ["reading.py", "sample.py"]
 
 [uses]
 "sample.py" = ["reading.py"]
 
 [purity]
-"memory_pressure.py" = { mode = "off", why = "the shell that asks the kernel for the memory-pressure level and one process footprint through sysctl and libproc (ctypes); the level names and the macOS-only decision are small, but the reads are the file" }
 "." = "strict"
 "__init__.py" = "strict"
 "reading.py" = "strict"

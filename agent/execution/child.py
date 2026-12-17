@@ -726,7 +726,7 @@ def _format_current_traceback(exc: BaseException) -> str:
 # for a daemon thread.
 class _HostDeathWatch(threading.Thread):
     def __init__(self, control: int) -> None:
-        super().__init__(name="exec-host-death-watch", daemon=True)
+        super().__init__(name="parent-stdin-death-watch", daemon=True)
         self._control = control
 
     def run(self) -> None:
