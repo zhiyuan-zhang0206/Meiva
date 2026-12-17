@@ -27,8 +27,9 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
-from base.config import ConfigBoot
+from base.config.environment_read import environment_field_reader
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.dotenv_boot import load_meiva_env
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.factory import build_chat_model_bound
@@ -318,7 +319,11 @@ def native_graphs(
         "MEIVA_GATEWAY_URL": _DISCONNECTED_GATEWAY,
         "MEIVA_TIMEZONE": "UTC",
     }
-    boot = ConfigBoot(environment=environment)
+    # meiva:note
+    # The defaults an agent's unpinned settings fall back to: this environment plus the home's
+    # `.env` it names, loaded into the same mapping the children are launched with.
+    _ = load_meiva_env(environment, home=Path(environment.get("MEIVA_HOME") or home))
+    read_default = environment_field_reader(environment)
     catalog = build_model_catalog(home=home)
     source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
@@ -354,7 +359,7 @@ def native_graphs(
                     ),
                     "reasoning_effort": entry.reasoning_effort or "",
                 },
-                default_reader=lambda _domain, field: boot.get_field(field),
+                default_reader=read_default,
             )
         slices = profiles[scope]
         workspace = require_external_directory(entry.workspace, home=home)
