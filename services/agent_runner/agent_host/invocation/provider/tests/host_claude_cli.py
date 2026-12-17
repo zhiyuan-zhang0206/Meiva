@@ -416,7 +416,8 @@ def _prompt(inbound: dict[str, object], record: Path, session: str) -> None:
     answer = _reply_to_attachment(prompt) or f"reply {count + 1}: {prompt}"
     if prompt == "disconnect":
         raise SystemExit(3)
-    if prompt == "wait":
+    if prompt in {"wait", *_INTERRUPTIBLE}:
+        _WAITING[:] = [(prompt, session)] if prompt in _INTERRUPTIBLE else []
         return
     answer = _fixture_answer(prompt, answer, record, common, session, key)
     stop_parent = (
@@ -696,6 +697,49 @@ def _schedule_wakeup(record: Path, common: dict[str, object], session: str) -> N
     threading.Thread(target=fire, daemon=True).start()
 
 
+# A turn left open until an in-band interrupt: one the CLI ends on the request, one it never answers.
+_INTERRUPTIBLE = frozenset({"fixture interruptible wait", "fixture deaf wait"})
+_WAITING: list[tuple[str, str]] = []
+
+
+def _control(frame: dict[str, object], session: str, workspace: Path) -> None:
+    request = frame["request"]
+    interrupt = _object(request) and request.get("subtype") == "interrupt"
+    if interrupt and _WAITING and _WAITING[0][0] == "fixture deaf wait":
+        return
+    _emit(
+        {
+            "type": "control_response",
+            "response": {"subtype": "success", "request_id": frame["request_id"], "response": {}},
+        }
+    )
+    if _object(request) and request.get("subtype") == "initialize":
+        _emit(
+            {
+                "type": "system",
+                "subtype": "init",
+                "session_id": session,
+                "cwd": str(workspace),
+                "model": "claude-sonnet-5-5",
+            }
+        )
+    if interrupt and _WAITING:
+        _WAITING.clear()
+        _emit(
+            {
+                "type": "result",
+                "subtype": "error_during_execution",
+                "duration_ms": 1,
+                "duration_api_ms": 1,
+                "is_error": True,
+                "num_turns": 1,
+                "session_id": session,
+                "terminal_reason": "aborted_streaming",
+                "usage": {},
+            }
+        )
+
+
 def _revive_fixture(deferred: dict[str, object] | None, record: Path, session: str) -> None:
     if deferred is not None:
         _prompt(deferred, record, session)
@@ -748,27 +792,7 @@ def main() -> None:
     for line in sys.stdin:
         frame = _decode(line)
         if frame["type"] == "control_request":
-            _emit(
-                {
-                    "type": "control_response",
-                    "response": {
-                        "subtype": "success",
-                        "request_id": frame["request_id"],
-                        "response": {},
-                    },
-                }
-            )
-            request = frame["request"]
-            if _object(request) and request.get("subtype") == "initialize":
-                _emit(
-                    {
-                        "type": "system",
-                        "subtype": "init",
-                        "session_id": session,
-                        "cwd": str(workspace),
-                        "model": "claude-sonnet-5-5",
-                    }
-                )
+            _control(frame, session, workspace)
         if frame["type"] == "user":
             _prompt(frame, record, session)
 

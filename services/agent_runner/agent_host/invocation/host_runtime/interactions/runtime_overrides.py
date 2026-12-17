@@ -313,6 +313,9 @@ class RuntimeHarnesses:
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
         return self._adapter(agent).schedule_work(agent, generation)
 
+    def interrupt(self, agent: UUID) -> bool:
+        return self._adapter(agent).interrupt(agent)
+
     async def quiesce_frozen_residents(self) -> None:
         for adapter in (self.initial, *(rev.adapter for rev in self.revisions.values())):
             await adapter.quiesce_frozen_residents()

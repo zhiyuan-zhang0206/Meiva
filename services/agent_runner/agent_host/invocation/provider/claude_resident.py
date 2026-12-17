@@ -92,6 +92,8 @@ class HostClaudeResident:
         self._registration = ProcessSDKRegistration()
         self._ended = False
         self._closing = False
+        self._submitted = False
+        self._interrupted: str | None = None
 
     async def open(self, tasks: asyncio.TaskGroup) -> HostHarnessOutcome | None:
         """Start the CLI and its reader; an outcome says why no input could be submitted."""
@@ -117,6 +119,44 @@ class HostClaudeResident:
     @property
     def in_turn(self) -> bool:
         return self._wanted is not None or bool(self._own_turns)
+
+    @property
+    def submitted(self) -> bool:
+        """The input of the turn now running, or of the last one, reached the CLI."""
+        return self._submitted
+
+    @property
+    def interruptible(self) -> bool:
+        return self._wanted is not None and self._submitted and not self.ended
+
+    # meiva:note
+    # The in-band interrupt: a `control_request` of subtype `interrupt` on the CLI's own stream. The
+    # CLI ends the foreground turn and keeps running, with its background Bash, async sub-agents and
+    # timers. The turn then settles as interrupted. False means the CLI neither acknowledged the
+    # request nor ended the turn in time; the caller closes it then.
+    # meiva:link base/lm/harness/claude/docs/background-tasks.md
+    async def interrupt(self, seconds: float) -> bool:
+        self._interrupted = "The turn was interrupted in the agent's Claude Code CLI"
+        try:
+            async with asyncio.timeout(seconds):
+                sent = False
+                while self._foreground_open():
+                    self._changed.clear()
+                    # Before the CLI opens the turn there is nothing to interrupt yet.
+                    sent = sent or (await self._session.interrupt()).turn_id is not None
+                    if self._foreground_open():
+                        _ = await self._changed.wait()
+        except Exception as error:
+            logger.opt(exception=error).warning("Claude CLI did not settle the interrupt")
+            return False
+        return not self._ended
+
+    def _foreground_open(self) -> bool:
+        return self._wanted is not None and not self._ended
+
+    def interrupt_closes(self, detail: str) -> None:
+        """The interrupt fell back to closing the CLI: the turn says so when it ends."""
+        self._interrupted = detail
 
     @property
     def pid(self) -> int | None:
@@ -193,6 +233,7 @@ class HostClaudeResident:
         unavailable = HostHarnessOutcome("not_submitted", self.session_id, RESIDENT_UNAVAILABLE)
         if not self.usable:
             return unavailable
+        self._submitted, self._interrupted = False, None
         events = self._wanted = asyncio.Queue[BridgeEvent]()
         try:
             while self._own_turns and not self._ended:
@@ -216,6 +257,8 @@ class HostClaudeResident:
         finally:
             self._wanted = None
             self._changed.set()
+        if self._interrupted is not None and outcome.status != "completed":
+            outcome = replace(outcome, status="interrupted", detail=self._interrupted, following=())
         return replace(
             outcome,
             record_floor=floor,
@@ -239,7 +282,7 @@ class HostClaudeResident:
             nonlocal submitted
             self._registration.follow(tools, self._session.cli_pid)
             self._delivered = frozenset({key_uuid(entry.key)})
-            submitted = True
+            submitted = self._submitted = True
             return entry
 
         try:

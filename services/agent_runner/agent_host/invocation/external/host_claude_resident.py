@@ -131,7 +131,7 @@ class HostClaudeResidents:
                 if self._record_writer is not None:
                     await asyncio.to_thread(self._record_writer, agent, opened.pid)
                 outcome = await self._turn(agent, opened, config, input, draft, work, steering)
-                if outcome.status == "completed":
+                if outcome.status in ("completed", "interrupted"):
                     return outcome
                 await self.retire(agent)
                 if (outcome.status, outcome.detail) != ("not_submitted", RESIDENT_UNAVAILABLE):
@@ -161,8 +161,30 @@ class HostClaudeResidents:
                 observe_claude_rate_limit=config.observe_claude_rate_limit,
             )
         except asyncio.CancelledError:
-            self._retire_soon(agent, resident)
+            if resident.submitted:
+                self._retire_soon(agent, resident)
             raise
+
+    def interrupt(self, agent: UUID) -> bool:
+        """End the agent's foreground turn in band and keep its CLI; False when none can take it."""
+        resident = self._live.get(agent)
+        if resident is None or not resident.interruptible or self._tasks is None:
+            return False
+        _ = self._tasks.create_task(self._interrupt(agent, resident))
+        return True
+
+    async def _interrupt(self, agent: UUID, resident: HostClaudeResident) -> None:
+        seconds = self._policy.interrupt_seconds
+        if await resident.interrupt(seconds):
+            return
+        detail = (
+            f"The Claude Code CLI did not settle the interrupt within {seconds:g} s, "
+            "so the host closed it"
+        )
+        logger.warning("{} (session {})", detail, resident.session_id)
+        resident.interrupt_closes(detail)
+        if self._live.get(agent) is resident:
+            await self.retire(agent)
 
     async def _resident(
         self,

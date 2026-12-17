@@ -625,14 +625,19 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
     ):
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
-            first = await _submit(web, "active-for-cancel", "wait")
+            warm = await _submit(web, "before-cancel", "warm")
+            _ = await _completed(web, warm["inbox_id"], "reply 1: warm")
+            first = await _submit(web, "active-for-cancel", "fixture interruptible wait")
             stop = f"{_AGENT_ROUTE}/turns/{first['inbox_id']}/cancel"
             _ = await get_when(
                 web,
                 timeline,
                 lambda r: (
                     r.status_code == 200
-                    and any(f.stat().st_size for f in provider.glob("projects/*/*.jsonl"))
+                    and any(
+                        "fixture interruptible wait" in f.read_text()
+                        for f in provider.glob("projects/*/*.jsonl")
+                    )
                 ),
             )
             running = LiveHostUsage.model_validate_json((await web.get(_USAGE)).content)
@@ -659,17 +664,24 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                 "status": "running",
                 "cancel_requested": True,
             }
-            _ = await _submit(web, "queued-after-cancel", "next")
+            queued = await _submit(web, "queued-after-cancel", "next")
             _ = await get_when(web, timeline, _turn_interrupted)
+            _ = await _completed(web, queued["inbox_id"], "reply 2: next")
 
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
             result = _RECEIPT.validate_json((await web.post(stop, json={"generation": 0})).content)
-            # An operator stop settles the turn interrupted; it never fences the inbox.
             assert result["cancel_requested"] is True and result["status"] == "failed"
             entries = _PAGE.validate_json((await web.get(timeline)).content)["entries"]
-            assert entries[0]["status"] == "failed"
+            assert [entry["status"] for entry in entries[:3]] == [
+                "completed",
+                "failed",
+                "completed",
+            ]
             assert all(entry["status"] != "reconciliation_required" for entry in entries)
+
+    # The in-band interrupt kept the CLI: the queued input ran in the same process.
+    assert len((provider / "launches").read_text(encoding="utf-8").splitlines()) == 1
 
 
 async def test_harness_tool_sdk_uses_the_local_agent_authority(
