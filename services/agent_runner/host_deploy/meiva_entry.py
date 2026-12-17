@@ -28,7 +28,7 @@ while [ -L "$self" ]; do
 done
 release=$(cd "$(dirname "$self")/.." && pwd -P)
 PYTHONPATH=$release${PYTHONPATH:+:$PYTHONPATH} exec "$release/.venv/bin/python" \\
-  -c 'import sys; from cli.main import entry; sys.exit(entry())' "$@"
+  -P -c 'import sys; from cli.main import entry; sys.exit(entry())' "$@"
 """
 
 
