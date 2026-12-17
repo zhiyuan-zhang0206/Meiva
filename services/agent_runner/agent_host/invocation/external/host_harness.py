@@ -51,6 +51,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostAgyStopWithoutProjectionError,
     HostTurnContractError,
     HostTurnInput,
+    HostTurnInterruptedError,
     HostTurnNotSubmittedError,
     HostTurnOutcomeUnknownError,
     HostTurnRecord,
@@ -108,6 +109,7 @@ from .host_turn_interruption import (
 )
 from .host_writer_fence import WriterFence
 from .reply import public_reply, public_reply_blocks
+from .resident_policy import ResidentPolicy
 
 # meiva:link base/lm/harness/docs/host-turn.md
 
@@ -130,6 +132,7 @@ class HostHarnessAdapter:
         background: HostAgyBackground | None = None,
         load_skills: SkillLoader | None = None,
         fence: WriterFence | None = None,
+        resident_policy: ResidentPolicy | None = None,
     ) -> None:
         self._configs = dict(configs)
         self._writes = writes
@@ -141,7 +144,9 @@ class HostHarnessAdapter:
         self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
         self._provider_tasks: asyncio.TaskGroup | None = None
         self._fence = WriterFence(writes) if fence is None else fence
-        self._claude = HostClaudeResidents(writes, clock, record_writer=self._fence.record)
+        self._claude = HostClaudeResidents(
+            writes, clock, policy=resident_policy, record_writer=self._fence.record
+        )
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:
@@ -227,6 +232,10 @@ class HostHarnessAdapter:
             logger.warning("Provider authentication failed; the turn failed as not submitted")
         if result.status in ("not_submitted", "auth_failed"):
             raise HostTurnNotSubmittedError(result.detail or "Provider startup failed")
+        if result.status == "interrupted":
+            raise HostTurnInterruptedError(
+                result.detail or "The provider ended the turn on request"
+            )
         if result.status == "unsealed_stop":
             detail = "Antigravity stopped without a verifiable native projection"
             if resume is not None and result.session_id == resume:
@@ -505,6 +514,10 @@ class HostHarnessAdapter:
                 await reservation
                 await asyncio.to_thread(background.retired, agent, generation, writer)
                 raise
+
+    def interrupt(self, agent: UUID) -> bool:
+        """Ask the agent's resident CLI to end its turn in band; False leaves the turn to cancel."""
+        return self._claude.interrupt(agent)
 
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
         if claude := self._claude.schedule_work(agent, generation):

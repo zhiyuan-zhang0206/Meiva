@@ -57,6 +57,10 @@ class HostTurnContractError(RuntimeError): ...
 class HostAgyStopWithoutProjectionError(RuntimeError): ...
 
 
+class HostTurnInterruptedError(RuntimeError):
+    """The provider ended the turn on the host's interrupt; nothing is left to reconcile."""
+
+
 def _omit_unset_mode(value: object) -> bool:
     return value is None
 

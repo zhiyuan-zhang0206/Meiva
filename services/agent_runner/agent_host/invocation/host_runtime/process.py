@@ -180,6 +180,7 @@ def _host_turns(
         resolve_work_steps=harness.read_work_steps,
         resolve_input_timestamp=harness.read_input_timestamp,
         cooperative_cancel=native.__contains__,
+        interrupt=harness.interrupt,
         isolate_writer=harness.isolate_writer,
         isolate_startup_writer=harness.isolate_startup_writer,
         prove_completion=harness.prove_startup_completion,

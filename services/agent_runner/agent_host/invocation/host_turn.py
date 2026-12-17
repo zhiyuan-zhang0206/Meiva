@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import partial
 from sqlite3 import Connection
 from typing import Literal
 from uuid import UUID
@@ -44,6 +45,7 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     validate_claim as _validate_claim,
 )
+from services.agent_runner.agent_host.invocation.host_turn_execution import TurnExecution
 from services.agent_runner.agent_host.invocation.host_turn_recovery import (
     interrupted,
     native_admission_seal,
@@ -90,6 +92,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostScopeCheck,
     HostTurnFailure,
     HostTurnInput,
+    HostTurnInterruptedError,
     HostTurnNotSubmittedError,
     HostTurnOutcomeUnknownError,
     HostTurnRecord,
@@ -111,25 +114,6 @@ type CompletionProof = Callable[[UUID, HostTurnResult | None, str], HostTurnResu
 type _Terminal = tuple[HostTurnRecord, bool]
 
 
-@dataclass(slots=True)
-class _TurnExecution:
-    inbox_id: int
-    generation: int
-    task: asyncio.Task[_Terminal]
-    cooperative_cancel: bool
-    cancelling: bool = False
-    shutdown_cancelling: bool = False
-
-    def signal_cancel(self, record: HostTurnRecord) -> None:
-        if (
-            not self.cooperative_cancel
-            and not self.cancelling
-            and record.status is HostTurnStatus.RUNNING
-            and (record.inbox_id, record.generation) == (self.inbox_id, self.generation)
-        ):
-            self.cancelling = self.task.cancel()
-
-
 @dataclass(frozen=True, slots=True)
 class HostTurnExecutor:
     writes: HostLocalWrites
@@ -143,6 +127,7 @@ class HostTurnExecutor:
         default=None, kw_only=True
     )
     cooperative_cancel: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
+    interrupt: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     on_timeline_head: Callable[[UUID, int], None] | None = field(default=None, kw_only=True)
     observe_activity: Callable[[UUID, HostTurnRecord], None] | None = field(
         default=None, kw_only=True
@@ -155,8 +140,8 @@ class HostTurnExecutor:
     isolate_writer: Callable[[UUID], Awaitable[bool]] | None = field(default=None, kw_only=True)
     isolate_startup_writer: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     prove_completion: CompletionProof | None = field(default=None, kw_only=True)
-    _executions: dict[UUID, _TurnExecution] = field(
-        default_factory=dict[UUID, _TurnExecution], init=False, compare=False
+    _executions: dict[UUID, TurnExecution[_Terminal]] = field(
+        default_factory=dict[UUID, TurnExecution[_Terminal]], init=False, compare=False
     )
     _replay_cache: SettledReplayCache = field(
         default_factory=SettledReplayCache, init=False, compare=False, repr=False
@@ -179,7 +164,10 @@ class HostTurnExecutor:
         cooperative = self.cooperative_cancel is not None and self.cooperative_cancel(agent)
         async with asyncio.TaskGroup() as tasks:
             child = tasks.create_task(self._execute_claim(running, turn_input))
-            execution = _TurnExecution(running.inbox_id, running.generation, child, cooperative)
+            interrupt = None if self.interrupt is None else partial(self.interrupt, agent)
+            execution = TurnExecution(
+                running.inbox_id, running.generation, child, cooperative, interrupt
+            )
             self._executions[agent] = execution
             try:
                 terminal, isolated = await child
@@ -225,7 +213,7 @@ class HostTurnExecutor:
         except HostTurnNotSubmittedError:
             failure = HostTurnFailure.NOT_SUBMITTED
             return replace(running, status=HostTurnStatus.FAILED, failure_reason=failure), False
-        except HostAgyStopWithoutProjectionError as error:
+        except (HostAgyStopWithoutProjectionError, HostTurnInterruptedError) as error:
             logger.warning("Host-local turn {}: {}", running.inbox_operation_id, error)
             return interrupted(running), False
         except HostTurnOutcomeUnknownError as error:
@@ -664,7 +652,7 @@ class HostTurnExecutor:
         running: HostTurnRecord,
         terminal: HostTurnRecord,
         steering: HostChatSteering | None,
-        execution: _TurnExecution,
+        execution: TurnExecution[_Terminal],
         *,
         isolated: bool,
     ) -> HostTurnRecord:

@@ -6,20 +6,25 @@ from uuid import UUID
 
 EXTERNAL_IDLE_TTL_SECONDS = 4 * 3600.0
 RESIDENT_LIMIT = 32
+INTERRUPT_SETTLE_SECONDS = 15.0
 
 
 @dataclass(frozen=True, slots=True)
 class ResidentPolicy:
-    """How long an idle resident CLI stays open, and how many this host keeps."""
+    """How long an idle resident CLI stays open, how many this host keeps, and how long an
+    in-band interrupt may take before the host closes the CLI instead."""
 
     idle_ttl_seconds: float = EXTERNAL_IDLE_TTL_SECONDS
     size: int = RESIDENT_LIMIT
+    interrupt_seconds: float = INTERRUPT_SETTLE_SECONDS
 
     def __post_init__(self) -> None:
         if not self.idle_ttl_seconds >= 0 or self.idle_ttl_seconds == float("inf"):
             raise ValueError("The resident idle TTL must be finite and nonnegative")
         if self.size < 1:
             raise ValueError("The resident bound must keep at least one CLI")
+        if not 0 < self.interrupt_seconds < float("inf"):
+            raise ValueError("The resident interrupt bound must be finite and positive")
 
 
 @dataclass(frozen=True, slots=True)

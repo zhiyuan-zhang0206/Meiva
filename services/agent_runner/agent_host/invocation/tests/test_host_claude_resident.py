@@ -37,6 +37,7 @@ from services.agent_runner.agent_host.invocation.external.resident_policy import
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnFailure,
     HostTurnInput,
     HostTurnRecord,
     HostTurnStatus,
@@ -71,11 +72,26 @@ class _Host:
         _ = self.writes.accept(InboundRequest(AGENT, 0, sender, OperationKey(text), "chat", text))
 
     async def next(self) -> HostTurnRecord:
+        record = await self.settle()
+        assert record.status is HostTurnStatus.COMPLETED and record.result is not None
+        return record
+
+    async def settle(self) -> HostTurnRecord:
         while (record := await self.executor.run_next(AGENT)) is None:
             self.wake.woken.clear()
             _ = await self.wake.woken.wait()
-        assert record.status is HostTurnStatus.COMPLETED and record.result is not None
         return record
+
+    async def interrupt(self, text: str) -> HostTurnRecord:
+        """Run `text` as a turn and stop it once the CLI has its input."""
+        running = asyncio.create_task(self.settle())
+        record = self.config.provider_home / "projects"
+        while not any(text in path.read_text() for path in record.rglob("*.jsonl")):
+            await asyncio.sleep(0.02)
+        (entry,) = (e for e in self.executor.read_page(AGENT, limit=64) if e.fact.content == text)
+        inbox_id = entry.fact.receipt.inbox_id
+        _ = await asyncio.to_thread(self.executor.request_cancel, AGENT, inbox_id, generation=0)
+        return await running
 
     async def reply(self, record: HostTurnRecord) -> str:
         assert record.result is not None
@@ -133,6 +149,7 @@ def _host(
     tmp_path: Path,
     *,
     register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None = None,
+    policy: ResidentPolicy | None = None,
 ) -> _Host:
     root = tmp_path.resolve()
     host = root / "host"
@@ -142,9 +159,11 @@ def _host(
     config = _claude(root)
     clock = system_clock()
     adapter = HostHarnessAdapter(
-        {AGENT: config}, writes, clock=clock, register_tools=register_tools
+        {AGENT: config}, writes, clock=clock, register_tools=register_tools, resident_policy=policy
     )
-    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    executor = HostTurnExecutor(
+        writes, adapter.run_turn, clock.now, adapter.read_reply, interrupt=adapter.interrupt
+    )
     return _Host(writes, wake, config, adapter, executor)
 
 
@@ -229,6 +248,58 @@ async def test_an_input_racing_the_cli_s_own_turn_is_proved_on_its_own(tmp_path:
         assert own.inbox_id > raced.inbox_id > first.inbox_id
         assert [kind for _, kind, _ in host.inbounds()] == ["chat", "chat", "harness_turn"]
         assert len(host.pids()) == 1
+
+
+async def test_an_interrupt_ends_the_turn_in_band_and_keeps_the_cli_and_its_work(
+    tmp_path: Path,
+) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept("fixture background task")
+        first = await host.next()
+        await _holding_work(host, first.generation)
+        (pid,) = host.pids()
+
+        host.accept("fixture interruptible wait")
+        stopped = await host.interrupt("fixture interruptible wait")
+        assert stopped.status is HostTurnStatus.FAILED
+        assert stopped.failure_reason is HostTurnFailure.INTERRUPTED
+        assert psutil.pid_exists(pid) and host.pids() == [pid], "the interrupt keeps the CLI"
+        assert host.adapter.schedule_work(AGENT, first.generation), "and its background work"
+
+        host.release("release-background-fixture")
+        report = await host.next()
+        assert await host.reply(report) == "background fixture done"
+        assert host.inbounds()[-1] == ("harness", "harness_turn", "")
+        host.accept("after the interrupt")
+        after = await host.next()
+        assert (await host.reply(after)).endswith(": after the interrupt")
+        assert host.pids() == [pid]
+        assert all(principal != "system" for principal, _, _ in host.inbounds())
+
+
+async def test_an_unanswered_interrupt_closes_the_cli_and_the_next_turn_resumes(
+    tmp_path: Path,
+) -> None:
+    host = _host(tmp_path, policy=ResidentPolicy(interrupt_seconds=0.5))
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept("before the interrupt")
+        first = await host.next()
+        assert first.result is not None
+        host.accept("fixture deaf wait")
+        stopped = await host.interrupt("fixture deaf wait")
+        assert stopped.status is HostTurnStatus.FAILED
+        assert stopped.failure_reason is HostTurnFailure.INTERRUPTED
+        (pid,) = host.pids()
+        while psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE:
+            await asyncio.sleep(0.02)
+
+        host.accept("after the fallback")
+        after = await host.next()
+        assert (await host.reply(after)).endswith(": after the fallback")
+        launches = host.launches()
+        assert len(launches) == 2
+        assert launches[1].startswith(f"resume {first.result.session_id} ")
 
 
 async def test_a_killed_cli_frees_the_resident_and_the_next_turn_resumes(tmp_path: Path) -> None:
