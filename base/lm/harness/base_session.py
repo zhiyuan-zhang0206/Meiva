@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import TracebackType
@@ -182,9 +182,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._unconsumed_events = 0
         self._ledger = DeliveryLedger()
         self._observed: set[str] = set()
-        self._lost_background: tuple[BackgroundItem, ...] = ()
-        self._live_background: tuple[BackgroundItem, ...] = ()
-        self._context_digests: dict[str, str] = {}
 
     async def start(self, *, resume: str | None = None) -> None:
         raise NotImplementedError
@@ -450,8 +447,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             self._resumed_existing = True
         if resume is None and record is not None:
             self._record = record
-            self._lost_background = record.background
-            self._context_digests = dict(record.context_digests)
         return resolved
 
     async def _resume_blocked(self, session_id: str) -> bool:
@@ -571,8 +566,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             + (1 if self._resumed_existing else 0),
             harness=self.harness,
             generation=self._ledger.generation,
-            background=(*self._lost_background, *self._live_background),
-            context_digests=dict(self._context_digests),
         )
         self._registry.save(self._record)
         self._emit(
@@ -588,43 +581,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._registry.save(self._record)
 
     # meiva:note
-    # The background work this session's CLI holds, written to the record every time the set
-    # changes. What a restart loses has to survive the process that held it, and a host that dies
-    # cannot write at the moment it dies, so the record is kept current instead. `lost` is what a
-    # previous process left behind and nobody has told the agent about yet; it stays in the
-    # record until `take_lost_background` hands it over.
-    # meiva:link base/lm/harness/docs/background-work.md
-    def _persist_background(self, live: tuple[BackgroundItem, ...]) -> None:
-        if live == self._live_background:
-            return
-        self._live_background = live
-        self._write_background()
-
-    def _write_background(self) -> None:
-        if self._registry is None or self._record is None:
-            return
-        self._record = replace(
-            self._record, background=(*self._lost_background, *self._live_background)
-        )
-        self._registry.save(self._record)
-
-    # meiva:note
-    # A process the session itself replaced (Antigravity respawns `agy` after an interrupt) took
-    # its background work with it: it joins what the previous process left, for the next turn's
-    # note, and the live set starts empty. Work known lost at retirement stays reportable after
-    # its former deadline so a slow reopen or retry cannot erase that notice.
-    def _lose_background(self, items: tuple[BackgroundItem, ...]) -> None:
-        if not items:
-            return
-        self._lost_background = (
-            *self._lost_background,
-            *(replace(item, until=None) for item in items),
-        )
-        self._live_background = ()
-        self._write_background()
-
-    # meiva:note
-    # The read-only question the bridge and the host ask: what is this session's CLI holding that
+    # The read-only question the host asks: what is this session's CLI holding that
     # a close would drop. The base answers nothing; an adapter that can see its CLI's background
     # work overrides it. A turn the CLI began on its own and is still running counts: closing the
     # CLI then would cut the turn, and a session that is mid-turn is not idle.
@@ -636,31 +593,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         if self._closed or not self._observed:
             return ()
         return (BackgroundItem(BackgroundKind.TURN, "a turn the CLI started by itself is running"),)
-
-    # meiva:note
-    # The contributed context this conversation has been given (see `SessionRecord.context_digests`).
-    # A resumed session starts from its record; a fresh or forked one starts empty. Recording merges
-    # into the record at once when the session is bound, and `_bind` carries it otherwise.
-    # meiva:link base/lm/harness/docs/harness.md
-    @property
-    def context_digests(self) -> Mapping[str, str]:
-        return dict(self._context_digests)
-
-    def record_context_digests(self, digests: Mapping[str, str]) -> None:
-        merged = {**self._context_digests, **digests}
-        if merged == self._context_digests:
-            return
-        self._context_digests = merged
-        if self._registry is None or self._record is None:
-            return
-        self._record = replace(self._record, context_digests=dict(merged))
-        self._registry.save(self._record)
-
-    def take_lost_background(self) -> tuple[BackgroundItem, ...]:
-        lost, self._lost_background = self._lost_background, ()
-        if lost:
-            self._write_background()
-        return lost
 
     def _complete(self, turn: ActiveTurn) -> None:
         turn.interrupt_ready.set()

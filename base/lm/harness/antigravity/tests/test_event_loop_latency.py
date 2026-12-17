@@ -259,7 +259,6 @@ async def test_descendant_refresh_backs_off_when_unchanged_and_resets_on_activit
     tracker = BackgroundTracker(
         BackgroundState.configured(subagent_silence_seconds=7200.0),
         clock=clock,
-        persist=lambda _items: None,
         invalidate_wait=lambda: None,
         child_label=lambda _cid: None,
         spawn=lambda coro: (t := asyncio.create_task(coro), tasks.append(t), t)[2],

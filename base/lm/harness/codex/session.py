@@ -272,7 +272,6 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
     async def close(self, *, reason: str = "closed") -> None:
         if self._closed:
             return
-        self._persist_pending()
         self._closed = True
         pid = self._transport.pid
         observable = pid is not None and self._probe.started_at(pid) is not None
@@ -530,12 +529,9 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
             self._opening.append(method, params)
             return
         now = self._clock.now().timestamp()
-        before = self._subagents.background(now)
         self._subagents = self._subagents.learned(
             method, params, session_id=self._session_id, now=now
         )
-        if self._subagents.background(now) != before:
-            self._persist_pending()
         message = inbound(method, params, session_id=self._session_id)
         if message is None or message.turn_id in self._inherited_turns:
             return
@@ -595,7 +591,6 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
     def _on_item(self, message: Inbound, params: JsonObject) -> None:
         phase = "completed" if message.kind is NotificationKind.ITEM_COMPLETED else "started"
         self._commands = self._commands.seen(phase, message.turn_id, as_object(params.get("item")))
-        self._persist_pending()
         local = self._attribute(message.turn_id)
         if local is None:
             return
@@ -669,7 +664,6 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         name = message.turn_id
         survived = message.turn.get("status") == "completed"
         self._commands = self._commands.turn_ended(name, survived=survived)
-        self._persist_pending()
         ticket = self._claim(name)
         local = ticket.turn_id if ticket is not None else self._ledger.local_turn(name)
         if local is None:
@@ -732,10 +726,6 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
                 *self._observed_turn_items(),
             )
         )
-
-    def _persist_pending(self) -> None:
-        now = self._clock.now().timestamp()
-        self._persist_background((*self._pending_commands(), *self._subagents.background(now)))
 
     def _on_request(self, method: str, params: JsonObject) -> JsonObject:
         answer = answer_request(method, params, decision=self.config.approval_decision)

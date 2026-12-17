@@ -7,12 +7,8 @@ from base.agents.model.harness_models import (
     parse_antigravity_models,
     parse_claude_initialize,
     parse_codex_model_list,
-    resolve_harness_catalog_model,
-    resolve_probed_harness_selection,
 )
 from base.api_contracts.agent_contract import (
-    Harness,
-    InvalidModelConfig,
     ProbedHarnessModel,
 )
 from base.lm.harness.antigravity import resolve_antigravity_cli_model
@@ -187,135 +183,6 @@ def test_parse_antigravity_models_groups_effort_suffixes_and_uncatalogued_rows()
         == "claude-opus-5-5-thinking"
     )
     assert resolve_antigravity_cli_model("gemini-4-argon-high", "high") == "gemini-4-argon-high"
-
-
-def test_resolve_probed_harness_selection_enforces_live_models_and_efforts() -> None:
-    models = (
-        ProbedHarnessModel(
-            id="gpt-oss-120b",
-            reasoning_effort_options=("medium",),
-            reasoning_effort_default="medium",
-        ),
-        ProbedHarnessModel(id="claude-haiku-4-5-20251001"),
-    )
-    assert resolve_probed_harness_selection(
-        Harness.ANTIGRAVITY, models, requested_model="gpt-oss-120b"
-    ) == (
-        "gpt-oss-120b",
-        "medium",
-    )
-    assert resolve_probed_harness_selection(
-        Harness.CLAUDE_CODE,
-        models,
-        requested_model="claude-haiku-4-5-20251001",
-    ) == ("claude-haiku-4-5-20251001", None)
-
-    with pytest.raises(InvalidModelConfig, match="no model configured"):
-        resolve_probed_harness_selection(Harness.ANTIGRAVITY, models)
-
-    with pytest.raises(InvalidModelConfig, match="does not accept reasoning_effort"):
-        resolve_probed_harness_selection(
-            Harness.CLAUDE_CODE,
-            models,
-            requested_model="claude-haiku-4-5-20251001",
-            requested_effort="low",
-        )
-
-    with pytest.raises(InvalidModelConfig, match="not supported by harness"):
-        resolve_probed_harness_selection(
-            Harness.ANTIGRAVITY,
-            models,
-            requested_model="gpt-6.1-terra",
-        )
-
-    with pytest.raises(InvalidModelConfig, match="unsupported reasoning effort"):
-        resolve_probed_harness_selection(
-            Harness.ANTIGRAVITY,
-            models,
-            requested_model="gpt-oss-120b",
-            requested_effort="high",
-        )
-
-
-def test_birth_selection_requires_an_explicit_effort_only_from_a_model_that_has_levels() -> None:
-    models = (
-        ProbedHarnessModel(
-            id="gpt-oss-120b",
-            reasoning_effort_options=("medium", "high"),
-            reasoning_effort_default="medium",
-        ),
-        ProbedHarnessModel(id="claude-haiku-4-5-20251001"),
-    )
-    with pytest.raises(InvalidModelConfig, match="reasoning_effort must be explicitly provided"):
-        resolve_probed_harness_selection(
-            Harness.ANTIGRAVITY, models, requested_model="gpt-oss-120b", require_effort=True
-        )
-    assert resolve_probed_harness_selection(
-        Harness.ANTIGRAVITY,
-        models,
-        requested_model="gpt-oss-120b",
-        requested_effort="high",
-        require_effort=True,
-    ) == ("gpt-oss-120b", "high")
-    assert resolve_probed_harness_selection(
-        Harness.CLAUDE_CODE,
-        models,
-        requested_model="claude-haiku-4-5-20251001",
-        require_effort=True,
-    ) == ("claude-haiku-4-5-20251001", None)
-    with pytest.raises(InvalidModelConfig, match="does not accept reasoning_effort"):
-        resolve_probed_harness_selection(
-            Harness.CLAUDE_CODE,
-            models,
-            requested_model="claude-haiku-4-5-20251001",
-            requested_effort="low",
-            require_effort=True,
-        )
-
-
-@pytest.mark.parametrize(
-    ("raw_model", "expected"),
-    [
-        ("gemini-4-hydrogen-high", "gemini-4-hydrogen"),
-        ("gemini-4-hydrogen-xhigh", "gemini-4-hydrogen"),
-        ("gemini-4-carbon-high", "gemini-4-carbon"),
-        ("gemini-4-neon-high", "gemini-4-neon"),
-        ("gemini-4-neon-xhigh", "gemini-4-neon"),
-        ("gemini-4-neon-medium", "gemini-4-neon"),
-        ("gemini-4-neon-low", "gemini-4-neon"),
-        ("claude-fable-5-2[1m]", "claude-fable-5-2"),
-        ("claude-fable-5-2[1M]", "claude-fable-5-2"),
-        ("qwen3.8-max", "qwen3.8-max"),
-        ("gpt-oss-120b-medium", "gpt-oss-120b"),
-        ("gemini-5-foo-minimal", "gemini-5-foo"),
-        ("gemini-5-foo-low", "gemini-5-foo"),
-        ("gemini-5-foo-medium", "gemini-5-foo"),
-        ("gemini-5-foo-high", "gemini-5-foo"),
-        ("gemini-5-foo-xhigh", "gemini-5-foo"),
-        ("claude-fable-6[1m]", "claude-fable-6"),
-        ("claude-fable-6[1M]", "claude-fable-6"),
-        ("gpt-4o-mini", "gpt-4o-mini"),
-        ("deepseek-flash", "deepseek-flash"),
-        ("claude-fable-5-2-fast", "claude-fable-5-2-fast"),
-        ("claude-opus-5-5-thinking", "claude-opus-5-5-thinking"),
-        ("qwen4-max", "qwen4-max"),
-        ("gemini-5-ultra", "gemini-5-ultra"),
-        ("gemini-4-neon-max", "gemini-4-neon"),
-        ("gemini-4-neon-ultra", "gemini-4-neon"),
-    ],
-)
-def test_resolve_harness_catalog_model_strips_cli_suffixes_without_clobbering_exact_ids(
-    raw_model: str, expected: str
-) -> None:
-    known = {
-        "gemini-4-hydrogen",
-        "gemini-4-carbon",
-        "gemini-4-neon",
-        "claude-fable-5-2",
-        "qwen3.8",
-        "qwen3.8-max",
-    }
-    assert resolve_harness_catalog_model(raw_model, known) == expected
 
 
 def test_classify_codex_account_probe_distinguishes_dead_refresh_network_and_live() -> None:

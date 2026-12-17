@@ -35,7 +35,7 @@ from base.lm.harness.events import (
     TurnStarted,
 )
 from base.lm.harness.registry import FileSessionRegistry
-from base.lm.harness.session import BackgroundKind, lost_work_note
+from base.lm.harness.session import BackgroundKind
 
 NOW = 1_794_329_400.0
 CHILD_A = "00000000-0000-4000-8000-00000000f026"
@@ -547,8 +547,6 @@ async def test_session_tracks_spawned_subagent_through_callback_without_opening_
             assert active.kind is BackgroundKind.AGENT
             assert "Task Runner" in active.description
             assert "child-conv" in active.description
-            record = registry.load(1, harness="antigravity")
-            assert record is not None and record.background == (active,)
 
             harness.release("return-to-parent")
             wake = cast(
@@ -566,14 +564,12 @@ async def test_session_tracks_spawned_subagent_through_callback_without_opening_
             )
 
             assert not harness.session.background_work().items
-            record_after = registry.load(1, harness="antigravity")
-            assert record_after is not None and record_after.background == ()
             assert opened == []
     finally:
         await harness.stop()
 
 
-async def test_session_reconciles_subagents_and_commands_and_reports_lost_work_on_restart(
+async def test_session_reconciles_subagents_and_commands(
     tmp_path: Path,
 ) -> None:
     wall = ManualTimers()
@@ -637,23 +633,8 @@ async def test_session_reconciles_subagents_and_commands_and_reports_lost_work_o
         assert {item.kind for item in pending} == {BackgroundKind.AGENT, BackgroundKind.COMMAND}
         assert len(pending) == 2
 
-        saved = registry.load(1, harness="antigravity")
-        assert saved is not None and len(saved.background) == 2
     finally:
         await harness.stop()
-
-    restarted = await start(tmp_path, clock=clock, registry=registry)
-    try:
-        lost = restarted.session.take_lost_background()
-        assert len(lost) == 2
-        note = lost_work_note(lost, harness="antigravity", now=clock.now().timestamp())
-        assert note is not None
-        assert "background sub-agent: Mechanistic Rule Parser" in note
-        assert CHILD_A in note
-        assert "background command: [daemon] python3 -m http.server 8000" in note
-        assert restarted.session.take_lost_background() == ()
-    finally:
-        await restarted.stop()
 
 
 async def test_foreground_interrupt_keeps_background_command_and_subagent_alive(
@@ -694,11 +675,6 @@ async def test_foreground_interrupt_keeps_background_command_and_subagent_alive(
         assert transport is not None
         session._retire_transport(transport)
         assert not session.background_work().items
-        lost = session.take_lost_background()
-        assert len(lost) == 2
-        note = lost_work_note(lost, harness="antigravity", now=NOW + 99999)
-        assert note is not None
-        assert "long_job.sh" in note and "Researcher" in note
     finally:
         await harness.stop()
 

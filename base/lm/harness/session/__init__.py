@@ -20,12 +20,7 @@ from base.lm.harness.session.background import (
     BackgroundItem,
     BackgroundKind,
     BackgroundWork,
-    BackgroundWorkReporting,
-    LostBackgroundReporting,
-    decode_items,
     describe,
-    encode_items,
-    lost_work_note,
 )
 from base.lm.harness.session.turn import SessionTotals
 from base.lm.harness.session.vocabulary import (
@@ -44,9 +39,7 @@ __all__ = [
     "BackgroundItem",
     "BackgroundKind",
     "BackgroundWork",
-    "BackgroundWorkReporting",
     "InputsNotWrittenError",
-    "LostBackgroundReporting",
     "ProjectedWorkStep",
     "SessionClock",
     "SessionClosedError",
@@ -54,10 +47,7 @@ __all__ = [
     "SessionTotals",
     "WakeReceipt",
     "WorkStepKind",
-    "decode_items",
     "describe",
-    "encode_items",
     "entries_to_work_steps",
     "is_user_display_tool",
-    "lost_work_note",
 ]

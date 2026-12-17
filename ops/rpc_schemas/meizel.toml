@@ -1,5 +1,5 @@
 purity = "strict"
 
 [uses]
-"__init__.py" = ["content.py", "harness_timeline.py", "messages.py", "op_envelope.py", "transfer.py"]
+"__init__.py" = ["content.py", "harness_timeline.py", "messages.py", "transfer.py"]
 "tests" = ["__init__.py"]

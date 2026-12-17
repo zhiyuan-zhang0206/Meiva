@@ -25,7 +25,6 @@ class BackgroundTracker:
         state: BackgroundState,
         *,
         clock: SessionClock,
-        persist: Callable[[tuple[BackgroundItem, ...]], None],
         invalidate_wait: Callable[[], None],
         child_label: Callable[[str], str | None],
         spawn: TaskSpawner | None = None,
@@ -34,7 +33,6 @@ class BackgroundTracker:
     ) -> None:
         self._state = state
         self._clock = clock
-        self._persist = persist
         self._invalidate_wait = invalidate_wait
         self._child_label = child_label
         self._spawn = spawn
@@ -52,10 +50,9 @@ class BackgroundTracker:
     def _mono(self) -> float:
         return self._clock.monotonic()
 
-    def _updated(self, now: float, *, invalidate_wait: bool = False) -> None:
+    def _updated(self, *, invalidate_wait: bool = False) -> None:
         if invalidate_wait:
             self._invalidate_wait()
-        self._persist(self._state.pending_at(now))
         self._changed.set()
 
     def clear_wait(self) -> None:
@@ -124,7 +121,7 @@ class BackgroundTracker:
                 turn_id, now=now, monotonic_now=self._mono(), cancelled=cancelled
             )
         )
-        self._updated(now, invalidate_wait=True)
+        self._updated(invalidate_wait=True)
 
     def observe_tool(self, event: ToolUse | ToolResult, *, include_schedules: bool = True) -> None:
         now = self._now()
@@ -137,7 +134,7 @@ class BackgroundTracker:
             include_schedules=include_schedules,
         )
         if changed:
-            self._updated(now, invalidate_wait=sched_changed)
+            self._updated(invalidate_wait=sched_changed)
         if self._state.subagents is not before_subagents:
             self._unchanged_descendant_refreshes = 0
             self.maybe_refresh_descendants()
@@ -149,14 +146,13 @@ class BackgroundTracker:
         before = self._state
         self._state = before.observe_launched_command(task_id, params, content, now=now)
         if self._state is not before:
-            self._updated(now)
+            self._updated()
 
     def observe_completed_command(self, task_id: str) -> None:
-        now = self._now()
         before = self._state
         self._state = before.observe_completed_command(task_id)
         if self._state is not before:
-            self._updated(now)
+            self._updated()
 
     def observe_notice(
         self,
@@ -172,7 +168,7 @@ class BackgroundTracker:
             sender, prompt, now=now, row_index=row_index, timer_prompt=timer_prompt
         )
         if changed:
-            self._updated(now, invalidate_wait=sched_changed)
+            self._updated(invalidate_wait=sched_changed)
         if self._state.subagents is not before_subagents and any(
             entry.conversation_id == sender and not entry.active
             for entry in self._state.subagents.entries
@@ -189,7 +185,7 @@ class BackgroundTracker:
         self._state = before.reconcile_subagent_descendants(counts, active_direct, now=now)
         if self._state is not before:
             self._unchanged_descendant_refreshes = 0
-            self._updated(now)
+            self._updated()
         else:
             self._unchanged_descendant_refreshes = min(
                 self._unchanged_descendant_refreshes + 1, _DESCENDANT_BACKOFF_MAX_SHIFT
@@ -249,7 +245,7 @@ class BackgroundTracker:
         now = self._now()
         self._state, expired, changed = self._state.tick(now)
         if changed:
-            self._updated(now, invalidate_wait=expired > 0)
+            self._updated(invalidate_wait=expired > 0)
         self.maybe_refresh_descendants()
         if expired:
             logger.warning(
@@ -260,11 +256,9 @@ class BackgroundTracker:
             )
         return expired
 
-    def retire(self) -> tuple[BackgroundItem, ...]:
+    def retire(self) -> None:
         self.cancel_refresh()
         self._last_descendant_refresh = None
         self._unchanged_descendant_refreshes = 0
-        lost = self._state.pending_at(self._now())
         self._state = self._state.cleared()
         self._changed.set()
-        return lost

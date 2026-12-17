@@ -114,7 +114,6 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 daemon_ttl_seconds=config.daemon_command_ttl_seconds,
             ),
             clock=clock,
-            persist=self._persist_background,
             invalidate_wait=self._invalidate_background_wait,
             child_label=lambda cid: self._subagents.child_label(self._session_id, cid),
             spawn=self._spawn,
@@ -436,7 +435,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._transport = None
         self._transport_failed, self._recycle_when_idle = error is not None, False
         self._timing_refresh.cancel()
-        self._lose_background(self._background.retire())
+        self._background.retire()
         self._tools.clear()
         self._subagents.defer_replies(self._projection if error is None else None, self._session_id)
         self._projection = None

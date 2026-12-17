@@ -6,8 +6,6 @@ from typing import NamedTuple, TypeGuard
 
 from base.agents.model.model_id import normalize_model_id
 from base.api_contracts.agent_contract import (
-    Harness,
-    InvalidModelConfig,
     ProbedHarnessModel,
 )
 
@@ -355,77 +353,3 @@ def parse_antigravity_models(stdout: str) -> CatalogProbeResult:
         return CatalogProbeResult(error="agy models listed no models")
     models = tuple(_build_agy_model(base_id, efforts_by_base[base_id]) for base_id in order)
     return CatalogProbeResult(models=models)
-
-
-def _select_probed_model(
-    harness: Harness,
-    models: Sequence[ProbedHarnessModel],
-    requested_model: object,
-) -> ProbedHarnessModel:
-    if not models:
-        raise InvalidModelConfig(f"harness {harness.value!r} reported no available models")
-    if requested_model is None or requested_model == "":
-        raise InvalidModelConfig(
-            f"no model configured for harness {harness.value!r} — pass config.llm_model in the spawn request"
-        )
-    if not isinstance(requested_model, str):
-        raise InvalidModelConfig("llm_model must be a string")
-    selected = next((item for item in models if item.id == requested_model), None)
-    if selected is None:
-        available = ", ".join(item.id for item in models)
-        raise InvalidModelConfig(
-            f"model {requested_model!r} is not supported by harness {harness.value!r} "
-            f"(available: {available})"
-        )
-    return selected
-
-
-def _select_probed_effort(
-    harness: Harness,
-    selected: ProbedHarnessModel,
-    requested_effort: object,
-    *,
-    require_effort: bool,
-) -> str | None:
-    if requested_effort is not None and not isinstance(requested_effort, str):
-        raise InvalidModelConfig("reasoning_effort must be a string")
-    effort_str = (
-        requested_effort if isinstance(requested_effort, str) and requested_effort else None
-    )
-    options = selected.reasoning_effort_options
-    if not options:
-        if effort_str is not None:
-            raise InvalidModelConfig(
-                f"unsupported reasoning effort {effort_str!r} for model {selected.id!r} "
-                f"on harness {harness.value!r}: model does not accept reasoning_effort"
-            )
-        return None
-    if effort_str is None:
-        if require_effort:
-            raise InvalidModelConfig(
-                f"reasoning_effort must be explicitly provided with llm_model {selected.id!r} "
-                f"on harness {harness.value!r} (supported: {', '.join(options)})"
-            )
-        return _choose_effort_default(options, selected.reasoning_effort_default)
-    if effort_str not in options:
-        supported = ", ".join(options)
-        raise InvalidModelConfig(
-            f"unsupported reasoning effort {effort_str!r} for model {selected.id!r} "
-            f"on harness {harness.value!r} (supported: {supported})"
-        )
-    return effort_str
-
-
-def resolve_probed_harness_selection(
-    harness: Harness,
-    models: Sequence[ProbedHarnessModel],
-    *,
-    requested_model: object = None,
-    requested_effort: object = None,
-    require_effort: bool = False,
-) -> tuple[str, str | None]:
-    selected = _select_probed_model(harness, models, requested_model)
-    resolved_effort = _select_probed_effort(
-        harness, selected, requested_effort, require_effort=require_effort
-    )
-    return (selected.id, resolved_effort)
