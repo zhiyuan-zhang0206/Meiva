@@ -24,7 +24,6 @@ _ADMISSION_CHECKS = frozenset(
         "backend static (ruff + pyright + migration smoke)",
         "backend structure (pre-commit lint + codegen freshness)",
         "classify change",
-        "core-content manifests",
         "doc lints (pre-commit family)",
         "e2e gate",
         "frontend gate",
