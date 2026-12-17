@@ -27,7 +27,7 @@ class ProcessCall:
     context: MeivaContext
     cancel_event: asyncio.Event
     state: Mapping[str, object]
-    config_overlay: dict[str, object]
+    settings: Mapping[str, object]
 
 
 type Outcome = tuple[ExecResult, ResultPayload | None]
@@ -48,10 +48,10 @@ class ScriptedExecProcess:
         cancel_event: asyncio.Event,
         *,
         state: Mapping[str, object],
-        config_overlay: dict[str, object],
+        settings: Mapping[str, object],
         execution_identity: ExecutionIdentity | None = None,
     ) -> Awaitable[Outcome]:
-        call = ProcessCall(code, context, cancel_event, state, config_overlay)
+        call = ProcessCall(code, context, cancel_event, state, settings)
         return self.answer(call, next(self.outcomes))
 
     async def answer(self, call: ProcessCall, outcome: Outcome) -> Outcome:

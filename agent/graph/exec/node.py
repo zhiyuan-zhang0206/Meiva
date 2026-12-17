@@ -77,7 +77,7 @@ from base.agents.messages.kwargs import ExecStatus, read_meiva_kwargs
 from base.agents.observation import ended_with
 from base.agents.sdk.operation_ids import ExecutionIdentity
 from base.host.boundary.json_values import is_object_list
-from base.host.env.agent_slices import AgentSlices
+from base.host.env.agent_slices import AgentSlices, child_settings
 from base.log import logger
 from base.native_process.runtime_incarnation import NATIVE_CHECKPOINT_CHANNEL
 from base.native_process.turn_identity import NativeTurn
@@ -271,7 +271,7 @@ async def run_agent_code(
     object,
     list[dict[str, object]] | None,
 ]:
-    config_overlay = ctx.require_agent().overlay()
+    settings = child_settings(ctx.require_agent())
     exec_started = time.monotonic()
     async with subscribe_interrupt(
         agent_id,
@@ -283,7 +283,7 @@ async def run_agent_code(
                 ctx,
                 cancel_event,
                 state=state.model_dump(exclude={NATIVE_CHECKPOINT_CHANNEL}),
-                config_overlay=config_overlay,
+                settings=settings,
                 execution_identity=execution_identity,
             ),
             agent_id,

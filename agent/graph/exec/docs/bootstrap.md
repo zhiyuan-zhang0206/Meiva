@@ -1,10 +1,9 @@
 # Execution Child Bootstrap Ownership
 
 The formal `agent.execution.child` interpreter entry owns its SDK bootstrap.
-It validates the request before installing features and applies the framework
-pins of the request's launch block to the `ConfigBoot` supplied to its SDK
-authority; its machine, Clock and event clients come from the launch block and
-the system timezone, not from configuration. Package import does not install a second owner for
+It validates the request before installing features and takes everything else from
+the request's launch block: the machine, the Clock, the event clients and the agent's
+settings (`LaunchedFields`), so it boots no `ConfigBoot` and reads no `.env`. Package import does not install a second owner for
 this entry. Bare agent-launched Python retains its existing import-time feature
 surface contract; a request-path environment value alone cannot select the
 formal execution posture.

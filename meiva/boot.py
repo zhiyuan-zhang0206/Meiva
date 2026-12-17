@@ -37,8 +37,10 @@ from base.clock.system_zone import system_timezone, zone_name
 from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
+from base.config.service_read import ConfigAuthority
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV
+from base.host.env.agent_slices import LaunchedFields
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.log import guard_default_logging
@@ -338,6 +340,7 @@ def bind_sdk_identity(home: Path) -> bool:
 def ensure_sdk_surface_installed(
     *,
     config: ConfigBoot | None = None,
+    launched: LaunchedFields | None = None,
     machine: MachineIdentityReader | None = None,
     context: MeivaContext | None = None,
     clients: ClientSet | None = None,
@@ -368,7 +371,7 @@ def ensure_sdk_surface_installed(
             installed=state.installed,
             attempted=state.attempted,
             failed=state.failed,
-            config_supplied=config is not None,
+            config_supplied=config is not None or launched is not None,
             context_bound=context is not None,
             launched=launched_process(_launch_facts(context, env)),
         )
@@ -387,6 +390,7 @@ def ensure_sdk_surface_installed(
             resolve_properties=not (external or process_context.is_host_process()),
             disabled=disabled,
             config=config,
+            launched=launched,
             machine=machine,
             context=context,
             clients=clients,
@@ -450,7 +454,7 @@ class LoadInputs:
     sdk: SdkSurface
     resolve_properties: bool
     disabled: tuple[str, ...]
-    config: ConfigBoot
+    authority: ConfigAuthority | LaunchedFields
     machine: MachineIdentityReader
     clients: ClientSet
     sampling: SamplingPolicyOwner
@@ -475,6 +479,7 @@ def _load_inputs(
     resolve_properties: bool,
     disabled: tuple[str, ...],
     config: ConfigBoot | None,
+    launched: LaunchedFields | None,
     machine: MachineIdentityReader | None,
     context: MeivaContext | None,
     clients: ClientSet | None,
@@ -484,28 +489,47 @@ def _load_inputs(
     from base.lm.factory import process_provider_keys
     from meiva.sdk_surface.extensions import build_sdk_model_catalog
 
-    if config is None:
-        config = ConfigBoot()
-        config.read_process_environment()
-    if machine is None:
-        machine = _context_machine(context) or ConfiguredMachineIdentity(config)
-    if clients is None:
-        clients = derived_clients(config, machine)
-        atexit.register(clients.close)
-    if context is not None and context.clock_factory is not None:
+    if launched is not None:
+        # meiva:note
+        # A launcher that delivered the agent's settings (the exec child) also names the machine,
+        # the clients and the clock through its context, and its environment holds the provider
+        # keys: nothing here boots configuration.
+        if config is not None or machine is None or clients is None:
+            raise ValueError("delivered settings come with a machine and clients, never a config")
+        if context is None or context.clock_factory is None:
+            raise ValueError("delivered settings come with a context that carries its clock")
+        environ: Mapping[str, str] = os.environ
+        authority: ConfigAuthority | LaunchedFields = launched
         clock = context.require_clock()
     else:
-        clock = Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS)
+        if config is None:
+            config = ConfigBoot()
+            config.read_process_environment()
+        environ = config.process_environment()
+        authority = ConfigAuthority.deferred(
+            runtime=config.view,
+            build_all_domains=config.complete_read_model,
+            env_path=home / ".env",
+        )
+        if machine is None:
+            machine = _context_machine(context) or ConfiguredMachineIdentity(config)
+        if clients is None:
+            clients = derived_clients(config, machine)
+            atexit.register(clients.close)
+        if context is not None and context.clock_factory is not None:
+            clock = context.require_clock()
+        else:
+            clock = Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS)
     catalog = build_sdk_model_catalog(home, clients, machine)
     sampling = process_sampling_owner(
         context.rng if context is not None and context.rng is not None else _new_rng(),
-        environ=config.process_environment(),
+        environ=environ,
     )
     return LoadInputs(
         sdk=sdk,
         resolve_properties=resolve_properties,
         disabled=disabled,
-        config=config,
+        authority=authority,
         machine=machine,
         clients=clients,
         sampling=sampling,
@@ -513,7 +537,7 @@ def _load_inputs(
         clock=clock,
         home=home,
         catalog=catalog,
-        provider_keys=process_provider_keys(catalog, environ=config.process_environment()),
+        provider_keys=process_provider_keys(catalog, environ=environ),
         context=context,
     )
 
@@ -529,22 +553,16 @@ def _apply_disable(entries: tuple[str, ...]) -> None:
 
 
 def load_surface(inputs: LoadInputs) -> None:
-    from base.config.service_read import ConfigAuthority
     from meiva.sdk_surface import install as _sdk_install
     from meiva.sdk_surface.extensions import load_extensions
 
     try:
-        authority = ConfigAuthority.deferred(
-            runtime=inputs.config.view,
-            build_all_domains=inputs.config.complete_read_model,
-            env_path=inputs.home / ".env",
-        )
         _ = load_extensions(
             inputs.sdk,
             resolve_properties=inputs.resolve_properties,
             catalog=inputs.catalog,
             provider_keys=inputs.provider_keys,
-            authority=authority,
+            authority=inputs.authority,
             clients=inputs.clients,
             sampling=inputs.sampling,
             clock=inputs.clock,
@@ -562,10 +580,12 @@ def initialize_context(
     config: ConfigBoot | None,
     clients: ClientSet | None,
     sdk: SdkSurface = NO_SURFACE,
+    launched: LaunchedFields | None = None,
 ) -> None:
     ensure_sdk_surface_installed(
         context=context,
         config=config,
+        launched=launched,
         machine=context.machine,
         clients=clients,
         sdk=sdk,

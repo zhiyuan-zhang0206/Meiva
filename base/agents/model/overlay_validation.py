@@ -13,7 +13,6 @@ from pydantic import BaseModel, ValidationError
 
 __all__ = [
     "InvalidConfigOverlay",
-    "plan_config_overlay",
     "resolve_overlay_targets",
     "validate_config_overlay",
     "validate_config_overlay_shape",
@@ -243,13 +242,3 @@ def validate_config_overlay(
                 "which cannot be used as an agent chat model"
             )
     _validate_decision_model_fields(overlay, decision_models)
-
-
-# meiva:note
-# The framework fields an overlay assigns, in overlay order (`llm_model` is the model column, set
-# by its own path). Nothing is mutated here: the caller's shell sets each (field, value) on the
-# configuration owner it holds and raises `InvalidConfigOverlay` for a failing field.
-def plan_config_overlay(overlay: Mapping[str, object]) -> tuple[tuple[str, object], ...]:
-    return tuple(
-        (key, overlay[key]) for key in resolve_overlay_targets(overlay) if key != "llm_model"
-    )

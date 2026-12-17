@@ -260,3 +260,36 @@ class AgentSlices:
     def overlay(self) -> dict[str, object]:
 
         return dict(self.pins)
+
+
+# meiva:note
+# The settings an exec child reads through `meiva.sdk_surface.settings.agent_setting` and the
+# per-agent boot (`apply_per_agent_*`). The parent resolves each one for the agent (its pin, else
+# the live default) and delivers the value in the request's launch block, so the child reads no
+# configuration of its own. `llm_model` is the agent's brain, delivered the same way.
+CHILD_SETTING_NAMES: tuple[str, ...] = (
+    "sdk_disable",
+    "eval_isolation",
+    "eval_network_allowlist",
+    "exec_output_max_chars",
+    "message_timestamps",
+    *(field.name for field in fields(ModelOverrides)),
+)
+
+
+def child_settings(agent: AgentSlices) -> dict[str, object]:
+    resolved = {name: agent.read(FIELD_DOMAINS[name], name) for name in CHILD_SETTING_NAMES}
+    return {"llm_model": agent.brain.llm_model, **resolved}
+
+
+# meiva:note
+# The agent settings a launch delivered, read by name. A name the launch did not deliver is a
+# parent/child contract break, so it raises instead of falling back to a default.
+@dataclass(frozen=True)
+class LaunchedFields:
+    values: Mapping[str, object]
+
+    def service_field_value(self, name: str) -> object:
+        if name not in self.values:
+            raise KeyError(f"the exec launch delivered no {name!r} setting")
+        return self.values[name]

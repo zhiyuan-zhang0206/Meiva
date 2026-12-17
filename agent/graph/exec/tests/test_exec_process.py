@@ -11,6 +11,7 @@ from uuid import UUID
 import psutil
 import pytest
 
+from agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from agent.graph.exec import _subprocess
 from agent.graph.exec._result import ExecCrashed, ExecDone
 from agent.graph.exec.process import SubprocessExecProcess
@@ -102,6 +103,7 @@ async def test_a_run_ends_with_its_group_dead_and_its_files_removed(tmp_path: Pa
         accumulation_max_chars=1_000_000,
         request_id=UUID(int=1),
         result_id=UUID(int=2),
+        settings=EXEC_TEST_SETTINGS,
     )
 
     assert isinstance(result, ExecDone), result.output
@@ -128,7 +130,7 @@ async def test_a_run_keeps_its_files_under_the_contexts_home(tmp_path: Path) -> 
         context,
         asyncio.Event(),
         state={},
-        config_overlay={},
+        settings=EXEC_TEST_SETTINGS,
     )
 
     assert isinstance(result, ExecDone), result.output
@@ -159,6 +161,7 @@ async def test_a_detached_output_holder_cannot_hold_the_run_past_the_drain_bound
             accumulation_max_chars=1_000_000,
             request_id=UUID(int=1),
             result_id=UUID(int=2),
+            settings=EXEC_TEST_SETTINGS,
         )
 
         assert isinstance(result, ExecDone), result.output
@@ -180,6 +183,7 @@ async def test_real_missing_executable_crashes_the_exec_without_a_child(tmp_path
         accumulation_max_chars=1_000_000,
         request_id=UUID(int=1),
         result_id=UUID(int=2),
+        settings=EXEC_TEST_SETTINGS,
     )
     assert isinstance(outcome, ExecCrashed)
     assert "could not be spawned" in outcome.output
