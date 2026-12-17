@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 import pytest
 from loguru import logger
 
+from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import (
     ClaudeRecordFloor,
     capture_claude_record_floor,
@@ -17,12 +19,19 @@ from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeHostRecord,
     ClaudeHostRecordError,
     harness_turn_id,
+    prove_absorbed_turn,
     prove_harness_turn,
     read_host_reply,
 )
 
 SESSION = "0190a000-0000-4b55-8e5c-21cf30688dfb"
 WORKSPACE = Path("/work/harness")
+# A Claude Code 2.1.322 record: an input absorbed into the CLI's own task-notification turn.
+ABSORBED = (
+    Path(__file__).parents[6]
+    / "base/lm/harness/claude/transcript/tests/fixtures/absorbed_into_own_turn/main.jsonl"
+)
+ABSORBED_INPUT = "88888888-8888-4888-8888-888888888882"
 
 
 def _row(kind: str, uuid: str, text: str, *, sidechain: bool = False) -> dict[str, object]:
@@ -122,3 +131,60 @@ def test_the_record_ledger_reports_a_proved_turn_it_cannot_see(tmp_path: Path) -
         logger.remove(handle)
     assert proof.stop_id == "own-1"
     assert _shadow_events(sink) == 1
+
+
+def _absorbed_rows(key: str) -> list[dict[str, object]]:
+    """The recorded rows, with our session and with the absorbed input's uuid derived from `key`."""
+    text = ABSORBED.read_text(encoding="utf-8").replace(ABSORBED_INPUT, key_uuid(key))
+    recorded = next(str(row["sessionId"]) for row in _objects(text) if "sessionId" in row)
+    return _objects(text.replace(recorded, SESSION))
+
+
+def _objects(text: str) -> list[dict[str, object]]:
+    return [cast(dict[str, object], json.loads(line)) for line in text.splitlines()]
+
+
+def test_an_input_the_cli_joined_to_its_own_turn_is_proved_from_that_turn(
+    tmp_path: Path,
+) -> None:
+    rows = _absorbed_rows("joined")
+    opening = next(index for index, row in enumerate(rows) if "origin" in row)
+    _ = _record(tmp_path, *rows[:opening])
+    floor = _floor(tmp_path)
+    _ = _record(tmp_path, *rows[opening:])
+
+    proof = prove_absorbed_turn(tmp_path, WORKSPACE, SESSION, "joined", floor=floor)
+
+    assert (proof.origin, proof.input_keys) == ("harness", ("joined",))
+    assert proof.turn_id == harness_turn_id(SESSION, floor.offset)
+    assert proof.stop_id == rows[-1]["uuid"], "the closing message's text row closes the span"
+    assert read_host_reply(tmp_path, WORKSPACE, proof) == "INTERLEAVED"
+
+
+def test_the_cli_s_own_turn_closes_with_its_closing_message_s_last_block(tmp_path: Path) -> None:
+    _ = _record(tmp_path, _row("assistant", "out-0", "ready"))
+    floor = _floor(tmp_path)
+    text = _row("assistant", "own-text", "done")
+    block = {"type": "thinking", "thinking": ""}
+    thinking = _row("assistant", "own-think", "") | {
+        "message": {"role": "assistant", "id": "msg-own-text", "stop_reason": "end_turn"}
+        | {"model": "claude-sonnet-5-5", "content": [block]}
+    }
+    _ = _record(tmp_path, thinking, text)
+
+    proof = prove_harness_turn(tmp_path, WORKSPACE, SESSION, floor=floor)
+
+    assert proof.stop_id == "own-text"
+    assert read_host_reply(tmp_path, WORKSPACE, proof) == "done"
+
+
+def test_an_input_is_not_proved_from_a_turn_it_did_not_join(tmp_path: Path) -> None:
+    rows = _absorbed_rows("joined")
+    _ = _record(tmp_path, *rows)
+
+    with pytest.raises(ClaudeHostRecordError, match="own turn taking this input"):
+        _ = prove_absorbed_turn(tmp_path, WORKSPACE, SESSION, "joined", floor=None)
+    floor = _floor(tmp_path)
+    _ = _record(tmp_path, _row("user", "later", "hello"), _row("assistant", "later-out", "hi"))
+    with pytest.raises(ClaudeHostRecordError, match="own turn taking this input"):
+        _ = prove_absorbed_turn(tmp_path, WORKSPACE, SESSION, "joined", floor=floor)

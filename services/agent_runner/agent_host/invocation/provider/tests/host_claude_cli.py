@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import queue
 import re
 import subprocess
 import sys
@@ -25,6 +26,12 @@ def _decode(line: str) -> dict[str, object]:
 
 
 _STDOUT = threading.Lock()
+# meiva:note
+# Like the real CLI, a stdin input that arrives while the CLI runs a turn of its own waits for that
+# turn to end (and then runs as the next turn), unless the turn absorbs it: `_ABSORBER` is the queue
+# of a turn of its own that takes the next input, the way the CLI joins one at a tool boundary.
+_TURN = threading.RLock()
+_ABSORBER: list[queue.Queue[dict[str, object]]] = []
 
 
 def _emit(value: dict[str, object]) -> None:
@@ -515,6 +522,13 @@ _BACKGROUND_FIXTURES = {
         "release-held-fixture",
         "held background done",
     ),
+    "fixture absorbing background task": (
+        "absorb-fixture",
+        "local_agent",
+        "fixture absorbing sub-agent",
+        "release-absorb-fixture",
+        "absorbing background done",
+    ),
     "fixture background bash": (
         "bash-fixture",
         "local_bash",
@@ -544,13 +558,31 @@ def _own_turn(
     hold: Path | None = None,
     *,
     wake_prompt: str | None = None,
+    absorb: queue.Queue[dict[str, object]] | None = None,
 ) -> None:
     """A turn the CLI runs by itself: content and a result with no echoed user message.
 
     Like Claude Code 2.1.322, the record opens it with a `user` row never sent on stdout: one that
     carries the CLI's own `origin` (a `<task-notification>` for a finished background task), or,
     for a fired timer, an `isMeta` row with `turnOrigin` `scheduled` holding the timer's prompt.
+    With `absorb` the turn takes the next stdin input: a `queued_command` attachment row naming its
+    uuid, and the input's echo on stdout, before the answer.
     """
+    with _TURN:
+        _own_turn_rows(record, common, session, name, answer, origin, hold, wake_prompt, absorb)
+
+
+def _own_turn_rows(
+    record: Path,
+    common: dict[str, object],
+    session: str,
+    name: str,
+    answer: str,
+    origin: dict[str, object] | None,
+    hold: Path | None,
+    wake_prompt: str | None,
+    absorb: queue.Queue[dict[str, object]] | None,
+) -> None:
     _emit({"type": "system", "subtype": "init", "session_id": session, "cwd": str(Path.cwd())})
     parent, _ = _previous_turns(record)
     if origin is not None:
@@ -581,6 +613,9 @@ def _own_turn(
         )
         _append(record, opening)
         parent = opening["uuid"]
+    if absorb is not None:
+        parent = _tool_boundary(record, common, session, name, parent)
+        parent = _absorb_queued(record, common, session, parent, absorb.get(timeout=30))
     message = {
         "role": "assistant",
         "id": f"msg-{name}",
@@ -610,6 +645,48 @@ def _own_turn(
     _emit(result)
 
 
+def _tool_boundary(
+    record: Path, common: dict[str, object], session: str, name: str, parent: object
+) -> str:
+    """A tool call and its result inside the turn: the boundary where the CLI joins a queued input."""
+    call = {"type": "tool_use", "id": f"toolu-{name}", "name": "Read", "input": {"path": "x"}}
+    message = {
+        "role": "assistant",
+        "id": f"msg-call-{name}",
+        "model": "claude-sonnet-5-5",
+        "stop_reason": "tool_use",
+        "content": [call],
+    }
+    now = datetime.now(UTC).isoformat()
+    _append(
+        record,
+        dict(
+            common,
+            type="assistant",
+            uuid=f"call-{name}",
+            parentUuid=parent,
+            message=message,
+            timestamp=now,
+        ),
+    )
+    _emit({"type": "assistant", "message": message, "session_id": session})
+    returned = {"type": "tool_result", "tool_use_id": f"toolu-{name}", "content": "read"}
+    result = {"role": "user", "content": [returned]}
+    _append(
+        record,
+        dict(
+            common,
+            type="user",
+            uuid=f"result-{name}",
+            parentUuid=f"call-{name}",
+            message=result,
+            timestamp=now,
+        ),
+    )
+    _emit({"type": "user", "message": result, "session_id": session, "uuid": f"result-{name}"})
+    return f"result-{name}"
+
+
 def _start_background_task(
     record: Path, common: dict[str, object], session: str, prompt: str
 ) -> None:
@@ -629,6 +706,10 @@ def _start_background_task(
     def finish() -> None:
         if not _wait_for(record.parent / release):
             return
+        absorb: queue.Queue[dict[str, object]] | None = None
+        if task_id == "absorb-fixture":
+            absorb = queue.Queue()
+            _ABSORBER.append(absorb)
         _emit(dict(task, type="system", subtype="task_updated", patch={"status": "completed"}))
         _emit(
             dict(
@@ -643,7 +724,7 @@ def _start_background_task(
         )
         origin: dict[str, object] = {"kind": "task-notification", "producer": "session-task"}
         hold = record.parent / "release-answer-fixture" if task_id == "held-fixture" else None
-        _own_turn(record, common, session, f"answer-{task_id}", answer, origin, hold)
+        _own_turn(record, common, session, f"answer-{task_id}", answer, origin, hold, absorb=absorb)
 
     threading.Thread(target=finish, daemon=True).start()
 
@@ -750,13 +831,24 @@ def _fixture_steering(
 ) -> tuple[str, dict[str, object] | None]:
     if prompt == "fixture absorb next message":
         return _absorb_next(record, common, session, parent), None
+    if prompt == "fixture absorb two messages":
+        # Both inputs are read before either is echoed: only a host that sends without waiting
+        # for the first one's acknowledgement gets an answer.
+        first, second = _decode(sys.stdin.readline()), _decode(sys.stdin.readline())
+        joined = _absorb_queued(record, common, session, parent, first)
+        return _absorb_queued(record, common, session, joined, second), None
     if prompt == "fixture defer next message":
         return parent, _decode(sys.stdin.readline())
     return parent, None
 
 
 def _absorb_next(record: Path, common: dict[str, object], session: str, parent: str) -> str:
-    queued = _decode(sys.stdin.readline())
+    return _absorb_queued(record, common, session, parent, _decode(sys.stdin.readline()))
+
+
+def _absorb_queued(
+    record: Path, common: dict[str, object], session: str, parent: str, queued: dict[str, object]
+) -> str:
     key = queued["uuid"]
     assert isinstance(key, str)
     row = f"absorbed-{key}"
@@ -793,8 +885,11 @@ def main() -> None:
         frame = _decode(line)
         if frame["type"] == "control_request":
             _control(frame, session, workspace)
-        if frame["type"] == "user":
-            _prompt(frame, record, session)
+        if frame["type"] == "user" and _ABSORBER:
+            _ABSORBER.pop().put(frame)
+        elif frame["type"] == "user":
+            with _TURN:
+                _prompt(frame, record, session)
 
 
 if __name__ == "__main__":

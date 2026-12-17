@@ -8,6 +8,7 @@ from pathlib import Path
 from base.lm.harness import (
     BridgeEvent,
     HarnessInput,
+    InputInContext,
     SessionFailed,
     TurnCompleted,
     TurnOrigin,
@@ -57,9 +58,12 @@ type ReportHarnessTurn = Callable[[ClaudeHostRecord], Awaitable[None]]
 # The agent's one Claude Code CLI. The agent's first turn opens it and every later turn reuses it:
 # the CLI's background work (a background Bash, an async sub-agent, a Monitor) and its timers
 # (ScheduleWakeup, CronCreate) live inside this process, so a process per turn would stop them.
-# Every foreground input is delivered to it, behind any turn the CLI is running by itself, and proved
-# from the record floor captured before the delivery. The CLI answers finished work and fired timers
-# in turns of its own that no input started; each is proved from the record span after the floor the
+# Every foreground input is written to the CLI at once, also while the CLI runs a turn of its own:
+# the CLI owns its queue (decision 2026-12-18, rule 3). It either joins the input to that turn at a
+# tool boundary, and the input then settles from that turn's record (the floor the resident held
+# before the turn, `absorbed`), or runs it as the next turn, proved from the floor captured before
+# the delivery. The CLI answers finished work and fired timers in turns of its own that no input
+# started; each one that took no input of ours is proved from the record span after the floor the
 # resident held before it and settled as a host turn of the agent's timeline, never handed back to
 # the agent as an input. The process ends only when the host closes it
 # (`HostClaudeResidents` holds that policy) or when the CLI dies: a dead CLI ends the resident at
@@ -94,6 +98,9 @@ class HostClaudeResident:
         self._closing = False
         self._submitted = False
         self._interrupted: str | None = None
+        self._wanted_key: str | None = None
+        # The floor of the CLI's own turn that took the running input, once it took it.
+        self._absorbed: tuple[ClaudeRecordFloor | None] | None = None
 
     async def open(self, tasks: asyncio.TaskGroup) -> HostHarnessOutcome | None:
         """Start the CLI and its reader; an outcome says why no input could be submitted."""
@@ -187,6 +194,14 @@ class HostClaudeResident:
             self._own_turns[event.turn_id] = self._idle_floor
             return
         turn_id = getattr(event, "turn_id", None)
+        if (
+            isinstance(event, InputInContext)
+            and self._wanted is not None
+            and event.key == self._wanted_key
+            and event.turn_id in self._own_turns
+        ):
+            # The CLI joined the input to a turn of its own: that turn now answers the input.
+            self._absorbed = (self._own_turns.pop(event.turn_id),)
         own = turn_id in self._own_turns
         if isinstance(event, TurnCompleted) and own:
             floor = self._own_turns.pop(event.turn_id)
@@ -234,13 +249,9 @@ class HostClaudeResident:
         if not self.usable:
             return unavailable
         self._submitted, self._interrupted = False, None
+        self._wanted_key, self._absorbed = input.key, None
         events = self._wanted = asyncio.Queue[BridgeEvent]()
         try:
-            while self._own_turns and not self._ended:
-                self._changed.clear()
-                _ = await self._changed.wait()
-            if self._ended:
-                return unavailable
             floor: ClaudeRecordFloor | None = None
             if not self._fresh:
                 read = await asyncio.to_thread(
@@ -255,10 +266,12 @@ class HostClaudeResident:
                 input, events, tools, drafts, work, steering, observe_claude_rate_limit
             )
         finally:
-            self._wanted = None
+            self._wanted = self._wanted_key = None
             self._changed.set()
         if self._interrupted is not None and outcome.status != "completed":
             outcome = replace(outcome, status="interrupted", detail=self._interrupted, following=())
+        if self._absorbed is not None:
+            return replace(outcome, record_floor=self._absorbed[0], absorbed=True)
         return replace(
             outcome,
             record_floor=floor,

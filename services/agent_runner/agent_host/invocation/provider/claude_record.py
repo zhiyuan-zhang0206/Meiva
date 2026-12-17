@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.history.timeline_item import TimelineItem
 from base.host.boundary.json_values import is_object_dict
+from base.lm.harness import TurnOrigin
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.ledger import claude_ledger
 from base.lm.harness.claude.transcript.output_evidence import (
@@ -141,21 +142,72 @@ def prove_harness_turn(
         if fields.get("type") == "user" and fields.get("uuid") in delivered:
             raise ClaudeHostRecordError("Claude turn of its own carries a delivered input")
         if _ends_turn(row, session):
+            closing = _last_block(rows, row)
             start = floor.offset if floor is not None else 0
-            stop = fields.get("uuid")
+            stop = closing.fields.get("uuid")
             if not isinstance(stop, str) or not stop:
                 raise ClaudeHostRecordError("Claude closing row has no identity")
-            _shadow_ledger(data[: row.end], session, (), harness=True)
+            _shadow_ledger(data[: closing.end], session, (), harness=True)
             return ClaudeHostRecord(
                 origin="harness",
                 session_id=session,
                 turn_id=harness_turn_id(session, start),
                 stop_id=stop,
                 start=start,
-                end=start + row.end,
-                digest=sha256(data[: row.end]).hexdigest(),
+                end=start + closing.end,
+                digest=sha256(data[: closing.end]).hexdigest(),
             )
     raise ClaudeHostRecordError("Claude record does not close the turn of its own")
+
+
+# meiva:note
+# An input the CLI joined to a turn of its own (a `queued_command` attachment naming its uuid) is
+# answered by that turn. The span runs from the floor the resident held before the turn to the row
+# that closes it, and the record ledger must show that the turn the floor opens is the CLI's own,
+# consumed this input and completed. The proof is a turn of the CLI's own that names the input.
+# meiva:link docs/decisions/2026-12-18-external-cli-owns-its-truth.md
+def prove_absorbed_turn(
+    home: Path,
+    workspace: Path,
+    session: str,
+    input_key: str,
+    *,
+    floor: ClaudeRecordFloor | None,
+) -> ClaudeHostRecord:
+    data = read_claude_record_append(
+        home, workspace, session, floor=floor, max_bytes=MAX_BLOCK_BYTES
+    )
+    if isinstance(data, LocatorMiss):
+        raise ClaudeHostRecordError(f"Claude appended record could not be verified: {data.reason}")
+    rows = jsonl_rows(data)
+    if isinstance(rows, Indeterminate):
+        raise ClaudeHostRecordError("Claude appended record cannot be decoded")
+    ledger = claude_ledger(((row.offset, row.fields) for row in rows), (input_key,))
+    turn = ledger.turns[0] if ledger.turns else None
+    if (
+        turn is None
+        or turn.origin is not TurnOrigin.HARNESS
+        or turn.inputs != (input_key,)
+        or turn.status is not LedgerStatus.COMPLETED
+        or ledger.redelivered
+    ):
+        raise ClaudeHostRecordError("Claude record does not show its own turn taking this input")
+    stop = next((row for row in rows if row.offset == turn.closed_at), None)
+    stop = None if stop is None else _last_block(rows, stop)
+    uuid = None if stop is None else stop.fields.get("uuid")
+    if stop is None or not isinstance(uuid, str) or not uuid or not _ends_turn(stop, session):
+        raise ClaudeHostRecordError("Claude closing row has no identity")
+    start = floor.offset if floor is not None else 0
+    return ClaudeHostRecord(
+        origin="harness",
+        session_id=session,
+        turn_id=harness_turn_id(session, start),
+        input_keys=(input_key,),
+        stop_id=uuid,
+        start=start,
+        end=start + stop.end,
+        digest=sha256(data[: stop.end]).hexdigest(),
+    )
 
 
 # meiva:note
@@ -189,6 +241,34 @@ def _shadow_ledger(span: bytes, session: str, inputs: tuple[str, ...], *, harnes
                 (item.origin.value, list(item.inputs), item.status.value) for item in ledger.turns
             ],
         )
+
+
+# meiva:note
+# The CLI writes one model message as a row per content block (a thinking block, then the text), and
+# each row carries the message's stop reason. A turn closes with the message's last row, so the
+# closing message's text is inside the proved span.
+def _last_block(rows: Sequence[RecordRow], stop: RecordRow) -> RecordRow:
+    message = _assistant_message(stop.fields)
+    if message is None:
+        return stop
+    return next(
+        (
+            row
+            for row in reversed(rows)
+            if row.offset >= stop.offset
+            and _assistant_message(row.fields) == message
+            and row.fields.get("isSidechain") is False
+        ),
+        stop,
+    )
+
+
+def _assistant_message(fields: Mapping[str, object]) -> str | None:
+    message = fields.get("message")
+    if fields.get("type") != "assistant" or not is_object_dict(message):
+        return None
+    identifier = message.get("id")
+    return identifier if isinstance(identifier, str) and identifier else None
 
 
 def _ends_turn(row: RecordRow, session: str) -> bool:

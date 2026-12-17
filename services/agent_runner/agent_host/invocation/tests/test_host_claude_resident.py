@@ -42,11 +42,13 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.provider.claude_record import ClaudeHostRecord
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 _STOPPED = "The host closed the Claude Code process of this session"
+_OWN_TURN = "a turn the CLI started by itself is running"
 _CLI = Path(__file__).parents[1] / "provider" / "tests" / "host_claude_cli.py"
 
 
@@ -239,7 +241,7 @@ async def test_an_input_racing_the_cli_s_own_turn_is_proved_on_its_own(tmp_path:
         host.accept("racing input")
         racing = asyncio.create_task(host.next())
         await asyncio.sleep(0.3)
-        assert not racing.done(), "the input waits behind the CLI's own turn"
+        assert not racing.done(), "the CLI runs the input after its own turn"
         host.release("release-answer-fixture")
         raced = await racing
         assert (await host.reply(raced)).endswith(": racing input")
@@ -247,6 +249,39 @@ async def test_an_input_racing_the_cli_s_own_turn_is_proved_on_its_own(tmp_path:
         assert await host.reply(own) == "held background done"
         assert own.inbox_id > raced.inbox_id > first.inbox_id
         assert [kind for _, kind, _ in host.inbounds()] == ["chat", "chat", "harness_turn"]
+        assert len(host.pids()) == 1
+
+
+async def _own_turn_open(host: _Host) -> None:
+    """Waits until the CLI runs a turn of its own (not while it is only expected to)."""
+    while _OWN_TURN not in {item.description for item in host.adapter.schedule_work(AGENT, 0)}:
+        await asyncio.sleep(0.02)
+
+
+async def test_an_input_the_cli_joins_to_its_own_turn_settles_from_that_turn(
+    tmp_path: Path,
+) -> None:
+    host = _host(tmp_path)
+    async with asyncio.timeout(30), host.adapter.resident_scope():
+        host.accept("fixture absorbing background task")
+        first = await host.next()
+        host.release("release-absorb-fixture")
+        await _own_turn_open(host)
+
+        host.accept("joined input")
+        joined = await host.next()
+        assert joined.inbox_id > first.inbox_id
+        assert await host.reply(joined) == "absorbing background done"
+        assert joined.result is not None and first.result is not None
+        assert joined.result.session_id == first.result.session_id
+        proof = ClaudeHostRecord.model_validate_json(joined.result.evidence_ref)
+        assert (proof.origin, proof.input_keys) == ("harness", (joined.inbox_operation_id,))
+        kinds = [kind for _, kind, _ in host.inbounds()]
+        assert kinds == ["chat", "chat"], "the turn that answered the input is not reported again"
+
+        host.accept("after the joined input")
+        after = await host.next()
+        assert (await host.reply(after)).endswith(": after the joined input")
         assert len(host.pids()) == 1
 
 
