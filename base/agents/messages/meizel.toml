@@ -18,7 +18,6 @@ exports = ["envelope.py", "external_caller.py", "guard.py", "harness_input_key.p
 "image_dimensions.py" = "strict"
 "inbound.py" = "strict"
 "inbound_images.py" = "strict"
-"inbound_provenance.py" = "strict"
 "kwargs.py" = "strict"
 "lifecycle_text.py" = "strict"
 "reply_intent.py" = "strict"

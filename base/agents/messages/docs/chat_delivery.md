@@ -53,8 +53,6 @@ that row still removes this identity's evidence. The primitive is not a provider
 source admission or execution guarantee. It changes no ingress seen-set, routing,
 command uncertainty or cursor behavior.
 
-Owner: [Inbound Provenance Facts](inbound-provenance.md).
-
 ## Retry consumers
 
 `delivery.retry.retryable_response` owns the gateway retry policy. HTTP

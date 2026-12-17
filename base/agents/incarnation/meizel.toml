@@ -1,4 +1,4 @@
-exports = ["host_capability_wire.py", "host_sdk.py", "identity.py", "lifecycle_commands.py", "lifecycle_signals.py", "prior_messages.py", "tests", "workspace_generation.py"]
+exports = ["host_capability_wire.py", "host_sdk.py", "identity.py", "lifecycle_signals.py", "prior_messages.py", "tests"]
 
 [uses]
 "host_sdk.py" = ["host_capability_wire.py"]

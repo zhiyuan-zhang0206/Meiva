@@ -1,15 +1,11 @@
-exports = ["extent.py"]
 
 [uses]
 "chain.py" = ["model.py"]
-"extent.py" = ["model.py"]
 "native_slice.py" = ["model.py"]
 "tests" = ["chain.py", "model.py", "native_slice.py"]
-"write.py" = ["model.py"]
 
 [purity]
 "__init__.py" = "strict"
 "chain.py" = "strict"
 "model.py" = "strict"
 "native_slice.py" = "strict"
-"write.py" = "strict"

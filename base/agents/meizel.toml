@@ -9,7 +9,6 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lab
 "lifecycle.py" = ["incarnation"]
 "runtime_events" = ["history", "incarnation"]
 "sdk" = ["messages"]
-"incarnation" = ["messages"]
 "tests" = ["birth", "context", "history", "lifecycle.py", "messages", "model", "to_user", "upload_delivery"]
 "upload_delivery" = ["messages", "to_user"]
 

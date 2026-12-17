@@ -13,7 +13,6 @@ Its component nodes describe the current contracts and implementation.
 - [Per-message true tokens](../history/docs/message-tokens.md) — Per-message true tokens.
 - [Agent inbox](../inbox/README.md) — Agent inbox.
 - [External Caller Profiles](../messages/docs/external_caller.md) — External Caller Profiles.
-- [Inbound Provenance Facts](../messages/docs/inbound-provenance.md) — Inbound Provenance Facts.
 - [Message Metadata Contract](../messages/docs/kwargs.md) — Message Metadata Contract.
 - [Agent observation evidence](../observation/README.md) — Agent observation evidence.
 - [SDK-call sampling](../sdk/docs/sampling.md) — Live SDK-call sampling and configuration admission.

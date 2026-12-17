@@ -170,10 +170,6 @@ EVENTS: dict[str, EventSpec] = {
         "raised), so the turn settled interrupted and the agent's inbox moved on",
         tier="anomaly",
     ),
-    "runtime_timeline_timing_coverage": telemetry_event(
-        "runtime_timeline_timing_coverage",
-        "host runtime timeline coverage for one turn, including matched observations and file-derived times",
-    ),
     "antigravity_input_binding_unproven": telemetry_event(
         "antigravity_input_binding_unproven",
         "an Antigravity input association lacked row proof or its committed state blocked export",
