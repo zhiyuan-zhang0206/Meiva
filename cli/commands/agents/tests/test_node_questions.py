@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from uuid import UUID
 
 import httpx
@@ -57,7 +58,7 @@ def _client(
     posted: list[dict[str, object]],
     *,
     post_status: int = 200,
-    roster: dict[str, object] = _ROSTER,
+    roster: Mapping[str, object] = _ROSTER,
 ) -> httpx.Client:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET" and request.url.path == "/api/agents":
