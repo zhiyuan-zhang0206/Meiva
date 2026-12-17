@@ -26,7 +26,7 @@ _ENTRIES = [
     ),
     ("scripts/audit/branch_protection.py", None),
     ("scripts/audit/call_sites.py", None),
-    ("scripts/audit/ensure_plugins_loaded_context_census.py", None),
+    ("scripts/audit/ensure_sdk_surface_installed_context_census.py", None),
     ("scripts/audit/impact_census.py", None),
     ("scripts/audit/where_used.py", None),
     (

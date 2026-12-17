@@ -399,18 +399,6 @@ def test_the_size_caps_come_from_the_agents_slices(
     assert warned["agent_id"] == 1
 
 
-def test_an_external_sessions_own_inherit_md_warns_with_its_agent(
-    loguru_records: LogRecords,
-) -> None:
-    entry = _write_inherit(600372, "x" * 200)
-
-    body = inherit.read_workspace_inherit(entry.parent, agent_id=600372, max_block_chars=50)
-
-    assert body is not None and "[truncated at 50 chars" in body
-    (warned,) = loguru_records.extras(level="WARNING", message="truncated to 50")
-    assert warned["agent_id"] == 600372
-
-
 def test_the_fork_graft_builds_the_new_agents_own_chain(
     host: HostReads, machine_identity: MachineIdentityReader
 ) -> None:

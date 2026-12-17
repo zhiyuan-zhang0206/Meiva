@@ -183,7 +183,7 @@ context_writer = meiva.context.clients.event_pipeline()
 surface = installed()
 assert surface is not None and surface.clients is not None
 assert surface.clients.event_pipeline() is context_writer
-meiva.ensure_plugins_loaded()
+meiva.ensure_sdk_surface_installed()
 reloaded = installed()
 assert reloaded is not None and reloaded.clients is not None
 assert reloaded.clients.event_pipeline() is context_writer

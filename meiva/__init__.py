@@ -128,8 +128,7 @@ _sys.modules[__name__].__class__ = _SdkModule
 
 # Plugin-load state lives in the SDK installation slot (`meiva.sdk_surface.install`):
 # an `Installation` once loaded (`.faces` = the agent-runtime faces — state fields /
-# hooks / prompt sections, loaded on the full path via
-# `ensure_plugins_loaded(surface=False)`), `load_attempted()` true while a load is in
+# hooks / prompt sections), `load_attempted()` true while a load is in
 # flight; after a failure it re-raises the original error. The agent process does NOT go through this path (it calls
 # `meiva.sdk_surface.extensions.load_extensions` directly from build_graph / host boot and
 # re-registers built-in hooks after), so a genuinely-unknown `meiva.X` keeps failing fast
@@ -147,37 +146,23 @@ _init_complete = False
 
 
 # meiva:note
-# Idempotently load plugin namespaces (`meiva.memory` etc.) into *this* process. The entry
-# point for a process an agent launched: a schedule bootstrap calls it explicitly
-# before running agent code. A persistent-shell child completes the same composition before its
-# first parent import returns; `__getattr__` remains the backstop for a deferred plugin load.
-# `surface=True` (the default) loads the plugin *surfaces* only, the child contract (task
-# #3633). `surface=False` loads the full agent-runtime faces too (state fields / hooks /
-# prompt sections), called when a stateful child's lazy state slot resolves: the state schema
-# needs the plugins' field registrations. Each stage runs at most once per process; the load
-# state is the installation slot (`meiva.sdk_surface.install`): `installed()` answers
-# "loaded", `faces` "and the faces", `load_attempted()` "in flight, or attempted and failed
-# (no retry)"; the failed state preserves the original exception. A call that arrives while
-# the loader module is still initializing (a re-entrant import) defers instead, so a later
-# miss retries once the module is complete.
-#
-# The loader lives in the agent layer; it is reached via `importlib` (a runtime string, not a
-# static `from agent import`) so this meiva-layer module keeps NO static dependency on agent;
-# the layering contract stays intact while the launched subprocess still self-loads its plugins.
-#
-# Expected typed declaration refusals are isolated by the installer after a successful
-# rollback. Unknown inventory, configuration, programming or I/O failures propagate unchanged;
-# a later call re-raises the same failure without retrying the load. The loader's earlier
-# per-module import containment is a separate boundary in `meiva.sdk_surface.extensions`.
+# Idempotently install the SDK surface (the built-in feature namespaces such as `meiva.memory`)
+# into *this* process; `meiva/boot.py:ensure_sdk_surface_installed` does the work. The entry
+# point for a process an agent launched: a schedule bootstrap calls it explicitly before running
+# agent code, and the import-time trigger at the bottom of this module calls it for a launched
+# script. A persistent-shell child completes the same composition before its first parent import
+# returns; `__getattr__` remains the backstop for a deferred load. The load runs at most once per
+# process; its state is the installation slot (`meiva.sdk_surface.install`): `installed()`
+# answers "loaded", `load_attempted()` "in flight, or attempted and failed (no retry)"; the failed
+# state preserves the original exception and a later call re-raises it.
 #
 # A supplied context binds before loading and receives the installed catalog. A launched
 # process with no context first constructs one from the same boot owner used for its
-# installation. Startup identity inspection does not invoke the ambient context getter. An
-# explicit composition root supplies its configuration and optional machine owner; the
-# installation retains its own cold clients with those inputs until process exit and never
-# borrows an attachment's shorter-lived clients. Bound SDK calls use their own context's
+# installation. An explicit composition root supplies its configuration and optional machine
+# owner; the installation retains its own cold clients with those inputs until process exit and
+# never borrows an attachment's shorter-lived clients. Bound SDK calls use their own context's
 # clients instead.
-def ensure_plugins_loaded(
+def ensure_sdk_surface_installed(
     *,
     config: ConfigBoot | None = None,
     machine: _MachineIdentityReader | None = None,
@@ -185,7 +170,7 @@ def ensure_plugins_loaded(
 ) -> None:
     from . import boot
 
-    boot.ensure_plugins_loaded(
+    boot.ensure_sdk_surface_installed(
         config=config,
         machine=machine,
         context=context,
@@ -385,4 +370,4 @@ if (
     != "agent.execution.child"
     and boot.is_launched_process()
 ):
-    ensure_plugins_loaded()
+    ensure_sdk_surface_installed()
