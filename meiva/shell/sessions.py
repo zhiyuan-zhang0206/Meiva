@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from base.agents.incarnation.host_sdk import HostSDKClient
-from base.host.env.harness_binaries import meiva_python_env, with_git_shim
+from base.host.env.harness_binaries import meiva_python_env
 from base.paths import repo_root
 from base.sessions.backend import PtySessionBackend
 from base.sessions.env_forwarding import cwd_is_inside_checkout, forward_env_dict
@@ -147,7 +147,6 @@ def session_host(environ: Mapping[str, str]) -> SessionHost:
         checkout=repo_root(),
         forwarded={
             **forwarded,
-            "PATH": with_git_shim(forwarded.get("PATH")),
             **meiva_python_env(sys.executable),
         },
     )
