@@ -45,6 +45,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     PeerConfig,
     SignedDocument,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.host_registry import HostRegistry
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (
     AgentPeerCalls,
 )
@@ -76,6 +77,12 @@ type _BirthHarness = Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRA
 class _NoWake:
     def wake(self, agent: UUID) -> None:
         pass
+
+
+def fixture_registry(home: Path) -> HostRegistry:
+    return HostRegistry(
+        home.resolve(), darwin=False, now=lambda: datetime(2026, 12, 17, tzinfo=UTC)
+    )
 
 
 def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
@@ -254,7 +261,9 @@ async def _start_peer_node(
         now=now,
         include_parent=include_parent,
     )
-    state = prepare_managed_birth(config, home=home, uid=os.geteuid(), user_home=home)
+    state = prepare_managed_birth(
+        config, registry=fixture_registry(home), uid=os.geteuid(), user_home=home
+    )
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)

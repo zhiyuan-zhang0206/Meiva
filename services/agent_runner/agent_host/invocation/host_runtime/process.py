@@ -33,6 +33,7 @@ from ..host_turn import HostTurnExecutor
 from ..host_turn_types import HostTurnInput, HostTurnResult
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from .config import AgentConfig, ManagedBirthFacts, NodeConfig
+from .host_registry import HostRegistry
 from .host_sdk import HostSDKServer
 from .host_sdk_socket import host_sdk_socket_path, serve_host_sdk
 from .interactions.activity import (
@@ -69,12 +70,7 @@ from .provider_settings import harness_config, harness_configs_for, initial_know
 from .provision import ProvisionedNode, ensure_placement_directory, provision, vault_memory_root
 from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
-from .schedules import (
-    ScheduleLaunch,
-    machine_grants,
-    machine_schedule_sender,
-    start_host_schedules,
-)
+from .schedules import ScheduleLaunch, machine_grants, machine_schedule_sender, start_host_schedules
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
@@ -197,7 +193,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     managed = await asyncio.to_thread(
         prepare_managed_birth,
         process.config,
-        home=home,
+        registry=HostRegistry(home, darwin=process.darwin, now=process.clock.now),
         uid=process.euid,
         user_home=process.user_home,
     )

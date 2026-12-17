@@ -56,7 +56,12 @@ from .launchd import (
     query_launchctl_pid,
     reap_stale_deploy_plists,
 )
-from .node_deploy import DEFAULT_HOST_LABEL, CoreNodeDeployer
+from .node_deploy import (
+    DEFAULT_HOST_LABEL,
+    AgentRegistryMissingError,
+    CoreNodeDeployer,
+    read_active_agent_ids,
+)
 from .peer_client import (
     PeerControllerConfig,
     activate_and_wait_via_peer,
@@ -116,6 +121,7 @@ __all__ = [
     "MAX_DEPLOY_CLOCK_SKEW_MS",
     "RELEASE_ANNOUNCEMENT_DOMAIN",
     "ActivateSpec",
+    "AgentRegistryMissingError",
     "Clock",
     "CoreNodeDeployer",
     "DeployActionRequest",
@@ -173,6 +179,7 @@ __all__ = [
     "prune_backups",
     "prune_releases",
     "query_launchctl_pid",
+    "read_active_agent_ids",
     "read_deploy_status",
     "read_symlink_target",
     "reap_stale_deploy_plists",

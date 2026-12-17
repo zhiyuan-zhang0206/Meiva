@@ -62,7 +62,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
-from .birth_fixture import birth_fixture, birth_writer
+from .birth_fixture import birth_fixture, birth_writer, fixture_registry
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _SECOND_WORKER = UUID("0190a000-0000-7000-8000-000000000004")
@@ -101,7 +101,7 @@ def _managed_worker_fixture(
         }
     )
     state = prepare_managed_birth(
-        config, home=request.home, uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
     )
     assert state is not None
     return request, parent, state, now
@@ -435,7 +435,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
         enable_antigravity=enable_antigravity,
     )
     state = prepare_managed_birth(
-        config, home=request.home, uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
@@ -471,7 +471,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
     assert (child.harness, child.model, child.reasoning_effort) == expected
 
     reloaded = prepare_managed_birth(
-        config, home=request.home, uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
     )
     assert reloaded is not None
     assert reloaded.config.agents[-1] == child
@@ -484,7 +484,7 @@ async def test_birth_supports_grandchild_external_caller_and_idempotent_operatio
     request, parent, original, now = _managed_worker_fixture(tmp_path)
     config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
     state = prepare_managed_birth(
-        config, home=request.home, uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
@@ -595,7 +595,7 @@ async def test_live_sdk_process_spawns_new_model_without_static_parent_grant(
     request, parent, original, now = _managed_worker_fixture(tmp_path)
     config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
     state = prepare_managed_birth(
-        config, home=request.home, uid=os.geteuid(), user_home=request.home
+        config, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=request.home
     )
     assert state is not None
     writes = birth_writer(request, state.config)
