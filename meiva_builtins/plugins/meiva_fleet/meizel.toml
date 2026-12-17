@@ -1,9 +1,0 @@
-exports = ["tests"]
-
-[uses]
-"external_preparation.py" = ["preparation.py"]
-"agent_runtime.py" = ["preparation.py"]
-"tests" = ["agent_runtime.py"]
-
-[purity]
-"__init__.py" = "strict"

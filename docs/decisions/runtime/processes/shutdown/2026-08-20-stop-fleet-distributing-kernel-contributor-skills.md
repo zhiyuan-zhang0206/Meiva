@@ -12,7 +12,7 @@ into every runtime agent's skill load directory (the R5 design, task #1013;
 an agent routes past the skill, not whether it lands on the machine at all.
 That entry recorded three options without deciding among them: (1) status quo,
 (2) stop converging `.agents/skills/` and rely on the project-local mount
-(`project_skill_roots`, `meiva_builtins/plugins/meiva_code/_walk.py:70`) so only an
+(`project_skill_roots`, `meiva_builtins/features/code/_walk.py:70`) so only an
 agent working inside the repo checkout sees these skills, (3) a per-skill
 opt-out marker.
 

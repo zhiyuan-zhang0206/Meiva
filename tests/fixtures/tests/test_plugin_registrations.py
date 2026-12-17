@@ -1,4 +1,4 @@
-"""The plugin-registration guard (`tests/fixtures/plugin_registrations.py`) sees what a plugin load installs and drops all of it."""
+"""The SDK-installation guard (`tests/fixtures/plugin_registrations.py`) sees what an SDK load installs and drops all of it."""
 
 from __future__ import annotations
 
@@ -8,9 +8,7 @@ from pathlib import Path
 
 import pytest
 
-import meiva
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
-from base.paths import meiva_home
 
 _GATE_CHILD = Path(__file__).with_name("child_gate_without_agent_layer.py")
 
@@ -26,17 +24,14 @@ def test_a_surface_installed_without_the_agent_layer_is_seen() -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_a_plugin_load_leaves_no_namespace_behind(
-    request: pytest.FixtureRequest,
-) -> None:
-    """A real `load_extensions()` leaves every plugin's SDK surface in its xdist worker, and a later
-    partial cleanup then saw a half-installed surface (CI shard 14/16 on PR #3513).
+def test_an_sdk_load_leaves_no_installation_behind(request: pytest.FixtureRequest) -> None:
+    """A real `load_extensions()` leaves its installation in the xdist worker, and a later partial
+    cleanup then saw a half-installed surface (CI shard 14/16 on PR #3513).
 
-    The autouse `_restore_plugin_registrations` (`tests/fixtures/plugin_registrations.py`)
-    closes that: it is wired onto every test, it sees a real `load_extensions()`, and its reset
-    leaves namespaces and members removed together.
+    The autouse `_restore_plugin_registrations` (`tests/fixtures/plugin_registrations.py`) closes
+    that: it is wired onto every test, it sees a real `load_extensions()`, and its reset removes
+    the installation.
     """
-    from agent.state import plugin_state_schema
     from meiva.sdk_surface.extensions import load_extensions
     from meiva.sdk_surface.installation import installed
     from tests.fixtures.plugin_registrations import (
@@ -47,20 +42,10 @@ def test_a_plugin_load_leaves_no_namespace_behind(
     assert "_restore_plugin_registrations" in request.fixturenames
     assert not plugin_registrations_present()
 
-    load_extensions(
-        validate_state=plugin_state_schema, sampling=fixed_sampling_owner(), home=meiva_home()
-    )
+    load_extensions(sampling=fixed_sampling_owner())
     assert plugin_registrations_present()
-    installation = installed()
-    assert installation is not None
-    names = [ns.name for _p, c in installation.registry.plugins for ns in c.sdk_namespaces]
-    assert "memory" in names, "the leak this guards is gone"
-    # The install stamps `_qualname` on each namespace module, which outlives the test.
-    stamped = [vars(meiva)[name] for name in names]
-    assert all("_qualname" in vars(module) for module in stamped)
+    assert installed() is not None
 
     drop_plugin_registrations()  # the guard's action, made observable
     assert not plugin_registrations_present()
     assert installed() is None
-    assert not any(hasattr(meiva, name) for name in names)
-    assert not any("_qualname" in vars(module) for module in stamped)

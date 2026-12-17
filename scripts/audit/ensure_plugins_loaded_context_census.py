@@ -51,10 +51,6 @@ BOUND_REASONS = {
         "the exec child binds MeivaContext(environ=os.environ) at entry, before the state slot "
         "materializes and loads the surface"
     ),
-    "agent/extensions/tests/child_lazy_load.py": (
-        "the probe binds a context carrying its Meiva home and the environment it launched with "
-        "before the first load"
-    ),
     "agent/tests/execution/child_lazy_imports.py": (
         "a no-context child: the SDK lists no skill names, and it needs the plugin namespaces only"
     ),

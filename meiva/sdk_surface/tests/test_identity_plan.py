@@ -161,14 +161,12 @@ def test_only_an_ordinary_process_may_borrow_an_identity(
 
 
 # meiva:note
-# --- what a plugin-load request does ---
+# --- what an SDK-load request does ---
 
 
 def _load(**changes: bool) -> LoadFacts:
     facts = {
-        "surface": True,
         "installed": False,
-        "faces": False,
         "attempted": False,
         "failed": False,
         "config_supplied": False,
@@ -183,9 +181,6 @@ def _load(**changes: bool) -> LoadFacts:
     [
         (_load(failed=True, attempted=True, installed=True), LoadPlan(LoadStep.RAISE_FAILURE)),
         (_load(installed=True), LoadPlan(LoadStep.BIND_CATALOG)),
-        (_load(installed=True, surface=False, faces=True), LoadPlan(LoadStep.BIND_CATALOG)),
-        (_load(installed=True, surface=False, attempted=True), LoadPlan(LoadStep.NOTHING)),
-        (_load(installed=True, surface=False), LoadPlan(LoadStep.UPGRADE_FACES)),
         (_load(attempted=True), LoadPlan(LoadStep.NOTHING)),
         (_load(), LoadPlan(LoadStep.LOAD_SURFACE)),
         (_load(launched=True), LoadPlan(LoadStep.LOAD_SURFACE, prepare_launched=True)),

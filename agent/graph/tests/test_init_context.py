@@ -28,6 +28,13 @@ from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.node_output import messages_of
 from agent.state import AgentState, CapabilitiesState, ContextReset
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import (
+    EMPTY,
+    ContextNote,
+    ExtensionRegistry,
+    FeatureContributions,
+    PromptSection,
+)
 from base.agents.context.identity import AgentIdentity
 from base.agents.tests.langgraph_views import command_update
 from base.api_contracts.agent_contract import Harness
@@ -43,13 +50,6 @@ from base.lm.catalog import ModelCatalog
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.native_process.turn_identity import HostedTurnResources
-from base.packages.plugins.extensions import (
-    EMPTY,
-    ContextNote,
-    ExtensionRegistry,
-    PluginContributions,
-    PromptSection,
-)
 from base.paths import meiva_home, resolve_meiva_home, skills_dir, workspace_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
@@ -128,7 +128,7 @@ def _note_builder(tag: str) -> Callable[[MeivaContext], HumanMessage]:
 # head too; `_ours` drops them, leaving these to assert order against.
 def _registry(*tags: str) -> ExtensionRegistry:
     notes = tuple(ContextNote(_note_builder(tag), rank=rank) for rank, tag in enumerate(tags))
-    return ExtensionRegistry((("demo", PluginContributions(context_notes=notes)),))
+    return ExtensionRegistry((("demo", FeatureContributions(context_notes=notes)),))
 
 
 def _notes(*tags: str) -> list[HumanMessage]:
@@ -201,7 +201,7 @@ async def test_a_plugin_declaration_reaches_the_head_through_the_context_registr
         (
             (
                 "demo",
-                PluginContributions(
+                FeatureContributions(
                     system_prompt_sections=(PromptSection(plugin_section),),
                     context_notes=(ContextNote(plugin_note),),
                 ),

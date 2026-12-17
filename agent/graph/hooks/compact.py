@@ -36,6 +36,7 @@ from agent.preparation.prompt.live import read_compact_doc
 from agent.preparation.question_context import read_agent_open_questions
 from agent.state import AgentState, CompactState, ContextReset
 from base.agents.context import MeivaContext, agent_id_from_config
+from base.agents.context.extensions import ExtensionRegistry, activation
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.questions.model import OpenQuestion
@@ -48,8 +49,6 @@ from base.lm.catalog import ModelCatalog
 from base.lm.errors import ErrorClass, classify_error, is_retryable_provider_error
 from base.lm.system_note import wrap_system_note
 from base.log import logger
-from base.packages.plugins import activation
-from base.packages.plugins.extensions import ExtensionRegistry
 
 COMPACTION_INSTRUCTION = """Context compaction checkpoint: the conversation above is about to be
 replaced by the summary you write now. Produce it now as plain text — do not
@@ -597,7 +596,7 @@ class _CompactReminderHook(Hook):
             state,
             agent,
             catalog=catalog,
-            extensions=runtime.context.plugin_registry(),
+            extensions=runtime.context.feature_registry(),
             open_questions=await read_agent_open_questions(runtime.context, owner),
             now=runtime.context.require_clock().now(),
             inputs=runtime.context.timestamp_policy(),

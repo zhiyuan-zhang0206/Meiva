@@ -9,10 +9,10 @@ from agent.hooks import Hook, make_hook_runner
 from agent.hooks.repair import repair_dangling_tool_pairing, unpaired_tool_calls
 from agent.state import BaseAgentState, PluginStateHandle, build_agent_state, guarded_add_messages
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import ExtensionRegistry, FeatureContributions, HookPoint
 from base.agents.tests.langgraph_views import command_update
 from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults, fixture_slices
-from base.packages.plugins.extensions import ExtensionRegistry, HookPoint, PluginContributions
 
 
 class NoticeState(BaseModel):
@@ -59,7 +59,7 @@ def assert_repaired_notice(committed: BaseAgentState, notice: NoticeHook) -> Non
 async def test_repair_preserves_the_plugin_note_and_state_across_turns() -> None:
     notice = NoticeHook("notice")
     extensions = ExtensionRegistry(
-        (("notice", PluginContributions(state=(NoticeState,), before_turn=(notice,))),)
+        (("notice", FeatureContributions(state=(NoticeState,), before_turn=(notice,))),)
     )
     state = build_agent_state(extensions)(
         messages=[
@@ -109,8 +109,8 @@ def test_only_repair_precedes_plugins_and_every_other_order_is_preserved(point: 
     first, second, third = (NoticeHook(name) for name in ("first", "second", "third"))
     extensions = ExtensionRegistry(
         (
-            ("alpha", PluginContributions(before_turn=(first, second))),
-            ("beta", PluginContributions(before_turn=(third,))),
+            ("alpha", FeatureContributions(before_turn=(first, second))),
+            ("beta", FeatureContributions(before_turn=(third,))),
         )
     )
     hooks = hooks_at(point, extensions)

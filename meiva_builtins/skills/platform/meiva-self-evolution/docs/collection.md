@@ -9,7 +9,7 @@ or a long-lived brief written days before the window opened.
 
 `record_inputs` captures each kind of fact before assembling immutable `RunInputs`:
 `event_facts`, `inbound_facts` and `transcript_facts` each own one conversion. Telemetry retains event names, scalar usage/code/duration facts and
-plugin activation labels; unknown event names still contribute to evidence counts.
+feature activation labels; unknown event names still contribute to evidence counts.
 Audit inputs retain names only, after loaded-skill validation used their raw payloads.
 Inbound and transcript rows become tuples of text and boolean facts. Skills and
 receipt counts are tuples too. Later changes to source dictionaries or rendered

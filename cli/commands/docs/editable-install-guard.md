@@ -17,7 +17,7 @@ installation tooling.
 
 Ordinary start admits a `StartRuntime` before preparing host state. A retained
 image is verified in place and never invokes editable repair, dependency sync,
-or source convergence. Development starts keep host wiring and plugin scaffold
+or source convergence. Development starts keep host wiring and feature scaffold
 preparation, but do not discover or rewrite a separate production virtualenv.
 Converge has no editable pointer repair, protection, or reinstall step.
 

@@ -9,7 +9,7 @@ the `Hook` base class, declaration and hook points are
 
 ## Execution order
 
-- **Hook execution**: `agent/graph/hooks/framework.py:hooks_at` composes the `(plugin | None, hook)` sequence. At `before_llm`, repair runs first, then plugins in their existing order, then the remaining framework hooks; at other edges, plugins precede framework hooks. `make_hook_runner(name, default_next, hooks)` fixes that sequence for the graph's lifetime; `agent/graph/hooks/node.py:hook_node` wraps it in lifecycle events. Every hook receives the same original `(state, runtime, config)`, and only returned deltas merge in execution order. Repair therefore cannot wipe an earlier plugin note while retaining its state update. There is no priority system or intermediate state mutation.
+- **Hook execution**: `agent/graph/hooks/framework.py:hooks_at` composes the `(feature | None, hook)` sequence. At `before_llm`, repair runs first, then features in their existing order, then the remaining framework hooks; at other edges, features precede framework hooks. `make_hook_runner(name, default_next, hooks)` fixes that sequence for the graph's lifetime; `agent/graph/hooks/node.py:hook_node` wraps it in lifecycle events. Every hook receives the same original `(state, runtime, config)`, and only returned deltas merge in execution order. Repair therefore cannot wipe an earlier feature note while retaining its state update. There is no priority system or intermediate state mutation.
 
 ## Co-write arbitration
 
@@ -17,7 +17,7 @@ the `Hook` base class, declaration and hook points are
 
 ## Entry Points
 
-- `agent/graph/hooks/framework.py:hooks_at()` — composes plugin and framework hooks for graph build
+- `agent/graph/hooks/framework.py:hooks_at()` — composes feature and framework hooks for graph build
 - `agent/hooks/_registry.py:make_hook_runner()` — the hook loop; `agent/graph/hooks/node.py:hook_node()` wraps it at graph build time
 
 Parent: [Agent Hooks](hooks.md).

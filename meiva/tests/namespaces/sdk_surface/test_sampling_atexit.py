@@ -1,6 +1,5 @@
 # meiva:note
 # Ordinary Python shutdown closes the process-lifetime sampling owner of an installed surface.
-import json
 import sys
 from pathlib import Path
 
@@ -50,8 +49,8 @@ def test_installation_atexit_reports_a_real_read_failure(tmp_path: Path) -> None
     assert "UnicodeDecodeError" in result.stderr
 
 
-@pytest.mark.parametrize("mode", ["reload", "reload-explicit", "failed-reload"])
-def test_full_reload_preserves_the_process_roots_exit_cleanup(mode: str, unit_home: Path) -> None:
+@pytest.mark.parametrize("mode", ["reload", "reload-explicit"])
+def test_full_reload_preserves_the_process_roots_exit_cleanup(mode: str) -> None:
     result = run_bounded(
         [sys.executable, str(_CHILD), mode],
         capture_output=True,
@@ -60,15 +59,9 @@ def test_full_reload_preserves_the_process_roots_exit_cleanup(mode: str, unit_ho
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "closed"
-    stored = (unit_home / "plugins_config.json").read_text()
-    if mode == "failed-reload":
-        assert stored == "{"
-    else:
-        plugins = json.loads(stored)["plugins"]
-        assert plugins and all(not entry["enabled"] for entry in plugins.values())
 
 
-def test_full_reload_does_not_register_a_service_owners_cleanup(unit_home: Path) -> None:
+def test_full_reload_does_not_register_a_service_owners_cleanup() -> None:
     result = run_bounded(
         [sys.executable, str(_CHILD), "service-reload"],
         capture_output=True,
@@ -77,8 +70,6 @@ def test_full_reload_does_not_register_a_service_owners_cleanup(unit_home: Path)
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "open"
-    plugins = json.loads((unit_home / "plugins_config.json").read_text())["plugins"]
-    assert plugins and all(not entry["enabled"] for entry in plugins.values())
 
 
 def test_the_boot_wrapper_keeps_the_generator_its_root_gave_it(unit_home: Path) -> None:

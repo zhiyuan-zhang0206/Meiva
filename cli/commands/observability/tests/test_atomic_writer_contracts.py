@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from base.paths.tests.fake_scratch import FakeScratch
 from cli.commands.host_render.rendered_file import write_rendered_guarded
 from cli.commands.observability import grafana_render
 from cli.database.tests.command_inputs import command_runtime as command_runtime
@@ -28,7 +27,6 @@ def test_lgtm_render_publishes_a_public_utf8_file_without_leaving_temporaries(
         rc = grafana_render.cmd_grafana_render(
             home=tmp_path,
             force=True,
-            scratch=FakeScratch(tmp_path / "scratch"),
         )
     finally:
         os.umask(old_umask)

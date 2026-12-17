@@ -78,34 +78,14 @@ it". The two never mix, and neither replaces the other; see the
 Two axes, two questions: `YYYY.M.D+g<sha>` says *what is running*, `vYYYY.MM.DD.HHMMSS[-hfN]` +
 `channel/{latest,stable}` says *what is certified and promoted*.
 
-## What packages declare
+## Content compatibility
 
-`meiva-plugin.json` (spec: [`plugin-spec-v2.md`](../extensions/plugin-spec-v2.md)) carries the
-package's compatibility claims. Every Meiva plugin ships one; a skill package may carry the
-same manifest beside its `SKILL.md`; plugin bundles keep the plugin-level manifest as the
-single source of truth for their bundled skills.
-
-- **`engines.meiva`** — a semver range (`>=A,<B`; either side unbounded),
-  compared against the bare derived host version. Min-and-max bounds exist in
-  the range algebra; declare a max only when you mean it — the date axis
-  advances every day the repo moves.
-- **`requires_commit`** — the exactness layer: a commit SHA the host must
-  *contain* (`git merge-base --is-ancestor`). Use it when content needs a
-  fresh kernel capability; point it at the merge that introduced the
-  capability. Zero bump discipline, exact within a day.
-- A manifest must declare **either** `engines.meiva` **or** `requires_commit`
-  (both is fine). Core content that depends on a fresh kernel capability uses
-  `requires_commit`; third-party content, which targets released Meiva
-  versions, uses date-axis `engines.meiva` ranges.
-
-## Where the gates fire
-
-| Point | Check | On violation |
-|---|---|---|
-| install / upgrade (skill / plugin / mcp) | `engines` range + `requires_commit` vs this checkout | refuse, report (`cli/commands/extensions/_manifest_gate.py`) |
-| content-channel refresh landing | same, against the staged tree | keep the current content, record `blocked_version`, retry after the host moves |
-| runtime plugin load | `engines` vs the derived version | skip that plugin, loud report, process continues |
-| runtime skill scan | `engines` vs the derived version | excluded from the catalog with a visible reason |
+There are no package manifests: the dynamic plugin engine and its `meiva-plugin.json`
+(`engines.meiva` / `requires_commit` gates) are retired. Skills and MCP servers carry no
+version claim the host enforces. Built-in content (`meiva_builtins/`) ships in the same
+commit as the kernel it targets, so a checkout is always self-consistent; third-party
+skills and MCP servers are checked by the supply-chain scan (`meiva skill scan`), not by a
+version range.
 
 ## No bump discipline
 
@@ -114,14 +94,3 @@ that was the rejected v2 proposal (a number nothing else maintains, enforced
 by CI bookkeeping). The derived date advances by itself, and a first-class
 human version, if one is wanted, is a separate release-process call, not a
 dependency of this policy.
-
-## CI
-
-`scripts/content_lint/lint_core_content_manifests.py` (CI job `core-content manifests`,
-pre-commit `lint-core-content-manifests`) keeps core content honest:
-
-- every builtin plugin ships a manifest, every manifest under `meiva_builtins/`
-  validates, its `engines` ranges admit the repo's current derived version, and
-  any `requires_commit` is an ancestor of HEAD (a typo'd or future SHA is red);
-- every other manifest in the tree is *audited* (report-only): its ranges are
-  judged against the derived version.

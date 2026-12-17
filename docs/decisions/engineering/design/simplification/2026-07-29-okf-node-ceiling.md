@@ -109,7 +109,7 @@ place.
 - `MAX_LINES` is left at 200 and remains inert — no node is near it. It is kept as
   a backstop against a pathological many-short-lines document rather than as a
   live constraint. If it is ever to become meaningful it needs its own decision;
-  lowering it here would have put `meiva_builtins/plugins/meiva_fleet/spawn.meiva.okf.md`
+  lowering it here would have put `meiva_builtins/features/fleet/spawn.meiva.okf.md`
   (129 lines) over a cap it has never been asked to meet.
 - The saturated nodes are *not* retro-expanded. They keep whatever shape trimming
   left them in; what changes is that the next author has somewhere to write.

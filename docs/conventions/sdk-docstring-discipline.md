@@ -18,9 +18,9 @@ Specific coverage (**all mandatory**):
 - module / class / public function docstrings in the `meiva/` modules on the agent surface — a module
   that declares `__all_for_meiva__`, or the module of a namespace listed in `meiva/__init__.py`'s
   `__all_for_meiva__` (the `_` prefix plays no part: visibility is the whitelist)
-- module / function / class docstrings in namespaces declared by plugins as `SdkNamespace(name, module)`
-  (plugin `_*.py` private modules count too — as long as the namespace exports them to the agent, they're covered)
-- strings returned by the section functions a plugin declares in `contribute()` (including stdout captured from
+- module / function / class docstrings in namespaces a built-in feature adds to the agent surface
+  (feature `_*.py` private modules count too — as long as the namespace exports them to the agent, they're covered)
+- strings returned by the section functions a feature declares in `contribute()` (including stdout captured from
   `meiva.help(...)` calls inside `fn` — if upstream docstrings are sloppy, they bring violations into the prompt)
 - docstrings of wraps / overrides (`meiva.files.read = _wrapped_read` style replacements of original SDK
   functions: the wrap function's docstring carries **exactly the same contract**: English,
@@ -74,7 +74,7 @@ in place, and never generated from another owner.
 Writing rules alone doesn't work; rely on mechanism:
 
 - `scripts/lint/agent_docstrings.py` runs in pre-commit — scans
-  `meiva/*.py` and `plugins/*/*.py` for module / public function /
+  `meiva/*.py` and `meiva_builtins/features/*/*.py` for module / public function /
   `SdkNamespace`-bound module / declared-system-prompt-section
   return-string-producer; matching CJK characters (`[\u4e00-\u9fff]`) or known impl-detail
   keywords (`state_handle` / `LangGraph` / `POSIX` / `PR #...` etc.)
@@ -96,9 +96,9 @@ the `__all_for_meiva__` split (see git log for design rationale).
 `help()` rendered output = `# fqn` Markdown heading + Python stub body. Heading
 depth is computed automatically from the number of dots in the FQN: `meiva` → `#`, `meiva.shell` → `##`, `meiva.shell.run`
 → `###`. Non-`meiva.*` targets (test fake modules etc.) fall back to H1. FQN source:
-- Container (module / SimpleNamespace) → `_qualname` (injected into a plugin namespace
+- Container (module / SimpleNamespace) → `_qualname` (injected into a namespace
   by the SDK install) takes priority, otherwise `__name__`
-- Element (function) → `__module__ + . + __name__`; functions wrapped by a plugin
+- Element (function) → `__module__ + . + __name__`; functions wrapped by a built-in feature
   (e.g. `meiva.files.read` replaced by meiva_code) go through `_search_meiva_for_function_
   binding` scanning `meiva.*` to find the binding, and the heading is restored to `meiva.files.read`
 
@@ -214,4 +214,4 @@ Rules for a variant:
    plain shell tuples, document the element order in the function docstring. See
    [SDK return shapes](python-conventions.md#sdk-return-shapes).
 
-Every other `meiva/` module — framework code such as `meiva/sdk_surface/wraps.py` or `base/packages/plugins/loading/plugin_loader.py`, whatever its name — is out of scope (audience is the framework or plugin authors, not the agent) and may keep the dev perspective.
+Every other `meiva/` module — framework code such as `meiva/sdk_surface/wraps.py` or `meiva/sdk_surface/install.py`, whatever its name — is out of scope (audience is the framework or feature authors, not the agent) and may keep the dev perspective.

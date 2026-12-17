@@ -61,15 +61,6 @@ from . import (
 from . import (
     outside_process as outside_process,
 )
-from .plugins import (
-    bind_context as bind_context,
-)
-from .plugins import (
-    bind_host_process as bind_host_process,
-)
-from .plugins import (
-    is_host_process as is_host_process,
-)
 from .validation import (
     set_state as set_state,
 )
@@ -88,6 +79,26 @@ _IMAGE_KEY = IMAGE_KEY
 
 def _slots() -> dict[str, object]:
     return meiva_module().__dict__
+
+
+def is_host_process() -> bool:
+    return _slots().get(CONTEXT_KEY) is SdkProcessPurpose.SHARED_HOST
+
+
+def bind_host_process() -> None:
+    slots = _slots()
+    bound = slots.get(CONTEXT_KEY)
+    if bound is not None and bound is not SdkProcessPurpose.SHARED_HOST:
+        raise RuntimeError("cannot boot a shared host with an established SDK process context")
+    slots[CONTEXT_KEY] = SdkProcessPurpose.SHARED_HOST
+
+
+def bind_context(context: object) -> None:
+    if is_host_process():
+        raise RuntimeError("the shared agent host cannot bind an SDK process context")
+    if not isinstance(context, MeivaContext):
+        raise TypeError("meiva.context must be an MeivaContext")
+    _slots()[CONTEXT_KEY] = context
 
 
 # meiva:note

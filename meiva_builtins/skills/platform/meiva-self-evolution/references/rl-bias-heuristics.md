@@ -89,11 +89,11 @@ Include its verification point and update stale facts in place. Store account
 availability and routing, never credentials. Keep transient work status in the
 working notes for the job.
 
-### Level 3 - Skill (Reusable Procedures & Playbooks - between Memory and Plugin)
+### Level 3 - Skill (Reusable Procedures & Playbooks - between Memory and MCP server)
 
 When the recurring pattern is a reusable multi-step procedure, SOP, or workflow,
 extract or refine a Skill (`SKILL.md`). Static Memory notes fragment a procedure;
-a Plugin adds unnecessary machinery when instructions are sufficient. A Skill
+an MCP server adds unnecessary machinery when instructions are sufficient. A Skill
 may include helper scripts or reference checklists. Define its trigger, steps,
 permissions, completion evidence, and failure handling, then evaluate affected
 cases through the skill-authoring workflow.
@@ -113,10 +113,10 @@ uncommitted work, recoverable state, and needed caches; a threshold alone does
 not make deletion safe. Load the scheduling and cleanup playbooks before any
 authorized implementation.
 
-### Level 5 - Isolated Plugin (Never Pollute Core)
+### Level 5 - Isolated MCP Server (Never Pollute Core)
 
 Only when Levels 1-4 cannot cover the need and a new tool or service surface is
-required, build an isolated Plugin. Explain each earlier level's insufficiency,
+required, build an isolated MCP server. Explain each earlier level's insufficiency,
 the new surface, its permissions, lifecycle, and verification. Keep case-specific
 primitives, such as a dedicated worktree primitive, out of Core.
 

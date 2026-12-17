@@ -23,8 +23,8 @@ agent process ←─Unix socket─→ shared MCP daemon (per machine) ←─stdi
 - **Server subprocess sharing**: a server's `.mcp.json` may declare `"shared"` to avoid one stdio child per agent — `"shared": "browser"` (chrome) dials the browser-mcp service's line protocol directly (no child at all, ~63MB saved per agent); `"shared": true` (x) keeps one daemon-wide stdio child for every connection, serialized per server. Remote (`url`) servers spawn no child by construction — the endpoint is dialed per connection
 - Tool schema docstrings render in `meiva.help(meiva.mcps.<server>)`
 
-## Configuration Sources (four layers merged, later overrides earlier)
-The four `.mcp.json` layers, `~/.meiva/mcp_enabled.json` enable control, `requires` preconditions, and remote-server auth (headers / OAuth 2.1) are documented in [MCP Configuration Sources](configuration.md); the flow itself (discovery → browser → callback → token storage) in [MCP OAuth 2.1 Flow](oauth.md).
+## Configuration Sources (two layers merged, later overrides earlier)
+The `.mcp.json` layers, `~/.meiva/mcp_enabled.json` enable control, `requires` preconditions, and remote-server auth (headers / OAuth 2.1) are documented in [MCP Configuration Sources](configuration.md); the flow itself (discovery → browser → callback → token storage) in [MCP OAuth 2.1 Flow](oauth.md).
 
 ## Installation & Startup Form
 Native vs installed (mirroring skills), the relative-path `.mcp.json` startup form, per-layer `server_cwd`, and why not `uv run`: [MCP Installation & Startup Form](installation-startup.md).
@@ -36,13 +36,13 @@ Native vs installed (mirroring skills), the relative-path `.mcp.json` startup fo
 
 ## Entry Points
 - `meiva/mcps/__init__.py` — agent-facing tool invocation interface
-- `meiva/mcps/config.py` — config loading, three-layer merging
+- `meiva/mcps/config.py` — config loading, two-layer merging
 - `meiva/mcps/_oauth.py` — OAuth 2.1 authorization-code + PKCE client builder (browser flow, loopback callback, per-server token storage)
 - `meiva/mcps/_daemon.py` — **shared daemon process main loop** (`python -m services.entrypoints.mcp_daemon`): binds the shared Unix socket (`$MEIVA_HOME/run/mcp_daemon.sock`) and manages every MCP server's session for every agent connection (per-connection isolation + `"shared"` server buckets)
 - `meiva/mcps/_browser.py` — in-daemon line-protocol client for the browser-mcp service (the `"shared": "browser"` chrome path; process-less replacement for `services.desktop.browser.mcp_wrapper`)
 - `agent/mcp_daemon.py` — **no-op daemon handle** kept for boot-path compatibility (the daemon is now a supervised cluster service, never a per-agent child)
 - `cli/commands/extensions/mcp.py` — `meiva mcp install/uninstall/upgrade/ls/add/remove/enable/disable`
-- `base/packages/plugins/mcp_enabled.py` — enable/disable configuration management
+- `base/packages/mcp_enabled.py` — enable/disable configuration management
 - `meiva_builtins/mcps/chrome/.mcp.json` — chrome server definition (`"shared": "browser"` — the daemon dials the browser-mcp service directly; the `services.desktop.browser.mcp_wrapper` stdio bridge is retained only as the declared command for hosts running older daemons); scanned by `meiva/mcps/config.py:builtin_mcp_paths()`
 
 ## Current MCP Servers

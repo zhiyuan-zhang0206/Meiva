@@ -36,7 +36,7 @@ reasoning between them.
 
 ## Relationship to the default reporting discipline
 
-The default ([reduce-context-switch-for-human](../../../plugins/meiva_fleet/skills/reduce-context-switch-for-human/README.md))
+The default ([reduce-context-switch-for-human](../../../features/fleet/skills/reduce-context-switch-for-human/README.md))
 protects the human's attention while they are away: results queue, updates
 batch, and nothing depends on live presence. `meiva-immersive-mode` is the
 complementary regime while the human chooses to be present on a shared surface.

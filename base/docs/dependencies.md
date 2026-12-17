@@ -14,4 +14,3 @@ The base-layer domain map below complements the public
 - [Machine Identity & Capabilities](../cluster/machine/docs/machine.md) — machine name + capability set, `machines` table, spawn-target invariant
 - Schema Migrations (baseline + deltas) — baseline + delta schema model, applied set, version assertion
 - [`$MEIVA_HOME` Layout](../paths/docs/paths.md) — `$MEIVA_HOME` layout
-- [Plugin Enable Config](../packages/plugins/docs/enable_config.md) — per-machine plugin enable state

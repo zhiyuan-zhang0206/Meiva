@@ -2,6 +2,5 @@
 "test_help_renderer.py" = "executes generated module source to render help for it"
 
 [uses]
-"test_install.py" = ["child_install_disabled.py"]
 "test_log_agent_attribution.py" = ["child_gateway_boot.py"]
 "test_sampling_atexit.py" = ["child_sampling_atexit.py", "child_sampling_atexit_uninstalled.py"]

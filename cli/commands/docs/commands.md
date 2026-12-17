@@ -9,7 +9,7 @@ composes settings-free domain builders. Agents/questions are owned by
 `impersonation.py` and `impersonation_relay.py`; other builders remain in
 `cli/parsers/`. Each builder binds its own `_h_*` adapter,
 which lazy-imports the runtime `cmd_*` implementation at dispatch. There is
-no registry or plugin mechanism; the wiring is the parser.
+no registry or feature mechanism; the wiring is the parser.
 
 `cli/commands/__init__.py` is an empty package door: no import work and no
 re-exports, so `import cli.commands` loads nothing else, Settings included.

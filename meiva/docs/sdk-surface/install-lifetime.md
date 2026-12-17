@@ -17,22 +17,19 @@ MeivaContext, and reload preserves those clients.
 
 ## The reversal ledger is data
 
-`Installation.undo` is a tuple of reversal records: `NamespaceAdded`,
-`WrapAdded`, `ProviderAdded`, `ConfigBound`, `SDKDisabled` and `MeteringAdded`
+`Installation.undo` is a tuple of reversal records: `WrapAdded`, `ProviderAdded`, `SDKDisabled` and `MeteringAdded`
 (`Reversal` in `meiva/sdk_surface/installation.py`). Each primitive that changes the process returns the
-record of what it did; `uninstall()` and the rollback of a plugin whose declaration failed
+record of what it did; `uninstall()` and the rollback of an installation that failed
 halfway read the ledger newest-first and reverse each record
 (`meiva/sdk_surface/install.py:Build.revert`, whose `match` names every record kind and ends in
 `assert_never`). A record names the objects it touched (a wrap's parent and attribute, a namespace's
 parent module), so reversing one needs nothing from the code that applied it. A wrap puts the
-original back only while its parent still holds that wrap's own function; a namespace
-reverses through `meiva/sdk_surface/plugins.py:uninstall`; a bound plugin config is released by the
-function `bind_plugin_config` returned, which its record keeps. An installed surface is reversed
+original back only while its parent still holds that wrap's own function. An installed surface is reversed
 through the same ledger, rebuilt by `Build.of` from the installation's frozen snapshots.
 SDK disable records preserve the prior attribute, module cache entry and help export
 position. An uninstall reverses additive disables before removing metering, then reverses
-plugin registration and start-up disables. If an External replacement fails, the loader
-reinstalls the prior registry and replays its disable batches at their original phase.
+start-up disables. If an External replacement fails, the loader
+reinstalls the prior surface and replays its disable batches at their original phase.
 External metering discovers declared callables without evaluating dynamic help properties.
 MCP calls remain metered at the shared call funnel.
 

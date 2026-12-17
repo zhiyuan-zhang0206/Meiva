@@ -264,10 +264,10 @@ check-typed-exception = true
 # Project skills under .agents/skills/ ship the same kind of runnable CLI
 # scripts — same exemptions apply.
 ".agents/skills/*/scripts/*.py" = ["T20", "S603", "S108", "S310", "FBT", "PLW1510", "PTH", "ANN"]
-# Same intent for skill reference files bundled inside a plugin's skill package
-# (a plugin can ship its own skill tree under meiva_builtins/plugins/<name>/skills/...).
-"meiva_builtins/plugins/*/skills/**/reference/*.py" = ["T20", "B904", "F841", "RUF059", "PLW1510", "S110", "S112", "S603", "C401", "PLR0915", "N806"]
-"meiva_builtins/plugins/*/skills/**/scripts/*.py" = ["T20", "S603", "S108", "FBT", "PLW1510", "PTH", "ANN"]
+# Same intent for skill reference files bundled inside a built-in feature's skill package
+# (a feature can ship its own skill tree under meiva_builtins/features/<name>/skills/...).
+"meiva_builtins/features/*/skills/**/reference/*.py" = ["T20", "B904", "F841", "RUF059", "PLW1510", "S110", "S112", "S603", "C401", "PLR0915", "N806"]
+"meiva_builtins/features/*/skills/**/scripts/*.py" = ["T20", "S603", "S108", "FBT", "PLW1510", "PTH", "ANN"]
 "scripts/**" = ["ANN", "T20"]
 # The merge gate drives `gh api` through an argv list with no shell anywhere. Its only
 # variable is an API path the gate builds itself from a pull-request number, a commit sha
@@ -302,10 +302,11 @@ check-typed-exception = true
 "agent/graph/claim/tests/test_core.py" = ["S110"]
 "tests/integration/test_grafana_native_runtime.py" = ["S110"]
 # T20 exemptions — print() is legitimate here: cli/ writes to the user's
-# terminal; meiva/ and plugins/ print() is agent-facing dump (help() / context
+# terminal; meiva/ and meiva_builtins/ print() is agent-facing dump (help() / context
 # injection), the SDK's documented output channel.
 "cli/*" = ["T20"]
 "meiva/*" = ["T20"]
+"meiva_builtins/features/*" = ["T20"]
 "meiva_builtins/plugins/*" = ["T20"]
 # ops CLI runs cron / curl — all hardcoded commands + static args;
 # S603 (subprocess untrusted input) is meaningless.
@@ -330,7 +331,6 @@ check-typed-exception = true
 "base/native_process/turn_identity.py" = ["TID251"]
 # SDK async tasks must not share active call frames or borrowed identity.
 "base/agents/sdk/telemetry.py" = ["TID251"]
-"base/packages/plugins/context.py" = ["TID251"]
 "meiva/sdk_surface/help.py" = ["TID251"]
 "meiva/sdk_surface/discovery.py" = ["TID251"]
 # An operator CLI: its report on stdout is the contract.
@@ -537,7 +537,7 @@ exclude = [
     # per-file-ignores for the same paths. scripts/ is NOT excluded: it holds
     # the skill's real, maintained CLI entry points, and those are checked.
     "meiva_builtins/skills/*/*/references",
-    "meiva_builtins/plugins/*/skills/**/reference",
+    "meiva_builtins/features/*/skills/**/reference",
 ]
 # Libraries with incomplete third-party stubs — temporarily lenient.
 reportMissingTypeStubs = false
@@ -771,9 +771,6 @@ root = "base/lm/providers/zhipu/tests"
 root = "base/lm/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/packages/plugins/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/packages/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -843,19 +840,19 @@ root = "meiva/mcps/tests"
 root = "meiva/shell/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_code/tests"
+root = "meiva_builtins/features/code/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_fleet/tests"
+root = "meiva_builtins/features/fleet/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_memory/skills/scripts/tests"
+root = "meiva_builtins/features/memory/skills/scripts/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_memory/tests"
+root = "meiva_builtins/features/memory/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_to_user/tests"
+root = "meiva_builtins/features/to_user/tests"
 
 [[tool.pyright.executionEnvironments]]
 root = "meiva_builtins/plugins/meiva_usage/probes/tests"
@@ -1035,11 +1032,6 @@ reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
 root = "agent/llm"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "agent/extensions"
 reportAny = "error"
 reportExplicitAny = "error"
 
@@ -1304,47 +1296,27 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_cloudflared/tests"
+root = "meiva_builtins/features/code"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_cloudflared"
+root = "meiva_builtins/features/fleet"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_code"
+root = "meiva_builtins/features/memory"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_fleet"
+root = "meiva_builtins/features/self_evolution"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_memory"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_self_evolution"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_tailscale/tests"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_tailscale"
-reportAny = "error"
-reportExplicitAny = "error"
-
-[[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/meiva_to_user"
+root = "meiva_builtins/features/to_user"
 reportAny = "error"
 reportExplicitAny = "error"
 

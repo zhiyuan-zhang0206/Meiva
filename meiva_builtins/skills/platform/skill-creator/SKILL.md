@@ -15,7 +15,7 @@ the [evaluation reference](../meiva-guide/references/evaluation.md) records the 
 A skill carries a repeatable workflow, domain knowledge, or a standing
 preference that changes the agent's decisions. Keep information the model needs
 for this job; remove generic advice and instructions already owned elsewhere.
-Use a plugin when the extension needs runtime state or hooks.
+Use an MCP server when the extension needs a tool or runtime state; changing graph behavior is a kernel change.
 
 Meiva reads the [Agent Skills](https://agentskills.io) format. Required frontmatter
 is `name` and `description`; optional fields such as `license`, `compatibility`,

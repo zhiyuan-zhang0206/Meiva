@@ -104,7 +104,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 
 | event_name | meaning | tier | key payload fields | family | destination |
 |------|------|------|-----------------|----|------|
-| `plugin_load_failed` | enabled plugin skipped because it failed to load (fail-soft) | anomaly | plugin, error | — | events |
 | `heartbeat_nudged` | heartbeat reminder | noise | idle_minutes | — | events |
 | `heartbeat_backoff_raised` | no-op nudge backoff level raised | noise | level, interval_seconds | — | events |
 | `heartbeat_backoff_reset` | nudge backoff reset by real inbound or pause | noise | previous_level, reason | — | events |

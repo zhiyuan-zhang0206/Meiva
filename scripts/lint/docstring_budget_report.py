@@ -9,10 +9,7 @@ import ast
 import sys
 from pathlib import Path
 
-from scripts.agent_surface import (
-    discover_agent_surface_modules,
-    discover_plugin_namespace_modules,
-)
+from scripts.agent_surface import discover_agent_surface_modules
 from scripts.lint.agent_docstrings import (
     is_agent_visible,
     is_in_scope,
@@ -33,11 +30,11 @@ def file_findings(path: Path) -> list[str]:
     """The findings of one in-scope file."""
     tree = ast.parse(path.read_text())
     rel = str(path)
-    is_plugin = rel.endswith("/plugin.py")
+    is_surface = rel.endswith("/surface.py")
     all_names = static_agent_visible_names(tree)
-    wraps: set[str] = plugin_wrap_targets(tree) if is_plugin else set()
+    wraps: set[str] = plugin_wrap_targets(tree) if is_surface else set()
     found: list[str] = []
-    if not is_plugin:
+    if not is_surface:
         doc, line = doc_of(tree)
         if doc and len(doc.splitlines()) > 2:
             found.append(
@@ -46,7 +43,7 @@ def file_findings(path: Path) -> list[str]:
     for node in tree.body:
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             continue
-        visible = (node.name in wraps) if is_plugin else is_agent_visible(node.name, all_names)
+        visible = (node.name in wraps) if is_surface else is_agent_visible(node.name, all_names)
         doc, line = doc_of(node) if visible else (None, None)
         if not doc:
             continue
@@ -56,11 +53,10 @@ def file_findings(path: Path) -> list[str]:
 
 
 def findings(root: Path) -> list[str]:
-    ns_files = discover_plugin_namespace_modules(root)
     surface_files = discover_agent_surface_modules(root)
     found: list[str] = []
     for f in sorted(root.rglob("*.py")):
-        if ".venv" in f.parts or not is_in_scope(f.relative_to(root), ns_files, surface_files):
+        if ".venv" in f.parts or not is_in_scope(f.relative_to(root), surface_files):
             continue
         found.extend(file_findings(f))
     return found

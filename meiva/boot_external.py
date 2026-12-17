@@ -28,7 +28,6 @@ from base.host.env.agent_env import (
     host_sdk_socket_from,
 )
 from base.log import guard_default_logging
-from base.packages.plugins.loading import StateGate
 from meiva.boot import (
     ClientInputs,
     initialize_context,
@@ -154,27 +153,21 @@ def own_external_process(environ: Mapping[str, str]) -> OwnedBoot:
 
 
 # meiva:note
-# Bring up the plugin surface of an external process around its attachment: an owned boot hands
+# Bring up the SDK surface of an external process around its attachment: an owned boot hands
 # the load its clients, a borrowed one leaves them to the context it borrows.
-def initialize_external(
-    context: MeivaContext, boot: ExternalBoot, *, validate_state: StateGate | None
-) -> None:
+def initialize_external(context: MeivaContext, boot: ExternalBoot) -> None:
     match boot:
         case OwnedBoot():
             initialize_context(
                 context,
-                surface=False,
                 config=None,
                 clients=boot.clients,
-                validate_state=validate_state,
             )
         case BorrowedBoot():
             initialize_context(
                 context,
-                surface=False,
                 config=None,
                 clients=None,
-                validate_state=validate_state,
             )
         case _:
             assert_never(boot)

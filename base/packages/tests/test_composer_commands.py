@@ -26,8 +26,6 @@ def command_inputs(tmp_path: Path) -> CommandInputs:
         CommandSources(
             builtin_commands=tmp_path,
             user_commands=tmp_path / "user-commands",
-            builtin_plugins=tmp_path / "builtin-plugins",
-            external_plugins=tmp_path / "external-plugins",
         ),
     )
 
@@ -131,8 +129,6 @@ def test_builtin_source_ignores_legacy_root_and_keeps_user_override(
     command_inputs.locations = CommandSources(
         builtin_commands=repo / "meiva_builtins" / "commands",
         user_commands=home / "commands",
-        builtin_plugins=repo / "plugins",
-        external_plugins=home / "plugins",
     )
     catalog = composer_commands.discover_commands([], environment=command_inputs)
     commands = {c["name"]: c for c in catalog}
@@ -148,17 +144,6 @@ def test_scan_dir_renders_canonical_namespace_spelling(tmp_path: Path):
     out = composer_commands.scan_dir(tmp_path, ("meiva_fleet",))
     assert "meiva-fleet:deploy" in out
     assert out["meiva-fleet:deploy"]["name"] == "meiva-fleet:deploy"
-
-
-def test_underscore_command_spelling_still_expands(tmp_path: Path, command_inputs: CommandInputs):
-    plugin = command_inputs.locations.external_plugins / "meiva_fleet" / "commands"
-    _write(plugin, "ship.md", "write the release note")
-    catalog = CommandCatalog(skills=list, environment=command_inputs)
-    dash = catalog.expand("/meiva-fleet:ship fix the tests")
-    legacy = catalog.expand("/meiva_fleet.ship fix the tests")
-    assert "write the release note" in dash
-    assert "write the release note" in legacy
-    assert "fix the tests" in dash and "fix the tests" in legacy
 
 
 def test_expand_passes_through_non_command():

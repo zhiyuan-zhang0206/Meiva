@@ -9,7 +9,7 @@ No module cache, current-context registry or event pipeline supplies it.
 executes. The final `sdk_call` emission uses that same snapshot: a refresh during
 the call cannot replace its policy or mask the SDK's return, exception or cancellation.
 Nested public SDK fan-out gets its own policy snapshot, event and tally.
-Plugin wrap layers share one final installed recorder for the same public function.
+Feature wrap layers share one final installed recorder for the same public function.
 A direct `emit()` validates policy and propagates errors from its emitter call.
 
 ## Refresh and failures

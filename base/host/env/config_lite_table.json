@@ -1495,10 +1495,5 @@
     "xiaomi_api_key",
     "zhipu_api_key"
   ],
-  "required_fields": [],
-  "builtin_cluster_config_fields": {
-    "meiva_usage": [
-      "collectors"
-    ]
-  }
+  "required_fields": []
 }

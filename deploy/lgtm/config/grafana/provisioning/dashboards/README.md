@@ -193,11 +193,11 @@ the viewport and selected range. That implicit step is the query-weight knob:
 when a panel needs a long fixed window, set its interval deliberately instead
 of mass-editing targets.
 
-## Writing a plugin metric
+## Writing a feature metric
 
-1. Add `metrics.py` to your plugin dir (e.g. `meiva_builtins/plugins/<name>/metrics.py`).
-2. Export `contribute()` returning `PluginContributions(metrics=(MetricSpec(...), ...))` —
-   the plugin name is filled when the data registry admits the declaration; do not pass it.
+1. Add `metrics.py` to the feature's directory (e.g. `meiva_builtins/features/<name>/metrics.py`).
+2. Export `contribute()` returning `FeatureContributions(metrics=(MetricSpec(...), ...))` —
+   the feature name is filled when the data registry admits the declaration; do not pass it.
 3. The `query` template is **LogQL** (`query_type="logql"`) — the live event
    stream in Loki. Every template must select `{service_name="unknown_service"}`
    and pipeline `| json`; since the 2026-08-23 index-label cutover (task
@@ -216,7 +216,7 @@ of mass-editing targets.
    `tests/components/plugins/test_plugin_metrics_logql.py` also locks every registered
    grafana spec against the JSON.
 
-The shipped `meiva_builtins/plugins/meiva_memory/metrics.py` declares passive-recall
+The shipped `meiva_builtins/features/memory/metrics.py` declares passive-recall
 runs, empty ratio, deadline-skip ratio, search latency, and notes injected.
 
 ## Layout

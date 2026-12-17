@@ -74,7 +74,7 @@ ring. Only serial native exec formatting writes this soft archive namespace.
 `truncate_both_ends` keeps `max_chars // 2` characters at each end and archives
 the text into `.exec_output/exec_*.txt`, keeping the latest 20 files. Old hard
 archive references can expire; soft preview retention does not upgrade them.
-The meiva_code plugin's oversized context-file injection continues to use that
+The meiva_code feature's oversized context-file injection continues to use that
 existing hard overflow behavior.
 
 `exec_output_accumulation_max_chars` remains 1,000,000 characters and must be at

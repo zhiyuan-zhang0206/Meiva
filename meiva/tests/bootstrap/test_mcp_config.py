@@ -8,7 +8,7 @@ import pytest
 import base.packages.mcp_config as cfg_mod
 from base.host.system.hostport import Platform
 from base.host.system.tests.fake_commands import fake_host
-from base.packages.plugins.mcp_enabled import (
+from base.packages.mcp_enabled import (
     McpEnabledConfig,
     McpEnabledConfigError,
     McpServerEntry,
@@ -39,14 +39,6 @@ _LINUX = Platform(
 def _write(path: Path, servers: dict[str, dict[str, str]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
-
-
-# meiva:note
-# A real plugin directory under the home's external plugin root.
-def _write_plugin(home: Path, name: str, servers: dict[str, dict[str, str]]) -> Path:
-    mcp_json = home / "plugins" / name / ".mcp.json"
-    _write(mcp_json, servers)
-    return mcp_json
 
 
 def test_machine_config_path_uses_meiva_home(unit_home: Path) -> None:
@@ -96,22 +88,17 @@ def test_read_servers_empty_when_section_null(tmp_path: Path) -> None:
     assert cfg_mod.read_servers(p) == {}
 
 
-def test_plugin_config_paths_finds_installed_plugin(unit_home: Path) -> None:
-    mcp_json = unit_home / "plugins" / "myplugin" / ".mcp.json"
-    _write(mcp_json, {"fs": {"command": "x"}})
-    assert mcp_json in cfg_mod.plugin_config_paths(home=unit_home)
-
-
-def test_plugin_config_paths_ignores_plugin_without_mcp_json(unit_home: Path) -> None:
-    (unit_home / "plugins" / "noplugin").mkdir(parents=True)
-    assert all(p.parent.name != "noplugin" for p in cfg_mod.plugin_config_paths(home=unit_home))
+def test_a_home_plugin_directory_contributes_no_server(unit_home: Path) -> None:
+    """There is no plugin layer: `$MEIVA_HOME/plugins/<name>/.mcp.json` is not loaded."""
+    _write(unit_home / "plugins" / "stray" / ".mcp.json", {"stray": {"command": "x"}})
+    assert "stray" not in cfg_mod.load_mcp_config(home=unit_home)
 
 
 def test_load_has_only_the_repo_declared_servers_when_the_home_configures_none(
     unit_home: Path,
 ) -> None:
     repo_declared: dict[str, dict[str, object]] = {}
-    for path in [*cfg_mod.builtin_mcp_paths(), *cfg_mod.plugin_config_paths(home=unit_home)]:
+    for path in cfg_mod.builtin_mcp_paths():
         repo_declared.update(cfg_mod.read_servers(path))
 
     assert cfg_mod.load_mcp_config(include_disabled=True, home=unit_home) == repo_declared
@@ -120,26 +107,6 @@ def test_load_has_only_the_repo_declared_servers_when_the_home_configures_none(
 def test_load_returns_machine_servers(unit_home: Path) -> None:
     _write(unit_home / "mcp.json", {"fs": {"command": "machine"}})
     assert cfg_mod.load_mcp_config(home=unit_home)["fs"] == {"command": "machine"}
-
-
-def test_load_returns_plugin_servers_when_no_machine_config(unit_home: Path) -> None:
-    _write_plugin(unit_home, "plugin", {"fs": {"command": "plugin"}})
-    assert cfg_mod.load_mcp_config(home=unit_home)["fs"] == {"command": "plugin"}
-
-
-def test_machine_overrides_plugin_on_name_collision(unit_home: Path) -> None:
-    _write_plugin(unit_home, "plugin", {"fs": {"command": "plugin"}, "extra": {"command": "p"}})
-    _write(unit_home / "mcp.json", {"fs": {"command": "machine"}})
-
-    merged = cfg_mod.load_mcp_config(home=unit_home)
-    assert merged["fs"] == {"command": "machine"}
-    assert merged["extra"] == {"command": "p"}
-
-
-def test_later_plugin_overrides_earlier(unit_home: Path) -> None:
-    _write_plugin(unit_home, "a", {"fs": {"command": "first"}})
-    _write_plugin(unit_home, "b", {"fs": {"command": "second"}})
-    assert cfg_mod.load_mcp_config(home=unit_home)["fs"] == {"command": "second"}
 
 
 def test_builtin_mcps_folder_surfaces_chrome(unit_home: Path) -> None:
@@ -182,11 +149,6 @@ def test_server_cwd_machine_entry_is_none(unit_home: Path) -> None:
 def test_server_cwd_machine_overriding_builtin_is_none(unit_home: Path) -> None:
     _write(unit_home / "mcp.json", {"chrome": {"command": "/abs/python"}})
     assert cfg_mod.server_cwd("chrome", home=unit_home) is None
-
-
-def test_server_cwd_plugin_is_none(unit_home: Path) -> None:
-    _write_plugin(unit_home, "plugin", {"pserver": {"command": "npx"}})
-    assert cfg_mod.server_cwd("pserver", home=unit_home) is None
 
 
 def test_server_cwd_unknown_is_none(unit_home: Path) -> None:
@@ -369,7 +331,7 @@ def test_builtin_mcps_folder_surfaces_computer_use(unit_home: Path) -> None:
 #
 # The loader drops servers the per-host overlay marks disabled by default;
 # `include_disabled=True` returns the full merged map. A server absent from the overlay stays
-# (default-on). The repo's built-in and plugin servers load as they are; each test looks only at
+# (default-on). The repo's built-in servers load as they are; each test looks only at
 # the machine servers it wrote.
 
 
@@ -394,7 +356,7 @@ def test_the_machine_config_is_the_one_under_the_home_it_is_handed(
 # The names of the servers the loader returns that only the machine config declares.
 def _machine_names(unit_home: Path, *, include_disabled: bool = False) -> set[str]:
     repo_declared: set[str] = set()
-    for path in [*cfg_mod.builtin_mcp_paths(), *cfg_mod.plugin_config_paths(home=unit_home)]:
+    for path in cfg_mod.builtin_mcp_paths():
         repo_declared |= set(cfg_mod.read_servers(path))
     return (
         set(cfg_mod.load_mcp_config(include_disabled=include_disabled, home=unit_home))

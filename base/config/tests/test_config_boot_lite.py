@@ -110,28 +110,14 @@ def test_default_boot_is_lite_and_pydantic_settings_free(_isolated_boot_home: Pa
     )
 
 
-@pytest.mark.parametrize("existing_images", [False, True], ids=["first-install", "existing-images"])
 def test_exec_child_closure_stays_lite_with_real_pin_map(
-    tmp_path: Path, _isolated_boot_home: Path, existing_images: bool
+    tmp_path: Path, _isolated_boot_home: Path
 ) -> None:
     """The §5 canary: a crafted exec child booting with the real pin map must
     not upgrade, must not import `pydantic_settings`, and must not import any
     heavy `base.config` submodule. This is the regression gate for BLK-2's
     two direct-import edges (`agent.db` -> base.db.connections, `agent.graph` ->
     exec._crop)."""
-    if existing_images:
-        # A separate process writes the plugin images, so this test imports nothing from packages.
-        updated = _spawn(
-            "-c",
-            "from base.packages.plugin_config_admin import update_all_disk_images as update\n"
-            "from base.packages.plugins.enable_config import discover_plugins\n"
-            "from base.paths.home import resolve_meiva_home\n"
-            "result = update(plugin_dirs=discover_plugins(home=resolve_meiva_home()), home=resolve_meiva_home())\n"
-            "assert not any(entry.status == 'error' for entry in result.entries), result\n",
-            default_home=_isolated_boot_home,
-        )
-        assert updated.returncode == 0, updated.stderr
-        assert (_isolated_boot_home / "configs" / "meiva_memory" / "config.json").is_file()
     request = tmp_path / "req.json"
     result = tmp_path / "res.json"
     code = (

@@ -2,11 +2,11 @@
 
 `ModelSpec.media_types` declares a registered model's native `image`, `pdf`,
 `audio`, and `video` support; an empty set means text-only. It replaces the
-per-model `vision` bool while leaving the provider-plugin v1 binding contract
+per-model `vision` bool while leaving the provider v1 binding contract
 unchanged.
 
 `registry.media_types_for_model()` resolves one answer in order: a registered
-core or plugin model's `ModelSpec.media_types`; an unregistered plugin's
+core or provider model's `ModelSpec.media_types`; an unregistered provider's
 `ProviderBinding.vision` (image-only); then the core `_VISION_MODEL_PREFIXES`
 fallback (image-only). No match is text-only. `model_supports_vision()` is the
 message-endpoint image gate derived from that result. The resolution lives on

@@ -10,15 +10,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
-
-from pydantic import BaseModel
-
-
-# meiva:note
-# The plugin-config half of a lease's config view: what `PluginConfigView` offers a reader.
-class PluginConfigReader(Protocol):
-    def config_for(self, plugin: str, /) -> BaseModel: ...
 
 
 @dataclass(frozen=True)
@@ -26,13 +17,12 @@ class ExternalLease:
     """An agent identity borrowed by an external controller.
 
     `validate` rechecks the lease at every SDK read and returns the borrowed agent id; it raises
-    once the lease no longer permits the caller. `config` is the borrowed agent's pins and
-    plugin-config view, or None until the attachment has loaded them.
+    once the lease no longer permits the caller. `config` is the borrowed agent's pins, or None until the attachment has loaded them.
     """
 
     agent_id: int
     validate: Callable[[], int]
-    config: Callable[[], tuple[Mapping[str, object], PluginConfigReader] | None]
+    config: Callable[[], Mapping[str, object] | None]
 
 
 @dataclass(frozen=True)

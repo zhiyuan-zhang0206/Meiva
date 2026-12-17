@@ -1,4 +1,4 @@
-exports = ["default_fields.py", "lm", "model_catalog.py", "plugin_config"]
+exports = ["default_fields.py", "lm", "model_catalog.py"]
 
 [uses]
 "bootstrap" = ["lm"]
@@ -6,4 +6,3 @@ exports = ["default_fields.py", "lm", "model_catalog.py", "plugin_config"]
 "lm" = ["default_fields.py", "model_catalog.py"]
 "providers" = ["default_fields.py", "lm", "model_catalog.py"]
 "test_composer_commands.py" = ["composer_inputs.py"]
-"test_overlay_fresh_process.py" = ["_overlay_child.py"]

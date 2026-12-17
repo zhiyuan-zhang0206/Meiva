@@ -249,7 +249,6 @@ jobs:
           python3 scripts/lint/locks/python_lock.py
           python3 scripts/lint/locks/package_lock.py
           uv lock --check
-          uv run python scripts/content_lint/lint_core_content_manifests.py
 
       - name: Run full ruff and clock lattice checks
         if: matrix.lane == 'analysis'
@@ -265,7 +264,7 @@ jobs:
       - name: Validate structural hooks and codegen freshness
         if: matrix.lane == 'structure'
         env:
-          SKIP: lint-code-structure,ruff,ruff-format,pyright,meizel-check-changed,lint-migrations,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,lint-core-content-manifests,check-git-hooks-install
+          SKIP: lint-code-structure,ruff,ruff-format,pyright,meizel-check-changed,lint-migrations,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,check-git-hooks-install
         run: |
           env -u VIRTUAL_ENV uv run pre-commit run --all-files
 

@@ -50,4 +50,4 @@ frozen per agent and follows the ordinary config/restart lifecycle.
 ## Key Dependencies
 
 - [Frontend UI](../../ui/web/src/docs/frontend.md) — Timeline, publications and questions.
-- [Numbered questions](../../meiva_builtins/plugins/meiva_fleet/docs/questions.md) — question answers.
+- [Numbered questions](../../meiva_builtins/features/fleet/docs/questions.md) — question answers.

@@ -34,7 +34,7 @@ in the caller's `ProviderKeys` for native execution. Self restart commits the
 config edit and restart inbound together before raising `AgentRestart`.
 
 Catalog membership belongs to admission, using the corresponding Installation or
-request owner. `RestartAgentRequest` parses structure only: the plugin config classes a
+request owner. `RestartAgentRequest` parses structure only: the config classes a
 `config_overlay` is checked against live under the home, which a wire model does not hold, so the
 gateway handler and `restart_blocking` check the overlay with the home before any write.
 Gateway admission retains its 422 refusal before forwarding; runner

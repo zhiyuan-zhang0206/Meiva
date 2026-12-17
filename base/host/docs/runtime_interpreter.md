@@ -1,7 +1,7 @@
 # Loaded-runtime interpreter binding
 
 `runtime_interpreter.py` names the interpreter and environment of the checkout
-that loaded the running code: its `.venv`, its plugin discovery root, and the
+that loaded the running code: its `.venv`, its feature discovery root, and the
 Git-visible source digest of its files. An explicitly targeted checkout stays
 separate (`runtime_venv(checkout=...)`). Nothing here installs packages or grants
 admission.

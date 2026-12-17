@@ -204,14 +204,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans every production module for audit-construction roots against a classified inventory",
     ),
-    "tests/components/plugins/test_grafana_dashboard_render.py": (
-        "contract",
-        "compares the rendered dashboard with deploy/lgtm/config/grafana/provisioning/dashboards/meiva-ops-main.json",
-    ),
-    "tests/components/plugins/test_plugin_metrics_logql.py": (
-        "contract",
-        "checks the shipped plugin metrics against the deploy/lgtm dashboard queries",
-    ),
     "tests/scripts/structure/test_placement_contract.py": (
         "contract",
         "scans the tests of every tool under scripts/ for the home of their sample trees",

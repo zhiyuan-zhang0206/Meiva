@@ -14,7 +14,7 @@ Benchmarking Meiva's prompt against the current Claude Code (Opus 4.8) and Codex
    on. Which are real gaps worth closing, and which are deliberately stripped or
    covered elsewhere (`AGENTS.md`, skills)?
 2. When we do add guidance, where does it live — the Meiva **core** system prompt,
-   or the **`meiva_code`** plugin section?
+   or the **`meiva_code`** feature section?
 
 This doc answers (2) as a standing principle and records (1) as an inventory.
 
@@ -23,7 +23,7 @@ This doc answers (2) as a standing principle and records (1) as an inventory.
 ### Section taxonomy (four buckets)
 
 The prompt is assembled as **base (identity + action model) → framework
-behavioral sections → plugin tool sections** (`build_system_prompt()`). The
+behavioral sections → feature tool sections** (`build_system_prompt()`). The
 framework sections are grouped into four buckets and registered in this reading
 order. The grouping is **reading-order + a placement rule for new sections, not
 nested headings** — nesting (an umbrella `#` with child `##`) is deferred until
@@ -49,14 +49,14 @@ block with its own `MEIVA_SYSTEM_PROMPT_*` toggle.
 4. **Conduct** — how you behave and what judgment to apply, including
    Keep It Simple and action caution.
 5. **Capabilities** — resources you can reach: memory behavior, skills index,
-   and (appended by plugins) tool-usage guidance.
+   and (appended by features) tool-usage guidance.
 
 A new behavioral section goes into the bucket it fits and is registered next to
 its bucket-mates in `system_prompt.py` (bucket-comment markers delimit them).
 Note "tool calling" is **not** a peer bucket for Meiva the way it is for a
 multi-tool agent (e.g. Claude Code's per-tool `##` catalog): Meiva has one tool
 (`execute_code`) and exposes capability through the `meiva.*` namespace, so tool
-guidance is the *spine* (base + SDK overview + plugin sections), folded into
+guidance is the *spine* (base + SDK overview + feature sections), folded into
 Capabilities rather than standing as its own section.
 
 - **Core base prompt** — `agent/preparation/prompt/_base_prompt.py:BASE_SYSTEM_PROMPT`: the
@@ -71,9 +71,9 @@ Capabilities rather than standing as its own section.
   for `deepseek-flash`, and other models are enabled per agent while they are evaluated.
 - **Core expanded SDK reference** — `agent/preparation/prompt/system_prompt.py:sdk_expand_section`,
   rendering `effective_sdk_expand()` (the plan itself is `sdk_scope.py:expand_plan`, a function of
-  the configured list, the plugin expansions and the discovered namespaces, all read once by
-  `live.py`): plugin registrations
-  (a plugin's declared `sdk_namespaces(expand=True)` / `sdk_expansions`, e.g. meiva_code's `cwd`) first, then
+  the configured list, the feature expansions and the discovered namespaces, all read once by
+  `live.py`): feature registrations
+  (a feature's declared `sdk_namespaces(expand=True)` / `sdk_expansions`, e.g. meiva_code's `cwd`) first, then
   `settings.sdk_expand_in_system_prompt` (env `MEIVA_SDK_EXPAND`, default `shell,files,agents`),
   deduped keep-first — full `meiva.help(meiva.<path>)` stubs right after the
   overview. `*` recursively expands public namespaces (discovered from
@@ -88,9 +88,9 @@ Capabilities rather than standing as its own section.
   entries; an explicit nested path already included by `*` is deduplicated. MEIVA_SDK_DISABLE
   is consulted before resolution (a disabled entry is skipped unconditionally
   and silently, and excluded from `*`); any other resolution miss warns. The
-  `meiva_code` plugin's `_coding_tools_section` consults the same effective view
+  `meiva_code` feature's `_coding_tools_section` consults the same effective view
   and skips a module already expanded (exact path match) — the P95 default
-  expands files and shell, and the plugin promotes cwd,
+  expands files and shell, and the feature promotes cwd,
   so the coding section stays preamble-only.
 - **Core prefer-SDK nudge** — `agent/preparation/prompt/system_prompt.py:_prefer_sdk_section`,
   on by default via `settings.prompt_prefer_sdk_enabled` (env
@@ -130,9 +130,9 @@ Capabilities rather than standing as its own section.
   (cluster default `False`, per-agent `config_overlay` override) and the default to
   queue deliveries. Load `reduce-context-switch-for-human` for detailed procedures.
 
-- **`meiva_memory` behavior** — `meiva_builtins/plugins/meiva_memory/plugin.py:memory_discipline_section()`
-  (declared in the plugin's `contribute()`; the old `agent/preparation/prompt/system_prompt.py:_memory_behavior_section`
-  moved out of core with the plugin split),
+- **`meiva_memory` behavior** — `meiva_builtins/features/memory/agent_runtime.py:memory_discipline_section()`
+  (declared in the feature's `contribute()`; the old `agent/preparation/prompt/system_prompt.py:_memory_behavior_section`
+  moved out of core into the feature),
   on by default via `settings.agent.prompt_memory_behavior_enabled` (env
   `MEIVA_SYSTEM_PROMPT_MEMORY`): the *when / what to remember* behavioral layer over the
   `meiva.memory` pool — including memory-maintenance priority: a stale or wrong note
@@ -162,7 +162,7 @@ Capabilities rather than standing as its own section.
   `MEIVA_SYSTEM_PROMPT_CAUTION`): confirm before hard-to-reverse / outward-facing actions
   (one approval ≠ standing license), and treat sending to an external service as
   publishing. Combines the irreversible-action and external-send-privacy gaps.
-- **`meiva_code` plugin sections** — both in `meiva_builtins/plugins/meiva_code/plugin.py`:
+- **`meiva_code` feature sections** — both in `meiva_builtins/features/code/_prompt_sections.py`:
   - `_coding_tools_section`: "prefer `meiva.cwd`/`files`/`shell`", set cwd first,
     read `AGENTS.md` before reading code, then the promoted module stubs. Its
     always-on preamble also carries the coding conventions: worktree+PR flow and
@@ -170,7 +170,7 @@ Capabilities rather than standing as its own section.
   - `_engineering_workflow_section`: the reproduce-then-map-the-failure-space
     debugging mindset, opt-in by adding `meiva_code_workflow` to
     `settings.agent.system_prompt_extra` (env `MEIVA_SYSTEM_PROMPT_EXTRA`).
-    Coding-specific, so it is owned by the plugin rather than the core prompt.
+    Coding-specific, so it is owned by the feature rather than the core prompt.
 - **Efficient long-running operation** — core `_long_running_operation_section`
   covers idle wakes, scheduled scripts, background commands and durable progress.
 - **Agent-to-agent communication** — Fleet's `fleet_self_section` covers peer
@@ -196,7 +196,7 @@ the work, not alphabetical truncation:
   methods, loaded when chosen. They are not universally preloaded disciplines.
 - Integration entry skills advertise installed capabilities (web, mail, media).
   Their bodies and platform adapters load only for relevant tasks.
-- Fleet and Memory entry skills accompany those installed plugins. Specialized
+- Fleet and Memory entry skills accompany those built-in features. Specialized
   organization, sweeping and self-evolution skills are task-specific, not reasons
   for every agent to adopt a standing role.
 
@@ -211,7 +211,7 @@ dimension is the `agent_id` label. Weight each event by its `sample_rate`, group
 segment of `fn` (the module), and count the distinct agents per module. Choose whole modules that
 cover at least 70% of the eligible call volume. Top-level functions are already in the overview;
 skills and MCPs belong in the capability index. Review the workload mix before applying a suggested
-`MEIVA_SDK_EXPAND` list. Plugin-declared expansions still apply. A sample that is empty yields
+`MEIVA_SDK_EXPAND` list. Feature-declared expansions still apply. A sample that is empty yields
 no recommendation. The shipped SDK default is `shell,files,agents`:
 these whole modules cover 95.410% of 134,744 eligible agent-attributed calls in the production
 database queried on 2026-10-06. The query used a 30-day window, but available
@@ -230,14 +230,14 @@ Rule of thumb:
   sweeper, a non-coding session) would also benefit, it belongs in the core
   prompt. Examples: how to narrate progress, output conciseness, when to ask vs
   act, caution around irreversible actions in general.
-- **Coding-specific behavior → `meiva_code` plugin.** If it only matters when
-  writing or running code, consolidate it into the plugin section so non-coding
+- **Coding-specific behavior → `meiva_code` feature.** If it only matters when
+  writing or running code, consolidate it into the feature section so non-coding
   agents never carry it. Examples: worktree workflow, running/locating tests,
   editing discipline (don't revert the user's unrelated working-tree changes,
   prefer minimal focused diffs), reading `AGENTS.md`.
 - **Memory: Meiva core, and only Meiva core. `meiva_code` gets no memory layer of its
   own — rejected, not deferred.** Memory is a cross-cutting capability owned by
-  the cluster's memory plugin; it does not hang off any one vertical scenario, and
+  the cluster's memory feature; it does not hang off any one vertical scenario, and
   "coding" is not special enough to earn a private one. Giving `meiva_code` its own
   memory layer would be a layering error: a second memory system, shaped by one
   use case, sitting beside the general one.
@@ -274,24 +274,24 @@ mechanics (commit-yourself, header-stamp, search→read, pull-rebase on miss), a
 deliberately does not restate the mechanics, and defers to `meiva.memory` for
 them.
 
-## Section ownership: framework vs plugin
+## Section ownership: framework vs feature
 
-Could an agent without this plugin execute this rule? Yes → framework; no →
-plugin. The framework owns unconditional behavioral constraints and must not
-assume a task, memory, or fleet capability exists. A plugin owns how to act
-using that plugin's store, task surface, or hook.
+Could an agent without this feature execute this rule? Yes → framework; no →
+feature. The framework owns unconditional behavioral constraints and must not
+assume a task, memory, or fleet capability exists. A feature owns how to act
+using that feature's store, task surface, or hook.
 
 | section | owner | toggle | unique content |
 |---|---|---|---|
 | `# Invest in the future` | framework | `MEIVA_SYSTEM_PROMPT_INVEST_FUTURE` (default on) | The ONE cross-domain future-signal rule: trigger, three closing actions, over-capture bias, and closing presentation. |
-| `# Remembering across sessions` | `meiva_memory` plugin | `MEIVA_SYSTEM_PROMPT_MEMORY` | Durable-knowledge domain instance: dual stores, fix stale, format, and verification; no generic rule restatement. |
-| Fleet task-interaction instance (PR2) | `meiva_fleet` plugin | plugin enabled | Lands separately with task-specific interaction guidance. |
+| `# Remembering across sessions` | `meiva_memory` feature | `MEIVA_SYSTEM_PROMPT_MEMORY` | Durable-knowledge domain instance: dual stores, fix stale, format, and verification; no generic rule restatement. |
+| Fleet task-interaction instance (PR2) | `meiva_fleet` feature | feature enabled | Lands separately with task-specific interaction guidance. |
 
 Review every section with these questions:
 
 - Is this a cross-capability principle (framework) or operational instructions
-  for an already-loaded capability (plugin)?
-- Would the rule still hold with every plugin disabled?
+  for an already-loaded capability (feature)?
+- Would the rule still hold with every feature disabled?
 - Is the same rule restated generically anywhere else? (exactly-one-owner check)
 
 ## Communication policy (implemented)
@@ -396,7 +396,7 @@ Dimensions the upstream prompts cover that Meiva's is silent on, classified.
 ### Capability-dependent (only if/when Meiva exposes the capability)
 
 - Frontend "avoid AI slop" design guidance, browser automation, sub-agent/team
-  dispatch, security-refusal posture. Add to `meiva_code` (or the relevant plugin)
+  dispatch, security-refusal posture. Add to `meiva_code` (or the relevant feature)
   only when the matching capability is surfaced.
 
 ## Status / next
@@ -447,7 +447,7 @@ Landed so far:
 
 Closed without building:
 
-- `meiva_code`-specific memory layer — **rejected.** Memory is the memory plugin's
+- `meiva_code`-specific memory layer — **rejected.** Memory is the memory feature's
   cross-cutting capability, not something a vertical scenario layers its own copy
   of; repo facts belong in that repo's `AGENTS.md`. See the responsibility-split
   section above for the full reasoning.
@@ -490,7 +490,7 @@ contents when a context is created or compacted; forks read their own workspace.
 Invalid or unreadable documents produce a repair note rather than preventing the
 agent from starting. The workspace-section switch gates both guidance and loading.
 
-A soft limit nudges maintenance without a schema: the `meiva_to_user` plugin's after-exec
+A soft limit nudges maintenance without a schema: the `meiva_to_user` feature's after-exec
 check measures a written panel in CJK-aware words (one per CJK character, one per
 Latin/digit run) against `to_user_soft_limit_words` (1500 by default) and adds one
 reminder note when it is over — throttled by `to_user_limit_reminder_cadence`

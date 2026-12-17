@@ -25,4 +25,4 @@ A site that needs one symbol imports the owner and names it off that module
 (`anthropic.APIError`, `genai.types.MediaResolution`); a new SDK gets its own module here and an entry
 in this package's `exports`. `base/lm/tests/test_provider_sdk_imports.py` holds the regression: a cold
 process per production path, a cold process running them from eight threads at once, and a scan that
-refuses a new submodule import in `base/lm` or `meiva_builtins/plugins`.
+refuses a new submodule import in `base/lm` or `meiva_builtins`.

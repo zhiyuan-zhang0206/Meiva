@@ -146,4 +146,4 @@ boot imports a plugin once, through `load_extensions`; `meiva plugins update` ta
 
 - Superseded in part by `decisions/2026-10-04-model-catalog-is-a-value.md`: the model catalog is now an immutable value built by the provider loader.
 
-- Forward: `decisions/2026-10-04-meiva-state-and-context.md` makes `MeivaContext.extensions` optional (`None`, read through `plugin_registry()`) instead of defaulting to `EMPTY`, so the context imports without the plugin-extension stack.
+- Forward: `decisions/2026-10-04-meiva-state-and-context.md` makes `MeivaContext.extensions` optional (`None`, read through `feature_registry()`) instead of defaulting to `EMPTY`, so the context imports without the plugin-extension stack.

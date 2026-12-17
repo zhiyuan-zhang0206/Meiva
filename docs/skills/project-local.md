@@ -1,6 +1,6 @@
 # Project-local skills
 
-Beyond the `~/.meiva/skills/` load dir, **project-local skills** mount at scan time via provider roots (`skill_sources` declared by the `meiva_code` plugin): the working repo's `.claude/skills` (Claude Code compatibility), `.agents/skills` (the open Agent Skills standard directory) and `.meiva/skills` (Meiva-native, scanned last so it wins), resolved from `meiva.cwd` — see `base/packages/skills/project_roots.py:project_skill_roots`.
+Beyond the `~/.meiva/skills/` load dir, **project-local skills** mount at scan time via provider roots (`skill_sources` declared by the `meiva_code` feature's SDK surface): the working repo's `.claude/skills` (Claude Code compatibility), `.agents/skills` (the open Agent Skills standard directory) and `.meiva/skills` (Meiva-native, scanned last so it wins), resolved from `meiva.cwd` — see `base/packages/skills/project_roots.py:project_skill_roots`.
 
 The standard directory is the open surface: a repo keeps its skills under `.agents/skills/` and links `.meiva/skills` / `.claude/skills` back to it, so Meiva, Claude Code and any Agent-Skills-standard client load the same set. The same content reached through several paths is deduped by content hash (`meiva/skills/__init__.py:_scan_tree`).
 
@@ -25,4 +25,4 @@ current convention and component owners; it does not require a reviewer agent.
 
 ## Key Dependencies
 - [Skill System](skills.md) — the mount/scan machinery this node extends
-- `meiva_builtins/plugins/meiva_code/_walk.py` — `project_skill_roots`, the three candidate paths
+- `meiva_builtins/features/code/_walk.py` — `project_skill_roots`, the three candidate paths

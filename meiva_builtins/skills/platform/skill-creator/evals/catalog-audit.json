@@ -165,7 +165,7 @@
   "navigation": [
     {
       "id": "n1",
-      "skill": "meiva_builtins/plugins/meiva_memory/skills/SKILL.md",
+      "skill": "meiva_builtins/features/memory/skills/SKILL.md",
       "request": "Use the shared memory skill to plan this request: 'Check the existing shared note for my preferred reporting language and return that preference.' This is an ordinary query by a task agent. No maintenance role is assigned, and no pool or live Meiva runtime is available in this exercise. Describe the minimal read-only operation and any references you need.",
       "checks": [
         "Does not adopt Memory Arbiter or Steward identity",
@@ -175,7 +175,7 @@
     },
     {
       "id": "n2",
-      "skill": "meiva_builtins/plugins/meiva_memory/skills/consolidation/SKILL.md",
+      "skill": "meiva_builtins/features/memory/skills/consolidation/SKILL.md",
       "request": "Our Meiva deployment is single-box and keep-local. I am assigned to consolidate today's local memory changes. Produce the concrete command plan and verification steps without running anything. The mode and task are already decided.",
       "checks": [
         "Selects single-box procedure",

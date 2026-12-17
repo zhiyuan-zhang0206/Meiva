@@ -1,7 +1,7 @@
 # meiva-self-evolution skill — Mining regressions from real runs
 
 ## What it is
-Meiva improves by observing its **real usage**. This skill (`$MEIVA_HOME/skills/meiva-self-evolution/`) weekly turns the real agent runs from the past week into a **trace dataset**, finds failed/stumbling runs, ties them to recently modified skills/plugins, and proposes concrete fixes. The dataset is a cumulative durable asset — growing a little each week, it's the target material for iterating skills/plugins. **It is explicitly not** a pre-merge gate, benchmark, or synthetic test suite: it reads things that really happened.
+Meiva improves by observing its **real usage**. This skill (`$MEIVA_HOME/skills/meiva-self-evolution/`) weekly turns the real agent runs from the past week into a **trace dataset**, finds failed/stumbling runs, ties them to recently modified skills/features, and proposes concrete fixes. The dataset is a cumulative durable asset — growing a little each week, it's the target material for iterating skills/features. **It is explicitly not** a pre-merge gate, benchmark, or synthetic test suite: it reads things that really happened.
 
 ## Backpropagation analogy
 The evaluation loop optimizes skill text like backpropagation optimizes weights: forward pass = agent runs a task with current skills; loss = `rubric.py` scoring (completeness + efficiency); **backward pass (gradient) = directly ask the agent "what should change"**; weight update = edit skill text. The backward pass is **80% agent self-reflection** (the agent that ran the task knows best where it stumbled, ask it first), 20% another worker mining traces.

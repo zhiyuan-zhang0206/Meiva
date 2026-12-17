@@ -1,10 +1,10 @@
 # Execution Child Bootstrap Ownership
 
 The formal `agent.execution.child` interpreter entry owns its SDK bootstrap.
-It validates the request before installing plugins and applies framework pins
+It validates the request before installing features and applies framework pins
 to the same `ConfigBoot` supplied to its SDK authority, Clock factory, and
 Gateway transport readers. Package import does not install a second owner for
-this entry. Bare agent-launched Python retains its existing import-time plugin
+this entry. Bare agent-launched Python retains its existing import-time feature
 surface contract; a request-path environment value alone cannot select the
 formal execution posture.
 
@@ -32,8 +32,8 @@ and uses an invalid boot-path timezone. Both must report failure before user cod
 
 Help tests declare machine identity in the private home's `.env`, since an
 inherited identity without that declaration is dropped. Overlay-order is
-shown by real children: framework configuration applies before plugin loading
-and plugin configuration afterward (the probe plugin's pinned marker reaches the
+shown by real children: framework configuration applies before feature loading
+and feature configuration afterward (the probe feature's pinned marker reaches the
 child), and the installed surface then receives the additive SDK disables and
 the eval isolation, observed as namespaces that are unavailable to agent code.
 

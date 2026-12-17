@@ -4,7 +4,7 @@
 limits — memory notes and indexes, OKF nodes, AGENTS.md and SKILL.md, skill
 descriptions, the `to_user` panel and inherited memory blocks. It is a leaf
 module: the standard library only, so pre-commit lints, standalone scripts and
-agent plugins can all import it cheaply.
+agent features can all import it cheaply.
 
 The limits themselves stay with the site that enforces them: a marked constant
 in a lint module with its reason, or a runtime setting resolved at call time.

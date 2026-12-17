@@ -4,7 +4,7 @@ Status: design for implementation (authored 2026-09-11; user rulings 2026-09-11 
 
 Ruling record: [`docs/decisions/runtime/updates/release/2026-09-13-core-package-update-channel.md`](../../../docs/decisions/runtime/updates/release/2026-09-13-core-package-update-channel.md) — it revises the delivery half of `docs/decisions/extensions/skills/2026-08-19-four-layer-modification-model.md` ruling 2.
 
-Related: [extension-ownership](../extensions/extension-ownership.md), [decentralized-install-and-config](../extensions/decentralized-install-and-config.md), [release-dir-atomic-code-swap](release-dir-atomic-code-swap.md), [`docs/conventions/extensions/plugin-spec-v2.md`](../../../docs/conventions/extensions/plugin-spec-v2.md), [`docs/conventions/engineering/host-versioning.md`](../../../docs/conventions/engineering/host-versioning.md).
+Related: [extension-ownership](../extensions/extension-ownership.md), [decentralized-install-and-config](../extensions/decentralized-install-and-config.md), [release-dir-atomic-code-swap](release-dir-atomic-code-swap.md), [`docs/conventions/engineering/host-versioning.md`](../../../docs/conventions/engineering/host-versioning.md).
 
 ## 0. Summary
 

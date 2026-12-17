@@ -1,6 +1,6 @@
 ---
 name: modification-layers
-description: "Routes Meiva changes to packages, skills, plugins, or kernel development. Use when choosing where a customization belongs."
+description: "Routes Meiva changes to packages, skills, MCP servers, or kernel development. Use when choosing where a customization belongs."
 ---
 
 # Modification layers
@@ -14,7 +14,7 @@ unreviewed change through a shortcut that does not exist. The design record is
 | Layer | You change | Applies via | Gate-holder |
 |---|---|---|---|
 | **L1 — add** | Add an existing extension: copy a skill directory into `$MEIVA_HOME/skills/` (after `meiva skill scan`), or `meiva mcp add` a server | Next skill scan / next use — no restart | Deployment owner (supply-chain scan) |
-| **L2 — skill edit** | A SKILL.md under `$MEIVA_HOME/skills/` (or a repo/plugin source synced there) | Immediately at the next invocation — skill bodies are read fresh (mtime-cached) each time a skill is loaded | The agent / deployment owner |
+| **L2 — skill edit** | A SKILL.md under `$MEIVA_HOME/skills/` (or a repo source synced there) | Immediately at the next invocation — skill bodies are read fresh (mtime-cached) each time a skill is loaded | The agent / deployment owner |
 | **L4 — kernel change** | The Meiva kernel repo itself | PR → CI → human merge → operator deploy (agent-host deployer) | Upstream maintainer + CI |
 
 An operator cluster update belongs to **L4 only** (plus routine version tracking).
@@ -34,8 +34,8 @@ rollout is involved.
   ship inside the kernel repo (`meiva_builtins/skills/`) are the exception:
   durable edits to them are kernel changes — L4.
 - **L3** — retired: there is no external plugin layer. Skills and MCP servers are the
-  only extension boundary; built-in features (`meiva_builtins/plugins/`) are a
-  kernel-shipped base set and change via L4.
+  only extension boundary; built-in features (`meiva_builtins/features/`) are a
+  static kernel-shipped base set and change via L4.
 - **L4** — file an issue or a PR against the kernel repo. Contributors read
   the `meiva-self-development` skill (the kernel-contributor manual: worktree →
   PR → CI → merge → operator update).
@@ -52,11 +52,11 @@ rollout is involved.
 Equally: there is **no in-process shortcut** at any layer. Editing source that
 a running process already imported and calling `importlib.reload(...)` does
 not take effect and can corrupt in-flight state. L2 applies at the next skill
-invocation, L3 at agent restart, L4 at the rollout — nothing applies by
+invocation, L4 at the rollout — nothing applies by
 reloading a live module.
 
 ## When something is broken at a lower layer than you can fix
 
-A kernel bug found while working at L1–L3 escalates to L4: open an issue (or a
+A kernel bug found while working at L1–L2 escalates to L4: open an issue (or a
 PR) against the upstream kernel repo. Do not patch the prod checkout, do not
-fork the behavior inside a plugin when the kernel contract itself is wrong.
+fork the behavior in a skill or MCP server when the kernel contract itself is wrong.

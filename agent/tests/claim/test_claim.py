@@ -32,11 +32,11 @@ from agent.graph.claim.tests.claim_support import (
 from agent.messages import NoteTag, system_note_message
 from agent.state import AgentState
 from base.agents.context import MeivaContext
+from base.agents.context.extensions import ContextNote, ExtensionRegistry, FeatureContributions
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update, update_messages
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.packages.plugins.extensions import ContextNote, ExtensionRegistry, PluginContributions
 
 _TID = 7
 
@@ -79,7 +79,7 @@ def _runtime_with_fork_notes(
         (
             (
                 "fork-notes",
-                PluginContributions(
+                FeatureContributions(
                     context_notes=tuple(
                         ContextNote(build=build, on_fork=True, rank=rank)
                         for rank, build in enumerate(builders)

@@ -1,16 +1,15 @@
 # meiva:note
-# Plugin expansions lead the deduplicated configured expansion list. Wildcards recursively discover public namespaces while excluding disabled entries and capability surfaces; explicitly naming a capability member is refused to avoid injecting whole skill bodies or tool schemas and falsely attributing them as loaded. Media filtering is per rendering call, and installed extensions are visible before rendering captures the SDK overview. The system prompt can be rebuilt when an empty context window is initialized. Delegation checks give the exact `meiva.help(meiva.skills.meiva_workflow)` invocation syntax for non-trivial work.
+# The configured expansion list is deduplicated. Wildcards recursively discover public namespaces while excluding disabled entries and capability surfaces; explicitly naming a capability member is refused to avoid injecting whole skill bodies or tool schemas and falsely attributing them as loaded. Media filtering is per rendering call, and installed extensions are visible before rendering captures the SDK overview. The system prompt can be rebuilt when an empty context window is initialized. Delegation checks give the exact `meiva.help(meiva.skills.meiva_workflow)` invocation syntax for non-trivial work.
 import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.agents.context.extensions import ExtensionRegistry, activation
 from base.agents.to_user import DOCUMENT_FILENAME
 from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
-from base.packages.plugins import activation
-from base.packages.plugins.extensions import ExtensionRegistry
 
 from ._base_prompt import (
     capture_meiva_overview as capture_meiva_overview,
@@ -42,7 +41,6 @@ def sdk_expand_section(inputs: SectionInputs) -> str:
     wanted = effective_sdk_expand(
         inputs.slices.read("agent", "sdk_expand_in_system_prompt"),
         disabled=inputs.live.view.disabled,
-        plugin_expansions=inputs.live.plugin_expansions,
     )
     if not wanted:
         return ""
@@ -459,7 +457,6 @@ def harness_sdk_expand_section(inputs: SectionInputs) -> str:
                 *inputs.slices.read("agent", "sdk_expand_in_system_prompt"),
             ),
             disabled=inputs.live.view.disabled,
-            plugin_expansions=inputs.live.plugin_expansions,
         )
         if path.split(".", 1)[0] not in HARNESS_NATIVE_OVERLAP_NAMESPACES
     ]

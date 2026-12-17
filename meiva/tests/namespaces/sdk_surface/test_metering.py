@@ -38,22 +38,15 @@ from base.agents.sdk.tests.sampling_owners import (
 )
 from base.api_contracts.caller_identity import CallerIdentity
 from base.cluster.machine import MachineFacts
-from base.packages.plugin_config_images import DiskPluginConfigImages
-from base.packages.plugins.extensions import (
-    ExtensionRegistry,
-    PluginContributions,
-    SdkNamespace,
-    SdkWrap,
-)
 from base.paths import meiva_home
-from base.paths.home import resolve_meiva_home
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from meiva.sdk_surface import install, meiva_module, metering, process_context
-from meiva.sdk_surface.installation import Installation
+from meiva.sdk_surface.installation import Installation, SdkSurface, SdkWrap
 from meiva.sdk_surface.pure.plans.metering.recorder_plan import is_recorder
 from meiva.sdk_surface.tests.installation_holder import held_installation
 from meiva.tests.fixtures.pin_agent import pin_agent
+from meiva.tests.fixtures.probe_namespace import add_probe_namespace
 
 
 @pytest.fixture
@@ -268,12 +261,12 @@ def test_instrument_targets_does_not_evaluate_a_dynamic_namespace_directory() ->
 # ── recorder wrapping (agent side; call / emit logic is in test_sdk_telemetry) ───
 
 
-def test_plugin_wrapped_signature_survives_and_counts_once(
+def test_wrapped_signature_survives_and_counts_once(
     sampling_owner: call_policy.SamplingPolicyOwner,
     capture: ClientSet,
     emitted_events: EmittedEvents,
 ) -> None:
-    """A member already wrapped by a plugin (extra kwarg, custom __signature__) stays
+    """A member already wrapped by a feature (extra kwarg, custom __signature__) stays
     transparent under the recorder and still emits exactly one event."""
 
     def core(a: int, b: int) -> tuple[int, int]:
@@ -484,8 +477,9 @@ def test_borrowed_identity_is_stamped_on_external_sdk_events(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("async_wrapper", [False, True])
-async def test_plugin_wrap_preserves_awaited_single_event(
+async def test_wrap_preserves_awaited_single_event(
     async_wrapper: bool,
+    monkeypatch: pytest.MonkeyPatch,
     sampling_owner: call_policy.SamplingPolicyOwner,
     capture: ClientSet,
     emitted_events: EmittedEvents,
@@ -502,33 +496,21 @@ async def test_plugin_wrap_preserves_awaited_single_event(
     async def awaited(inner: Callable[[], Awaitable[str]]) -> str:
         return await inner()
 
-    registry = ExtensionRegistry(
-        (
-            (
+    add_probe_namespace(monkeypatch, "async_probe", review_async_test=body)
+    surface = SdkSurface(
+        wraps=(
+            SdkWrap(
                 "async-test",
-                PluginContributions(
-                    sdk_namespaces=(
-                        SdkNamespace(
-                            "async_probe",
-                            SimpleNamespace(review_async_test=body, __doc__="An async probe."),
-                        ),
-                    ),
-                    sdk_wraps=(
-                        SdkWrap(
-                            "async_probe.review_async_test",
-                            awaited if async_wrapper else passthrough,
-                        ),
-                    ),
-                ),
+                "async_probe.review_async_test",
+                awaited if async_wrapper else passthrough,
             ),
         )
     )
     try:
         install.install(
-            registry,
-            config_images=DiskPluginConfigImages(resolve_meiva_home()),
+            surface,
             sampling=sampling_owner,
-        )  # the recorder goes on last, over the plugin's wrap
+        )  # the recorder goes on last, over the wrap
         call = cast(Any, meiva).async_probe.review_async_test
         assert inspect.iscoroutinefunction(call)
         emitted_events.clear()
@@ -635,7 +617,8 @@ def test_recursive_public_entry_counts_each_invocation(
     assert len(_calls(emitted_events)) == 3
 
 
-def test_plugin_reload_and_multi_call_wrap_have_one_final_recorder(
+def test_reload_and_multi_call_wrap_have_one_final_recorder(
+    monkeypatch: pytest.MonkeyPatch,
     sampling_owner: call_policy.SamplingPolicyOwner,
     capture: ClientSet,
     emitted_events: EmittedEvents,
@@ -649,29 +632,16 @@ def test_plugin_reload_and_multi_call_wrap_have_one_final_recorder(
     def twice(inner: Callable[[], int]) -> int:
         return inner() + inner()
 
-    registry = ExtensionRegistry(
-        (
-            (
-                "probe",
-                PluginContributions(
-                    sdk_namespaces=(
-                        SdkNamespace(
-                            "multi_probe",
-                            SimpleNamespace(multi_probe_test=body, __doc__="A multi-wrap probe."),
-                        ),
-                    ),
-                    sdk_wraps=(
-                        SdkWrap("multi_probe.multi_probe_test", twice),
-                        SdkWrap("multi_probe.multi_probe_test", twice),
-                    ),
-                ),
-            ),
+    add_probe_namespace(monkeypatch, "multi_probe", multi_probe_test=body)
+    surface = SdkSurface(
+        wraps=(
+            SdkWrap("probe", "multi_probe.multi_probe_test", twice),
+            SdkWrap("probe", "multi_probe.multi_probe_test", twice),
         )
     )
     for _ in range(2):
         install.install(
-            registry,
-            config_images=DiskPluginConfigImages(resolve_meiva_home()),
+            surface,
             sampling=sampling_owner,
         )
         with _execution_tally() as tally:

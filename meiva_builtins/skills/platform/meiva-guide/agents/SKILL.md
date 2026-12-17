@@ -150,8 +150,8 @@ agents can use `meiva.agents.send_message(peer, "/name ...")` to send a named
 intent with a description.
 
 Two sources:**built-in commands** (`commands/*.md` + `~/.meiva/commands/*.md` for
-user overrides) and **plugin commands** (plugins carrying a `commands/` directory,
-exposed as `/plugin.name`). Every active skill also gets a free eponymous command
+user overrides) and **skill commands** (skills carrying a `commands/` directory,
+exposed under the skill's namespace). Every active skill also gets a free eponymous command
 (calling it points the agent at the skill's SKILL.md via `meiva.help(meiva.skills.<name>)`).
 
 Create a command by placing a `<name>.md` file with optional frontmatter

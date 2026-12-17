@@ -57,7 +57,6 @@ from base.agents.sdk.capture import SdkCaptureOwner
 from base.agents.sdk.operation_ids import OperationIds
 from base.agents.sdk.tally import SdkCallTally
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.preparation import HookPayload
 from base.api_contracts.usage import ExternalUsageStage, ExternalUsageTurn, ScheduledUsageReceipt
 from base.clock import Clock, Timers
 from base.clock.ids import new_uuid
@@ -85,12 +84,12 @@ if TYPE_CHECKING:
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.runnables import RunnableConfig
 
+    from base.agents.context.extensions import ExtensionRegistry
     from base.agents.questions.model import OpenQuestion
     from base.events.live.bus import EventBus
     from base.events.live.publisher import AgentEventSink
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
-    from base.packages.plugins.extensions import ExtensionRegistry
     from base.telemetry.delivery.receipts import Event
 
 
@@ -179,10 +178,6 @@ class MeivaContext:
 
     preparation_journal_lock: asyncio.Lock = field(
         default_factory=asyncio.Lock, kw_only=True, repr=False, compare=False
-    )
-
-    preparation_state_write: Callable[[str, str, HookPayload], None] | None = field(
-        default=None, kw_only=True
     )
 
     llm: BaseChatModel | None = None
@@ -332,8 +327,8 @@ class MeivaContext:
     """This agent's per-turn configuration, resolved by the host when the turn starts."""
 
     extensions: ExtensionRegistry | None = None
-    """What the enabled plugins contribute (prompt sections, context notes), as the loader built it
-    for this host. None for the eval driver and tests that run no plugins (`plugin_registry`)."""
+    """What the built-in features contribute (prompt sections, context notes), as the host composed
+    it. None for the eval driver and tests that run no features (`feature_registry`)."""
 
     commands: CommandCatalog | None = None
     """The composer commands the host serves (`/name` templates and skill-as-commands). The host
@@ -462,9 +457,9 @@ class MeivaContext:
             environ=environ,
         )
 
-    def plugin_registry(self) -> ExtensionRegistry:
-        """What the plugins contribute; an empty registry when this run loaded none."""
-        from base.packages.plugins.extensions import EMPTY
+    def feature_registry(self) -> ExtensionRegistry:
+        """What the built-in features contribute; an empty registry when this run loaded none."""
+        from base.agents.context.extensions import EMPTY
 
         return EMPTY if self.extensions is None else self.extensions
 

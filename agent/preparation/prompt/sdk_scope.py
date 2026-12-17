@@ -2,7 +2,7 @@
 # Which SDK paths are in scope for the system prompt, decided from values. `disabled` is the
 # configured `MEIVA_SDK_DISABLE` entries followed by the entries applied to the installation at
 # run time; the readers in `live.py` build it, and nothing here looks at the running process.
-# `expand_plan` merges the plugin-declared expansions ahead of the configured list, replaces the
+# `expand_plan` replaces the
 # `*` entry with the discovered namespaces, drops repeats and refuses members of a capability
 # surface (they would inline a whole skill body or a server's tool schemas into every prompt).
 from __future__ import annotations
@@ -24,7 +24,7 @@ class ExpandPlan:
 # Why a configured expand entry never reached the SDK reference. The kind is what travels, not a
 # sentence: `note_text.sdk_expand_skipped_text` owns the words the agent reads. `UNRESOLVED` is the
 # one the agent is not told about: a first segment that is not in this process is either a typo or a
-# plugin this process does not serve, and nothing at run time tells the two apart. The other two are
+# namespace this process does not serve, and nothing at run time tells the two apart. The other two are
 # provable from this process's own surface, so the note names them.
 class ExpandSkip(StrEnum):
     UNRESOLVED = "unresolved"
@@ -50,7 +50,6 @@ def is_capability_surface_member(path: str) -> bool:
 def expand_plan(
     configured: Sequence[str],
     *,
-    plugin_expansions: Sequence[str],
     discovered: Sequence[str],
 ) -> ExpandPlan:
     configured_paths: list[str] = []
@@ -62,7 +61,7 @@ def expand_plan(
     seen: set[str] = set()
     resolved: list[str] = []
     refused: list[str] = []
-    for path in (*plugin_expansions, *configured_paths):
+    for path in configured_paths:
         if path in seen:
             continue
         seen.add(path)

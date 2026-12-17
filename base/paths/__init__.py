@@ -5,7 +5,7 @@
 # `base.paths.home.resolve_meiva_home` is the path source (`$MEIVA_HOME`,
 # else `~/.meiva`, read on every call); `meiva_home()` adds the mkdir side effect for
 # the home itself. A helper `H(home)` is a pure derivation (no environment, no mkdir). The
-# nine helpers that create their home or their directory (`plugins_dir`, `logs_dir`,
+# eight helpers that create their home or their directory (`logs_dir`,
 # `workspace_dir`, ...) take `home=` as a required keyword: the home is created owner-only, as
 # `meiva_home()` creates the ambient one, and is refused when it is not absolute; none of them
 # reads the ambient home. `workspace_path(home, agent_id)` derives a workspace without creating
@@ -86,13 +86,6 @@ def run_dir(home: Path) -> Path:
     return home / "run"
 
 
-def plugins_dir(*, home: Path) -> Path:
-    """External plugin directory (~/.meiva/plugins/); create if missing."""
-    target = _root(home) / "plugins"
-    target.mkdir(parents=True, exist_ok=True)
-    return target
-
-
 def repo_root() -> Path:
     """Repository root, derived from this module's location (`base/paths/__init__.py`)."""
     return Path(__file__).resolve().parents[2]
@@ -110,11 +103,6 @@ def repo_root() -> Path:
 # with the CLI's pre-Settings gate.
 def prod_service_checkout_error(repo: Path, *, home: Path) -> str | None:
     return home_checkout_error(repo, home=home)
-
-
-def repo_plugins_dir() -> Path:
-    """Built-in plugin directory (<repo>/meiva_builtins/plugins/). Derived from this module's path."""
-    return repo_root() / "meiva_builtins" / "plugins"
 
 
 # meiva:note

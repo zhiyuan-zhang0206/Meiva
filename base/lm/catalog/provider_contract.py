@@ -147,7 +147,7 @@ class ProviderRegistrationError(ValueError):
 class ProviderContribution:
     """What one provider plugin declares: the dispatch binding, the chat-model rows it owns and
     their live prices. A `provider.py` returns these from `contribute()`
-    (`PluginContributions.providers`); `CatalogBuilder.install` is the only thing that acts on them."""
+    (`FeatureContributions.providers`); `CatalogBuilder.install` is the only thing that acts on them."""
 
     binding: ProviderBinding
     models: Mapping[str, ModelSpec]

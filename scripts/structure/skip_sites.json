@@ -17,7 +17,7 @@
   "meiva/tests/test_files.py": [
     "skipif(os.geteuid() == 0)"
   ],
-  "meiva_builtins/plugins/meiva_code/tests/test_meiva_code_walk.py": [
+  "meiva_builtins/features/code/tests/test_meiva_code_walk.py": [
     "skipif(not subprocess.run(['which', 'git'], capture_output=True, check=False).stdout)"
   ],
   "scripts/provision/tests/test_apt_lock.py": [

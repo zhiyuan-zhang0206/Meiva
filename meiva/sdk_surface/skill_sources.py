@@ -1,6 +1,6 @@
 """Plugin-contributed skill-root providers — framework-internal registry.
 
-A plugin declares (`PluginContributions.skill_sources`) a callable returning skill-root directories
+A plugin declares (`FeatureContributions.skill_sources`) a callable returning skill-root directories
 computed at scan time (used for project-local skills whose location depends on runtime cwd).
 `meiva.sdk_surface.install` collects them into the `Installation`; the scanner (`meiva.skills`) reads the
 installed roots. A framework caller can also hold one extra provider for the duration of a call

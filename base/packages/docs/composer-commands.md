@@ -31,17 +31,15 @@ Sources, from lowest to highest precedence:
 1. Every active skill as a same-named command.
 2. `<repo>/meiva_builtins/commands/`, with bare names.
 3. `<MEIVA_HOME>/commands/`, with bare names.
-4. Each built-in plugin's `commands/`, under its plugin namespace.
-5. Each installed plugin's `commands/`, under its plugin namespace.
-6. Each supplied active skill's `commands/`, under that skill's complete namespace.
+4. Each supplied active skill's `commands/`, under that skill's complete namespace.
 
 Skill sources inherit the caller's install-registry gating. The legacy
 `<repo>/commands/` directory is ignored. Namespace display follows the skill tree:
-`plugin:item` or `a:b:item`. Matching accepts dotted and underscore spellings;
+`a:item` or `a:b:item`. Matching accepts dotted and underscore spellings;
 expansion echoes the caller's spelling.
 
 A command file has optional `description` and `instruction-hint` frontmatter;
-`argument-hint` is accepted for Claude Code plugin interoperability. The hint
+`argument-hint` is accepted for Claude Code interoperability. The hint
 describes one free-text argument, not parsed positional arguments. A file
 without frontmatter uses its entire body. Malformed frontmatter is logged and
 skipped so an authoring error does not remove otherwise valid picker entries.
@@ -79,8 +77,7 @@ returns before skills or source directories are read. Enabled discovery resolves
 sources after reading its active skills, so the existing live-install behavior
 is retained.
 
-`CommandSources` carries four required paths: built-in commands, unit commands,
-built-in plugins and installed plugins. `command_dirs` walks only those inputs
+`CommandSources` carries two required paths: built-in commands and unit commands. `command_dirs` walks only those inputs
 and the supplied skills; `discover_commands` retains the same precedence and
 sorting. Tests bind an independent `ConfigBoot` and real directories to the
 same environment interface, so changing that owner's enabled state remains
