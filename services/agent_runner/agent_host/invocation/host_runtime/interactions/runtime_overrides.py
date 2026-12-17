@@ -4,11 +4,11 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractContextManager, AsyncExitStack, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from sqlite3 import Connection
-from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
-from pydantic import Field, TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
@@ -43,23 +43,11 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
 )
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
-from ..config import AgentConfig, NodeConfig, StrictJSON
+from ..config import AgentConfig, NodeConfig
 from ..peer.operator_activity import WorkerIdentity
 from ..peer.operator_wire import LiveHostModel
+from .operator_contracts import OperatorConfigure, RuntimePin
 from .operator_contracts import operator_json as json_response
-
-RUNTIME_PATH = "/host-local/agents/runtime"
-
-
-class RuntimePin(StrictJSON):
-    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] | None = None
-    model: Annotated[str, Field(pattern=r"\S", max_length=256)]
-    reasoning_effort: str | None = None
-
-
-class RuntimeCommand(StrictJSON):
-    agent: UUID | Annotated[int, Field(gt=0)]
-    override: RuntimePin | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -417,18 +405,12 @@ class RuntimeHarnesses:
             revision.stop.set()
 
     async def route(
-        self,
-        raw: bytes,
-        roster: dict[UUID, Harness],
-        workers: dict[UUID, WorkerIdentity],
-        resolve: Callable[[int], UUID | None],
+        self, raw: bytes, roster: dict[UUID, Harness], workers: dict[UUID, WorkerIdentity]
     ) -> tuple[int, bytes, str]:
         try:
-            request = RuntimeCommand.model_validate_json(raw)
+            request = OperatorConfigure.model_validate_json(raw)
             agent = request.agent
-            if isinstance(agent, int):
-                agent = await asyncio.to_thread(resolve, agent)
-            if agent is None or agent not in roster:
+            if agent not in roster:
                 return json_response(404, {"error": "Agent is not active on this Host"})
             if agent not in self.settings:
                 return json_response(
@@ -513,27 +495,10 @@ async def open_runtime_harnesses(
     return live
 
 
-class _AliasLookup(Protocol):
-    @property
-    def by_alias(self) -> Mapping[int, UUID]: ...
-
-
-class _NumberLookup(Protocol):
-    def lookup(self, alias: int) -> UUID | None: ...
-
-
+# meiva:note
+# `meiva agents configure` on the host that runs the Agent: `CurrentPlacement` brings the call
+# here, and an Agent's number is already its UUID (`with_agent_refs`).
 def runtime_route(
-    harness: RuntimeHarnesses,
-    roster: dict[UUID, Harness],
-    workers: dict[UUID, WorkerIdentity],
-    aliases: _AliasLookup | None,
-    births: _NumberLookup | None,
+    harness: RuntimeHarnesses, roster: dict[UUID, Harness], workers: dict[UUID, WorkerIdentity]
 ) -> Callable[[bytes], Awaitable[tuple[int, bytes, str]]]:
-    def resolve(number: int) -> UUID | None:
-        found = None if aliases is None else aliases.by_alias.get(number)
-        return births.lookup(number) if found is None and births is not None else found
-
-    async def handle(raw: bytes) -> tuple[int, bytes, str]:
-        return await harness.route(raw, roster, workers, resolve)
-
-    return handle
+    return partial(harness.route, roster=roster, workers=workers)

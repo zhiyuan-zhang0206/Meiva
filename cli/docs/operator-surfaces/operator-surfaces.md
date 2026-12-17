@@ -19,10 +19,12 @@
   its `claim_identity` on reconnect write the same field, and the last write wins. The label is
   at most 256 printable characters; the command prints `uuid / label` as the host stored it.
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
-  local Agent Host runtime for subsequent turns (`--clear` restores the birth configuration), and
-  `meiva agents reconcile` / `meiva agents settle` resolve a quarantined turn on the local Agent
-  Host. Both select the turn by agent and `--inbox-id` alone and work on the agent's quarantined
-  turn whatever placement claimed it. No CLI verb takes a placement generation; `timeline` and
+  agent's runtime for subsequent turns (`--clear` restores the birth configuration), and
+  `meiva agents reconcile` / `meiva agents settle` resolve a quarantined turn. All three post to
+  the local Agent Host, which serves them on the host that runs the agent: this node, or another
+  node through its operator relay (a peer on an older release refuses the relayed action).
+  Reconcile and settle select the turn by agent and `--inbox-id` alone and work on the agent's
+  quarantined turn whatever placement claimed it. No CLI verb takes a placement generation; `timeline` and
   `send` print the host's JSON as it is.
 - `meiva agents questions ID` / `meiva agents answer ID`: `ID` is the agent's number or UUID,
   sent as typed. The host resolves a number, finds where the agent lives (this node, another
