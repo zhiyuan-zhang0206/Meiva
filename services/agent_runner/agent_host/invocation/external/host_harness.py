@@ -150,7 +150,7 @@ class HostHarnessAdapter:
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:
-        async with asyncio.TaskGroup() as tasks:
+        async with self._claude.closing(), asyncio.TaskGroup() as tasks:
             self._provider_tasks = tasks
             self._claude.bind(tasks)
             try:
