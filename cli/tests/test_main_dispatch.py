@@ -216,8 +216,7 @@ def test_logs_retention_parser_accepts_the_public_flags() -> None:
 
 # meiva:note
 # `logs maintenance` is the daily job's entry point and takes no flags: the policy it
-# applies comes from MEIVA_LOG_FAMILY_DAYS, not from the command line, which is what lets
-# the generated job command stay free of the operator's decision.
+# applies is `FAMILY_DEFAULT_DAYS`, so the generated job command carries none.
 def test_logs_maintenance_parser_is_reachable_and_flagless() -> None:
     args = _parsers.parse_args(["logs", "maintenance"])
 
@@ -250,28 +249,9 @@ def test_logs_retention_parser_rejects_unknown_family() -> None:
         _parsers.parse_args(["logs", "retention", "--family-days", "restarter=4"])
 
 
-def test_logs_retention_default_comes_from_observability_settings() -> None:
-    from base.config.domains.observability.settings import ObservabilitySettings
-
-    field = ObservabilitySettings.model_fields["log_retention_days"]
-    configured = ObservabilitySettings(MEIVA_LOG_RETENTION_DAYS=23)
-
-    assert field.alias == "MEIVA_LOG_RETENTION_DAYS"
-    assert configured.log_retention_days == 23
-
-
 def test_logs_retention_parser_rejects_non_positive_days() -> None:
     with pytest.raises(SystemExit):
         _parsers.parse_args(["logs", "retention", "--older-than", "0"])
-
-
-def test_logs_retention_settings_reject_non_positive_environment_default() -> None:
-    from pydantic import ValidationError
-
-    from base.config.domains.observability.settings import ObservabilitySettings
-
-    with pytest.raises(ValidationError):
-        ObservabilitySettings(MEIVA_LOG_RETENTION_DAYS=0)
 
 
 def test_logs_retention_help_explains_defaults_and_dry_run(
@@ -283,7 +263,6 @@ def test_logs_retention_help_explains_defaults_and_dry_run(
     assert exited.value.code == 0
     help_text = capsys.readouterr().out
     assert "14 days" in help_text
-    assert "MEIVA_LOG_RETENTION_DAYS" in help_text
     assert "agent=15" in help_text
     assert "--older-than DAYS | --family-days" in help_text
     assert "without\n                        deleting" in help_text

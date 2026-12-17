@@ -29,14 +29,13 @@ meiva logs rotate --dry-run
 meiva logs rotate
 meiva logs retention --dry-run
 meiva logs retention
-MEIVA_LOG_RETENTION_DAYS=21 meiva logs retention --dry-run
 meiva logs retention --older-than 21
 meiva logs retention --family-days agent=15,shell=7,gateway=30,ops=30,watchdog=30,snapshot=7,other=15 --dry-run
 ```
 
 The age is a positive integer number of days. `--older-than` and
-`--family-days` are mutually exclusive. Without either flag, the legacy global
-threshold remains: `MEIVA_LOG_RETENTION_DAYS`, otherwise 14 days. `--older-than`
+`--family-days` are mutually exclusive. Without either flag, the global
+threshold is `LOG_RETENTION_DAYS` (14 days). `--older-than`
 is the explicit global override. `--family-days` activates the C baseline:
 agent-main, `meiva-agent-*` service stdout, `agent_host` (the per-turn agent
 runtime), and their archives 15 days; named PTY shell transcript/host files and

@@ -724,13 +724,6 @@ def test_snapshot_retention_scans_the_nested_computer_dir(
 
 
 def test_retention_family_sets_stay_in_sync() -> None:
-    from base.config.domains.observability.settings import ObservabilitySettings
     from cli.commands.observability.logs import FAMILY_DAYS_NAMES, FAMILY_DEFAULT_DAYS
 
     assert set(FAMILY_DEFAULT_DAYS) == set(FAMILY_DAYS_NAMES) - {"default"}
-    # meiva:note
-    # The daily job reads MEIVA_LOG_FAMILY_DAYS; the interactive default must describe the
-    # same policy, or `meiva logs retention` and the job would quietly disagree.
-    configured = ObservabilitySettings().log_family_days
-    parsed = {item.partition("=")[0]: int(item.partition("=")[2]) for item in configured.split(",")}
-    assert parsed == dict(FAMILY_DEFAULT_DAYS)

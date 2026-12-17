@@ -47,9 +47,8 @@ class _RetentionOptions:
 
 
 def _h_logs_retention(args: argparse.Namespace) -> int:
-    from base.config.domains.observability.settings import ObservabilitySettings
     from base.paths import logs_dir
-    from cli.commands.observability.logs import cmd_logs_retention
+    from cli.commands.observability.logs import LOG_RETENTION_DAYS, cmd_logs_retention
     from cli.database.runtime import runtime_of
 
     opts = options(args, _RetentionOptions)
@@ -58,13 +57,7 @@ def _h_logs_retention(args: argparse.Namespace) -> int:
     return cmd_logs_retention(
         older_than_days=opts.older_than,
         family_days=opts.family_days,
-        default_retention_days=(
-            None
-            if explicit
-            else ObservabilitySettings.from_environment(
-                dict(runtime.environment())
-            ).log_retention_days
-        ),
+        default_retention_days=None if explicit else LOG_RETENTION_DAYS,
         dry_run=opts.dry_run,
         logs_path=logs_dir(home=runtime.home),
         now=runtime.clock.now(),
@@ -94,16 +87,12 @@ def _h_logs_rotate(args: argparse.Namespace) -> int:
 
 
 def _h_logs_maintenance(args: argparse.Namespace) -> int:
-    from base.config.domains.observability.settings import ObservabilitySettings
     from base.paths import logs_dir
     from cli.commands.observability.logs import cmd_logs_maintenance
     from cli.database.runtime import runtime_of
 
     runtime = runtime_of(args)
     return cmd_logs_maintenance(
-        family_days_text=ObservabilitySettings.from_environment(
-            dict(runtime.environment())
-        ).log_family_days,
         logs_path=logs_dir(home=runtime.home),
         now=runtime.clock.now(),
     )
@@ -127,9 +116,7 @@ def add_logs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         type=_positive_days,
         default=None,
         metavar="DAYS",
-        help=(
-            "positive age threshold in days (default: MEIVA_LOG_RETENTION_DAYS, otherwise 14 days)"
-        ),
+        help=("positive age threshold in days (default: 14 days)"),
     )
     age_mode.add_argument(
         "--family-days",
@@ -139,8 +126,7 @@ def add_logs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help=(
             "comma-separated retention overrides; mutually exclusive with --older-than. "
             "Tier defaults: agent=15, shell=7, gateway=30, ops=30, watchdog=30, "
-            "snapshot=7, other=15 days (the no-flag fallback remains "
-            "MEIVA_LOG_RETENTION_DAYS, otherwise 14 days)"
+            "snapshot=7, other=15 days (the no-flag fallback is a flat 14 days)"
         ),
     )
     retention_p.add_argument(
@@ -151,12 +137,11 @@ def add_logs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     retention_p.set_defaults(func=_h_logs_retention)
     maintenance_p = logs_sub.add_parser(
         "maintenance",
-        help="rotate then retain, using the configured retention policy",
+        help="rotate then retain, using the family retention windows",
         description=(
             "The daily job's entry point: rotate every managed log, then delete expired "
-            "files using MEIVA_LOG_FAMILY_DAYS. The job command names this behaviour and "
-            "carries no policy of its own, so a release cannot rewrite the operator's "
-            "retention window."
+            "files using the family retention windows. The job command names this "
+            "behaviour and carries no policy of its own."
         ),
     )
     maintenance_p.set_defaults(func=_h_logs_maintenance)

@@ -37,10 +37,9 @@ def _h_computer_list(args: argparse.Namespace) -> int:
 
     local_browser_available = False
     with suppress(OSError, RuntimeError, ValueError):
-        from base.config.domains.services.settings import ServiceSettings
+        from base.host.env.port_table import FIXED_PORTS
 
-        services = ServiceSettings.from_environment(dict(runtime.environment()))
-        sock = chrome_mcp_socket(runtime.home, services.browser_cdp_port)
+        sock = chrome_mcp_socket(runtime.home, FIXED_PORTS["browser"])
         local_browser_available = (
             asyncio.run(call_browser_socket(sock, {"method": "status"}, timeout_s=1.0)) is True
         )
