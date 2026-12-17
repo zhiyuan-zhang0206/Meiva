@@ -1123,10 +1123,27 @@ jobs:
 
       - name: Fetch comparison ancestry for the structure guard
         if: github.event_name != 'pull_request'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSHED_FROM: ${{ github.event.before }}
         run: |
           git fetch --unshallow origin "$(git rev-parse HEAD)" \
             refs/heads/main:refs/remotes/origin/main
-          base="$(git merge-base -- HEAD refs/remotes/origin/main)"
+          base=""
+          # A push to main compares with the commit it moved main from: the merge base of a
+          # pushed main with origin/main is HEAD itself, which would let one change add a
+          # reader and rewrite its ratchet baseline together.
+          if [ "${EVENT_NAME:-}" = "push" ]; then
+            if [ -n "${PUSHED_FROM:-}" ] && ! [[ "$PUSHED_FROM" =~ ^0+$ ]]; then
+              base="$(git rev-parse --verify --quiet "$PUSHED_FROM^{commit}" || true)"
+            fi
+            if [ -z "$base" ]; then
+              base="$(git rev-parse --verify --quiet 'HEAD^1^{commit}' || true)"
+            fi
+          fi
+          if [ -z "$base" ]; then
+            base="$(git merge-base -- HEAD refs/remotes/origin/main)"
+          fi
           echo "LINT_STRUCTURE_BASELINE_BASE=$base" >> "$GITHUB_ENV"
 
       - name: The shifted-clock baseline only shrinks
