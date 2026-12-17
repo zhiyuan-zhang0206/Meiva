@@ -1,33 +1,25 @@
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
-from dataclasses import dataclass, field, replace
-from datetime import tzinfo
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Protocol
 from uuid import UUID
 
 from base.agents.inbox.host_write import OriginPrincipal
-from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
-from base.clock import Clock
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
-from base.native_process.loaded_commit import LoadedCommit
 from base.paths import repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
-    BrowserListenerConfig,
     maybe_start_browser_server,
 )
 from services.agent_runner.tailscale_keeper.keeper import health_extra
 
-from ..agent_message_delivery import NODE_OUTBOX, AgentMessageDelivery, OutboxSource
-from ..agent_message_http import unconfigured_exchange
+from ..agent_message_delivery import AgentMessageDelivery
 from ..external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
 from ..host_boot import HostLocalBoot
 from ..host_local import HostLocalWrites
@@ -35,18 +27,18 @@ from ..host_schedules import HostScheduleEngine
 from ..host_turn import HostTurnExecutor
 from ..host_turn_types import HostTurnInput, HostTurnResult
 from .birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
+from .birth_workers import BirthWorkers, start_birth_service
 from .capabilities.memory import semantic_memory
 from .capabilities.schedule_engine import (
     HostScheduleDatabases,
     HostScheduleSink,
-    ScheduleLaunch,
     build_schedule_service,
     import_legacy_if_due,
     run_schedule_engine,
     script_launch,
     strip_retired_schedule_config,
 )
-from .config import AgentConfig, ManagedBirthFacts, NodeConfig
+from .host_process import HostProcess
 from .interactions.activity import (
     HOST_ACTIVITY_PATH,
     HOST_ATTENTION_FOCUS_PATH,
@@ -72,18 +64,18 @@ from .peer.agent_calls import AgentPeerCalls
 from .peer.host_status import host_status
 from .peer.listener import PeerRoute
 from .peer.live_chat import LiveChatWatch
-from .peer.operator_activity import OperatorActivity, WorkerIdentity, managed_worker
+from .peer.operator_activity import OperatorActivity
 from .peer.operator_relay import OperatorRelay, configure_operator_peers
 from .peer.operator_roster import OperatorWorkersPeer
 from .peer.peer_worker import PeerWorker, serve_peer_worker, start_peer_worker
-from .peer.queue_workers import QueueWake, run_outbox, sweep_queues
+from .peer.queue_workers import QueueWake, sweep_queues
 from .provider_settings import (
     default_provider_home,
     harness_config,
     harness_configs_for,
     initial_known_principals,
 )
-from .provision import ProvisionedNode, ensure_placement_directory, provision, vault_memory_root
+from .provision import ProvisionedNode, provision, vault_memory_root
 from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 from .registry.host_registry import HostRegistry
 from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
@@ -94,40 +86,6 @@ _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
 _PEER_TIMEOUT_S = 5.0
 _PEERS = ("agent:", "external:", "machine-schedule:")
-
-
-class _NativeTurnGraph(Protocol):
-    async def execute(
-        self,
-        executor: HostTurnExecutor,
-        request: HostTurnInput,
-        *,
-        home: Path,
-        clock: Clock,
-        sdk: HostSDKServer | None,
-    ) -> HostTurnResult: ...
-
-
-@dataclass(frozen=True, slots=True)
-class HostProcess:
-    config: NodeConfig
-    image: LoadedCommit
-    local_token_digest: str
-    environ: Mapping[str, str] = field(repr=False)
-    darwin: bool
-    clock: Clock
-    schedules: ScheduleLaunch
-    euid: int
-    pid: int
-    native: Mapping[UUID, _NativeTurnGraph]
-    read_nonce: Callable[[], str] | None = None
-    managed_claude_credentials: bool = False
-    linked_files: LinkedFilePolicy | None = None
-    browser: BrowserListenerConfig | None = None
-    user_home: Path = field(kw_only=True)
-    config_path: Path | None = None
-    system_timezone: str | tzinfo | None = None
-    legacy_schedule_workspace: Path | None = None
 
 
 def _host_turns(
@@ -390,70 +348,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         )
 
 
-@dataclass(slots=True)
-class _BirthWorkers:
-    tasks: asyncio.TaskGroup
-    process: HostProcess
-    home: Path
-    writes: HostLocalWrites
-    stop: asyncio.Event
-    active: set[UUID]
-    inbox: QueueWake
-    outbox: QueueWake
-    delivery: AgentMessageDelivery | None
-    peer: PeerWorker | None
-    harness: RuntimeHarnesses
-    turns: HostTurnExecutor
-    roster: dict[UUID, Harness]
-    births: dict[UUID, ManagedBirthFacts]
-    workers: dict[UUID, WorkerIdentity]
-
-    def start(self, agent: UUID) -> None:
-        _ = self.tasks.create_task(
-            self.harness.run_inbox(self.turns, agent, self.inbox.register(agent), self.stop)
-        )
-        self._start_outbox(agent)
-
-    # The node's own outbox (`host.db`) carries what its node schedules send.
-    def start_node_outbox(self) -> None:
-        self._start_outbox(NODE_OUTBOX)
-
-    def _start_outbox(self, source: OutboxSource) -> None:
-        if self.delivery is not None:
-            exchange = unconfigured_exchange if self.peer is None else self.peer.exchange
-            _ = self.tasks.create_task(
-                run_outbox(
-                    self.delivery,
-                    exchange,
-                    source,
-                    self.outbox.register(source),
-                    self.stop,
-                    poll_s=self.process.config.poll_s,
-                )
-            )
-
-    async def register(self, entry: AgentConfig) -> None:
-        if entry.agent in self.active:
-            return
-        if self.stop.is_set():
-            raise RuntimeError("Host is stopping")
-        facts = entry.managed_birth
-        if facts is None:
-            raise ValueError("New Agent has no permitted managed birth")
-        settings = self.harness.make_settings(entry)
-        _ = await asyncio.to_thread(ensure_placement_directory, self.writes, entry.agent)
-        await asyncio.to_thread(self.writes.activate, entry.agent, entry.chain())
-        self.harness.register_birth(entry, settings)
-        _ = await asyncio.to_thread(self.turns.recover_startup, entry.agent)
-        self.roster[entry.agent] = entry.harness
-        self.births[entry.agent] = facts
-        worker = managed_worker(facts, settings.model)
-        if worker is not None:
-            self.workers[entry.agent] = worker
-        self.active.add(entry.agent)
-        self.start(entry.agent)
-
-
 def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
     if peer is None or peer.host_deliver is None:
         return None
@@ -492,7 +386,7 @@ async def _run_live_services(
         euid=process.euid,
     )
     async with asyncio.TaskGroup() as tasks, AsyncExitStack() as listeners:
-        workers = _BirthWorkers(
+        workers = BirthWorkers(
             tasks,
             process,
             home,
@@ -509,7 +403,7 @@ async def _run_live_services(
             usage.births,
             worker_identities,
         )
-        birth_service = await _start_birth_service(managed, sdk, provisioned, workers)
+        birth_service = await start_birth_service(managed, sdk, provisioned, workers)
         peer = _register_agent_calls(
             process, writes, turns, delivery, sdk, peer, birth_service=birth_service
         )
@@ -722,33 +616,6 @@ def _start_peer_tasks(
         )
     )
     _ = tasks.create_task(mcp_bridge.run_host_sync(peer, stop))
-
-
-async def _start_birth_service(
-    managed: ManagedBirthState | None,
-    sdk: HostSDKServer | None,
-    provisioned: ProvisionedNode,
-    workers: _BirthWorkers,
-) -> ManagedBirthService | None:
-    if managed is None:
-        return None
-    if sdk is None:
-        raise ValueError("Managed child creation requires the local Host SDK")
-    clock = workers.process.clock
-    service = await asyncio.to_thread(
-        ManagedBirthService,
-        managed,
-        workers.writes,
-        provisioned.trust,
-        provisioned.aliases,
-        clock.now,
-        partial(fresh_agent, clock),
-        workers.register,
-        workers.stop,
-        active=workers.active,
-    )
-    sdk.register_managed_births(service)
-    return service
 
 
 async def _start_sdk(
