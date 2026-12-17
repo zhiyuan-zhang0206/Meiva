@@ -3,21 +3,19 @@
 #
 # A daemon's endpoint is a fact of the unit: the healthz port (the fixed port table, or the unit's
 # `MEIVA_<NAME>_HEALTH_PORT` override) and the pidfile under `$MEIVA_HOME/run`. A composition root
-# builds the table from its config owner and runtime directory (`ServiceEndpoints.from_boot`) and
+# builds the table from its field reader and runtime directory (`ServiceEndpoints.from_fields`) and
 # hands a daemon its own row (`endpoints.of("labeler")`) and a supervisor, probe or command the
 # table; nothing below the root reads the settings or `MEIVA_HOME` for a port or pidfile.
 #
-# The table is built from inputs the caller owns: `from_boot(config, runtime=...)` when it has a
-# config owner, `from_fields(read_field, runtime=...)` when the reading module is itself a declared
-# root. Both take the reader and the runtime directory as required arguments; this module holds no
-# default and reads neither a home nor a setting of its own.
+# The table is built from inputs the caller owns: `from_fields(read_field, runtime=...)` takes the
+# reader and the runtime directory as required arguments; this module holds no default and reads
+# neither a home nor a setting of its own.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.config import ConfigBoot
 from base.host.env.health_ports import health_port
 from base.host.env.registry import health_port_env_aliases
 
@@ -40,11 +38,6 @@ class ServiceEndpoints:
     """The endpoint of every health daemon, by service name."""
 
     by_name: Mapping[str, ServiceEndpoint]
-
-    @classmethod
-    def from_boot(cls, config: ConfigBoot, *, runtime: Path) -> ServiceEndpoints:
-        """Capture the caller's current port fields and explicit runtime directory."""
-        return cls.from_fields(config.get_field, runtime=runtime)
 
     # meiva:note
     # Both inputs are required and neither has a default: a default reader would let this module
