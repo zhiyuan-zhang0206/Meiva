@@ -31,7 +31,7 @@ def _clean_outage_env(home: Path, unreachable: str, canary: str) -> dict[str, st
         "MEIVA_GATEWAY_URL": unreachable,
         "MEIVA_API_TOKEN": canary,
     }
-    for stripped in ("MEIVA_AGENT_ID", "MEIVA_HARNESS_HANDLE", "MEIVA_CONFIG_SOURCE"):
+    for stripped in ("MEIVA_AGENT_ID", "MEIVA_CONFIG_SOURCE"):
         _ = env.pop(stripped, None)
     return env
 

@@ -44,8 +44,7 @@ def initialize_request(*, experimental_api: bool = False) -> tuple[str, JsonObje
 # The method and payload that open the thread: both `thread/start` and `thread/resume` carry the
 # working directory, sandbox, approval policy and full shell environment inheritance, because
 # `thread/resume` otherwise resets the thread's execution policy to `read-only` with restricted
-# network and strips inherited environment variables such as `MEIVA_HARNESS_HANDLE`. `model` is
-# omitted rather than sent empty: an unset model means the account's default, not a request for
+# network and strips inherited environment variables. `model` is omitted rather than sent empty: an unset model means the account's default, not a request for
 # no model.
 def open_thread_request(resume: str | None, config: CodexConfig) -> tuple[str, JsonObject]:
     cwd = str(config.cwd)

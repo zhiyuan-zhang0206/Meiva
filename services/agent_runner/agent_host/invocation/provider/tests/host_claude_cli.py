@@ -112,7 +112,7 @@ def _sdk_roundtrip(target: str) -> str:
 import json, os, socket, sys
 
 for key in (
-    "MEIVA_CLUSTER_SECRET", "MEIVA_NODE_GATEWAY_TOKEN", "MEIVA_HARNESS_HANDLE",
+    "MEIVA_CLUSTER_SECRET", "MEIVA_NODE_GATEWAY_TOKEN",
     "MEIVA_DB_URL", "MEIVA_REDIS_URL",
 ):
     assert not os.environ.get(key), key

@@ -16,7 +16,7 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from threading import RLock, get_ident
 
-from base.config.boot_delivery import captured_env_boot, harness_dotenv_pass
+from base.config.boot_delivery import captured_env_boot
 from base.config.config_registry import DOMAIN_ATTRS
 from base.config.domain_shape import SettingsDomains
 from base.config.lite_access import (
@@ -336,8 +336,8 @@ class ConfigBoot:
 
     # meiva:note
     # An owner constructed with an explicit environment captures what it was handed: that mapping
-    # is a handoff, not this process's launch, so the live-environment scrub stays with the process
-    # that owns the live environment.
+    # is a handoff, not this process's launch, so only an owner of the live environment captures
+    # the process boot's delivery.
     def read_process_environment(self) -> None:
         """Capture an existing startup delivery without delivering it again.
 
@@ -351,9 +351,6 @@ class ConfigBoot:
                     return
                 raise RuntimeError("configuration owner was already prepared")
             live_environment = self.environment is None
-            dotenv_result = (
-                harness_dotenv_pass(home=resolve_meiva_home()) if live_environment else None
-            )
             environment = dict(self.process_environment())
             profile = environment.get(MEIVA_PROCESS_PROFILE_ENV)
             parsed_profile = None if profile is None else parse_process_profile(profile)
@@ -367,7 +364,6 @@ class ConfigBoot:
                 environment,
                 home=home_from_env(environment, user_home=user_home()),
                 process=_state if live_environment else None,
-                dotenv_result=dotenv_result,
             )
             self.prepared = True
 
@@ -642,9 +638,6 @@ class ConfigBoot:
         ):
             # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
             return
-        if target_env.get("MEIVA_HARNESS_HANDLE"):
-            for key in [k for k, v in target_env.items() if k.startswith("MEIVA_") and v == ""]:
-                target_env.pop(key, None)
         mode = target_env.get(BOOT_MODE_ENV)
         if mode is not None and mode != BOOT_MODE_EAGER:
             raise ValueError(

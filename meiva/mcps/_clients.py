@@ -8,7 +8,6 @@ from pathlib import Path
 
 from base.agents.context.browser_identity import BROWSER_CALLER_ENV
 from base.clock import Timers
-from base.lm.harness.registration import HANDLE_ENV
 from base.paths import mcp_daemon_shared_socket
 from meiva.mcps.config import MCPConnectError, ToolInfo
 
@@ -46,7 +45,7 @@ class McpClients:
             Path(mcp_daemon_shared_socket(home)),
             timeout_seconds,
             timers=timers,
-            browser_caller=environ.get(BROWSER_CALLER_ENV) or environ.get(HANDLE_ENV),
+            browser_caller=environ.get(BROWSER_CALLER_ENV),
         )
 
     def remote(self) -> RemoteMCPClient:
