@@ -79,12 +79,8 @@ from base.api_contracts.web.schedules import (
     HostScheduleEntry,
     HostSchedulesSnapshot,
     HostScheduleTarget,
-    ScheduleCreate,
     ScheduleLogsView,
     ScheduleRunView,
-    ScheduleSummary,
-    ScheduleUpdate,
-    ScheduleView,
 )
 from base.api_contracts.web.shell import ShellCaptureResponse
 from base.api_contracts.web.statistics import AgentCost, StatsTokens
@@ -194,11 +190,8 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     ResourceSample,
     RetryLaunchAccepted,
     RuntimeEventV2,
-    ScheduleCreate,
     ScheduleLogsView,
     ScheduleRunView,
-    ScheduleSummary,
-    ScheduleView,
     SdkCall,
     ServiceItem,
     ServicesStatus,
@@ -229,7 +222,6 @@ _REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     QuestionAnswer,
     Quote,
     QuoteV2,
-    ScheduleUpdate,
     UploadSendRequest,
 )
 

@@ -16,7 +16,6 @@
   "pageTitle": "Schedules",
   "enabledState": "Enabled",
   "pausedState": "Paused",
-  "hostOfflineState": "Host offline",
   "updatingState": "Updating…",
   "enableSchedule": "Enable {name}",
   "disableSchedule": "Disable {name}",
@@ -24,8 +23,6 @@
   "scopeSystem": "System",
   "scopeAgent": "Agent-owned",
   "scopeCluster": "Cluster",
-  "scopeBuiltin": "Built-in",
-  "scopePlugin": "Plugin · {plugin}",
   "scopeAgentId": "Agent #{id}",
   "unavailableHosts": "Some hosts are unreachable: {hosts}",
   "unavailableScope": "Schedules of {host} {scope} are not listed: {reason}"

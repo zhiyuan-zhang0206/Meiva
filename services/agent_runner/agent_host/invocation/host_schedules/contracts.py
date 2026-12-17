@@ -13,7 +13,6 @@ from pydantic import (
     model_validator,
 )
 
-from base.api_contracts.web.placement import PlacementStatus
 from base.api_contracts.web.schedules import (
     HostScheduleEntry as HostScheduleEntry,
 )
@@ -129,7 +128,6 @@ def entry_of(
         if row.enabled
         else "stopped"
     )
-    placement_status: PlacementStatus = "ok"
     trigger = row.trigger
     return HostScheduleEntry(
         schedule_key=format_schedule_key(host, scope, row.id, scope_agent),
@@ -139,16 +137,14 @@ def entry_of(
         id=row.id,
         name=row.name,
         description=row.description,
-        command="python schedule.py" if row.action == "script" else "message",
+        action=row.action,
         enabled=row.enabled,
         status=status,
         last_error=paused if paused is not None and row.enabled else row.last_error,
         created_at=row.created_at,
         updated_at=row.updated_at,
-        machine=host,
         agent_id=alias,
         created_by_agent_id=creator_alias,
-        managed=True,
         trigger_kind=trigger.kind,
         run_at=trigger.run_at,
         cron_expr=trigger.cron_expr,
@@ -156,7 +152,6 @@ def entry_of(
         timezone=trigger.timezone,
         timeout_seconds=row.timeout_seconds,
         next_launch_at=row.next_fire_at,
-        placement_status=placement_status,
     )
 
 

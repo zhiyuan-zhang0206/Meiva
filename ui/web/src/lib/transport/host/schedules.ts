@@ -75,21 +75,13 @@ function asScope(value: unknown): NodeScheduleScope {
   return invalid();
 }
 
-function asTrigger(value: unknown): ScheduleSummary["trigger_kind"] {
-  if (value === "at" || value === "cron" || value === "every") return value;
+function asAction(value: unknown): ScheduleSummary["action"] {
+  if (value === "message" || value === "script") return value;
   return invalid();
 }
 
-function asPlacementStatus(value: unknown): ScheduleSummary["placement_status"] {
-  if (
-    value === "ok" ||
-    value === "unregistered" ||
-    value === "paused" ||
-    value === "stopped" ||
-    value === "offline"
-  ) {
-    return value;
-  }
+function asTrigger(value: unknown): ScheduleSummary["trigger_kind"] {
+  if (value === "at" || value === "cron" || value === "every") return value;
   return invalid();
 }
 
@@ -117,17 +109,14 @@ function readEntry(value: unknown, fallbackObservedAt?: string): ScheduleSummary
     scope_agent: scopeAgent,
     name: asString(row.name),
     description: asNullableString(row.description),
-    command: asString(row.command),
+    action: asAction(row.action),
     enabled: asBool(row.enabled),
     status: asString(row.status),
     last_error: asNullableString(row.last_error),
     created_at: created,
     updated_at: updated,
-    machine: asString(row.machine),
-    host_plugin: asNullableString(row.plugin_name),
-    host_agent_id: asNullableInt(row.agent_id),
+    agent_id: asNullableInt(row.agent_id),
     created_by_agent_id: asNullableInt(row.created_by_agent_id),
-    managed: asBool(row.managed),
     trigger_kind: asTrigger(row.trigger_kind),
     run_at: asNullableInstant(row.run_at),
     cron_expr: asNullableString(row.cron_expr),
@@ -135,8 +124,6 @@ function readEntry(value: unknown, fallbackObservedAt?: string): ScheduleSummary
     timezone: asString(row.timezone),
     timeout_seconds: asInt(row.timeout_seconds),
     next_launch_at: asNullableInstant(row.next_launch_at),
-    placement_status: asPlacementStatus(row.placement_status),
-    placement_reason: asNullableString(row.placement_reason),
   };
 }
 
