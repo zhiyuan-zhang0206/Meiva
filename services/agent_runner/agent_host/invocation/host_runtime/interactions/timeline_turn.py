@@ -10,7 +10,7 @@ from typing import Protocol
 from uuid import UUID
 
 from base.agents.history.timeline_item import TimelineItem
-from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
 from base.agents.messages.quote import host_chat_quote
 from base.agents.upload_delivery.host_attachments import inbound_attachments
 from base.api_contracts.agent_contract import Harness
@@ -370,7 +370,7 @@ def _wire_work_item(step: TimelineItem, *, active: bool, turn_end: str | None) -
 def input_origin(principal: OriginPrincipal) -> str:
     if principal.value.startswith("agent:"):
         return principal.value
-    if principal.value == "external:mcp":
+    if principal == EXTERNAL_MCP_PRINCIPAL:
         return "external_agent:mcp"
     if principal.value.startswith("external:"):
         return f"agent:{principal.value.removeprefix('external:')}"

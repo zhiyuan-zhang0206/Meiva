@@ -3,7 +3,6 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.agents.inbox.host_write import OperationKeyConflictError
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 from .agent_call_wire import Selection
@@ -14,7 +13,6 @@ def interrupt_intent(
 ) -> Selection | None:
     digest = sha256(message.encode()).hexdigest()
     if selection is not None:
-        _ = migrate_agent_db(conn)
         _ = conn.execute("""
             CREATE TABLE IF NOT EXISTS host_interrupt_intents (
                 operation_key TEXT PRIMARY KEY,

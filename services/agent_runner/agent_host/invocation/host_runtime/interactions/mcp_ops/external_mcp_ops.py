@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import (
+    EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
     NotCurrentHostError,
     OperationKey,
@@ -27,7 +28,6 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 from base.api_contracts.agent_contract import Harness
-from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 
@@ -39,7 +39,7 @@ from ...host_db import (
     read_all_peer_cursors,
     read_cluster_agent_summaries,
 )
-from ...peer.agent_calls import AgentPeerCalls
+from ...peer.agent_calls import NODE_CALLER, AgentPeerCalls
 from ...peer.host_status import HostStatusPeer
 
 _log = logging.getLogger(__name__)
@@ -313,7 +313,6 @@ async def cluster_get_status(
     alias: int | None,
     read_running: Callable[[UUID], tuple[int, int] | None],
     agent_calls: AgentPeerCalls | None,
-    local_anchor: UUID | None,
     open_db: Callable[[], AbstractContextManager[Connection]],
 ) -> dict[str, object]:
     if host_node == local_node or host_node is None:
@@ -325,10 +324,8 @@ async def cluster_get_status(
             "host": local_node,
             "status": "running" if running is not None else "idling",
         }
-    if agent_calls is not None and local_anchor is not None:
-        res = await agent_calls.call(
-            local_anchor, cluster_uuid, ReadAgentStatus(target=alias or 1), lambda _c, _g: None
-        )
+    if agent_calls is not None:
+        res = await agent_calls.call(NODE_CALLER, cluster_uuid, ReadAgentStatus(target=alias or 1))
         if isinstance(res, AgentStatusRead):
             return {
                 "kind": "cluster",
@@ -358,7 +355,6 @@ async def cluster_get_last_message(
     alias: int | None,
     turns: HostTurnExecutor,
     agent_calls: AgentPeerCalls | None,
-    local_anchor: UUID | None,
 ) -> dict[str, object]:
     if host_node == local_node or host_node is None:
         text = await turns.read_latest_reply(cluster_uuid, authorize=lambda _trust, _state: None)
@@ -369,12 +365,9 @@ async def cluster_get_last_message(
             "host": local_node,
             "text": text,
         }
-    if agent_calls is not None and local_anchor is not None:
+    if agent_calls is not None:
         res = await agent_calls.call(
-            local_anchor,
-            cluster_uuid,
-            ReadAgentLastMessage(target=alias or 1),
-            lambda _c, _g: None,
+            NODE_CALLER, cluster_uuid, ReadAgentLastMessage(target=alias or 1)
         )
         if isinstance(res, AgentLastMessageRead):
             return {
@@ -449,8 +442,6 @@ async def cluster_send_message(
     *,
     writes: HostLocalWrites,
     host_deliver: HostDeliverFn | None = None,
-    delivery: AgentMessageDelivery | None,
-    local_anchor: UUID | None,
     local_node: str,
     cluster_uuid: UUID,
     host_node: str | None = None,
@@ -501,24 +492,6 @@ async def cluster_send_message(
             "agent_uuid": str(cluster_uuid),
             "inbox_id": res.get("inbox_id"),
         }
-    if delivery is not None and local_anchor is not None:
-        queued = await asyncio.to_thread(
-            delivery.enqueue,
-            local_anchor,
-            cluster_uuid,
-            OperationKey(op_key),
-            content,
-            kind="chat",
-        )
-        return {
-            "delivered": True,
-            "queued": queued.receipt is None,
-            "kind": "cluster",
-            "host": target_node,
-            "agent_alias": alias,
-            "agent_uuid": str(cluster_uuid),
-            "inbox_id": None if queued.receipt is None else queued.receipt.inbox_id,
-        }
     raise RuntimeError(
         f"Cannot route message to remote host {target_node}: peer delivery unavailable"
     )
@@ -538,11 +511,9 @@ async def cluster_spawn_agent(
     local_node: str,
     provider_roster: Mapping[UUID, Harness],
     agent_calls: AgentPeerCalls | None,
-    cluster_alias_for: Callable[[UUID], int | None],
     resolve_fork_parent: Callable[[int | str], UUID],
 ) -> dict[str, object]:
     spawner_uuid = _known_spawner(spawner)
-    local_anchor = next(iter(provider_roster), None)
     raw = dict(params)
     fork_from = raw.pop("fork_from", None)
     if isinstance(raw.get("harness"), str):
@@ -567,14 +538,8 @@ async def cluster_spawn_agent(
             "machine": local_node,
             **({"fork_from": fork_from} if fork_from is not None else {}),
         }
-    if agent_calls is not None and local_anchor is not None:
-        alias = await agent_calls.spawn_remote(
-            local_anchor,
-            cluster_alias_for(local_anchor),
-            target_machine,
-            request,
-            lambda _conn, _gen: None,
-        )
+    if agent_calls is not None:
+        alias = await agent_calls.spawn_remote_external(spawner_uuid, target_machine, request)
         child_uuid = await asyncio.to_thread(births.lookup, alias)
         return {
             "alias": alias,
@@ -598,7 +563,6 @@ async def cluster_interrupt_agent(
     read_running: Callable[[UUID], tuple[int, int] | None],
     allocate_op_key: Callable[[], str],
     agent_calls: AgentPeerCalls | None,
-    local_anchor: UUID | None,
     message: str | None,
     operation_key: str | None,
 ) -> dict[str, object]:
@@ -613,7 +577,7 @@ async def cluster_interrupt_agent(
                 req = InboundRequest(
                     cluster_uuid,
                     place.generation,
-                    OriginPrincipal("external:mcp"),
+                    EXTERNAL_MCP_PRINCIPAL,
                     OperationKey(f"ext-interrupt:{digest}"),
                     "chat",
                     message,
@@ -643,17 +607,16 @@ async def cluster_interrupt_agent(
         )
         return {"agent_uuid": str(cluster_uuid), "interrupted": True, "inbox_id": inbox_id}
 
-    if agent_calls is not None and local_anchor is not None:
+    if agent_calls is not None:
         reason = (
             message.strip()
             if message is not None and message.strip()
             else "Interrupted by external MCP agent"
         )
         res = await agent_calls.call(
-            local_anchor,
+            NODE_CALLER,
             cluster_uuid,
             InterruptAgent(target=alias or 1, message=reason, operation_key=operation_key),
-            lambda _conn, _gen: None,
         )
         interrupted = getattr(res, "interrupted", False)
         return {
