@@ -283,7 +283,14 @@ def _fixture_config(workspace: Path, home: Path) -> HostHarnessConfig:
     fixture = Path(__file__).with_name("host_agy_cli.py").read_text(encoding="utf-8")
     _ = executable.write_text(f"#!{sys.executable}\n{fixture}")
     executable.chmod(0o700)
-    return HostHarnessConfig(Harness.ANTIGRAVITY, workspace, {"HOME": str(home)}, executable, home)
+    return HostHarnessConfig(
+        Harness.ANTIGRAVITY,
+        workspace,
+        {"HOME": str(home)},
+        executable,
+        home,
+        meiva_home=home / "meiva-home",
+    )
 
 
 async def _run(

@@ -51,7 +51,14 @@ def config(tmp_path: Path) -> HostHarnessConfig:
         f"#!{sys.executable}\n{script.read_text(encoding='utf-8')}", encoding="utf-8"
     )
     stub.chmod(0o700)
-    return HostHarnessConfig(Harness.CLAUDE_CODE, workspace, {"HOME": str(root)}, stub, home)
+    return HostHarnessConfig(
+        Harness.CLAUDE_CODE,
+        workspace,
+        {"HOME": str(root)},
+        stub,
+        home,
+        meiva_home=root / "meiva-home",
+    )
 
 
 async def _drop(_record: ClaudeHostRecord) -> None:
@@ -290,6 +297,40 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
             "managed": managed,
             "scrubbed": managed,
         }
+
+
+async def test_the_sdk_under_a_launched_harness_resolves_the_host_home(
+    config: HostHarnessConfig,
+) -> None:
+    # The provider's HOME holds a legacy `.meiva`; the SDK must still resolve the host's home.
+    host_home = config.workspace.parent / "host-home"
+    host_home.mkdir()
+    (Path(config.environ["HOME"]) / ".meiva").mkdir()
+    ready = replace(
+        config,
+        meiva_home=host_home,
+        tools=HostToolLaunch(
+            config.provider_home / "fixture.sock", Path(sys.executable), lambda _: nullcontext()
+        ),
+    )
+    result = await _run(ready, "sdk-home", "resolve the sdk home")
+    assert result.status == "completed" and result.session_id is not None, result
+    evidence = prove_host_turn(
+        config.provider_home, config.workspace, result.session_id, "sdk-home"
+    )
+    assert read_host_reply(config.provider_home, config.workspace, evidence) == str(host_home)
+
+
+async def test_sdk_tools_without_a_host_home_are_refused(config: HostHarnessConfig) -> None:
+    ready = replace(
+        config,
+        meiva_home=None,
+        tools=HostToolLaunch(
+            config.provider_home / "fixture.sock", Path(sys.executable), lambda _: nullcontext()
+        ),
+    )
+    with pytest.raises(ValueError, match="requires the host home"):
+        _ = await _run(ready, "no-home", "resolve the sdk home")
 
 
 async def test_resume_verifies_only_new_records_when_history_exceeds_budget(
