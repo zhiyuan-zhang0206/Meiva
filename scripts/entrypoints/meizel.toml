@@ -3,7 +3,7 @@
 "tests" = ["spawn_request.py"]
 
 [roots]
-"agent.py" = { kinds = ["random", "settings"], why = "CLI bootstrap entrypoint: main() composes the gateway access from settings once and draws the fresh UUID4 idempotency key the spawn request carries" }
+"agent.py" = { kinds = ["random", "home"], why = "CLI bootstrap entrypoint: main() resolves the home once and composes the gateway access from its booted environment and draws the fresh UUID4 idempotency key the spawn request carries" }
 
 [purity]
 "." = "strict"

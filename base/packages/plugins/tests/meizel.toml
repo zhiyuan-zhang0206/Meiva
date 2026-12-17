@@ -2,7 +2,6 @@ exports = []
 
 [uses]
 "plugin_boundary.py" = ["plugin_boundary_child.py"]
-"test_flags.py" = ["plugin_boundary.py"]
 "test_load_report.py" = ["plugin_boundary.py"]
 "test_service_config_snapshot.py" = ["plugin_boundary.py", "plugin_boundary_child.py"]
 "test_config_boot_race.py" = ["config_boot_child.py"]

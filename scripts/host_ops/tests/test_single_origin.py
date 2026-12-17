@@ -153,8 +153,8 @@ def test_plan_edits_ports_in_place_and_keeps_everything_else(tmp_path: Path) -> 
     _agents, _host, _web = _install(tmp_path)
     target = _target(tmp_path)
     plan = plan_target(_local_ops(target, tmp_path, tmp_path), target)
-    host = plistlib.loads(plan.host_plist)  # pyright: ignore[reportAny]
-    web = plistlib.loads(plan.web_plist)  # pyright: ignore[reportAny]
+    host = plistlib.loads(plan.host_plist)
+    web = plistlib.loads(plan.web_plist)
     assert host["ProgramArguments"] == [
         "/py",
         "/entry",
@@ -286,7 +286,7 @@ def _run(
 def test_switch_installs_plists_config_and_starts_cloudflared(tmp_path: Path) -> None:
     result, agents, log = _run(tmp_path, healthy=True)
     assert result["ok"] is True
-    host = plistlib.loads((agents / f"{_HOST}.plist").read_bytes())  # pyright: ignore[reportAny]
+    host = plistlib.loads((agents / f"{_HOST}.plist").read_bytes())
     assert host["ProgramArguments"][-2:] == ["--web-upstream-port", "18290"]
     assert (agents / f"{_CF}.plist").is_file()
     config = (tmp_path / "host" / "cloudflared" / "config.yml").read_text()
