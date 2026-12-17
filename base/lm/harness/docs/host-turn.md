@@ -71,9 +71,9 @@ requires reconciliation, and the resident is closed.
 
 A turn the CLI starts by itself, over a finished background task or a fired
 timer, carries no input of ours. The resident proves it from the record and the
-host admits it as a `harness_turn` inbox row from principal `harness` whose
-payload is the proof; the adapter settles that row from the proof without
-delivering anything, so its answer is published once, as a reply-only turn. An
+host records it as one `host_cli_turns` row, outside the inbox and admission;
+its answer is published once and shows on the timeline after the inbox row it
+followed. An
 input is not held while such a turn runs: the resident writes it to the CLI at
 once. If the CLI joins it to its own turn, that turn is the input's turn and is
 not reported again. See

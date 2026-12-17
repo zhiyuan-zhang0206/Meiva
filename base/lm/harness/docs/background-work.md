@@ -38,7 +38,7 @@ Stopping a turn does not close the CLI. The executor offers the stop to the adap
 (`HostTurnExecutor.interrupt`); the resident sends Claude Code's in-band interrupt, a
 `control_request` of subtype `interrupt`, and the turn settles `FAILED(INTERRUPTED)` from the
 CLI's interrupted result. The process, its background Bash and its async sub-agents keep running,
-and their reports still arrive as `harness_turn` rows.
+and their reports still arrive as turns the CLI runs by itself, recorded in `host_cli_turns`.
 
 Every close ends in the adapter's `close()`. The adapter reads
 its CLI's stream in its own read loop for as long as the session lives, idle or not; what

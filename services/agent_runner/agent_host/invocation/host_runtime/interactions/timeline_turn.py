@@ -3,6 +3,7 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import cache
 from sqlite3 import Error as SQLiteError
@@ -15,6 +16,7 @@ from base.agents.messages.quote import host_chat_quote
 from base.agents.upload_delivery.host_attachments import inbound_attachments
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX, browser_send_id
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -30,6 +32,10 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
+)
+from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
+    CliTurn,
+    read_cli_turns,
 )
 
 from ..config import AgentConfig, ManagedBirthFacts
@@ -93,10 +99,103 @@ def _configured_label(config: AgentConfig) -> str | None:
     return None if config.native is None else config.native.label
 
 
+# meiva:note
+# A turn a CLI ran by itself has no inbox row (`settlement/cli_turns.py`); it shows on the live timeline
+# right after the inbox row it was written after. A page of inbox rows takes the CLI turns placed after
+# the rows it covers: after the cursor row up to its last row, through the end of the timeline when it
+# is the last page, so each CLI turn is on one page.
+# meiva:link docs/decisions/2026-12-18-external-cli-owns-its-truth.md
+@dataclass(frozen=True, slots=True)
+class CliTimelineEntry:
+    turn: CliTurn
+    generation: int
+
+
+type TimelineRow = HostTimelineEntry | CliTimelineEntry
+
+
+def with_cli_turns(
+    turns: HostTurnExecutor,
+    agent: UUID,
+    page: Sequence[HostTimelineEntry],
+    *,
+    cursor: int | None,
+    descending: bool,
+    more: bool,
+    authorize: HostScopeCheck | None,
+) -> list[TimelineRow]:
+    ids = [entry.fact.receipt.inbox_id for entry in page]
+    if descending:
+        low = min(ids) if more and ids else 0
+        high = MAX_SEQ if cursor is None else cursor - 1
+    else:
+        low = 0 if not cursor else cursor + 1
+        high = max(ids) if more and ids else MAX_SEQ
+    with turns.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
+        conn,
+        state,
+    ):
+        cli = [
+            CliTimelineEntry(turn, state.placement.generation)
+            for turn in read_cli_turns(conn, low=low, high=high)
+        ]
+    if not cli:
+        return list(page)
+    rows: list[TimelineRow] = [*page, *cli]
+    return sorted(rows, key=_timeline_place, reverse=descending)
+
+
+def _timeline_place(row: TimelineRow) -> tuple[int, int, int]:
+    if isinstance(row, CliTimelineEntry):
+        return row.turn.after_inbox_id, 1, row.turn.publication_id
+    return row.fact.receipt.inbox_id, 0, 0
+
+
+def timeline_cursor(rows: Sequence[TimelineRow], shown: int, *, more: bool) -> int | None:
+    """The cursor after the `shown` rendered rows, or None at the end of the timeline."""
+    if shown == len(rows) and not more:
+        return None
+    facts = [row for row in rows[:shown] if isinstance(row, HostTimelineEntry)]
+    last = rows[shown - 1] if shown else None
+    if isinstance(last, CliTimelineEntry):
+        return last.turn.after_inbox_id + 1
+    return facts[-1].fact.receipt.inbox_id if facts else None
+
+
+async def render_cli_entry(
+    turns: HostTurnExecutor, agent: UUID, item: CliTimelineEntry
+) -> dict[str, object]:
+    turn = item.turn
+    reply: str | None = None
+    resolve = turns.resolve_reply
+    try:
+        reply = None if resolve is None else await resolve(agent, turn.result) or None
+    except (LookupError, ValueError, OSError, RuntimeError) as error:
+        _log.warning("CLI turn reply unavailable for agent %s: %s", agent, type(error).__name__)
+    return {
+        "entry_kind": "cli_turn",
+        "inbox_id": turn.after_inbox_id,
+        "inbox_id_decimal": str(turn.after_inbox_id),
+        "generation": item.generation,
+        "status": "completed",
+        "result": turn.result.model_dump(mode="json"),
+        "publication_id": turn.publication_id,
+        "publication_id_decimal": str(turn.publication_id),
+        "failure_reason": None,
+        "reply": reply,
+        "reply_created_at": turn.created_at,
+        **({"reply_unavailable": True} if reply is None else {}),
+        "input": "",
+        "kind": "cli_turn",
+        "input_source": "other",
+        "input_origin": "cli",
+    }
+
+
 async def render_timeline_entries(
     turns: HostTurnExecutor,
     agent: UUID,
-    items: Sequence[HostTimelineEntry],
+    items: Sequence[TimelineRow],
     operator: OriginPrincipal,
     authorize: HostScopeCheck | None,
     *,
@@ -107,8 +206,12 @@ async def render_timeline_entries(
     size = 0
     cached_lookup = None if sender_lookup is None else cache(sender_lookup)
     for item in items:
-        entry = await render_timeline_entry(
-            turns, agent, item, operator, authorize, sender_lookup=cached_lookup
+        entry = (
+            await render_cli_entry(turns, agent, item)
+            if isinstance(item, CliTimelineEntry)
+            else await render_timeline_entry(
+                turns, agent, item, operator, authorize, sender_lookup=cached_lookup
+            )
         )
         if bounded:
             size += len(json.dumps(entry).encode()) + 2

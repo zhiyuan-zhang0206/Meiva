@@ -108,25 +108,26 @@ Every host turn of a Claude agent runs in the agent's one resident CLI (`HostCla
 `HostResidents` in `external/host_residents.py`). The turn settles and the process stays,
 so the work above keeps running and its reports arrive in the same process:
 
-- **Reports.** The CLI's own turn over a finished task or a fired timer (above) is a host turn like
-  any other. Once it closes, the resident proves it from the record (`prove_harness_turn` in
-  `provider/claude_record.py`): the rows after the floor captured when the previous turn settled,
-  up to the last row of the first main-chain message that ends a turn (the CLI writes a row per
-  content block, so a thinking block and the answer text are separate rows of one message), with
-  no input the host delivered among them.
-  The proof is written to the agent's inbox as a `harness_turn` row from principal `harness`, with
-  empty content and the proof as its payload. The row is admitted in order like any input but is
-  never delivered to the model: the adapter settles it from the proof
-  (`harness_turn_result` in `external/host_record.py`), so the answer appears once, as a reply-only
-  turn. A notification the CLI did not answer writes nothing. The operation key is the session id
-  and the record offset, so a retried write is a duplicate, not a second turn.
+- **Reports.** The CLI's own turn over a finished task or a fired timer (above) carries no input of
+  ours. When the CLI reports a turn result, the resident folds the record ledger over the rows the
+  CLI wrote since the process opened (`prove_cli_turns` in `provider/claude_record.py`) and proves
+  every closed, input-less turn it started by itself and has not reported yet: the rows from the
+  turn's opening row (its `promptId`) to the last row of the message that ends it. A turn read
+  late, after the next input already ran, is still proved on its own.
+  The host records each proof as one immutable `host_cli_turns` row
+  (`settlement/cli_turns.py`), keyed by the session and the CLI's `promptId`, so a repeated report
+  is a duplicate, not a second turn. It never passes the inbox or admission. A turn with a visible
+  answer appends a publication (`cli_turn_result` in `external/host_record.py`): the answer lights
+  unread, counts as the agent's last message and shows on the timeline right after the inbox row
+  that was the latest host turn when it was recorded. A notification the CLI did not answer
+  publishes nothing.
 - **Inputs.** A foreground input for the same agent generation, session and CLI shape is written to
   the resident at once, also while the CLI runs a turn of its own: the CLI owns its queue
   ([decision 2026-12-18](../../../../../docs/decisions/2026-12-18-external-cli-owns-its-truth.md),
   rule 3). If the CLI runs the input as its next turn, the input is proved from the record floor
   captured before the delivery. If the CLI joins it to its own turn at a tool boundary (a
   `queued_command` attachment naming the input's uuid), that turn answers the input: the turn is
-  not reported as a `harness_turn`, and the input is proved from the floor held before the turn
+  not reported on its own, and the input is proved from the floor held before the turn
   (`prove_absorbed_turn`), where the record ledger must show the CLI's own turn consuming exactly
   this input and completing. A resident that cannot take the input is closed and the input starts a
   fresh process on the same session.

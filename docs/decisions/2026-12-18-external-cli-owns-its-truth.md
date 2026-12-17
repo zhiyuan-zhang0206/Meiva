@@ -181,6 +181,11 @@ it only as a `queued_command` attachment.
   yet claimed; the cursor would then pass that chat and it would never run. Admission through the
   inbox keeps that order correct. Re-plumbing the cursor first would build a mechanism that the
   projected timeline then deletes, so `harness_turn` goes in the same change as the timeline.
+- Step 5 replaced the projection with one immutable `host_cli_turns` row per closed, input-less
+  CLI turn (decided 2026-12-18). The row never passes the inbox, so it cannot move the admission
+  cursor; it is placed on the timeline after the inbox id of the latest host turn when it was
+  recorded. Unread, the last message and the read bound follow the `agent_publications`
+  sequence. Old `harness_turn` rows stay in `host_inbox` and are hidden from the timeline.
 - Existing quarantined external turns settle from the record, so `meiva agents settle` stops being
   needed for them.
 - The record format is an internal, unpublished CLI interface. The defence is version pinning plus

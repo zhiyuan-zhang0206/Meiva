@@ -16,7 +16,6 @@ from services.agent_runner.agent_host.invocation.provider.agy_record import (
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     ClaudeHostRecord,
     consumed_claude_inputs,
-    harness_turn_id,
     prove_absorbed_turn,
     prove_host_turn,
     read_host_reply,
@@ -128,14 +127,12 @@ def consumed_record_inputs(
         return None
 
 
-def harness_turn_result(config: HostHarnessConfig, evidence_json: str) -> HostTurnResult:
-    """Settle a turn the Claude CLI ran by itself from the record proof the resident wrote."""
-    if config.harness is not Harness.CLAUDE_CODE:
-        raise ValueError("A turn of the CLI's own requires a Claude Code agent")
-    claude = ClaudeHostRecord.model_validate_json(evidence_json)
-    if claude.origin != "harness" or claude.turn_id != harness_turn_id(
-        claude.session_id, claude.start
-    ):
+def cli_turn_result(config: HostHarnessConfig, claude: ClaudeHostRecord) -> HostTurnResult:
+    """The result of a turn the Claude CLI ran by itself, from its record proof.
+
+    It carries a reply reference only when the turn's answer has a public part.
+    """
+    if claude.origin != "harness" or claude.input_keys:
         raise ValueError("The record does not describe a turn of the CLI's own")
     body = public_reply_blocks(
         (read_host_reply(config.provider_home, config.workspace, claude),),

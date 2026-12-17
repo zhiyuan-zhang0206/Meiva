@@ -10,6 +10,7 @@ from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_receive
 from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    LEGACY_HARNESS_TURN_KIND,
     HostTurnFailure,
     HostTurnRecord,
     HostTurnResult,
@@ -353,10 +354,6 @@ def _with_cancel_request(conn: Connection, record: HostTurnRecord) -> HostTurnRe
         ).fetchone
     )
     return replace(record, cancel_requested=found == (1,))
-
-
-def read_by_publication(conn: Connection, key: bytes) -> HostTurnRecord | None:
-    return _read(conn, "WHERE publication_key = ?", (key,))
 
 
 def latest_turn(conn: Connection) -> HostTurnRecord | None:
@@ -769,6 +766,8 @@ def timeline_entries(
     timings = read_turn_timings(conn, tuple(fact.receipt.inbox_id for fact in facts))
     entries: list[HostTimelineEntry] = []
     for turn, fact in claimed:
+        if turn is None and fact.kind == LEGACY_HARNESS_TURN_KIND:
+            continue
         inbox_id = fact.receipt.inbox_id
         fg_id = None if turn is None else steered.get(inbox_id)
         work = _entry_work_steps(inbox_id, fg_id, steps, orphan_carriers)
