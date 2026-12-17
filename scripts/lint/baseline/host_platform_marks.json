@@ -2,6 +2,6 @@
   "Host.system()": 3,
   "is_linux()": 1,
   "platform default": 3,
-  "shutil.which(...)": 18,
+  "shutil.which(...)": 16,
   "sys.platform": 15
 }
