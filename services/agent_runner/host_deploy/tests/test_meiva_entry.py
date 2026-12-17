@@ -55,3 +55,18 @@ def test_writing_the_entry_is_idempotent_and_executable(tmp_path: Path) -> None:
     script = write_release_entry(release)
     assert write_release_entry(release) == script
     assert os.access(script, os.X_OK)
+
+
+def test_the_launcher_leaves_the_callers_working_directory_alone(tmp_path: Path) -> None:
+    host, user, work = tmp_path / "host", tmp_path / "user", tmp_path / "elsewhere"
+    release = _release(host, "rel-a", "unused")
+    (release / "cli" / "main.py").write_text(
+        "import os\n\ndef entry():\n    print(os.getcwd())\n    return 0\n"
+    )
+    work.mkdir()
+    atomic_symlink(host / "current", release)
+    link = point_path_entry(user, host / "current")
+    out = subprocess.run(  # noqa: S603
+        [str(link)], capture_output=True, text=True, check=True, cwd=work
+    ).stdout.strip()
+    assert Path(out).resolve() == work.resolve()
