@@ -1091,7 +1091,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     needs: [classify]
-    if: ${{ github.event_name != 'pull_request' && needs.classify.result == 'success' }}
+    if: ${{ needs.classify.result == 'success' && (github.event_name != 'pull_request' || needs.classify.outputs.backend == 'true') }}
     permissions:
       contents: read
       pull-requests: read
