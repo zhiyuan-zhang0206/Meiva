@@ -6,9 +6,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from base.clock import SYSTEM_TIMERS, Clock
-from base.clock.configuration import clock_config_from_boot
+from base.clock.configuration import clock_config_from_general
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
+from base.config.domains.general import GeneralSettings
+from base.config.domains.observability.settings import ObservabilitySettings
+from base.host.env.boot_actions import boot_process_environment
 from base.log import logger
 from base.telemetry import DrainStatus, EventPipeline, build_pipeline
 
@@ -44,15 +46,22 @@ def drain_event_pipeline(process: str, pipeline: EventPipeline) -> Generator[Eve
 
 @contextmanager
 def owned_event_pipeline(process: str, *, home: Path) -> Generator[EventPipeline]:
-    """Own the sampler's actual writer; a scheduled caller supplies its existing producer."""
-    config = ConfigBoot()
-    machine = ConfiguredMachineIdentity(config)
+    """Own the sampler's actual writer; a scheduled caller supplies its existing producer.
+
+    The standalone sampler owns its process, so the writer's values come from the environment it
+    boots for `home`."""
+    env = boot_process_environment(home)
+    general = GeneralSettings.from_environment(env)
+    observability = ObservabilitySettings.from_environment(env)
     pipeline = build_pipeline(
-        machine=machine,
+        machine=ConfiguredMachineIdentity(general),
         home=home,
-        now=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS).now,
-        otlp_enabled=lambda: config.view.observability.telemetry_otlp_enabled,
-        otlp_endpoint=lambda: config.view.observability.telemetry_otlp_endpoint,
+        now=Clock(
+            clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env),
+            timers=SYSTEM_TIMERS,
+        ).now,
+        otlp_enabled=lambda: observability.telemetry_otlp_enabled,
+        otlp_endpoint=lambda: observability.telemetry_otlp_endpoint,
         rng=_new_rng(),
     )
     with drain_event_pipeline(process, pipeline):
