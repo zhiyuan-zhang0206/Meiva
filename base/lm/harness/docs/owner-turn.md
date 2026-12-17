@@ -163,7 +163,9 @@ one-time option while the provider process holds the current local claim.
 
 The actual MCP call has an empty argument object and the approved root session.
 The existing owner SDK socket checks the caller's kernel identity and live
-provider ancestry. Each configured tool gets one read per claim. The SDK reads
+provider ancestry. Each configured tool gets one read per input: the resident
+process keeps its SDK registration across inputs, and each new input renews
+its read grants. The SDK reads
 a regular file through the configured relative path without following symlinks.
 It returns up to 4096 bytes of UTF-8 only when the bytes match the configured
 digest. Newly claimed turns obtain their own grants, including after a cold
@@ -235,8 +237,8 @@ When the Node enables its Owner SDK, the current Agent can call
 execution process. External providers use their shell tool and
 `"$MEIVA_PYTHON"` for CodeAct. Antigravity receives the instruction within its
 foreground prompt, so the input journal and transcript proof cover the same
-bytes. The Owner authenticates the process and checks its generation and
-running claim inside the write transaction. The SDK profile may disable
+bytes. The Owner authenticates the process and checks inside the write
+transaction that it is still registered for the Agent's current generation. The SDK profile may disable
 either operation. Use a stable operation key to retry an ask after an
 uncertain result.
 

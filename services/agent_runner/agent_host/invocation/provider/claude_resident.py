@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from contextlib import ExitStack, suppress
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -28,8 +28,9 @@ from .foreground import (
     ObservedHostTurn,
     ProviderChatSteering,
 )
-from .host_turn import HostToolLaunch, interrupt_provider_turn, queued_events
+from .host_turn import interrupt_provider_turn, queued_events
 from .reply_stream import ProviderReplyDrafts
+from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
 from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/owner-turn.md
@@ -69,12 +70,14 @@ class HostClaudeResident:
         generation: int,
         provider_home: Path,
         workspace: Path,
+        registration: ProcessSDKRegistration,
         report: ReportBackground,
         retire: Callable[[HostClaudeResident], Awaitable[None]],
         max_seconds: float,
     ) -> None:
         self._session, self.session_id, self.generation = session, session_id, generation
         self._home, self._workspace = provider_home, workspace
+        self._registration = registration
         self._report, self._retire, self._max_seconds = report, retire, max_seconds
         self._wanted: asyncio.Queue[BridgeEvent] | None = None
         self._own_turns: dict[str, TurnStarted] = {}
@@ -185,25 +188,22 @@ class HostClaudeResident:
     ) -> HostHarnessOutcome:
         observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
         submitted = False
-        registrations = ExitStack()
 
         def prepare(entry: HarnessInput) -> HarnessInput:
             nonlocal submitted
-            if tools is not None:
-                registrations.enter_context(tools.register(self._session.cli_pid))
+            self._registration.follow(tools, self._session.cli_pid)
             submitted = True
             return entry
 
         try:
-            with registrations:
-                await self._session.deliver((prepare(input),))
-                return await observed.wait(
-                    self._session,
-                    input.key,
-                    self.session_id,
-                    events=queued_events(events),
-                    observe_claude_rate_limit=observe_claude_rate_limit,
-                )
+            await self._session.deliver((prepare(input),))
+            return await observed.wait(
+                self._session,
+                input.key,
+                self.session_id,
+                events=queued_events(events),
+                observe_claude_rate_limit=observe_claude_rate_limit,
+            )
         except asyncio.CancelledError:
             if submitted:
                 await interrupt_provider_turn(self._session, observed.turn_id)
@@ -217,7 +217,10 @@ class HostClaudeResident:
     async def close(self) -> bool:
         """Stop the CLI and its background work; True when the process tree is confirmed gone."""
         self._closing = True
-        await self._session.close()
+        try:
+            await self._session.close()
+        finally:
+            self._registration.close()
         return self._session.close_isolated is True
 
     def schedule_work(self) -> tuple[BackgroundItem, ...]:

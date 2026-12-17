@@ -38,8 +38,8 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
-    HostToolLaunch,
 )
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
 from ..config import AgentConfig, NodeConfig, StrictJSON
 from ..peer.operator_activity import WorkerIdentity

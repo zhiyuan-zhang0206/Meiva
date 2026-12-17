@@ -1,12 +1,9 @@
 import asyncio
-import os
-import stat
-from collections.abc import AsyncGenerator, Callable, Generator, Mapping
-from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from sqlite3 import Connection, Error
-from tempfile import TemporaryDirectory
 from uuid import UUID
 
 import psutil
@@ -69,7 +66,6 @@ from base.daemon.schedules.sqlite_store import read_occurrence
 from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess
 from base.native_process.root_control.client import RootClientError, UnixPeerSocket, peer_pid
-from base.paths import run_dir
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
@@ -79,8 +75,8 @@ from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace impo
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
-    HostToolLaunch,
 )
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
 from .birth import ManagedBirthService
 from .interactions.external_mcp_bridge import HostExternalMcpBridge
@@ -173,13 +169,15 @@ class HostSDKServer:
 
     @contextmanager
     def _birth_scope(self, launch: LaunchSession, peer: OwnedProcess) -> Generator[None]:
-        agent = launch.turn.inbound.receipt.agent
-        with self._writes.local_turn_transaction(agent, write=False) as (conn, state):
+        with self._writes.local_turn_transaction(launch.agent, write=False) as (conn, state):
             if self._authenticate(peer) is not launch or not state.writable:
                 raise UnverifiedCallerError("Managed birth requires its live caller")
-            launch.require_claim(conn, state.placement.generation)
+            self._require_registered(launch, conn, state.placement.generation)
             yield
 
+    # meiva:note
+    # The launch's `register` is bound to the agent and the generation of `turn`, not to the turn:
+    # a provider enters it once, when its process opens, and leaves it when the process closes.
     def tools(self, turn: HostTurnInput, config: HostHarnessConfig) -> HostToolLaunch:
         disabled = config.sdk_disable
         reads = {
@@ -193,6 +191,9 @@ class HostSDKServer:
         may_close = self._questions is not None and sdk_allowed(disabled, "ui.close_question")
         may_set_steps = self._steps is not None and sdk_allowed(disabled, "ui.set_steps")
         births, parent = self._births, turn.inbound.receipt.agent
+        register = partial(
+            self._register, parent, turn.generation, config.workspace, reads, disabled=disabled
+        )
         may_spawn = (
             births is not None
             and sdk_allowed(disabled, "agents.spawn")
@@ -201,7 +202,8 @@ class HostSDKServer:
         return HostToolLaunch(
             self.path,
             self.interpreter,
-            partial(self._register, turn, config.workspace, reads, disabled=disabled),
+            register,
+            partial(self._renew_grants, reads),
             workspace_read_scopes(self.interpreter, self.path, reads, self._approve_workspace_read),
             may_spawn=may_spawn,
             may_identify=may_identify,
@@ -227,7 +229,8 @@ class HostSDKServer:
     def register_native_child(
         self, turn: HostTurnInput, workspace: Path, pid: int, *, disabled: tuple[str, ...] = ()
     ) -> Generator[None]:
-        with self._register(turn, workspace, {}, pid, disabled=disabled):
+        agent = turn.inbound.receipt.agent
+        with self._register(agent, turn.generation, workspace, {}, pid, disabled=disabled):
             yield
 
     def has_schedule_read(self, owner: str | UUID, slot: OccurrenceKey) -> bool:
@@ -236,15 +239,18 @@ class HostSDKServer:
     @contextmanager
     def _register(
         self,
-        turn: HostTurnInput,
+        agent: UUID,
+        generation: int,
         workspace: Path,
-        reads: Mapping[str, WorkspaceReadPermit],
+        reads: dict[str, WorkspaceReadPermit],
         cli_pid: int | None,
         *,
         disabled: tuple[str, ...],
     ) -> Generator[None]:
         provider = self._child_identity(cli_pid)
-        self._launched[provider.pid] = LaunchSession(provider, turn, workspace, reads, disabled)
+        self._launched[provider.pid] = LaunchSession(
+            provider, agent, generation, workspace, reads, disabled
+        )
         try:
             yield
         finally:
@@ -252,6 +258,17 @@ class HostSDKServer:
             for permit in reads.values():
                 if permit.session is not None:
                     permit.used = True
+
+    def _renew_grants(self, reads: dict[str, WorkspaceReadPermit], pid: int | None) -> None:
+        """Give a still-registered process the read grants of its next input, one read per claim."""
+        launch = None if pid is None else self._launched.get(pid)
+        if not isinstance(launch, LaunchSession) or launch.workspace_reads is reads:
+            return
+        for permit in launch.workspace_reads.values():
+            if permit.session is not None:
+                permit.used = True
+        launch.workspace_reads.clear()
+        launch.workspace_reads.update(reads)
 
     def _approve_workspace_read(self, name: str, pid: int, session: str) -> bool:
         launch = self._launched.get(pid)
@@ -368,7 +385,7 @@ class HostSDKServer:
             OperationKey(request.operation_key),
             request.content,
             kind="chat",
-            authorize_source=launch.require_claim,
+            authorize_source=partial(self._require_registered, launch),
         )
         return SendAccepted()
 
@@ -383,7 +400,7 @@ class HostSDKServer:
             return HostSDKRefusal(reason="unauthorized")
         if isinstance(request, (ReserveScheduleCall, SendFromSchedule)):
             return HostSDKRefusal(reason="unauthorized")
-        agent = launch.turn.inbound.receipt.agent
+        agent = launch.agent
         if isinstance(request, (AskUser, CloseUserQuestion)):
             return self._question_action(launch, peer, request)
         if isinstance(request, SetSteps):
@@ -408,7 +425,7 @@ class HostSDKServer:
         def authorize(conn: Connection, generation: int) -> None:
             if self._authenticate(peer) is not launch:
                 raise UnverifiedCallerError(message)
-            launch.require_claim(conn, generation)
+            self._require_registered(launch, conn, generation)
 
         return authorize
 
@@ -420,7 +437,7 @@ class HostSDKServer:
         if questions is None or not sdk_allowed(launch.disabled, sdk_name):
             return HostSDKRefusal(reason="unauthorized")
         authorize = self._claim_authorizer(launch, peer, "Questions require their live SDK caller")
-        agent = launch.turn.inbound.receipt.agent
+        agent = launch.agent
         if isinstance(request, AskUser):
             asked = questions.ask(
                 agent, request.body, OperationKey(request.operation_key), authorize
@@ -444,7 +461,7 @@ class HostSDKServer:
                 raise UnverifiedCallerError("Shell operations require their live SDK caller")
             self._require_active(launch)
 
-        agent = launch.turn.inbound.receipt.agent
+        agent = launch.agent
         if isinstance(request, AllocateShellSession):
             return shells.allocate(
                 agent,
@@ -543,7 +560,7 @@ class HostSDKServer:
             return HostSDKRefusal(reason="unauthorized")
         if not sdk_allowed(launch.disabled, "agents.spawn"):
             return HostSDKRefusal(reason="unauthorized")
-        parent = launch.turn.inbound.receipt.agent
+        parent = launch.agent
         target = births.resolve_machine(request.machine)
         scope = partial(self._birth_scope, launch, peer)
         if target == self._writes.node.local_node:
@@ -558,7 +575,7 @@ class HostSDKServer:
 
         parent_alias = await asyncio.to_thread(authorize_local)
         alias = await self._peer_calls.spawn_remote(
-            parent, parent_alias, target, request, launch.require_claim
+            parent, parent_alias, target, request, partial(self._require_registered, launch)
         )
         return SpawnAccepted(alias=alias)
 
@@ -592,7 +609,7 @@ class HostSDKServer:
         if self._peer_calls is None:
             return HostSDKRefusal(reason="unavailable")
         result = await self._peer_calls.call(
-            launch.turn.inbound.receipt.agent, target, request, launch.require_claim
+            launch.agent, target, request, partial(self._require_registered, launch)
         )
         if not isinstance(request, InterruptAgent):
             await asyncio.to_thread(self._require_active, launch)
@@ -667,11 +684,19 @@ class HostSDKServer:
         return SendAccepted()
 
     def _require_active(self, launch: LaunchSession) -> None:
-        agent = launch.turn.inbound.receipt.agent
-        with self._writes.local_turn_transaction(agent, write=False) as (conn, state):
+        with self._writes.local_turn_transaction(launch.agent, write=False) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("Provider tools require the active local owner")
-            launch.require_claim(conn, state.placement.generation)
+            self._require_registered(launch, conn, state.placement.generation)
+
+    def _require_registered(
+        self, launch: LaunchSession, _conn: Connection, generation: int
+    ) -> None:
+        """Admit a caller whose process is still registered for the host's current generation."""
+        if self._launched.get(launch.process.pid) is not launch:
+            raise UnverifiedCallerError("Provider process no longer has a live SDK registration")
+        if generation != launch.generation:
+            raise NotCurrentHostError("Provider tool belongs to a superseded owner")
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
@@ -757,42 +782,5 @@ class HostSDKServer:
             and isinstance(launch, LaunchSession)
             and self._question_changed is not None
         ):
-            self._question_changed(launch.turn.inbound.receipt.agent, launch.turn.generation)
+            self._question_changed(launch.agent, launch.generation)
         return result
-
-
-def host_sdk_socket_path(home: Path, lifetime: AsyncExitStack) -> Path:
-    path = run_dir(home) / "owner-sdk.sock"
-    if len(os.fsencode(path)) < 104:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        return path
-    directory = lifetime.enter_context(TemporaryDirectory(prefix="meiva-owner-sdk.", dir="/tmp"))
-    return Path(directory).resolve() / path.name
-
-
-@asynccontextmanager
-async def serve_host_sdk(sdk: HostSDKServer, *, euid: int) -> AsyncGenerator[HostSDKServer]:
-    path = sdk.path
-    if path.parent.resolve() != path.parent or len(os.fsencode(path)) >= 104:
-        raise ValueError("Owner SDK socket requires a short canonical Node run directory")
-    try:
-        existing = path.lstat()
-    except FileNotFoundError:
-        existing = None
-    if existing is not None:
-        if not stat.S_ISSOCK(existing.st_mode) or existing.st_uid != euid:
-            raise ValueError("Owner SDK socket path already names an unrelated file")
-        path.unlink()
-    server = await asyncio.start_unix_server(
-        sdk.handle, path, start_serving=False, limit=HOST_SDK_FRAME_LIMIT
-    )
-    identity = path.lstat()
-    try:
-        async with server:
-            path.chmod(0o600)
-            await server.start_serving()
-            yield sdk
-    finally:
-        with suppress(FileNotFoundError):
-            if os.path.samestat(identity, path.lstat()):
-                path.unlink()

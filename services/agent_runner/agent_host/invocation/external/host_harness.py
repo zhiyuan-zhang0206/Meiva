@@ -73,7 +73,6 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostAgyResident,
     HostHarnessConfig,
     HostHarnessOutcome,
-    HostToolLaunch,
     ProviderChatSteering,
     run_host_turn,
 )
@@ -81,6 +80,7 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     ProviderReplyDrafts,
     VisibleDraft,
 )
+from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 from .host_agy_background import HostAgyBackground

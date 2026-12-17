@@ -4,12 +4,10 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import count
 from pathlib import Path
-from sqlite3 import Connection
 from threading import Lock
 from typing import Literal, Protocol
 from uuid import UUID
 
-from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.incarnation.host_sdk import (
     AgentDirectoryRead,
     HostSDKRead,
@@ -19,8 +17,6 @@ from base.agents.incarnation.host_sdk import (
 )
 from base.daemon.schedules.occurrence import OccurrenceKey
 from base.native_process.ownership import OwnedProcess
-from services.agent_runner.agent_host.invocation.host_turn_claims import require_running_claim
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
 from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
     PinnedWorkspaceRead,
 )
@@ -50,20 +46,22 @@ class ScheduleClusterDirectory(Protocol):
     async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead: ...
 
 
+# meiva:note
+# The SDK registration of one provider process (a Claude Code or Codex CLI, an Antigravity
+# transport, a native execute_code child). It names the agent and the host generation the process
+# was opened for, not a host turn: the process answers turns the CLI starts by itself and runs
+# background sub-agents and shells after the turn that opened it settled, and all of them may call
+# `meiva.*`. A call is admitted while the agent is writable on this host at `generation` and the
+# caller descends from `process`. Stopping an agent interrupts or closes the process; the SDK does
+# not refuse a stopped turn's callers.
 @dataclass(frozen=True, slots=True)
 class LaunchSession:
     process: OwnedProcess
-    turn: HostTurnInput
+    agent: UUID
+    generation: int
     workspace: Path
-    workspace_reads: Mapping[str, WorkspaceReadPermit]
+    workspace_reads: dict[str, WorkspaceReadPermit]
     disabled: tuple[str, ...]
-
-    def require_claim(self, conn: Connection, generation: int) -> None:
-        if generation != self.turn.generation:
-            raise NotCurrentHostError("Provider tool belongs to a superseded owner")
-        claim = require_running_claim(conn, self.turn)
-        if claim.cancel_requested:
-            raise UnverifiedCallerError("Provider turn has a stop request")
 
 
 @dataclass(frozen=True, slots=True)

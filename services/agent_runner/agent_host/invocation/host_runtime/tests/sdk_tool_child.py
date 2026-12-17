@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 from pathlib import Path
 from uuid import UUID
@@ -72,4 +73,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--as-child":
+        # Stands in for a provider CLI that runs the caller as its background sub-agent or shell.
+        nested = [sys.executable, "-I", __file__, sys.argv[2], sys.argv[3]]
+        raise SystemExit(subprocess.run(nested, check=False).returncode)  # noqa: S603 — own script
     main()
