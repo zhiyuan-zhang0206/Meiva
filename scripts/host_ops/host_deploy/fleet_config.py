@@ -369,11 +369,7 @@ def load_peer_controller(controller_home: Path, *, owner_uid: int) -> PeerContro
         raise ValueError(f"Controller node config at {resolved_home} has no 'peer' section")
     key_bytes = cfg.peer.read_enrolled_key(home=resolved_home, owner_uid=owner_uid)
     signer = Ed25519PrivateKey.from_private_bytes(key_bytes)
-    bearer_token = (
-        None
-        if cfg.peer.cluster_token_file is None
-        else read_local_token(cfg.peer.cluster_token_file, home=resolved_home)
-    )
+    bearer_token = read_local_token(cfg.peer.cluster_token_file, home=resolved_home)
     return PeerControllerConfig(
         node=cfg.node,
         cluster=cfg.cluster,

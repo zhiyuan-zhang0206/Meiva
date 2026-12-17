@@ -31,10 +31,10 @@ A Node installation can serve the original Chat homepage with `MEIVA_NODE_CHAT=1
 and the same-origin `MEIVA_NODE_GATEWAY_URL` rewrite. The existing sign-in form
 accepts the local Node access token in the password field. The username can
 remain blank. The token stays in memory.
-The original sidebar and composer open current-host conversations using
-their approved live operator grants. Links can select a current UUID or a
-verified legacy number in `/?agent_id=`. Each live request carries the grant's
-generation and sends through its authorized host. Empty rosters and empty live
+The original sidebar and composer open conversations on any cluster host using
+the live roster row (called a grant in the client code) that host reports. Links
+can select a current UUID or a verified legacy number in `/?agent_id=`. Each live
+request carries the row's generation and the gateway relays it to the hosting Node. Empty rosters and empty live
 timelines work without an archive.
 
 A Host can include earlier completed messages at the end of its normal

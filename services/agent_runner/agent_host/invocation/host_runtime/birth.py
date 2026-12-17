@@ -13,11 +13,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Annotated, Literal
 from uuid import UUID
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from pydantic import Field
 
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -48,14 +46,14 @@ from base.cluster.authority.peer_contract.wire import (
     decode_placement_link,
 )
 from base.db.sqlite.write import read_transaction, write_transaction
-from base.host.atomic_io import fsync_parent, write_text_atomic
+from base.host.atomic_io import fsync_parent
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
 from .config import (
     AgentConfig,
     ChatBirthConfig,
-    HexKey,
     ManagedBirthFacts,
     NodeConfig,
     RouteConfig,
@@ -66,39 +64,20 @@ from .config import (
     require_directory,
     require_external_directory,
 )
+from .host_registry import (
+    BirthIntent,
+    BirthReservation,
+    BirthWorkspace,
+    HostRegistry,
+    managed_birth_scope,
+)
 from .provider_settings import (
     build_local_birth_profiles,
     resolve_target_machine,
     select_birth_profile,
 )
 from .provision import require_membership_prefix, verify_configured_membership
-
-
-class BirthWorkspace(StrictJSON):
-    path: Path
-    device: int
-    inode: int
-
-
-class BirthIntent(StrictJSON):
-    cluster: str
-    node: str
-    config: Path
-    workspace_root: Path
-    operation_key: str
-    model: Annotated[str, Field(min_length=1)] | None
-    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] | None = None
-    managed: ManagedBirthFacts | None = None
-    prompt: str | None = None
-    profile_sha256: HexKey | None = None
-    reasoning_effort: str | None = None
-
-
-class BirthReservation(StrictJSON):
-    intent: BirthIntent
-    agent: UUID
-    workspace: BirthWorkspace | None = None
-    placement: SignedDocument | None = None
+from .registry_import import import_legacy_registry
 
 
 class BirthReceipt(StrictJSON):
@@ -124,33 +103,48 @@ def configure_birth(
     request: BirthRequest,
     *,
     allocate_agent: Callable[[], UUID],
-    write_json: Callable[[Path, str], None],
+    registry: HostRegistry,
     owner_uid: int | None = None,
 ) -> BirthReceipt:
     home = require_directory(request.home)
     lock = HeldInstanceLock(home)
     try:
-        return _configure_birth(
-            request, lock.claim_host_home(), allocate_agent, write_json, owner_uid=owner_uid
+        locked = lock.claim_host_home()
+        if registry.home != locked:
+            raise ValueError("birth registry must belong to the locked home")
+        _ = import_legacy_registry(registry, request.config)
+        config = read_config(request.config, home=locked)
+        agent = _configure_birth(
+            request,
+            config,
+            request.config.resolve(strict=True),
+            allocate_agent,
+            registry,
+            owner_uid=owner_uid,
         )
     finally:
         lock.close()
+    return BirthReceipt(
+        workspace=agent.workspace,
+        route=RouteConfig(agent=agent.agent, placement=agent.placement),
+    )
 
 
 def _configure_birth(
     request: BirthRequest,
-    home: Path,
+    config: NodeConfig,
+    scope: Path,
     allocate_agent: Callable[[], UUID],
-    write_json: Callable[[Path, str], None],
+    registry: HostRegistry,
     *,
     owner_uid: int | None,
-) -> BirthReceipt:
-    config = read_config(request.config, home=home)
+) -> AgentConfig:
+    home = registry.home
     workspace_root = require_external_directory(request.workspace_root, home=home)
     creation = BirthIntent(
         cluster=config.cluster,
         node=config.node,
-        config=request.config.resolve(strict=True),
+        config=scope,
         workspace_root=workspace_root,
         operation_key=request.operation_key.value,
         model=request.model,
@@ -160,25 +154,19 @@ def _configure_birth(
         reasoning_effort=request.reasoning_effort,
     )
     signer = _enrolled_signer(config, request.key_file, home=home, owner_uid=owner_uid)
-    journal = _journal_path(home, request.operation_key)
-    intent = _reserve_identity(journal, creation, allocate_agent, write_json)
-    reservation = _reserve_workspace(journal, intent, signer, write_json)
+    receipt = body_digest(request.operation_key.value.encode())
+    intent = _reserve_identity(registry, receipt, creation, allocate_agent)
+    reservation = _reserve_workspace(registry, receipt, intent, signer)
     agent = _new_agent(reservation, request.profile)
-    profiles = [entry for entry in config.agents if entry.agent == agent.agent]
-    if profiles and profiles != [agent]:
+    existing = registry.entry(agent.agent)
+    if existing is not None and existing[1] != agent:
         raise ValueError("birth identity is already configured with different settings")
-    if not profiles:
+    if existing is None:
         document = agent.placement[0]
         if signer.sign(document.payload.encode()).hex() != document.signature:
             raise PeerContractError("the reserved birth proof no longer uses the enrolled key")
-        updated = NodeConfig.model_validate(
-            {**config.model_dump(exclude_unset=True), "agents": [*config.agents, agent]}
-        )
-        write_json(creation.config, updated.model_dump_json(indent=2, exclude_unset=True) + "\n")
-    return BirthReceipt(
-        workspace=agent.workspace,
-        route=RouteConfig(agent=agent.agent, placement=agent.placement),
-    )
+        registry.register(agent, "configured" if request.managed is None else "managed")
+    return agent
 
 
 def _enrolled_signer(
@@ -195,7 +183,13 @@ def _enrolled_signer(
         raise ValueError("node membership database must belong to the locked home")
     if database.is_file():
         with read_transaction(database, timeout_s=5) as conn:
-            _ = require_membership_prefix(log.read(conn), documents)
+            committed = object_of(
+                conn.execute(
+                    "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'membership_log'"
+                ).fetchone
+            )
+            if committed is not None:
+                _ = require_membership_prefix(log.read(conn), documents)
     peer = config.peer
     if peer is not None and peer.node_key_home is not None and key_file == peer.node_key_file:
         if owner_uid is None:
@@ -209,24 +203,14 @@ def _enrolled_signer(
     return signer
 
 
-def _journal_path(home: Path, key: OperationKey) -> Path:
-    path = home / "state" / "births" / (body_digest(key.value.encode()) + ".json")
-    if path.resolve() != path:
-        raise ValueError("birth reservation must belong to the locked home")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fsync_parent(path.parent)
-    fsync_parent(path.parent.parent)
-    return path
-
-
 def _reserve_identity(
-    journal: Path,
+    registry: HostRegistry,
+    receipt: str,
     expected: BirthIntent,
     allocate: Callable[[], UUID],
-    write_json: Callable[[Path, str], None],
 ) -> BirthReservation:
-    if journal.exists():
-        reservation = BirthReservation.model_validate_json(journal.read_bytes())
+    reservation = registry.reservation(receipt)
+    if reservation is not None:
         if reservation.intent != expected:
             raise OperationKeyConflictError(
                 "birth operation key already identifies a different creation"
@@ -234,15 +218,15 @@ def _reserve_identity(
         _ = parse_agent_uuid(reservation.agent)
         return reservation
     initial = BirthReservation(intent=expected, agent=parse_agent_uuid(allocate()))
-    write_json(journal, initial.model_dump_json())
+    registry.reserve(receipt, initial)
     return initial
 
 
 def _reserve_workspace(
-    journal: Path,
+    registry: HostRegistry,
+    receipt: str,
     reservation: BirthReservation,
     signer: Ed25519PrivateKey,
-    write_json: Callable[[Path, str], None],
 ) -> BirthReservation:
     prior = reservation.workspace
     root = reservation.intent.workspace_root
@@ -264,7 +248,7 @@ def _reserve_workspace(
         workspace=actual,
         placement=_sign_placement(reservation, signer),
     )
-    write_json(journal, completed.model_dump_json())
+    registry.reserve(receipt, completed)
     return completed
 
 
@@ -354,28 +338,15 @@ def _fresh_workspace(root: Path, agent: UUID) -> Path:
     return Path(tempfile.mkdtemp(prefix=f"{agent}-", dir=root))
 
 
-def _write_json(path: Path, body: str) -> None:
-    write_text_atomic(path, body, encoding="utf-8", mode=0o600, sync_parent=True)
-
-
 def _read_managed_children(
     config: NodeConfig,
     state: Path,
     profiles: Mapping[Harness, ChatBirthConfig],
-    home: Path,
+    registry: HostRegistry,
 ) -> tuple[AgentConfig, ...]:
-    if not state.exists():
-        return ()
-    stored = read_config(state, home=home)
-    if (
-        stored.cluster != config.cluster
-        or stored.node != config.node
-        or stored.genesis_digest != config.genesis_digest
-    ):
-        raise PeerContractError("Managed birth state belongs to another profile")
-    children = tuple(entry for entry in stored.agents if entry.managed_birth is not None)
+    children = registry.managed_children()
     for entry in children:
-        _require_managed_reservation(config, state, profiles, home, entry)
+        _require_managed_reservation(config, state, profiles, registry, entry)
     return children
 
 
@@ -383,24 +354,15 @@ def _require_managed_reservation(
     config: NodeConfig,
     state: Path,
     profiles: Mapping[Harness, ChatBirthConfig],
-    home: Path,
+    registry: HostRegistry,
     entry: AgentConfig,
 ) -> None:
     facts = entry.managed_birth
     if facts is None:
         raise PeerContractError("Managed birth facts are absent")
-    journal = home / "state" / "births" / f"{facts.receipt}.json"
-    if journal.resolve() != journal or not journal.is_file():
+    reservation = registry.reservation(facts.receipt)
+    if reservation is None:
         raise PeerContractError("Managed birth lacks its durable reservation")
-    info = journal.stat(follow_symlinks=False)
-    if (
-        info.st_uid != home.stat().st_uid
-        or stat.S_IMODE(info.st_mode) != 0o600
-        or info.st_nlink != 1
-        or info.st_size > 512 * 1024
-    ):
-        raise PeerContractError("Managed birth reservation is not a private bounded file")
-    reservation = BirthReservation.model_validate_json(journal.read_bytes())
     intent = reservation.intent
     profile = profiles.get(entry.harness)
     if profile is None:
@@ -420,18 +382,23 @@ class ManagedBirthState:
     config: NodeConfig
     profiles: tuple[ChatBirthConfig, ...]
     path: Path
-    home: Path
+    registry: HostRegistry
     sign: Callable[[bytes], bytes]
     owner_uid: int
+
+    @property
+    def home(self) -> Path:
+        return self.registry.home
 
 
 def prepare_managed_birth(
     config: NodeConfig,
     *,
-    home: Path,
+    registry: HostRegistry,
     uid: int,
     user_home: Path,
 ) -> ManagedBirthState | None:
+    home = registry.home
     if any(entry.managed_birth is not None for entry in config.agents):
         raise ValueError("Managed births must belong to the private runtime state")
     if not config.enable_sdk:
@@ -448,16 +415,14 @@ def prepare_managed_birth(
     signers = [
         _enrolled_signer(config, key_file, home=home, owner_uid=uid) for key_file in signing_paths
     ]
-    state = home / "state" / "managed-chat-births.json"
+    state = managed_birth_scope(home)
     if state.resolve() != state:
         raise PeerContractError("Managed birth state must be local to the Owner")
-    children = _read_managed_children(config, state, by_harness, home)
+    children = _read_managed_children(config, state, by_harness, registry)
     combined = NodeConfig.model_validate(
         {**config.model_dump(exclude_unset=True), "agents": [*config.agents, *children]}
     )
-    state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _write_json(state, combined.model_dump_json(indent=2, exclude_unset=True) + "\n")
-    return ManagedBirthState(combined, profiles, state, home, signers[0].sign, uid)
+    return ManagedBirthState(combined, profiles, state, registry, signers[0].sign, uid)
 
 
 type BirthCallerScope = Callable[[], AbstractContextManager[None]]
@@ -630,33 +595,31 @@ class ManagedBirthService:
                 label=request.label,
                 display_to_user=request.display_to_user,
             )
-            result = _configure_birth(
-                BirthRequest(
-                    state.home,
-                    state.path,
-                    profile.workspace_root,
-                    scoped_key,
-                    profile.node_key_file,
-                    request.model,
-                    facts,
-                    request.prompt,
-                    profile,
-                    effort,
-                ),
+            request_for_birth = BirthRequest(
                 state.home,
+                state.path,
+                profile.workspace_root,
+                scoped_key,
+                profile.node_key_file,
+                request.model,
+                facts,
+                request.prompt,
+                profile,
+                effort,
+            )
+            entry = _configure_birth(
+                request_for_birth,
+                state.config,
+                state.path,
                 lambda: reserved.agent,
-                _write_json,
+                state.registry,
                 owner_uid=state.owner_uid,
             )
-            if result.route.agent != reserved.agent:
+            if entry.agent != reserved.agent:
                 raise PeerContractError(
                     "Birth reservation and Agent number identify different UUIDs"
                 )
-            return next(
-                entry
-                for entry in read_config(state.path, home=state.home).agents
-                if entry.agent == reserved.agent
-            )
+            return entry
 
     async def _commit_child(
         self,
@@ -777,9 +740,10 @@ def main() -> None:
         ClockConfig(timezone="UTC", authoritative_timezone="UTC", message_timestamp_weekday=False),
         timers=SYSTEM_TIMERS,
     )
+    home = require_directory(args.home)
     receipt = configure_birth(
         BirthRequest(
-            args.home,
+            home,
             args.config,
             args.workspace_root,
             OperationKey(args.operation_key),
@@ -787,7 +751,7 @@ def main() -> None:
             args.model,
         ),
         allocate_agent=lambda: fresh_agent(clock),
-        write_json=_write_json,
+        registry=HostRegistry(home, darwin=sys.platform == "darwin", now=clock.now),
         owner_uid=os.geteuid(),
     )
     _ = sys.stdout.write(receipt.model_dump_json() + "\n")

@@ -6,14 +6,13 @@ from pathlib import Path
 import pytest
 
 from base import paths
-from base.config import ConfigBoot
 from base.daemon import health
 from base.daemon.endpoints import ServiceEndpoints
 
 
 def test_daemon_pidfile_uses_run_directory_only(tmp_path: Path) -> None:
     current = (
-        ServiceEndpoints.from_boot(ConfigBoot(), runtime=paths.run_dir(tmp_path))
+        ServiceEndpoints.from_fields(lambda _name: None, runtime=paths.run_dir(tmp_path))
         .of("agent_host")
         .pidfile
     )

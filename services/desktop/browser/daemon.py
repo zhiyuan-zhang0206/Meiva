@@ -6,11 +6,11 @@ dedicated persistent profile. Same entry pattern as the other meiva daemons
 process become Chrome. Agents reach the browser over
 localhost CDP through the chrome-devtools-mcp plugin (`--browserUrl`).
 
-env overrides (via base.config.settings):
+env overrides (the process environment and `$MEIVA_HOME/.env`, read once at entry):
 - `MEIVA_BROWSER_ENABLED` — gate (the meiva-browser session only starts when true)
 - `MEIVA_CHROME_BINARY` — explicit Chrome path; else the platform default
 
-The CDP port is `settings.services.browser_cdp_port` (default 9222).
+The CDP port is `MEIVA_BROWSER_CDP_PORT` (default 9222).
 
 The profile lives at `$MEIVA_HOME/chrome-profile/` — dedicated and persistent,
 separate from the user's daily Chrome profile (isolated cookie jar; the user
@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import os
 import signal
 import subprocess
 import sys
@@ -37,9 +36,10 @@ from typing import Literal
 from loguru import logger
 
 from base.clock import SYSTEM_TIMERS, Clock, Timers
-from base.clock.configuration import clock_config_from_boot
-from base.config import ConfigBoot
-from base.host.env.agent_env import MEIVA_HOME_ENV
+from base.clock.configuration import clock_config_from_general
+from base.config.domains.general import GeneralSettings
+from base.config.domains.services.settings import ServiceSettings
+from base.host.env.boot_actions import boot_process_environment
 from base.host.system.hostport import Host
 from base.host.system.probes import browser_incapability, resolve_chrome_binary
 from base.paths import logs_dir, meiva_home
@@ -343,42 +343,34 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
     )
 
 
-def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path]:
-    if home is not None:
-        resolved = home.expanduser().resolve()
-        env = {**os.environ, MEIVA_HOME_ENV: str(resolved)}
-        config = ConfigBoot(environment=env)
-        config.boot()
-        return config, resolved
-    config = (
-        ConfigBoot(environment=dict(os.environ))
-        if not os.environ.get("MEIVA_DB_URL")
-        else ConfigBoot()
-    )
-    config.boot()
-    return config, meiva_home()
+def _boot_environment(home: Path | None) -> tuple[dict[str, str], Path]:
+    resolved = meiva_home() if home is None else home.expanduser().resolve()
+    return boot_process_environment(resolved), resolved
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
-    config, home = _boot_config(args.home)
-    cdp_port = args.cdp_port if args.cdp_port is not None else config.view.services.browser_cdp_port
-    chrome_binary = (
-        args.chrome_binary if args.chrome_binary is not None else config.view.services.chrome_binary
-    )
+    env, home = _boot_environment(args.home)
+    services = ServiceSettings.from_environment(env)
+    general = GeneralSettings.from_environment(env)
+    cdp_port = args.cdp_port if args.cdp_port is not None else services.browser_cdp_port
+    chrome_binary = args.chrome_binary if args.chrome_binary is not None else services.chrome_binary
     profile = (
         args.chrome_profile.expanduser().resolve()
         if args.chrome_profile is not None
         else profile_dir(home)
     )
     run_browser_daemon(
-        host=Host.system(environ=config.process_environment()),
+        host=Host.system(environ=env),
         cdp_port=cdp_port,
         chrome_binary=chrome_binary,
         home=home,
         profile=profile,
         logs=logs_dir(home=home),
-        clock=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
+        clock=Clock(
+            clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env),
+            timers=SYSTEM_TIMERS,
+        ),
         mcp_socket=args.mcp_socket.expanduser().resolve() if args.mcp_socket is not None else None,
     )
 

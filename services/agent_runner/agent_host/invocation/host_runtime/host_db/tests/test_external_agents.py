@@ -273,7 +273,7 @@ def test_v2_to_v3_migration_adds_reply_columns_and_question_tables(tmp_path: Pat
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009010"))
     _create_legacy_v2_db(db_path, agent_uuid)
 
-    assert HOST_SCHEMA_VERSION == 12
+    assert HOST_SCHEMA_VERSION == 13
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z") == db_path
     assert ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z") == db_path
 
@@ -740,7 +740,7 @@ def test_v11_to_v12_migration_adds_inbox_quote_json_and_syncs(tmp_path: Path) ->
             """
         )
         version = ensure_host_schema(conn, applied_at="2026-12-16T00:00:00Z")
-        assert version == HOST_SCHEMA_VERSION == 12
+        assert version == HOST_SCHEMA_VERSION == 13
         cols: set[str] = set()
         for row in object_sequence(
             conn.execute("SELECT name FROM pragma_table_info('external_agent_inbox')").fetchall()

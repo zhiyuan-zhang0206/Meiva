@@ -10,7 +10,7 @@ truncated comparison refuses the merge rather than passing it.
 | 1 | Every check run is green | Trunk queue rows are skipped (the queue is retired); one name keeps only its latest run by `started_at`, so an older cancelled duplicate cannot block a head a newer run passed. CI is the one place the full test matrix and the whole-tree type check run |
 | 2 | The pull request and current main touch disjoint files | An empty intersection makes the merge trivially clean |
 | 3 | The body carries a where_used line and a behaviour section | Both are lane conventions the reviewer would otherwise check by hand |
-| 4 | The trailers name a granted agent | The ordinary pyright pull requests are the user's own Claude Code line and are not this lane's to merge, however green they look |
+| 4 | The head branch starts with a granted prefix | The ordinary pyright pull requests are the user's own Claude Code line and are not this lane's to merge, however green they look |
 
 There is no condition for a locally produced receipt. Until 2026-11-26 the gate also required a
 `diff-checks/v1 @<head>` line in the body, produced by `scripts/hooks/diff_checks.py`; that script
@@ -22,34 +22,32 @@ local flow that replaced it.
 
 ## The grant is data, not code
 
-Condition 4 reads a grant file: one agent id per line, `#` comments allowed,
-refreshed with the query recorded in that file. `MEIVA_LANE_FILE` names it
-(default `lane-agents.txt` beside the module); `MEIVA_LANE_AGENTS` overrides it
-with a comma list for a one-off run. The criterion is "405 spawned this agent",
-not a branch name.
+Condition 4 reads a grant file: one head-branch prefix per line, `#` comments
+allowed, for example `meiva-pyright-any-`. `MEIVA_LANE_FILE` names it (default
+`lane-branches.txt` beside the module); `MEIVA_LANE_PREFIXES` overrides it with a
+comma list for a one-off run. A pull request is in the lane when its head branch
+starts with one of the prefixes.
 
-The grant is not committed here. It changes as workers are spawned, so it belongs
+The gate reads nothing from the description or the commits for this condition:
+an agent may write an attribution line or leave it out, and neither changes a
+verdict. The grant used to list agent ids and the gate required a
+`Co-authored-by: Meiva #<id>` trailer (or a harness trailer on the `meiva-pyright-any-`
+ladder). A host that still has the old `lane-agents.txt`
+must write a `lane-branches.txt`; the shell refuses while that file is missing,
+and an old id such as `7381` would match no branch.
+
+The grant is not committed here. It changes as lanes open and close, so it belongs
 beside the operator who runs the gate, next to the `gh` wrapper that invokes it,
-not in a pull request that would go stale between spawns.
+not in a pull request that would go stale.
 
 A missing or empty grant is an error. It used to fall back to a hard-coded pair
 of ids, which let two machines running the same gate disagree without saying so:
-one refused agents the other accepted. A grant nobody wrote cannot authorise a
-merge.
+one refused pull requests the other accepted. A grant nobody wrote cannot
+authorise a merge.
 
-The handed-over ladder is the one branch that may carry a harness trailer
-(`Co-Authored-By: Claude ...`, `Co-Authored-By: Codex ...`) without a Meiva one:
-the coordinator handed that whole line over, so its commits have that shape by
-construction. `MEIVA_HANDED_OVER_PREFIX` sets the branch prefix; the residual
-risk is a pull request opened by the user's own session on that same prefix.
-
-## Where the gate reads authorship
-
-A squash merge keeps the pull-request body and drops the head commit message, and
-this repository records authorship in the body. The trailer scan therefore reads the
-commit messages and the body together: scanning commits alone reported "no trailer"
-for a pull request whose body ended with one. Widening what counts cannot refuse a
-lane the gate used to accept.
+The residual risk is a pull request the user's own session opens on a granted
+prefix; a branch name cannot prove who wrote a pull request, and the trailer it
+replaces could not either.
 
 ## The one overlap condition 2 allows
 
@@ -73,7 +71,7 @@ about any pull request.
 
 A NO-GO says this lane may not merge that pull request: either one of the three
 machine-checkable conditions fails, or condition 4 says the grant does not cover
-its author. It is **not** a claim that the pull request is bad, and it does not
+its head branch. It is **not** a claim that the pull request is bad, and it does not
 bind anyone else. A pull request from outside the grant can be perfectly good and
 still be refused here by construction; the coordinator merges those on green CI
 and their own review, and the gate's refusal stands beside that merge rather than
@@ -102,8 +100,8 @@ by `tests/test_merge_ready_shell.py`; the gate itself never depends on either.
 
 A host installs them once:
 
-1. Put a grant list at `~/.meiva/gates/lane-agents.txt` (one agent per line, `#` comments
-   allowed). It names who may merge, so it stays outside every checkout. `MEIVA_LANE_FILE`
+1. Put a grant list at `~/.meiva/gates/lane-branches.txt` (one head-branch prefix per line, `#`
+   comments allowed). It names which pull requests may merge, so it stays outside every checkout. `MEIVA_LANE_FILE`
    overrides the location; a missing list is a refusal, not an empty grant.
 2. Copy or symlink `scripts/ci/pull_requests/gate/bin/gh` onto a directory ahead of the real `gh` on
    `PATH`. The shim finds the real binary by skipping its own directory, so `MEIVA_REAL_GH` is only

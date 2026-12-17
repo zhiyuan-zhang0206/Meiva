@@ -39,6 +39,9 @@ from services.agent_runner.host_deploy.launchd import (
 from services.agent_runner.host_deploy.plist import deploy_plist_label
 from services.agent_runner.host_deploy.updater import run_transient_update
 
+# A legacy host.json roster: the deployer reads the active Agents from it before the import.
+_NODE_JSON = '{"node":"mini","agents":[{"agent":"0190a000-0000-7000-8000-000000000001"}]}'
+
 _OBJ = TypeAdapter(dict[str, object])
 _NOW = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
 _COMMIT = "c1d2e3f4a5b60718293a4b5c6d7e8f9012345678"
@@ -245,7 +248,7 @@ def _spec(tmp_path: Path, *, force: bool = True) -> ActivateSpec:
     for label in ("io.meiva.host.mini", "io.meiva.web.mini"):
         _ = (agents / f"{label}.plist").write_text("", encoding="utf-8")
     cfg = home / "node.json"
-    _ = cfg.write_text('{"node":"mini"}', encoding="utf-8")
+    _ = cfg.write_text(_NODE_JSON, encoding="utf-8")
     return ActivateSpec(
         release_id="rel-new",
         commit_sha="n" * 40,

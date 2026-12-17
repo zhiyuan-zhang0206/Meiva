@@ -57,6 +57,9 @@ from services.agent_runner.host_deploy.wire import (
     sign_release_announcement,
 )
 
+# A legacy host.json roster: the deployer reads the active Agents from it before the import.
+_NODE_JSON = '{"node":"mini","agents":[{"agent":"0190a000-0000-7000-8000-000000000001"}]}'
+
 _OBJ = TypeAdapter(dict[str, object])
 _COMMIT_V1 = "1" * 40
 _COMMIT_V2 = "2" * 40
@@ -276,7 +279,7 @@ def _setup_activate_fixture(
     home.mkdir()
     agents_dir.mkdir(parents=True)
     cfg_path = home / "node.json"
-    _ = cfg_path.write_text('{"node":"mini"}', encoding="utf-8")
+    _ = cfg_path.write_text(_NODE_JSON, encoding="utf-8")
     key_file = home / "node-key.hex"
     _ = key_file.write_text(KEYS["mini"].private_bytes_raw().hex())
     key_file.chmod(0o600)
@@ -447,7 +450,7 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
     home.mkdir()
     agents_dir.mkdir(parents=True)
     cfg_path = home / "node.json"
-    _ = cfg_path.write_text('{"node":"mini"}', encoding="utf-8")
+    _ = cfg_path.write_text(_NODE_JSON, encoding="utf-8")
 
     layout = HostLayout(home)
     _seed_staged_release(layout, "rel-v1", _COMMIT_V1)

@@ -203,6 +203,7 @@ def _configure(
     for file, secret in (
         ("node-token", _TOKEN),
         ("node-key", KEYS[node].private_bytes_raw().hex()),
+        ("cluster-token", "cluster-token-0123456789abcdef"),
     ):
         path = home / file
         _ = path.write_text(secret)
@@ -235,6 +236,7 @@ def _configure(
         "peer": {
             "port": ports[node][1],
             "node_key_file": str(home / "node-key"),
+            "cluster_token_file": str(home / "cluster-token"),
             "endpoints": {peer: f"http://127.0.0.1:{ports[peer][1]}"},
         },
         "cluster_read": {

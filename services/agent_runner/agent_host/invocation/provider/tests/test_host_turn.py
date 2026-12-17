@@ -21,12 +21,12 @@ from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
+    ClaudeHostRecord,
     prove_host_turn,
     read_claude_input_timestamp,
     read_host_reply,
 )
 from services.agent_runner.agent_host.invocation.provider.claude_resident import (
-    BackgroundReport,
     HostClaudeResident,
     claude_resident,
 )
@@ -54,7 +54,7 @@ def config(tmp_path: Path) -> HostHarnessConfig:
     return HostHarnessConfig(Harness.CLAUDE_CODE, workspace, {"HOME": str(root)}, stub, home)
 
 
-async def _drop(_report: BackgroundReport) -> None:
+async def _drop(_record: ClaudeHostRecord) -> None:
     return None
 
 

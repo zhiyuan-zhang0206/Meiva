@@ -50,6 +50,12 @@ to produce `MembershipDocument.signing_bytes()` and
 `payload`. Supply membership revisions in order from genesis and each placement
 chain from generation zero. Keep the operator private key outside the runner.
 
+This full file is the initial input of the [host Agent registry](host-registry.md).
+The first host start imports `agents`, `routes`, `membership`, `legacy_aliases` and
+the peer grants into `state/host.db`, which is their source of truth from then on.
+The registry document describes how `host.json` is later shrunk to its node
+bootstrap, and how to export the full file again.
+
 `activate: true` explicitly makes a signed generation-zero local Agent
 eligible to run. An imported generation starts inactive until the operator has
 reconciled the cut and fenced the legacy writer. A later generation must first
@@ -211,8 +217,8 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
 
 Use the same local service account and the existing installed Meiva
 configuration home. Keep the new host home separate. Installed gateways read
-their normal local configuration. Pure runners use the existing signed mirror
-for their locally installed unit capability. The existing node name and runner
+their normal local configuration. Pure runners read the installed home's `.env`
+and their locally installed unit capability. The existing node name and runner
 role must match the new host profile. This choice never contacts the old
 gateway or starts old services.
 
@@ -233,10 +239,9 @@ Active managed Claude entries require the installed subscription setting.
 Claude uses the provider's child-process isolation and requires the provider's
 platform isolation support. The ordinary host launch is unchanged.
 
-A pure runner needs its same-machine signed configuration mirror to remain
-current. Use the existing fleet-update mirror staging flow while the authorized
-configuration gateway is available. A missing mirror, expiry, or machine
-mismatch blocks the managed startup.
+A pure runner needs its installed home's `.env` to name this node and authorize
+an agent runner. An unreadable configuration, a node-name mismatch, or a missing
+runner authorization blocks the managed startup.
 
 ## Creating a new local Agent
 
@@ -255,14 +260,15 @@ MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
 
 The command acquires the node's instance lock, verifies the private key against
 the current signed local membership, allocates a UUIDv7 and creates a fresh child
-workspace. It appends the signed generation-zero `BIRTH` to the existing
-configuration. The next startup verifies the proof and activates the new Agent.
+workspace. It records the signed generation-zero `BIRTH` as a row of the
+[host Agent registry](host-registry.md) in `state/host.db` and leaves `host.json`
+unchanged. The next startup verifies the proof and activates the new Agent.
 The node private key stays in its protected file. Its public key is already in
 the operator-pinned roster.
 
 Keep the same operation key and arguments if a creation is interrupted. The
-durable reservation owns the allocated UUID and binds the fresh workspace to the
-configuration update. An interruption during directory allocation can leave an
+durable reservation in `state/host.db` owns the allocated UUID and binds the
+fresh workspace to the registry row. An interruption during directory allocation can leave an
 empty, unconfigured directory. The command prints the committed workspace and a
 signed `route` object. An operator can add that object to the `routes` array
 on another enrolled node and restart it to recognize the new Agent. Configure
@@ -556,31 +562,28 @@ report cluster unavailability.
 
 ### Live operator relay between host nodes
 
-An existing Node gateway operator can use the same inbox, timeline and turn
-cancellation paths from an enrolled ingress Node. Install the same reviewed
-`operator_peer_grants` signed document on the ingress and destination, and configure
-the destination's endpoint on the ingress. The operator-signed payload domain is
-`meiva.operator-peer-grant.v1`. Each grant identifies the cluster, ingress,
-audience, Agent UUID, placement generation and the permitted actions. Enable
-`timeline`, `send` and `cancel` independently. A grant with the same ingress
-and audience needs no network listener and restricts the added Chat capability
-to that Node. An empty grant list leaves local endpoints and their authorization
-unchanged.
+An operator on any enrolled Node can use the inbox, timeline and turn cancellation
+paths of an Agent hosted on another Node. There is no per-Agent authorization: a peer
+request is accepted when it carries the cluster token (`peer.cluster_token_file`, the
+same random value on every Node, checked in constant time by the peer listener) and
+names an ingress Node that the signed membership lists as active. The peer listener
+binds only the Tailscale (protected peer network) address.
 
-The existing gateway operator can read `GET /api/chat/live/agents`. An
-Agent enters that view only with a signed timeline grant and current runnable
-host authority. A remote Node returns a fresh signed capability reply for
-its own Agent. Roster reads use committed membership and placement snapshots,
-so an active turn writer can keep writing while Chat refreshes. The host gives
-each peer its own concurrency allowance and returns the verified rows within a
-3.5-second budget. It lists unreachable peers in the optional `incomplete_nodes`
-field so Chat can keep their previously verified rows during an outage. Changed
-placement and definitive refusals withhold the entry. The write path still
-validates the grant and local Agent authority when handling each request.
+The ingress finds the host of an Agent that is not local by asking every peer for the
+Agents it hosts (`/host-local/operator-peer-directory`), remembers the answer, and
+forwards the call to that Node with the placement generation the frontend saw. The
+destination answers only for an Agent it currently hosts at that generation and
+reports `404` or `409` otherwise, so a moved Agent is looked up again.
 
-Each request carries the committed membership revision, signed placement head,
-request time and nonce. The destination checks the grant and current placement
-in the host database transaction. A relayed send uses the same
+`GET /api/chat/live/agents` lists the local runnable Agents and, from each peer, the
+rows that peer reports for its own Agents (`/host-local/operator-peer-roster`). The
+host returns the rows within a 3.5-second budget and lists unreachable peers in the
+optional `incomplete_nodes` field so Chat can keep their previously listed rows
+during an outage. Roster reads use committed membership and placement snapshots, so
+an active turn writer can keep writing while Chat refreshes.
+
+The destination checks the ingress Node against the committed membership and the
+current placement in the host database transaction. A relayed send uses the same
 `operator:<cluster>` principal and operation key as a local operator send. The
 destination signs the exact receipt, bound to the specific attempt. A remote
 failure returns an unconfirmed outcome. The ingress issues at most one attempt,
@@ -589,7 +592,24 @@ to retrieve an earlier committed receipt.
 
 Cancellation remains tied to the exact destination turn and generation. Timeline
 reads come from the current execution host. A frozen Chat or directory identity
-adds no operator relay or execution grant.
+adds no operator relay or execution authority.
+
+The gateway answers `404` for an Agent only when every peer answered the directory
+lookup and none hosts it; when a peer did not answer it reports `503`, because the
+Agent may live there. The destination refuses a request whose ingress is not an
+active member, or names the destination itself, with `403`.
+
+Provisioning: `cutover_bootstrap --apply` reuses the cluster token that any fleet
+host already holds at its configured `peer.cluster_token_file` (refusing when two
+hosts hold different ones), and mints one with `secrets.token_urlsafe(32)` when none
+does. It writes the token to `<host_home>/cluster-peer.token` (or the configured
+path) through the shell's stdin with mode `0600`, and never prints, logs or reports
+it. The same cutover removes the retired `operator_peer_grants` and
+`machine_schedule_peer_grants` keys from `host.json` and sets `peer.cluster_token_file`, after checking that the file is
+unchanged since the plan and backing it up to
+`state/backups/cutover-<release>/config/`; a failed health check restores that
+backup together with the previous release. Hosts before and after this change
+cannot relay to each other, so every host is cut over in the same run.
 
 ## Imported legacy Agent numbers
 
@@ -665,7 +685,16 @@ the configured custody directory and the current enrolled public key.
 
 Add `routes` with `agent` and `placement` for each remote Agent the node needs
 to route to or admit as an origin. The optional `peer` section has a separate
-`port`, `node_key_file`, and `endpoints`. The peer listener binds
+`port`, `node_key_file`, `cluster_token_file` and `endpoints`. The cluster token
+file is required: it holds the one random bearer token every Node of the cluster
+shares (32 to 256 URL-safe characters, mode `0600`, inside the node home). The
+peer listener answers every peer route except `/healthz` with `401` unless the
+request carries `Authorization: Bearer <token>`, and every outgoing peer call
+sends it together with `X-Meiva-Peer-Host: <local node>`. A host with a `peer`
+section and no `cluster_token_file`, or an unreadable token file, refuses to
+start. The `scripts.host_ops.host_deploy.cutover_bootstrap` cutover provisions the
+token (see [Live operator relay between host nodes](#live-operator-relay-between-host-nodes)).
+The peer listener binds
 `127.0.0.1` by default. The Node private key file contains 32 bytes as lowercase
 hex and is private to the service account inside the node home. Its public key must match the signed
 membership. Each `endpoints` key is a node ID, and its value is that node's

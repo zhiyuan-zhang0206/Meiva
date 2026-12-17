@@ -29,11 +29,6 @@ literals pass. Quoted identifiers still identify the ledger as a write
 target. The gate resolves single-assignment names in their lexical scope to
 recognize locally assembled queries and paths.
 
-The authorized bootstrap mirror and enrollment-marker filenames belong to the
-bootstrap module, including names assembled from a stem and suffix. Other
-modules use its mirror APIs, which validate the signed, host-bound envelope
-before staging.
-
 ## Contents
 
 - `owners/`: one owner per external capability. `decisions.py` holds Rule 5: each design

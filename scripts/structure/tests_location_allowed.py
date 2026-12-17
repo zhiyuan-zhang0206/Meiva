@@ -180,10 +180,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of message attachments across agent_host, operator relay, and browser_http",
     ),
-    "tests/integration/browser_http/test_node_operator_relay_process.py": (
-        "integration",
-        "real-process proof of cross-host operator relay across agent_host and browser_http",
-    ),
     "tests/integration/browser_http/test_node_operator_schedules_process.py": (
         "integration",
         "real-process proof of operator schedules across agent_host, host_schedules, and browser_http",

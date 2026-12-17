@@ -6,7 +6,6 @@ from functools import partial
 from pathlib import Path
 
 import httpx
-import pytest
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
 from base.agents.to_user.host_workspace import WorkspaceFileChunk
@@ -47,7 +46,7 @@ class _Timeline(BaseModel):
 
 @asynccontextmanager
 async def _relay(
-    root: Path, port: Callable[[], int], actions: list[str]
+    root: Path, port: Callable[[], int]
 ) -> AsyncGenerator[tuple[httpx.AsyncClient, Path]]:
     ingress, owner = root / "ingress", root / "owner"
     ingress.mkdir()
@@ -61,7 +60,6 @@ async def _relay(
         ingress_peer,
         owner_peer,
         owner_peer,
-        actions=actions,
     )
     cfg = _VALUES.validate_json(target.read_bytes())
     [profile] = _AGENTS.validate_python(cfg["agents"])
@@ -79,8 +77,7 @@ async def _relay(
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
         ) as client,
     ):
-        resource = "timeline" if "timeline" in actions else "files/list"
-        _ = await get_when(client, f"{_AGENT}/{resource}?generation=0", lambda res: res.is_success)
+        _ = await get_when(client, f"{_AGENT}/timeline?generation=0", lambda res: res.is_success)
         yield client, owner
 
 
@@ -204,9 +201,7 @@ async def _assert_current_source(client: httpx.AsyncClient, report: Path) -> Non
 async def test_message_file_sources_follow_the_owner_on_an_authenticated_relay(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    async with _relay(
-        tmp_path.resolve(), unused_tcp_port_factory, ["timeline", "send", "workspace_files"]
-    ) as (client, owner):
+    async with _relay(tmp_path.resolve(), unused_tcp_port_factory) as (client, owner):
         artifacts = owner / "artifacts"
         artifacts.mkdir()
         worktree = owner / ".codex" / "worktrees" / "fixture" / ".reports"
@@ -226,38 +221,10 @@ async def test_message_file_sources_follow_the_owner_on_an_authenticated_relay(
         await _assert_current_source(client, current)
 
 
-@pytest.mark.parametrize(
-    "actions", [["timeline"], ["workspace_files"]], ids=["timeline-only", "files-only"]
-)
-async def test_message_file_sources_require_both_grants_and_preserve_ordinary_reads(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int], actions: list[str]
-) -> None:
-    async with _relay(tmp_path.resolve(), unused_tcp_port_factory, actions) as (client, owner):
-        report = owner / "report.md"
-        _ = report.write_text(_SHOWN)
-        _seed_sources(owner, report, report)
-        linked = await client.get(
-            f"{_FILES}/content",
-            params={
-                "generation": 0,
-                "path": report.as_uri() + "#heading",
-                "source_item_id": f"host-prior:{AGENT}:{_PRIOR}",
-            },
-        )
-        assert linked.status_code == 404
-        _ = (owner / "workspace" / "ordinary.md").write_text(_SHOWN)
-        ordinary = await client.get(
-            f"{_FILES}/content", params={"generation": 0, "path": "ordinary.md"}
-        )
-        assert ordinary.status_code == (200 if actions == ["workspace_files"] else 404)
-
-
 async def test_owner_documents_authorize_nested_links_and_images(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
-    async with _relay(
-        tmp_path.resolve(), unused_tcp_port_factory, ["workspace_document", "workspace_files"]
-    ) as (client, owner):
+    async with _relay(tmp_path.resolve(), unused_tcp_port_factory) as (client, owner):
         workspace = owner / "workspace"
         external = owner / ".codex" / "visualizations" / "project"
         external.mkdir(parents=True)

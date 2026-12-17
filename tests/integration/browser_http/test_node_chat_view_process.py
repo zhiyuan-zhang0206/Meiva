@@ -8,7 +8,6 @@ from pydantic import JsonValue, TypeAdapter
 from base.cluster.authority.peer_contract.tests.signing import AGENT
 from tests.integration.browser_http.node_fixture import (
     GATEWAY_TOKEN,
-    configure_node,
     get_when,
     operator_key,
     serve_fixture,
@@ -16,7 +15,6 @@ from tests.integration.browser_http.node_fixture import (
 )
 from tests.integration.browser_http.node_operator_fixture import (
     configure_operator_relay,
-    operator_grant,
 )
 
 _AGENT_ROUTE = f"/api/agents/{AGENT}"
@@ -118,14 +116,6 @@ async def test_chat_view_preferences_use_the_current_owner_and_survive_restart(
     source_port, target_port, source_peer, target_peer, source_gateway, target_gateway = (
         unused_tcp_port_factory() for _ in range(6)
     )
-    actions = [
-        "timeline",
-        "send",
-        "set_chat_visibility",
-        "advance_chat_seen",
-        "mark_chat_unread",
-        "clear_chat_unread",
-    ]
     origin, owner = configure_operator_relay(
         source,
         target,
@@ -134,14 +124,7 @@ async def test_chat_view_preferences_use_the_current_owner_and_survive_restart(
         source_peer,
         target_peer,
         target_peer,
-        actions=actions,
     )
-    config = _VALUES.validate_json(owner.read_bytes())
-    config["operator_peer_grants"] = [
-        operator_grant("air", actions),
-        operator_grant("mini", actions),
-    ]
-    _ = owner.write_bytes(_VALUES.dump_json(config))
     receiver = partial(start_host, target, owner, browser_port=target_gateway)
     ingress = partial(start_host, source, origin, browser_port=source_gateway)
     async with (
@@ -162,33 +145,3 @@ async def test_chat_view_preferences_use_the_current_owner_and_survive_restart(
                     client, "/api/agents", lambda response: response.status_code == 200
                 )
             await _assert_chat_view_after_restart(local, remote, marked)
-
-
-async def test_timeline_grant_cannot_change_chat_view(
-    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
-) -> None:
-    home = tmp_path.resolve()
-    owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, owner_port)
-    data = _VALUES.validate_json(config.read_bytes())
-    data["operator_peer_grants"] = [operator_grant("mini", ["timeline"])]
-    _ = config.write_bytes(_VALUES.dump_json(data))
-    async with (
-        serve_fixture(
-            home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
-        ),
-        _chat_gateway_client(gateway_port) as client,
-    ):
-        _ = await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 200)
-        for action, fields in (
-            ("set_chat_visibility", {"hidden": True}),
-            ("advance_chat_seen", {"up_to_id": "1"}),
-            ("mark_chat_unread", {}),
-            ("clear_chat_unread", {"observed_revision": "1"}),
-        ):
-            reply = await client.post(
-                f"{_AGENT_ROUTE}/view",
-                params={"generation": 0},
-                json={"action": action, "operation_key": operator_key(action), **fields},
-            )
-            assert reply.status_code == 404

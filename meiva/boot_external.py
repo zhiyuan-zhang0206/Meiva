@@ -144,7 +144,7 @@ def own_external_process(config: ConfigBoot) -> OwnedBoot:
         meiva_home=resolve_meiva_home(),
         environ=os.environ,
         rng=rng,
-        bus_factory=deferred_event_bus(config, rng=rng, timers=SYSTEM_TIMERS),
+        bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
     )
 
 

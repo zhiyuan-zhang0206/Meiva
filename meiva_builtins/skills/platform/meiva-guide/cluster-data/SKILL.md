@@ -71,7 +71,7 @@ How to use it:
 
 | Database | Table | Holds |
 |---|---|---|
-| `host.db` | `host_agents`, `local_agent_summary` | Agents on this host and their summary status |
+| `host.db` | `host_agent_registry`, `host_agent_numbers`, `local_agent_summary` | Agents on this host (configured, managed children, remote routes), their numbers and summary status |
 | `host.db` | `cluster_schedules`, `cluster_schedule_runs` | Scheduled work and its run history |
 | `host.db` | `local_usage_hourly`, `peer_usage_hourly_cache` | Hourly usage, local and cached from peers |
 | `agent.db` | `host_turns`, `host_turn_work_items`, `host_turn_timing` | Turns and their work and timing |

@@ -18,8 +18,8 @@ from tests.integration.browser_http.node_fixture import (
     get_when,
     operator_key,
     serve_fixture,
+    write_cluster_token,
 )
-from tests.integration.browser_http.node_operator_fixture import operator_grant
 
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _BROWSER_ORIGIN = "http://127.0.0.1:3000"
@@ -35,9 +35,9 @@ def _configure_consolidated_host(home: Path, control_port: int, peer_port: int) 
         "host": "127.0.0.1",
         "port": peer_port,
         "node_key_file": str(keyfile),
+        "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }
-    data["operator_peer_grants"] = [operator_grant("mini", ["timeline", "send", "cancel"])]
     _ = config_path.write_text(json.dumps(data), encoding="utf-8")
     return config_path
 

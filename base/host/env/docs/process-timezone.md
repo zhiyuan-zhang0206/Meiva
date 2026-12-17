@@ -9,7 +9,8 @@ host clock unchanged. An invalid name that bypassed configuration validation
 also leaves the clock unchanged, preserving the existing startup behavior;
 raw configuration input still fails at its validation boundary.
 
-`ConfigBoot.prepare` applies this operation after its startup environment and
+`boot_process_environment(home)` (same module) applies it after loading the home's `.env`, for a
+root that builds its values from its environment. `ConfigBoot.prepare` applies this operation after its startup environment and
 configuration fields have been prepared. `ConfigBoot.read_process_environment`
 captures an existing delivery without applying it, including during later eager
 model construction. SDK attachment therefore never changes the process TZ.
@@ -19,7 +20,7 @@ implementation.
 
 The operation is defined in `base/host/env/boot_actions.py`, the module of the
 program-level operations that change the process itself (`apply_process_timezone`,
-`skip_config_fetch`, `enter_scratch_home`) and the root of that kind, below configuration
+`boot_process_environment`, `enter_scratch_home`) and the root of that kind, below configuration
 composition. ConfigBoot imports that definition directly, so a standalone configuration
 owner does not import a private operation from the root Settings facade. `dotenv_boot`
 works on the mapping it is given and imports none of them. This change does not retire the
