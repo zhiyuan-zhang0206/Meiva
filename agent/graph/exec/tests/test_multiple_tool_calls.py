@@ -29,7 +29,8 @@ from agent.state import AgentState, build_agent_state
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import read_meiva_kwargs
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
@@ -228,7 +229,7 @@ def _runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
             clients=snapshot_clients(),
             identity=AgentIdentity(agent_id=7, owns_loop=True),
             catalog=build_model_catalog(home=meiva_home()),
-            clock_factory=Clock.from_settings,
+            clock_factory=system_clock,
         )
     )
 
@@ -243,7 +244,7 @@ def _node_runtime(
             agent=agent or fixture_slices(default_reader=defaults()),
             identity=AgentIdentity(agent_id=7, owns_loop=True),
             catalog=build_model_catalog(home=meiva_home()),
-            clock_factory=Clock.from_settings,
+            clock_factory=system_clock,
         )
     )
 

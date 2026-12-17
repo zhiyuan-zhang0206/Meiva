@@ -13,11 +13,11 @@ from base.agents.history.hierarchy.units import (
     read_times,
 )
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.config import settings
 
 _TIMELINE_INPUTS = TimestampPolicy.from_clock(
-    Clock.from_settings(), timestamps_enabled=settings.general.message_timestamps
+    system_clock(), timestamps_enabled=settings.general.message_timestamps
 )
 
 T0 = datetime(2026, 10, 4, 12, 0, tzinfo=UTC)

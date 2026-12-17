@@ -17,7 +17,7 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.agents.questions.model import OpenQuestion
 from base.agents.tests.langgraph_views import command_update
 from base.api_contracts.question import QuestionType, TextQuestion
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.packages.extensions import install_registry
@@ -45,7 +45,7 @@ async def test_native_owner_establishes_and_rebuilds_the_standing_head(tmp_path:
         (("proof", PluginContributions(context_notes=(ContextNote(plugin_note, rank=0),))),)
     )
     config: RunnableConfig = {"configurable": {"thread_id": "7"}}
-    clock = Clock.from_settings()
+    clock = system_clock()
 
     async def claim() -> list[ClaimedInbound]:
         raise AssertionError("building context must not claim input")

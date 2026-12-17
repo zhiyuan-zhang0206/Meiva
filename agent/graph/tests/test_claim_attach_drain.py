@@ -20,7 +20,8 @@ from base.agents.context import MeivaContext
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.tests.langgraph_views import command_update
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
@@ -44,7 +45,7 @@ def _context(model_name: str) -> MeivaContext:
         agent=fixture_slices(default_reader=defaults()),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
     )
 
 

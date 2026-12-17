@@ -30,7 +30,8 @@ from base.agents.context import AgentIdentity, MeivaContext
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.lifecycle_text import interrupt_note
 from base.agents.tests.langgraph_views import command_update, update_messages
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
@@ -103,7 +104,7 @@ def _runtime(
         ),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
         commands=CommandCatalog.system(skills=list, home=meiva_home(), environ={}),
     )
     owner = as_native_owner(ctx, resolve_meiva_home())

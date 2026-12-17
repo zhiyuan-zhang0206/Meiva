@@ -30,11 +30,11 @@ from agent.hooks.repair import (
 )
 from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import ExecStatus
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_list
 
 _CREATED_AT = datetime(2026, 10, 1, tzinfo=UTC)
-_RUNTIME = Runtime(context=MeivaContext(clock_factory=Clock.from_settings))
+_RUNTIME = Runtime(context=MeivaContext(clock_factory=system_clock))
 
 
 def _ai_tool_use(*ids: str) -> AIMessage:

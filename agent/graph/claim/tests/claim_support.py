@@ -22,7 +22,8 @@ from agent.graph.interrupt.tests.native_owner import as_native_owner
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
@@ -150,7 +151,7 @@ def make_runtime(
                 else defaults(general__message_timestamps=timestamps_enabled)
             )
         ),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
         extensions=extensions,
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
