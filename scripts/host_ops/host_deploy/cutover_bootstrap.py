@@ -140,16 +140,27 @@ class TargetPlan:
         }
 
 
+ShellRunner = Callable[[str, bytes], tuple[int, bytes]]
+
+
 class Ops:
     """Run shell on the target: locally, or over `ssh -o BatchMode=yes <ssh_target>`."""
 
-    def __init__(self, target: FleetHostTarget, ssh_config: str | None = None) -> None:
+    def __init__(
+        self,
+        target: FleetHostTarget,
+        ssh_config: str | None = None,
+        runner: ShellRunner | None = None,
+    ) -> None:
+        self.runner = runner
         self.prefix: list[str] = []
         if target.ssh_target is not None:
             cfg = ["-F", ssh_config] if ssh_config else []
             self.prefix = ["ssh", *cfg, "-o", "BatchMode=yes", target.ssh_target]
 
     def sh(self, script: str, stdin: bytes = b"") -> tuple[int, bytes]:
+        if self.runner is not None:
+            return self.runner(script, stdin)
         argv = (
             [*self.prefix, f"sh -c {shlex.quote(script)}"] if self.prefix else ["sh", "-c", script]
         )
@@ -157,7 +168,7 @@ class Ops:
         return done.returncode, done.stdout
 
     def user_home(self) -> str:
-        if not self.prefix:
+        if not self.prefix and self.runner is None:
             return pwd.getpwuid(os.getuid()).pw_dir
         script = "python3 -c 'import os,pwd;print(pwd.getpwuid(os.getuid()).pw_dir,end=\"\")'"
         return self.sh(script)[1].decode()

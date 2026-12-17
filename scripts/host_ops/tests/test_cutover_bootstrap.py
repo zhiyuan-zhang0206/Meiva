@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import plistlib
+import shlex
 import subprocess
 from pathlib import Path
-from typing import override
 
 import pytest
 from pydantic import TypeAdapter
@@ -25,30 +25,23 @@ _OBJ = TypeAdapter(dict[str, object])
 _DAEMON_ARGS = ["--home", "/h", "--cdp-port", "9222", "--chrome-profile", "/p"]
 
 
-class _FakeOps(Ops):
-    """Reads a temp `$HOME` directly; any shell call (a mutation) fails the test."""
+def _fake_ops(target: FleetHostTarget, home: Path) -> Ops:
+    """Serves reads from a temp `$HOME`; any other shell call (a mutation) fails the test."""
 
-    def __init__(self, target: FleetHostTarget, home: Path) -> None:
-        super().__init__(target)
-        self.home: Path = home
-
-    @override
-    def sh(self, script: str, stdin: bytes = b"") -> tuple[int, bytes]:
+    def runner(script: str, _stdin: bytes) -> tuple[int, bytes]:
+        if "getpwuid" in script:
+            return 0, str(home).encode()
+        words = shlex.split(script)
+        if words[:2] == ["ls", "-1"]:
+            d = Path(words[2])
+            names = sorted(p.name for p in d.iterdir()) if d.is_dir() else []
+            return 0, "\n".join(names).encode()
+        if words[:1] == ["cat"] and len(words) == 2:
+            p = Path(words[1])
+            return (0, p.read_bytes()) if p.is_file() else (1, b"")
         raise AssertionError(f"unexpected shell call: {script}")
 
-    @override
-    def user_home(self) -> str:
-        return str(self.home)
-
-    @override
-    def read(self, path: str) -> bytes | None:
-        p = Path(path)
-        return p.read_bytes() if p.is_file() else None
-
-    @override
-    def ls(self, directory: str) -> list[str]:
-        d = Path(directory)
-        return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
+    return Ops(target, runner=runner)
 
 
 def _target(tmp_path: Path) -> FleetHostTarget:
@@ -163,7 +156,7 @@ def test_legacy_sidecar_is_migrated_with_env_preserved(tmp_path: Path) -> None:
     _legacy_browser(agents)
     untouchable = _untouchable(agents)
     target = _target(tmp_path)
-    plan = plan_target(_FakeOps(target, tmp_path), target)
+    plan = plan_target(_fake_ops(target, tmp_path), target)
     assert [c.kind for c in plan.sidecars] == ["browser"]
     side = plan.sidecars[0]
     assert side.new_label == "io.meiva.host.mini.sidecar.browser"
@@ -185,10 +178,10 @@ def test_rerun_on_migrated_plist_is_idempotent(tmp_path: Path) -> None:
     agents = tmp_path / "Library" / "LaunchAgents"
     _legacy_browser(agents)
     target = _target(tmp_path)
-    first = plan_target(_FakeOps(target, tmp_path), target).sidecars[0]
+    first = plan_target(_fake_ops(target, tmp_path), target).sidecars[0]
     _ = (agents / "io.meiva.host.mini.sidecar.browser.plist").write_bytes(first.rendered)
     (agents / "io.meiva.metaharness.sidecar.browser.plist").unlink()
-    second = plan_target(_FakeOps(target, tmp_path), target).sidecars[0]
+    second = plan_target(_fake_ops(target, tmp_path), target).sidecars[0]
     assert not second.changed
     assert second.retire == ()
     assert second.rendered == first.rendered
@@ -210,7 +203,7 @@ def test_web_working_directory_and_host_check(tmp_path: Path) -> None:
         "io.meiva.host.mini.plist",
         {"Label": "io.meiva.host.mini", "EnvironmentVariables": {"CLAUDE_CODE_OAUTH_TOKEN": "t"}},
     )
-    plan = plan_target(_FakeOps(target, tmp_path), target)
+    plan = plan_target(_fake_ops(target, tmp_path), target)
     assert plan.web_rendered is not None
     web = _OBJ.validate_python(plistlib.loads(plan.web_rendered))
     assert web["WorkingDirectory"] == target.host_home
@@ -228,7 +221,7 @@ def test_dry_run_reports_full_plan_without_mutation(tmp_path: Path) -> None:
     target = _target(tmp_path)
     before = _snapshot(tmp_path, repo)
     report = run_cutover(
-        [target], repo, "HEAD", apply=False, ops_factory=lambda t, _cfg: _FakeOps(t, tmp_path)
+        [target], repo, "HEAD", apply=False, ops_factory=lambda t, _cfg: _fake_ops(t, tmp_path)
     )
     after = _snapshot(tmp_path, repo)
     assert before == after
