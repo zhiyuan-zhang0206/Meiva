@@ -3,7 +3,7 @@
 #
 # A composition root reads the process environment and the home's `.env` once into a
 # `ProviderKeys` (`base.lm.factory.process_provider_keys`) and hands it to the
-# builders; a provider plugin takes its key from `ctx.keys`, never from `os.environ`.
+# builders; a provider takes its key from `ctx.keys`, never from `os.environ`.
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Moonshot Kimi provider plugin for Meiva.
+"""Moonshot Kimi provider for Meiva.
 
 ChatMoonshot captures streamed reasoning in
 ``additional_kwargs["reasoning_content"]`` rather than canonical content
