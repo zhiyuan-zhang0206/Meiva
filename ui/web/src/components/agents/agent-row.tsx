@@ -30,7 +30,6 @@ import type { InspectorActivitySection } from "@/lib/state/store";
 import { isAgentRunning, type PendingAction } from "@/lib/agents/use-agents";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_W_0 } from "@/lib/layout/layout";
-import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
 import {
   AGENT_HOVER_OPEN_DELAY_MS,
   AGENT_HOVER_WARMUP_MS,
@@ -39,7 +38,7 @@ import {
   CurrentAgentHoverCard,
   useAgentRowHover,
 } from "./agent-hover-card";
-import { RowActivity } from "./row-activity";
+import { RowActivity, RowWorkingRing } from "./row-activity";
 import { RowActions } from "./row-actions";
 
 export {
@@ -172,7 +171,6 @@ export function AgentRow({
 
   // #ID and label coexist, complementing each other: `#180 · screen-permission` or `#180` (when there's no label)
   const displayLabel = label ? `#${agent.agent_id} · ${label}` : `#${agent.agent_id}`;
-  const titleRef = useSyncedShimmer(working && !editing);
 
   const submit = () => {
     onRename(draft);
@@ -290,11 +288,9 @@ export function AgentRow({
                     }}
                   >
                     <span
-                      ref={titleRef}
                       className={cn(
                         "truncate",
                         MIN_W_0,
-                        working && "agent-title-working",
                         !active && !visible && "opacity-65",
                       )}
                     >
@@ -313,6 +309,7 @@ export function AgentRow({
                     dismissHover();
                     onInspect(section);
                   }} />}
+                  {working ? <RowWorkingRing /> : null}
                 </div>
               </>
             )}

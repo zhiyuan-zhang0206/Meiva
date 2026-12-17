@@ -511,7 +511,7 @@ describe("InspectorPanel", () => {
     expect(within(section!).getByText("5")).toBeTruthy();
 
     const clusterButton = within(section!).getByText("cluster-watchdog").closest("button")!;
-    expect(clusterButton.querySelector(".agent-title-working")?.textContent).toBe("cluster-watchdog");
+    expect(clusterButton.querySelector('[data-testid="working-ring"]')).not.toBeNull();
     expect(within(clusterButton).getByTestId("schedule-scope-cluster").textContent).toBe("Cluster");
     const clusterTiming = within(clusterButton).getByText("in 5m").parentElement!;
     expect(clusterTiming.textContent).toBe("every 5m · in 5m");
@@ -526,7 +526,7 @@ describe("InspectorPanel", () => {
     });
 
     const offlineButton = within(section!).getByText("broken-sync").closest("button")!;
-    expect(offlineButton.querySelector(".agent-title-working")).toBeNull();
+    expect(offlineButton.querySelector('[data-testid="working-ring"]')).toBeNull();
     expect(within(offlineButton).queryByTestId("schedule-scope-cluster")).toBeNull();
     const offlineStatus = within(offlineButton).getByText("Host offline");
     expect(offlineStatus.className).toContain("text-destructive");
@@ -539,7 +539,7 @@ describe("InspectorPanel", () => {
     });
 
     const dailyButton = within(section!).getByText("daily-digest").closest("button")!;
-    expect(dailyButton.querySelector(".agent-title-working")).toBeNull();
+    expect(dailyButton.querySelector('[data-testid="working-ring"]')).toBeNull();
     expect(within(dailyButton).queryByTestId("schedule-scope-cluster")).toBeNull();
     expect(within(dailyButton).getByText("in 4h").parentElement?.textContent).toBe("daily · in 4h");
     fireEvent.click(dailyButton);
@@ -553,7 +553,7 @@ describe("InspectorPanel", () => {
     expect(within(onceButton).getByText("in 30m").parentElement?.textContent).toBe("once · in 30m");
 
     const pausedButton = within(section!).getByText("paused-job").closest("button")!;
-    expect(pausedButton.querySelector(".agent-title-working")).toBeNull();
+    expect(pausedButton.querySelector('[data-testid="working-ring"]')).toBeNull();
     const pausedStatus = within(pausedButton).getByText("Paused");
     expect(pausedStatus.className).toContain("text-muted-foreground");
     fireEvent.click(pausedButton);

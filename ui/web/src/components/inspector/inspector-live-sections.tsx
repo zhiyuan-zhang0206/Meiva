@@ -7,7 +7,7 @@ import { useTranslations } from "next-intl";
 
 import { Metric, Section } from "@/components/inspector/inspector-section";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
-import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
+import { WorkingRing } from "@/components/ui/working-ring";
 import {
   type AgentInspectLive,
   type InspectorScheduleInfo,
@@ -136,7 +136,6 @@ function ScheduleItemRow({
       : null;
   const isCluster = !currentHost && !isHarness && schedule.host_agent_id == null;
   const running = schedule.status === "running";
-  const titleRef = useSyncedShimmer(running);
   const harnessName = schedule.harness ? harnessLabel(schedule.harness) : t("sourceHarness");
   const hostOffline = schedule.enabled && schedule.placement_status != null && schedule.placement_status !== "ok";
   const next = schedule.enabled && !hostOffline ? schedule.next_launch_at : null;
@@ -159,15 +158,10 @@ function ScheduleItemRow({
     "flex items-center gap-2 rounded border border-black/[0.06] dark:border-white/[0.08] bg-sidebar-accent/40 dark:bg-[#33322C] px-2.5 py-1.5 font-mono text-[11px] leading-[16px]";
   const content = (
     <>
-      <span
-        ref={titleRef}
-        className={cn(
-          "truncate text-foreground dark:text-[#f0ede7]",
-          running && "agent-title-working",
-        )}
-      >
+      <span className="truncate text-foreground dark:text-[#f0ede7]">
         {schedule.name}
       </span>
+      {running ? <WorkingRing className="size-3 text-muted-foreground" /> : null}
       {isHarness ? (
         <span
           data-testid="schedule-source-harness"

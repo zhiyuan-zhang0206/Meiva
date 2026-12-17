@@ -85,7 +85,7 @@ it("keeps time off the row even when an older client saved a time display mode",
   expect(getByRole("button", { name: "#1 · Draft review" }).textContent).toBe("#1 · Draft review");
 });
 
-it("renders activity icons in shells → subagents → schedules order, shows visible count only on subagents, and opens the matching section", () => {
+it("renders activity icons in shells → subagents → schedules order in equal cells, badges the count only on subagents, and opens the matching section", () => {
   const inspect = vi.fn();
   render(
     <AgentRow
@@ -107,15 +107,15 @@ it("renders activity icons in shells → subagents → schedules order, shows vi
   expect(workers.querySelector("svg.lucide-bot")).toBeTruthy();
   expect(schedule.querySelector("svg.lucide-clock")).toBeTruthy();
 
-  expect(workers.querySelector("span[aria-hidden=true]")?.textContent).toBe("12");
-  expect(workers.classList.contains("pr-[5px]")).toBe(true);
-  expect(workers.classList.contains("pl-0.5")).toBe(true);
+  expect(workers.querySelector("[data-testid=activity-count]")?.textContent).toBe("12");
   for (const iconOnly of [shells, schedule]) {
     expect(iconOnly.textContent).toBe("");
-    expect(iconOnly.querySelector("span[aria-hidden=true]")).toBeNull();
-    expect(iconOnly.querySelector("[style]")).toBeNull();
-    expect(iconOnly.classList.contains("px-0.5")).toBe(true);
-    expect(iconOnly.classList.contains("pr-[5px]")).toBe(false);
+    expect(iconOnly.querySelector("[data-testid=activity-count]")).toBeNull();
+  }
+  // Every cell has the same box, so a count never shifts its icon off the shared column.
+  for (const cell of [shells, workers, schedule]) {
+    expect(cell.classList.contains("size-5")).toBe(true);
+    expect(cell.querySelector("[style]")).toBeNull();
   }
 
   expect(shells.compareDocumentPosition(workers) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -124,6 +124,24 @@ it("renders activity icons in shells → subagents → schedules order, shows vi
   fireEvent.click(workers);
   fireEvent.click(schedule);
   expect(inspect.mock.calls).toEqual([["shells"], ["subagents"], ["schedules"]]);
+});
+
+it("badges a single sub-agent and puts the working ring last in the trailing cells", () => {
+  const { container } = render(
+    <AgentRow
+      {...baseProps}
+      agent={ag(1, { status: "running", active_schedules_count: 1, active_workers_count: 1 })}
+      depth={0}
+      ancestorsIsLast={[]}
+      onInspect={vi.fn()}
+    />,
+  );
+  const workers = screen.getByRole("button", { name: /sub-agent/ });
+  expect(workers.querySelector("[data-testid=activity-count]")?.textContent).toBe("1");
+  const schedule = screen.getByRole("button", { name: /schedule/ });
+  const ring = container.querySelector<HTMLElement>("[data-testid=working-ring]")!;
+  expect(schedule.compareDocumentPosition(ring) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(ring.parentElement?.classList.contains("size-5")).toBe(true);
 });
 
 describe("AgentRow response indicators", () => {
@@ -138,7 +156,7 @@ describe("AgentRow response indicators", () => {
     expect(indicator.className).toContain("w-[2.5px]");
   });
 
-  it("uses question semantics ahead of unread on the trailing attention indicator and keeps the working title", () => {
+  it("uses question semantics ahead of unread on the trailing attention indicator and keeps the working ring", () => {
     const { container, getByRole, queryByRole } = render(
       <AgentRow
         {...baseProps}
@@ -155,7 +173,7 @@ describe("AgentRow response indicators", () => {
     expect(indicator.className).toContain("bg-meiva-sunset-orange");
     expect(indicator.querySelector("svg")).toBeNull();
     expect(queryByRole("img", { name: "Unread update from the agent" })).toBeNull();
-    expect(container.querySelector(".agent-title-working.truncate")).toBeTruthy();
+    expect(container.querySelector(".agent-row-pill [data-testid=working-ring]")).toBeTruthy();
     expect(container.querySelector(".agent-row-pill .animate-spin")).toBeTruthy();
   });
 });

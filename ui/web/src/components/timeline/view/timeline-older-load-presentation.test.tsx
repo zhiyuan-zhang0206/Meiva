@@ -141,7 +141,7 @@ describe("timeline loading presentation", () => {
     rerender(<TimelineView items={[freshHuman]} turnActive activeTurnStartedAt={startedAt} />);
     const pending = screen.getByTestId("pending-live-activity-window");
     expect(container.querySelectorAll(".animate-spin")).toHaveLength(0);
-    expect(pending.querySelector("svg")).toBeTruthy();
+    expect(pending.querySelector("[data-testid=working-ring]")).toBeTruthy();
     expect(pending.querySelector(".animate-spin")).toBeNull();
     expect(pending.querySelector("button")).toBeNull();
     expect(pending.textContent).toBe("Working for 1s");

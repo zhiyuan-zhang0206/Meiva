@@ -82,7 +82,7 @@ it("routes the Shell, Bot count and Clock to their Inspector sections", () => {
   expect(inspect).toHaveBeenLastCalledWith(agent, "schedules");
 });
 
-it("applies the synced shimmer class to running live sidebar rows and removes it when idle", () => {
+it("shows the working ring on running live sidebar rows and removes it when idle", () => {
   const runningAgent = "0190a000-0000-7000-8000-000000000305";
   const idleAgent = "0190a000-0000-7000-8000-000000000306";
   const { container, rerender } = wrap(
@@ -95,9 +95,9 @@ it("applies the synced shimmer class to running live sidebar rows and removes it
       ]}
     />,
   );
-  const workingTitles = container.querySelectorAll(".agent-title-working");
-  expect(workingTitles).toHaveLength(1);
-  expect(workingTitles[0].textContent).toBe("#1 · Coordinator");
+  const rings = container.querySelectorAll("[data-testid=working-ring]");
+  expect(rings).toHaveLength(1);
+  expect(rings[0].closest("[data-live-agent-alias]")?.getAttribute("data-live-agent-alias")).toBe("405");
 
   rerender(
     <AgentSidebar
@@ -109,7 +109,7 @@ it("applies the synced shimmer class to running live sidebar rows and removes it
       ]}
     />,
   );
-  expect(container.querySelectorAll(".agent-title-working")).toHaveLength(0);
+  expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
 });
 
 it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
