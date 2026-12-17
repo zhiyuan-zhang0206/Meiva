@@ -592,6 +592,16 @@ forwards the call to that Node with the placement generation the frontend saw. T
 destination answers only for an Agent it currently hosts at that generation and
 reports `404` or `409` otherwise, so a moved Agent is looked up again.
 
+A caller that names only the Agent (the CLI, or `GET /api/agents/{uuid}/questions` and
+`/steps` without `?generation=`) leaves the owner and the generation to the host
+(`interactions/current_placement.py`): an External MCP Agent answers from the bridge,
+an Agent another Node hosts is forwarded with the generation the directory holds, and
+a local Agent is served at its current local placement generation. When a peer refuses
+such a call because the directory's generation is stale, nothing was applied there, so
+the ingress refreshes the directory and asks once more instead of returning a conflict
+the caller cannot resolve. A pinned generation (an open Chat view) is never retried
+against a newer placement.
+
 `GET /api/chat/live/agents` lists the local runnable Agents and, from each peer, the
 rows that peer reports for its own Agents (`/host-local/operator-peer-roster`). The
 host returns the rows within a 3.5-second budget and lists unreachable peers in the

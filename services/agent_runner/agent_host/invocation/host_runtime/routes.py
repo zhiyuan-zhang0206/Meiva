@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
 from base.agents.inbox.host_write import (
     AgentFrozenError,
@@ -59,6 +59,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 
 from .config import ManagedBirthFacts, NodeConfig, StrictJSON
 from .history import HistoryEvidenceUnavailableError, read_history, read_verified_directory_facts
+from .interactions.current_placement import CurrentPlacement
 from .interactions.external_http import (
     ExternalHttpBridge,
     handle_external_http_action,
@@ -69,6 +70,8 @@ from .interactions.file_routes import OperatorFiles
 from .interactions.operator_contracts import (
     AgentSend,
     OperatorActivityQuery,
+    OperatorAgentTarget,
+    OperatorAnswerQuestions,
     OperatorCancelTurn,
     OperatorHistory,
     OperatorReadTurn,
@@ -109,11 +112,6 @@ from .peer.operator_wire import LiveHostModel, OperatorAction
 
 _log = logging.getLogger(__name__)
 _json, _receipt = operator_json, operator_receipt
-
-
-class _AgentEnvelope(BaseModel):
-    model_config = ConfigDict(extra="ignore", strict=True)
-    agent: UUID
 
 
 type JSONAnswer = tuple[int, bytes, str]
@@ -202,6 +200,9 @@ class LocalRoutes:
         operator_roster: RouteHandler | None = None,
     ) -> RouteMap:
         activity = partial(dispatch_activity_query, self.usage_activity, self.require_agent)
+        current = CurrentPlacement(
+            self.writes, self.apply_operator, self.require_agent, self.external_bridge, operator
+        ).route
         routes = {
             ("POST", "/host-local/inbox"): self._routed(
                 "send", OperatorSubmit, self.submit, operator
@@ -220,11 +221,11 @@ class LocalRoutes:
             ("POST", "/host-local/history"): _errors(self.read_history),
             ("POST", "/host-local/background"): _errors(self.read_background),
             ("POST", "/host-local/resolve-alias"): _errors(self.resolve_alias),
-            ("POST", "/host-local/questions"): _errors(partial(self._external_or_404, "questions")),
+            ("POST", "/host-local/questions"): _errors(current("questions", OperatorAgentTarget)),
             ("POST", "/host-local/answer_questions"): _errors(
-                partial(self._external_or_404, "answer_questions")
+                current("answer_questions", OperatorAnswerQuestions)
             ),
-            ("POST", "/host-local/steps"): _errors(partial(self._external_or_404, "steps")),
+            ("POST", "/host-local/steps"): _errors(current("steps", OperatorAgentTarget)),
             ("POST", "/host-local/commands"): _errors(
                 partial(
                     read_host_commands,
@@ -288,14 +289,6 @@ class LocalRoutes:
 
     async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "operator relay is not configured on this Node"})
-
-    async def _external_or_404(self, action: str, body: bytes) -> JSONAnswer:
-        agent = parse_agent_uuid(_AgentEnvelope.model_validate_json(body).agent)
-        ext = await handle_external_http_action(self.external_bridge, action, agent, body)
-        if ext is not None:
-            return ext
-        _ = self.require_agent(agent)
-        return _json(404, {"error": f"{action} requires a placement generation"})
 
     def scoped_handler(self, relay: OperatorRelay | None) -> RouteHandler:
         base = wrap_scoped_handler(

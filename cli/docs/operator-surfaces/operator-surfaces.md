@@ -13,17 +13,15 @@
 - `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
   local Agent Host runtime for subsequent turns (`--clear` restores the birth configuration), and
   `meiva agents reconcile` records turn reconciliation on the local Agent Host.
-- `meiva agents questions ID` / `meiva agents answer ID`: both read the agent's placement
-  generation from the cluster live roster opened on that agent
-  (`GET /api/chat/live/agents?focus=<uuid>`, the Chat UI's lookup, which lists an agent on any
-  node and a hidden worker too) and use the placement-scoped questions route (the unscoped one
-  serves only External MCP agents). An agent no node lists stops both verbs before anything is
-  read or posted; the error names any node that did not answer. The gateway settles all of an agent's
+- `meiva agents questions ID` / `meiva agents answer ID`: both send only the agent's UUID. The
+  host finds where the agent lives (this node, another node through its operator relay, or the
+  External MCP bridge) and its current placement generation; the CLI reads no roster. An agent
+  no node hosts is the gateway's `404`. The gateway settles all of an agent's
   open questions in one submission, so `answer` takes one `--answer ID=TEXT` (a numbered reply) or
   `--skip ID` for every open question of that agent, or `--skip-all`, and posts them with the open
   set it just read; a partial cover exits 1 without posting, and a changed set (409) prints the
-  latest ids and exits 1 with nothing settled. A new submission prints its `--operation-key KEY`;
-  repeat it with that key to retry.
+  latest ids and exits 1 with nothing settled. A new submission prints its `--operation-key KEY`
+  (a `node-send-v2:` operator key); repeat it with that key to retry.
 - `meiva memory init`: explicitly provisions the memory-pool checkout and
   the memory feature's templates. Branch validation runs here, never during converge or
   start.
@@ -34,8 +32,9 @@
 ## Node gateway operator commands
 
 Set `--node-config` for a single invocation or `MEIVA_NODE_CLIENT_CONFIG` for
-your shell. Each connection file addresses one host endpoint. Choose the
-connection for the agent's current host.
+your shell. Each connection file addresses one host endpoint. Any enrolled
+host serves every agent of the cluster: the host relays the call to the agent's
+current host, so the connection need not follow the agent.
 
 ```json
 {
@@ -65,8 +64,8 @@ meiva agents --node-config /absolute/path/to/connection.json send 42 "Check in" 
   `--after-id` for the next page. The page size is 1 to 64 entries.
 - `send` accepts the same targets and publishes operator chat with `--source user`.
   Choose and keep a `--client-message-id` before sending. After an ambiguous
-  result, repeat the same message and key using the agent's current host;
-  the JSON receipt reports the original inbox entry on replay.
+  result, repeat the same message and key; the JSON receipt reports the
+  original inbox entry on replay.
 
 Without a connection file, these three commands look for a local
 `node-gateway.token` and, when one is found, use the Node gateway at
