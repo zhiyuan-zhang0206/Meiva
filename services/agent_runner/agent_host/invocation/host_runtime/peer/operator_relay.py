@@ -126,6 +126,11 @@ class OperatorRelay:
     external_rows: ReadExternalRosterRows | None = None
     directory: PeerDirectory | None = None
 
+    def __post_init__(self) -> None:
+        if self.directory is None and self.exchange is not None:
+            directory = PeerDirectory(self.exchange, self.writes.node.local_node, self.peer_nodes)
+            object.__setattr__(self, "directory", directory)
+
     def _member_scope(self, ingress: str, generation: int) -> HostScopeCheck:
         local = self.writes.node.local_node
 
@@ -517,8 +522,6 @@ def configure_operator_relay(
     peer_nodes: frozenset[str] = (
         frozenset(config.peer.endpoints) if config.peer is not None else frozenset()
     )
-    if directory is None and exchange is not None:
-        directory = PeerDirectory(exchange, config.node, peer_nodes)
     return OperatorRelay(
         writes,
         apply,
