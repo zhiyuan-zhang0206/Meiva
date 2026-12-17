@@ -146,3 +146,44 @@ def test_sealed_claude_projects_root_tools_and_hidden_notes(tmp_path: Path) -> N
         _ = read_claude_reply_with_work(
             home, workspace, evidence, _KEY, public_text=lambda body: body
         )
+
+
+def test_a_background_report_absorbed_mid_turn_does_not_unseal_the_turn(tmp_path: Path) -> None:
+    absolute = tmp_path.resolve()
+    home, workspace = absolute / "provider", absolute / "workspace"
+    workspace.mkdir()
+    path = project_record_path(home, workspace, _SESSION)
+    path.parent.mkdir(parents=True)
+    input_id = key_uuid(_KEY)
+    notice = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n"
+    report = {
+        "uuid": "report",
+        "parentUuid": "result",
+        "sessionId": _SESSION,
+        "type": "attachment",
+        "isSidechain": False,
+        "timestamp": "2026-12-14T03:00:03.000Z",
+        "attachment": {
+            "type": "queued_command",
+            "prompt": notice + "<summary>CI watch finished</summary>\n</task-notification>",
+            "source_uuid": "cli-own-id",
+            "commandMode": "task-notification",
+            "origin": {"kind": "task-notification", "producer": "session-task"},
+        },
+    }
+    rows = (
+        _row(input_id, None, "user", "watch CI"),
+        _row("call", input_id, "assistant", [_called("poll", "Bash")], stop="tool_use"),
+        _row("result", "call", "user", [_result("poll")]),
+        report,
+        _row(
+            "seal",
+            "report",
+            "assistant",
+            [{"type": "text", "text": "CI is green"}],
+            stop="end_turn",
+        ),
+    )
+    _ = path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
+    evidence = prove_host_turn(home, workspace, _SESSION, _KEY)
+    assert (evidence.turn_id, evidence.stop_id) == (input_id, "seal")
