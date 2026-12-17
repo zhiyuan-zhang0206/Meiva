@@ -175,6 +175,7 @@ class NativeGraph:
                     else partial(meiva_skills.names_under, home=home, environ=self.parent.environ)
                 ),
                 home=home,
+                environ=self.parent.environ,
             ),
             catalog=self.catalog,
             identity=AgentIdentity(self.thread_id, owns_loop=True),

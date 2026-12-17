@@ -59,7 +59,7 @@ def list_host_commands(
     load_skills: SkillLoader = _default_load_skills,
 ) -> list[CommandItem]:
     skills_fn = tuple if skills_disabled(sdk_disable) else partial(load_skills, home, environ)
-    catalog = CommandCatalog.system(skills=skills_fn, home=home)
+    catalog = CommandCatalog.system(skills=skills_fn, home=home, environ=environ)
     items: list[CommandItem] = []
     for cmd in catalog.discover():
         if not allow_compact and match_key(cmd["name"]) in _HARNESS_FORBIDDEN_COMMANDS:
@@ -242,5 +242,5 @@ async def expand_external_slash_input(
         if skills_disabled(config.sdk_disable)
         else partial(loader, meiva_home, config.environ)
     )
-    catalog = CommandCatalog.system(skills=skills_fn, home=meiva_home)
+    catalog = CommandCatalog.system(skills=skills_fn, home=meiva_home, environ=config.environ)
     return await asyncio.to_thread(catalog.expand_for_external, content)

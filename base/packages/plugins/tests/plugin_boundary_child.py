@@ -39,22 +39,6 @@ def service_carrier() -> None:
         read_service_config("fleet", Config, environ=os.environ)
 
 
-def unavailable_flag() -> None:
-    from base.config import settings
-    from base.packages.plugins.flags import (
-        FlagDomainUnavailable,
-        read_declared_flag,
-        validate_flag_key,
-    )
-
-    flag = "sandbox.exec_timeout_seconds"
-    assert settings.profile == "gateway"
-    assert not settings.has_domain("sandbox")
-    assert validate_flag_key(flag) == flag
-    with pytest.raises(FlagDomainUnavailable):
-        read_declared_flag(flag, (flag,))
-
-
 def failed_report_writer() -> None:
     from base.log import logger
     from base.packages.plugins.load_report import report_plugin_load_failure
@@ -96,7 +80,6 @@ def failed_report_writer() -> None:
 cases = {
     "service-snapshot": service_snapshot,
     "service-carrier": service_carrier,
-    "unavailable-flag": unavailable_flag,
     "failed-report-writer": failed_report_writer,
 }
 if __name__ == "__main__":

@@ -42,9 +42,3 @@ class UnknownFlag(PluginFlagError):  # noqa: N818
 # The current plugin tried to read a flag absent from its declaration.
 class UndeclaredFlag(PluginFlagError):  # noqa: N818
     pass
-
-
-# meiva:note
-# The running process profile did not construct a declared flag's domain.
-class FlagDomainUnavailable(PluginFlagError):  # noqa: N818
-    pass

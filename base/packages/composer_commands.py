@@ -9,7 +9,7 @@ from typing import NamedTuple, Protocol, Self, TypedDict
 from base.host.runtime_interpreter import external_plugin_read_root
 from base.log import logger
 from base.packages.docs.frontmatter import FrontmatterError, parse_frontmatter
-from base.packages.plugins.flags import FlagDomainUnavailable, read_declared_flag
+from base.packages.plugins.flags import read_declared_flag
 from base.packages.skills import scan_tree
 from base.packages.skills.names import display_name, match_key
 from base.packages.skills.tree import Skill, flatten, identifier, target
@@ -32,16 +32,15 @@ def load_skill_names(
 
 
 # meiva:link base/packages/docs/composer-commands.md
-def _commands_enabled() -> bool:
-    try:
-        return bool(read_declared_flag("agent.commands_enabled", ("agent.commands_enabled",)))
-    except FlagDomainUnavailable:
-        from base.host.env.dotenv_file import process_env_file, read_env_aliases
+def _commands_enabled(*, home: Path, environ: Mapping[str, str]) -> bool:
+    from base.config.environment_read import environment_field_reader
+    from base.host.env.dotenv_file import env_file_path, read_env_aliases
 
-        value = read_env_aliases(process_env_file()).get("MEIVA_COMMANDS_ENABLED")
-        if value is None:
-            return True
-        return value.strip().lower() in {"1", "true", "yes", "on"}
+    # The cluster `.env` is read live so an edit applies without a restart; the process
+    # environment wins over it, as everywhere else.
+    environment = {**read_env_aliases(env_file_path(home)), **environ}
+    flag = "agent.commands_enabled"
+    return bool(read_declared_flag(flag, (flag,), environment_field_reader(environment)))
 
 
 # meiva:link base/packages/docs/composer-commands.md
@@ -77,11 +76,12 @@ class CommandEnvironment(Protocol):
 
 
 class _SystemCommandEnvironment:
-    def __init__(self, home: Path) -> None:
+    def __init__(self, home: Path, environ: Mapping[str, str]) -> None:
         self._home = home
+        self._environ = environ
 
     def enabled(self) -> bool:
-        return _commands_enabled()
+        return _commands_enabled(home=self._home, environ=self._environ)
 
     def sources(self) -> CommandSources:
         return CommandSources.system(home=self._home)
@@ -219,8 +219,10 @@ class CommandCatalog:
     environment: CommandEnvironment
 
     @classmethod
-    def system(cls, *, skills: Callable[[], Sequence[Skill]], home: Path) -> Self:
-        return cls(skills=skills, environment=_SystemCommandEnvironment(home))
+    def system(
+        cls, *, skills: Callable[[], Sequence[Skill]], home: Path, environ: Mapping[str, str]
+    ) -> Self:
+        return cls(skills=skills, environment=_SystemCommandEnvironment(home, environ))
 
     def discover(self) -> list[Command]:
         if not self.environment.enabled():
