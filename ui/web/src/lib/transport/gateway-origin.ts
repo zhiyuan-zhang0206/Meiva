@@ -38,6 +38,8 @@ export function gatewayOriginForRequest(requestUrl: URL, options: GatewayOriginO
   if (parseBrowserOrigins(options.browserOrigins).includes(requestUrl.origin)) {
     return requestUrl.origin;
   }
+  // An empty gatewayPort means the single-origin front door: the page's own origin serves the gateway.
+  if (options.gatewayPort === '') return requestUrl.origin;
   const gateway = new URL(requestUrl.origin);
   gateway.port = options.gatewayPort ?? '8000';
   return gateway.origin;

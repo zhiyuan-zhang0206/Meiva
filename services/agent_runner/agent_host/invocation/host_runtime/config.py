@@ -391,6 +391,7 @@ class NodeConfig(StrictJSON):
     external_mcp_allow_fake_ip_webhooks: bool = False
     memory_search_uri: str | None = None
     deploy: LocalDeployConfig | None = None
+    web_upstream_port: Port | None = None
 
     @field_validator("external_mcp_issuer_url", "memory_search_uri")
     @classmethod

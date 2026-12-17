@@ -9,9 +9,9 @@ Rust application targets macOS and Android.
 Prerequisites are Rust stable plus the platform libraries required by Tauri 2.
 When `$MEIVA_HOME/.env` is present and `settings.json` has not been customized,
 desktop startup discovers endpoints from `.env` (local gate on a gateway machine
-with `MEIVA_MACHINE_SERVE_GATEWAY=true`, or the remote cluster gate on port
-`3000` plus `MEIVA_GATEWAY_URL` on an agent runner machine); otherwise the
-default desktop entry is `http://localhost:3000`. Both the native window
+with `MEIVA_MACHINE_SERVE_GATEWAY=true`, or the remote cluster origin from
+`MEIVA_GATEWAY_URL` on an agent runner machine); otherwise the default desktop
+entry is the single origin `http://127.0.0.1:18280`. Both the native window
 background and the bundled pre-auth screens (`#setup`, `#connecting`,
 `#unreachable`) adapt to the OS light/dark theme (`#F0F2F4` Moonlight White in
 light mode, `#292824` Coal Black in dark mode).
@@ -95,8 +95,8 @@ release signing. A CI keystore is enabled only when
 for the three Android signing secrets.
 
 The shared onboarding page has one primary server field. On Android, a bare
-host means `http://host:3000`, and a pasted default gateway URL (`:8000`)
-becomes that console URL. Both bundled pre-auth screens (the onboarding page
+host means `http://host:18280` (the single origin serving console and gateway);
+an `https` URL keeps its default port and custom ports are kept as entered. Both bundled pre-auth screens (the onboarding page
 and the gate's login page) render in the device locale: English by default,
 Chinese when the webview language starts with `zh`, picked from
 `navigator.language` at load; the server/secret fields carry

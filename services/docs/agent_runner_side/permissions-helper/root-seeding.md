@@ -12,6 +12,13 @@ Root's singleton flock and retained service custody independently refuse a
 competing or uncertain generation. A held foreign lock means conflict: no
 foreign PID is signalled, and there is no force override for that uncertainty.
 
+The keeper records the identity (pid, start time, executable) of the root it spawns in
+`root-child.json`. After a helper restart, a live lock holder that matches that record (same uid,
+the recorded root or its descendant) is re-adopted idempotently on startup, `root_seed`,
+`root_status` and `root_stop`, instead of being treated as foreign; an adopted root is watched by
+identity because it is no longer the helper's child. `root_*` calls are answered on their own
+connection thread, so a long desktop-automation call never delays `root_status`.
+
 `root_stop` first persists a private `root-stopped` intent, then sends TERM to its
 owned root. The marker survives helper restart; explicit `root_seed` may clear it
 only when no root is in flight. The helper never automatically escalates to KILL.
