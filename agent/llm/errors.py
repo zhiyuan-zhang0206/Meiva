@@ -50,12 +50,11 @@ class FatalProviderError(Exception):
     402 billing, 403 forbidden, 404 unknown model, 422 schema) or a configured
     fatal error type (e.g. `engine_overloaded_error`). Retrying within the turn
     cannot succeed, so — like `FatalLLMStreamError` — it is excluded from the
-    retry policy and routed to the agent host's idle path. Background wakes
-    stop; after correcting the cause, fresh chat or an explicit control can
-    request another attempt.
+    retry policy; the turn fails and the host settles it. After correcting the
+    cause, fresh chat can request another attempt.
 
     Carries the structured `(error_class, provider, status)` from the classifier
-    so the abort log + Error event are queryable without re-parsing the message.
+    so the failure is queryable without re-parsing the message.
 
     Deliberately NOT in the `LLMStreamError` hierarchy: those are mid-stream
     protocol aborts, whereas this is the provider refusing the request outright

@@ -52,9 +52,7 @@ declaration rate before reading any other share.
 
 A failed try publishes no Error: retries may still succeed. A turn whose
 retries are exhausted fails, and the host settles it through its turn-failure
-path (`turn_unreadable`), while Cancelled stays with the node. Only a success whose command carries `messages`
-closes the heartbeat circuit breaker — the cancel-shaped return never does (no
-stream completed; the partial generation was discarded).
+path (`turn_unreadable`), while Cancelled stays with the node.
 
 Every completed turn marks the agent's activity on the host's turn-progress clock
 (`ctx.turn_progress`), which the host's stall guard, dispatcher and heartbeat read.
