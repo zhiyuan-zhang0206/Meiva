@@ -137,7 +137,10 @@ explicit environment inputs and construction/reconnect timing.
 
 ## Background commands
 
-`unified_exec` commands outlive their turn while the app-server runs and die with it.
+`unified_exec` commands outlive their turn while the app-server runs and die with it; the host keeps
+an agent's app-server resident across turns for this reason. Codex 0.166.0 was recorded starting no
+turn of its own when a background command or a child thread finished, and exiting at once on stdin
+EOF, ending its commands.
 `commands.py` follows `commandExecution` items (`agent` and `unifiedExecStartup` sources)
 from `item/started` to `item/completed`; open ones count as pending background work only
 while the process tree shows a descendant the app-server did not start with (the app-server does send

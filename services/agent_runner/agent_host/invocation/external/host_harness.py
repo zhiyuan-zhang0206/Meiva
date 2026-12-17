@@ -91,7 +91,6 @@ from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostT
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
 from .host_agy_background import HostAgyBackground
-from .host_claude_resident import HostClaudeResidents
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
 from .host_record import (
@@ -100,6 +99,7 @@ from .host_record import (
     read_external_reply_blocks,
     verified_result,
 )
+from .host_residents import HostResidents
 from .host_turn_interruption import (
     AgyTurnInterruption,
     agy_isolation_digest,
@@ -163,21 +163,21 @@ class HostHarnessAdapter:
         self._active_sessions: dict[UUID, tuple[int, BackgroundWorkReporting]] = {}
         self._provider_tasks: asyncio.TaskGroup | None = None
         self._fence = WriterFence(writes) if fence is None else fence
-        self._claude = HostClaudeResidents(
+        self._cli = HostResidents(
             writes, clock, policy=resident_policy, record_writer=self._fence.record
         )
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:
-        async with self._claude.closing(), asyncio.TaskGroup() as tasks:
+        async with self._cli.closing(), asyncio.TaskGroup() as tasks:
             self._provider_tasks = tasks
-            self._claude.bind(tasks)
+            self._cli.bind(tasks)
             try:
                 yield
             finally:
                 await self.close()
                 self._provider_tasks = None
-                self._claude.bind(None)
+                self._cli.bind(None)
 
     def register_birth(self, agent: UUID, config: HostHarnessConfig) -> None:
         if agent in self._configs:
@@ -421,8 +421,8 @@ class HostHarnessAdapter:
                 request, config, input, resume, self._background, drafts=drafts, work=work
             )
         agent, steering = request.inbound.receipt.agent, self._steering(request, config)
-        if config.harness is Harness.CLAUDE_CODE:
-            return await self._claude.run(
+        if config.harness in (Harness.CLAUDE_CODE, Harness.CODEX):
+            return await self._cli.run(
                 agent,
                 request.generation,
                 config,
@@ -520,15 +520,15 @@ class HostHarnessAdapter:
 
     def interrupt(self, agent: UUID) -> bool:
         """Ask the agent's resident CLI to end its turn in band; False leaves the turn to cancel."""
-        return self._claude.interrupt(agent)
+        return self._cli.interrupt(agent)
 
     def stopped_work(self, agent: UUID) -> tuple[str, ...]:
         """The background work a stop ended under the agent's turn, taken once for its note."""
-        return self._claude.stopped_work(agent)
+        return self._cli.stopped_work(agent)
 
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
-        if claude := self._claude.schedule_work(agent, generation):
-            return claude
+        if resident := self._cli.schedule_work(agent, generation):
+            return resident
         now = self._clock.now().timestamp()
         resident = self._residents.get(agent)
         if resident is not None and resident.generation == generation:
@@ -539,7 +539,7 @@ class HostHarnessAdapter:
         return ()
 
     async def quiesce_frozen(self, agent: UUID) -> None:
-        await self._claude.quiesce(agent)
+        await self._cli.quiesce(agent)
         resident = self._residents.get(agent)
         if self._background is None or resident is None or resident.process.has_background_work:
             return
@@ -549,7 +549,7 @@ class HostHarnessAdapter:
             await self.retire(agent)
 
     async def quiesce_frozen_residents(self) -> None:
-        await self._claude.sweep()
+        await self._cli.sweep()
         for agent in tuple(self._residents):
             await self.quiesce_frozen(agent)
 
@@ -558,7 +558,7 @@ class HostHarnessAdapter:
 
     async def _retire(self, agent: UUID) -> bool:
         """Close the Agent's resident providers; True when no resident writer may survive."""
-        await self._claude.retire(agent)
+        await self._cli.retire(agent)
         resident = self._residents.pop(agent, None)
         if self._background is None or resident is None:
             return True
@@ -588,7 +588,7 @@ class HostHarnessAdapter:
         return True
 
     async def close(self) -> None:
-        await self._claude.close()
+        await self._cli.close()
         for agent in tuple(self._residents):
             try:
                 await self.retire(agent)

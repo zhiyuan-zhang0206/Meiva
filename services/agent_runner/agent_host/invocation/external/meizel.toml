@@ -1,9 +1,9 @@
-exports = ["host_agy_background.py", "host_claude_resident.py", "host_commands.py", "harness_skills.py", "host_harness.py", "host_record.py", "host_turn_interruption.py", "host_writer_fence.py", "resident_policy.py"]
+exports = ["host_agy_background.py", "host_residents.py", "host_commands.py", "harness_skills.py", "host_harness.py", "host_record.py", "host_turn_interruption.py", "host_writer_fence.py", "resident_policy.py"]
 
 [uses]
 "host_agy_background.py" = ["reply.py"]
-"host_claude_resident.py" = ["resident_policy.py"]
-"host_harness.py" = ["host_agy_background.py", "host_claude_resident.py", "host_commands.py", "host_record.py", "host_turn_interruption.py", "host_writer_fence.py", "reply.py", "resident_policy.py"]
+"host_residents.py" = ["resident_policy.py"]
+"host_harness.py" = ["host_agy_background.py", "host_residents.py", "host_commands.py", "host_record.py", "host_turn_interruption.py", "host_writer_fence.py", "reply.py", "resident_policy.py"]
 "host_record.py" = ["reply.py"]
 
 [purity]

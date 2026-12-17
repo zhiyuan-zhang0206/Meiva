@@ -273,12 +273,24 @@ class StdioAppServer:
                         self._closed_handler(f"app-server task failed: {error}")
         self._fail_pending("transport closed")
 
+    # meiva:note
+    # The graceful stop (decision 2026-12-18, rule 5): end stdin first, then terminate and kill
+    # only if the app-server outlives each 5 s grace. Codex app-server 0.166.0 was recorded exiting
+    # with status 0 at once on stdin EOF, ending its `unified_exec` commands with it.
+    # meiva:link base/lm/harness/docs/background-work.md
     @staticmethod
     async def _terminate_process(
         process: asyncio.subprocess.Process, exited: asyncio.Event
     ) -> None:
         if process.returncode is not None:
             return
+        if process.stdin is not None:
+            with contextlib.suppress(OSError, RuntimeError):
+                process.stdin.close()
+            with contextlib.suppress(TimeoutError):
+                _ = await asyncio.wait_for(exited.wait(), 5.0)
+            if exited.is_set():
+                return
         with contextlib.suppress(ProcessLookupError):
             process.terminate()
         try:

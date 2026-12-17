@@ -57,7 +57,7 @@ record or a missing resume record requires reconciliation.
 The session driver sends inputs through the SDK's stream-JSON transport and
 requires an attributed result. Every turn of an agent runs in that agent's one
 resident CLI (`HostClaudeResident`), which stays open after the turn settles so
-the CLI's background work and timers keep running; `HostClaudeResidents` closes
+the CLI's background work and timers keep running; `HostResidents` closes
 it by the policy in [background work](background-work.md#when-a-cli-process-is-closed).
 A failure before handing the input to the transport can be recorded as
 unsubmitted; a resident that died before the input reached it is replaced by a
@@ -137,7 +137,13 @@ out of this projection. A missing result leaves the last observed phase.
 ## Codex
 
 The host sets `CODEX_HOME` to the configured provider home and opens the real
-Codex app-server on stdio in the workspace. On resume it verifies the thread
+Codex app-server on stdio in the workspace. Every turn of an agent runs in that
+agent's one resident app-server (`HostCodexResident`), which stays open after
+the turn settles so its `unified_exec` commands and `spawnAgent` child threads
+keep running; `HostResidents` closes it by the same policy as a Claude CLI
+([background work](background-work.md#when-a-cli-process-is-closed)), and a stop
+is sent in band as `turn/interrupt`. Each later turn is proved from a rollout
+floor captured before its input. On resume it verifies the thread
 reported by the app-server before submitting a new input. Its turn reference
 uses the native turn ID, the app-server's input key, and a SHA-256 over the
 rollout through the matching `task_complete` row. The rollout must verify that

@@ -105,7 +105,7 @@ A host that reclaims an idle CLI by closing its stdin therefore counts a pending
 
 Every host turn of a Claude agent runs in the agent's one resident CLI (`HostClaudeResident` in
 `services/agent_runner/agent_host/invocation/provider/claude_resident.py`, owned by
-`HostClaudeResidents` in `external/host_claude_resident.py`). The turn settles and the process stays,
+`HostResidents` in `external/host_residents.py`). The turn settles and the process stays,
 so the work above keeps running and its reports arrive in the same process:
 
 - **Reports.** The CLI's own turn over a finished task or a fired timer (above) is a host turn like
@@ -141,7 +141,7 @@ so the work above keeps running and its reports arrive in the same process:
   was stopped: nothing else would ever report back from it, and an idle agent would wait for it
   forever. A stop gives one System Note (`stage_stop_note` in `invocation/settlement/recovery.py`):
   when it cancelled a running turn, that turn's settlement writes the note with the interrupted
-  inbox and the stopped work (`HostClaudeResidents.stopped_work`); any other close writes it with the
+  inbox and the stopped work (`HostResidents.stopped_work`); any other close writes it with the
   stopped work alone.
 - **SDK.** The resident holds one `ProcessSDKRegistration` (`provider/sdk_tools.py`) for its CLI: the
   first input registers the CLI process for the agent and generation, later inputs renew their

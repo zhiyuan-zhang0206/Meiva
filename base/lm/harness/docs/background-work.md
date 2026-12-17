@@ -16,20 +16,21 @@ of a turn does not touch background work, but it does end the foreground command
 
 ## When a CLI process is closed
 
-A Claude Code agent's CLI is its resident (`HostClaudeResident`), kept across turns;
-`HostClaudeResidents` in `services/agent_runner/agent_host/invocation/external/host_claude_resident.py`
-closes it, with the selection in `external/resident_policy.py`. Codex and Antigravity turns follow
-their own owner paths ([host turn](host-turn.md)).
+A Claude Code agent's CLI (`HostClaudeResident`) and a Codex agent's app-server
+(`HostCodexResident`) are residents, kept across turns; `HostResidents` in
+`services/agent_runner/agent_host/invocation/external/host_residents.py` closes them, with the
+selection in `external/resident_policy.py`. Antigravity turns follow their own owner path
+([host turn](host-turn.md)).
 
 | Cause | Code |
 |---|---|
-| Idle TTL (`EXTERNAL_IDLE_TTL_SECONDS`, 1,800 s) for a resident in no turn whose CLI holds no work (tasks, monitors, pending timers); the close is the CLI's stdin EOF, then terminate after a grace | `evictions`, run by `HostClaudeResidents.sweep` on the host's periodic resident monitor and after a resident opens |
-| The CLI shape changes (configuration, model, tools, harness switch) | `HostClaudeResidents.run` retires a resident whose identity differs; a runtime override retires the agent first |
-| The agent is no longer writable here at the resident's generation (transfer, freeze) | `HostClaudeResidents.quiesce` |
-| A turn ends other than completed or interrupted, or is cancelled by host shutdown after its input reached the CLI | `HostClaudeResidents.run` |
-| An interrupt the CLI does not settle within `INTERRUPT_SETTLE_SECONDS` (15 s) | `HostClaudeResidents._interrupt`; the turn settles interrupted and its log line says the host closed the CLI |
+| Idle TTL (`EXTERNAL_IDLE_TTL_SECONDS`, 1,800 s) for a resident in no turn whose CLI holds no work (tasks, monitors, pending timers); the close is the CLI's stdin EOF, then terminate after a grace | `evictions`, run by `HostResidents.sweep` on the host's periodic resident monitor and after a resident opens |
+| The CLI shape changes (configuration, model, tools, harness switch) | `HostResidents.run` retires a resident whose identity differs; a runtime override retires the agent first |
+| The agent is no longer writable here at the resident's generation (transfer, freeze) | `HostResidents.quiesce` |
+| A turn ends other than completed or interrupted, or is cancelled by host shutdown after its input reached the CLI | `HostResidents.run` |
+| An interrupt the CLI does not settle within `INTERRUPT_SETTLE_SECONDS` (15 s) | `HostResidents._interrupt`; the turn settles interrupted and its log line says the host closed the CLI |
 | The CLI dies | the resident's reader ends on the stream's end; the next input opens a fresh CLI with `--resume` |
-| Host shutdown | `HostClaudeResidents.close` from the adapter's `resident_scope` |
+| Host shutdown | `HostResidents.close` from the adapter's `resident_scope` |
 
 Stopping a turn does not close the CLI. The executor offers the stop to the adapter first
 (`HostTurnExecutor.interrupt`); the resident sends Claude Code's in-band interrupt, a
