@@ -22,8 +22,8 @@ from base.config.tests.configuration import snapshot_process_config
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedServiceResources, HostedTurnResources
 from base.paths.home import resolve_meiva_home
-from meiva.boot import derived_clients
 from meiva.sdk_surface import process_context
+from meiva.tests.fixtures.config_clients import derived_clients
 
 
 @pytest.fixture

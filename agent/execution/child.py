@@ -484,7 +484,6 @@ def run_child(
     )
     initialize_context(
         meiva.context,
-        config=None,
         launched=settings,
         clients=meiva.context.clients,
         sdk=require_surface(builtin_exec_surface()),

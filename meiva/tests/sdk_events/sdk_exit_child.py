@@ -52,7 +52,7 @@ def main() -> None:
                 meiva_home=meiva_home(),
             )
         )
-        meiva.ensure_sdk_surface_installed(config=config, machine=ConfiguredMachineIdentity(config))
+        meiva.ensure_sdk_surface_installed(machine=ConfiguredMachineIdentity(config))
         installation = installed()
         if installation is None or installation.clients is None:
             raise RuntimeError("the plugin load installed no client set")

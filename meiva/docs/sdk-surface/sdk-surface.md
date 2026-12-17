@@ -10,16 +10,13 @@ The SDK's pytest parent import boundary is documented in [SDK test package impor
 
 ## Module Index
 
-SDK operations read configuration from the `ConfigAuthority` retained by their
-existing SDK surface installation. Web requests, understanding calls, neighbor
-defaults and shell capture defaults retain their operation-time reads; changing
-that installation's configuration affects subsequent reads, while explicit
-arguments take precedence. Missing
-required installation inputs fail at first use. A launched script captures
-startup's delivered environment once when its first parent import composes the
-context and SDK surface installation; neither cold client owner repeats dotenv
-delivery, mutates the environment, or opens connections at construction.
-Explicit process roots retain their supplied configuration owner and overlays.
+SDK operations read agent settings (`meiva.sdk_surface.settings.agent_setting`) from the
+settings owner retained by their SDK surface installation: the values the exec launch
+delivered (`LaunchedFields`), or, in any other process, each setting's code default
+(`meiva.boot.default_fields`). An attached harness agent's pins win over either. No SDK
+process reads a `.env`; provider keys come from the process environment. Explicit arguments
+take precedence over settings. Missing required installation inputs fail at first use.
+Neither cold client owner mutates the environment or opens connections at construction.
 
 Host capabilities (agents, schedules, questions, memory search and born-chain
 reads) go through the host SDK socket named by the bound context's environment

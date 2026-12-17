@@ -32,19 +32,15 @@ from base.agents.sdk.call_policy import SamplingPolicyOwner
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.caller_identity import CallerIdentity
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.clock.configuration import clock_config_from_boot
 from base.clock.system_zone import system_timezone, zone_name
 from base.cluster.machine import MachineFacts, MachineIdentityReader
-from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
-from base.config.service_read import ConfigAuthority
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV
-from base.host.env.agent_slices import LaunchedFields
+from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields
+from base.host.env.config_lite_table import FIELD_DOMAINS
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.log import guard_default_logging
-from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.telemetry.delivery.pipeline import EventPipeline
 from base.telemetry.delivery.state import SDK_PROCESS
 from meiva.mcps import McpClients
@@ -63,6 +59,7 @@ from meiva.sdk_surface.pure.plans.load_plan import (
     plan_load,
     plan_missing_name,
 )
+from meiva.sdk_surface.settings import FieldReader
 
 
 # meiva:note
@@ -106,18 +103,6 @@ class ClientInputs:
             otlp_enabled=lambda: otlp_endpoint is not None,
             otlp_endpoint=lambda: otlp_endpoint or "",
             mcp_connect_timeout_seconds=lambda: MCP_CONNECT_TIMEOUT_SECONDS,
-        )
-
-    # meiva:note
-    # The same readers over a `ConfigBoot` a root that still owns one hands in (the exec child and
-    # the installation's settings surface); its overlays win over the raw environment.
-    @classmethod
-    def from_boot(cls, config: ConfigBoot) -> ClientInputs:
-        return cls(
-            now=lambda: Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS).now(),
-            otlp_enabled=lambda: config.view.observability.telemetry_otlp_enabled,
-            otlp_endpoint=lambda: config.view.observability.telemetry_otlp_endpoint,
-            mcp_connect_timeout_seconds=lambda: config.view.sandbox.mcp_connect_timeout_seconds,
         )
 
 
@@ -177,28 +162,6 @@ def process_clients(
         )
 
     return ClientSet(pipeline_factory=pipeline, factories={McpClients: mcp_clients})
-
-
-# meiva:note
-# The clients of a root that holds a `ConfigBoot` and its machine identity.
-def derived_clients(config: ConfigBoot, machine: MachineIdentityReader) -> ClientSet:
-    return process_clients(inputs=ClientInputs.from_boot(config), machine=machine)
-
-
-def context_from_description(
-    description: Mapping[str, object],
-    *,
-    config: ConfigBoot,
-    original_incarnation: RuntimeIncarnation | None = None,
-) -> MeivaContext:
-    machine = ConfiguredMachineIdentity(config)
-    return MeivaContext.from_description(
-        description,
-        environ=config.process_environment(),
-        clients=derived_clients(config, machine),
-        machine=machine,
-        original_incarnation=original_incarnation,
-    )
 
 
 def launch_agent_id(env: Mapping[str, str]) -> int | None:
@@ -287,13 +250,11 @@ def _slot_facts() -> _SlotFacts:
 
 
 # meiva:note
-# The clock an SDK process states before it has resolved any configuration: the callable resolves
-# the settings clock the first time an event is actually stamped, so binding the identity reads no
-# settings. Importing `meiva` and sharing a boot must stay cold — a test makes `MEIVA_TIMEZONE`
-# invalid and requires the import to succeed — and a process that never stamps anything never pays
-# for the read.
+# The clock an SDK process states before it has built one: the callable reads this process's
+# launched clock the first time an event is actually stamped, so binding the identity reads
+# nothing, and a process that never stamps anything never pays for the read.
 def deferred_clock_now() -> datetime:
-    return Clock.from_settings().now()
+    return launched_clock(os.environ).now()
 
 
 def _env_machine_name() -> str:
@@ -339,7 +300,6 @@ def bind_sdk_identity(home: Path) -> bool:
 # so an attachment's shorter-lived clients are never borrowed.
 def ensure_sdk_surface_installed(
     *,
-    config: ConfigBoot | None = None,
     launched: LaunchedFields | None = None,
     machine: MachineIdentityReader | None = None,
     context: MeivaContext | None = None,
@@ -371,7 +331,7 @@ def ensure_sdk_surface_installed(
             installed=state.installed,
             attempted=state.attempted,
             failed=state.failed,
-            config_supplied=config is not None or launched is not None,
+            config_supplied=launched is not None,
             context_bound=context is not None,
             launched=launched_process(_launch_facts(context, env)),
         )
@@ -389,7 +349,6 @@ def ensure_sdk_surface_installed(
             sdk=sdk,
             resolve_properties=not (external or process_context.is_host_process()),
             disabled=disabled,
-            config=config,
             launched=launched,
             machine=machine,
             context=context,
@@ -402,9 +361,8 @@ def ensure_sdk_surface_installed(
         raise
     if named_here:
         # meiva:note
-        # The clock this load built from its own configuration replaces the deferred one the
-        # identity bound: an SDK process given an explicit `ConfigBoot` must stamp with that
-        # configuration's clock, not with the process settings the deferred callable would read.
+        # The clock this load resolved (the bound context's, else the launched clock) replaces the
+        # deferred one the identity bound, so events stamp with the clock the SDK serves.
         from base import telemetry
 
         telemetry.bind_process_clock(inputs.clock.now)
@@ -444,17 +402,16 @@ def process_disable_entries() -> tuple[str, ...]:
 
 # meiva:note
 # Everything one surface load reads, resolved by its caller. `disabled` are the SDK-disable
-# entries applied before any wrap. `config`, `machine` and `clients` are the owners the
-# installation retains, `clock` is the root clock it serves timestamped operations with, `home`
-# the MEIVA_HOME its authority reads `.env` from and `catalog` the model facts it hands to
-# model consumers. `sampling` is the owner of SDK-call sampling the installation retains and
+# entries applied before any wrap. `authority` (the agent settings), `machine` and `clients` are
+# the owners the installation retains, `clock` is the root clock it serves timestamped operations
+# with, `home` the MEIVA_HOME and `catalog` the model facts it hands to model consumers. `sampling` is the owner of SDK-call sampling the installation retains and
 # `caller` the external tool profile the process opted into, parsed once by the facade.
 @dataclass(frozen=True, slots=True)
 class LoadInputs:
     sdk: SdkSurface
     resolve_properties: bool
     disabled: tuple[str, ...]
-    authority: ConfigAuthority | LaunchedFields
+    authority: FieldReader
     machine: MachineIdentityReader
     clients: ClientSet
     sampling: SamplingPolicyOwner
@@ -473,12 +430,23 @@ def _new_rng() -> random.Random:
     return random.Random()  # noqa: S311
 
 
+# meiva:note
+# The agent settings of an SDK process its launcher delivered none to (a schedule script, a
+# harness CLI's SDK process, an operator's script): each setting's code default. An attached
+# harness agent's pins still win over these (`settings.agent_setting`). No `.env` is read.
+def default_fields() -> LaunchedFields:
+    from base.config.environment_read import field_defaults
+
+    return LaunchedFields(
+        field_defaults({name: FIELD_DOMAINS[name] for name in CHILD_SETTING_NAMES})
+    )
+
+
 def _load_inputs(
     *,
     sdk: SdkSurface,
     resolve_properties: bool,
     disabled: tuple[str, ...],
-    config: ConfigBoot | None,
     launched: LaunchedFields | None,
     machine: MachineIdentityReader | None,
     context: MeivaContext | None,
@@ -489,37 +457,24 @@ def _load_inputs(
     from base.lm.factory import process_provider_keys
     from meiva.sdk_surface.extensions import build_sdk_model_catalog
 
-    if launched is not None:
-        # meiva:note
-        # A launcher that delivered the agent's settings (the exec child) also names the machine,
-        # the clients and the clock through its context, and its environment holds the provider
-        # keys: nothing here boots configuration.
-        machine, clients, clock = _delivered_owners(config, machine, clients, context)
-        environ: Mapping[str, str] = os.environ
-        authority: ConfigAuthority | LaunchedFields = launched
+    # meiva:note
+    # The exec child delivers its agent's settings; any other process reads the code defaults.
+    # Machine, clock and clients are the caller's or the bound context's, else the launched ones
+    # this process's environment names. Provider keys are read from that environment.
+    authority: FieldReader = launched if launched is not None else default_fields()
+    if machine is None:
+        machine = _context_machine(context) or launched_machine(os.environ)
+    if context is not None and context.clock_factory is not None:
+        clock = context.require_clock()
     else:
-        if config is None:
-            config = ConfigBoot()
-            config.read_process_environment()
-        environ = config.process_environment()
-        authority = ConfigAuthority.deferred(
-            runtime=config.view,
-            build_all_domains=config.complete_read_model,
-            env_path=home / ".env",
-        )
-        if machine is None:
-            machine = _context_machine(context) or ConfiguredMachineIdentity(config)
-        if clients is None:
-            clients = derived_clients(config, machine)
-            atexit.register(clients.close)
-        if context is not None and context.clock_factory is not None:
-            clock = context.require_clock()
-        else:
-            clock = Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS)
+        clock = launched_clock(os.environ)
+    if clients is None:
+        clients = process_clients(inputs=ClientInputs.launched(clock), machine=machine)
+        atexit.register(clients.close)
     catalog = build_sdk_model_catalog(home, clients, machine)
     sampling = process_sampling_owner(
         context.rng if context is not None and context.rng is not None else _new_rng(),
-        environ=environ,
+        environ=os.environ,
     )
     return LoadInputs(
         sdk=sdk,
@@ -533,22 +488,9 @@ def _load_inputs(
         clock=clock,
         home=home,
         catalog=catalog,
-        provider_keys=process_provider_keys(catalog, environ=environ),
+        provider_keys=process_provider_keys(catalog, environ=os.environ),
         context=context,
     )
-
-
-def _delivered_owners(
-    config: ConfigBoot | None,
-    machine: MachineIdentityReader | None,
-    clients: ClientSet | None,
-    context: MeivaContext | None,
-) -> tuple[MachineIdentityReader, ClientSet, Clock]:
-    if config is not None or machine is None or clients is None:
-        raise ValueError("delivered settings come with a machine and clients, never a config")
-    if context is None or context.clock_factory is None:
-        raise ValueError("delivered settings come with a context that carries its clock")
-    return machine, clients, context.require_clock()
 
 
 def _context_machine(context: MeivaContext | None) -> MachineIdentityReader | None:
@@ -586,14 +528,12 @@ def load_surface(inputs: LoadInputs) -> None:
 def initialize_context(
     context: MeivaContext,
     *,
-    config: ConfigBoot | None,
     clients: ClientSet | None,
     sdk: SdkSurface = NO_SURFACE,
     launched: LaunchedFields | None = None,
 ) -> None:
     ensure_sdk_surface_installed(
         context=context,
-        config=config,
         launched=launched,
         machine=context.machine,
         clients=clients,

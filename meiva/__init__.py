@@ -23,14 +23,9 @@ if "_LOADED_IMAGE" not in globals():
 # Runtime connections — `meiva.DB`, `meiva.REDIS` — are the bound context's clients
 # (`meiva.context.sql` / `.redis`), served by the module class below. The agent's own identity
 # (AGENT_ID) lives under meiva.self alongside meiva.self.MACHINE_SPEC, not here.
-#
-# GATEWAY_URL is *not* re-exported here as a module attribute — it lives on
-# meiva.sdk_surface.settings as a lazy __getattr__ entry that reads the current settings on each
-# access. This module's own __getattr__ (defined below) forwards `meiva.GATEWAY_URL` to _settings.
 from base.agents.context import MeivaContext
 from base.cluster.machine import MachineIdentityReader as _MachineIdentityReader
-from base.config import ConfigBoot
-from base.host.boundary.untyped import object_mapping, object_of
+from base.host.boundary.untyped import object_mapping
 from base.log import guard_default_logging as _guard_default_logging
 
 from .sdk_surface import process_context
@@ -158,27 +153,22 @@ _init_complete = False
 #
 # A supplied context binds before loading and receives the installed catalog. A launched
 # process with no context first constructs one from the same boot owner used for its
-# installation. An explicit composition root supplies its configuration and optional machine
-# owner; the installation retains its own cold clients with those inputs until process exit and
+# installation. An explicit composition root supplies its optional machine owner; the
+# installation retains its own cold clients with that input until process exit and
 # never borrows an attachment's shorter-lived clients. Bound SDK calls use their own context's
 # clients instead.
 def ensure_sdk_surface_installed(
     *,
-    config: ConfigBoot | None = None,
     machine: _MachineIdentityReader | None = None,
     context: MeivaContext | None = None,
 ) -> None:
     from . import boot
 
     boot.ensure_sdk_surface_installed(
-        config=config,
         machine=machine,
         context=context,
         clients=None,
     )
-
-
-_SDK_SETTING_FORWARDS = ("GATEWAY_URL",)
 
 
 # meiva:note
@@ -189,9 +179,6 @@ _SDK_SETTING_FORWARDS = ("GATEWAY_URL",)
 # `reportAttributeAccessIssue`; the return stays `Any` for that reason. Those names are only known
 # at runtime, and typing them `object` moved the error from "unknown attribute" to "attribute
 # access on object" in 15 files (259 errors) without making any of them checkable.
-#
-# GATEWAY_URL forwards to meiva.sdk_surface.settings (which in turn reads the live settings).
-# Putting the forward here rather than copying into the module dict keeps every access fresh.
 def __getattr__(name: str) -> Any:
     if _init_complete:
         _guard_default_logging()
@@ -203,10 +190,6 @@ def __getattr__(name: str) -> Any:
 
         ensure_identity()
         raise process_context.outside_process("context")
-    if name in _SDK_SETTING_FORWARDS:
-        from .sdk_surface import settings as _settings
-
-        return object_of(getattr, _settings, name)
     if not name.startswith("_") and _init_complete:
         from .self.harness import ensure_identity
 

@@ -1,7 +1,6 @@
 {
   "base-config-import": {
     "base/agents/model/overlay_validation.py": 1,
-    "base/agents/to_user/limits.py": 1,
     "base/clock/__init__.py": 1,
     "base/cluster/machine/boot.py": 2,
     "base/cluster/machine/configured.py": 1,
@@ -9,9 +8,7 @@
     "cli/commands/observability/inputs.py": 3,
     "cli/database/runtime.py": 2,
     "cli/parsers/observability.py": 1,
-    "meiva/__init__.py": 1,
-    "meiva/boot.py": 2,
-    "meiva/sdk_surface/settings.py": 2,
+    "meiva/boot.py": 1,
     "scripts/codegen/gen_config_lite_table.py": 2,
     "scripts/host_ops/metaharness_observability.py": 1,
     "scripts/lint/no_os_environ.py": 1,
@@ -41,8 +38,6 @@
     "base/host/env/dotenv_boot.py": 1,
     "cli/database/runtime.py": 1,
     "cli/parsers/observability.py": 1,
-    "meiva/boot.py": 2,
-    "schedules/jobs/entry.py": 1,
     "services/agent_runner/agent_host/invocation/external/host_commands.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/__main__.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/native.py": 2,

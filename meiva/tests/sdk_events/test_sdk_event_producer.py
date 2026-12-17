@@ -210,7 +210,7 @@ def test_first_bound_plugin_load_does_not_lend_attachment_writer_to_bare_calls(
     try:
         backend = recording_backend(sink=recorded.append, home=meiva_home(), now=system_clock().now)
         with bind_exporter(backend):
-            meiva.ensure_sdk_surface_installed(config=process_config, machine=machine_identity)
+            meiva.ensure_sdk_surface_installed(machine=machine_identity)
             installation = installed()
             assert installation is not None
             bare = installation.clients

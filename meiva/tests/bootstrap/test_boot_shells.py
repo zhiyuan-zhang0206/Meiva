@@ -16,7 +16,6 @@ from base.agents.context.clients import ClientSet
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.cluster.machine import MachineIdentityReader
-from base.config.tests.configuration import snapshot_process_config
 from base.paths.tests.homes import unit_home as unit_home
 from meiva import boot, boot_external
 from meiva.sdk_surface import install, process_context
@@ -132,7 +131,6 @@ def test_a_launched_context_carries_the_homes_and_the_generator_its_sampling_own
     previous = process_context.unbind_context()
     try:
         boot.ensure_sdk_surface_installed(
-            config=snapshot_process_config(),
             context=context,
             clients=context.clients,
         )
@@ -197,3 +195,18 @@ def test_building_a_launched_context_loads_no_redis_or_full_configuration(
     assert json.loads(proc.stdout.strip().splitlines()[-1]) == {
         "loaded": [],
     }
+
+
+# meiva:note
+# A process its launcher delivered no settings to reads each agent setting's code default: a value
+# in the home's `.env` does not reach it.
+def test_default_fields_are_the_code_defaults_whatever_the_home_env_says(unit_home: Path) -> None:
+    from base.host.env.agent_slices import CHILD_SETTING_NAMES
+
+    (unit_home / ".env").write_text(
+        "MEIVA_EXEC_OUTPUT_MAX_CHARS=7\nMEIVA_MESSAGE_TIMESTAMPS=false\n", encoding="utf-8"
+    )
+    fields = boot.default_fields()
+    assert set(fields.values) == set(CHILD_SETTING_NAMES)
+    assert fields.service_field_value("exec_output_max_chars") != 7
+    assert fields.service_field_value("message_timestamps") is True

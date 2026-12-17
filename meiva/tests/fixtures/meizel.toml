@@ -1,4 +1,6 @@
-exports = ["host_sdk.py", "meiva_tests.py", "model_owner.py", "pin_agent.py", "probe_namespace.py", "replay_sdk_write.py", "scripted_chat_model.py", "sdk.py", "workspace.py"]
+exports = ["config_clients.py", "host_sdk.py", "meiva_tests.py", "model_owner.py", "pin_agent.py", "probe_namespace.py", "replay_sdk_write.py", "scripted_chat_model.py", "sdk.py", "workspace.py"]
 
 [uses]
+"pin_agent.py" = ["config_clients.py"]
+"sdk.py" = ["config_clients.py"]
 "workspace.py" = ["pin_agent.py"]

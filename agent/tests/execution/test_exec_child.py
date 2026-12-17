@@ -166,66 +166,6 @@ raise ValueError('boom')
     assert payload.sdk_calls == [{"method": "files.read", "count": 1}]
 
 
-def test_boot_config_failure_writes_crashed_envelope(tmp_path: Path) -> None:
-    launcher_env = os.environ.copy()
-    launcher_env["MEIVA_CONFIG_BOOT"] = "eager"
-    launcher_env["MEIVA_DB_URL"] = "postgresql://meiva_runner@127.0.0.1:1/x"
-    expected_env = launcher_env.copy()
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / ".env").write_text(
-        "MEIVA_DB_URL=postgresql://u@127.0.0.1:1/x\n"
-        "MEIVA_REDIS_URL=redis://127.0.0.1:1/0\n"
-        "MEIVA_EXEC_TIMEOUT_SECONDS=1200\n"
-        "MEIVA_EXEC_NODE_TIMEOUT_SECONDS=300\n",
-        encoding="utf-8",
-    )
-
-    proc, _request, result = spawn_real_child(
-        tmp_path,
-        "pass",
-        write_request_file=False,
-        launcher_env=launcher_env,
-    )
-    assert launcher_env == expected_env
-
-    assert proc.returncode == 0, proc.stderr
-    payload = read_result(result)
-    assert payload.kind == "crashed"
-    assert payload.exc_type == "ValidationError"
-    assert "exec_timeout_seconds" in (payload.exc_msg or "")
-    assert "child.py" in (payload.full_traceback or "")
-    assert result.stat().st_mode & 0o777 == 0o600
-    assert payload.code_reached is False
-
-
-def test_lite_boot_config_failure_writes_crashed_envelope(tmp_path: Path) -> None:
-    launcher_env = os.environ.copy()
-    # An eager boot builds the configuration at import, so a bad value fails before user code.
-    launcher_env["MEIVA_CONFIG_BOOT"] = "eager"
-    expected_env = launcher_env.copy()
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / ".env").write_text(
-        "MEIVA_DB_URL=postgresql://u@127.0.0.1:1/x\n"
-        "MEIVA_REDIS_URL=redis://127.0.0.1:1/0\n"
-        "MEIVA_TIMEZONE=Bogus/Zone\n",
-        encoding="utf-8",
-    )
-
-    proc, _request, result = spawn_real_child(
-        tmp_path, "pass", write_request_file=False, launcher_env=launcher_env
-    )
-    assert launcher_env == expected_env
-
-    assert proc.returncode == 0, proc.stderr
-    payload = read_result(result)
-    assert payload.kind == "crashed"
-    assert payload.exc_type == "ValueError"
-    assert "timezone" in (payload.exc_msg or "").lower()
-    assert payload.code_reached is False
-
-
 def test_missing_request_writes_crashed_envelope_after_healthy_boot(tmp_path: Path) -> None:
     proc, _request, result = spawn_real_child(tmp_path, "pass", write_request_file=False)
 
