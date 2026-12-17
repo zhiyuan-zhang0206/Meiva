@@ -1,6 +1,7 @@
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
+from uuid import UUID
 
-from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue
+from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from base.api_contracts.live_chat import (
     ActiveSchedule,
@@ -18,6 +19,7 @@ from base.api_contracts.live_chat import (
 from base.api_contracts.live_chat import (
     LiveNodeID as NodeID,
 )
+from base.api_contracts.runtime_event import ConfirmedSeq
 from base.cluster.authority.peer_contract.trust import canonical_json
 
 OPERATOR_PEER_PATH = "/host-local/operator-peer"
@@ -66,6 +68,7 @@ __all__ = [
     "PeerOperatorRequest",
     "PeerRosterReply",
     "ReplyStatus",
+    "RosterFocus",
     "ScopedOperatorCall",
     "WorkerObservation",
     "live_operations",
@@ -97,8 +100,29 @@ class OperatorReply(_Wire):
     values: dict[str, JsonValue]
 
 
+class RosterFocus(_Wire):
+    """The one Agent the operator opened, by UUID or alias: listed even when it is a hidden worker."""
+
+    agent: UUID7 | None = None
+    alias: ConfirmedSeq | None = None
+
+    @model_validator(mode="after")
+    def one_identity(self) -> Self:
+        if (self.agent is None) == (self.alias is None):
+            raise ValueError("a roster focus names exactly one of agent or alias")
+        return self
+
+    def matches(self, agent: UUID, alias: str | int | None) -> bool:
+        return agent == self.agent or (alias is not None and str(alias) == self.alias)
+
+
+def _no_focus(value: RosterFocus | None) -> bool:
+    return value is None
+
+
 class PeerDirectoryRequest(_Wire):
     ingress: NodeID
+    focus: RosterFocus | None = Field(default=None, exclude_if=_no_focus)
 
 
 class PeerHostedAgent(_Wire):

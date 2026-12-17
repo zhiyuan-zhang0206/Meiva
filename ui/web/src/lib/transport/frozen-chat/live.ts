@@ -1,4 +1,4 @@
-import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, CommandItem, HostQuoteInput, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import type { AgentInspectStatistics, AgentStepsSnapshot, AgentUuid, AnswerQuestions, ConversationAddress, CommandItem, HostQuoteInput, LiveChatViewChange, LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 
 import { ApiError } from "../gateway/plans";
 import { record } from "./wire-values";
@@ -142,10 +142,12 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         return false;
       }
     },
-    async roster(signal: AbortSignal) {
+    // `focus` is the Agent being opened: the hosts list it even when it is a hidden worker.
+    async roster(signal: AbortSignal, focus: ConversationAddress | null = null) {
       const session = authorize();
+      const path = focus === null ? LIVE_ROSTER : `${LIVE_ROSTER}?${new URLSearchParams({ focus: String(focus) })}`;
       try {
-        const { agents: rows, incompleteNodes } = readLiveRosterResult(await request(LIVE_ROSTER, signal));
+        const { agents: rows, incompleteNodes } = readLiveRosterResult(await request(path, signal));
         if (incompleteNodes.size > 0) incompleteSessions.add(session);
         else incompleteSessions.delete(session);
         const agents = new Map(rows.map((row) => [row.agent, row]));

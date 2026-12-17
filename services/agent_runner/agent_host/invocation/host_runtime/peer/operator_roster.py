@@ -18,7 +18,7 @@ from services.agent_runner.agent_host.invocation.agent_message_http import Agent
 
 from .listener import PeerRoute
 from .operator_activity import OperatorActivity
-from .operator_wire import LiveOperatorAgent, WorkerObservation
+from .operator_wire import LiveOperatorAgent, RosterFocus, WorkerObservation
 
 _log = logging.getLogger(__name__)
 OPERATOR_WORKERS_PEER_PATH = "/host-local/operator-workers"
@@ -507,6 +507,7 @@ def visible_roster(
     local_children: tuple[WorkerObservation, ...],
     *,
     external_agents: Sequence[Mapping[str, object]] = (),
+    focus: RosterFocus | None = None,
 ) -> list[dict[str, object]]:
     children = _worker_children(entries, local_children)
     active = _active_children(children)
@@ -519,7 +520,9 @@ def visible_roster(
     visible: list[dict[str, object]] = [
         _visible_entry(agent, row, entries, children, active, external_aliases)
         for agent, row in entries.items()
-        if row.worker is None or row.worker.display_to_user
+        if row.worker is None
+        or row.worker.display_to_user
+        or (focus is not None and focus.matches(agent, row.alias))
     ]
     visible.extend(_external_entry(ext_row, active) for ext_row in external_agents)
     return visible
