@@ -123,7 +123,7 @@ RETIRED_CHECKPOINT_MSGPACK_TYPES: tuple[RetiredCheckpointType, ...] = (
     RetiredCheckpointType(
         module="agent.state_channels",
         name="CircuitState",
-        retired_in="PR #PRNUM (squash)",
+        retired_in="PR #10039 (squash)",
         retired_at=datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC),
         note=(
             "The `circuit` channel of the heartbeat circuit breaker. Deleted once nothing opened "
