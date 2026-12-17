@@ -2,8 +2,8 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/transport/api";
-import { createLiveChatClient } from "@/lib/transport/frozen-chat/live";
-import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
+import { createLiveChatClient } from "@/lib/transport/host/live";
+import type { LiveChatAgent, LiveTurn } from "@/lib/transport/host/live-wire";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
 import { deferred, type Deferred } from "@/test-support/deferred";

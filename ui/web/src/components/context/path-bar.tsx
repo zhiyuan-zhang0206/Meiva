@@ -8,7 +8,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { encodeFile } from "@/lib/context/reference-url";
-import type { HostWorkspace } from "@/lib/transport/frozen-chat/host-files";
+import type { HostWorkspace } from "@/lib/transport/host/host-files";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";

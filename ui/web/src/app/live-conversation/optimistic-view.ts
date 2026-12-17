@@ -1,5 +1,5 @@
 import type { LiveChatViewChange, LiveChatViewState } from "@/lib/contracts/types";
-import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
 export interface SettledChatViewOverride {
   readonly baseline: LiveChatViewState;

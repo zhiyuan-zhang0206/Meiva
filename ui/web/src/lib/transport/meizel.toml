@@ -1,15 +1,15 @@
-exports = ["api.ts", "frozen-chat", "gateway-origin.ts", "operation-key.ts", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts"]
+exports = ["api.ts", "host", "gateway-origin.ts", "operation-key.ts", "system-transport.ts", "tests", "transport-context.tsx", "transport.ts"]
 
 [uses]
-"api.ts" = ["api-error.ts", "frozen-chat", "system-transport.ts"]
-"frozen-chat" = ["api-error.ts", "transport.ts"]
+"api.ts" = ["api-error.ts", "host", "system-transport.ts"]
+"host" = ["api-error.ts", "transport.ts"]
 "operation-key.test.ts" = ["operation-key.ts", "transport.ts"]
 "operation-key.ts" = ["system-transport.ts", "transport.ts"]
 "system-transport.test.ts" = ["operation-key.ts", "system-transport.ts"]
 "system-transport.ts" = ["transport.ts"]
-"tests" = ["api.ts", "frozen-chat", "gateway-origin.ts", "transport-context.tsx"]
+"tests" = ["api.ts", "host", "gateway-origin.ts", "transport-context.tsx"]
 "transport-context.test.tsx" = ["api.ts", "tests", "transport-context.tsx"]
-"transport-context.tsx" = ["frozen-chat", "transport.ts"]
+"transport-context.tsx" = ["host", "transport.ts"]
 
 [purity]
 "gateway-origin.ts" = "strict"

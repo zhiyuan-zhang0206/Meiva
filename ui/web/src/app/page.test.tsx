@@ -7,7 +7,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { useState } from "react";
 import { ApiProvider, useLiveChatView, type LiveContinuationView } from "@/lib/transport/transport-context";
-import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
+import { createHostApi } from "@/lib/transport/host/api";
 import type { HttpTransport } from "@/lib/transport/transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
@@ -27,7 +27,7 @@ function liveRosterApi(roster: () => Promise<Response>, respond?: HttpTransport[
     if (respond) return respond(path, options);
     throw new Error(`Unexpected live Chat request: ${path}`);
   });
-  return createFrozenChatApi({ fetch }, vi.fn(), () => "http://localhost:3000");
+  return createHostApi({ fetch }, vi.fn(), () => "http://localhost:3000");
 }
 
 it("automatically backs off and reloads the first live roster", async () => {

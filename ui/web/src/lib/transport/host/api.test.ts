@@ -2,7 +2,7 @@ import { nodeBrowserOrigin, nodeSessionFetch } from "./node-session-test-mock";
 import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
-import { createFrozenChatApi } from "./api";
+import { createHostApi } from "./api";
 
 const observedAt = "2026-12-13T08:00:00.000Z";
 const rosterPath = "/api/chat/live/agents";
@@ -12,7 +12,7 @@ function setup(respond: HttpTransport["fetch"]) {
     path === rosterPath ? Promise.resolve(Response.json({ agents: [] })) : respond(path, options));
   const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
   const expire = vi.fn();
-  return { api: createFrozenChatApi(transport, expire, nodeBrowserOrigin), fetch, expire };
+  return { api: createHostApi(transport, expire, nodeBrowserOrigin), fetch, expire };
 }
 
 it("opens and closes the Node session without touching other routes", async () => {
@@ -74,7 +74,7 @@ describe("Node Status adapter", () => {
     await expect(api.nodeStatus.usage(24)).rejects.toMatchObject({ status: 502 });
   });
 
-  it("reads live host status with no frozen roster or manifest", async () => {
+  it("reads live host status", async () => {
     const live = { ...observation, scope: "live_node_hosts",
       nodes: [...observation.nodes, { node: "node-b", state: "unavailable",
         observed_at: observedAt, agent_count: null, up_since_at: null,

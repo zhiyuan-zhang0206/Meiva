@@ -10,7 +10,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
-import type { HostWorkspace } from "@/lib/transport/frozen-chat/live";
+import type { HostWorkspace } from "@/lib/transport/host/live";
 
 // meiva:note
 // One folder of the tree, read when it is first opened. Entries come back folders first.

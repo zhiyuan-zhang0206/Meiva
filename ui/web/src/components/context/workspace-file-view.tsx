@@ -19,7 +19,7 @@ import { cn, formatFileSize } from "@/lib/format/utils";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0 } from "@/lib/layout/layout";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
 import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
-import type { HostWorkspace } from "@/lib/transport/frozen-chat/live";
+import type { HostWorkspace } from "@/lib/transport/host/live";
 
 const theme: PrismTheme = {
   plain: {
