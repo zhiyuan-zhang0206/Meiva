@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
-import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
 import { useLiveReadState } from "./read-state";
 

@@ -21,7 +21,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { PythonCode } from "@/components/content/python-code";
 import { MarkdownZoomableImage } from "../zoomable-image";
 import { useHostFileUrl } from "@/lib/context/host-file-url";
-import type { HostWorkspace } from "@/lib/transport/frozen-chat/live";
+import type { HostWorkspace } from "@/lib/transport/host/live";
 import { MIN_W_0 } from "@/lib/layout/layout";
 import {
   defaultMarkdownMath,

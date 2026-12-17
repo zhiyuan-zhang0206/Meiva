@@ -25,7 +25,7 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 ```
 
 The web UI has one transport: the host's same-origin Chat API
-(`lib/transport/frozen-chat/`), reached through the `MEIVA_NODE_GATEWAY_URL`
+(`lib/transport/host/`), reached through the `MEIVA_NODE_GATEWAY_URL`
 rewrite. There is no separate gateway transport or build-time switch. The sign-in form
 accepts the local Node access token in the password field. The username can
 remain blank. The token stays in memory.
@@ -73,5 +73,5 @@ activity data is unavailable.
 - `ui/web/src/app/page.tsx` — homepage composition root (HomePage → HomePageRoot → HomePageWiring → `home-view.tsx`)
 - `ui/web/src/components/shell/providers.tsx` — Provider composition + QueryClient
 - `ui/web/src/lib/state/store.ts` — Zustand store (pure UI + cluster coordination, not persisted)
-- `ui/web/src/lib/transport/frozen-chat/` — the host transport
+- `ui/web/src/lib/transport/host/` — the host transport
 - `ui/web/src/app/live-conversation/` — live roster, selected conversation view and stream

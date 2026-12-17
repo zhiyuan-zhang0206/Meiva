@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { LiveChatViewState } from "@/lib/contracts/types";
-import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
 import {
   applyOptimisticChatView,

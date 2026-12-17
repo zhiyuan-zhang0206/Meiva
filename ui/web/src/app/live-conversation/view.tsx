@@ -5,8 +5,8 @@ import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isHostQuote, type AnswerQuestions, type ChatQuote, type PendingChatMessage, type QuestionDisplay } from "@/lib/contracts/types";
-import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
-import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
+import { INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient } from "@/lib/transport/host/live";
+import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 import { ApiError, loadPendingSends, type PendingSendIO } from "@/lib/transport/api";
 import { useWallNow } from "@/lib/transport/transport-context";
 

@@ -1,6 +1,6 @@
 import type { AgentUuid, BackendTimelineItem, HostQuote, PendingChatMessage } from "@/lib/contracts/types";
 import { agentSource } from "@/lib/format/inbound-source";
-import type { LiveChatAgent, LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent, LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/host/live-wire";
 
 function earlierMessages(terminal: LiveTimelinePage | undefined, pages: readonly LiveTimelinePage[]) {
   const seen = new Set<string>();

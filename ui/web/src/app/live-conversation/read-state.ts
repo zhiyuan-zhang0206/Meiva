@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AgentUuid, LiveChatViewChange } from "@/lib/contracts/types";
 import { useDocumentVisible } from "@/lib/layout/use-document-visible";
-import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
 export function useLiveReadState(
   row: LiveChatAgent | undefined,

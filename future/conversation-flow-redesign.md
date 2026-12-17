@@ -96,7 +96,7 @@ Additional isolated probes expose cases absent from that baseline:
 
 The runtime timeline pool, its store, the gateway conversation reads and the
 shared SSE transport these findings name have since been deleted: the web UI
-reads conversations through the host transport (`ui/web/src/lib/transport/frozen-chat/`).
+reads conversations through the host transport (`ui/web/src/lib/transport/host/`).
 The findings stay as requirements a replacement must meet.
 
 These are code and isolated lifecycle reproductions. The reported Chrome visual

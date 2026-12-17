@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { ApiError } from "@/lib/transport/api";
-import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/frozen-chat/live";
-import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
+import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 
 interface Draft {
   readonly key: string;
