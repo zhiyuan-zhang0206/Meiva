@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Protocol
 
 from base.cluster.machine.identity import (
@@ -45,7 +45,7 @@ class MachineFields(Protocol):
 # Construction reads no configuration fields; each field resolves lazily on first read
 # and caches independently. reset() clears only this owner's cached/overridden fields.
 class ConfiguredMachineIdentity:
-    def __init__(self, source: ConfigBoot | MachineFields) -> None:
+    def __init__(self, source: ConfigBoot | MachineFields | Callable[[], MachineFields]) -> None:
         self._source = source
         self._name: str | None = None
         self._role: MachineRoles | None = None
@@ -54,11 +54,14 @@ class ConfiguredMachineIdentity:
         self._host: str | None = None
 
     # meiva:note
-    # A `ConfigBoot` source is read through its view at each first field read, so constructing
-    # this owner prepares nothing; a `GeneralSettings` (or any `MachineFields`) is read directly.
+    # Each source is consulted only at a field's first read, so constructing this owner reads
+    # nothing: a `ConfigBoot` through its view, a factory (a root that boots its environment
+    # lazily) by calling it, a `GeneralSettings` (any `MachineFields`) directly.
     def _general(self) -> MachineFields:
         source = self._source
-        return source.view.general if isinstance(source, ConfigBoot) else source
+        if isinstance(source, ConfigBoot):
+            return source.view.general
+        return source() if callable(source) else source
 
     def name(self) -> str:
         if self._name is None:

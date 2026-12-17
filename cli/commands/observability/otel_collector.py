@@ -44,7 +44,10 @@ from base.toolchain.collector import artifact as collector_artifact
 from base.toolchain.collector import plan as collector_plan
 from cli.commands.host_render.rendered_file import warn_sealed_inputs, write_rendered_guarded
 from cli.commands.host_render.spec import ConvergeCtx
-from cli.commands.observability.inputs import CollectorSettings, collector_settings_from_boot
+from cli.commands.observability.inputs import (
+    CollectorSettings,
+    collector_settings_from_environment,
+)
 from cli.commands.observability.plans.authority import host_port
 from cli.commands.observability.plans.collector.exporters import (
     ExporterShape,
@@ -376,7 +379,7 @@ def ensure_otel_collector_step(ctx: ConvergeCtx) -> None:
             machine=ctx.machine,
             unit_home=ctx.meiva_home,
             endpoint_explicit=endpoint_override_is_explicit(
-                "MEIVA_TELEMETRY_OTLP_ENDPOINT", ctx.read_config().process_environment()
+                "MEIVA_TELEMETRY_OTLP_ENDPOINT", ctx.environment()
             ),
         ),
         station_marker=str(ctx.meiva_home / "lgtm-host"),
@@ -391,7 +394,7 @@ def ensure_otel_collector_step(ctx: ConvergeCtx) -> None:
         ctx.repo,
         ctx.meiva_home,
         ctx.roles,
-        settings=collector_settings_from_boot(ctx.read_config()),
+        settings=collector_settings_from_environment(ctx.environment()),
         machine=ctx.machine,
         timers=ctx.timers,
         open_url=SYSTEM_URL_OPENER,

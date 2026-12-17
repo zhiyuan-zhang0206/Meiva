@@ -18,7 +18,8 @@ where every root moves as `ConfigBoot` retires. It calls
 under the env-authority pass, applies an explicit `MEIVA_TIMEZONE` and returns the environment. It
 then builds the domain values it needs with `<Domain>Settings.from_environment(env)`
 (`ServiceSettings`, `SandboxSettings`, `GeneralSettings`, ...) and hands components the values.
-The desktop daemons and wrappers (`services/desktop`) start this way. Shared values have
+The desktop daemons and wrappers (`services/desktop`) start this way, and a CLI command reads
+the invocation's `CommandRuntime.environment()`, which boots the home at its first ask. Shared values have
 environment forms: `ConfiguredMachineIdentity(general)`,
 `clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env)` and
 `gateway_access_from_environment(env, home=home)`.

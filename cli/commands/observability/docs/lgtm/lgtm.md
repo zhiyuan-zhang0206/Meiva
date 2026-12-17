@@ -66,7 +66,7 @@ remaining budget and bytes received (the size of the attempt's partial file), in
 attempt line and in the final `RuntimeError`.
 
 The numbers are the `lgtm_native_download_*` settings (observability domain,
-`MEIVA_LGTM_NATIVE_DOWNLOAD_*`) read by `inputs.lgtm_settings_from_boot` into
+`MEIVA_LGTM_NATIVE_DOWNLOAD_*`) read by `inputs.lgtm_settings_from_environment` into
 `plans/lgtm/download_retry.DownloadLimits`; the download functions take them as data, and the
 `ScratchSpace` the archive and an extraction are staged in comes from the converge step
 (`ConvergeCtx.scratch`) — the archive in that space's root, the extraction inside the install

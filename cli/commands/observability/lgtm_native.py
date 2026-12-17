@@ -55,7 +55,7 @@ from cli.commands.observability._lgtm_alert_contact import (
 )
 from cli.commands.observability._lgtm_assets import NATIVE_CONSTANTS, load_versions
 from cli.commands.observability._lgtm_provisioning import render_dashboard, render_provisioning
-from cli.commands.observability.inputs import LgtmSettings, lgtm_settings_from_boot
+from cli.commands.observability.inputs import LgtmSettings, lgtm_settings_from_environment
 from cli.commands.observability.plans.lgtm.archive import (
     ExtractMember,
     ExtractTree,
@@ -748,7 +748,7 @@ def ensure_lgtm_native_step(ctx: ConvergeCtx) -> None:
     )
     if not selected:
         return
-    settings = lgtm_settings_from_boot(ctx.read_config())
+    settings = lgtm_settings_from_environment(ctx.environment())
     storage_dir = storage_root(
         settings.observability.lgtm_storage_dir.strip(),
         home=ctx.meiva_home,

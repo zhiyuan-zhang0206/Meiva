@@ -18,13 +18,14 @@ from textwrap import indent
 import pytest
 
 from base.cluster import cluster_id
+from base.config.domains.observability.settings import ObservabilitySettings
 from base.host.db_authority.unit import telemetry_bearer
 from base.host.system.tests.fake_commands import fake_host
 from base.native_process.os_platform import Platform
 from base.paths import otel_collector_active_config, otel_collector_config, otel_collector_dir
 from base.toolchain.collector import plan as collector_plan
 from cli.commands.observability import otel_collector as oc
-from cli.commands.observability.inputs import collector_settings_from_boot
+from cli.commands.observability.inputs import collector_settings_from_environment
 from cli.commands.observability.tests.converge_otel_collector.collector_harness import (
     GATEWAY,
     GATEWAY_INGRESS,
@@ -47,6 +48,7 @@ from cli.commands.observability.tests.observability_inputs import (
 )
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
+from cli.database.tests.command_inputs import set_env
 
 
 def _tempo_endpoint(config: ConfigMapping) -> object:
@@ -60,21 +62,21 @@ def _infra_receivers(config: ConfigMapping) -> list[object]:
 def test_the_collector_settings_are_read_from_the_domains_of_one_owner(
     command_runtime: CommandRuntime,
 ) -> None:
-    _ = command_runtime.config.ensure_eager()
-    view = command_runtime.config.view
+    env = command_runtime.environment()
+    observability = ObservabilitySettings.from_environment(dict(env))
 
-    values = collector_settings_from_boot(command_runtime.config)
+    values = collector_settings_from_environment(env)
 
     for group, expected in (
         (
             values.observability,
-            {**dict(view.observability), "harness_otlp_port": view.observability.harness_otlp_port},
+            {**dict(observability), "harness_otlp_port": observability.harness_otlp_port},
         ),
     ):
         assert dataclasses.asdict(group) == {
             field.name: expected[field.name] for field in dataclasses.fields(group)
         }
-    limits = view.observability
+    limits = observability
     assert values.download == collector_plan.DownloadLimits(
         total_budget_s=limits.otel_collector_download_budget_s,
         socket_timeout_s=limits.otel_collector_download_socket_timeout_s,
@@ -326,7 +328,7 @@ def test_a_gateway_home_with_an_explicit_collector_endpoint_prepares_the_collect
     collector_unit: CollectorUnit, capsys: pytest.CaptureFixture[str]
 ) -> None:
     collector_unit.machine.set(role=GATEWAY)
-    collector_unit.runtime.config.environment = {
+    collector_unit.runtime.environment.values = {
         "MEIVA_TELEMETRY_OTLP_ENDPOINT": "http://collector.invalid:4318"
     }
     collector_unit.install_pinned_binary()
@@ -356,7 +358,7 @@ def test_the_station_gateway_home_renders_its_collector_from_the_converge_contex
 ) -> None:
     collector_unit.machine.set(role=GATEWAY)
     (collector_unit.home / "lgtm-host").write_text("", encoding="utf-8")
-    collector_unit.runtime.config.set_field("telemetry_tempo_endpoint", "http://10.0.0.5:14318")
+    set_env(collector_unit.runtime, "MEIVA_TELEMETRY_TEMPO_ENDPOINT", "http://10.0.0.5:14318")
     binary = collector_unit.install_pinned_binary()
 
     oc.ensure_otel_collector_step(collector_unit.converge_ctx(GATEWAY))

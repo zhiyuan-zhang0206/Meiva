@@ -36,7 +36,7 @@ def skill_ctx(
     producer: Callable[[], EventPipeline],
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> ConvergeCtx:
-    config, machine = command_config_machine
+    _, machine = command_config_machine
     meiva_home = tmp_path / "meiva-home"
     (meiva_home / "configs").mkdir(parents=True)
     return ConvergeCtx(
@@ -44,7 +44,7 @@ def skill_ctx(
         repo=repo,
         meiva_home=meiva_home,
         roles=None,
-        config=config,
+        environment=dict,
         machine=machine,
         producer=producer,
         helper=refuse_helper,

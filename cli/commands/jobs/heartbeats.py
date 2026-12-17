@@ -17,6 +17,8 @@ import json
 import sys
 
 from base.cluster.derive import production_identity
+from base.config.domains.general import GeneralSettings
+from base.config.domains.packages import PackagesSettings
 from base.host.system.cron.heartbeat_population import (
     MachinePolicy,
     declarations_document,
@@ -30,13 +32,14 @@ __all__ = ["cmd_jobs_heartbeats"]
 
 
 def _policy(*, runtime: CommandRuntime) -> MachinePolicy:
-    view = runtime.config.view
-    refresh = view.packages.refresh_enabled
+    env = dict(runtime.environment())
+    packages = PackagesSettings.from_environment(env)
+    refresh = packages.refresh_enabled
     return MachinePolicy(
-        jobs_enabled=view.general.os_jobs_enabled,
+        jobs_enabled=GeneralSettings.from_environment(env).os_jobs_enabled,
         owned_home=is_default_home_of(runtime.home, user_home=runtime.session.user_home),
         packages_refresh=refresh,
-        packages_tick_seconds=view.packages.refresh_tick_seconds if refresh else None,
+        packages_tick_seconds=packages.refresh_tick_seconds if refresh else None,
         production=production_identity(machine=runtime.machine, home=runtime.home),
     )
 

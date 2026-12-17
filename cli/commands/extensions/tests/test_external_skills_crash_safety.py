@@ -52,7 +52,7 @@ def _world(
     producer: Callable[[], EventPipeline],
     command_config_machine: tuple[ConfigBoot, MachineIdentityReader],
 ) -> tuple[Path, Path, ConvergeCtx]:
-    config, machine = command_config_machine
+    _, machine = command_config_machine
     repo = tmp_path / "repo"
     source = repo / "meiva_builtins" / "skills" / "platform" / SKILL
     source.mkdir(parents=True)
@@ -70,7 +70,7 @@ def _world(
             repo=repo,
             meiva_home=meiva_home,
             roles=None,
-            config=config,
+            environment=dict,
             producer=producer,
             machine=machine,
             helper=refuse_helper,
