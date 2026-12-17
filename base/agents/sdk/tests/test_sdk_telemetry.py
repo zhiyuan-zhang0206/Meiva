@@ -642,28 +642,3 @@ def test_sdk_calls_by_tool_call_id_respects_the_start_window() -> None:
         _exec_output("tc-2", [{"method": "shell.run", "count": 1}]),
     ]
     assert set(sdk_usage_telemetry.sdk_calls_by_tool_call_id(messages, start=1)) == {"tc-2"}
-
-
-def test_no_local_participant_uses_the_real_optional_gate(
-    emitted_events: EmittedEvents, sampling_owner: call_policy.SamplingPolicyOwner
-) -> None:
-    from base.agents.sdk import capture
-
-    with capture.admitted_local_sdk_call() as admission:
-        assert admission is None
-
-    def body() -> str:
-        return "without-participant"
-
-    assert (
-        sdk_usage_telemetry.run_metered(
-            "capture.call",
-            body,
-            (),
-            {},
-            identity={},
-            sampling_owner=sampling_owner,
-        )
-        == "without-participant"
-    )
-    assert _emitted_calls(emitted_events) == [("capture.call", None)]

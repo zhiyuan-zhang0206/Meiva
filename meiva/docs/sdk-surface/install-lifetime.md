@@ -9,9 +9,9 @@ first-load code fact and does not reread a moved checkout on reload or late
 attachment.
 
 SDK recorders capture the installation's retained clients (`Installation.clients`,
-whose event pipeline builds lazily), or the admitted caller's ClientSet with
-identity, tally and durable capture. Changing context mid-call cannot redirect
-that event. Sampling precedes pipeline construction; durable capture precedes enqueue. An unbound Python caller uses
+whose event pipeline builds lazily), or the bound caller's ClientSet with
+identity and tally. Changing context mid-call cannot redirect that event.
+Sampling precedes pipeline construction. An unbound Python caller uses
 the installation's retained clients as a system caller without creating an
 MeivaContext, and reload preserves those clients.
 

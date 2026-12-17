@@ -204,7 +204,6 @@ def _record_skill_invoked(skill: Skill) -> None:
     from base.telemetry import emit_prepared
     from base.telemetry.audit_events import SkillInvokedPayload, prepare_event_log
 
-    capture_owner = context.sdk_capture
     machine = context.machine
     event = prepare_event_log(
         event_type="skill_invoked",
@@ -217,8 +216,6 @@ def _record_skill_invoked(skill: Skill) -> None:
             invocation_depth="loaded",
         ).model_dump(),
     )
-    if capture_owner is not None:
-        capture_owner.capture_local_event(event)
     emit_prepared(event, producer=context.clients.event_producer())
 
 

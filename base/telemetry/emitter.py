@@ -304,8 +304,7 @@ def _as_utc(ts: datetime | None) -> datetime:
 # (R2-C): an `event_name` with no `EventSpec` in `base/telemetry/events/declarations`, or a category that
 # contradicts the declaration, raises `ValueError` (AGENTS.md "explode on unknown enums"), and
 # an event with no `ts` in a process that bound no clock raises `RuntimeError` (`_process_now`)
-# instead of stamping a second time source. An explicitly supplied producer capture callback
-# also propagates its errors before observation delivery; no current participant is inferred.
+# instead of stamping a second time source.
 # The loguru adapter wraps its call with `catch=True`, so a logging line that drifts
 # off-contract stays visible (the loguru file sinks) without crashing the producer.
 #
@@ -332,7 +331,6 @@ def emit(
     attributes: Mapping[str, object] | None = None,
     ts: datetime | None = None,
     machine_reader: Callable[[], str] | None = None,
-    capture: Callable[[Event], Event] | None = None,
     producer: Callable[[], EventSink] | None = None,
 ) -> None:
     # meiva:note
@@ -358,7 +356,7 @@ def emit(
         ts=ts,
         machine_reader=machine_reader,
     )
-    emit_prepared(event, capture=capture, producer=producer)
+    emit_prepared(event, producer=producer)
 
 
 # meiva:note
@@ -466,12 +464,9 @@ _UNBOUND_MESSAGES = {
 def emit_prepared(
     event: Event,
     *,
-    capture: Callable[[Event], Event] | None = None,
     producer: Callable[[], EventSink] | None = None,
 ) -> None:
-    """Capture through an explicit producer dependency, then enqueue that exact event."""
-    if capture is not None:
-        event = capture(event)
+    """Enqueue that exact event through an explicit producer dependency."""
     if producer is None:
         bound = process_state["pipeline"]
         if bound is None:

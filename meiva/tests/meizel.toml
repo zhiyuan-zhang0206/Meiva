@@ -2,7 +2,6 @@ exports = ["fixtures"]
 
 [uses]
 "bootstrap" = ["fixtures"]
-"failures" = ["fixtures"]
 "namespaces" = ["fixtures"]
 "path_scopes.toml" = ["fixtures"]
 "sdk_events" = ["fixtures"]
