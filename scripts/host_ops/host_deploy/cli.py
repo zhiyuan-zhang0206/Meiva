@@ -13,6 +13,10 @@ from pathlib import Path
 
 from services.agent_runner.agent_host.invocation.host_runtime import host_json_ops
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
+from services.agent_runner.host_deploy.node_deploy import (
+    finalize_local_token_file,
+    migrate_local_token_file,
+)
 
 from .contracts import DeployResult, HostLayout, PruneResult
 from .deploy_report import inspect_release, render_fleet_timings
@@ -96,6 +100,16 @@ def _register_host_commands(
     _ = registry.add_argument("action", choices=("import", "shrink", "export"))
     _ = registry.add_argument("--home", "--host-home", dest="home", type=Path, default=default_home)
     _ = registry.add_argument("--config", type=Path, default=None)
+
+    token_file = host_sub.add_parser(
+        "token-file",
+        help="Migrate the host-local token file to its current name, or finalize the rename.",
+    )
+    _ = token_file.add_argument("action", choices=("migrate", "finalize"))
+    _ = token_file.add_argument(
+        "--home", "--host-home", dest="home", type=Path, default=default_home
+    )
+    _ = token_file.add_argument("--config", type=Path, default=None)
 
     prune = host_sub.add_parser("prune")
     _add_host_flags(prune, default_home)
@@ -201,9 +215,21 @@ def _run_registry_command(args: _CliArgs) -> int:
     return host_json_ops.main([args.action, "--home", str(home), "--config", str(config)])
 
 
+def _run_token_file_command(args: _CliArgs) -> int:
+    home = args.home.resolve()
+    config = resolve_host_config_path(home) if args.config is None else args.config.resolve()
+    step = (migrate_local_token_file if args.action == "migrate" else finalize_local_token_file)(
+        home, config
+    )
+    _ = sys.stdout.write(json.dumps(asdict(step), indent=2) + "\n")
+    return 0
+
+
 def _run_host_command(args: _CliArgs, user_home: Path) -> int:
     if args.subcommand == "registry":
         return _run_registry_command(args)
+    if args.subcommand == "token-file":
+        return _run_token_file_command(args)
     deployer = build_default_deployer(
         home=args.home,
         config=args.config,

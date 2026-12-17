@@ -37,6 +37,7 @@ from .fs_ops import (
     prune_releases,
     read_symlink_target,
     sqlite_backup,
+    write_bytes_atomic,
     write_deploy_status,
 )
 from .launchd import graceful_restart_launchd_service
@@ -627,6 +628,66 @@ def read_configured_token_file(config_path: Path) -> str | None:
     if isinstance(configured, str) and configured:
         return configured
     return str(default_local_token_file(config_path.parent))
+
+
+# domain-owner-ok: the pre-rename token file name, read only by the cutover that renames it
+LEGACY_LOCAL_TOKEN_FILE_NAME: Final[str] = "owner-local.token"  # noqa: S105 - a file name
+
+
+@dataclass(frozen=True, slots=True)
+class TokenFileStep:
+    """What a token-file cutover step did; it names paths only, never the token."""
+
+    action: str
+    token_file: str
+    copied: bool = False
+    config_updated: bool = False
+    legacy_removed: bool = False
+
+
+def migrate_local_token_file(home: Path, config_path: Path) -> TokenFileStep:
+    """Copy the pre-rename token file to the conventional name and point `host.json` at it.
+
+    Runs before activation and is idempotent. The old file stays, so a rollback to a release
+    that still reads it works; `finalize_local_token_file` removes it after the health check.
+    """
+    legacy, target = home / LEGACY_LOCAL_TOKEN_FILE_NAME, default_local_token_file(home)
+    copied = False
+    if legacy.is_file() and not target.exists():
+        write_bytes_atomic(target, legacy.read_bytes(), mode=0o600)
+        copied = True
+    elif legacy.is_file() and target.read_bytes() != legacy.read_bytes():
+        raise ValueError(f"{target} differs from {legacy}; reconcile the two token files by hand")
+    if not target.is_file():
+        raise FileNotFoundError(f"no host-local token file at {target} or {legacy}")
+    doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
+    if not is_object_dict(doc):
+        raise ValueError(f"{config_path} is not a JSON object")
+    configured = doc.get("local_token_file")
+    updated = isinstance(configured, str) and Path(configured) == legacy
+    if updated:
+        doc["local_token_file"] = str(target)
+        text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+        write_bytes_atomic(config_path, text.encode(), mode=config_path.stat().st_mode & 0o777)
+    return TokenFileStep("migrate", str(target), copied=copied, config_updated=updated)
+
+
+def finalize_local_token_file(home: Path, config_path: Path) -> TokenFileStep:
+    """Delete the pre-rename token file once the release that reads the new one is healthy."""
+    legacy, target = home / LEGACY_LOCAL_TOKEN_FILE_NAME, default_local_token_file(home)
+    configured = read_configured_token_file(config_path)
+    if configured is not None and Path(configured) == legacy:
+        raise ValueError(f"{config_path} still names {legacy}; run `host token-file migrate`")
+    if not target.is_file():
+        raise FileNotFoundError(f"no host-local token file at {target}")
+    removed = legacy.is_file()
+    if removed:
+        if legacy.read_bytes() != target.read_bytes():
+            raise ValueError(
+                f"{target} differs from {legacy}; reconcile the two token files by hand"
+            )
+        legacy.unlink()
+    return TokenFileStep("finalize", str(target), legacy_removed=removed)
 
 
 def read_local_token(config_path: Path, token_file: str | None) -> str | None:
