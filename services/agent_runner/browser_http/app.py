@@ -34,6 +34,13 @@ from .web_proxy import install_web_proxy
 
 type CallHost = Callable[[str, dict[str, object]], Awaitable[Response]]
 type RequestedGeneration = Annotated[int | None, Query(ge=0, le=MAX_SEQ)]
+# The Agent being opened, by alias or UUID: listed even when it is a hidden worker.
+type LiveRosterFocus = Annotated[
+    str | None,
+    Query(
+        max_length=36, pattern=r"^(?:[1-9][0-9]{0,18}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$"
+    ),
+]
 type InvokeAction = Literal[
     "send",
     "cancel",
@@ -419,8 +426,10 @@ def create_browser_app(
         return _unwrap_commands_response(await call_host("commands", {}))
 
     @app.get("/api/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
-    async def operator_live_agents() -> Response:
-        response = await call_host("operator-live-agents", {})
+    async def operator_live_agents(focus: LiveRosterFocus = None) -> Response:
+        response = await call_host(
+            "operator-live-agents", {} if focus is None else {"focus": focus}
+        )
         if live_chat_labels is None or response.status_code != 200:
             return response
         try:

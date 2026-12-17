@@ -328,6 +328,13 @@ snapshot per local batch. Each child contributes activity from its own committed
 read snapshot only while its placement is writable on that host. A missing or
 unreadable child leaves the other rows available.
 
+Hidden workers (`display_to_user` false) are not live roster rows of their own:
+they appear only through their parent's worker observations, so a host with
+thousands of finished workers reads activity only for its listed Agents and
+answers within the roster deadline. `/host-local/operator-live-agents` takes
+`{}` or `{"focus": "<alias|uuid>"}`; the focused Agent is listed even when it is
+a hidden worker, and the focus travels to peers on the roster request.
+
 The scoped live Chat timeline with `before_prior_id=latest` caps each page at
 about 512 KiB of rendered live entries and returns the usual `next_before_id`
 cursor when more live entries remain. A turn larger than this target occupies

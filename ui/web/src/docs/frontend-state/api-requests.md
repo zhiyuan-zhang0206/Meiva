@@ -53,6 +53,13 @@ response keeps omitted rows and grants for nodes named in `incomplete_nodes`.
 An authoritative omission or roster refusal clears the affected grants. A 401
 invalidates the browser session.
 
+An opened conversation the plain roster does not list (a hidden worker, opened
+by alias or UUID) is requested again with `?focus=<alias|uuid>`; the hosts list
+that one Agent even when it is hidden, and the focus stays on the request while
+the conversation is open. If no host lists it within `LIVE_FOCUS_WAIT_MS`
+(15 s), loading ends and the view reports the conversation unavailable, even
+while a node stays in `incomplete_nodes`.
+
 ## Test boundary
 
 Plans are asserted as values: a path, an init, a verdict, the next delivery
