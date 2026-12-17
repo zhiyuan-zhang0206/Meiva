@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from uuid import UUID
 
 SCOPE_HEADER = "Idempotency-Scope"
 PRINCIPAL_SCOPE = "principal-v1"
@@ -15,13 +14,6 @@ _STORAGE_PREFIX = "principal-v1:"
 
 _UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 _BROWSER_SEND = re.compile(rf"(web-send:{_UUID4})(?::{_UUID4})?")
-
-
-def node_operation_key(identifier: UUID) -> str:
-    """The key of a new operator chat operation (a send or a question answer) the host admits."""
-    if identifier.version != 4:
-        raise ValueError("a Node operator operation id must be a random (version 4) UUID")
-    return f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
 
 
 def browser_send_id(key: str | None) -> str | None:

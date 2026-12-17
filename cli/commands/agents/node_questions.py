@@ -20,7 +20,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, JsonValue
 
-from base.api_contracts.idempotency import node_operation_key
+from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.question import parse_question, question_instructions
 
 _AGENTS = "/api/agents"
@@ -54,6 +54,13 @@ class _Open(BaseModel):
 
 class _Conflict(BaseModel):
     code: str | None = None
+
+
+def node_operation_key(identifier: UUID) -> str:
+    """The key of a new operator chat operation (a send or a question answer) the host admits."""
+    if identifier.version != 4:
+        raise ValueError("a Node operator operation id must be a random (version 4) UUID")
+    return f"{NODE_SEND_OPERATION_PREFIX}{identifier}"
 
 
 def _open_questions(client: httpx.Client, agent: int | UUID) -> list[_Question]:

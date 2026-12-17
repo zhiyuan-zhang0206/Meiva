@@ -16,7 +16,6 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.idempotency import node_operation_key
 from base.api_contracts.runtime_event import LegacyAgentAlias
 from base.host.boundary.options import options
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
@@ -24,7 +23,13 @@ from base.host.net.auth import bearer_header
 from base.paths.home import home_from_env
 from cli.database.host_node import host_config_in, host_home
 
-from .node_questions import AnswerOptions, QuestionsOptions, answer_questions, print_questions
+from .node_questions import (
+    AnswerOptions,
+    QuestionsOptions,
+    answer_questions,
+    node_operation_key,
+    print_questions,
+)
 
 _AGENTS = "/api/agents"
 _NODE_ERROR = TypeAdapter(dict[str, object])

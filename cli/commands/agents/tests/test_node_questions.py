@@ -6,11 +6,11 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.idempotency import node_operation_key
 from cli.commands.agents.node_questions import (
     AnswerOptions,
     QuestionsOptions,
     answer_questions,
+    node_operation_key,
     print_questions,
 )
 
