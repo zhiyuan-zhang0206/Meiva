@@ -372,13 +372,20 @@ class _ReconcileOptions:
     dry_run: bool
 
 
+def _valid_turn_selector(*, command: str, opts: _ReconcileOptions | _SettleOptions) -> bool:
+    """Mirror the host's turn bounds: inbox id >= 1, placement generation >= 0 (0 is real)."""
+    if opts.inbox_id >= 1 and opts.generation >= 0:
+        return True
+    print(
+        f"meiva agents {command}: --inbox-id must be >= 1 and --generation >= 0",
+        file=sys.stderr,
+    )
+    return False
+
+
 def run_reconcile_command(args: argparse.Namespace) -> int:
     opts = options(args, _ReconcileOptions)
-    if opts.inbox_id < 1:
-        print("meiva agents reconcile: --inbox-id must be >= 1", file=sys.stderr)
-        return 1
-    if opts.generation < 1:
-        print("meiva agents reconcile: --generation must be >= 1", file=sys.stderr)
+    if not _valid_turn_selector(command="reconcile", opts=opts):
         return 1
     agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
     payload: dict[str, object] = {
@@ -410,8 +417,7 @@ class _SettleOptions:
 
 def run_settle_command(args: argparse.Namespace) -> int:
     opts = options(args, _SettleOptions)
-    if opts.inbox_id < 1 or opts.generation < 0:
-        print("meiva agents settle: --inbox-id must be >= 1 and --generation >= 0", file=sys.stderr)
+    if not _valid_turn_selector(command="settle", opts=opts):
         return 1
     agent = str(opts.agent_id) if isinstance(opts.agent_id, UUID) else opts.agent_id
     return _post_host_local(

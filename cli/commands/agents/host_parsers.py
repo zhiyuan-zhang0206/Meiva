@@ -59,7 +59,7 @@ def add_host_parsers(
     _add_host_config_arg(reconcile)
     reconcile.add_argument("--inbox-id", type=int, required=True, help="turn inbox id")
     reconcile.add_argument(
-        "--generation", type=int, required=True, help="host placement generation"
+        "--generation", type=int, required=True, help="host placement generation (0 is valid)"
     )
     reconcile.add_argument("--session-id", default=None, help="provider session id")
     reconcile.add_argument("--provider-turn-id", default=None, help="provider turn id")
