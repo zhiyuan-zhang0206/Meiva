@@ -15,14 +15,11 @@ evaluating any future candidate.
 
 # State management
 
-Three mechanisms, one job each: **TanStack Query** = all server data (SSE folds
-into the cache, no polling for SSE-backed data) **plus every persistent user
-preference**, which is a `user_settings` DB row via `useUserSettings`
-(`display.*` / `behavior.*` keys) so it syncs across frontends; **Zustand**
-(`lib/store.ts`) = SSE-driven timeline state + client selection (nothing
-persisted); **localStorage** = ONLY ephemeral per-device selections (current
-mobile tab, last-viewed agent, panel split ratios) — never a durable preference. Don't
+Three mechanisms, one job each: **TanStack Query** = all server data read from
+the host; **Zustand** (`lib/state/store.ts`) = client selection (nothing
+persisted); **localStorage** = ONLY ephemeral per-device selections (last-viewed
+agent, context panel open, panel split ratios) — never a durable preference. Don't
 mirror server data into Zustand; don't persist a preference to localStorage
-(`lib/localstorage-policy.test.ts` enforces the allowlist); one writer per
-cache/flag. Full boundaries + the SSE-cache pattern in
+(`lib/auth/localstorage-policy.test.ts` enforces the allowlist); one writer per
+cache/flag. Full boundaries in
 [`ui/web/src/docs/frontend-state/frontend-state.md`](src/docs/frontend-state/frontend-state.md).

@@ -7,9 +7,7 @@ import {
   isAgentUuid,
   liveConversationAddress,
   liveConversationLabel,
-  type ConversationAddress,
   type LiveSubagent,
-  type MeivaWorker,
 } from "@/lib/contracts/types";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
@@ -17,24 +15,20 @@ import { harnessLabel } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
 
-export function MeivaWorkerRow({ worker, now, onNavigate }: {
-  worker: MeivaWorker | LiveSubagent;
+export function MeivaWorkerRow({ worker, now }: {
+  worker: LiveSubagent;
   now: Date;
-  onNavigate?: () => void;
 }) {
   const t = useTranslations("agentRow");
   const tInspector = useTranslations("inspector");
   const working = worker.status === "running";
-  const legacyId = "id" in worker ? worker.id : undefined;
-  const isHarness = worker.source === "harness" || (!("agent" in worker) && legacyId == null);
-  const live = !isHarness && "agent" in worker && worker.agent != null;
+  const isHarness = worker.source === "harness" || !("agent" in worker);
+  const live = !isHarness && worker.agent != null;
   const harnessName = harnessLabel(worker.harness);
   const harnessScope = tInspector("harnessSessionScope", { harness: harnessName });
   const label = live && worker.agent != null
     ? liveConversationLabel({ agent: worker.agent, alias: worker.alias, label: worker.label })
-    : isHarness || legacyId == null
-      ? (worker.label ?? tInspector("unnamed"))
-      : (worker.label ? `#${legacyId} · ${worker.label}` : `#${legacyId}`);
+    : (worker.label ?? tInspector("unnamed"));
   const subtitle = live
     ? [harnessName, worker.model, worker.node].filter(Boolean).join(" · ")
     : isHarness ? harnessScope : harnessName;
@@ -73,21 +67,9 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
     </>
   );
 
-  let address: ConversationAddress | undefined;
-  if (!isHarness) {
-    if (live && worker.agent != null) {
-      if (isAgentUuid(worker.agent)) {
-        address = liveConversationAddress({ agent: worker.agent, alias: worker.alias ?? null });
-      } else if (worker.alias != null) {
-        const numeric = Number(worker.alias);
-        if (Number.isSafeInteger(numeric) && numeric > 0 && String(numeric) === worker.alias) {
-          address = numeric;
-        }
-      }
-    } else if (legacyId != null) {
-      address = legacyId;
-    }
-  }
+  const address = live && worker.agent != null && isAgentUuid(worker.agent)
+    ? liveConversationAddress({ agent: worker.agent, alias: worker.alias ?? null })
+    : undefined;
   if (address == null) {
     return (
       <li>
@@ -106,7 +88,6 @@ export function MeivaWorkerRow({ worker, now, onNavigate }: {
         onNavigate={(event) => {
           event.preventDefault();
           useStore.getState().setActiveId(address);
-          onNavigate?.();
         }}
         className={cn(rowClass, "hover:bg-sidebar-accent focus-visible:outline-ring")}
         title={label}

@@ -1,7 +1,7 @@
 import { Bot, Clock, SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
 
-import type { AgentRow, LiveSubagent } from "@/lib/contracts/types";
+import type { LiveSubagent } from "@/lib/contracts/types";
 import type { InspectorActivitySection } from "@/lib/state/store";
 
 export const AGENT_ACTIVITIES = {
@@ -10,10 +10,11 @@ export const AGENT_ACTIVITIES = {
   schedules: { section: "schedules", field: "active_schedules_count", label: "activeSchedules", title: "sectionSchedules", Icon: Clock, showCount: false },
 } as const;
 
-export type ActivityCounts = Pick<
-  AgentRow,
-  "active_schedules_count" | "active_shells_count" | "active_workers_count"
->;
+export interface ActivityCounts {
+  readonly active_schedules_count?: number | null;
+  readonly active_shells_count?: number | null;
+  readonly active_workers_count?: number | null;
+}
 
 // meiva:note
 // Every activity icon sits in the same 20px cell, so a row's trailing icons line up on one grid

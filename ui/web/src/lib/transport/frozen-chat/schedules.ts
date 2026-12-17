@@ -6,10 +6,20 @@ import type {
   ScheduleRunView,
   ScheduleSummary,
 } from "../../contracts/types";
-import type { NodeSchedulesClient } from "../gateway/api-factory";
-import { ApiError } from "../gateway/plans";
+import { ApiError } from "../api-error";
 
 const SCHEDULES = "/api/schedules";
+
+export interface NodeSchedulesClient {
+  list(signal?: AbortSignal): Promise<NodeSchedulesSnapshot>;
+  get(target: NodeScheduleTarget, signal?: AbortSignal): Promise<ScheduleSummary>;
+  start(target: NodeScheduleTarget): Promise<ScheduleSummary>;
+  stop(target: NodeScheduleTarget): Promise<ScheduleSummary>;
+  runNow(target: NodeScheduleTarget): Promise<ScheduleSummary>;
+  delete(target: NodeScheduleTarget): Promise<{ status: string }>;
+  runs(target: NodeScheduleTarget, limit?: number, signal?: AbortSignal): Promise<ScheduleRunView[]>;
+  logs(target: NodeScheduleTarget, lines?: number, signal?: AbortSignal): Promise<ScheduleLogsView>;
+}
 
 function invalid(): never {
   throw new ApiError(502, "The node returned invalid Schedules data.");

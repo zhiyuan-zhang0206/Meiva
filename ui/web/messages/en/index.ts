@@ -2,11 +2,7 @@
 // `messages-layout.test.ts` pins that every file in this directory is listed, in the catalog.
 
 import agentRow from "./agents/agentRow.json";
-import alerts from "./operations/alerts.json";
 import common from "./interface/common.json";
-import config from "./operations/config.json";
-import contextBreakdown from "./agents/contextBreakdown.json";
-import contextMeter from "./agents/contextMeter.json";
 import control from "./operations/control.json";
 import displaySettings from "./interface/displaySettings.json";
 import insights from "./operations/insights.json";
@@ -20,17 +16,11 @@ import questionDetail from "./interface/questionDetail.json";
 import pendingStrip from "./agents/pendingStrip.json";
 import schedules from "./operations/schedules.json";
 import sidebar from "./agents/sidebar.json";
-import skills from "./operations/skills.json";
-import spawn from "./agents/spawn.json";
 import timeline from "./agents/timeline.json";
 
 const messages = {
   agentRow,
-  alerts,
   common,
-  config,
-  contextBreakdown,
-  contextMeter,
   control,
   displaySettings,
   insights,
@@ -44,8 +34,6 @@ const messages = {
   pendingStrip,
   schedules,
   sidebar,
-  skills,
-  spawn,
   timeline,
 };
 

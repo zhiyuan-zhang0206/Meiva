@@ -1,7 +1,5 @@
 import type { BackendTimelineItem } from "../contracts/types";
 
-import { EPOCH_SWITCH_LOCAL, parseEpochItemId } from "./epoch-id";
-
 export function parseItemId(itemId: string): [number, number] | null {
   const parts = itemId.split(".");
   if (parts.length !== 2) return null;
@@ -49,48 +47,6 @@ export function parseItemIdParts(itemId: string): ItemIdParts | null {
   return { rank, checkpointId, msg, block };
 }
 
-interface OrderKey {
-  epoch: number;
-  slot: number;
-  rank: number;
-  msg: number;
-  block: number;
-}
-
-const CURRENT_EPOCH = Number.POSITIVE_INFINITY;
-const SLOT_SWITCH = 0;
-const SLOT_CONTENT = 1;
-
-function orderKey(itemId: string): OrderKey | null {
-  const prefixed = parseEpochItemId(itemId);
-  const epoch = prefixed?.epoch ?? CURRENT_EPOCH;
-  const local = prefixed?.local ?? itemId;
-  if (prefixed !== null && local === EPOCH_SWITCH_LOCAL) {
-    return { epoch, slot: SLOT_SWITCH, rank: 0, msg: 0, block: 0 };
-  }
-  const parts = parseItemIdParts(local);
-  if (parts === null) return null;
-  return { epoch, slot: SLOT_CONTENT, rank: parts.rank, msg: parts.msg, block: parts.block };
-}
-
-function compareKeys(a: OrderKey, b: OrderKey): number {
-  if (a.epoch !== b.epoch) return a.epoch < b.epoch ? -1 : 1;
-  if (a.slot !== b.slot) return a.slot - b.slot;
-  if (a.rank !== b.rank) return b.rank - a.rank;
-  if (a.msg !== b.msg) return a.msg - b.msg;
-  return a.block - b.block;
-}
-
-export function sortByItemId(items: BackendTimelineItem[]): BackendTimelineItem[] {
-  return [...items].sort((a, b) => {
-    const ka = orderKey(a.item_id);
-    const kb = orderKey(b.item_id);
-    if (ka === null) return kb === null ? 0 : 1;
-    if (kb === null) return -1;
-    return compareKeys(ka, kb);
-  });
-}
-
 function isStandingPromptItem(it: BackendTimelineItem): boolean {
   if (it.item_id === "0.0") return true;
   if (it.kind !== "system_prompt") return false;
@@ -136,14 +92,4 @@ export function standingHeadNoteIds(items: readonly BackendTimelineItem[]): Set<
     i += 1;
   }
   return ids;
-}
-
-export function isEventForThread(
-  ev: { readonly agent_id: number },
-  activeThreadId: number | null,
-): boolean {
-
-  if (ev.agent_id === 0) return true;
-
-  return ev.agent_id === activeThreadId;
 }

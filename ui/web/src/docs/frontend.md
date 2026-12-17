@@ -1,6 +1,6 @@
 # Frontend UI
 
-Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS 4 + shadcn/ui (Radix). Runs on port 3000, browser **directly connects** to Gateway API (`<host>:8000`, `credentials: include` with session cookie), does not go through Next.js rewrites proxy (Turbopack dev proxy buffers SSE).
+Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS 4 + shadcn/ui (Radix). Runs on port 3000 and reads the host's same-origin Chat API (see below).
 
 ## Tech stack
 
@@ -13,7 +13,7 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 | Font | Inter + Geist Mono |
 | Theme | next-themes (class strategy, follow system) + explicit `color-scheme` meta/CSS; the palettes are [colours and the dark palette](frontend-components/palette.md) |
 | Server data | TanStack React Query |
-| Real-time comms | EventSource (SSE) |
+| Real-time comms | `fetch` streaming of the selected conversation's `text/event-stream` |
 
 ## Pages / Routes
 
@@ -21,9 +21,7 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 /                             Chat view — sidebar + timeline + composer (homepage)
 /login                        Login page
 /control                      Compatibility route — opens `/` with the floating Settings modal (`SettingsModalHost`) at the requested `#hash` / `?schedule=<id>`
-                              Settings modal groups: Preferences (General), Manage (Schedules/Skills), System (Status/Advanced/Guide/App). Only the selected category mounts; zero background polling when closed.
-                              Section components remain reachable as bare routes: control/{guide,config,display,schedules,skills,status}/page.tsx
-/control#skills               Installed skills read-only table: name/layer origin (core=repo|plugin|machine=user|untracked)/enabled/local drift (GET /api/skills, single-machine gateway local read)
+                              Settings modal groups: Preferences (General), Manage (Schedules), System (Status/App). Only the selected category mounts; zero background polling when closed.
 ```
 
 The web UI has one transport: the host's same-origin Chat API
@@ -57,24 +55,23 @@ activity data is unavailable.
 
 ## Core principles
 
-- **SSE first**: timeline/token fold events locally; agent and page events trigger Query repair with no polling. Snapshot-only surfaces poll only while visible/enabled and share a page-level cadence where they have multiple consumers.
-- **No optimistic write**: state changes await SSE event confirmation; lifecycle actions only flip `isPending`.
+- **Stream hints, Query reads**: the selected conversation's stream carries drafts and change hints; durable state is always refetched through Query. The roster and snapshot-only surfaces poll while visible/enabled.
 - **Single writer**: each cache/flag has exactly one writer.
 
 ## Deeper topics
 
-- [Provider composition](provider-composition.md) — root provider tree (`QueryClient`, `EventStreamProvider`, fold owner, root hosts, `VisualViewportHeightSync`)
+- [Provider composition](provider-composition.md) — root provider tree (`QueryClient`, root hosts, `VisualViewportHeightSync`)
 - [Mobile, tablet and coarse-pointer UX](mobile-and-tablet-ux.md) — orthogonal geometry vs. input/viewport physics contract across phones, iPads, and WebKit
-- [State management](frontend-state/frontend-state.md) — three mechanisms division of labor + per-thread timeline cache + timeline view anchor
-- [Data flow](frontend-data-flow/frontend-data-flow.md) — dual SSE Provider architecture + hook directory
+- [State management](frontend-state/frontend-state.md) — three mechanisms division of labor + timeline view anchor
+- [Data flow](frontend-data-flow/frontend-data-flow.md) — roster polling, conversation stream, attachments + hook directory
 - [Components](frontend-components/frontend-components.md) — chat view / settings page components
 - [Loading states](frontend-components/loading-states.md) — the one loading indicator (a bare turning ring), no loading sentence, no skeleton
 
 ## Entry points
 
 - `ui/web/src/app/layout.tsx` — root layout
-- `ui/web/src/app/page.tsx` — homepage (HomePage → HomeShell → HomeContent)
+- `ui/web/src/app/page.tsx` — homepage composition root (HomePage → HomePageRoot → HomePageWiring → `home-view.tsx`)
 - `ui/web/src/components/shell/providers.tsx` — Provider composition + QueryClient
 - `ui/web/src/lib/state/store.ts` — Zustand store (pure UI + cluster coordination, not persisted)
-- `ui/web/src/lib/timeline/runtime-timeline-pool.ts` — per-agent timeline windows, runtime drafts, and sequence reconciliation.
-- `ui/web/src/lib/transport/useEventStream.tsx` — SSE Provider
+- `ui/web/src/lib/transport/frozen-chat/` — the host transport
+- `ui/web/src/app/live-conversation/` — live roster, selected conversation view and stream

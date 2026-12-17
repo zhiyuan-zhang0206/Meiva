@@ -1,4 +1,4 @@
-exports = ["inspector-panel-store.ts", "inspector-queries.ts", "use-token-usage.ts"]
+exports = ["inspector-panel-store.ts"]
 
 [uses]
 "inspector-panel-store.test.ts" = ["inspector-panel-store.ts"]

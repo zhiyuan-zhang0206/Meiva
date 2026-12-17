@@ -14,7 +14,7 @@ import { BrowserProvider } from "@/lib/browser/browser-provider";
 import { fakeBrowser } from "@/lib/browser/testing";
 import { NavigationProvider } from "@/lib/browser/navigation/navigation-provider";
 import { fakeNavigation } from "@/lib/browser/navigation/testing";
-import { ApiTestProvider, resetTransport, transport } from "@/test-support/fake-api";
+import { ApiTestProvider, resetTransport, transport } from "@/lib/transport/tests/fake-api";
 
 import { AuthGuard } from "./auth-guard";
 

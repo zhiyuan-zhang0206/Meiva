@@ -4,14 +4,15 @@
 import { useEffect, useRef, useState } from "react";
 
 import { ATTENTION_HEARTBEAT_MS } from "../contracts/constants-generated";
-import { useApi, useStreamHub, useWallNow } from "../transport/transport-context";
+import { newOperationKey } from "../transport/operation-key";
+import { useApi, usePage, useWallNow } from "../transport/transport-context";
 import type { PageHandle } from "../transport/transport";
 import { attendedAgent, IDLE_CHECK_MS, INPUT_EVENTS, isIdle } from "./focus-plan";
 
 export function FocusReporter({ presentedAgentId }: { presentedAgentId: number | null }) {
   const api = useApi();
-  const { page } = useStreamHub().transport;
-  const [clientId] = useState(() => api.newOperationKey());
+  const { page } = usePage();
+  const [clientId] = useState(() => newOperationKey());
   const visible = usePageVisible(page);
   const idle = useIdle(page);
   const agentId = attendedAgent({ agentOnPage: presentedAgentId, visible, idle });

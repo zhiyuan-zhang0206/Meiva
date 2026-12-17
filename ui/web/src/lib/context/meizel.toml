@@ -1,11 +1,7 @@
-exports = ["category-colors.ts", "context-panel-open.ts", "live-workspace-tab.ts", "host-file-url.ts", "reference-url.ts", "use-reading-agent.ts", "use-to-user.ts", "workspace-file-history.ts", "workspace-file-store.ts"]
+exports = ["context-panel-open.ts", "live-workspace-tab.ts", "host-file-url.ts", "reference-url.ts", "use-to-user.ts", "workspace-file-store.ts"]
 
 [uses]
 "context-panel-open.test.tsx" = ["context-panel-open.ts"]
-"workspace-file-history.test.ts" = ["workspace-file-history.ts", "workspace-file-store.ts", "reference-url.ts"]
-"workspace-file-history.ts" = ["reference-url.ts", "workspace-file-store.ts"]
-"workspace-file-store.ts" = ["reference-url.ts"]
 
 [purity]
-"category-colors.ts" = "strict"
 "reference-url.ts" = "strict"

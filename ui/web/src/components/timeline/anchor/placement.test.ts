@@ -7,7 +7,7 @@ import { readReloadBookmark, saveReloadBookmark, type ReloadRestoreConfig } from
 import { READING_TOP_PX, TAIL, type ViewAnchor } from "./dom";
 import { initialGoal, PlacementMachine, type PlacementEffects, type PlacementInputs, type SearchBounds } from "./placement";
 import type { SavedPlace, TailDeparture } from "./saved";
-import { isQuietTailReturn, tailDeparture } from "./unread";
+import { tailDeparture } from "./unread";
 
 const BOUNDS: SearchBounds = { maxPages: 5, maxItems: 250, timeoutMs: 10_000 };
 
@@ -21,11 +21,9 @@ function inputs(overrides: Partial<PlacementInputs> = {}): PlacementInputs {
     threadKey: "42",
     reloadRestore: { state: "disabled" },
     items: rows(1, 8),
-    compactBuffer: null,
     loading: false,
     hasMoreOlder: false,
     loadingOlder: false,
-    currentEpoch: null,
     canLoadOlder: true,
     reveal: { decided: true, itemId: null },
     now: 0,
@@ -37,7 +35,6 @@ function effects() {
   return {
     place: vi.fn<PlacementEffects["place"]>(),
     loadOlder: vi.fn<PlacementEffects["loadOlder"]>(),
-    cancelOlder: vi.fn<PlacementEffects["cancelOlder"]>(),
     dropSessionPlace: vi.fn<PlacementEffects["dropSessionPlace"]>(),
   };
 }
@@ -49,7 +46,7 @@ const place = (id: string, offset = -40, extra: Partial<SavedPlace> = {}): Saved
 });
 const at = (id: string, offset: number, rank = 0): ViewAnchor => ({ kind: "row", row: { itemId: id, rank }, offset });
 
-function sessionWith(id: string, extra: { readingLocator?: string; turn?: true; viewportTop?: number; epoch?: number } = {}) {
+function sessionWith(id: string, extra: { readingLocator?: string; turn?: true; viewportTop?: number } = {}) {
   const browser = fakeBrowser({ session: {} });
   saveReloadBookmark(browser.session, "42", { itemId: id, rank: 0, viewportTop: extra.viewportTop ?? -60, scrollTop: 300, savedAt: 1000, ...extra }, 1000);
   const config: ReloadRestoreConfig = { state: "enabled", session: browser.session, now: () => 2000 };
@@ -244,7 +241,7 @@ describe("unread boundary", () => {
   });
 
   it("waits for qualified rows on a tail return, then includes the new unpublished reply", () => {
-    const machine = machineFor(tailDeparture([human, work], null));
+    const machine = machineFor(tailDeparture([human, work]));
     const fx = effects();
     machine.step(inputs({ items: [human, work], loading: true }), fx);
     expect(fx.place).not.toHaveBeenCalled();
@@ -254,7 +251,7 @@ describe("unread boundary", () => {
 
   it.each(["2.0", "3.0"])("keeps the tail when the feed delivers an unchanged departure row or earlier reply (%s)", (itemId) => {
     const old = rows(1, 3);
-    const machine = machineFor(tailDeparture(old, null));
+    const machine = machineFor(tailDeparture(old));
     const fx = effects();
     const reveal = { decided: true, itemId };
     machine.step(inputs({ items: old.map((item) => item.item_id === itemId ? item : item), reveal }), fx);
@@ -271,7 +268,7 @@ describe("unread boundary", () => {
     const [earlier, watermark] = before.map((item) => ({
       ...item, item_id: `s1.boundary.${item.item_id}`, reading_locator: locator(item.item_id, "boundary"),
     }));
-    const machine = machineFor(tailDeparture(before, null));
+    const machine = machineFor(tailDeparture(before));
     const fx = effects();
     const archived = [earlier, watermark];
     const items = hasNewReply ? [...archived, human, reply] : archived;
@@ -283,7 +280,7 @@ describe("unread boundary", () => {
   });
 
   it.each(["published", "unpublished", "published while paging"])("reads the prompt across a page boundary (%s)", (publication) => {
-    const machine = machineFor(tailDeparture([human], null));
+    const machine = machineFor(tailDeparture([human]));
     const fx = effects();
     const reveal = publication === "published" ? showReply : { decided: true, itemId: null };
     const latest = { items: [work, reply], hasMoreOlder: true, reveal };
@@ -299,13 +296,12 @@ describe("unread boundary", () => {
   });
 
   it("keeps the first loaded reply visible when the unread search expires without a watermark", () => {
-    const machine = machineFor(tailDeparture([human], null));
+    const machine = machineFor(tailDeparture([human]));
     const fx = effects();
     const latest = { items: [work, reply], hasMoreOlder: true };
     machine.step(inputs(latest), fx);
     machine.step(inputs({ ...latest, now: BOUNDS.timeoutMs, loadingOlder: true }), fx);
     expect(fx.loadOlder).toHaveBeenCalledTimes(1);
-    expect(fx.cancelOlder).toHaveBeenCalledTimes(1);
     expect(fx.place).toHaveBeenCalledWith({ kind: "bounded-tail", row: { itemId: "4.0", rank: 0 } });
   });
 
@@ -318,7 +314,7 @@ describe("unread boundary", () => {
   });
 
   it("keeps the boundary when a reply visible at departure grew before the return", () => {
-    const machine = machineFor(tailDeparture([human, { ...reply, partial: true, payload: "Row" }], null));
+    const machine = machineFor(tailDeparture([human, { ...reply, partial: true, payload: "Row" }]));
     const fx = effects();
     machine.step(inputs({ items: [human, { ...reply, partial: true }] }), fx);
     expect(fx.place).toHaveBeenCalledWith({ kind: "bounded-tail", row: { itemId: "1.0", rank: 0 } });
@@ -329,7 +325,7 @@ describe("unread boundary", () => {
     const archived = { ...partial, item_id: "s1.boundary.5.0", partial: false, payload: "Completed before compaction", source_block_idx: 0 };
     const reused = row("6.0", { source_message_id: "different-reply", source_block_idx: 0 });
     const secondPrompt = { ...human, item_id: "5.0" };
-    const machine = machineFor(tailDeparture([partial], null));
+    const machine = machineFor(tailDeparture([partial]));
     const fx = effects();
     machine.step(inputs({
       items: [archived, human, work, reply, secondPrompt, reused],
@@ -342,7 +338,7 @@ describe("unread boundary", () => {
     const partial = row("6.1", { partial: true, payload: "Full reply text", source_message_id: "departure" });
     const otherBlock = row("s1.boundary.5.0", { source_message_id: "departure", source_block_idx: 0 });
     const archived = { ...partial, item_id: "s1.boundary.5.1", partial: false, source_block_idx: 1 };
-    const machine = machineFor(tailDeparture([partial], null));
+    const machine = machineFor(tailDeparture([partial]));
     const fx = effects();
     const items = hasNewReply ? [otherBlock, archived, human, work, reply] : [otherBlock, archived];
     machine.step(inputs({ items, reveal: { decided: true, itemId: archived.item_id } }), fx);
@@ -361,7 +357,7 @@ describe("unread boundary", () => {
     const archived = {
       ...partial, item_id: "s1.boundary.5.0", partial: false, source_block_idx: 0, payload: partial.payload + suffix,
     };
-    const machine = machineFor(tailDeparture([human, partial], null));
+    const machine = machineFor(tailDeparture([human, partial]));
     const fx = effects();
     machine.step(inputs({
       items: [archivedPrompt, archived],
@@ -379,7 +375,7 @@ describe("unread boundary", () => {
       ...reply, source_message_id: "departure", source_block_idx: 0,
       reading_locator: "loc-final", payload: partial.payload + " with new content",
     };
-    const machine = machineFor(tailDeparture([older, human, work, partial], null));
+    const machine = machineFor(tailDeparture([older, human, work, partial]));
     const fx = effects();
     machine.step(inputs({
       items: [older, human, work, finalReply],
@@ -466,7 +462,6 @@ describe("reload bookmark search", () => {
     expect(fx.loadOlder).toHaveBeenCalledTimes(2);
     expect(fx.place).toHaveBeenCalledTimes(1);
     expect(fx.place).toHaveBeenCalledWith(at("2.0", -60));
-    expect(fx.cancelOlder).not.toHaveBeenCalled();
     expect(fx.dropSessionPlace).not.toHaveBeenCalled();
     expect(machine.snapshot()).toMatchObject({ visible: true, searching: false });
   });
@@ -494,7 +489,6 @@ describe("reload bookmark search", () => {
     pass();
     pass({ loadingOlder: true });
     pass();
-    expect(fx.cancelOlder).toHaveBeenCalledTimes(1);
     expect(fx.dropSessionPlace).toHaveBeenCalledTimes(1);
     expect(fx.place).toHaveBeenCalledWith(TAIL);
     expect(machine.snapshot().visible).toBe(true);
@@ -517,7 +511,6 @@ describe("reload bookmark search", () => {
       pass();
     }
     expect(fx.loadOlder).toHaveBeenCalledTimes(BOUNDS.maxPages);
-    expect(fx.cancelOlder).toHaveBeenCalledTimes(1);
     expect(fx.dropSessionPlace).toHaveBeenCalledTimes(1);
     expect(fx.place).toHaveBeenCalledWith(TAIL);
   });
@@ -539,7 +532,6 @@ describe("reload bookmark search", () => {
     pass({ now: 100 + BOUNDS.timeoutMs - 1, loadingOlder: true });
     expect(fx.place).not.toHaveBeenCalled();
     pass({ now: 100 + BOUNDS.timeoutMs, loadingOlder: true });
-    expect(fx.cancelOlder).toHaveBeenCalledTimes(1);
     expect(fx.dropSessionPlace).toHaveBeenCalledTimes(1);
     expect(fx.place).toHaveBeenCalledWith(TAIL);
   });
@@ -550,7 +542,6 @@ describe("reload bookmark search", () => {
     const fx = effects();
     machine.step(inputs({ reloadRestore: config, items: rows(13, 16), hasMoreOlder: false }), fx);
     expect(fx.loadOlder).not.toHaveBeenCalled();
-    expect(fx.cancelOlder).not.toHaveBeenCalled();
     expect(fx.dropSessionPlace).toHaveBeenCalledTimes(1);
     expect(fx.place).toHaveBeenCalledWith(TAIL);
   });
@@ -570,56 +561,6 @@ describe("reload bookmark search", () => {
     expect(fx.loadOlder).not.toHaveBeenCalled();
     pass();
     expect(fx.loadOlder).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("a saved place across a harness switch", () => {
-  const earlier = (...ids: string[]) => ids.map((id) => row(id, { reading_locator: undefined }));
-
-  it("finds a place saved in an epoch that has since ended by its epoch-prefixed id", () => {
-    const machine = machineFor(place("12.0", -25, { epoch: 2 }));
-    const fx = effects();
-    machine.step(inputs({ currentEpoch: 3, items: [...earlier("e2.11.0", "e2.12.0"), ...rows(40, 42)] }), fx);
-    expect(fx.place).toHaveBeenCalledWith(at("e2.12.0", -25));
-  });
-
-  it("keeps the exact id while the epoch has not changed", () => {
-    const machine = machineFor(place("12.0", -25, { epoch: 3 }));
-    const fx = effects();
-    machine.step(inputs({ currentEpoch: 3, items: [...earlier("e2.12.0"), ...rows(11, 13)] }), fx);
-    expect(fx.place).toHaveBeenCalledWith(at("12.0", -25));
-  });
-
-  it("does not relabel without a known current epoch", () => {
-    const machine = machineFor(place("12.0", -25, { epoch: 2 }));
-    const fx = effects();
-    machine.step(inputs({ currentEpoch: null, items: [...earlier("e2.12.0"), ...rows(40, 42)], hasMoreOlder: false }), fx);
-    expect(fx.place).toHaveBeenCalledWith(TAIL);
-  });
-
-  it("reads older pages for the relabelled row and falls back to the tail when it never arrives", () => {
-    const machine = machineFor(place("12.0", -25, { epoch: 2 }));
-    const fx = effects();
-    machine.step(inputs({ currentEpoch: 3, items: rows(40, 42), hasMoreOlder: true }), fx);
-    expect(fx.loadOlder).toHaveBeenCalledTimes(1);
-    machine.step(inputs({ currentEpoch: 3, items: [...earlier("e2.1.0"), ...rows(40, 42)], hasMoreOlder: false }), fx);
-    expect(fx.place).toHaveBeenCalledWith(TAIL);
-  });
-
-  it("leaves a place that already names an earlier epoch untouched", () => {
-    const machine = machineFor(place("e1.7.0", -10, { epoch: 2 }));
-    const fx = effects();
-    machine.step(inputs({ currentEpoch: 3, items: [...earlier("e1.7.0"), ...rows(40, 42)] }), fx);
-    expect(fx.place).toHaveBeenCalledWith(at("e1.7.0", -10));
-  });
-
-  it("stores the epoch with a reload bookmark and reads it back", () => {
-    const { session, config } = sessionWith("12.0", { epoch: 2 });
-    saveReloadBookmark(session, "42", { itemId: "12.0", rank: 0, epoch: 2, viewportTop: -5, scrollTop: 9, savedAt: 1000 }, 1000);
-    const machine = machineFor(null, config);
-    const fx = effects();
-    machine.step(inputs({ reloadRestore: config, currentEpoch: 3, items: [...earlier("e2.12.0"), ...rows(40, 42)] }), fx);
-    expect(fx.place).toHaveBeenCalledWith(at("e2.12.0", -5));
   });
 });
 
@@ -723,43 +664,5 @@ describe("snapshot", () => {
     expect(machine.snapshot().pin).toEqual({ itemId: "2.0", rank: 0 });
     machine.readerMoved(inputs(), null);
     expect(machine.snapshot().pin).toBeNull();
-  });
-});
-
-describe("isQuietTailReturn", () => {
-  const human = row("1.0", { kind: "inbound_chat", source: "user", reading_locator: "runtime:v2:1" });
-  const work = row("2.0", { kind: "agent_reasoning", reading_locator: "runtime:v2:2" });
-  const reply = row("3.0", { reading_locator: "runtime:v2:3" });
-
-  it("is true when items end at the departure watermark or only non-reply work follows it", () => {
-    const departure = tailDeparture([human, reply], null);
-    expect(isQuietTailReturn([human, reply], departure, null)).toBe(true);
-    expect(isQuietTailReturn([human, reply, row("4.0", { kind: "inbound_chat", source: "user", reading_locator: "runtime:v2:4" }), work], departure, null)).toBe(true);
-  });
-
-  it("is false when a new reply follows the watermark", () => {
-    const departure = tailDeparture([human, reply], null);
-    const newer = row("4.0", { reading_locator: "runtime:v2:4" });
-    expect(isQuietTailReturn([human, reply, newer], departure, null)).toBe(false);
-  });
-
-  it("distinguishes non-whitespace growth from whitespace-only finalization on a partial watermark", () => {
-    const partial = row("3.0", { partial: true, payload: "Draft", reading_locator: "runtime:v2:3" });
-    const departure = tailDeparture([human, partial], null);
-    expect(isQuietTailReturn([human, { ...partial, partial: false, payload: "Draft  \n" }], departure, null)).toBe(true);
-    expect(isQuietTailReturn([human, { ...partial, partial: false, payload: "Draft extended" }], departure, null)).toBe(false);
-  });
-
-  it("is false when the departure watermark is missing from loaded items", () => {
-    const departure = tailDeparture([human, reply], null);
-    expect(isQuietTailReturn([row("9.0", { reading_locator: "runtime:v2:9" })], departure, null)).toBe(false);
-    expect(isQuietTailReturn([], departure, null)).toBe(false);
-  });
-
-  it("handles empty departures based on whether any reply appeared", () => {
-    const emptyDeparture = tailDeparture([], null);
-    expect(isQuietTailReturn([], emptyDeparture, null)).toBe(true);
-    expect(isQuietTailReturn([human, work], emptyDeparture, null)).toBe(true);
-    expect(isQuietTailReturn([human, reply], emptyDeparture, null)).toBe(false);
   });
 });

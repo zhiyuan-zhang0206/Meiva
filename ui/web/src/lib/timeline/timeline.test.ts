@@ -3,9 +3,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  parseItemId,
   parseItemIdParts,
-  sortByItemId,
   standingHeadNoteIds,
 } from "./timeline";
 import type { BackendTimelineItem } from "../contracts/types";
@@ -114,44 +112,14 @@ describe("standingHeadNoteIds", () => {
   });
 });
 
-describe("parseItemId", () => {
-  it("standard format '5.1' → [5, 1]", () => {
-    expect(parseItemId("5.1")).toEqual([5, 1]);
-  });
-
-  it("multi-digit msg_idx '123.456' → [123, 456]", () => {
-    expect(parseItemId("123.456")).toEqual([123, 456]);
-  });
-
-  it("msg_idx=0 '0.0' → [0, 0]", () => {
-    expect(parseItemId("0.0")).toEqual([0, 0]);
-  });
-
-  it("ephemeral marker '_marker.xxx' → null", () => {
-    expect(parseItemId("_marker.exec_start")).toBeNull();
-    expect(parseItemId("_marker.compact_done")).toBeNull();
-  });
-
-  it("non-standard format → null", () => {
-    expect(parseItemId("not-an-id")).toBeNull();
-    expect(parseItemId("")).toBeNull();
-    expect(parseItemId("a.b")).toBeNull();
-  });
-
-  it("more than three parts '1.2.3' → null", () => {
-    expect(parseItemId("1.2.3")).toBeNull();
-  });
-});
-
 describe("parseItemIdParts", () => {
-  it("parses current ids without changing the legacy parser", () => {
+  it("parses current ids", () => {
     expect(parseItemIdParts("12.3")).toEqual({
       rank: 0,
       checkpointId: null,
       msg: 12,
       block: 3,
     });
-    expect(parseItemId("12.3")).toEqual([12, 3]);
   });
 
   it("parses historical ids with rank and exact checkpoint identity", () => {
@@ -163,7 +131,6 @@ describe("parseItemIdParts", () => {
       msg: 27,
       block: 2,
     });
-    expect(parseItemId("s4.1f0b9b12-0000-6000-8000-000000000000.27.2")).toBeNull();
   });
 
   it("rejects malformed and non-positive historical ranks", () => {
@@ -171,63 +138,5 @@ describe("parseItemIdParts", () => {
     expect(parseItemIdParts("s0.cpid.1.0")).toBeNull();
     expect(parseItemIdParts("s2..1.0")).toBeNull();
     expect(parseItemIdParts("s2.cpid.x.0")).toBeNull();
-  });
-});
-
-describe("sortByItemId", () => {
-  it("standard sort: ascending by msg_idx, then by block_idx within the same msg_idx", () => {
-    const items: BackendTimelineItem[] = [
-      item({ item_id: "2.0", kind: "agent_chat", payload: "third" }),
-      item({ item_id: "1.0", kind: "inbound_chat", payload: "first" }),
-      item({ item_id: "1.1", kind: "agent_reasoning", payload: "second" }),
-    ];
-    const sorted = sortByItemId(items);
-    expect(sorted.map((i) => i.item_id)).toEqual(["1.0", "1.1", "2.0"]);
-  });
-
-  it("ephemeral markers at the end; stable items keep msg_idx order", () => {
-    const items: BackendTimelineItem[] = [
-      item({ item_id: "_marker.err", kind: "system_marker", payload: "error:x" }),
-      item({ item_id: "2.0", kind: "agent_code", payload: "code" }),
-      item({ item_id: "_marker.compact", kind: "system_marker", payload: "compact_done" }),
-      item({ item_id: "1.0", kind: "inbound_chat", payload: "msg" }),
-    ];
-    const sorted = sortByItemId(items);
-    expect(sorted.map((i) => i.item_id)).toEqual([
-      "1.0",
-      "2.0",
-      "_marker.err",
-      "_marker.compact",
-    ]);
-  });
-
-  it("does not mutate input", () => {
-    const items: BackendTimelineItem[] = [
-      item({ item_id: "2.0" }),
-      item({ item_id: "1.0" }),
-    ];
-    const copy = [...items];
-    sortByItemId(items);
-    expect(items).toEqual(copy);
-  });
-
-  it("sorts older segment ranks before newer ranks and current items", () => {
-    const items: BackendTimelineItem[] = [
-      item({ item_id: "2.0" }),
-      item({ item_id: "s1.newer-checkpoint.3.0" }),
-      item({ item_id: "s2.older-checkpoint.5.1" }),
-      item({ item_id: "s2.older-checkpoint.5.0" }),
-      item({ item_id: "1.0" }),
-      item({ item_id: "s1.newer-checkpoint.1.0" }),
-    ];
-
-    expect(sortByItemId(items).map((entry) => entry.item_id)).toEqual([
-      "s2.older-checkpoint.5.0",
-      "s2.older-checkpoint.5.1",
-      "s1.newer-checkpoint.1.0",
-      "s1.newer-checkpoint.3.0",
-      "1.0",
-      "2.0",
-    ]);
   });
 });

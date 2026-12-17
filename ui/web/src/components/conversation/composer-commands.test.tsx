@@ -4,28 +4,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Composer } from "./composer";
 
-import { resetTransport, transport } from "@/test-support/fake-api";
-beforeEach(() => {
-  resetTransport();
-  transport.getCommands.mockImplementation((_agentId?: number | null) => Promise.resolve(commandList));
-});
-
 let commandList: { name: string; description: string; instruction_hint: string }[] = [];
-
-const getCommandsMock = transport.getCommands;
+const load = vi.fn((_signal?: AbortSignal) => Promise.resolve(commandList));
 
 beforeEach(() => {
   diagnostics.warn.mockClear();
   diagnostics.error.mockClear();
-  getCommandsMock.mockImplementation((_agentId?: number | null) =>
-    Promise.resolve(commandList),
-  );
+  load.mockImplementation(() => Promise.resolve(commandList));
 });
 
 afterEach(() => {
   cleanup();
   commandList = [];
-  getCommandsMock.mockReset();
+  load.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -38,10 +29,11 @@ const baseProps = {
   diagnostics,
   onSend: vi.fn(() => Promise.resolve(true)),
   onStop: vi.fn(),
+  hostCommands: { key: "air:agent-7:0:codex", load },
 };
 
-function renderComposerTree(ui: React.ReactElement, wallNow: () => number = () => Date.now()) {
-  return renderWithProviders(ui, { wallNow });
+function renderComposerTree(ui: React.ReactElement) {
+  return renderWithProviders(ui);
 }
 
 describe("Composer slash commands", () => {
@@ -62,55 +54,47 @@ describe("Composer slash commands", () => {
     if (caret >= 0 && caret !== value.length) moveCaret(ta, caret);
   }
 
-  it("requests the global command list when no agent is selected", async () => {
-    renderComposerTree(<Composer {...baseProps} mode="idle" agentId={null} />);
-
-    await waitFor(() => expect(getCommandsMock).toHaveBeenCalledTimes(1));
-    expect(getCommandsMock).toHaveBeenCalledWith();
+  it("offers no commands without a host command source", async () => {
+    commandList = [recap];
+    renderComposerTree(<Composer {...baseProps} hostCommands={undefined} mode="idle" />);
+    fireEvent.change(input(), { target: { value: "/" } });
+    await Promise.resolve();
+    expect(screen.queryByTestId("slash-option-recap")).toBeNull();
+    expect(load).not.toHaveBeenCalled();
   });
 
-  it("requests the selected agent's command list", async () => {
-    renderComposerTree(<Composer {...baseProps} mode="idle" agentId={7} />);
-
-    await waitFor(() => expect(getCommandsMock).toHaveBeenCalledWith(7));
-  });
-
-  it("fetches each agent once and reuses the cached list when switching back", async () => {
+  it("loads each command source once and reuses the cached list when switching back", async () => {
     const compact = {
       name: "compact",
       description: "compact context",
       instruction_hint: "a focus",
     };
     let resolveCompact: (commands: typeof recap[]) => void = () => undefined;
-    getCommandsMock.mockImplementation((selectedAgentId?: number | null) =>
-      selectedAgentId === 7
-        ? Promise.resolve([recap])
-        : new Promise((resolve) => { resolveCompact = resolve; }),
-    );
-    const { rerender } = renderComposerTree(<Composer {...baseProps} mode="idle" agentId={7} />);
+    const loadA = vi.fn(() => Promise.resolve([recap]));
+    const loadB = vi.fn(() => new Promise<typeof recap[]>((resolve) => { resolveCompact = resolve; }));
+    const a = { key: "air:agent-7:0:codex", load: loadA };
+    const b = { key: "air:agent-8:0:codex", load: loadB };
+    const { rerender } = renderComposerTree(<Composer {...baseProps} mode="idle" hostCommands={a} />);
 
     fireEvent.change(input(), { target: { value: "/" } });
     expect(await screen.findByTestId("slash-option-recap")).toBeTruthy();
 
-    rerender(<Composer {...baseProps} mode="idle" agentId={8} />);
+    rerender(<Composer {...baseProps} mode="idle" hostCommands={b} />);
     fireEvent.change(input(), { target: { value: "/" } });
     expect(screen.queryByTestId("slash-option-recap")).toBeNull();
     resolveCompact([compact]);
     expect(await screen.findByTestId("slash-option-compact")).toBeTruthy();
 
-    rerender(<Composer {...baseProps} mode="idle" agentId={7} />);
+    rerender(<Composer {...baseProps} mode="idle" hostCommands={a} />);
     fireEvent.change(input(), { target: { value: "/" } });
     expect(await screen.findByTestId("slash-option-recap")).toBeTruthy();
-    expect(getCommandsMock.mock.calls).toEqual([[7], [8]]);
+    expect(loadA).toHaveBeenCalledTimes(1);
+    expect(loadB).toHaveBeenCalledTimes(1);
   });
 
-  it("logs an agent command fetch failure and retries it after switching back", async () => {
-    getCommandsMock.mockImplementation((selectedAgentId?: number | null) =>
-      selectedAgentId === 7
-        ? Promise.reject(new Error("catalog unavailable"))
-        : Promise.resolve([]),
-    );
-    const { rerender } = renderComposerTree(<Composer {...baseProps} mode="idle" agentId={7} />);
+  it("logs a command fetch failure and keeps the composer usable", async () => {
+    load.mockImplementation(() => Promise.reject(new Error("catalog unavailable")));
+    renderComposerTree(<Composer {...baseProps} mode="idle" />);
 
     await waitFor(() =>
       expect(diagnostics.warn).toHaveBeenCalledWith(
@@ -118,13 +102,6 @@ describe("Composer slash commands", () => {
       ),
     );
     expect(screen.getByTestId("composer-input")).toBeTruthy();
-
-    rerender(<Composer {...baseProps} mode="idle" agentId={8} />);
-    await waitFor(() => expect(getCommandsMock).toHaveBeenCalledTimes(2));
-    rerender(<Composer {...baseProps} mode="idle" agentId={7} />);
-
-    await waitFor(() => expect(getCommandsMock).toHaveBeenCalledTimes(3));
-    expect(getCommandsMock.mock.calls).toEqual([[7], [8], [7]]);
   });
 
   it("typing '/' opens the dropdown with available commands", async () => {
@@ -426,8 +403,8 @@ describe("Composer slash commands", () => {
     );
   });
 
-  it("loads slash commands via hostCommands even when supportsRichDelivery is false", async () => {
-    const load = vi.fn(() => Promise.resolve([
+  it("loads namespaced slash commands via hostCommands", async () => {
+    const hostLoad = vi.fn(() => Promise.resolve([
       { name: "meiva-workflow:plan", description: "Plan work", instruction_hint: "goal" },
       recap,
     ]));
@@ -436,16 +413,14 @@ describe("Composer slash commands", () => {
       <Composer
         {...baseProps}
         mode="idle"
-        supportsRichDelivery={false}
-        hostCommands={{ key: "air:agent-1:0:codex", load }}
+        hostCommands={{ key: "air:agent-1:0:codex", load: hostLoad }}
         onSend={onSend}
       />,
     );
     const ta = input();
     typeInto(ta, "/plan");
     await screen.findByTestId("slash-option-meiva-workflow:plan");
-    expect(load).toHaveBeenCalledTimes(1);
-    expect(getCommandsMock).not.toHaveBeenCalled();
+    expect(hostLoad).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(ta, { key: "Enter" });
     expect(ta.value).toBe("/meiva-workflow:plan ");

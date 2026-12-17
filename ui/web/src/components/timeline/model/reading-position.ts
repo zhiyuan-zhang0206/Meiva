@@ -25,7 +25,6 @@ export interface ReloadReadingBookmark {
   readonly readingLocator?: string;
   readonly itemId: string;
   readonly rank: number;
-  readonly epoch?: number;
   readonly turn?: true;
   readonly viewportTop: number;
   readonly scrollTop: number;
@@ -77,9 +76,6 @@ function isReloadReadingBookmark(value: unknown): value is ReloadReadingBookmark
   ) {
     return false;
   }
-  if (candidate.epoch !== undefined && (!Number.isSafeInteger(candidate.epoch) || (candidate.epoch as number) < 0)) {
-    return false;
-  }
   if (candidate.turn !== undefined && candidate.turn !== true) {
     return false;
   }
@@ -103,10 +99,9 @@ function readPrunedBookmarkEntries(
   for (const [agentKey, raw] of Object.entries(parsed)) {
     if (!agentKey || !isReloadReadingBookmark(raw)) continue;
     if (now - raw.savedAt > RELOAD_BOOKMARK_TTL_MS) continue;
-    const { itemId, rank, epoch, turn, readingLocator, viewportTop, scrollTop, savedAt } = raw;
+    const { itemId, rank, turn, readingLocator, viewportTop, scrollTop, savedAt } = raw;
     valid.push([agentKey, {
       itemId, rank, viewportTop, scrollTop, savedAt,
-      ...(epoch !== undefined ? { epoch } : {}),
       ...(turn ? { turn } : {}),
       ...(readingLocator ? { readingLocator } : {}),
     }]);
@@ -132,7 +127,6 @@ function sameBookmarkTarget(a: ReloadReadingBookmark, b: ReloadReadingBookmark):
   return (
     a.itemId === b.itemId &&
     a.rank === b.rank &&
-    a.epoch === b.epoch &&
     a.turn === b.turn &&
     a.readingLocator === b.readingLocator &&
     Math.abs(a.viewportTop - b.viewportTop) < 0.5 &&
@@ -217,23 +211,4 @@ export function readTimelineExpansion(key: string | undefined) {
 }
 export function rememberTimelineExpansion(key: string | undefined, value: ReadingExpansion) {
   if (key) expansions.set(key, value);
-}
-
-
-export function timelineReadingKey(
-  agentId: number | null, ready: boolean, manifestSha256?: string,
-): string | undefined {
-  if (agentId === null || !ready) return undefined;
-  if (manifestSha256 !== undefined) return `frozen-chat:${manifestSha256}:${agentId}`;
-  return String(agentId);
-}
-
-export function runtimeReadingSequence(locator?: string, threadKey?: string): string | null {
-  const scope = threadKey?.match(/^frozen-chat:([0-9a-f]{64}):[1-9][0-9]*$/);
-  if (scope) {
-    const archived = locator?.match(/^frozen-chat:([0-9a-f]{64}):([1-9][0-9]{0,18})$/);
-    return archived?.[1] === scope[1] ? archived[2] : null;
-  }
-  const match = locator?.match(/^runtime:v2:([1-9][0-9]{0,18})$/);
-  return match?.[1] ?? null;
 }

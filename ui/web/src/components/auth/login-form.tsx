@@ -13,7 +13,6 @@ import { cn } from "@/lib/format/utils";
 export function LoginForm() {
   const t = useTranslations("login");
   const { login } = useAuth();
-  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -23,7 +22,7 @@ export function LoginForm() {
     if (!password.trim()) return;
     setError("");
     setLoading(true);
-    const result = await login(username.trim() || "admin", password.trim());
+    const result = await login(password.trim());
     if (result === "invalid-credentials") setError(t("invalidPassword"));
     else if (result === "rate-limited")
       setError(t("tooManyAttempts"));
@@ -36,26 +35,6 @@ export function LoginForm() {
       onSubmit={handleSubmit}
       className={cn("w-full max-w-sm gap-4", FLEX, FLEX_COL)}
     >
-      <div className={cn("gap-2", FLEX, FLEX_COL)}>
-        <label htmlFor="username" className="text-sm font-medium">
-          {t("username")}
-        </label>
-        <input
-          id="username"
-          type="text"
-          name="username"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder="admin"
-          autoComplete="off"
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="next"
-          disabled={loading}
-          className="rounded-md border border-input bg-background px-3 py-2 text-base md:pointer-fine:text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-        />
-      </div>
       <div className={cn("gap-2", FLEX, FLEX_COL)}>
         <label htmlFor="password" className="text-sm font-medium">
           {t("password")}

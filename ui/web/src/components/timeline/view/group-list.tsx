@@ -1,9 +1,7 @@
 import { useMemo, useState, type RefObject } from "react";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
-import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { TIMELINE_TURN_ROW_GAP_PX } from "@/lib/layout/layout";
-import { useUserSettings } from "@/lib/state/use-user-settings";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 
 import { messageCardConfig } from "../card";
@@ -25,7 +23,6 @@ export interface GroupEntry {
 interface TurnKeySnapshot {
   threadKey: string | undefined;
   groups: RankedTimelineGroup[];
-  bufferEpoch: number | undefined;
   nextSeq: number;
   virtualKeys: readonly string[];
   turnOverrideKeys: readonly string[];
@@ -33,11 +30,8 @@ interface TurnKeySnapshot {
   memberToOverrideKey: ReadonlyMap<string, string>;
 }
 
-function memberTurnIdentity(
-  member: { source: "buffer" | "canonical"; rank: number; item: BackendTimelineItem },
-  bufferEpoch: number | undefined,
-): string {
-  return `${member.source}:${member.source === "buffer" ? (bufferEpoch ?? "") : ""}:${member.rank}:${member.item.item_id}`;
+function memberTurnIdentity(member: { rank: number; item: BackendTimelineItem }): string {
+  return `${member.rank}:${member.item.item_id}`;
 }
 
 // meiva:note
@@ -50,7 +44,6 @@ function memberTurnIdentity(
 function computeTurnKeySnapshot(
   groups: RankedTimelineGroup[],
   threadKey: string | undefined,
-  bufferEpoch: number | undefined,
   prev: TurnKeySnapshot | null,
 ): TurnKeySnapshot {
   const sameThread = prev !== null && prev.threadKey === threadKey;
@@ -62,7 +55,7 @@ function computeTurnKeySnapshot(
   const turnOverrideKeys = new Array<string>(groups.length);
   const reservedWorkKeys = new Set(groups.flatMap((group) => {
     const anchor = group.kind === "turn" ? group.prompt : group.slot;
-    return anchor ? [memberTurnIdentity(anchor, bufferEpoch)] : [];
+    return anchor ? [memberTurnIdentity(anchor)] : [];
   }));
   const reservedVirtual = new Set(Array.from(reservedWorkKeys, (key) => `${threadKey ?? ""}:work:${key}`));
   const reservedOverride = new Set(Array.from(reservedWorkKeys, (key) => `work:${key}`));
@@ -76,8 +69,8 @@ function computeTurnKeySnapshot(
     if (group.kind === "single") {
       const m = group.member;
       virtualKeys[g] = group.slot
-        ? `${threadKey ?? ""}:work:${memberTurnIdentity(group.slot, bufferEpoch)}`
-        : `${threadKey ?? ""}:${memberTurnIdentity(m, bufferEpoch)}`;
+        ? `${threadKey ?? ""}:work:${memberTurnIdentity(group.slot)}`
+        : `${threadKey ?? ""}:${memberTurnIdentity(m)}`;
       turnOverrideKeys[g] = m.item.item_id;
       continue;
     }
@@ -86,7 +79,7 @@ function computeTurnKeySnapshot(
     let resolvedOverride: string | undefined;
     if (prevVirtualMap && prevOverrideMap) {
       for (let i = group.members.length - 1; i >= 0; i--) {
-        const memberId = memberTurnIdentity(group.members[i], bufferEpoch);
+        const memberId = memberTurnIdentity(group.members[i]);
         const vCandidate = prevVirtualMap.get(memberId);
         const oCandidate = prevOverrideMap.get(memberId);
         if (
@@ -103,14 +96,14 @@ function computeTurnKeySnapshot(
     }
 
     if (group.prompt) {
-      const promptKey = memberTurnIdentity(group.prompt, bufferEpoch);
+      const promptKey = memberTurnIdentity(group.prompt);
       resolvedVirtual = `${threadKey ?? ""}:work:${promptKey}`;
       resolvedOverride = `work:${promptKey}`;
     } else if (resolvedVirtual === undefined || resolvedOverride === undefined) {
       const first = group.members[0];
-      const firstIdentity = memberTurnIdentity(first, bufferEpoch);
+      const firstIdentity = memberTurnIdentity(first);
       const baseVirtual = `${threadKey ?? ""}:turn:${firstIdentity}`;
-      const baseOverride = first.source === "canonical" && first.rank === 0
+      const baseOverride = first.rank === 0
         ? first.item.item_id
         : `turn:${firstIdentity}`;
       if (claimedVirtual.has(baseVirtual) || claimedOverride.has(baseOverride)) {
@@ -128,7 +121,7 @@ function computeTurnKeySnapshot(
     virtualKeys[g] = resolvedVirtual;
     turnOverrideKeys[g] = resolvedOverride;
     for (const m of group.members) {
-      const memberId = memberTurnIdentity(m, bufferEpoch);
+      const memberId = memberTurnIdentity(m);
       nextVirtualMap.set(memberId, resolvedVirtual);
       nextOverrideMap.set(memberId, resolvedOverride);
     }
@@ -137,7 +130,6 @@ function computeTurnKeySnapshot(
   return {
     threadKey,
     groups,
-    bufferEpoch,
     nextSeq,
     virtualKeys,
     turnOverrideKeys,
@@ -161,9 +153,7 @@ function trailingMessagesSinceMs(groups: readonly RankedTimelineGroup[]): number
 }
 
 export function useTimelineGroupWindow({
-  canonicalItems,
-  compactBuffer,
-  currentItems,
+  items,
   threadKey,
   turnOverrides,
   turnActive,
@@ -173,10 +163,7 @@ export function useTimelineGroupWindow({
   pin,
   isMetadataOnly,
 }: {
-  canonicalItems: BackendTimelineItem[];
-  compactBuffer: CompactTransitionBuffer | null;
-  bufferedItems?: BackendTimelineItem[];
-  currentItems: BackendTimelineItem[];
+  items: readonly BackendTimelineItem[];
   threadKey: string | undefined;
   turnOverrides: ReadonlyMap<string, boolean>;
   turnActive: boolean;
@@ -187,25 +174,18 @@ export function useTimelineGroupWindow({
   isMetadataOnly?: MarkdownMetadataClassifier;
 }) {
   const { activationRows, turnRows, measureRows } = useTimelineWindowLimits();
-  const { settings } = useUserSettings();
-  const expandWorkingBlock = settings["display.expand_working_block"] === true;
 
   const groups = useMemo(
-    () => groupTimelineSegments(canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly),
-    [canonicalItems, compactBuffer, currentItems, turnActive, isMetadataOnly],
+    () => groupTimelineSegments(items, turnActive, isMetadataOnly),
+    [items, turnActive, isMetadataOnly],
   );
 
-  const bufferEpoch = compactBuffer?.epoch;
   const [turnKeySnapshot, setTurnKeySnapshot] = useState<TurnKeySnapshot>(() =>
-    computeTurnKeySnapshot(groups, threadKey, bufferEpoch, null),
+    computeTurnKeySnapshot(groups, threadKey, null),
   );
   let activeTurnKeys = turnKeySnapshot;
-  if (
-    turnKeySnapshot.groups !== groups ||
-    turnKeySnapshot.threadKey !== threadKey ||
-    turnKeySnapshot.bufferEpoch !== bufferEpoch
-  ) {
-    activeTurnKeys = computeTurnKeySnapshot(groups, threadKey, bufferEpoch, turnKeySnapshot);
+  if (turnKeySnapshot.groups !== groups || turnKeySnapshot.threadKey !== threadKey) {
+    activeTurnKeys = computeTurnKeySnapshot(groups, threadKey, turnKeySnapshot);
     setTurnKeySnapshot(activeTurnKeys);
   }
 
@@ -216,16 +196,13 @@ export function useTimelineGroupWindow({
     const groupKey = activeTurnKeys.turnOverrideKeys[index];
     const virtualKey = activeTurnKeys.virtualKeys[index];
     // meiva:note
-    // Manual toggles take precedence over the live expansion preference,
-    // including when the turn settles.
+    // A turn's details open only by a manual toggle, which holds when the turn settles.
     // meiva:link ui/web/src/docs/frontend-components/timeline-view/deep-collapse.md
     const isLiveTurn = group.kind === "turn" &&
       (group.hostActive ?? (turnActive && !hasActiveHostWork && index === activeGroup));
-    const runExpanded = group.kind === "turn" && group.hasDetails && (turnOverrides.has(groupKey)
-      ? (turnOverrides.get(groupKey) ?? false)
-      : isLiveTurn && expandWorkingBlock);
+    const runExpanded = group.kind === "turn" && group.hasDetails && turnOverrides.get(groupKey) === true;
     return { group, groupKey, virtualKey, isLiveTurn, runExpanded };
-  }), [groups, activeTurnKeys, turnOverrides, turnActive, expandWorkingBlock, activeGroup, hasActiveHostWork]);
+  }), [groups, activeTurnKeys, turnOverrides, turnActive, activeGroup, hasActiveHostWork]);
 
   const renderedRows = groupEntries.reduce(
     (total, { group, runExpanded }) =>
@@ -244,7 +221,7 @@ export function useTimelineGroupWindow({
         ? (runExpanded ? 60 + members.length * 80 + Math.max(0, members.length - 1) * TIMELINE_TURN_ROW_GAP_PX : 32)
         : 80,
       expandedRows: group.kind === "turn" && runExpanded
-        ? members.map((m) => `${virtualKey}:${m.source}:${m.rank}:${m.item.item_id}`)
+        ? members.map((m) => `${virtualKey}:${m.rank}:${m.item.item_id}`)
         : null,
     };
   }), [groupEntries]);
@@ -267,8 +244,6 @@ export function useTimelineGroupWindow({
 
 export function TimelineGroupList({
   items,
-  compactBuffer,
-  streamingCode,
   turnActive,
   loading = false,
   activeTurnStartedAt = null,
@@ -281,9 +256,7 @@ export function TimelineGroupList({
   virtualRange,
   rowRange,
 }: {
-  items: BackendTimelineItem[];
-  compactBuffer: CompactTransitionBuffer | null;
-  streamingCode: boolean;
+  items: readonly BackendTimelineItem[];
   turnActive: boolean;
   loading?: boolean;
   activeTurnStartedAt?: string | null;
@@ -298,29 +271,19 @@ export function TimelineGroupList({
 }) {
   const roster = useLiveChatView()?.agents;
   const senderRoster = useMemo(() => roster && new Map(roster.map((agent) => [agent.agent, agent])), [roster]);
-  const renderRow = (
-    item: BackendTimelineItem,
-    index: number,
-    source: "buffer" | "canonical",
-    rank: number,
-  ) => {
-    const renderKey = source === "buffer"
-      ? `buffer:${compactBuffer?.epoch}:${rank}:${item.item_id}`
-      : `canonical:${item.item_id}`;
+  const renderRow = (item: BackendTimelineItem, rank: number) => {
+    const renderKey = item.item_id;
     const config = senderRoster && item.kind === "inbound_chat" && inboundKind(item.source) === "agent"
       ? messageCardConfig(item, senderRoster)
       : cardConfigFor(item);
-    const streaming =
-      streamingCode && index === items.length - 1 && item.kind === "agent_code" && !item.hostWorkTurn;
 
     if (config === null) {
       return (
         <TimelineRow
           key={renderKey}
-          timelineSource={source} displayRank={rank}
+          displayRank={rank}
           item={item}
           config={null}
-          streaming={streaming}
           expanded={false}
           copyable={false}
           onToggle={toggleExpanded}
@@ -336,10 +299,9 @@ export function TimelineGroupList({
     return (
       <TimelineRow
         key={renderKey}
-        timelineSource={source} displayRank={rank}
+        displayRank={rank}
         item={item}
         config={config}
-        streaming={streaming}
         expanded={expanded}
         copyable={copyable}
         onToggle={toggleExpanded}
@@ -380,8 +342,8 @@ export function TimelineGroupList({
         {groupEntries.slice(virtualRange.start, virtualRange.end).map(({ group, groupKey, virtualKey, isLiveTurn, runExpanded }, offset) => {
           const renderedGroup = (() => {
             if (group.kind === "single") {
-              const { item, index, source, rank } = group.member;
-              return renderRow(item, index, source, rank);
+              const { item, rank } = group.member;
+              return renderRow(item, rank);
             }
 
             const first = group.members.at(0);
@@ -395,7 +357,6 @@ export function TimelineGroupList({
                 toggleKey={groupKey}
                 memberIds={group.members.map((m) => m.item.item_id)}
                 memberRanks={group.members.map((m) => `${m.rank}:${m.item.item_id}`)}
-                memberSources={group.members.map((m) => `${m.source}:${m.rank}:${m.item.item_id}`)}
                 summary={group.summary}
                 hasHostNote={group.members.some(({ item }) => item.hostWorkTurn && item.kind === "agent_chat")}
                 hasDetails={group.hasDetails}
@@ -405,16 +366,15 @@ export function TimelineGroupList({
                 hostTurn={group.hostActive !== null}
                 activeTurnStartedAtMs={isLiveTurn && group.hostActive === null ? emptyBlockStartMs : null}
                 liveWindow={isLiveTurn}
-                timelineSource={anchor.source}
                 displayRank={anchor.rank}
               >
                 {runExpanded && rows.before > 0 ? <div data-timeline-spacer="turn-before" style={{ height: rows.before }} aria-hidden="true" /> : null}
                 {runExpanded ? (
                   group.members.slice(rows.start, rows.end).map((m) => {
-                    const rowKey = `${virtualKey}:${m.source}:${m.rank}:${m.item.item_id}`;
+                    const rowKey = `${virtualKey}:${m.rank}:${m.item.item_id}`;
                     return (
                       <div key={rowKey} data-virtual-row={rowKey}>
-                        {renderRow(m.item, m.index, m.source, m.rank)}
+                        {renderRow(m.item, m.rank)}
                       </div>
                     );
                   })

@@ -1,11 +1,10 @@
 {
-  "username": "Username",
   "password": "Password",
   "signIn": "Sign in",
   "signingIn": "Signing in…",
   "invalidPassword": "Invalid password",
   "tooManyAttempts": "Too many failed attempts — try again in a few minutes",
-  "connectionFailed": "Connection failed — is the gateway running?",
+  "connectionFailed": "Connection failed — is the host running?",
   "checkingSession": "Checking session…",
   "enterPassword": "Enter your password to continue"
 }

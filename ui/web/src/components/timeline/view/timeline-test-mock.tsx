@@ -2,18 +2,18 @@ import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 
 import { renderWithBrowser, type BrowserRenderOptions } from "@/test-support/render";
-import type { ReactElement, ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { onTestFinished, vi } from "vitest";
 
 import { RIDE_MAX_MS, rideClock } from "../anchor/ride";
 
 import { createLazyChunk } from "@/components/content/lazy-chunk";
 import { PythonCodeHighlighterProvider } from "@/components/content/python-code";
-import { USER_SETTING_DEFAULTS, type BackendTimelineItem } from "@/lib/contracts/types";
-import { SETTINGS_QUERY_KEY } from "@/lib/state/use-user-settings";
+import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { clearCachedImageDimensions } from "@/lib/timeline/image-dimensions-cache";
+import { TIMELINE_WINDOW_LIMITS, TimelineWindowLimitsProvider, type TimelineWindowLimits } from "../model/use-timeline-window";
 import { ApiProvider, WallClockProvider } from "@/lib/transport/transport-context";
-import { transport } from "@/test-support/fake-api";
+import { transport } from "@/lib/transport/tests/fake-api";
 
 notifyManager.setScheduler((cb) => {
   cb();
@@ -39,13 +39,17 @@ function realWallNow(): number {
 }
 
 function TimelineQueryWrapper({ children }: { children: ReactNode }) {
+  // One limits value per mount, so a re-render with identical props stays a no-op for the view.
+  const [limits] = useState(windowLimitsView);
   return (
     <WallClockProvider wallNow={realWallNow}>
       <QueryClientProvider client={timelineQueryClient}>
         <ApiProvider api={transport}>
-          <PythonCodeHighlighterProvider value={pendingHighlighter}>
-            {children}
-          </PythonCodeHighlighterProvider>
+          <TimelineWindowLimitsProvider value={limits}>
+            <PythonCodeHighlighterProvider value={pendingHighlighter}>
+              {children}
+            </PythonCodeHighlighterProvider>
+          </TimelineWindowLimitsProvider>
         </ApiProvider>
       </QueryClientProvider>
     </WallClockProvider>
@@ -75,32 +79,31 @@ export function pullOlderAtTop(viewport: HTMLElement) {
   historyWheel(viewport, -20, true);
 }
 
-export const displayLimits = new (class extends Map<string, number> {
-  override set(key: string, value: number) {
-    super.set(key, value);
-    syncDisplayLimitsCache();
-    return this;
-  }
-})();
+// meiva:note
+// The window limits the next render uses: a test lowers one so a short history exercises the
+// window; a limit it does not set keeps the app's value.
+export const windowLimits = new Map<keyof TimelineWindowLimits, number>();
 
-function syncDisplayLimitsCache() {
-  const fields = Array.from(displayLimits.entries()).map(([env_var, current_value]) => ({
-    env_var,
-    current_value,
-  }));
-  const view: Record<string, unknown> = {};
-  Object.defineProperty(view, "fields", {
-    get() {
-      settingsState.reads += 1;
-      return fields;
-    },
-    enumerable: true,
-    configurable: true,
-  });
-  act(() => {
-    timelineQueryClient.setQueryData(["config", null], view);
-  });
+function windowLimitsView(): TimelineWindowLimits {
+  const view = {} as TimelineWindowLimits;
+  for (const key of Object.keys(TIMELINE_WINDOW_LIMITS) as (keyof TimelineWindowLimits)[]) {
+    const value = windowLimits.get(key) ?? TIMELINE_WINDOW_LIMITS[key];
+    Object.defineProperty(view, key, {
+      get() {
+        windowLimitsState.reads += 1;
+        return value;
+      },
+      enumerable: true,
+    });
+  }
+  return view;
 }
+
+// meiva:note
+// Counts reads of the window limits: every TimelineView render reads them.
+export const windowLimitsState = {
+  reads: 0,
+};
 
 export function ChatMarkdownMock({ content }: { content: string }) {
   return <div data-testid="chat-markdown">{content}</div>;
@@ -154,66 +157,10 @@ export function ScrollAreaMock({
   );
 }
 
-export const settingsState = {
-  reads: 0,
-};
-
-export const userSettingsState: Record<string, unknown> = {
-  "display.show_timestamp_weekday": true,
-  "display.clock_format": "24h",
-};
-
-function buildSettingsSnapshot(): Record<string, unknown> {
-  const clockFormat = userSettingsState["display.clock_format"];
-  const snap: Record<string, unknown> = {
-    ...USER_SETTING_DEFAULTS,
-    ...userSettingsState,
-  };
-  Object.defineProperty(snap, "display.clock_format", {
-    get() {
-      settingsState.reads += 1;
-      return clockFormat;
-    },
-    enumerable: true,
-    configurable: true,
-  });
-  return snap;
-}
-
-function syncSettingsCache() {
-  // meiva:note
-  // The timeline reads settings through the transport; the cache below answers instead, and
-  // an unanswered read must not reach the network.
-  transport.getSettings.mockImplementation(() => new Promise(() => undefined));
-  transport.getConfig.mockImplementation(() => new Promise(() => undefined));
-  act(() => {
-    timelineQueryClient.setQueryData(SETTINGS_QUERY_KEY, buildSettingsSnapshot());
-  });
-}
-
-export function setUserSettings(settings: Record<string, unknown>) {
-  Object.assign(userSettingsState, settings);
-  syncSettingsCache();
-}
-
-export function resetUserSettings() {
-  for (const key of Object.keys(userSettingsState)) {
-    Reflect.deleteProperty(userSettingsState, key);
-  }
-  userSettingsState["display.show_timestamp_weekday"] = true;
-  userSettingsState["display.clock_format"] = "24h";
-}
-
-syncSettingsCache();
-syncDisplayLimitsCache();
-
 export function cleanupTimelineTest() {
   cleanup();
   clearCachedImageDimensions();
-  resetUserSettings();
-  displayLimits.clear();
-  syncSettingsCache();
-  syncDisplayLimitsCache();
+  windowLimits.clear();
   vi.unstubAllGlobals();
 }
 

@@ -10,7 +10,7 @@ import { useNavigation } from "@/lib/browser/navigation/navigation-provider";
 import { SystemNavigationProvider } from "@/lib/browser/navigation/system-navigation";
 import { SYSTEM_THEME } from "@/lib/layout/system-theme";
 import { createFrozenChatApi } from "@/lib/transport/frozen-chat/api";
-import { notifySessionInvalid } from "@/lib/transport/sse-lifecycle";
+import { notifySessionInvalid } from "@/lib/auth/auth-context";
 import { browserSendJournal, systemHttpTransport } from "@/lib/transport/system-transport";
 
 import { SettingsModalHost } from "./control/settings-modal";

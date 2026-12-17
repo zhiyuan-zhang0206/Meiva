@@ -6,7 +6,6 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { ApiError } from "@/lib/transport/api";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
-import { reconnectDelay } from "@/lib/transport/stream/sse-plan";
 
 interface Draft {
   readonly key: string;
@@ -98,7 +97,7 @@ export function useLiveStream(
       setSample((previous) => previous.row === grant ? { row: grant, drafts: EMPTY } : previous);
       if (connection.opened) void refreshHead().catch(() => undefined);
       if (reconnect) {
-        retry = setTimeout(() => void connect(grant), reconnectDelay(failures++, 1_000, 20_000));
+        retry = setTimeout(() => void connect(grant), Math.min(1_000 * 2 ** failures++, 20_000));
       }
     }
 

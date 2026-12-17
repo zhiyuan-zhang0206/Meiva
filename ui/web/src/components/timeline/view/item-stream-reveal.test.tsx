@@ -72,10 +72,10 @@ afterEach(() => {
 
 describe("ItemView streaming reveal", () => {
   it("shows text that is already there at once, and paces only what arrives afterwards", async () => {
-    const { rerender } = render(<ItemView item={chat("history that was already streamed")} streaming />);
+    const { rerender } = render(<ItemView item={chat("history that was already streamed")} />);
     expect(shown()).toBe("history that was already streamed");
     const full = "history that was already streamed and then a long new burst of text arrives in one packet";
-    rerender(<ItemView item={chat(full)} streaming />);
+    rerender(<ItemView item={chat(full)} />);
     await frames(50);
     expect(shown().length).toBeGreaterThan("history that was already streamed".length);
     expect(shown().length).toBeLessThan(full.length);
@@ -85,12 +85,12 @@ describe("ItemView streaming reveal", () => {
   });
 
   it("never displays ahead of arrival and grows monotonically", async () => {
-    const { rerender } = render(<ItemView item={chat("")} streaming />);
+    const { rerender } = render(<ItemView item={chat("")} />);
     let arrived = "";
     let last = 0;
     for (let i = 0; i < 20; i++) {
       arrived += "word ".repeat(6);
-      rerender(<ItemView item={chat(arrived)} streaming />);
+      rerender(<ItemView item={chat(arrived)} />);
       await frames(60);
       expect(arrived.startsWith(shown())).toBe(true);
       expect(shown().length).toBeGreaterThanOrEqual(last);
@@ -101,14 +101,14 @@ describe("ItemView streaming reveal", () => {
 
   it("snapshot commit continues the reveal seamlessly: no reset, no shrink, flushed within the settle window", async () => {
     const live = "The quick brown fox jumps over the lazy dog and keeps running far away. ";
-    const { rerender } = render(<ItemView item={chat("")} streaming />);
-    rerender(<ItemView item={chat(live)} streaming />);
+    const { rerender } = render(<ItemView item={chat("")} />);
+    rerender(<ItemView item={chat(live)} />);
     await frames(120);
     const before = shown();
     expect(before.length).toBeGreaterThan(0);
     expect(before.length).toBeLessThan(live.length);
     const committed = `${live}The final sentence arrives with the commit.`;
-    rerender(<ItemView item={chat(committed, { partial: false })} streaming={false} />);
+    rerender(<ItemView item={chat(committed, { partial: false })} />);
     expect(shown().startsWith(before)).toBe(true);
     expect(shown().length).toBeGreaterThanOrEqual(before.length);
     await frames(REVEAL_SETTLE_MS + 100);
@@ -116,15 +116,15 @@ describe("ItemView streaming reveal", () => {
   });
 
   it("a completed item (history, refresh, paging) renders in full without any animation", async () => {
-    render(<ItemView item={chat("a finished answer", { partial: false })} streaming={false} />);
+    render(<ItemView item={chat("a finished answer", { partial: false })} />);
     expect(shown()).toBe("a finished answer");
     await frames(10);
     expect(shown()).toBe("a finished answer");
   });
 
   it("a hidden tab catches up the moment it becomes visible again", async () => {
-    const { rerender } = render(<ItemView item={chat("")} streaming />);
-    rerender(<ItemView item={chat("z".repeat(2000))} streaming />);
+    const { rerender } = render(<ItemView item={chat("")} />);
+    rerender(<ItemView item={chat("z".repeat(2000))} />);
     await frames(30);
     expect(shown().length).toBeLessThan(2000);
     Object.defineProperty(document, "hidden", { configurable: true, value: true });
@@ -137,36 +137,18 @@ describe("ItemView streaming reveal", () => {
   });
 
   it("closes a half-revealed inline construct for the renderer only while revealing", async () => {
-    const { rerender } = render(<ItemView item={chat("")} streaming />);
-    rerender(<ItemView item={chat("this is **bold and")} streaming />);
+    const { rerender } = render(<ItemView item={chat("")} />);
+    rerender(<ItemView item={chat("this is **bold and")} />);
     await frames(2000);
     expect(shown()).toBe("this is **bold and**");
-    rerender(<ItemView item={chat("this is **bold and done**", { partial: false })} streaming={false} />);
+    rerender(<ItemView item={chat("this is **bold and done**", { partial: false })} />);
     await frames(REVEAL_SETTLE_MS + 100);
     expect(shown()).toBe("this is **bold and done**");
   });
 
   it("an interrupted partial chat stops being live: full text and no repair", () => {
-    render(<ItemView item={chat("cut off **mid", { interrupted: true })} streaming={false} />);
+    render(<ItemView item={chat("cut off **mid", { interrupted: true })} />);
     expect(shown()).toBe("cut off **mid");
-  });
-
-  it("reveals streaming code without cutting a grapheme", async () => {
-    const item = (code: string): BackendTimelineItem => ({
-      ...chat(code),
-      item_id: "7.2",
-      kind: "agent_code",
-      partial: undefined,
-    });
-    const { rerender } = render(<ItemView item={item("")} streaming />);
-    const code = "print('👩🏽‍💻 hello')\n".repeat(20);
-    rerender(<ItemView item={item(code)} streaming />);
-    await frames(300);
-    const text = screen.getByTestId("code").textContent;
-    expect(text.length).toBeGreaterThan(0);
-    expect(code.startsWith(text)).toBe(true);
-    await frames(3000);
-    expect(screen.getByTestId("code").textContent).toBe(code);
   });
 
   describe("leading-edge fade never outlives the reveal", () => {
@@ -178,8 +160,8 @@ describe("ItemView streaming reveal", () => {
 
     it("a stream that pauses mid-sentence (still partial) ages the edge out", async () => {
       const host = new FakeHost();
-      const { rerender } = renderFading(<ItemView item={chat("")} streaming />, host);
-      rerender(<ItemView item={chat(sentence)} streaming />);
+      const { rerender } = renderFading(<ItemView item={chat("")} />, host);
+      rerender(<ItemView item={chat(sentence)} />);
       await frames(100);
       expect(host.ranges.size).toBeGreaterThan(0);
       await settleFrames();
@@ -189,11 +171,11 @@ describe("ItemView streaming reveal", () => {
 
     it("a new delta after the pause paints the edge again, and it ages out again", async () => {
       const host = new FakeHost();
-      const { rerender } = renderFading(<ItemView item={chat("")} streaming />, host);
-      rerender(<ItemView item={chat(sentence)} streaming />);
+      const { rerender } = renderFading(<ItemView item={chat("")} />, host);
+      rerender(<ItemView item={chat(sentence)} />);
       await settleFrames();
       expect(host.ranges.size).toBe(0);
-      rerender(<ItemView item={chat(`${sentence} And then the stream resumes with more words.`)} streaming />);
+      rerender(<ItemView item={chat(`${sentence} And then the stream resumes with more words.`)} />);
       await frames(100);
       expect(host.ranges.size).toBeGreaterThan(0);
       await settleFrames();
@@ -202,18 +184,18 @@ describe("ItemView streaming reveal", () => {
 
     it("an interrupted stream (never committed) leaves nothing translucent", async () => {
       const host = new FakeHost();
-      const { rerender } = renderFading(<ItemView item={chat("")} streaming />, host);
-      rerender(<ItemView item={chat(sentence)} streaming />);
+      const { rerender } = renderFading(<ItemView item={chat("")} />, host);
+      rerender(<ItemView item={chat(sentence)} />);
       await frames(100);
-      rerender(<ItemView item={chat(sentence, { interrupted: true })} streaming={false} />);
+      rerender(<ItemView item={chat(sentence, { interrupted: true })} />);
       await settleFrames();
       expect(host.ranges.size).toBe(0);
     });
 
     it("a hidden tab that becomes visible shows everything with no translucent edge left", async () => {
       const host = new FakeHost();
-      const { rerender } = renderFading(<ItemView item={chat("")} streaming />, host);
-      rerender(<ItemView item={chat("z".repeat(600))} streaming />);
+      const { rerender } = renderFading(<ItemView item={chat("")} />, host);
+      rerender(<ItemView item={chat("z".repeat(600))} />);
       await frames(30);
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -228,17 +210,17 @@ describe("ItemView streaming reveal", () => {
 
     it("a committed row that takes over leaves no ranges", async () => {
       const host = new FakeHost();
-      const { rerender } = renderFading(<ItemView item={chat("")} streaming />, host);
-      rerender(<ItemView item={chat(sentence)} streaming />);
+      const { rerender } = renderFading(<ItemView item={chat("")} />, host);
+      rerender(<ItemView item={chat(sentence)} />);
       await frames(100);
-      rerender(<ItemView item={chat(sentence, { partial: false })} streaming={false} />);
+      rerender(<ItemView item={chat(sentence, { partial: false })} />);
       await settleFrames();
       expect(host.ranges.size).toBe(0);
     });
 
     it("never paints a row that mounts complete", async () => {
       const host = new FakeHost();
-      renderFading(<ItemView item={chat(sentence)} streaming />, host);
+      renderFading(<ItemView item={chat(sentence)} />, host);
       await frames(100);
       expect(host.ranges.size).toBe(0);
     });

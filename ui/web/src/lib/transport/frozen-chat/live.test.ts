@@ -21,13 +21,10 @@ const rosterPath = "/api/chat/live/agents";
 
 async function connected(respond: HttpTransport["fetch"]) {
   const fetch = vi.fn(respond);
-  const transport: HttpTransport = {
-    fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
-    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
-  };
+  const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
   const notify = vi.fn();
   const api = createFrozenChatApi(transport, notify, nodeBrowserOrigin);
-  await api.login("operator", "fixture");
+  await api.login("fixture");
   return { api, client: api.liveChat, fetch, notify };
 }
 
@@ -410,7 +407,7 @@ describe("live Chat transport", () => {
     await expect(client.stop(second, { ...turn, generation: 4 })).rejects.toMatchObject({ status: 403 });
     const previousLogin = client.prepareSubmit(second);
     await api.logout();
-    await api.login("operator", "fixture");
+    await api.login("fixture");
     await client.roster(signalled);
     await expect(previousLogin("once", "Hello")).rejects.toMatchObject({ status: 403 });
     expect(fetch.mock.calls.some(([, options]) => options.method === "POST")).toBe(false);
@@ -509,13 +506,10 @@ it("signs in and restores a browser session while the live roster is held", asyn
     requested.resolve("roster requested");
     return response.promise;
   });
-  const transport: HttpTransport = {
-    fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
-    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
-  };
+  const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
   const open = () => createFrozenChatApi(transport, vi.fn(), nodeBrowserOrigin);
   const first = open();
-  await expect(Promise.race([first.login("operator", "fixture"), requested.promise])).resolves.toEqual({ ok: true });
+  await expect(Promise.race([first.login("fixture"), requested.promise])).resolves.toBeUndefined();
 
   const reloaded = open();
   await expect(Promise.race([reloaded.checkAuth(), requested.promise])).resolves.toEqual({ authenticated: true });
@@ -549,15 +543,11 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
       agent: found.agent, operation_key: key, inbox_id: 7, generation: found.generation, inserted: true,
     }));
   });
-  const transport: HttpTransport = {
-    fetch: nodeSessionFetch(fetch), openUpload: vi.fn(), now: () => 0,
-    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
-  };
+  const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
   const api = createFrozenChatApi(transport, vi.fn(), nodeBrowserOrigin);
-  await expect(api.login("operator", "wrong")).rejects.toMatchObject({ status: 401 });
-  await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
+  await expect(api.login("wrong")).rejects.toMatchObject({ status: 401 });
+  await expect(api.login("fixture")).resolves.toBeUndefined();
   expect(await api.checkAuth()).toEqual({ authenticated: true });
-  expect(await api.getAgentRoster()).toEqual({ agents: [], ancestors: [] });
   expect(await api.liveChat.roster(signalled)).toEqual([live, uuidOnly]);
   for (const row of [live, uuidOnly]) await api.liveChat.prepareSubmit(row)(key, "new input");
   expect(fetch.mock.calls.map(([path]) => path)).toEqual([
@@ -569,11 +559,9 @@ it("authenticates when the live roster is empty", async () => {
   const transport: HttpTransport = {
     fetch: nodeSessionFetch((path) => Promise.resolve(path === rosterPath
       ? Response.json({ agents: [] }) : new Response(null, { status: 404 }))),
-    openUpload: vi.fn(), now: () => 0,
-    keys: { randomUUID: () => "fixture", getRandomValues: (data) => data },
   };
   const api = createFrozenChatApi(transport, vi.fn(), nodeBrowserOrigin);
-  await expect(api.login("operator", "fixture")).resolves.toEqual({ ok: true });
+  await expect(api.login("fixture")).resolves.toBeUndefined();
   expect(await api.liveChat.roster(signalled)).toEqual([]);
 });
 

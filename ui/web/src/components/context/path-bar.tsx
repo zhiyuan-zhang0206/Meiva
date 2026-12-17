@@ -10,19 +10,10 @@ import { Spinner } from "@/components/ui/spinner";
 import { encodeFile } from "@/lib/context/reference-url";
 import type { HostWorkspace } from "@/lib/transport/frozen-chat/host-files";
 import type { LiveWorkspaceFile } from "@/lib/transport/transport-context";
-import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative } from "@/lib/format/time";
 import { cn, formatFileSize } from "@/lib/format/utils";
 import { BAR_DIVIDER_CLASS, FLEX, FLEX_1, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
-import { useApi } from "@/lib/transport/transport-context";
-
-interface Folder {
-  machineAgent: number;
-  // meiva:note
-  // An absolute directory on the machine of `machineAgent`.
-  path: string;
-}
 
 // meiva:note
 // One height whether the bar shows the path or edits it, so clicking it does not move the file below
@@ -31,27 +22,25 @@ const BAR_CLASS = cn("relative h-8 shrink-0 items-center px-2", BAR_DIVIDER_CLAS
 // meiva:note
 // One folder's entries under a segment, like an address bar's drop-down: a folder opens in place
 // (with a way back up), a file opens as a tab.
-function FolderMenu({ agentId, start, onClose, host }: {
-  agentId: number; start: Folder; onClose: () => void;
-  host?: { workspace: HostWorkspace; scope: string; choose: (path: string) => void };
+function FolderMenu({ start, onClose, workspace, scope, choose }: {
+  start: string; onClose: () => void;
+  workspace: HostWorkspace; scope: string; choose: (path: string) => void;
 }) {
   const t = useTranslations("toUser");
-  const client = useApi();
-  const [trail, setTrail] = useState<Folder[]>([start]);
+  const [trail, setTrail] = useState<string[]>([start]);
   const folder = trail[trail.length - 1];
   const listing = useQuery({
-    queryKey: ["workspace-dir", host?.scope ?? folder.machineAgent, folder.path],
-    queryFn: ({ signal }) => host ? host.workspace.list(encodeFile(folder.path), signal) :
-      client.listWorkspaceDir(folder.machineAgent, folder.path, signal),
+    queryKey: ["workspace-dir", scope, folder],
+    queryFn: ({ signal }) => workspace.list(encodeFile(folder), signal),
     staleTime: 10_000,
   });
-  const parent = host ? listing.data?.parent : undefined;
+  const parent = listing.data?.parent;
   return (
     <div data-testid="path-menu" role="menu" className="absolute left-0 top-full z-40 mt-1 w-72 rounded-lg border border-border bg-background py-1 font-sans shadow-lg">
       {trail.length > 1 || typeof parent === "string" ? (
         <button type="button" role="menuitem" onClick={() => setTrail(trail.length > 1
           ? trail.slice(0, -1)
-          : typeof parent === "string" ? [{ ...folder, path: parent }] : trail)} className={cn("w-full items-center gap-1 px-3 py-1 text-left text-[12px] text-muted-foreground hover:bg-accent", FLEX)}>
+          : typeof parent === "string" ? [parent] : trail)} className={cn("w-full items-center gap-1 px-3 py-1 text-left text-[12px] text-muted-foreground hover:bg-accent", FLEX)}>
           <ChevronLeft aria-hidden className="size-3" />..
         </button>
       ) : null}
@@ -66,11 +55,10 @@ function FolderMenu({ agentId, start, onClose, host }: {
             role="menuitem"
             onClick={() => {
               if (entry.kind === "dir") {
-                setTrail([...trail, { machineAgent: folder.machineAgent, path: entry.path }]);
+                setTrail([...trail, entry.path]);
                 return;
               }
-              if (host) host.choose(encodeFile(entry.path));
-              else useWorkspaceFileStore.getState().openFile({ agentId, machineAgentId: folder.machineAgent, path: entry.path });
+              choose(encodeFile(entry.path));
               onClose();
             }}
             className={cn("w-full items-center justify-between gap-2 px-3 py-1 text-left text-[12px] hover:bg-accent", FLEX)}
@@ -224,8 +212,8 @@ export function HostWorkspacePathBar({ workspace, scope, file, documentModifiedA
           {updated && <span className="shrink-0 pl-2 font-sans text-[10px]">{t("updated", { time: formatRelative(updated, now) })}</span>}
         </>
       )}
-      {folder !== null && <FolderMenu key={folder} start={{ machineAgent: 0, path: folder }} agentId={0}
-        host={{ workspace, scope, choose }} onClose={() => setFolder(null)} />}
+      {folder !== null && <FolderMenu key={folder} start={folder}
+        workspace={workspace} scope={scope} choose={choose} onClose={() => setFolder(null)} />}
     </div>
   );
 }

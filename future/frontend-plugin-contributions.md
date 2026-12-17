@@ -166,9 +166,9 @@ panels, pet widgets) without growing the declaration vocabulary.
 A theme is a named set of values for the existing `globals.css` oklch custom
 properties (`--background`, `--primary`, `--chart-*`, …) — the same token layer
 next-themes' light/dark switch already targets. The settings area grows a theme
-picker; the choice persists as a `user_settings` `display.*` key via
-`useUserSettings` (the frontend state policy in `ui/web/AGENTS.md`: durable
-preferences are DB rows, never localStorage), and the frontend applies the pack
+picker; the choice needs a durable host-served preference (the host keeps no
+viewer preferences today, and the frontend state policy in `ui/web/AGENTS.md`
+rules out localStorage for durable preferences), and the frontend applies the pack
 by setting the custom properties on the root element.
 
 The vocabulary is the **color** custom properties of that layer, not every

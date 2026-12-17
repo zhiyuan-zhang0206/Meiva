@@ -23,7 +23,7 @@ import { useStore } from "@/lib/state/store";
 import { useApi } from "@/lib/transport/transport-context";
 
 import { useSectionVisible } from "../visibility";
-import { nodeScheduleTarget, ScheduleRow, scheduleRowKey } from "./_schedule_components";
+import { nodeScheduleTarget, ScheduleRow } from "./_schedule_components";
 
 const SCHEDULES_QUERY_KEY = ["schedules"] as const;
 type ScheduleFilter = "all" | "system" | "agent";
@@ -57,11 +57,7 @@ export function SchedulesPanel({
 
   const { data: snapshot, isLoading, error } = useQuery({
     queryKey: SCHEDULES_QUERY_KEY,
-    queryFn: async ({ signal }): Promise<NodeSchedulesSnapshot> => {
-      if (client.nodeSchedules) return client.nodeSchedules.list(signal);
-      const list = await client.listSchedules();
-      return { observed_at: "", schedules: list, unavailable_nodes: [] };
-    },
+    queryFn: ({ signal }): Promise<NodeSchedulesSnapshot> => client.nodeSchedules.list(signal),
     refetchInterval: 15_000,
     enabled: visible,
   });
@@ -72,38 +68,22 @@ export function SchedulesPanel({
   const onErr = (verb: string) => (err: unknown) => showToast(`${verb} failed: ${errMsg(err)}`);
 
   const deleteMutation = useMutation({
-    mutationFn: (schedule: ScheduleSummary) => {
-      const target = nodeScheduleTarget(schedule);
-      if (client.nodeSchedules && target !== null) return client.nodeSchedules.delete(target);
-      return client.deleteSchedule(schedule.id);
-    },
+    mutationFn: (schedule: ScheduleSummary) => client.nodeSchedules.delete(nodeScheduleTarget(schedule)),
     onSuccess: invalidate,
     onError: onErr("Delete"),
   });
   const startMutation = useMutation({
-    mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => {
-      const target = nodeScheduleTarget(schedule);
-      if (client.nodeSchedules && target !== null) return client.nodeSchedules.start(target);
-      return client.startSchedule(schedule.id);
-    },
+    mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => client.nodeSchedules.start(nodeScheduleTarget(schedule)),
     onSuccess: invalidate,
     onError: onErr("Start"),
   });
   const stopMutation = useMutation({
-    mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => {
-      const target = nodeScheduleTarget(schedule);
-      if (client.nodeSchedules && target !== null) return client.nodeSchedules.stop(target);
-      return client.stopSchedule(schedule.id);
-    },
+    mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => client.nodeSchedules.stop(nodeScheduleTarget(schedule)),
     onSuccess: invalidate,
     onError: onErr("Stop"),
   });
   const runNowMutation = useMutation({
-    mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => {
-      const target = nodeScheduleTarget(schedule);
-      if (client.nodeSchedules && target !== null) return client.nodeSchedules.runNow(target);
-      return client.restartSchedule(schedule.id);
-    },
+    mutationFn: (schedule: ScheduleSummary): Promise<ScheduleSummary> => client.nodeSchedules.runNow(nodeScheduleTarget(schedule)),
     onSuccess: () => {
       invalidate();
       showToast(t("triggered"));
@@ -126,7 +106,7 @@ export function SchedulesPanel({
     key: string | null;
   } | null>(null);
   const isRowExpanded = (schedule: ScheduleSummary) => {
-    const key = scheduleRowKey(schedule);
+    const key = schedule.schedule_key;
     if (userExpanded !== null && userExpanded.forTarget === deepLinkId) {
       return userExpanded.key === key;
     }
@@ -212,7 +192,7 @@ export function SchedulesPanel({
             </TableHeader>
             <TableBody>
               {shown.map((s) => {
-                const rowKey = scheduleRowKey(s);
+                const rowKey = s.schedule_key;
                 const expanded = isRowExpanded(s);
                 return (
                   <ScheduleRow
@@ -222,7 +202,7 @@ export function SchedulesPanel({
                     pending={[startMutation, stopMutation, runNowMutation, deleteMutation].some(
                       (mutation) =>
                         mutation.isPending &&
-                        scheduleRowKey(mutation.variables) === rowKey,
+                        mutation.variables.schedule_key === rowKey,
                     )}
                     expanded={expanded}
                     onExpand={() =>

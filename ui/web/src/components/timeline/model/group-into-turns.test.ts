@@ -297,7 +297,6 @@ describe("groupIntoTurns", () => {
         user_facing: false,
         payload: "MEIVA_DISPLAY",
         rawChatPayload: "MEIVA_DISPLAY",
-        explicitVisibility: true,
       }),
     ];
     expect(kinds(groupIntoTurns(partialHeader, { collapseTurns: true, liveIndex: 2 }))).toEqual([

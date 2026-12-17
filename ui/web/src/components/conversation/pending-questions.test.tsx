@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import type { QuestionItem } from "@/lib/contracts/types";
 import { QUESTION_REGION_MAX_HEIGHT_CLASS } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
-import { resetTransport, transport } from "@/test-support/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 import { QuestionPanel } from "./pending-questions";
 
@@ -25,8 +24,6 @@ function renderQuestions(ui: ReactElement) {
 
 beforeEach(() => {
   useStore.setState({ questionDrafts: {}, questionPanelCollapsed: {} });
-  resetTransport();
-  transport.getSettings.mockResolvedValue({ settings: [] });
 });
 afterEach(() => { cleanup(); });
 

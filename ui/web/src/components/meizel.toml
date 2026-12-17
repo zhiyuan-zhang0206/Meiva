@@ -1,7 +1,7 @@
 exports = ["agent-sidebar", "app", "auth", "connection", "content", "context", "conversation", "inspector", "shell", "ui"]
 
 [uses]
-"agent-sidebar" = ["agents", "app", "notifications", "ui"]
+"agent-sidebar" = ["agents", "app", "ui"]
 "agents" = ["ui"]
 "app" = ["ui"]
 "auth" = ["ui"]
@@ -11,4 +11,4 @@ exports = ["agent-sidebar", "app", "auth", "connection", "content", "context", "
 "inspector" = ["agents", "ui"]
 "notifications" = ["content", "ui"]
 "shell" = ["agent-sidebar", "app", "notifications", "ui"]
-"timeline" = ["content", "notifications", "ui"]
+"timeline" = ["content", "ui"]

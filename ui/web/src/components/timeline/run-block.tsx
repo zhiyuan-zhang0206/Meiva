@@ -41,7 +41,6 @@ interface TurnBlockProps {
   toggleKey?: string;
   memberIds: readonly string[];
   memberRanks?: readonly string[];
-  memberSources?: readonly string[];
   summary: TurnSummary;
   hasDetails?: boolean;
   hasHostNote?: boolean;
@@ -51,7 +50,6 @@ interface TurnBlockProps {
   hostTurn?: boolean;
   liveWindow?: boolean;
   children?: ReactNode;
-  timelineSource?: "buffer" | "canonical";
   displayRank?: number;
   // Server-provided `active_turn_started_at` (epoch ms), used only when the
   // active work block has no timestamped items yet.
@@ -81,11 +79,9 @@ function turnBlockPropsEqual(prev: TurnBlockProps, next: TurnBlockProps): boolea
     prev.activeTurnStartedAtMs === next.activeTurnStartedAtMs &&
     prev.liveWindow === next.liveWindow &&
     prev.children === next.children &&
-    prev.timelineSource === next.timelineSource &&
     prev.displayRank === next.displayRank &&
     sameIds(prev.memberIds, next.memberIds) &&
     sameOptionalIds(prev.memberRanks, next.memberRanks) &&
-    sameOptionalIds(prev.memberSources, next.memberSources) &&
     turnSummaryEqual(prev.summary, next.summary)
   );
 }
@@ -95,7 +91,6 @@ export const TurnBlock = memo(function TurnBlock({
   toggleKey,
   memberIds,
   memberRanks,
-  memberSources,
   summary,
   hasDetails = true,
   hasHostNote = false,
@@ -105,7 +100,6 @@ export const TurnBlock = memo(function TurnBlock({
   turnActive,
   liveWindow = false,
   children,
-  timelineSource = "canonical",
   displayRank,
   activeTurnStartedAtMs = null,
 }: TurnBlockProps) {
@@ -221,13 +215,11 @@ export const TurnBlock = memo(function TurnBlock({
     <div
       ref={rootRef}
       data-item-id={id}
-      data-timeline-source={timelineSource}
       data-display-rank={displayRank}
       data-turn-id={id}
       data-turn-expanded={expanded}
       data-turn-member-ids={memberIds.join(" ")}
       data-turn-member-ranks={memberRanks?.join(" ")}
-      data-turn-member-sources={memberSources?.join(" ")}
       data-live-activity-window={liveWindow ? "true" : undefined}
       aria-live="off"
       className="relative isolate"

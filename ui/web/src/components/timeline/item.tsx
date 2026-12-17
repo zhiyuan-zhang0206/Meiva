@@ -28,7 +28,6 @@ import { createPortal } from "react-dom";
 import { ChatMarkdown } from "@/components/content/markdown";
 import { PythonCode } from "@/components/content/python-code";
 import { Spinner } from "@/components/ui/spinner";
-import { assetUrl } from "@/lib/transport/api";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
 import type { BackendTimelineItem, TimelineUploadFile } from "@/lib/contracts/types";
@@ -393,12 +392,11 @@ function UploadedFileCard({ file, onDownload, download }: {
   const [imgFailed, setImgFailed] = useState(false);
   const canPreviewImage =
     Boolean(file.url) && isRasterImageType(file.content_type) && file.size <= MAX_INLINE_IMAGE_BYTES;
-  const resolvedUrl = file.url.startsWith("blob:") ? file.url : assetUrl(file.url);
   if (canPreviewImage && !imgFailed) {
     const dims = normalizeImageDimensions({ width: file.width, height: file.height });
     return (
       <Thumbnail
-        src={resolvedUrl}
+        src={file.url}
         alt={file.name}
         dimensions={dims}
         onError={() => setImgFailed(true)}
@@ -415,7 +413,7 @@ function UploadedFileCard({ file, onDownload, download }: {
     >
       <FileText className="size-3.5 shrink-0 text-muted-foreground" />
       {file.url ? <a
-        href={resolvedUrl}
+        href={file.url}
         download={download ? file.name : undefined}
         target="_blank"
         rel="noopener noreferrer"
@@ -444,8 +442,6 @@ function EnvelopeContent({
   imagesFirst = false,
 }: {
   payload: string;
-  // meiva:note
-  // Gateway-relative multimodal images resolve through assetUrl.
   images?: string[] | null;
   imageDimensions?: (ImageDimensions | null)[] | null;
   files?: TimelineUploadFile[] | null;
@@ -465,9 +461,6 @@ function EnvelopeContent({
     Boolean(body) &&
     !(images?.length && (body === "[image]" || body === "[files]")) &&
     !((Boolean(files?.length) || source === "user") && body === "[files]");
-  // Attach items carry data URIs (self.attach media) — those render raw;
-  // gateway-relative urls (user uploads) resolve through assetUrl.
-  const resolveImageSrc = (src: string) => (src.startsWith("data:") ? src : assetUrl(src));
   // Attach items render through AttachContent: per-image captions interleave
   // label → thumbnail; without captions (legacy checkpoints, caption-only
   // attaches) every image falls to the trailing row and the lines stay plain
@@ -487,7 +480,7 @@ function EnvelopeContent({
       {images.map((src, idx) => (
         <Thumbnail
           key={src}
-          src={resolveImageSrc(src)}
+          src={src}
           alt={t("attachedImage")}
           dimensions={imageDimensions?.[idx] ?? null}
         />
@@ -529,12 +522,9 @@ function EnvelopeContent({
 
 export const ItemView = memo(function ItemView({
   item,
-  streaming,
 }: {
   item: BackendTimelineItem;
-  streaming: boolean;
 }) {
-  const t = useTranslations("timeline");
   const liveChat = useLiveChatView();
   const current = liveChat?.continuation;
   const replySource = current && !item.partial && (
@@ -542,9 +532,6 @@ export const ItemView = memo(function ItemView({
     (item.item_id.startsWith(`host-live:${current.agent}:`) && item.item_id.endsWith(":1"))
   ) ? item.item_id : undefined;
   const openReplyFile = replySource || item.partial ? current?.openWorkspaceFile : undefined;
-  const unavailableAttachment = item.frozenChat?.attachmentUnavailable
-    ? <p className="text-xs text-muted-foreground">{t("frozenAttachmentUnavailable")}</p>
-    : null;
   // Display what the reveal has uncovered, not what has arrived: the store keeps
   // every received byte, this hook paces what the reader sees (see
   // reveal/controller.ts) and throttles React commits to the markdown / Prism parse
@@ -552,8 +539,7 @@ export const ItemView = memo(function ItemView({
   // for every other kind, so the text passes through untouched.
   const live =
     (item.kind === "agent_chat" && Boolean(item.partial) && !item.interrupted) ||
-    isLiveReasoning(item) ||
-    (item.kind === "agent_code" && streaming);
+    isLiveReasoning(item);
   const { text: streamingPayload, revealing, caughtUp } = useStreamReveal(
     item.payload,
     live,
@@ -581,7 +567,6 @@ export const ItemView = memo(function ItemView({
             imagesFirst={inboundKind(item.source) === "human"}
             markdown
           />
-          {unavailableAttachment}
         </TimelineItemImageBatch>
       );
     }
@@ -631,8 +616,7 @@ export const ItemView = memo(function ItemView({
                 workspace: openReplyFile ? current?.workspace : undefined,
                 base: "", replyReference: true, sourceItemId: replySource,
               } : undefined} />
-            {unavailableAttachment}
-          </div>
+            </div>
         </TimelineItemImageBatch>
       );
 
@@ -644,7 +628,7 @@ export const ItemView = memo(function ItemView({
               {streamingPayload}
             </pre>
           ) : (
-            <PythonCode code={streamingPayload} streaming={streaming} copy={false} />
+            <PythonCode code={streamingPayload} copy={false} />
           )}
         </div>
       );
@@ -703,11 +687,8 @@ export const ItemView = memo(function ItemView({
   console.warn("[timeline] ItemView: unknown item kind", _exhaustive);
   return null;
 },
-// Custom comparator: only re-render when item reference or content changes.
-// ItemView is a pure function (DOM derived from item); same item + same streaming
-// -> same output, so re-renders can be skipped. This matters especially for
-// code_delta streaming: previously committed items are unchanged, only the last
-// streaming item payload is changing — every preceding item skips re-render.
-(prev, next) =>
-  prev.item === next.item && prev.streaming === next.streaming,
+// Custom comparator: ItemView is a pure function of its item, so the same item
+// reference renders the same output. While a reply streams, only the last item
+// changes and every preceding item skips re-render.
+(prev, next) => prev.item === next.item,
 );

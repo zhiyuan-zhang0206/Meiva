@@ -198,7 +198,5 @@ not settle the question.
   `base/agents/docs/harness/availability.md`
 - the install directories and the PATH a session gets:
   `base/host/env/harness_binaries.py`
-- why the picker shows one word:
-  `ui/web/src/components/agents/harness-picker.tsx`
 - installing a CLI and copying state between machines:
   `scripts/host_ops/docs/harness-onboarding.md`

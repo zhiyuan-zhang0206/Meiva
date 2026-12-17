@@ -28,10 +28,10 @@ describe("an overlay row is not a reading or paging position", () => {
   const live = row(LIVE, { payload: "writing", partial: true });
 
   it("is never the last thing the reader saw, nor the unread boundary", () => {
-    expect(tailDeparture([user, reply, live], null).last?.row.itemId).toBe("h120.0");
-    expect(tailDeparture([user, live], null).last?.row.itemId).toBe("3.0");
-    const departure = tailDeparture([user], null);
-    expect(unreadBoundary([user, live], { itemId: null }, departure, null).row).toBeNull();
+    expect(tailDeparture([user, reply, live]).last?.row.itemId).toBe("h120.0");
+    expect(tailDeparture([user, live]).last?.row.itemId).toBe("3.0");
+    const departure = tailDeparture([user]);
+    expect(unreadBoundary([user, live], { itemId: null }, departure).row).toBeNull();
   });
 
   it("is not stored as a reload bookmark", () => {

@@ -1,10 +1,5 @@
 {
   "openSidebar": "Open sidebar",
   "control": "Control",
-  "settings": "Settings",
-  "backToAgents": "Back to agents",
-  "openOkfGraph": "Open OKF graph",
-  "pendingAttention": "{count} pending updates and questions",
-  "attentionUnavailable": "Pending updates and questions unavailable",
-  "attentionLoading": "Checking pending updates and questions"
+  "settings": "Settings"
 }

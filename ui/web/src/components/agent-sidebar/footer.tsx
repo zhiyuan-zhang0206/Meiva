@@ -11,23 +11,21 @@ import * as Popover from "@radix-ui/react-popover";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 
-import { AlertsBadge } from "@/components/notifications/alerts-badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { WindowSelect } from "@/components/agents/window-select";
 import { formatTokensCompact } from "@/lib/format/format-number";
 import { formatDuration } from "@/lib/format/item-summary";
-import { formatAbsolute, formatResetCountdown } from "@/lib/format/time";
+import { formatAbsolute, formatRelative, formatResetCountdown } from "@/lib/format/time";
 import {
-  formatRelativeTime,
   STATS_WINDOW_LABELS,
   STATS_WINDOWS,
   useStatsDashboard,
   useStatsWindow,
   type StatsWindowHours,
-} from "@/lib/agents/sidebar";
+} from "@/lib/agents/sidebar-stats";
 import type { StatusCard as StatusCardModel } from "@/lib/agents/status-card";
-import type { LiveHostUsage, StatsDashboard } from "@/lib/contracts/types";
+import type { LiveHostUsage } from "@/lib/contracts/types";
 import {
   FLEX,
   FLEX_COL,
@@ -44,7 +42,6 @@ import { useTimeFormat } from "@/lib/format/use-time-format";
 import { SidebarIconButton } from "./icon-button";
 import { SubscriptionBalances } from "./subscription-balances";
 
-/** Shared by the expanded footer and collapsed rail. */
 export const STATUS_POPOVER_CLASS =
   "z-50 w-80 max-w-[calc(var(--visual-viewport-width,100vw)-1.5rem)] overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-md outline-none";
 
@@ -55,14 +52,14 @@ export const STATUS_POPOVER_CLASS =
 // selector only governs the time-aggregated grid below.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function StatusCards({
-  stats: summary,
+  stats: liveUsage,
   error,
   fetching,
   windowHours,
   onWindowChange,
   onRetry,
 }: {
-  stats: StatsDashboard | LiveHostUsage | undefined;
+  stats: LiveHostUsage | undefined;
   error: unknown;
   fetching: boolean;
   windowHours: StatsWindowHours;
@@ -72,26 +69,18 @@ export function StatusCards({
   const t = useTranslations("sidebar");
   const wallNow = useWallNow();
   const now = useNow(1000, wallNow);
-  const liveUsage = summary && "scope" in summary ? summary : undefined;
-  const stats = summary && !("scope" in summary) ? summary : undefined;
   const errMsg = error ? t("statusLiveUsageUnavailable") : null;
-  const failedWithoutData = errMsg !== null && summary === undefined;
-  const firstLoad = summary === undefined && error === null && fetching;
+  const failedWithoutData = errMsg !== null && liveUsage === undefined;
+  const firstLoad = liveUsage === undefined && error === null && fetching;
   const placeholder = "—";
-  const windowMismatch = summary !== undefined && summary.window_hours !== windowHours;
-  const appliedWindowHours =
-    !windowMismatch &&
-    stats?.applied_window_hours != null &&
-    stats.applied_window_hours < windowHours
-      ? stats.applied_window_hours
-      : null;
+  const windowMismatch = liveUsage !== undefined && liveUsage.window_hours !== windowHours;
   const windowedPlaceholder = windowMismatch ? "…" : placeholder;
-  const tokens = stats?.tokens ?? liveUsage?.tokens ?? null;
-  const costUsd = stats?.cost_usd ?? liveUsage?.cost_usd ?? null;
-  const subscriptionCostUsd = stats?.subscription_cost_usd ?? liveUsage?.subscription_cost_usd ?? null;
-  const openaiCostUsd = stats ? stats.openai_cost_usd : (liveUsage?.openai_cost_usd ?? null);
-  const anthropicCostUsd = stats ? stats.anthropic_cost_usd : (liveUsage?.anthropic_cost_usd ?? null);
-  const googleCostUsd = stats ? stats.google_cost_usd : (liveUsage?.google_cost_usd ?? null);
+  const tokens = liveUsage?.tokens ?? null;
+  const costUsd = liveUsage?.cost_usd ?? null;
+  const subscriptionCostUsd = liveUsage?.subscription_cost_usd ?? null;
+  const openaiCostUsd = liveUsage?.openai_cost_usd ?? null;
+  const anthropicCostUsd = liveUsage?.anthropic_cost_usd ?? null;
+  const googleCostUsd = liveUsage?.google_cost_usd ?? null;
   const liveHasMetrics =
     liveUsage !== undefined &&
     (liveUsage.tokens !== null || liveUsage.cost_usd !== null || liveUsage.subscription_cost_usd !== null);
@@ -148,7 +137,7 @@ export function StatusCards({
         : placeholder,
   }));
   // meiva:link base/agents/inbox/attention/README.md
-  const attention = stats?.attention ?? liveUsage?.attention;
+  const attention = liveUsage?.attention;
   const attentionCards: { label: string; value: string }[] = [
     {
       label: t("attentionSwitches"),
@@ -231,10 +220,7 @@ export function StatusCards({
             value={String(windowHours)}
             options={STATS_WINDOWS.map((h) => ({
               value: String(h),
-              label:
-                h === windowHours && appliedWindowHours != null
-                  ? `${STATS_WINDOW_LABELS[h]} · ${appliedWindowHours}h`
-                  : STATS_WINDOW_LABELS[h],
+              label: STATS_WINDOW_LABELS[h],
             }))}
             // meiva:note
             // The select offers exactly the known windows, so the pick is looked up in that list: a
@@ -293,7 +279,7 @@ export function StatusCards({
 function StatusCard({ card, now }: { card: StatusCardModel; now: Date }) {
   const t = useTranslations("sidebar");
   const { formatAbsolute } = useTimeFormat();
-  const age = card.updatedAt !== null ? formatRelativeTime(card.updatedAt, now) : null;
+  const age = card.updatedAt !== null ? formatRelative(card.updatedAt, now) : null;
   const title =
     card.value === null
       ? t("pluginStatNoData")
@@ -354,8 +340,8 @@ function StatusCard({ card, now }: { card: StatusCardModel; now: Date }) {
 
 // meiva:note
 // The spot an app's avatar row would occupy: Status (a chart icon that
-// opens a small popover panel) on the left, and the firing-alert bell,
-// Settings modal trigger, and plugin shortcuts on the right.
+// opens a small popover panel) on the left, and the Settings modal trigger
+// on the right.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function SidebarFooter() {
   const t = useTranslations("sidebar");
@@ -410,7 +396,6 @@ export function SidebarFooter() {
         </Popover.Root>
 
         <div className={cn("items-center gap-0.5", FLEX)}>
-          <AlertsBadge />
           <SidebarIconButton
             label={navT("settings")}
             onClick={() => openSettingsModal()}

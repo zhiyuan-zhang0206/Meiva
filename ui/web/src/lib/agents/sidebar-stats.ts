@@ -1,7 +1,7 @@
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
-import type { LiveHostUsage, StatsDashboard } from "../contracts/types";
+import type { LiveHostUsage } from "../contracts/types";
 import { useApi } from "../transport/transport-context";
 
 export const STATS_WINDOWS = [0, 1, 6, 24, 72, 168, 720] as const;
@@ -15,7 +15,7 @@ export const STATS_WINDOW_LABELS: Record<StatsWindowHours, string> = {
   168: "7d",
   720: "30d",
 };
-export const STATS_WINDOW_DEFAULT: StatsWindowHours = 24;
+const STATS_WINDOW_DEFAULT: StatsWindowHours = 24;
 
 export function useStatsWindow(): {
   windowHours: StatsWindowHours;
@@ -26,18 +26,15 @@ export function useStatsWindow(): {
 }
 
 export function useStatsDashboard(windowHours: StatsWindowHours, open = true): {
-  stats: StatsDashboard | LiveHostUsage | undefined;
+  stats: LiveHostUsage | undefined;
   error: unknown;
   isFetching: boolean;
-  refetch: UseQueryResult<StatsDashboard | LiveHostUsage>["refetch"];
+  refetch: UseQueryResult<LiveHostUsage>["refetch"];
 } {
   const client = useApi();
-  const { data, error, isFetching, refetch } = useQuery<StatsDashboard | LiveHostUsage>({
+  const { data, error, isFetching, refetch } = useQuery<LiveHostUsage>({
     queryKey: ["node", "status", "usage", windowHours],
-    queryFn: ({ signal }) => {
-      if (!client.nodeStatus) throw new Error("Current Agent Host usage is unavailable.");
-      return client.nodeStatus.usage(windowHours, signal);
-    },
+    queryFn: ({ signal }) => client.nodeStatus.usage(windowHours, signal),
     retry: 0,
     staleTime: 0,
     enabled: open,

@@ -2,7 +2,7 @@ import type {
   LiveHostUsage, LiveSubscriptionBalances, NodeObservationState, NodeStatusObservation,
   NodeSystemStatus, SubscriptionBalance, SubscriptionWindow,
 } from "../../contracts/types";
-import { ApiError } from "../gateway/plans";
+import { ApiError } from "../api-error";
 
 function invalid(): never {
   throw new ApiError(502, "The node returned invalid Status data.");

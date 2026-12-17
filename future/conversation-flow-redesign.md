@@ -20,8 +20,7 @@ describe a production deployment.
 - Compact separators and their reserved spacing are removed.
 
 Current behavior is owned by the
-[timeline view](../ui/web/src/docs/frontend-components/timeline-view/timeline-view.md)
-and [timeline cache](../ui/web/src/docs/frontend-state/timeline-cache.md).
+[timeline view](../ui/web/src/docs/frontend-components/timeline-view/timeline-view.md).
 The original audit findings in the review evidence remain open: this preview does
 not replace the Compact retention pipeline, add read deadlines or repair shared
 SSE connection-generation replay. Physical macOS trackpad release timing still
@@ -95,12 +94,10 @@ Additional isolated probes expose cases absent from that baseline:
 | P2 | Agent switching replays a previous detail connection's open state | A transport probe records `open -> reconnecting -> open` when changing the selected union. The cached first `open` predates subscription to the newly selected agent, yet readers treat it as a fresh gap repair. |
 | P2 | New followers replay open to existing pages | A transport probe records an extra `open` for an already-open follower when another page joins. The leader broadcasts state for newcomer discovery without a target or connection-generation deduplication. Existing readers schedule unnecessary repair. |
 
-Code locations:
-
-- [History request ownership](../ui/web/src/lib/timeline/runtime-timeline-pool.ts).
-- [Runtime timeline store](../ui/web/src/lib/timeline/runtime-timeline-store.ts).
-- [Unbounded conversation reads](../ui/web/src/lib/transport/api.ts).
-- [Cached and broadcast open states](../ui/web/src/lib/transport/stream/sse-share.ts).
+The runtime timeline pool, its store, the gateway conversation reads and the
+shared SSE transport these findings name have since been deleted: the web UI
+reads conversations through the host transport (`ui/web/src/lib/transport/frozen-chat/`).
+The findings stay as requirements a replacement must meet.
 
 These are code and isolated lifecycle reproductions. The reported Chrome visual
 flicker was not reproduced in a browser recording. The floating header's backdrop

@@ -7,7 +7,7 @@ import type { LiveChatAgent, LiveTurn } from "@/lib/transport/frozen-chat/live-w
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
 import { deferred, type Deferred } from "@/test-support/deferred";
-import { resetTransport, transport } from "@/test-support/fake-api";
+import { resetTransport } from "@/lib/transport/tests/fake-api";
 import { renderWithProviders } from "@/test-support/render";
 
 import { LiveChat } from "./index";
@@ -174,7 +174,6 @@ let previousActiveId: ReturnType<typeof useStore.getState>["activeId"];
 
 beforeEach(() => {
   resetTransport();
-  transport.newOperationKey.mockImplementation(() => crypto.randomUUID());
   previousActiveId = useStore.getState().activeId;
   useStore.setState({ activeId: null, toast: null });
 });

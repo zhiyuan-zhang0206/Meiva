@@ -16,7 +16,7 @@ collapsed row keeps that timestamp and shows the pending count beside the
 disclosure control.
 The question area, footer controls, and disclosure icon update in the same
 frame when the panel is toggled.
-`QuestionsForm` owns the single submission, its operation key and retries.
+`QuestionBatchForm` owns the single submission, its operation key and retries.
 Submit is available on the last question. Blank drafts become skipped results
 when the batch is submitted. The submission names the open set it was built
 from. If the set changes, the latest questions replace that agent's cached rows,

@@ -75,55 +75,26 @@ their name in `aria-label` alone, so assistive technology still reads it.
 ## Edge-pinned controls
 
 A control that belongs to the viewport's edge belongs to the bar, not to the
-centred column. `HeaderBar` pins the collapsed rail's restore button at `left-2`
-and accepts an optional `pinnedRight` node at `right-2`, both absolutely
-positioned and vertically centred; the conversation column is capped and
+centred column. `HeaderBar` accepts an optional `pinnedRight` node at `right-2`,
+absolutely positioned and vertically centred; the conversation column is capped and
 centred, so an in-flow control lands near the middle of a wide viewport and
 reads as part of the timeline. The home page passes the collapsed right panel's
-reopen control through `pinnedRight`. Both slots are desktop-only (`md:`),
-matching the rail behaviour they mirror.
+reopen control through `pinnedRight`. The slot is desktop-only (`md:`).
 
 The left and right sidebar chrome share `SidebarIconButton` and
 `ICON_SIZE_CLASS`. The icon buttons have a 28 px hit area and a 16 px glyph
-in both sidebar states.
+on every bar.
 
-The collapsed rail's restore control and a collapsed right panel's reopen control are pinned to HeaderBar's own edges, never to the centred conversation column.
-
-The restore control carries the firing-alert count (or the grey "?" of an unreachable
-Grafana) and names it in its label, so collapsing the desktop rail keeps alert visibility
-(user 2026-10-21). The
-phone's menu button keeps the same alert-first behavior. With no alerts, the
-phone alone shows a sunset-orange attention count with white digits: unread
-agents, counted once each,
-plus individual unanswered questions (user 2026-11-12). A batch of questions
-contributes each unanswered question. Unread publications contribute only for
-live agents in the sidebar roster;
-unanswered questions contribute regardless of owner status. The count is
-independent of list display limits. Archiving preserves publications and seen
-cursors; revival makes retained unread publications count again.
-Known zero stays quiet; loading and read failure use neutral unknown markers
-with accessible labels. Reads, answers, lifecycle changes and reconnects refresh
-the snapshot.
-Desktop restore controls continue to show alerts alone.
+The phone's menu button opens the sidebar drawer and carries no count.
 
 ## Column frame
 
-The columns group stays mounted whether the sidebar is open or collapsed: only
-the sidebar's own panel and its divider leave, keyed so React matches the
-conversation's panel by key and keeps its component. Swapping the whole group
-for a bare div unmounted the main subtree on every toggle, so the conversation
-rebuilt itself — its height flashed and the reader's place came back from the
-per-entry bookmark instead of staying put (user report 2026-10-20).
+The desktop frame is one horizontal group: the sidebar panel, its divider and
+the main panel. Only user-driven commits are persisted, under each frame's own
+layout id, so a breakpoint's frame swap never rewrites the other frame's ratios.
 
-Collapsed, the group holds one panel and that panel takes the whole group: the
-library reads a stored layout only when its key count matches the panels
-present, so the stored two-panel split cannot leave a gap. Only user-driven
-commits are persisted, under each frame's own layout id, so the collapse itself
-writes nothing.
-
-The conversation's own side of the same report — a width change re-wraps every
-row, so the reader's pixel offset no longer points at their row — belongs to
-[sticky scroll](../timeline-view/sticky-scroll.md).
+How the conversation keeps the reader's row when a width change re-wraps every
+row belongs to [sticky scroll](../timeline-view/sticky-scroll.md).
 
 The home frame tests run the local resizable wrappers and real `useDefaultLayout`
 storage path. Only the third-party measured layout primitives are substituted;

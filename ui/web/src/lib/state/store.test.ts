@@ -9,7 +9,6 @@ function resetStore(): void {
     activeId: null,
     composerFocusToken: 0,
     mobileSidebarOpen: false,
-    mobileInspectorOpen: false,
     inspectorHours: 24,
     toast: null,
     searchQuery: "",
@@ -30,18 +29,16 @@ describe("create() initial defaults (fresh module)", () => {
   // Verify the initial state set in create() — these mutations are masked by
   // setState after beforeEach; the module must be **freshly imported** to
   // observe (vi.resetModules + dynamic import = fresh singleton).
-  it("freshly imported store: all UI + cluster defaults match contract", async () => {
+  it("freshly imported store: all UI defaults match contract", async () => {
     vi.resetModules();
     const mod = await import("./store");
     const s = mod.useStore.getState();
     expect(s.activeId).toBeNull();
     expect(s.mobileSidebarOpen).toBe(false);
-    expect(s.mobileInspectorOpen).toBe(false);
     expect(s.inspectorHours).toBe(24);
     expect(s.composerFocusToken).toBe(0);
     expect(s.toast).toBeNull();
     expect(s.searchQuery).toBe("");
-    expect(s.reconnectNonce).toBe(0);
   });
 });
 
@@ -109,15 +106,6 @@ describe("setMobileSidebarOpen", () => {
     expect(useStore.getState().mobileSidebarOpen).toBe(true);
     act(() => useStore.getState().setMobileSidebarOpen(false));
     expect(useStore.getState().mobileSidebarOpen).toBe(false);
-  });
-});
-
-describe("setMobileInspectorOpen", () => {
-  it("writes mobileInspectorOpen", () => {
-    act(() => useStore.getState().setMobileInspectorOpen(true));
-    expect(useStore.getState().mobileInspectorOpen).toBe(true);
-    act(() => useStore.getState().setMobileInspectorOpen(false));
-    expect(useStore.getState().mobileInspectorOpen).toBe(false);
   });
 });
 
