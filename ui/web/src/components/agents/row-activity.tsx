@@ -1,7 +1,6 @@
 import { Bot, Clock, SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
 
-import { WorkingRing } from "@/components/ui/working-ring";
 import type { AgentRow, LiveSubagent } from "@/lib/contracts/types";
 import type { InspectorActivitySection } from "@/lib/state/store";
 
@@ -17,8 +16,8 @@ export type ActivityCounts = Pick<
 >;
 
 // meiva:note
-// Every activity icon and the working ring sit in the same 20px cell, so a row's trailing icons
-// line up in one column down the sidebar whatever mix of icons each row shows. A subagent count
+// Every activity icon sits in the same 20px cell, so a row's trailing icons line up on one grid
+// down the sidebar whatever mix of icons each row shows. A subagent count
 // is a corner badge inside its cell (backed by the row's own background so it reads over the
 // icon's stroke) and never widens the cell.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
@@ -38,15 +37,6 @@ function ActivityIcon({ Icon, count, showCount }: { Icon: typeof Clock; count: n
         </span>
       ) : null}
     </>
-  );
-}
-
-/** The working ring in an activity cell, last in a sidebar row's trailing icons. */
-export function RowWorkingRing() {
-  return (
-    <span className={`${CELL_CLASS} text-muted-foreground`}>
-      <WorkingRing className="size-3" />
-    </span>
   );
 }
 
