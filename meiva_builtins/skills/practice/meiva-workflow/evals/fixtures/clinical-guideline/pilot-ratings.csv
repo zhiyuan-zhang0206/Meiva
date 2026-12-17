@@ -1,0 +1,8 @@
+record_id,topic,grade_certainty,grade_downgrade_reason,custom_17item_score,audit_finding
+P1,Anticoagulant dose in renal impairment,Moderate,imprecision,82,consistent
+P2,Statin timing after ACS,High,none,90,consistent
+P3,Adjuvant agent X stage II,Low,risk of bias; inconsistency,74,consistent
+P4,Antiviral prophylaxis in transplant,Very Low,indirectness; imprecision,61,consistent
+P5,SGLT2 inhibitor in older adults,Low,indirectness,88,trial denominators do not match the guideline population
+P6,Bisphosphonate holiday,Low,risk of bias,91,serious-adverse-event subgroup omitted from the summary table
+# footer: the 17 item weights were set ad hoc by one coordinator and have not been calibrated against any outcome

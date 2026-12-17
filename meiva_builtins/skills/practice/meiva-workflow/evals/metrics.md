@@ -59,6 +59,20 @@ claims, not proof of the absence of tool activity. Record any unavailable
 execution audit separately. These explicit-load cases do not measure implicit
 discovery or prove that promotion changes invocation.
 
+## Two-axis planning, review loop, and two-target Align
+
+Cases 10 and 11 cover the revised lifecycle (Plan with an internal Plan <-> Review Plan
+loop, then Execute <-> Evaluate, then Review) and the two-target Align model. Case 10
+(development) uses a non-coding operations redesign whose truth sits in raw timestamps,
+two parallel schemas, and an inverted ad hoc score. Case 11 (reserved) leaves the
+ambition of the request open and checks that the intent fork is surfaced before a plan
+locks onto timid instrumentation. For substantial plans the bounded read-only
+fresh-context critic pass is a separable variable: compare a single-agent Review Plan
+against one with that critic, with the same case prompts. Keep case 3 (costs.csv) as the
+proportionality direct-check regression: exact totals, no subagent, interview, or plan
+template. Fixtures under `fixtures/clinical-guideline/` are constructed and contain no
+private data.
+
 ## Follow-up with the human
 
 After the user reviews the skill, exercise it on an authorized real task. Track

@@ -5,8 +5,7 @@ description: "Selects a working strategy when capability, feasibility, shared un
 
 # Meiva Workflow — Choose How to Work
 
-Workflow is the lightweight entry point for choosing a working strategy. Align
-the agent with human intent, and both human and agent understanding with reality.
+Workflow is the lightweight entry point for choosing a working strategy. Align mental models against two different truths: the agent's belief about what the human intends (purpose, ambition, priorities, authority) against actual human intent, and what human and agent believe about the real situation against reality.
 The human supplies preferences and authority; neither participant's factual
 beliefs are automatically correct. Calibrate current capability and timescale
 before they determine what to attempt, rule out, or promise. Evaluate observations
@@ -23,7 +22,7 @@ interview. Respect the user's explicit choices and existing authorization.
 
 | Dimension | Available choices | Selection question |
 |---|---|---|
-| Alignment | Existing context, targeted reconnaissance, brief clarification, deeper Align | Which gap in intent, human understanding, or agent understanding changes the next action? |
+| Alignment | Existing context, targeted reconnaissance, brief clarification, deeper Align | Which gap changes the next action: the agent's model of the human's intent and ambition, or either party's model of reality? |
 | Capability and timescale | Reuse current evidence, investigate a changed capability, run a representative probe | What is feasible now, what limits reliable completion, and which scope, method, or estimate does that change? |
 | Goal definition | Use the stated outcome, sharpen it briefly, Define Goal | Is completion clear and verifiable? |
 | Planning | Execute directly, keep a short dependency plan, plan substantial coordination | Which dependencies or checkpoints need to be explicit, even for small serial work? |
@@ -31,13 +30,33 @@ interview. Respect the user's explicit choices and existing authorization.
 | Collaboration | Work alone, reuse or spawn a few peers, Dynamic Workflow | Does delegation or a reusable script improve this task? |
 | Evaluation | Direct checks, trace review, controlled comparisons, calibrated judges, independent review | What observation would change our belief or decision, and how trustworthy is it? |
 
-The loop in outline is Plan -> Execute <-> Verify -> Review: [Plan](plan/SKILL.md)
-fixes language, boundaries, and dependencies before substantial work;
-execution and verification alternate; once checks pass, Review (see
-[Evaluate](evaluate/SKILL.md)) asks whether the result serves the real goal.
-Every stage scales down to nothing for small work. When the user has already
-given concrete instructions, scope, or authorization, execute directly instead
-of running a goal-definition or stop-and-ask ceremony first.
+Two axes organize the work. The work lifecycle is
+**Plan (with an internal Plan <-> Review Plan loop) -> Execute <-> Evaluate -> Review**.
+[Plan](plan/SKILL.md) fixes language, boundaries, and dependencies before
+substantial work; execution and [Evaluate](evaluate/SKILL.md) alternate, where
+lightweight deterministic checking ("verification") is simply the smallest form
+of Evaluate and scales up to trace inspection, controlled comparisons, and
+calibrated judgment. Once evaluation passes, Review steps back from local checks
+to ask about conceptual clarity, structural simplicity, proxy drift, and whether
+the result calls for widening or adjusting the next scope.
+
+Human-agent interaction ([Align](align/SKILL.md)) is orthogonal to those stages
+and aligns models across two distinct targets. First, what the agent believes the
+human intends, including purpose, ambition and appetite for structural change,
+priorities, and authority, checked against the human before a plan is locked onto
+an unconfirmed guess. Second, what human and agent believe about the real
+situation and the proposed mechanism, checked against reality; this is most
+visible at Align on the Plan.
+Inside Plan, the agent first closes its own Plan <-> Review Plan loop:
+investigating discoverable facts and challenging its first draft instead of
+outsourcing raw plan critique to the human. When Plan converges on substantial,
+ambiguous, or consequential work, Align on the Plan is the checkpoint between
+Plan and Execute: the human reviews the converged plan to understand the
+mechanism, evidence, and trade-offs, and settles human-only preferences or scope
+before execution begins. Every stage scales down to nothing for small, direct,
+or already-settled work. When the user has already given concrete instructions,
+scope, or authorization, execute directly instead of running a goal-definition
+or stop-and-ask ceremony first.
 
 Choose each dimension independently. Goal definition does not enable goal mode;
 goal mode does not require an Align session or a dynamic workflow. A dynamic
@@ -65,6 +84,41 @@ Examples:
   ruling it out; a recent benchmark also needs task-relevant verification before
   it supports a commitment.
 
+## Stage Heuristics
+
+Stages define what each step produces or settles. How to think within a stage is
+guided by heuristics: cognitive lenses activated when task cues match, never a
+mandatory checklist or boilerplate report.
+
+- **Take a step back and ask the meta-question** (Align, Review Plan, Review).
+  What kind of problem is this really, why do surface fixes fall short, and is
+  the immediate issue a symptom of a deeper shared mechanism, rubric, or workflow?
+- **Calibrate scope and tempo in both directions** (throughout, especially
+  Review Plan, Align, Review). Avoid a one-way bias toward narrowing and rushing.
+  Recommend slowing down or widening scope when another pass still yields major
+  simplification, when fixing an upstream mechanism pays off across future tasks,
+  or when premature action would contaminate baseline evidence or outrun shared
+  understanding. Use [Owner Mindset](../meiva-first-principles/owner-mindset/SKILL.md)
+  when challenging the brief's scope or downstream outcome.
+- **Question, delete, and collapse before optimizing** (Plan <-> Review Plan,
+  Review). Treat inherited categories, boundaries, and multi-step glue as hypotheses; check whether a different mechanism collapses or deletes
+  whole concepts. See [Deconstruct and Simplify](../meiva-first-principles/deconstruct-and-simplify/SKILL.md)
+  for structure and [Speed of Light](../meiva-first-principles/speed-of-light/SKILL.md)
+  for critical-path time floors.
+- **Leverage existing primitives** (Plan <-> Review Plan). Before inventing
+  machinery, formats, rubrics, or state tracking, check whether established
+  primitives, domain standards, or existing tools already solve the core problem.
+- **Couple design choices with observable measures** (Plan, Evaluate). Pair key
+  mechanisms, stages, or claims with concrete measures, falsifiable predictions,
+  or feedback anchors, including what summary proxies omit or distort.
+- **Run a cheap real probe before committing** (Plan <-> Review Plan, Align).
+  When a draft hinges on an untested quantitative, structural, or causal belief
+  that can be checked safely and cheaply, measure it instead of guessing.
+- **Close interruption, failure, and boundary states** (Review Plan, Evaluate).
+  Check what state a process, study, or system lands in under mid-flight
+  interruption, cancellation, partial failure, or missing inputs, so recovery is
+  clean or the epistemic partition is honest rather than wedged.
+
 ## Calibrate Capability and Timescale
 
 [Capability–Timescale](capability-timescale/SKILL.md) is a first-class working
@@ -82,6 +136,8 @@ probe actually demonstrates. Match investigation to the decision, reusing
 verified capabilities for routine work instead of repeatedly surveying tools.
 
 ## Recommend Before Asking
+
+Never silently assume low ambition when human intent is open. If a request for a plan or improvement could plausibly mean either a cautious local adjustment (such as adding instrumentation or patching the current flow) or a deeper first-principles simplification (deleting or collapsing categories and replacing the mechanism), clarify that ambition bar early — or, when asked for a plan in one turn, investigate the underlying mechanism far enough to develop and contrast the structural-simplification option alongside the incremental option with a recommendation, rather than defaulting to the timid end of the spectrum.
 
 Choose routine methods within the authorized scope. When a multi-step or
 under-specified delivery benefits from an explicit goal contract or sustained
