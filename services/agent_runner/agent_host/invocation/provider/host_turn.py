@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -29,7 +28,7 @@ from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
-from base.lm.harness.session import BackgroundItem, BackgroundWorkReporting
+from base.lm.harness.session import BackgroundItem
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
@@ -50,7 +49,7 @@ from .foreground import (
 from .foreground import (
     ProviderChatSteering as ProviderChatSteering,
 )
-from .reply_stream import REPLY_DRAFT_INSTRUCTION, ProviderReplyDrafts, VisibleDraft
+from .reply_stream import REPLY_DRAFT_INSTRUCTION, ProviderReplyDrafts
 from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
 from .work_steps import ProviderWorkSteps
 
@@ -576,130 +575,11 @@ async def interrupt_provider_turn(session: _Session, turn_id: str | None) -> Non
         logger.opt(exception=error).warning("Host harness interrupt did not settle")
 
 
-async def run_host_turn(
-    config: HostHarnessConfig,
-    input: HarnessInput,
-    *,
-    resume: str | None,
-    clock: SessionClock,
-    draft: VisibleDraft | None = None,
-    work: ProviderWorkSteps | None = None,
-    steering: ProviderChatSteering | None = None,
-    on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
-) -> HostHarnessOutcome:
-    """Run one turn in a provider process opened for it; Claude and Codex turns go to residents."""
-    validate_directories(config)
-    if resume is not None:
-        _ = _require_session_id(resume)
-    drafts = None if draft is None and work is None else ProviderReplyDrafts(config.harness, draft)
-    match config.harness:
-        case Harness.CLAUDE_CODE | Harness.CODEX:
-            raise ValueError(f"A {config.harness} turn runs in the agent's resident CLI")
-        case Harness.ANTIGRAVITY:
-            return await _run_session(
-                _agy(config, clock),
-                input,
-                resume,
-                resume,
-                tools=config.tools,
-                drafts=drafts,
-                work=work,
-                steering=steering,
-                on_session=on_session,
-                display_to_user=config.display_to_user,
-            )
-        case _:
-            return HostHarnessOutcome("not_submitted", resume, "unsupported host harness")
-
-
 def validate_directories(config: HostHarnessConfig) -> None:
     if config.workspace.resolve(strict=True) != config.workspace or not config.workspace.is_dir():
         raise ValueError("Host harness workspace must be an existing canonical directory")
     if not config.provider_home.is_dir():
         raise ValueError("Host harness provider home must be an existing directory")
-
-
-async def _run_session(
-    session: _Session,
-    input: HarnessInput,
-    resume: str | None,
-    expected: str | None,
-    *,
-    tools: HostToolLaunch | None = None,
-    drafts: ProviderReplyDrafts | None = None,
-    work: ProviderWorkSteps | None = None,
-    observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
-    steering: ProviderChatSteering | None = None,
-    on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
-    display_to_user: bool = True,
-) -> HostHarnessOutcome:
-    observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
-    submitted = False
-    outcome = HostHarnessOutcome("not_submitted", expected)
-    registration = ProcessSDKRegistration()
-
-    def prepare(entry: HarnessInput) -> HarnessInput:
-        nonlocal submitted
-        registration.follow(tools, session.cli_pid)
-        submitted = True
-        return (
-            _agy_sdk_input(entry, tools, display_to_user=display_to_user)
-            if isinstance(session, AgySession)
-            else entry
-        )
-
-    try:
-        await session.start(resume=resume)
-        expected = opened_identity(session, expected)
-        with ExitStack() as tracking:
-            if on_session is not None:
-                _ = tracking.enter_context(on_session(session))
-            if isinstance(session, AgySession):
-                await session.deliver_with_opening((input,), prepare=prepare)
-            else:
-                await session.deliver((prepare(input),))
-            outcome = await observed.wait(
-                session, input.key, expected, observe_claude_rate_limit=observe_claude_rate_limit
-            )
-    except asyncio.CancelledError:
-        if submitted:
-            await interrupt_provider_turn(session, observed.turn_id)
-        raise
-    except Exception as error:
-        if submitted:
-            await interrupt_provider_turn(session, observed.turn_id)
-        outcome = HostHarnessOutcome(
-            "unknown" if submitted else "not_submitted", expected, type(error).__name__
-        )
-    finally:
-        outcome = await _release_session(
-            session,
-            outcome,
-            expected,
-            registration,
-            submitted=submitted,
-        )
-    return outcome
-
-
-async def _release_session(
-    session: _Session,
-    outcome: HostHarnessOutcome,
-    expected: str | None,
-    registration: ProcessSDKRegistration,
-    *,
-    submitted: bool,
-) -> HostHarnessOutcome:
-    try:
-        await session.close()
-    except Exception as error:
-        logger.opt(exception=error).warning("Host harness shutdown failed")
-        outcome = HostHarnessOutcome("unknown", expected, "provider shutdown failed")
-    finally:
-        registration.close()
-    if submitted and session.close_isolated is not True:
-        return HostHarnessOutcome("unknown", expected, "provider process isolation unconfirmed")
-    return outcome
 
 
 def opened_identity(session: _Session, expected: str | None) -> str:
