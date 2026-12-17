@@ -22,6 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+from agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from agent.graph.exec._result import StreamCap
 from agent.graph.exec._stream import StreamingTextIO
 from agent.graph.exec.output import OutputLimits, wrap_code_output
@@ -247,6 +248,7 @@ async def test_runaway_print_loop_is_truncated_and_the_run_completes(tmp_path: P
         exec_dir=tmp_path / "exec",
         request_id=UUID(int=1),
         result_id=UUID(int=2),
+        settings=EXEC_TEST_SETTINGS,
     )
 
     assert isinstance(result, ExecDone), f"the run must not be killed, got {type(result).__name__}"

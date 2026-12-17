@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from uuid import UUID
 
+from agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from agent.graph.exec._guard import inspection_refusal, violation_refusal
 from agent.graph.exec._result import ExecChildError, ExecDone
 from agent.graph.exec._subprocess import run_in_subprocess
@@ -54,6 +55,7 @@ async def test_a_system_interpreter_has_no_checkout_to_guard(tmp_path: Path) -> 
         accumulation_max_chars=1_000_000,
         request_id=UUID(int=1),
         result_id=UUID(int=2),
+        settings=EXEC_TEST_SETTINGS,
     )
 
     assert isinstance(result, ExecDone)
@@ -87,6 +89,7 @@ async def test_a_real_poisoned_checkout_refuses_the_run_without_repairing_files(
         accumulation_max_chars=1_000_000,
         request_id=UUID(int=1),
         result_id=UUID(int=2),
+        settings=EXEC_TEST_SETTINGS,
     )
 
     assert payload is None

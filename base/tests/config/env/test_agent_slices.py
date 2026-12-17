@@ -11,7 +11,15 @@ import pytest
 
 from base.config import ConfigBoot, config_registry, field_domain
 from base.config.environment_read import environment_field_reader
-from base.host.env.agent_slices import AgentBrain, AgentSlices, ModelOverrides, agent_setting
+from base.host.env.agent_slices import (
+    CHILD_SETTING_NAMES,
+    AgentBrain,
+    AgentSlices,
+    LaunchedFields,
+    ModelOverrides,
+    agent_setting,
+    child_settings,
+)
 
 # meiva:note
 # The cluster defaults an environment that sets nothing yields, read through the same
@@ -213,3 +221,26 @@ def test_fully_pinned_reads_never_call_the_default_reader() -> None:
     assert slices.brain.llm_model == pins["llm_model"]
     assert slices.read("lm", "llm_model") == pins["llm_model"]
     assert agent_setting("llm_model", pins, default_reader=unexpected_default) == pins["llm_model"]
+
+
+def test_child_settings_deliver_the_pin_else_the_default_for_every_setting_the_child_reads() -> (
+    None
+):
+    slices = AgentSlices.resolve(
+        {"llm_model": "pinned-model", "eval_isolation": True}, default_reader=_read_default
+    )
+
+    delivered = child_settings(slices)
+
+    assert set(delivered) == {"llm_model", *CHILD_SETTING_NAMES}
+    assert delivered["llm_model"] == "pinned-model"
+    assert delivered["eval_isolation"] is True
+    assert delivered["exec_output_max_chars"] == _default("exec_output_max_chars")
+
+
+def test_launched_fields_refuse_a_setting_the_launch_did_not_deliver() -> None:
+    fields_ = LaunchedFields({"eval_isolation": False})
+
+    assert fields_.service_field_value("eval_isolation") is False
+    with pytest.raises(KeyError, match="message_timestamps"):
+        fields_.service_field_value("message_timestamps")
