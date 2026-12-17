@@ -1,0 +1,67 @@
+"""Optional in-unit Chrome MCP socket for the browser daemon.
+
+`browser --mcp-socket <path>` hosts the Chrome MCP Unix socket service inside the browser
+unit's lifecycle, so a machine runs one `browser` sidecar instead of `browser` plus
+`browser-mcp`. The MCP service runs as a child process of the browser daemon (its own asyncio
+loop and signal handlers stay untouched); the standalone `browser-mcp` entry keeps working.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+from loguru import logger
+
+from .shutdown_budget import SHUTDOWN_CEILING_S
+
+MCP_MODULE = "services.desktop.browser.mcp_daemon"
+
+
+def companion_argv(*, home: Path, cdp_port: int, socket: Path) -> list[str]:
+    return [
+        sys.executable,
+        "-m",
+        MCP_MODULE,
+        "--home",
+        str(home),
+        "--cdp-port",
+        str(cdp_port),
+        "--socket",
+        str(socket),
+    ]
+
+
+class McpCompanion:
+    """The MCP socket child of one browser unit: started with the keeper loop, stopped with it."""
+
+    def __init__(self, argv: list[str], *, stop_timeout_s: float = SHUTDOWN_CEILING_S) -> None:
+        self._argv = argv
+        self._stop_timeout_s = stop_timeout_s
+        self._proc: subprocess.Popen[bytes] | None = None
+
+    def start(self) -> None:
+        logger.info("meiva-browser: starting in-unit browser-mcp ({})", self._argv[-1])
+        self._proc = subprocess.Popen(self._argv, stdin=subprocess.DEVNULL, close_fds=True)  # noqa: S603
+
+    def exit_code(self) -> int | None:
+        """None while the child runs; otherwise its exit code, never 0 (an unexpected exit)."""
+        if self._proc is None:
+            return None
+        code = self._proc.poll()
+        if code is None:
+            return None
+        return code or 1
+
+    def stop(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None or proc.poll() is not None:
+            return
+        proc.terminate()
+        try:
+            _ = proc.wait(timeout=self._stop_timeout_s)
+        except subprocess.TimeoutExpired:
+            logger.warning("meiva-browser: browser-mcp ignored SIGTERM; killing it")
+            proc.kill()
+            _ = proc.wait()

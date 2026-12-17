@@ -5,6 +5,13 @@ describes Chrome custody, the shared MCP upstream, native probes and teardown.
 The [in-daemon MCP client](../../../../meiva/mcps/docs/mcps.md) owns client dispatch;
 the operating choices below do not redefine either component.
 
+- **One unit or two**: `browser --mcp-socket <path>` also hosts the Chrome MCP Unix socket
+  service as a child of the browser unit (`services/desktop/browser/mcp_companion.py`): it starts
+  with the Chrome keeper loop, stops with it (SIGTERM, then kill after the shutdown ceiling), and
+  a dead child makes the unit exit non-zero so the supervisor respawns both; an adopted Chrome
+  is untouched. Without the flag the unit only keeps Chrome and the standalone `browser-mcp`
+  entry runs as its own unit, unchanged. A machine that runs the merged form installs no
+  separate `browser-mcp` sidecar.
 - **Profile source — fresh vs. seeded from your daily Chrome**: the dedicated
   profile is normally created empty, so the agent signs in to every site itself.
   `services/desktop/browser/profile.py:ensure_browser_profile` can instead seed it by

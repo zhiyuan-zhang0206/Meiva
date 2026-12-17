@@ -1,11 +1,12 @@
-exports = ["backends", "chunking.py", "config.py", "daemon.py", "embeddings", "patrol_status.py", "recall_regression.py", "rerank.py", "tests"]
+exports = ["backends", "chunking.py", "cli.py", "config.py", "daemon.py", "embeddings", "patrol_status.py", "recall_regression.py", "rerank.py", "tests"]
 
 [uses]
 "chunking.py" = ["backends"]
 "config.py" = ["backends", "embeddings", "patrol_plan.py"]
-"daemon.py" = ["backends", "chunking.py", "config.py", "embeddings", "patrol_plan.py", "patrol_status.py"]
+"cli.py" = ["config.py", "embeddings"]
+"daemon.py" = ["backends", "chunking.py", "cli.py", "config.py", "embeddings", "patrol_plan.py", "patrol_status.py"]
 "rerank.py" = ["backends", "chunking.py", "rerank_plan.py"]
-"tests" = ["backends", "chunking.py", "config.py", "daemon.py", "embeddings", "patrol_plan.py", "recall_regression.py", "rerank.py", "rerank_plan.py"]
+"tests" = ["backends", "chunking.py", "cli.py", "config.py", "daemon.py", "embeddings", "patrol_plan.py", "recall_regression.py", "rerank.py", "rerank_plan.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -14,4 +15,4 @@ exports = ["backends", "chunking.py", "config.py", "daemon.py", "embeddings", "p
 
 [roots]
 "recall_regression.py" = { kinds = ["settings", "argv"], why = "The operator script entry boots configuration and injects it into the recall regression command; it also reads its command line (argv) once, as the process entry" }
-"daemon.py" = { kinds = ["clock", "home", "pid", "random", "settings"], why = "Service process entry boots configuration and reads the home it runs under before composing its resources; builds the process clock from SYSTEM_TIMERS; it reads its own pid once to claim its pidfile; builds the random generator its event pipeline mints the process's `service.instance.id` from and its embedding retry spreads its waits with" }
+"daemon.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "random", "settings"], why = "Service process entry boots configuration (unless explicit CLI flags are given, which need none) and reads the home it runs under before composing its resources; builds the process clock from SYSTEM_TIMERS; it reads its own pid once to claim its pidfile; builds the random generator its event pipeline mints the process's `service.instance.id` from and its embedding retry spreads its waits with" }
