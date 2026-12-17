@@ -12,7 +12,7 @@ from base.host.env import port_lease
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import meiva_home
 from services.derived.memory_indexer import daemon
-from services.derived.memory_indexer.config import MemoryIndexerConfig
+from services.derived.memory_indexer.config import MemoryIndexerConfig, MemoryIndexerInputs
 
 
 # meiva:note
@@ -33,8 +33,8 @@ async def test_run_unknown_provider_fails_before_health_server(
 
     with pytest.raises(SystemExit) as exc:
         await daemon.run(
-            runtime=tmp_path / "run",
-            config=boot,
+            inputs=MemoryIndexerInputs.from_boot(boot),
+            endpoint=daemon._endpoint(boot, runtime=tmp_path / "run"),  # pyright: ignore[reportPrivateUsage]
             image=LoadedCommit(Path(), None),
             root=tmp_path / "memory",
             tuning=MemoryIndexerConfig(),

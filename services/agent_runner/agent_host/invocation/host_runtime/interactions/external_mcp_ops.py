@@ -32,6 +32,10 @@ from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_memory_search import (
+    SemanticMemory,
+    semantic_search,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 
 from ..birth import ManagedBirthService
@@ -48,6 +52,10 @@ from ..peer.host_status import HostStatusPeer
 
 _log = logging.getLogger(__name__)
 _RAW_JSON = TypeAdapter(object)
+
+
+def spawn_op_key(allocate_uuid: Callable[[], UUID], prefix: str) -> str:
+    return f"{prefix}:{allocate_uuid()}"
 
 
 def _is_int_alias(value: object) -> TypeGuard[int]:
@@ -287,7 +295,12 @@ async def memory_search(
     *,
     k: int = 5,
     http_client: httpx.AsyncClient | None = None,
+    semantic: SemanticMemory | None = None,
 ) -> list[dict[str, object]]:
+    if semantic is not None:
+        ranked = await semantic_search(semantic, memory_root, query, k=k)
+        if ranked is not None:
+            return ranked
     if memory_search_uri:
         url = f"{memory_search_uri.rstrip('/')}/search"
         try:

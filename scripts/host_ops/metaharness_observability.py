@@ -31,7 +31,11 @@ from base.telemetry.lgtm_local import (
 )
 from cli.commands.observability.inputs import CollectorSettings
 from cli.commands.observability.otel_collector import generate_config
-from cli.commands.observability.plans.lgtm.render import NativeRenderValues, render_config
+from cli.commands.observability.plans.lgtm.render import (
+    FALLBACK_ALERTS_WEBHOOK_URL,
+    NativeRenderValues,
+    render_config,
+)
 from cli.commands.observability.plans.observability_config import (
     ObservabilityConfig,
 )
@@ -383,7 +387,7 @@ def render_lgtm_configs(spec: RenderSpec, *, dry_run: bool = False) -> RenderedL
         tempo_retention_hours=168,
         loki_url=f"http://{dial_host}:{spec.loki_port}",
         prometheus_url=f"http://{dial_host}:{spec.prometheus_port}",
-        alerts_webhook_url="",
+        alerts_webhook_url=FALLBACK_ALERTS_WEBHOOK_URL,
         alerts_webhook_token="",
         telemetry_loki_url=f"http://{dial_host}:{spec.loki_port}",
         telemetry_prometheus_url=f"http://{dial_host}:{spec.prometheus_port}",

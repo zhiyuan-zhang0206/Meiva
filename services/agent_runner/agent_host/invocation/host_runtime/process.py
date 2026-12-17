@@ -18,6 +18,7 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
+from services.agent_runner.agent_host.invocation.host_memory_search import semantic_memory
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
     BrowserListenerConfig,
@@ -532,6 +533,7 @@ async def _run_live_services(
             memory_root=vault_memory_root(home, process.user_home),
             memory_search_uri=config.memory_search_uri,
         )
+        mcp_bridge.memory_semantic = semantic_memory(process.environ, config.memory_search_uri)
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         if sdk is not None:
             sdk.register_external_bridge(mcp_bridge)

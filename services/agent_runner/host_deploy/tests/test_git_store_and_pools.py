@@ -4,6 +4,8 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+import pytest
+
 from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy import git_store, shared_pools
 from services.agent_runner.host_deploy.plist import (
@@ -197,6 +199,29 @@ def test_sidecar_plist_and_installed_service_discovery(tmp_path: Path) -> None:
     )
     assert found == {"host": "io.meiva.host.n1", "browser": label}
     assert b"services.desktop.browser.daemon" in data and b"--cdp-port" in data
+
+
+@pytest.mark.parametrize(
+    ("kind", "module"),
+    [
+        ("memory-search", b"services.derived.memory_search.daemon"),
+        ("memory-indexer", b"services.derived.memory_indexer.daemon"),
+        ("embeddinggemma", b"services.derived.embeddinggemma.daemon"),
+    ],
+)
+def test_semantic_memory_sidecars_render_with_explicit_daemon_args(
+    tmp_path: Path, kind: str, module: bytes
+) -> None:
+    data = render_sidecar_plist(
+        host_home=tmp_path / "h",
+        user_home=tmp_path,
+        entry_script=tmp_path / "bin" / "node_entry.py",
+        python_bin=Path("/usr/bin/python3"),
+        node_name="n1",
+        kind=kind,
+        daemon_args=["--home", str(tmp_path / "h")],
+    )
+    assert module in data and b"sidecar-" + kind.encode() in data
 
 
 def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path: Path) -> None:
