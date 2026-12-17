@@ -169,7 +169,8 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `harness_close_settled` | an external harness session closed and none of its observed processes survived | noise | harness, agent_id, waited_ms | — | events |
 | `harness_close_unobserved` | an external harness session closed without ever observing its process tree; the close answers unknown, not settled | noise | harness, agent_id | — | events |
 | `harness_close_residue` | closing an external harness session left processes running after the settle window | anomaly | harness, agent_id, remaining, waited_ms | — | events |
-| `turn_quarantined` | the host quarantined a turn after its own parser or contract rejected the provider outcome, or its writer survived isolation; only that agent's new turns wait | anomaly | — | — | events |
+| `turn_quarantined` | the host quarantined a turn whose provider writer survived isolation; only that agent's new turns wait | anomaly | — | — | events |
+| `turn_unreadable` | the host's own parser or contract could not read a turn's outcome, so the turn settled interrupted and the agent's inbox moved on | anomaly | — | — | events |
 | `runtime_timeline_timing_coverage` | host runtime timeline coverage for one turn, including matched observations and file-derived times | observation | — | — | events |
 | `antigravity_input_binding_unproven` | an Antigravity input association lacked row proof or its committed state blocked export | anomaly | — | — | events |
 | `claude_ledger_shadow_mismatch` | the turn ledger folded from a proved Claude record span shows no completed turn that consumed exactly the proved inputs; shadow check only, the proof still settles the turn | anomaly | — | — | events |

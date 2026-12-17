@@ -115,10 +115,15 @@ registration ends with the turn. The input is never replayed automatically.
   known session), `failed / interrupted` otherwise. A Native admission settles
   from a final checkpoint seal, else `failed / interrupted`.
 - **Contract error.** When our own parser or contract rejects a provider
-  outcome (a completed turn whose record cannot be verified, or any unexpected
-  host error), the turn is quarantined as `reconciliation_required /
-  execution_uncertain` with an `ALERT` error log. Only that Agent's new turns
-  wait. A writer that survives the reap quarantines the turn the same way.
+  outcome (a completed turn whose record cannot be verified), the turn settles
+  `failed / interrupted` with an `ALERT` error log (`turn_unreadable`) and the
+  next queued input runs: our failure never blocks the Agent, and the provider
+  record keeps what happened. Any other unexpected host error first isolates the
+  writer and then settles the same way.
+- **Surviving writer.** A writer that survives the reap quarantines the turn as
+  `reconciliation_required / execution_uncertain` with an `ALERT`
+  (`turn_quarantined`). Only that Agent's new turns wait: two writers on one
+  session is the one state an operator resolves by hand.
 
 Resolve a quarantined turn with `/host-local/reconcile` ("retry parse and adopt
 the reply") or `/host-local/settle` (`meiva agents settle`, "confirm interrupted
