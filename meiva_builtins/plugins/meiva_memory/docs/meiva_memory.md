@@ -45,7 +45,7 @@ This plugin **owns** the `meiva.memory` namespace — `plugin.py` assembles it a
 
 **External harness handoff**: for Claude Code, Codex and Antigravity the plugin contributes the `meiva.memory` entry point, one boundary rule (prefer Meiva Memory over the CLI's own memory or notes file) and a `Meiva Memory` handoff section built from the handoff's `home` and `workspace`. The section lists the absolute memory paths and embeds the available indexes and inheritance file (`preparation/handoff.py:_memory_handoff_section`). The same memory discipline in `agent_runtime.py` supplies the writing guidance for native and external harnesses. See [the handoff document](../../../../base/lm/harness/docs/handoff.md).
 
-There is no writer: an agent writes notes with `meiva.files.write` (see [Memory API](memory-api.md)). `IndexerUnavailable` remains reachable but deliberately excluded from `help(meiva.memory)`.
+There is no writer: an agent writes notes with `meiva.files.write` (see [Memory API](memory-api.md)).
 
 ## Key dependencies
 

@@ -30,9 +30,6 @@ from base.agents.incarnation.host_sdk import (
 from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.host_memory_search import (
-    semantic_memory as semantic_memory,
-)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 
 from ...birth import ManagedBirthService

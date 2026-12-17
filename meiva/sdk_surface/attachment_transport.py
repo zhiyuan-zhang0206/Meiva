@@ -12,9 +12,9 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError
+from base.agents.incarnation.host_sdk import HostSDKClient, HostSDKError, host_sdk_client
 from base.host.boundary.json_values import is_object_dict
-from base.host.env.agent_env import host_schedule_sdk_socket_from, host_sdk_socket_from
+from base.host.env.agent_env import host_schedule_sdk_socket_from
 from base.lm.catalog import ModelCatalog
 from base.paths.expand import expand_home
 from meiva.sdk_surface import process_context
@@ -105,8 +105,17 @@ def register(path: str | Path, *, label: str | None, base: Path, user_home: Path
 
 
 def node_host_client() -> HostSDKClient | None:
-    configured = host_sdk_socket_from(os.environ)
-    return None if configured is None else HostSDKClient(Path(configured))
+    return host_sdk_client(os.environ)
+
+
+# meiva:note
+# The host SDK client an SDK call that exists only on a host needs; outside a host-launched
+# process there is no capability to reach, so the call fails before it does anything.
+def require_node_host_client(operation: str) -> HostSDKClient:
+    client = node_host_client()
+    if client is None:
+        raise RuntimeError(f"{operation} requires an active node host SDK socket")
+    return client
 
 
 def host_process_environ() -> Mapping[str, str]:

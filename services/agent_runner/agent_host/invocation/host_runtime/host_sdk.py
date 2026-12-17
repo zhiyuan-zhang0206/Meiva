@@ -15,6 +15,7 @@ from base.agents.inbox.host_write import (
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
 )
+from base.agents.incarnation.host_capability_wire import HostCapabilityCall
 from base.agents.incarnation.host_sdk import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
@@ -79,6 +80,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 
 from .birth import ManagedBirthService
+from .capabilities import sdk_routes
 from .interactions.external_mcp_bridge import HostExternalMcpBridge
 from .interactions.host_shells import HostShells, ShellExpiredError, ShellNotFoundError
 from .interactions.questions import HostQuestions
@@ -615,6 +617,16 @@ class HostSDKServer:
             await asyncio.to_thread(self._require_active, launch)
         return result
 
+    async def _capability(
+        self, launch: LaunchSession | ScheduleProcess, request: HostCapabilityCall
+    ) -> HostSDKResult | HostSDKRefusal:
+        bridge = self._external_bridge
+        if not isinstance(launch, LaunchSession) or bridge is None:
+            return HostSDKRefusal(reason="unauthorized" if bridge else "unavailable")
+        require = partial(self._require_active, launch)
+        grants = partial(sdk_allowed, launch.disabled)
+        return await sdk_routes.answer(bridge.capabilities, launch.agent, request, grants, require)
+
     def _schedule_target(self, launch: ScheduleProcess, alias: int) -> UUID | None:
         if self._launched.get(launch.process.pid) is not launch:
             return None
@@ -740,6 +752,8 @@ class HostSDKServer:
             return await self._read_directory(launch, request)
         if isinstance(request, (ReadAgentStatus, ReadAgentLastMessage, InterruptAgent)):
             return await self._agent_call(launch, request)
+        if isinstance(request, sdk_routes.CAPABILITY_REQUESTS):
+            return await self._capability(launch, request)
         return await self._dispatch_with_notification(launch, peer, request)
 
     async def _reply(

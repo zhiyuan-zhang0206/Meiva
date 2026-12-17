@@ -1,28 +1,29 @@
 # meiva:note
-# `meiva.memory.SHARED_PATH` + `PERSONAL_PATH` + `search` + `IndexerUnavailable` unit tests. The SDK
-# calls the local gateway over HTTP and never imports the embedder or a vector store; the
-# data-plane behaviour tests live in `gateway/tests/routers/test_memory_search.py`. This file
-# only tests the SDK-gateway wire and the SHARED_PATH prefix conversion.
+# `meiva.memory.SHARED_PATH` + `PERSONAL_PATH` + `search` unit tests. The SDK asks the host that
+# runs the agent over its SDK socket and never imports the embedder or a vector store; the
+# host side is tested in `host_runtime/capabilities/tests`. This file only tests the SDK-host
+# wire and the SHARED_PATH prefix conversion.
 
 import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
-import httpx
 import pytest
 
 import meiva
-from base.agents.context.gateway_client.memory_search import MemorySearchResult
+from base.agents.incarnation.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
+from base.agents.incarnation.host_sdk import HostSDKRequest
+from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.api_contracts.agent_contract import Harness
 from base.packages.plugin_config_images import DiskPluginConfigImages
 from base.packages.plugins.extensions import ExtensionRegistry
 from base.paths import meiva_home, memory_dir, workspace_dir
 from base.paths.home import resolve_meiva_home
-from meiva.gateway_client import use_client
-from meiva.sdk_surface import install
+from meiva.sdk_surface import install, process_context
 from meiva_builtins.plugins.meiva_memory import plugin as memory_plugin
 
 # ── Plugin simulation: install the meiva_memory SDK surface ───────────────
@@ -104,78 +105,61 @@ def test_path_docs_explain_file_access_without_a_note_template(name: str) -> Non
         assert template_detail not in doc
 
 
-# ── search SDK layer (HTTP wire) ─────────────────────────────────────────
+# ── search SDK layer (host SDK socket) ───────────────────────────────────
 
 
 class _SearchWire(NamedTuple):
-    requests: list[httpx.Request]
-    results: list[MemorySearchResult]
+    requests: list[HostSDKRequest]
+    results: list[MemoryHit]
 
 
 @pytest.fixture
 def search_wire() -> Iterator[_SearchWire]:
-    wire = _SearchWire([], [])
+    results: list[MemoryHit] = []
 
-    def respond(request: httpx.Request) -> httpx.Response:
-        wire.requests.append(request)
-        assert request.method == "POST"
-        assert request.url.path == "/api/memory/search"
-        return httpx.Response(
-            200,
-            json={
-                "results": [
-                    {
-                        "path": hit.path,
-                        "description": hit.description,
-                        "tags": hit.tags,
-                        "score": hit.score,
-                        "chunk": hit.chunk,
-                    }
-                    for hit in wire.results
-                ]
-            },
-        )
+    def answer(request: HostSDKRequest) -> MemorySearchRead:
+        assert isinstance(request, SearchMemory)
+        return MemorySearchRead(hits=tuple(results))
 
-    with (
-        httpx.Client(
-            base_url="http://gateway.test", transport=httpx.MockTransport(respond)
-        ) as client,
-        use_client(client),
-    ):
-        yield wire
+    with host_sdk_stub(answer) as stub:
+        bound = process_context.current_context()
+        process_context.bind_context(replace(bound, environ=stub.environ))
+        try:
+            yield _SearchWire(stub.requests, results)
+        finally:
+            process_context.bind_context(bound)
 
 
-def test_search_forwards_query_and_k_to_gateway(search_wire: _SearchWire) -> None:
-    """The SDK sends the query and result limit through the memory-search wire contract."""
+def test_search_forwards_query_and_k_to_the_host(search_wire: _SearchWire) -> None:
+    """The SDK sends the query and result limit as one host memory-search request."""
     meiva.memory.search("test query", k=7)
     [request] = search_wire.requests
-    assert json.loads(request.content) == {"query": "test query", "k": 7, "purpose": "search"}
+    assert request == SearchMemory(query="test query", k=7, purpose="search")
 
 
 def test_search_default_k_is_5(search_wire: _SearchWire) -> None:
-    """`k` default = 5 (consistent with gateway endpoint schema)."""
+    """`k` default = 5."""
     meiva.memory.search("q")
     [request] = search_wire.requests
-    assert json.loads(request.content)["k"] == 5
+    assert isinstance(request, SearchMemory) and request.k == 5
 
 
 def test_search_defaults_timeout_to_none(search_wire: _SearchWire) -> None:
-    """No `timeout` leaves the gateway deadline unspecified on the wire."""
+    """No `timeout` leaves the host deadline unspecified on the wire."""
     meiva.memory.search("q")
     [request] = search_wire.requests
-    assert "deadline_seconds" not in json.loads(request.content)
+    assert isinstance(request, SearchMemory) and request.deadline_seconds is None
 
 
 def test_search_forwards_timeout(search_wire: _SearchWire) -> None:
-    """A caller-provided `timeout` reaches the gateway unmodified, with an HTTP margin."""
-    meiva.memory.search("q", timeout=7.0)
+    """A caller-provided `timeout` reaches the host unmodified as the search deadline."""
+    meiva.memory.search("q", timeout=7)
     [request] = search_wire.requests
-    assert json.loads(request.content)["deadline_seconds"] == 7.0
-    assert request.extensions["timeout"]["read"] == 10.0
+    assert isinstance(request, SearchMemory) and request.deadline_seconds == 7.0
 
 
 def test_search_rejects_non_number_timeout(search_wire: _SearchWire) -> None:
-    """A non-numeric `timeout` fails at the SDK boundary before any HTTP request."""
+    """A non-numeric `timeout` fails at the SDK boundary before any host request."""
     from meiva_builtins.plugins.meiva_memory.sdk import search_unwrapped as sdk_search
 
     with pytest.raises(TypeError, match="timeout must be"):
@@ -184,11 +168,11 @@ def test_search_rejects_non_number_timeout(search_wire: _SearchWire) -> None:
 
 
 def test_search_prefixes_paths_with_memory_path(search_wire: _SearchWire) -> None:
-    """Gateway-relative paths become absolute paths in this machine's memory pool."""
+    """Pool-relative paths become absolute paths in this machine's memory pool."""
     search_wire.results.extend(
         [
-            MemorySearchResult("notes/foo.md", "desc1", (), 0.9, "foo passage"),
-            MemorySearchResult("bar.md", "", (), 0.4, "bar passage"),
+            MemoryHit(path="notes/foo.md", description="desc1", tags=(), score=0.9, chunk="foo"),
+            MemoryHit(path="bar.md", description="", tags=(), score=0.4, chunk="bar passage"),
         ]
     )
     results = meiva.memory.search("any")
@@ -200,35 +184,8 @@ def test_search_prefixes_paths_with_memory_path(search_wire: _SearchWire) -> Non
 
 
 def test_search_empty_result(search_wire: _SearchWire) -> None:
-    """Gateway returns [] (no match) → SDK also returns []."""
+    """The host returns no hit → SDK also returns []."""
     assert meiva.memory.search("nothing matches") == []
-
-
-# ── IndexerUnavailable exception ─────────────────────────────────────────
-
-
-def test_indexer_unavailable_is_exception() -> None:
-    """IndexerUnavailable is an Exception subclass — agent can catch it."""
-    assert issubclass(meiva.memory.IndexerUnavailable, Exception)
-
-
-def test_indexer_unavailable_is_wire_encoded() -> None:
-    """After PR-1, IndexerUnavailable travels over the wire protocol (MeivaAgentError
-    subclass) — gateway side 503 + reason='indexer_unavailable', SDK reverse-looksup
-    to reconstruct."""
-    from base.api_contracts.agent_contract import MeivaAgentError
-
-    assert issubclass(meiva.memory.IndexerUnavailable, MeivaAgentError)
-
-
-def test_indexer_unavailable_importable_but_not_in_all() -> None:
-    """exception class is not in __all_for_meiva__ (the rendered SDK surface only exposes
-    the call surface), but remains reachable — agent still catches with
-    `meiva.memory.IndexerUnavailable`."""
-    from base.api_contracts.agent_contract import IndexerUnavailable
-
-    assert "IndexerUnavailable" not in meiva.memory.__all_for_meiva__
-    assert meiva.memory.IndexerUnavailable is IndexerUnavailable
 
 
 def test_path_exported_in_all() -> None:
@@ -251,10 +208,14 @@ def test_search_returns_named_matches(search_wire: _SearchWire) -> None:
     """Each match carries the absolute path, description, tags, score and chunk, in order."""
     search_wire.results.extend(
         [
-            MemorySearchResult(
-                "notes/project.md", "Project note", ("type/project", "x"), 0.82, "the passage"
+            MemoryHit(
+                path="notes/project.md",
+                description="Project note",
+                tags=("type/project", "x"),
+                score=0.82,
+                chunk="the passage",
             ),
-            MemorySearchResult("bar.md", "", (), 0.3, "other"),
+            MemoryHit(path="bar.md", description="", tags=(), score=0.3, chunk="other"),
         ]
     )
     results = meiva.memory.search("project")
@@ -288,7 +249,7 @@ def test_search_default_k_desc(search_wire: _SearchWire) -> None:
     """Default k=5."""
     meiva.memory.search("q")
     [request] = search_wire.requests
-    assert json.loads(request.content)["k"] == 5
+    assert isinstance(request, SearchMemory) and request.k == 5
 
 
 # meiva:note

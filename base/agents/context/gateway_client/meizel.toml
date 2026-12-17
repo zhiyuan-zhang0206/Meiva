@@ -1,8 +1,7 @@
-exports = ["memory_search.py", "transport.py"]
+exports = ["transport.py"]
 
 [uses]
-"memory_search.py" = ["transport.py"]
-"tests" = ["memory_search.py", "transport.py"]
+"tests" = ["transport.py"]
 
 [purity]
 "__init__.py" = "strict"

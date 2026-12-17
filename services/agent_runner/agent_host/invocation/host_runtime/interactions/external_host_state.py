@@ -14,6 +14,7 @@ from uuid import UUID
 import httpx
 
 from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.incarnation.host_sdk import AgentDirectoryRow
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.daemon.schedules.host_definition import HostScheduleDefinition, read_host_schedules
@@ -25,6 +26,8 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalWrit
 from services.agent_runner.external_mcp import EventHub, SubscriptionTarget
 
 from ..birth import ManagedBirthService
+from ..capabilities.decisions import ScheduleSpec, trigger_kind_of
+from ..capabilities.service import HostCapabilityService
 from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     AgentSummaryInput,
@@ -33,11 +36,9 @@ from ..host_db import (
     ClusterAgentSummary,
     ExternalAgentRecord,
     ExternalAgentStore,
-    ExternalScheduleRecord,
     ExternalScheduleStore,
     HostSyncClient,
     PeerSyncTarget,
-    append_sync_event,
     ensure_external_agent_outbox_seeded,
     host_sync_peer_route,
     read_cluster_agent_summaries,
@@ -66,57 +67,27 @@ def external_sender_context(
     return "external:mcp", None
 
 
-def sync_update_external_label(
-    conn: Connection, store: ExternalAgentStore, agent_uuid: str, label: str, now: str
-) -> ExternalAgentRecord:
-    if label != "":
-        return store.update_label(conn, agent_uuid=agent_uuid, label=label, now=now)
-    _ = conn.execute(
-        "UPDATE external_agents SET label = '', last_seen_at = ? WHERE uuid = ?",
-        (now, agent_uuid),
-    )
-    updated = store.get_by_uuid(conn, agent_uuid)
-    if updated is None:
-        raise RuntimeError("External agent disappeared after label clear")
-    _ = append_sync_event(
-        conn,
-        kind="external_agent",
-        entity_key=updated.uuid,
-        payload={
-            "alias": updated.alias,
-            "uuid": updated.uuid,
-            "client_name": updated.client_name,
-            "label": updated.label,
-            "harness": updated.harness,
-            "connected_host": updated.connected_host,
-            "status": updated.status,
-            "last_seen_at": updated.last_seen_at,
-            "created_at": updated.created_at,
-            "metadata_json": json.dumps(updated.metadata, separators=(",", ":")),
-        },
-        updated_at=now,
-        compact_entity=True,
-    )
-    return updated
-
-
-def sync_manage_external_schedule(
-    conn: Connection,
-    schedule_store: ExternalScheduleStore,
-    schedule_id: int,
-    action: str,
-    now: datetime,
-    local_rows_fn: Callable[[], list[dict[str, object]]],
-) -> tuple[ExternalScheduleRecord, bool]:
-    rec = schedule_store.get_schedule(conn, schedule_id)
-    if rec is None:
-        for row in local_rows_fn():
-            if row.get("id") == schedule_id:
-                kind = "machine" if row.get("source") == "machine" else "local agent"
-                raise PermissionError(f"Schedule {schedule_id} is a read-only {kind} schedule")
-        raise LookupError(f"Unknown schedule_id: {schedule_id}")
-    updated = schedule_store.manage_schedule(conn, schedule_id, action, now=now)
-    return updated, action == "run_now"
+def external_directory_rows(
+    ext_list: Sequence[ExternalAgentRecord], now: datetime
+) -> tuple[AgentDirectoryRow, ...]:
+    rows: list[AgentDirectoryRow] = []
+    for ext in ext_list:
+        try:
+            last_dt = datetime.fromisoformat(ext.last_seen_at.replace("Z", "+00:00"))
+        except ValueError:
+            last_dt = now
+        rows.append(
+            AgentDirectoryRow(
+                agent_id=ext.alias,
+                label=ext.label,
+                status="running" if ext.status == "running" else "idling",
+                spawner=ext.harness,
+                machine=ext.connected_host,
+                last_active_at=last_dt,
+                display_to_user=True,
+            )
+        )
+    return tuple(rows)
 
 
 def _collect_cluster_alias_candidates(
@@ -425,6 +396,7 @@ class HostScheduleSubscriptionMixin:
     provider_roster: Mapping[UUID, Harness]
     store: ExternalAgentStore
     schedule_store: ExternalScheduleStore
+    capabilities: HostCapabilityService
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
@@ -440,14 +412,6 @@ class HostScheduleSubscriptionMixin:
         from_agent_uuid: str | None = None,
         operation_key: str | None = None,
     ) -> dict[str, object]: ...
-
-    def _resolve_agent_pair(self, target: int | str) -> tuple[str, int | None]:
-        resolved = self.resolve_target(target)
-        if isinstance(resolved, ExternalAgentRecord):
-            return resolved.uuid, resolved.alias
-        if isinstance(resolved, UUID):
-            return str(resolved), self._cluster_alias_for(resolved)
-        raise LookupError(f"Unknown target agent: {target}")
 
     def _read_local_schedules(self) -> list[dict[str, object]]:
         return [
@@ -495,75 +459,30 @@ class HostScheduleSubscriptionMixin:
         enabled: bool = True,
         machine: str | None = None,
     ) -> dict[str, object]:
-        if script is not None:
+        if script is not None or message is None:
             raise ValueError(
                 "Unsigned script schedules are not supported in PG-free mode; provide message instead"
             )
-
-        def run() -> dict[str, object]:
-            if target_agent is None:
-                raise ValueError("target_agent is required")
-            target_uuid, target_alias = self._resolve_agent_pair(target_agent)
-            chosen_machine = machine.strip() if machine and machine.strip() else self.local_node
-            with self.open_db() as conn:
-                rec = self.schedule_store.create_schedule(
-                    conn,
-                    name=name,
-                    description=description,
-                    trigger_kind=trigger_kind,
-                    target_agent_uuid=target_uuid,
-                    target_alias=target_alias,
-                    creator_agent_uuid=None,
-                    creator_alias=None,
-                    message=message,
-                    script=script,
-                    run_at=run_at,
-                    cron_expr=cron_expr,
-                    interval_seconds=interval_seconds,
-                    timezone=timezone,
-                    timeout_seconds=timeout_seconds,
-                    enabled=enabled,
-                    machine=chosen_machine,
-                    now=self.clock(),
-                )
-            return rec.to_wire()
-
-        return await asyncio.to_thread(run)
+        if target_agent is None:
+            raise ValueError("target_agent is required")
+        spec = ScheduleSpec(
+            name=name,
+            trigger_kind=trigger_kind_of(trigger_kind),
+            message=message,
+            target=target_agent,
+            run_at=run_at,
+            cron_expr=cron_expr,
+            interval_seconds=interval_seconds,
+            timezone=timezone,
+            timeout_seconds=timeout_seconds,
+            description=description,
+            enabled=enabled,
+            machine=machine,
+        )
+        return await self.capabilities.create_schedule(spec, creator=None)
 
     async def manage_schedule(self, schedule_id: int, action: str) -> dict[str, object]:
-        def run_update() -> tuple[ExternalScheduleRecord, bool]:
-            with self.open_db() as conn:
-                return sync_manage_external_schedule(
-                    conn,
-                    self.schedule_store,
-                    schedule_id,
-                    action,
-                    self.clock(),
-                    self._read_local_schedules,
-                )
-
-        rec, run_now = await asyncio.to_thread(run_update)
-        if not run_now:
-            return {**rec.to_wire(), "action": action}
-        try:
-            delivery = await self.send_message(
-                rec.target_agent_uuid,
-                rec.message,
-                from_agent_uuid=rec.creator_agent_uuid,
-                operation_key=f"ext-sched-now:{rec.id}:{self.now_iso()}",
-            )
-        except Exception as exc:
-            err_msg = str(exc)
-
-            def _mark_err() -> ExternalScheduleRecord:
-                with self.open_db() as conn:
-                    return self.schedule_store.record_dispatch_result(
-                        conn, rec.id, last_error=err_msg, now=self.clock()
-                    )
-
-            _ = await asyncio.to_thread(_mark_err)
-            raise
-        return {**rec.to_wire(), "action": "run_now", "delivery": delivery}
+        return await self.capabilities.manage_schedule(schedule_id, action)
 
     async def run_schedule_loop(self, stop: asyncio.Event, *, poll_s: float = 1.0) -> None:
         while not stop.is_set():

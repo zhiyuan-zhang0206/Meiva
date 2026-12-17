@@ -1,4 +1,4 @@
-"""Declarative, run-to-completion schedules for ordinary Python payloads."""
+"""Host schedules that deliver a message to an agent on a trigger."""
 
 from __future__ import annotations
 
@@ -8,8 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-import meiva.sdk_surface.agent_identity
-from meiva import gateway_client
+from base.agents.incarnation.host_capability_wire import CreateSchedule, ScheduleOperation
 from meiva.sdk_surface import attachment_transport
 
 __all_for_meiva__ = [
@@ -25,6 +24,8 @@ __all_for_meiva__ = [
     "run_now",
 ]
 
+_SDK = "meiva.schedules"
+
 
 class Schedule(BaseModel):
     """The durable trigger, placement, lifecycle state, and payload of one schedule."""
@@ -34,7 +35,7 @@ class Schedule(BaseModel):
     id: int
     name: str
     description: str | None
-    script: str | None = None
+    message: str | None = None
     enabled: bool
     status: str
     last_error: str | None
@@ -43,6 +44,7 @@ class Schedule(BaseModel):
     machine: str
     owner_agent_id: int | None
     created_by_agent_id: int | None = None
+    target_agent_id: int | None = None
     trigger_kind: Literal["at", "cron", "every"]
     run_at: datetime | None
     cron_expr: str | None
@@ -52,23 +54,11 @@ class Schedule(BaseModel):
     next_launch_at: datetime | None
 
 
-def _owner(value: int | Literal["self"] | None) -> int | None:
-    if value != "self":
-        return value
-    current = meiva.sdk_surface.agent_identity.agent_id()
-    if current is None:
-        raise RuntimeError(
-            "owner_agent_id='self' requires an agent context; pass None for a system schedule"
-        )
-    return current
-
-
 def _create(
     *,
     name: str,
     trigger_kind: Literal["at", "cron", "every"],
-    script: str | None,
-    message: str | None,
+    message: str,
     target_agent_id: int | None,
     run_at: datetime | None,
     cron_expr: str | None,
@@ -78,64 +68,47 @@ def _create(
     description: str | None,
     enabled: bool,
     machine: str | None,
-    owner_agent_id: int | Literal["self"] | None,
 ) -> Schedule:
-    if (script is None) == (message is None):
-        raise ValueError("exactly one of script or message is required")
-    owner = _owner(owner_agent_id)
-    creator_id = meiva.sdk_surface.agent_identity.agent_id()
-    if message is not None and target_agent_id is None and owner is None:
-        raise ValueError("message requires target_agent_id or an owner agent")
-    body: dict[str, object] = {
-        "name": name,
-        "trigger_kind": trigger_kind,
-        "timeout_seconds": timeout_seconds,
-        "enabled": enabled,
-    }
-    optional: dict[str, object | None] = {
-        "script": script,
-        "message": message,
-        "target_agent_id": target_agent_id,
-        "run_at": None if run_at is None else run_at.isoformat(),
-        "cron_expr": cron_expr,
-        "interval_seconds": interval_seconds,
-        "timezone": timezone,
-        "description": description,
-        "machine": machine,
-        "owner_agent_id": owner,
-        "created_by_agent_id": creator_id,
-    }
-    body.update((key, value) for key, value in optional.items() if value is not None)
-    return Schedule.model_validate(gateway_client.schedule_create(body))
+    request = CreateSchedule(
+        name=name,
+        trigger_kind=trigger_kind,
+        message=message,
+        target=target_agent_id,
+        run_at=run_at,
+        cron_expr=cron_expr,
+        interval_seconds=interval_seconds,
+        timezone=timezone,
+        timeout_seconds=timeout_seconds,
+        description=description,
+        enabled=enabled,
+        machine=machine,
+    )
+    host = attachment_transport.require_node_host_client(_SDK)
+    return Schedule.model_validate(host.create_schedule(request))
 
 
 def at(
     run_at: datetime,
     *,
     name: str,
-    script: str | None = None,
-    message: str | None = None,
+    message: str,
     target_agent_id: int | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
     description: str | None = None,
     enabled: bool = True,
     machine: str | None = None,
-    owner_agent_id: int | Literal["self"] | None = "self",
 ) -> Schedule:
-    """Create a one-shot schedule; a missed instant fires once after service recovery.
+    """Create a one-shot schedule; a missed instant fires once after host recovery.
 
-    Pass exactly one payload: `script` (Python code to run) or `message`
-    (delivered to `target_agent_id`, defaulting to the owner agent).
-    The owner defaults to the current agent. Pass `owner_agent_id=None` for a
-    system schedule, or an explicit agent id for another agent-owned schedule.
+    At `run_at` the host delivers `message` to `target_agent_id`, which defaults
+    to you. You own the schedule.
     """
     if run_at.utcoffset() is None:
         raise ValueError("run_at must be timezone-aware")
     return _create(
         name=name,
         trigger_kind="at",
-        script=script,
         message=message,
         target_agent_id=target_agent_id,
         run_at=run_at,
@@ -146,7 +119,6 @@ def at(
         description=description,
         enabled=enabled,
         machine=machine,
-        owner_agent_id=owner_agent_id,
     )
 
 
@@ -154,27 +126,22 @@ def cron(
     expression: str,
     *,
     name: str,
-    script: str | None = None,
-    message: str | None = None,
+    message: str,
     target_agent_id: int | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
     description: str | None = None,
     enabled: bool = True,
     machine: str | None = None,
-    owner_agent_id: int | Literal["self"] | None = "self",
 ) -> Schedule:
     """Create a cron schedule whose fires never overlap or replay old missed slots.
 
-    Pass exactly one payload: `script` (Python code to run) or `message`
-    (delivered to `target_agent_id`, defaulting to the owner agent).
-    `timezone` defaults to the configured timezone. Ownership defaults to the
-    current agent; pass `owner_agent_id=None` for a system schedule.
+    Each fire delivers `message` to `target_agent_id`, which defaults to you.
+    `timezone` defaults to UTC. You own the schedule.
     """
     return _create(
         name=name,
         trigger_kind="cron",
-        script=script,
         message=message,
         target_agent_id=target_agent_id,
         run_at=None,
@@ -185,7 +152,6 @@ def cron(
         description=description,
         enabled=enabled,
         machine=machine,
-        owner_agent_id=owner_agent_id,
     )
 
 
@@ -193,29 +159,24 @@ def every(
     interval_seconds: int,
     *,
     name: str,
-    script: str | None = None,
-    message: str | None = None,
+    message: str,
     target_agent_id: int | None = None,
     timezone: str | None = None,
     timeout_seconds: int = 600,
     description: str | None = None,
     enabled: bool = True,
     machine: str | None = None,
-    owner_agent_id: int | Literal["self"] | None = "self",
 ) -> Schedule:
     """Create a fixed-interval schedule, with at least 30 seconds between fires.
 
-    Pass exactly one payload: `script` (Python code to run) or `message`
-    (delivered to `target_agent_id`, defaulting to the owner agent).
-    The interval advances after completion. Ownership defaults to the current
-    agent; pass `owner_agent_id=None` for a system schedule.
+    Each fire delivers `message` to `target_agent_id`, which defaults to you.
+    You own the schedule.
     """
     if interval_seconds < 30:
         raise ValueError("interval_seconds must be at least 30")
     return _create(
         name=name,
         trigger_kind="every",
-        script=script,
         message=message,
         target_agent_id=target_agent_id,
         run_at=None,
@@ -226,32 +187,34 @@ def every(
         description=description,
         enabled=enabled,
         machine=machine,
-        owner_agent_id=owner_agent_id,
     )
 
 
 def list() -> builtins.list[Schedule]:
     """List all schedules, including completed, cancelled, and disabled rows."""
-    host = attachment_transport.node_schedule_client() or attachment_transport.node_host_client()
-    if host is not None:
-        return [Schedule.model_validate(row) for row in host.read_schedules()]
-    return [Schedule.model_validate(row) for row in gateway_client.schedule_list()]
+    host = (
+        attachment_transport.node_schedule_client()
+        or attachment_transport.require_node_host_client(_SDK)
+    )
+    return [Schedule.model_validate(row) for row in host.read_schedules()]
 
 
 def get(schedule_id: int) -> Schedule:
     """Get one schedule by id."""
-    host = attachment_transport.node_schedule_client() or attachment_transport.node_host_client()
-    if host is not None:
-        return Schedule.model_validate(host.read_schedule(schedule_id))
-    return Schedule.model_validate(gateway_client.schedule_get(schedule_id))
+    host = (
+        attachment_transport.node_schedule_client()
+        or attachment_transport.require_node_host_client(_SDK)
+    )
+    return Schedule.model_validate(host.read_schedule(schedule_id))
 
 
-def _action(schedule_id: int, action: str) -> Schedule:
-    return Schedule.model_validate(gateway_client.schedule_action(schedule_id, action))
+def _action(schedule_id: int, operation: ScheduleOperation) -> Schedule:
+    host = attachment_transport.require_node_host_client(_SDK)
+    return Schedule.model_validate(host.manage_schedule(schedule_id, operation))
 
 
 def cancel(schedule_id: int) -> Schedule:
-    """Cancel unfinished work and prevent future fires."""
+    """Cancel the schedule: it never fires again."""
     return _action(schedule_id, "cancel")
 
 
@@ -261,10 +224,10 @@ def enable(schedule_id: int) -> Schedule:
 
 
 def disable(schedule_id: int) -> Schedule:
-    """Disable future fires, terminating an active fire through manager reconciliation."""
+    """Disable future fires until the schedule is enabled again."""
     return _action(schedule_id, "disable")
 
 
 def run_now(schedule_id: int) -> Schedule:
-    """Enable an idle schedule and make one fire immediately eligible."""
-    return _action(schedule_id, "run-now")
+    """Deliver the schedule's message now, without changing its next fire."""
+    return _action(schedule_id, "run_now")

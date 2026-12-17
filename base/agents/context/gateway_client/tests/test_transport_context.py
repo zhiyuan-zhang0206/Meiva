@@ -6,7 +6,7 @@ import pytest
 
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
-from base.agents.context.gateway_client import memory_search, transport
+from base.agents.context.gateway_client import transport
 from base.agents.context.identity import AgentIdentity, ExternalLease
 
 
@@ -80,7 +80,6 @@ def test_two_contexts_keep_clients_timeouts_and_wire_parameters_separate() -> No
         (transport.get, ("/api/read",), {}),
         (transport.post, ("/api/write",), {}),
         (transport.patch, ("/api/agents/42",), {}),
-        (memory_search.memory_search, ("query", 2), {"purpose": "search"}),
     ],
 )
 def test_io_boundaries_require_a_context(

@@ -1,0 +1,5 @@
+exports = []
+
+[uses]
+"test_sdk_socket.py" = ["child_schedules.py", "service_fixture.py"]
+"test_service.py" = ["service_fixture.py"]

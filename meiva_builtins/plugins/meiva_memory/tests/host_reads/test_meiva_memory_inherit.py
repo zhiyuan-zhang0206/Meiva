@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import socket
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -8,18 +8,19 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from base.agents.context import MeivaContext
-from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
+from base.agents.incarnation.host_capability_wire import BornAncestor, ReadBornChain
+from base.agents.incarnation.host_sdk import HostSDKRefusal
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock import Clock
 from base.cluster.machine import MachineIdentityReader
 from base.config.tests.configuration import defaults
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.host.env.agent_slices import AgentSlices
 from base.log.tests.log_records import LogRecords
 from base.packages.plugins.extensions import ExtensionRegistry
 from base.paths import meiva_home
 from base.paths.home import resolve_meiva_home
-from meiva.tests.fixtures.gateway_wire import GatewayStub, GatewayWire
 from meiva_builtins.plugins.meiva_memory.inheritance import inherit
 from meiva_builtins.plugins.meiva_memory.inheritance.inherited_blocks import (
     Ancestor,
@@ -29,12 +30,13 @@ from meiva_builtins.plugins.meiva_memory.inheritance.inherited_blocks import (
     render_inherited,
     split_ancestors,
 )
+from meiva_builtins.plugins.meiva_memory.tests.host_reads.conftest import HostReads
 
 pytestmark = pytest.mark.usefixtures("unit_home")
 
 
 def _context(
-    clients: ClientSet | None,
+    host: HostReads | None,
     machine_identity: MachineIdentityReader,
     agent_id: int | None = 1,
     timestamps_enabled: bool = True,
@@ -47,7 +49,7 @@ def _context(
         ),
         clock_factory=Clock.from_settings,
         machine=machine_identity,
-        clients=clients if clients is not None else ClientSet(),
+        environ=host.environ if host is not None else {},
         meiva_home=resolve_meiva_home(),
     )
 
@@ -76,18 +78,12 @@ def _write_entry(agent_id: int, slug: str, body: str) -> Path:
     return path
 
 
-def _row(agent_id: int, machine: str, label: str | None = None, depth: int = 1) -> dict[str, Any]:
-    return {
-        "agent_id": agent_id,
-        "label": label,
-        "status": "idling",
-        "machine": machine,
-        "depth": depth,
-    }
+def _row(agent_id: int, machine: str, label: str | None = None, depth: int = 1) -> BornAncestor:
+    return BornAncestor(agent_id=agent_id, label=label, machine=machine, depth=depth)
 
 
-def _chain(wire: GatewayWire, agent_id: int, *rows: dict[str, Any]) -> None:
-    wire.stub.reply("GET", f"/api/agents/{agent_id}/born-chain", {"ancestors": list(rows)})
+def _chain(host: HostReads, *rows: BornAncestor) -> None:
+    host.chain = rows
 
 
 def _entries(*texts: str, agent_id: int = 7, label: str | None = None) -> list[EntryBlocks]:
@@ -226,42 +222,40 @@ def test_guardrails_can_be_disabled() -> None:
 
 
 def test_a_layer_that_is_off_reads_nothing(
-    wire: GatewayWire, machine_identity: MachineIdentityReader
+    host: HostReads, machine_identity: MachineIdentityReader
 ) -> None:
-    _chain(wire, 1, _row(600301, machine_identity.name()))
-    clients = wire.context.clients
-
-    off = _context(clients, machine_identity, memory_inherit_depth=0)
+    _chain(host, _row(600301, machine_identity.name()))
+    off = _context(host, machine_identity, memory_inherit_depth=0)
     assert inherit.inherited_memory_note(off) is None
 
-    isolated = _context(clients, machine_identity, memory_inherit_depth=1, eval_isolation=True)
+    isolated = _context(host, machine_identity, memory_inherit_depth=1, eval_isolation=True)
     assert inherit.inherited_memory_note(isolated) is None
 
-    assert wire.stub.received == []
+    assert host.received == []
 
 
 def test_an_empty_chain_and_a_local_ancestor_without_a_store_yield_no_note(
-    wire: GatewayWire, machine_identity: MachineIdentityReader
+    host: HostReads, machine_identity: MachineIdentityReader
 ) -> None:
-    ctx = _context(wire.context.clients, machine_identity)
+    ctx = _context(host, machine_identity)
 
-    _chain(wire, 1)
+    _chain(host)
     assert inherit.inherited_memory_note(ctx) is None
 
-    _chain(wire, 1, _row(600301, machine_identity.name()))
+    _chain(host, _row(600301, machine_identity.name()))
     assert inherit.inherited_memory_note(ctx) is None
 
 
 @pytest.mark.parametrize("timestamps_enabled", [False, True])
 def test_direct_parent_inherit_md_is_injected_and_personal_notes_stay_private(
-    wire: GatewayWire, machine_identity: MachineIdentityReader, timestamps_enabled: bool
+    host: HostReads, machine_identity: MachineIdentityReader, timestamps_enabled: bool
 ) -> None:
     _write_entry(600311, "MEMORY", "- [Private](private.md) - private\n")
     _write_entry(600311, "private", "private personal note that must never be inherited\n")
     _write_inherit(600311, "# Parent Domain\n\nReport in Chinese.\n")
-    _chain(wire, 1, _row(600311, machine_identity.name(), label="Parent"))
+    _chain(host, _row(600311, machine_identity.name(), label="Parent"))
 
-    ctx = _context(wire.context.clients, machine_identity, timestamps_enabled=timestamps_enabled)
+    ctx = _context(host, machine_identity, timestamps_enabled=timestamps_enabled)
     note = inherit.inherited_memory_note(ctx)
 
     assert note is not None
@@ -289,16 +283,14 @@ def test_direct_parent_inherit_md_is_injected_and_personal_notes_stay_private(
 
 
 def test_blocks_render_nearest_ancestor_first(
-    wire: GatewayWire, machine_identity: MachineIdentityReader
+    host: HostReads, machine_identity: MachineIdentityReader
 ) -> None:
     here = machine_identity.name()
     _write_inherit(600321, "parent block one\n\nparent block two")
     _write_inherit(600322, "grandparent block")
-    _chain(wire, 1, _row(600321, here, label="Parent"), _row(600322, here, depth=2))
+    _chain(host, _row(600321, here, label="Parent"), _row(600322, here, depth=2))
 
-    note = inherit.inherited_memory_note(
-        _context(wire.context.clients, machine_identity, memory_inherit_depth=2)
-    )
+    note = inherit.inherited_memory_note(_context(host, machine_identity, memory_inherit_depth=2))
 
     assert note is not None
     content = _note_text(note)
@@ -313,16 +305,15 @@ def test_blocks_render_nearest_ancestor_first(
 
 
 def test_remote_ancestors_are_skipped_and_footered(
-    wire: GatewayWire, machine_identity: MachineIdentityReader
+    host: HostReads, machine_identity: MachineIdentityReader
 ) -> None:
     _write_inherit(600341, "local block")
     _chain(
-        wire,
-        1,
+        host,
         _row(600342, "test-elsewhere"),
         _row(600341, machine_identity.name(), depth=2),
     )
-    ctx = _context(wire.context.clients, machine_identity, memory_inherit_depth=2)
+    ctx = _context(host, machine_identity, memory_inherit_depth=2)
 
     note = inherit.inherited_memory_note(ctx)
 
@@ -333,67 +324,54 @@ def test_remote_ancestors_are_skipped_and_footered(
         "Ancestors on other machines (not readable from here): #600342 (test-elsewhere)." in content
     )
 
-    _chain(wire, 1, _row(600343, "test-elsewhere"))
+    _chain(host, _row(600343, "test-elsewhere"))
     assert inherit.inherited_memory_note(ctx) is None
-
-
-def test_an_unrouted_chain_read_degrades_and_is_not_cached(
-    wire: GatewayWire, machine_identity: MachineIdentityReader
-) -> None:
-    ctx = _context(wire.context.clients, machine_identity)
-
-    assert inherit.inherited_memory_note(ctx) is None
-    assert inherit.inherited_memory_note(ctx) is None
-
-    assert [r.path for r in wire.stub.received] == ["/api/agents/1/born-chain"] * 2
 
 
 def test_a_refused_chain_read_degrades_and_is_not_cached(
+    host: HostReads, machine_identity: MachineIdentityReader
+) -> None:
+    host.chain = HostSDKRefusal(reason="unavailable")
+    ctx = _context(host, machine_identity)
+
+    assert inherit.inherited_memory_note(ctx) is None
+    assert inherit.inherited_memory_note(ctx) is None
+
+    assert len(host.received) == 2
+
+
+def test_an_unreachable_host_degrades(
+    machine_identity: MachineIdentityReader, tmp_path: Path
+) -> None:
+    ctx = _context(None, machine_identity)
+    unreachable = replace(ctx, environ={HOST_SDK_SOCKET_ENV: str(tmp_path / "absent.sock")})
+
+    assert inherit.inherited_memory_note(unreachable) is None
+
+
+def test_a_process_the_host_did_not_launch_reads_no_chain(
     machine_identity: MachineIdentityReader,
 ) -> None:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        refused = f"http://127.0.0.1:{probe.getsockname()[1]}"
-    with GatewayWire.open(GatewayStub(url=refused)) as unreachable:
-        ctx = _context(unreachable.context.clients, machine_identity)
-
-        assert inherit.inherited_memory_note(ctx) is None
-        assert inherit.inherited_memory_note(ctx) is None
-
-
-@pytest.mark.parametrize(
-    ("field", "value"), [("agent_id", "600301"), ("label", 7), ("machine", ["here"])]
-)
-def test_a_chain_row_of_the_wrong_shape_is_a_contract_break(
-    wire: GatewayWire, machine_identity: MachineIdentityReader, field: str, value: object
-) -> None:
-    row = _row(600301, machine_identity.name())
-    row[field] = value
-    _chain(wire, 1, row)
-
-    with pytest.raises(TypeError, match=field):
-        _ = inherit.inherited_memory_note(_context(wire.context.clients, machine_identity))
+    assert inherit.inherited_memory_note(_context(None, machine_identity)) is None
 
 
 def test_chain_is_read_at_each_establishment(
-    wire: GatewayWire, machine_identity: MachineIdentityReader
+    host: HostReads, machine_identity: MachineIdentityReader
 ) -> None:
     _write_inherit(600351, "fresh block")
-    _chain(wire, 1, _row(600351, machine_identity.name()))
-    ctx = _context(wire.context.clients, machine_identity)
+    _chain(host, _row(600351, machine_identity.name()))
+    ctx = _context(host, machine_identity)
 
     assert inherit.inherited_memory_note(ctx) is not None
     assert inherit.inherited_memory_note(ctx) is not None
 
-    assert [r.path for r in wire.stub.received] == ["/api/agents/1/born-chain"] * 2
+    assert host.received == [ReadBornChain(), ReadBornChain()]
 
 
-def test_content_is_deterministic(
-    wire: GatewayWire, machine_identity: MachineIdentityReader
-) -> None:
+def test_content_is_deterministic(host: HostReads, machine_identity: MachineIdentityReader) -> None:
     _write_inherit(600361, "stable block")
-    _chain(wire, 1, _row(600361, machine_identity.name()))
-    ctx = _context(wire.context.clients, machine_identity)
+    _chain(host, _row(600361, machine_identity.name()))
+    ctx = _context(host, machine_identity)
 
     first = inherit.inherited_memory_note(ctx)
     second = inherit.inherited_memory_note(ctx)
@@ -406,13 +384,13 @@ def test_content_is_deterministic(
 # The shared agent host binds no agent to its logger, so the truncation warning names the agent whose
 # note was clipped itself: the ancestor's path says whose entry, the agent id says whose context.
 def test_the_size_caps_come_from_the_agents_slices(
-    wire: GatewayWire, machine_identity: MachineIdentityReader, loguru_records: LogRecords
+    host: HostReads, machine_identity: MachineIdentityReader, loguru_records: LogRecords
 ) -> None:
     entry = _write_inherit(600371, "x" * 200)
-    _chain(wire, 1, _row(600371, machine_identity.name()))
+    _chain(host, _row(600371, machine_identity.name()))
 
     note = inherit.inherited_memory_note(
-        _context(wire.context.clients, machine_identity, memory_inherit_max_block_chars=50)
+        _context(host, machine_identity, memory_inherit_max_block_chars=50)
     )
 
     assert note is not None
@@ -434,17 +412,17 @@ def test_an_external_sessions_own_inherit_md_warns_with_its_agent(
 
 
 def test_the_fork_graft_builds_the_new_agents_own_chain(
-    wire: GatewayWire, machine_identity: MachineIdentityReader
+    host: HostReads, machine_identity: MachineIdentityReader
 ) -> None:
     from meiva_builtins.plugins.meiva_memory import agent_runtime
 
     _write_inherit(600401, "fork chain block")
-    _chain(wire, 5, _row(600401, machine_identity.name(), label="Fork parent"))
+    _chain(host, _row(600401, machine_identity.name(), label="Fork parent"))
     registry = ExtensionRegistry((("meiva_memory", agent_runtime.contribute()),))
     declared = [note for _plugin, note in registry.context_notes()]
     inherited = next(note for note in declared if note.build is inherit.inherited_memory_note)
 
-    built = inherited.build(_context(wire.context.clients, machine_identity, agent_id=5))
+    built = inherited.build(_context(host, machine_identity, agent_id=5))
 
     assert inherited.on_fork
     assert isinstance(built, HumanMessage)

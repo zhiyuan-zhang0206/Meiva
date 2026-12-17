@@ -20,10 +20,6 @@ from base.api_contracts.user_delivery import parse_steps_items
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.host_memory_search import (
-    SemanticMemory,
-    search_memory,
-)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.external_mcp import (
     AuthConfig,
@@ -34,6 +30,8 @@ from services.agent_runner.external_mcp import (
 )
 
 from ..birth import ManagedBirthService
+from ..capabilities.memory import SemanticMemory
+from ..capabilities.service import CapabilityRouting, HostCapabilityService, MemoryAccess
 from ..config import AgentConfig, ManagedBirthFacts
 from ..host_db import (
     ExternalAgentRecord,
@@ -51,10 +49,10 @@ from .external_host_state import (
     HostSyncMixin,
     cluster_host_node,
     configured_agent_maps,
+    external_directory_rows,
     external_sender_context,
     read_cluster_running_inbox,
     resolve_agent_target,
-    sync_update_external_label,
 )
 from .external_http import (
     ExternalWatch,
@@ -110,6 +108,31 @@ class HostExternalMcpBridge(
     store: ExternalAgentStore = field(default_factory=ExternalAgentStore)
     schedule_store: ExternalScheduleStore = field(default_factory=ExternalScheduleStore)
     external_watch: ExternalWatch = field(default_factory=lambda: ExternalWatch("ext-mcp-watch"))
+    capabilities: HostCapabilityService = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.capabilities = HostCapabilityService(
+            open_db=self.open_db,
+            clock=self.clock,
+            now_iso=self.now_iso,
+            local_node=self.local_node,
+            agents=self.store,
+            schedules=self.schedule_store,
+            routing=CapabilityRouting(
+                self.resolve_target,
+                self._cluster_alias_for,
+                self._read_local_schedules,
+                self.send_message,
+            ),
+            memory=MemoryAccess(
+                self.memory_root,
+                self.memory_search_uri,
+                self.memory_semantic,
+                self.memory_http_client,
+            ),
+            births=self.managed_births,
+            local_agents=self.provider_roster.keys(),
+        )
 
     def now_iso(self) -> str:
         return format_utc(self.clock())
@@ -242,27 +265,8 @@ class HostExternalMcpBridge(
         return True, None if reply is None else reply.content
 
     def list_external_directory_rows(self) -> tuple[AgentDirectoryRow, ...]:
-        now = self.clock()
         with self.open_db(read_only=True) as conn:
-            ext_list = self.store.list_agents(conn)
-        rows: list[AgentDirectoryRow] = []
-        for ext in ext_list:
-            try:
-                last_dt = datetime.fromisoformat(ext.last_seen_at.replace("Z", "+00:00"))
-            except ValueError:
-                last_dt = now
-            rows.append(
-                AgentDirectoryRow(
-                    agent_id=ext.alias,
-                    label=ext.label,
-                    status="running" if ext.status == "running" else "idling",
-                    spawner=ext.harness,
-                    machine=ext.connected_host,
-                    last_active_at=last_dt,
-                    display_to_user=True,
-                )
-            )
-        return tuple(rows)
+            return external_directory_rows(self.store.list_agents(conn), self.clock())
 
     def list_node_roster(self, *, live: bool) -> list[dict[str, object]]:
         with self.open_db(read_only=True) as conn:
@@ -326,12 +330,7 @@ class HostExternalMcpBridge(
         }
 
     async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
-        def run() -> ExternalAgentRecord:
-            with self.open_db() as conn:
-                ext = self._get_ext(conn, agent_uuid)
-                return sync_update_external_label(conn, self.store, ext.uuid, label, self.now_iso())
-
-        updated = await asyncio.to_thread(run)
+        updated = await self.capabilities.set_label(agent_uuid, label)
         return {"agent_alias": updated.alias, "agent_uuid": updated.uuid, "label": updated.label}
 
     async def get_inbox(
@@ -720,14 +719,7 @@ class HostExternalMcpBridge(
         )
 
     async def memory_search(self, query: str, *, k: int = 5) -> list[dict[str, object]]:
-        return await search_memory(
-            self.memory_root,
-            self.memory_search_uri,
-            query,
-            k=k,
-            http_client=self.memory_http_client,
-            semantic=self.memory_semantic,
-        )
+        return await self.capabilities.memory_search(query, k=k)
 
     async def memory_read(self, path: str) -> dict[str, object]:
         return await asyncio.to_thread(memory_read_safe, self.memory_root, path)
@@ -759,6 +751,7 @@ def build_external_mcp_router(
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity"),
     memory_root: Path | None = None,
     memory_search_uri: str | None = None,
+    memory_semantic: SemanticMemory | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin, applied_at=format_utc(clock()))
     hub = EventHub(
@@ -786,6 +779,7 @@ def build_external_mcp_router(
         available_harnesses=available_harnesses,
         memory_root=memory_root,
         memory_search_uri=memory_search_uri,
+        memory_semantic=memory_semantic,
         external_watch=ExternalWatch(mint_secret()),
     )
     cfg = AuthConfig(

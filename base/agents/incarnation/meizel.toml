@@ -1,9 +1,11 @@
-exports = ["host_sdk.py", "identity.py", "lifecycle_commands.py", "lifecycle_signals.py", "prior_messages.py", "tests", "workspace_generation.py"]
+exports = ["host_capability_wire.py", "host_sdk.py", "identity.py", "lifecycle_commands.py", "lifecycle_signals.py", "prior_messages.py", "tests", "workspace_generation.py"]
 
 [uses]
-"tests" = ["identity.py"]
+"host_sdk.py" = ["host_capability_wire.py"]
+"tests" = ["host_sdk.py", "identity.py"]
 
 [purity]
 "lifecycle_signals.py" = "strict"
 "__init__.py" = "strict"
+"host_capability_wire.py" = "strict"
 "identity.py" = "strict"
