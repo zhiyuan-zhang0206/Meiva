@@ -22,6 +22,7 @@ from base.agents.inbox.host_write import (
     OriginPrincipal,
     decide_inbound,
 )
+from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.session import BackgroundItem
@@ -37,10 +38,16 @@ from services.agent_runner.agent_host.invocation.provider.claude_resident import
     HostClaudeResident,
     claude_resident,
 )
+from services.agent_runner.agent_host.invocation.provider.codex_resident import (
+    CODEX_RESIDENT_UNAVAILABLE,
+    HostCodexResident,
+    OpenCodexSession,
+)
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
     ProviderChatSteering,
+    open_host_codex_session,
     validate_directories,
 )
 from services.agent_runner.agent_host.invocation.provider.reply_stream import (
@@ -52,8 +59,11 @@ from services.agent_runner.agent_host.invocation.settlement.recovery import stag
 
 from .resident_policy import ResidentPolicy, ResidentState, evictions
 
-# meiva:link base/lm/harness/claude/docs/background-tasks.md
+# meiva:link base/lm/harness/docs/background-work.md
 
+type Resident = HostClaudeResident | HostCodexResident
+# What a resident answers when it died before the input reached it: the turn retries once.
+_UNAVAILABLE = frozenset({RESIDENT_UNAVAILABLE, CODEX_RESIDENT_UNAVAILABLE})
 # How often the sweep records the memory of each resident CLI's process tree.
 MEMORY_RECORD_SECONDS = 600.0
 
@@ -93,8 +103,8 @@ def _identity(config: HostHarnessConfig, *, live_reply: bool) -> tuple[object, .
     return replace(config, tools=None, observe_claude_rate_limit=None), launch, live_reply
 
 
-class HostClaudeResidents:
-    """Each Claude agent's one CLI on this host, and when the host closes it."""
+class HostResidents:
+    """Each Claude Code or Codex agent's one CLI on this host, and when the host closes it."""
 
     def __init__(
         self,
@@ -104,12 +114,14 @@ class HostClaudeResidents:
         policy: ResidentPolicy | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         record_writer: Callable[[UUID, int | None], None] | None = None,
+        open_codex: OpenCodexSession = open_host_codex_session,
     ) -> None:
         self._writes, self._clock = writes, clock
+        self._open_codex = open_codex
         self._record_writer = record_writer
         self._policy = policy or ResidentPolicy()
         self._monotonic = monotonic
-        self._live: dict[UUID, HostClaudeResident] = {}
+        self._live: dict[UUID, Resident] = {}
         self._used: dict[UUID, float] = {}
         self._memory_recorded: float | None = None
         self._turning: set[UUID] = set()
@@ -168,7 +180,7 @@ class HostClaudeResidents:
                 if outcome.status in ("completed", "interrupted"):
                     return outcome
                 await self.retire(agent)
-                if (outcome.status, outcome.detail) != ("not_submitted", RESIDENT_UNAVAILABLE):
+                if outcome.status != "not_submitted" or outcome.detail not in _UNAVAILABLE:
                     return outcome
             return outcome
         finally:
@@ -178,7 +190,7 @@ class HostClaudeResidents:
     async def _turn(
         self,
         agent: UUID,
-        resident: HostClaudeResident,
+        resident: Resident,
         config: HostHarnessConfig,
         input: HarnessInput,
         draft: VisibleDraft | None,
@@ -214,12 +226,12 @@ class HostClaudeResidents:
         _ = self._tasks.create_task(self._interrupt(agent, resident))
         return True
 
-    async def _interrupt(self, agent: UUID, resident: HostClaudeResident) -> None:
+    async def _interrupt(self, agent: UUID, resident: Resident) -> None:
         seconds = self._policy.interrupt_seconds
         if await resident.interrupt(seconds):
             return
         detail = (
-            f"The Claude Code CLI did not settle the interrupt within {seconds:g} s, "
+            f"The {resident.kind} CLI did not settle the interrupt within {seconds:g} s, "
             "so the host closed it"
         )
         logger.warning("{} (session {})", detail, resident.session_id)
@@ -235,7 +247,7 @@ class HostClaudeResidents:
         input: HarnessInput,
         resume: str | None,
         draft: VisibleDraft | None,
-    ) -> HostClaudeResident | HostHarnessOutcome:
+    ) -> Resident | HostHarnessOutcome:
         if (closing := self._closing.get(agent)) is not None:
             await asyncio.shield(closing)
         identity = _identity(config, live_reply=draft is not None)
@@ -249,18 +261,8 @@ class HostClaudeResidents:
                 return current
             await self.retire(agent)
         if self._tasks is None:
-            raise RuntimeError("The Claude resident task group is not running")
-        resident = claude_resident(
-            config,
-            self._clock,
-            input.key,
-            resume,
-            generation=generation,
-            identity=identity,
-            live_reply=draft is not None,
-            report=partial(self._report, agent, generation),
-            ended=partial(self._retire_soon, agent),
-        )
+            raise RuntimeError("The resident task group is not running")
+        resident = self._new(agent, generation, config, input, resume, identity, draft)
         if isinstance(resident, HostHarnessOutcome):
             return resident
         failure = await resident.open(self._tasks)
@@ -270,10 +272,48 @@ class HostClaudeResidents:
         self._live[agent] = resident
         self._used[agent] = self._monotonic()
         logger.info(
-            "Opened the resident Claude CLI {} for session {}", resident.pid, resident.session_id
+            "Opened the resident {} CLI {} for session {}",
+            resident.kind,
+            resident.pid,
+            resident.session_id,
         )
         await self.sweep()
         return resident
+
+    def _new(
+        self,
+        agent: UUID,
+        generation: int,
+        config: HostHarnessConfig,
+        input: HarnessInput,
+        resume: str | None,
+        identity: object,
+        draft: VisibleDraft | None,
+    ) -> Resident | HostHarnessOutcome:
+        ended = partial(self._retire_soon, agent)
+        live_reply = draft is not None
+        if config.harness is Harness.CODEX:
+            return HostCodexResident(
+                self._open_codex(config, self._clock, live_reply=live_reply),
+                session_id=resume,
+                generation=generation,
+                identity=identity,
+                provider_home=config.provider_home,
+                ended=ended,
+            )
+        if config.harness is not Harness.CLAUDE_CODE:
+            raise ValueError(f"No resident CLI for harness {config.harness}")
+        return claude_resident(
+            config,
+            self._clock,
+            input.key,
+            resume,
+            generation=generation,
+            identity=identity,
+            live_reply=live_reply,
+            report=partial(self._report, agent, generation),
+            ended=ended,
+        )
 
     async def _report(self, agent: UUID, generation: int, record: ClaudeHostRecord) -> None:
         self._used[agent] = self._monotonic()
@@ -327,9 +367,7 @@ class HostClaudeResidents:
                 )
         self._writes.waker.wake(agent)
 
-    def _retire_soon(
-        self, agent: UUID, resident: HostClaudeResident, *, noted: bool = False
-    ) -> None:
+    def _retire_soon(self, agent: UUID, resident: Resident, *, noted: bool = False) -> None:
         """Close a resident from a callback or a cancelled turn, which cannot await the close.
 
         `noted` says the cancelled turn's settlement writes the stop's note, so the close does not.
@@ -348,14 +386,12 @@ class HostClaudeResidents:
         if (closing := self._closing.get(agent)) is not None:
             await asyncio.shield(closing)
 
-    async def _finish(
-        self, agent: UUID, resident: HostClaudeResident, *, noted: bool = False
-    ) -> None:
+    async def _finish(self, agent: UUID, resident: Resident, *, noted: bool = False) -> None:
         try:
             await self._stop(agent, resident, noted=noted)
         except Exception:
             logger.opt(exception=True).warning(
-                "Resident Claude session {} did not close cleanly", resident.session_id
+                "Resident {} session {} did not close cleanly", resident.kind, resident.session_id
             )
         finally:
             if self._closing.get(agent) is asyncio.current_task():
@@ -367,15 +403,16 @@ class HostClaudeResidents:
     # interrupt that timed out already tried. The close then ends stdin, and the SDK terminates the
     # CLI only if it has not exited after its grace. What the stop ended goes into one System Note:
     # the cancelled turn's settlement writes it (`stopped_work`), any other stop writes it here.
-    async def _stop(self, agent: UUID, resident: HostClaudeResident, *, noted: bool) -> None:
+    async def _stop(self, agent: UUID, resident: Resident, *, noted: bool) -> None:
         lost = () if noted else tuple(item.description for item in resident.open_work())
         if not await self._close(resident):
-            logger.warning("Resident Claude session {} left processes behind", resident.session_id)
+            logger.warning(
+                "Resident {} session {} left processes behind", resident.kind, resident.session_id
+            )
         if lost:
             digest = sha256("\n".join(lost).encode()).hexdigest()[:16]
-            await self._note_stop(
-                agent, resident.generation, f"claude-stopped:{resident.session_id}:{digest}", lost
-            )
+            key = f"{resident.kind}-stopped:{resident.session_id}:{digest}"
+            await self._note_stop(agent, resident.generation, key, lost)
 
     async def _note_stop(
         self, agent: UUID, generation: int, key: str, lost: tuple[str, ...]
@@ -390,13 +427,15 @@ class HostClaudeResidents:
         try:
             await asyncio.to_thread(stage)
         except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
-            logger.opt(exception=True).warning("The Claude stop note could not reach the inbox")
+            logger.opt(exception=True).warning("The stop note could not reach the inbox")
 
-    async def _close(self, resident: HostClaudeResident) -> bool:
+    async def _close(self, resident: Resident) -> bool:
         try:
             return await resident.close()
         except (OSError, RuntimeError, ValueError):
-            logger.opt(exception=True).warning("Resident Claude session did not close cleanly")
+            logger.opt(exception=True).warning(
+                "Resident {} session did not close cleanly", resident.kind
+            )
             return True
 
     async def quiesce(self, agent: UUID) -> None:
@@ -429,7 +468,7 @@ class HostClaudeResidents:
             for agent, resident in self._live.items()
         )
         for agent in evictions(states, self._policy, now=now):
-            logger.info("Closing the resident Claude CLI of agent {}", agent)
+            logger.info("Closing the idle resident CLI of agent {}", agent)
             await self.retire(agent)
 
     def _record_memory(self) -> None:
@@ -438,7 +477,11 @@ class HostClaudeResidents:
             rss = None if pid is None or resident.ended else process_tree_rss(pid)
             if rss is not None:
                 logger.info(
-                    "Resident Claude CLI {} of agent {} holds {} MiB", pid, agent, rss >> 20
+                    "Resident {} CLI {} of agent {} holds {} MiB",
+                    resident.kind,
+                    pid,
+                    agent,
+                    rss >> 20,
                 )
 
     def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:

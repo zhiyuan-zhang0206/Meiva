@@ -37,7 +37,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import External
 from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
 from .agy_mcp_workspace import PinnedWorkspaceRead
 from .agy_record import AgyHostRecordError
-from .codex_record import CodexHostRecordError, CodexRecordFloor, capture_codex_record_floor
 from .desktop_mcps import desktop_mcp_environment, desktop_mcp_scopes
 from .foreground import (
     ClaudeRateLimitObserver as ClaudeRateLimitObserver,
@@ -537,28 +536,14 @@ async def run_host_turn(
     steering: ProviderChatSteering | None = None,
     on_session: Callable[[BackgroundWorkReporting], AbstractContextManager[None]] | None = None,
 ) -> HostHarnessOutcome:
-    """Run one turn in a provider process opened for it; Claude turns go to the agent's resident."""
+    """Run one turn in a provider process opened for it; Claude and Codex turns go to residents."""
     validate_directories(config)
     if resume is not None:
         _ = _require_session_id(resume)
     drafts = None if draft is None and work is None else ProviderReplyDrafts(config.harness, draft)
     match config.harness:
-        case Harness.CLAUDE_CODE:
-            raise ValueError("A Claude Code turn runs in the agent's resident CLI")
-        case Harness.CODEX:
-            return await _run_session(
-                open_host_codex_session(config, clock, live_reply=draft is not None),
-                input,
-                resume,
-                resume,
-                codex_home=config.provider_home if resume is not None else None,
-                tools=config.tools,
-                drafts=drafts,
-                work=work,
-                steering=steering,
-                on_session=on_session,
-                display_to_user=config.display_to_user,
-            )
+        case Harness.CLAUDE_CODE | Harness.CODEX:
+            raise ValueError(f"A {config.harness} turn runs in the agent's resident CLI")
         case Harness.ANTIGRAVITY:
             return await _run_session(
                 _agy(config, clock),
@@ -589,7 +574,6 @@ async def _run_session(
     resume: str | None,
     expected: str | None,
     *,
-    codex_home: Path | None = None,
     tools: HostToolLaunch | None = None,
     drafts: ProviderReplyDrafts | None = None,
     work: ProviderWorkSteps | None = None,
@@ -600,7 +584,6 @@ async def _run_session(
 ) -> HostHarnessOutcome:
     observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
     submitted = False
-    codex_floor = None
     outcome = HostHarnessOutcome("not_submitted", expected)
     registration = ProcessSDKRegistration()
 
@@ -617,8 +600,6 @@ async def _run_session(
     try:
         await session.start(resume=resume)
         expected = opened_identity(session, expected)
-        if codex_home is not None:
-            codex_floor = await _capture_opened_codex(session, codex_home, expected)
         with ExitStack() as tracking:
             if on_session is not None:
                 _ = tracking.enter_context(on_session(session))
@@ -633,9 +614,6 @@ async def _run_session(
         if submitted:
             await interrupt_provider_turn(session, observed.turn_id)
         raise
-    except CodexHostRecordError as error:
-        status = "unknown" if submitted else "not_submitted"
-        outcome = HostHarnessOutcome(status, expected, str(error))
     except Exception as error:
         if submitted:
             await interrupt_provider_turn(session, observed.turn_id)
@@ -649,7 +627,6 @@ async def _run_session(
             expected,
             registration,
             submitted=submitted,
-            codex_floor=codex_floor,
         )
     return outcome
 
@@ -661,7 +638,6 @@ async def _release_session(
     registration: ProcessSDKRegistration,
     *,
     submitted: bool,
-    codex_floor: CodexRecordFloor | None,
 ) -> HostHarnessOutcome:
     try:
         await session.close()
@@ -672,15 +648,7 @@ async def _release_session(
         registration.close()
     if submitted and session.close_isolated is not True:
         return HostHarnessOutcome("unknown", expected, "provider process isolation unconfirmed")
-    return replace(outcome, codex_floor=codex_floor)
-
-
-async def _capture_opened_codex(session: _Session, home: Path, expected: str) -> CodexRecordFloor:
-    if not isinstance(session, CodexSession) or session.opened_rollout_path is None:
-        raise CodexHostRecordError("Codex app-server did not identify the opened rollout")
-    return await asyncio.to_thread(
-        capture_codex_record_floor, home, expected, opened_rollout_path=session.opened_rollout_path
-    )
+    return outcome
 
 
 def opened_identity(session: _Session, expected: str | None) -> str:

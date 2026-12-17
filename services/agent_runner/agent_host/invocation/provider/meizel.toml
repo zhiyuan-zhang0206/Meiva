@@ -1,4 +1,4 @@
-exports = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "claude_record.py", "claude_resident.py", "codex_record.py", "desktop_mcps.py", "host_turn.py", "reply_stream.py", "sdk_tools.py", "usage_record.py", "work_steps.py"]
+exports = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "claude_record.py", "claude_resident.py", "codex_record.py", "codex_resident.py", "desktop_mcps.py", "host_turn.py", "reply_stream.py", "sdk_tools.py", "usage_record.py", "work_steps.py"]
 
 [uses]
 "agy_background_record.py" = ["agy_record.py"]
@@ -7,14 +7,15 @@ exports = ["agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", 
 "claude_record.py" = ["work_record.py"]
 "claude_resident.py" = ["claude_record.py", "foreground.py", "host_turn.py", "reply_stream.py", "sdk_tools.py", "work_steps.py"]
 "codex_record.py" = ["work_record.py"]
+"codex_resident.py" = ["codex_record.py", "foreground.py", "host_turn.py", "reply_stream.py", "sdk_tools.py", "work_steps.py"]
 "desktop_mcps.py" = []
 "foreground.py" = ["agy_record.py", "codex_record.py", "reply_stream.py", "work_steps.py"]
-"host_turn.py" = ["desktop_mcps.py", "foreground.py", "agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "codex_record.py", "reply_stream.py", "sdk_tools.py", "work_steps.py"]
+"host_turn.py" = ["desktop_mcps.py", "foreground.py", "agy_background_record.py", "agy_mcp_workspace.py", "agy_record.py", "reply_stream.py", "sdk_tools.py", "work_steps.py"]
 "sdk_tools.py" = []
 "usage_record.py" = ["agy_record.py", "claude_record.py", "codex_record.py"]
 "work_record.py" = ["work_steps.py"]
 "work_steps.py" = []
-"tests" = ["agy_background_record.py", "agy_record.py", "claude_record.py", "claude_resident.py", "codex_record.py", "desktop_mcps.py", "foreground.py", "host_turn.py", "reply_stream.py", "sdk_tools.py", "work_steps.py"]
+"tests" = ["agy_background_record.py", "agy_record.py", "claude_record.py", "claude_resident.py", "codex_record.py", "codex_resident.py", "desktop_mcps.py", "foreground.py", "host_turn.py", "reply_stream.py", "sdk_tools.py", "work_steps.py"]
 
 [roots]
 "agy_mcp_workspace.py" = { kinds = ["argv", "environ"], why = "stdio entry receives the fixed tool names and host SDK address from the ACP session descriptor" }

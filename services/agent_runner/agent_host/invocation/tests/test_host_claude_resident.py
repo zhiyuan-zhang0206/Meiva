@@ -29,11 +29,11 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.lm.harness import HarnessInput
 from base.lm.harness.session import BackgroundKind
-from services.agent_runner.agent_host.invocation.external.host_claude_resident import (
-    HostClaudeResidents,
+from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from services.agent_runner.agent_host.invocation.external.host_residents import (
+    HostResidents,
     process_tree_rss,
 )
-from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
@@ -486,7 +486,7 @@ async def test_an_idle_resident_outlives_no_ttl_unless_it_holds_background_work(
 ) -> None:
     host = _host(tmp_path)
     now = [0.0]
-    residents = HostClaudeResidents(
+    residents = HostResidents(
         host.writes,
         system_clock(),
         policy=ResidentPolicy(idle_ttl_seconds=60.0),
@@ -532,7 +532,7 @@ async def test_an_idle_resident_outlives_no_ttl_unless_it_holds_background_work(
 
 async def test_a_failed_provider_task_still_closes_every_resident_cli(tmp_path: Path) -> None:
     host = _host(tmp_path)
-    residents = HostClaudeResidents(host.writes, system_clock())
+    residents = HostResidents(host.writes, system_clock())
     work = ProviderWorkSteps(_ignore_step, clock=system_clock().now)
     pids: list[int | None] = []
 
