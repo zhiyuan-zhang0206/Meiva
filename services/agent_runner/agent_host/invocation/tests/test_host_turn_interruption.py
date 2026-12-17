@@ -298,7 +298,7 @@ async def _seed(
         assert turn.previous == _CONFIRMED
         raise RuntimeError("connection lost after submission")
 
-    turns = HostTurnExecutor(writes, execute, _now)
+    turns = HostTurnExecutor(writes, execute, _now, isolate_writer=_writer_survives)
     assert (await turns.run_next(AGENT)) is not None
     pending = await turns.run_next(AGENT)
     assert pending and pending.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
@@ -661,7 +661,7 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
             acquire_provider_writer(conn, writer=writer, generation=0)
         raise RuntimeError("daemon crashed before first turn completed")
 
-    turns = HostTurnExecutor(writes, crash_first, _now)
+    turns = HostTurnExecutor(writes, crash_first, _now, isolate_writer=_writer_survives)
     pending = await turns.run_next(AGENT)
     assert pending is not None and pending.status is HostTurnStatus.RECONCILIATION_REQUIRED
     if retired_on_restart:
@@ -720,3 +720,8 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
     assert settled.failure_reason is HostTurnFailure.INTERRUPTED
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert not provider_writer_pending(conn)
+
+
+async def _writer_survives(_agent: UUID) -> bool:
+    """An old provider writer survives isolation: the one state that quarantines a turn."""
+    return False

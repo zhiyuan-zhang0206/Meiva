@@ -211,7 +211,10 @@ async def test_local_reconciliation_previews_then_settles_without_replay(tmp_pat
             raise RuntimeError("lost provider receipt")
         return fixed_reply("later")
 
-    turns = HostTurnExecutor(writes, execute, fixed_now)
+    async def writer_survives(_agent: UUID) -> bool:
+        return False
+
+    turns = HostTurnExecutor(writes, execute, fixed_now, isolate_writer=writer_survives)
     fenced = await turns.run_next(AGENT)
     assert fenced is not None and fenced.status is HostTurnStatus.RECONCILIATION_REQUIRED
     session = str(UUID(int=1))

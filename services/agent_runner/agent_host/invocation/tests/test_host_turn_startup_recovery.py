@@ -234,9 +234,16 @@ async def test_startup_recovery_ignores_execution_uncertain_and_clears_legacy_da
     async def fail_uncertain(_turn: HostTurnInput) -> HostTurnResult:
         raise RuntimeError("lost connection")
 
-    turns_uncertain = HostTurnExecutor(writes, fail_uncertain, _now)
+    turns_uncertain = HostTurnExecutor(
+        writes, fail_uncertain, _now, isolate_writer=_writer_survives
+    )
     uncertain = await turns_uncertain.run_next(AGENT)
     assert uncertain is not None and uncertain.inbox_id == uncertain_receipt.inbox_id
     assert uncertain.status is HostTurnStatus.RECONCILIATION_REQUIRED
     assert uncertain.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
     assert turns_uncertain.recover_startup(AGENT) is None
+
+
+async def _writer_survives(_agent: UUID) -> bool:
+    """An old provider writer survives isolation: the one state that quarantines a turn."""
+    return False

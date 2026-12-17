@@ -7,9 +7,11 @@
 - Path B, an unexpected end: a provider crash, an unconfirmed stop or a daemon restart. Once the
   writer is isolated the turn settles from the provider record: `COMPLETED` when the record holds
   its terminal result, `FAILED(INTERRUPTED)` otherwise.
-- Path C, our own parser or contract error: the turn is quarantined as
-  `RECONCILIATION_REQUIRED(EXECUTION_UNCERTAIN)` with a loud alert. Only that Agent's new turns
-  wait, until an operator reconciles or settles it.
+- Path C, our own parser or contract error: our failure never blocks the Agent (decision
+  2026-12-18, rule 4). The turn settles `FAILED(INTERRUPTED)` with a loud alert and the inbox moves
+  on; the provider's own record keeps what happened. Only a writer that survives isolation is
+  quarantined as `RECONCILIATION_REQUIRED(EXECUTION_UNCERTAIN)`: two writers on one session is the
+  one state that waits for an operator.
 """
 
 from __future__ import annotations
@@ -65,8 +67,26 @@ def interrupted(running: HostTurnRecord) -> HostTurnRecord:
     )
 
 
+def unreadable(agent: UUID, running: HostTurnRecord, cause: str) -> HostTurnRecord:
+    """The Path C terminal: a loud alert, and the turn settles interrupted so the inbox moves on."""
+    logger.error(
+        "[{label}] {body}",
+        label="turn",
+        event="turn_unreadable",
+        body=(
+            f"ALERT: Agent {agent} turn inbox #{running.inbox_id} settled interrupted because the "
+            f"host could not read its outcome ({cause}); the provider record keeps what happened"
+        ),
+        agent_id=str(agent),
+        inbox_id=running.inbox_id,
+        generation=running.generation,
+        cause=cause,
+    )
+    return interrupted(running)
+
+
 def quarantine(agent: UUID, running: HostTurnRecord, cause: str) -> HostTurnRecord:
-    """The Path C terminal: park only this Agent's new turns and raise a loud alert."""
+    """Park only this Agent's new turns while an old writer may still run, with a loud alert."""
     logger.error(
         "[{label}] {body}",
         label="turn",
