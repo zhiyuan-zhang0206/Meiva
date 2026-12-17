@@ -9,9 +9,11 @@ import sys
 
 
 def forwarded_timezone() -> None:
-    from base.config import settings
+    from base.config import ConfigBoot
 
-    sys.stdout.write(f"{settings.general.timezone}\n")
+    boot = ConfigBoot()
+    boot.boot()
+    sys.stdout.write(f"{boot.view.general.timezone}\n")
 
 
 def registry_imports_first() -> None:

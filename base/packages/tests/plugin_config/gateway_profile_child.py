@@ -1,6 +1,7 @@
 # meiva:link base/packages/plugins/docs/plugin-config/plugin-config.md
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -9,13 +10,15 @@ from base.paths import meiva_home
 
 
 def gateway_overlay() -> None:
-    from base.config import settings
+    from base.config import ConfigBoot
     from base.lm.providers.registry import build_model_catalog
     from base.packages.plugins.config_registration import validate_config_overlay
     from base.packages.plugins.plugin_errors import InvalidConfigOverlay
 
-    assert not settings.has_domain("web")
-    assert not settings.has_domain("sandbox")
+    boot = ConfigBoot(environment=dict(os.environ))
+    boot.boot()
+    assert not boot.view.has_domain("web")
+    assert not boot.view.has_domain("sandbox")
     models = build_model_catalog(home=meiva_home()).models
     if sys.argv[1] == "declaring-model":
         validate_config_overlay(
