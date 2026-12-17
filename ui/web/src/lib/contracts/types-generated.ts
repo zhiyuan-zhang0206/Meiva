@@ -512,6 +512,7 @@ export interface components {
             node: components["schemas"]["LiveNodeID"];
             capabilities: components["schemas"]["LiveOperations"];
             alias?: string | null;
+            label?: string | null;
             status?: ("running" | "idling") | null;
             chat_view?: components["schemas"]["ChatViewState"] | null;
             active_schedules?: components["schemas"]["ActiveSchedule"][] | null;

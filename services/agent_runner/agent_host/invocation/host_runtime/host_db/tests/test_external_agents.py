@@ -320,10 +320,13 @@ def test_update_label_validation_and_peer_sync(tmp_path: Path) -> None:
         assert renamed.label == "Codex Renamed"
         assert renamed.last_seen_at == "2026-12-15T12:01:00Z"
 
-        with pytest.raises(ValueError, match="blank"):
-            _ = store.update_label(
-                conn, agent_uuid=created.uuid, label="   ", now="2026-12-15T12:01:00Z"
-            )
+        cleared = store.update_label(
+            conn, agent_uuid=created.uuid, label="   ", now="2026-12-15T12:01:30Z"
+        )
+        assert cleared.label == ""
+        _ = store.update_label(
+            conn, agent_uuid=created.uuid, label="Codex Renamed", now="2026-12-15T12:02:00Z"
+        )
         with pytest.raises(KeyError):
             _ = store.update_label(
                 conn, agent_uuid="missing-uuid", label="Valid", now="2026-12-15T12:01:00Z"

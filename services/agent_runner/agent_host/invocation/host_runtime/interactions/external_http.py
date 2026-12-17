@@ -36,13 +36,13 @@ from ..host_db import (
     ExternalWorkStepItem,
     WorkStepInput,
     active_running_inbox_id,
-    build_external_roster_rows,
 )
 from ..host_db.external_work_steps import utc_iso_or_none
 from ..peer.chat_view import ChatViewSubmission
 from ..peer.operator_wire import ScopedOperatorCall
 from .operator_contracts import (
     OperatorAnswerQuestions,
+    OperatorLabel,
     OperatorScopedWatch,
     OperatorSubmit,
     OperatorTimelinePage,
@@ -140,12 +140,6 @@ class ExternalWatch:
             cursor=f"{self._incarnation}:{last}",
             events=tuple(event for _, event in page),
         )
-
-
-def external_roster_rows(
-    store: ExternalAgentStore, conn: Connection, *, live: bool
-) -> list[dict[str, object]]:
-    return build_external_roster_rows(store, conn, live=live)
 
 
 @dataclass(frozen=True, slots=True)
@@ -439,6 +433,7 @@ class ExternalHttpBridge(Protocol):
     def resolve_external(self, target: int | str) -> ExternalAgentRecord | None: ...
     def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]: ...
     def list_node_roster(self, *, live: bool) -> list[dict[str, object]]: ...
+    async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]: ...
 
 
 def _publish_inbox_event(
@@ -645,6 +640,67 @@ async def _handle_chat_view(
     )
 
 
+async def _handle_send(
+    bridge: ExternalHttpBridge, ext: ExternalAgentRecord, agent_uuid: UUID, raw: bytes
+) -> JSONAnswer:
+    msg = OperatorSubmit.model_validate_json(raw)
+    if msg.agent != agent_uuid:
+        raise ValueError("operator input targets a different Agent")
+    op_key = OperationKey(msg.operation_key).value
+    now_iso = bridge.now_iso()
+    quote_json = msg.quote.model_dump_json() if msg.quote is not None else None
+
+    def enqueue() -> tuple[int, int, bool] | None:
+        with bridge.open_db() as conn:
+            if msg.quote is not None:
+                entries_before, id_map_before = external_timeline_entries(conn, ext.uuid)
+                checked = check_external_send_quote(
+                    conn, entries_before, id_map_before, ext.uuid, op_key, msg.quote
+                )
+                if checked is None or isinstance(checked, tuple):
+                    return checked
+            item, inserted = bridge.store.enqueue_inbox(
+                conn,
+                agent_uuid=ext.uuid,
+                from_principal="user",
+                from_alias=None,
+                content=msg.content,
+                operation_key=op_key,
+                now=now_iso,
+                quote_json=quote_json,
+            )
+            _, id_map = external_timeline_entries(conn, ext.uuid)
+        return item.id, id_map.get(item.id, item.id), inserted
+
+    result = await asyncio.to_thread(enqueue)
+    if result is None:
+        return operator_json(
+            409, {"code": "quote_unavailable", "error": "The quoted message is unavailable"}
+        )
+    db_id, seq_id, inserted = result
+    if inserted:
+        _publish_inbox_event(
+            bridge,
+            ext,
+            db_inbox_id=db_id,
+            from_principal="user",
+            content=quoted_context(msg.content, msg.quote),
+            operation_key=op_key,
+            created_at=now_iso,
+        )
+        bridge.external_watch.publish(agent_uuid)
+    return operator_json(
+        200,
+        {
+            "agent": ext.uuid,
+            "generation": 0,
+            "operation_key": op_key,
+            "inbox_id": seq_id,
+            "inserted": inserted,
+        },
+    )
+
+
 async def handle_external_http_action(
     bridge: ExternalHttpBridge | None,
     action: str,
@@ -665,68 +721,18 @@ async def handle_external_http_action(
         return await _handle_timeline(bridge, ext, agent_uuid, raw)
 
     if action == "send":
-        msg = OperatorSubmit.model_validate_json(raw)
-        if msg.agent != agent_uuid:
-            raise ValueError("operator input targets a different Agent")
-        op_key = OperationKey(msg.operation_key).value
-        now_iso = bridge.now_iso()
-        quote_json = msg.quote.model_dump_json() if msg.quote is not None else None
-
-        def enqueue() -> tuple[int, int, bool] | None:
-            with bridge.open_db() as conn:
-                if msg.quote is not None:
-                    entries_before, id_map_before = external_timeline_entries(conn, ext.uuid)
-                    checked = check_external_send_quote(
-                        conn, entries_before, id_map_before, ext.uuid, op_key, msg.quote
-                    )
-                    if checked is None or isinstance(checked, tuple):
-                        return checked
-                item, inserted = bridge.store.enqueue_inbox(
-                    conn,
-                    agent_uuid=ext.uuid,
-                    from_principal="user",
-                    from_alias=None,
-                    content=msg.content,
-                    operation_key=op_key,
-                    now=now_iso,
-                    quote_json=quote_json,
-                )
-                _, id_map = external_timeline_entries(conn, ext.uuid)
-            return item.id, id_map.get(item.id, item.id), inserted
-
-        result = await asyncio.to_thread(enqueue)
-        if result is None:
-            return operator_json(
-                409, {"code": "quote_unavailable", "error": "The quoted message is unavailable"}
-            )
-        db_id, seq_id, inserted = result
-        if inserted:
-            _publish_inbox_event(
-                bridge,
-                ext,
-                db_inbox_id=db_id,
-                from_principal="user",
-                content=quoted_context(msg.content, msg.quote),
-                operation_key=op_key,
-                created_at=now_iso,
-            )
-            bridge.external_watch.publish(agent_uuid)
-        return operator_json(
-            200,
-            {
-                "agent": ext.uuid,
-                "generation": 0,
-                "operation_key": op_key,
-                "inbox_id": seq_id,
-                "inserted": inserted,
-            },
-        )
+        return await _handle_send(bridge, ext, agent_uuid, raw)
 
     if is_chat_view_action(action):
         return await _handle_chat_view(bridge, ext, agent_uuid, action, raw)
 
     if action in {"questions", "answer_questions"}:
         return await _handle_question_action(bridge, ext, agent_uuid, action, raw)
+
+    if action == "label":  # the Agent's own MCP set_label writes here too; the last write wins
+        text = OperatorLabel.model_validate_json(raw).label  # the caller checked its `agent`
+        stored = (await bridge.set_label(ext.uuid, text))["label"]
+        return operator_json(200, {"agent": ext.uuid, "label": stored or None})
 
     if action == "steps":
 

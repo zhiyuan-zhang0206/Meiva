@@ -172,6 +172,14 @@ class AgentConfig(RouteConfig):
     directory_only: bool = False
     managed_birth: ManagedBirthFacts | None = None
 
+    def birth_label(self) -> str | None:
+        """The label the Agent was born or configured with; an operator label overrides it."""
+        if self.managed_birth is not None and self.managed_birth.label:
+            return self.managed_birth.label
+        if self.directory_facts is not None and self.directory_facts.label:
+            return self.directory_facts.label
+        return None if self.native is None else self.native.label
+
     def unavailable_policy(self) -> str | None:
         if self.eval_isolation and self.harness is not Harness.MEIVA:
             return "evaluation isolation is unavailable for this external harness"

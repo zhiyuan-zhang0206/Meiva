@@ -41,6 +41,7 @@ type OperatorAction = (
         "steps",
         "activity",
         "commands",
+        "label",
     ]
     | ChatViewAction
 )

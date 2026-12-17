@@ -33,6 +33,7 @@ def test_environment_connection_is_used(tmp_path: Path) -> None:
         ["ls"],
         ["timeline", "2"],
         ["send", "2", "hello", "--new-operation"],
+        ["label", "2", ""],
         ["questions", "2"],
         ["answer", "2", "--skip-all"],
     ],
@@ -125,3 +126,8 @@ def test_schedules_without_a_node_connection_is_a_usage_error(
 def test_the_retired_schedule_verbs_no_longer_parse(verb: str) -> None:
     with pytest.raises(SystemExit, match="2"):
         _ = parse_args(["schedules", "--node-config", "explicit.json", verb, "x"])
+
+
+def test_agents_label_parses_an_empty_text_as_a_clear() -> None:
+    args = parse_args(["agents", "--node-config", "node.json", "label", "9759", ""])
+    assert (args.agents_cmd, args.agent_id, args.text) == ("label", 9759, "")

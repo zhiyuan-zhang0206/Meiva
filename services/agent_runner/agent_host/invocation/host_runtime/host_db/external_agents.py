@@ -308,9 +308,7 @@ class ExternalAgentStore:
         label: str,
         now: str,
     ) -> ExternalAgentRecord:
-        chosen_label = label.strip()
-        if not chosen_label:
-            raise ValueError("label must not be blank")
+        chosen_label = label.strip()  # the empty label clears it
         cursor = conn.execute(
             """
             UPDATE external_agents

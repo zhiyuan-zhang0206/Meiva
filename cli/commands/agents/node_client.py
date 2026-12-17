@@ -47,6 +47,7 @@ class _Agent(TypedDict):
     harness: str
     node: str
     alias: NotRequired[LegacyAgentAlias]
+    label: NotRequired[str | None]
     display_to_user: bool
 
 
@@ -57,6 +58,11 @@ class _Roster(TypedDict):
 class _Timeline(TypedDict):
     entries: list[dict[str, object]]
     next_after_id: int | None
+
+
+class _Label(TypedDict):
+    agent: str
+    label: str | None
 
 
 class _Receipt(TypedDict):
@@ -71,13 +77,14 @@ class _Receipt(TypedDict):
 _ROSTER = TypeAdapter(_Roster)
 _TIMELINE = TypeAdapter(_Timeline)
 _RECEIPT = TypeAdapter(_Receipt)
+_LABEL = TypeAdapter(_Label)
 
 
 @dataclass(frozen=True)
 class _Connection:
     node_config: Path | None
     node_token_file: Path | None
-    agents_cmd: Literal["ls", "timeline", "send", "questions", "answer"]
+    agents_cmd: Literal["ls", "timeline", "send", "label", "questions", "answer"]
 
 
 @dataclass(frozen=True)
@@ -91,6 +98,12 @@ class TimelineOptions:
     agent_id: int | UUID
     after_id: int | None
     limit: int | None
+
+
+@dataclass(frozen=True)
+class LabelOptions:
+    agent_id: int | UUID
+    text: str
 
 
 @dataclass(frozen=True)
@@ -188,7 +201,7 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
     if opts.limit is not None and opts.limit < 1:
         raise ValueError("Node agent list --limit must be at least 1")
     response = client.get(_AGENTS).raise_for_status()
-    print("alias\tuuid\tnode\tharness\tvisible")
+    print("alias\tuuid\tnode\tharness\tvisible\tlabel")
     roster = _ROSTER.validate_json(response.content, strict=True)
     rows = [
         (
@@ -197,6 +210,7 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
             row["node"],
             row["harness"],
             "yes" if row["display_to_user"] else "no",
+            row.get("label") or "-",
         )
         for row in roster["agents"]
     ]
@@ -221,6 +235,15 @@ def print_timeline(client: httpx.Client, opts: TimelineOptions) -> None:
     ).raise_for_status()
     page = _TIMELINE.validate_json(response.content, strict=True)
     print(_TIMELINE.dump_json(page).decode())
+
+
+def set_label(client: httpx.Client, opts: LabelOptions) -> None:
+    response = client.post(f"{_AGENTS}/{opts.agent_id}/label", json={"label": opts.text})
+    if response.status_code in {400, 404, 409, 422}:
+        error = _NODE_ERROR.validate_json(response.content)
+        raise ValueError(f"label refused: {error.get('error') or error.get('detail')}")
+    reply = _LABEL.validate_json(response.raise_for_status().content, strict=True)
+    print(f"{reply['agent']}\t{reply['label'] or '-'}")
 
 
 def _send(client: httpx.Client, opts: _SendOptions) -> None:
@@ -424,6 +447,8 @@ def run_node_command(args: argparse.Namespace) -> int:
                     print_timeline(client, options(args, TimelineOptions))
                 case "send":
                     _send(client, options(args, _SendOptions))
+                case "label":
+                    set_label(client, options(args, LabelOptions))
                 case "questions":
                     print_questions(client, options(args, QuestionsOptions))
                 case "answer":

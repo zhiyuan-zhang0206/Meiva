@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -33,7 +32,6 @@ from ..config import ManagedBirthFacts
 from ..host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
-    append_sync_event,
 )
 from .decisions import ScheduleSpec, schedule_target
 from .memory import SemanticMemory, search_memory, semantic_search
@@ -59,40 +57,6 @@ class MemoryAccess:
     search_uri: str | None = None
     semantic: SemanticMemory | None = None
     http_client: httpx.AsyncClient | None = None
-
-
-def update_external_label(
-    conn: Connection, store: ExternalAgentStore, agent_uuid: str, label: str, now: str
-) -> ExternalAgentRecord:
-    if label != "":
-        return store.update_label(conn, agent_uuid=agent_uuid, label=label, now=now)
-    _ = conn.execute(
-        "UPDATE external_agents SET label = '', last_seen_at = ? WHERE uuid = ?",
-        (now, agent_uuid),
-    )
-    updated = store.get_by_uuid(conn, agent_uuid)
-    if updated is None:
-        raise RuntimeError("External agent disappeared after label clear")
-    _ = append_sync_event(
-        conn,
-        kind="external_agent",
-        entity_key=updated.uuid,
-        payload={
-            "alias": updated.alias,
-            "uuid": updated.uuid,
-            "client_name": updated.client_name,
-            "label": updated.label,
-            "harness": updated.harness,
-            "connected_host": updated.connected_host,
-            "status": updated.status,
-            "last_seen_at": updated.last_seen_at,
-            "created_at": updated.created_at,
-            "metadata_json": json.dumps(updated.metadata, separators=(",", ":")),
-        },
-        updated_at=now,
-        compact_entity=True,
-    )
-    return updated
 
 
 class HostCapabilityService:
@@ -217,7 +181,9 @@ class HostCapabilityService:
                 ext = self._agents.get_by_uuid(conn, agent_uuid)
                 if ext is None:
                     raise LookupError(f"Unknown external agent UUID: {agent_uuid}")
-                return update_external_label(conn, self._agents, ext.uuid, label, self._now_iso())
+                return self._agents.update_label(
+                    conn, agent_uuid=ext.uuid, label=label, now=self._now_iso()
+                )
 
         return await asyncio.to_thread(run)
 

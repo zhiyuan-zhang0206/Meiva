@@ -58,6 +58,13 @@ class _FakeBridge:
         _ = live
         return []
 
+    async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
+        with self.open_db() as conn:
+            updated = self.store.update_label(
+                conn, agent_uuid=agent_uuid, label=label, now=self.now_iso()
+            )
+        return {"agent_uuid": updated.uuid, "label": updated.label}
+
 
 def _parse_json(raw: bytes) -> dict[str, object]:
     decoded = object_of(json.loads, raw)

@@ -13,6 +13,7 @@ from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 from base.api_contracts.web.statistics import StatsWindowHours
 
 from ..config import InboxID, StrictJSON
+from ..peer.agent_label import LabelText
 
 
 class OperatorSubmit(StrictJSON):
@@ -24,6 +25,10 @@ class OperatorSubmit(StrictJSON):
 
 class OperatorAgentTarget(StrictJSON):
     agent: UUID
+
+
+class OperatorLabel(OperatorAgentTarget):
+    label: LabelText
 
 
 class OperatorActivityQuery(OperatorAgentTarget):

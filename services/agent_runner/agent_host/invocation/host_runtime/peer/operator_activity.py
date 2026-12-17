@@ -35,6 +35,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 from ..config import AgentConfig, DirectoryFacts, ManagedBirthFacts
+from .agent_label import effective_label
 from .chat_view import read_chat_view
 from .operator_wire import (
     ActiveSchedule,
@@ -113,6 +114,7 @@ class OperatorActivity:
     workers: Mapping[UUID, WorkerIdentity]
     shell_counts: Callable[[UUID], int] | None = None
     shell_rows: Callable[[UUID], tuple[ShellSessionRow, ...]] | None = None
+    birth_labels: Callable[[UUID], str | None] | None = None
     _worker_cache: dict[UUID, tuple[_WorkerStamp, _CachedWorker]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -341,7 +343,6 @@ class OperatorActivity:
         if (
             worker.active_shells_count == shells
             and worker.model == identity.model
-            and worker.label == identity.label
             and worker.alias == alias
             and worker.display_to_user == identity.display_to_user
         ):
@@ -349,7 +350,6 @@ class OperatorActivity:
         return worker.model_copy(
             update={
                 "alias": alias,
-                "label": identity.label,
                 "model": identity.model,
                 "display_to_user": identity.display_to_user,
                 "active_shells_count": shells,
@@ -374,7 +374,7 @@ class OperatorActivity:
         return LiveSubagent(
             agent=agent,
             alias=None if identity.alias is None else str(identity.alias),
-            label=identity.label,
+            label=effective_label(conn, identity.label),
             status="running" if running else "idling",
             harness=self.agents[agent],
             node=node,
@@ -450,6 +450,7 @@ class OperatorActivity:
         platform_shells, shell_count = self._project_shells(agent, include_shells=include_shells)
         chat_view = read_chat_view(conn) if _reads_chat_view(capabilities) else None
         schedules = _read_agent_schedules(conn) if include_schedules and alias is not None else None
+        birth = None if self.birth_labels is None else self.birth_labels(agent)
         return LiveOperatorAgent(
             agent=agent,
             generation=generation,
@@ -459,6 +460,7 @@ class OperatorActivity:
             status="running" if running else "idling",
             chat_view=chat_view,
             alias=None if alias is None else str(alias),
+            label=effective_label(conn, birth),
             host_model=self.models.get(agent),
             active_schedules=schedules,
             shells=platform_shells or None,
