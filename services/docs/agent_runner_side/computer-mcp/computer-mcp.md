@@ -128,5 +128,5 @@ complete facts for replay.
 - [Browser — Headed Chrome Reuse Service](../browser/browser/browser.md) — browser tasks go through chrome MCP (DOM path,
   preferred); computer-mcp is the pixel-level fallback for surfaces DOM cannot
   reach (canvas, native apps, system settings).
-- [Meiva Root — one application service owner](../../../supervision/meiva_root/docs/meiva_root.md) — the healthcheck (`services.supervision.healthchecks.computer_mcp`)
+- Meiva Root — one application service owner — the healthcheck (`services.supervision.healthchecks.computer_mcp`)
   probes the daemon with a lock-free ping; the root's health monitor restarts it.

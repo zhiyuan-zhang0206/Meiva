@@ -10,7 +10,6 @@
 base/agents
 base/cluster
 base/config
-base/deploy
 base/events/live
 base/events/tests
 base/host/db_authority
@@ -44,6 +43,4 @@ scripts/verify
 services/agent_runner
 services/derived
 services/desktop
-services/entrypoints
-services/supervision
 services/wake

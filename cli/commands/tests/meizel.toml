@@ -1,4 +1,3 @@
 exports = ["health_port_guard.py"]
 
 [uses]
-"test_service_probe_ports.py" = ["roster_probe_child.py"]

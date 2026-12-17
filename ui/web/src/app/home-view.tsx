@@ -46,6 +46,7 @@ import { useStore, type InspectorActivitySection, type Store } from "@/lib/state
 import type { useUserSettings } from "@/lib/state/use-user-settings";
 import { timelineMaxWidthCss } from "@/lib/timeline/timeline-width";
 import type { UseTimelineResult } from "@/lib/timeline/timeline-view";
+import { overlayHeight } from "@/lib/layout/bottom-overlay";
 import { MessageDeliveryUnknownError } from "@/lib/transport/api";
 import { type LiveContinuationView, type LiveRosterState, useApi, useFrozenChat, useStreamHub, useWallNow } from "@/lib/transport/transport-context";
 
@@ -652,13 +653,14 @@ function HomeContent({
     enabled: !userSettingsLoading && userSettings["behavior.replySuggestions"] === true,
   });
 
+  const hasSteps = (resumed?.steps?.steps.length ?? 0) > 0;
   const dockSlotRef = useRef<HTMLDivElement>(null);
   const bottomDockRef = useRef<HTMLDivElement>(null);
   const [bottomOverlayHeight, setBottomOverlayHeight] = useState(0);
   const measureBottomOverlayHeight = useCallback(() => {
     const slot = dockSlotRef.current;
     const dock = bottomDockRef.current;
-    return slot && dock ? Math.max(0, Math.ceil(dock.offsetHeight - slot.offsetHeight)) : 0;
+    return slot && dock ? overlayHeight(dock, slot) : 0;
   }, []);
   useLayoutEffect(() => {
     const slot = dockSlotRef.current;
@@ -755,6 +757,25 @@ function HomeContent({
           >
             {!isLarge && contextAvailable && <ContextPanelToggle open={false} onToggle={openContextPanel} />}
           </HeaderBar>
+          {resumed && hasSteps && (
+            // meiva:note
+            // Steps take their own row in the column between the timeline and the dock, so the
+            // timeline viewport ends above them and no row scrolls underneath. The bottom margin
+            // is the dock's overhang (pending strip, questions), which floats up from the
+            // composer and would otherwise cover the steps; the order top to bottom is
+            // timeline, steps, pending, composer.
+            <div
+              data-testid="agent-steps-slot"
+              className="relative z-20 shrink-0 bg-background"
+              style={{ marginBottom: bottomOverlayHeight }}
+            >
+              <AgentStepsCard
+                key={`steps:${resumed.agent}:${resumed.generation}`}
+                snapshot={resumed.steps}
+                maxWidthCss={composerMaxWidth}
+              />
+            </div>
+          )}
           <div
             ref={dockSlotRef}
             data-testid="composer-dock-slot"
@@ -784,13 +805,6 @@ function HomeContent({
               )}
               <div className="relative">
                 {resumed?.status}
-                {resumed && (
-                  <AgentStepsCard
-                    key={`steps:${resumed.agent}:${resumed.generation}`}
-                    snapshot={resumed.steps}
-                    maxWidthCss={composerMaxWidth}
-                  />
-                )}
                 {resumed?.answerQuestions && resumed.replaceQuestions && resumed.refreshQuestions && (
                   <QuestionPanel
                     key={`${resumed.agent}:${resumed.generation}`}

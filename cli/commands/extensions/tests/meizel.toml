@@ -1,7 +1,9 @@
+exports = ["external_skills_fixture.py"]
+
 [uses]
 "test_external_skills.py" = ["support"]
-"test_external_skills_adversarial.py" = ["support"]
-"test_external_skills_crash_safety.py" = ["support"]
+"test_external_skills_adversarial.py" = ["external_skills_fixture.py", "support"]
+"test_external_skills_crash_safety.py" = ["external_skills_fixture.py", "support"]
 "test_guide_package.py" = ["support"]
 "test_manifest_gate.py" = ["support"]
 "test_packages_refresh.py" = ["support"]

@@ -18,6 +18,7 @@ from .git_store import (
     release_ref,
     remove_release_worktree,
 )
+from .meiva_entry import write_release_entry
 from .node_deploy import run_backend_preflight
 from .shared_pools import ensure_shared_node_modules, ensure_shared_venv, ensure_web_build
 from .wire import ReleaseAnnouncement
@@ -121,6 +122,8 @@ def _build(
         meta["cache_hit"] = hit
     if hit:
         cache_hits.append("venv")
+
+    _ = write_release_entry(release_dir)
 
     tmp_meiva_home = layout.deploy_staging_dir / f".preflight-{release_id}"
     tmp_meiva_home.mkdir(parents=True, exist_ok=True)

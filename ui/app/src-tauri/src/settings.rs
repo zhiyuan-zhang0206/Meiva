@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 /// signed out and proxies the console when signed in. Android has no default:
 /// a phone is never the machine the cluster runs on, so it must be told.
 #[cfg(not(target_os = "android"))]
-pub const DEFAULT_ENTRY_URL: &str = "http://localhost:3000";
+pub const DEFAULT_ENTRY_URL: &str = "http://127.0.0.1:18280";
 
 /// File name inside the app config directory.
 const FILE_NAME: &str = "settings.json";
@@ -32,6 +32,9 @@ const FILE_NAME: &str = "settings.json";
 pub struct Settings {
     pub entry_url: Option<String>,
     pub gateway_url: Option<String>,
+    /// Tailscale host (bare host or URL) tried after the local origin and before
+    /// the public domain; see `endpoint_candidates`.
+    pub tailscale_host: Option<String>,
     /// Desktop only: log in with the local cluster secret when one exists.
     /// Android starts from its Keystore-held secret instead.
     pub auto_login: bool,
@@ -49,6 +52,7 @@ impl Default for Settings {
             #[cfg(not(target_os = "android"))]
             entry_url: Some(DEFAULT_ENTRY_URL.to_string()),
             gateway_url: None,
+            tailscale_host: None,
             auto_login: true,
             // Notifications are opt-in on onboarding; do not raise Android's
             // permission prompt before the user has seen the switch that
@@ -90,7 +94,7 @@ impl Settings {
     /// local worktree port overrides (`MEIVA_FRONTEND_HEALTHCHECK_URL`,
     /// `MEIVA_GATEWAY_PORT`). On an agent-runner host
     /// (`MEIVA_MACHINE_SERVE_GATEWAY=false`), this replaces the default
-    /// `localhost:3000` with the cluster's remote gate and gateway derived from
+    /// the default loopback origin with the cluster's remote gate and gateway derived from
     /// `MEIVA_GATEWAY_URL`.
     #[cfg(any(desktop, test))]
     pub fn apply_env_endpoints(&mut self, discovered: Option<&crate::urls::Endpoints>) {
@@ -114,7 +118,10 @@ fn is_default_loopback_entry(raw: Option<&str>) -> bool {
     };
     matches!(
         raw.trim().trim_end_matches('/'),
-        "" | "http://localhost:3000" | "http://127.0.0.1:3000"
+        "" | "http://localhost:18280"
+            | "http://127.0.0.1:18280"
+            | "http://localhost:3000"
+            | "http://127.0.0.1:3000"
     )
 }
 
@@ -152,6 +159,7 @@ mod tests {
         let settings = Settings {
             entry_url: Some("http://box:3000".into()),
             gateway_url: Some("http://box:8123".into()),
+            tailscale_host: Some("box.tail1234.ts.net".into()),
             auto_login: false,
             notifications: false,
         };
@@ -190,12 +198,12 @@ mod tests {
     fn default_loopback_settings_adopt_discovered_runner_endpoints() {
         let mut settings = Settings::default();
         let discovered = crate::urls::endpoints_from_env_text(
-            "MEIVA_MACHINE_SERVE_GATEWAY=false\nMEIVA_GATEWAY_URL=http://10.0.0.46:8000\n",
+            "MEIVA_MACHINE_SERVE_GATEWAY=false\nMEIVA_GATEWAY_URL=http://10.0.0.46:18280\n",
         );
         settings.apply_env_endpoints(discovered.as_ref());
         assert_eq!(
             settings.entry_url.as_deref(),
-            Some("http://10.0.0.46:3000/")
+            Some("http://10.0.0.46:18280/")
         );
         assert_eq!(settings.gateway_url, None);
     }

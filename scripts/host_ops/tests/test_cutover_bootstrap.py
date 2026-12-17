@@ -5,17 +5,15 @@ import os
 import plistlib
 import shlex
 import subprocess
-import sys
 from pathlib import Path
-from typing import override
 
 import pytest
 from pydantic import TypeAdapter
 
 from scripts.host_ops.host_deploy.cutover_bootstrap import (
     Ops,
-    _cutover_script,  # pyright: ignore[reportPrivateUsage]
-    _drain_host,  # pyright: ignore[reportPrivateUsage]
+    cutover_script,
+    drain_host,
     extract_daemon_args,
     match_sidecar,
     plan_target,
@@ -291,7 +289,7 @@ def _assert_services_restored(calls: str) -> None:
     assert lines[-1].endswith("io.meiva.host.mini")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="cutover.sh uses BSD mv -h and launchctl")
+@pytest.mark.requires_host("darwin")
 def test_failed_healthz_rolls_back_entrypoints_plists_and_services(tmp_path: Path) -> None:
     agents = tmp_path / "Library" / "LaunchAgents"
     _legacy_browser(agents)
@@ -311,7 +309,7 @@ def test_failed_healthz_rolls_back_entrypoints_plists_and_services(tmp_path: Pat
     _ = (stage / "plists" / "io.meiva.web.mini.plist").write_bytes(plan.web_rendered)
     installs.append("io.meiva.web.mini.plist")
     fake, log = _fake_tools(tmp_path)
-    script = _cutover_script(target, plan, installs, str(agents), "a" * 40, "rel-new")
+    script = cutover_script(target, plan, installs, str(agents), "a" * 40, "rel-new", str(tmp_path))
     env = {**os.environ, "PATH": f"{fake}:/usr/bin:/bin"}
     done = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
     assert done.returncode != 0
@@ -335,7 +333,7 @@ def _staged_cutover(tmp_path: Path, *, install_web: bool) -> tuple[FleetHostTarg
     installs = ["io.meiva.web.mini.plist"] if install_web and plan.web_rendered else []
     for name in installs:
         _ = (stage / "plists" / name).write_bytes(plan.web_rendered or b"")
-    script = _cutover_script(target, plan, installs, str(agents), "a" * 40, "rel-new")
+    script = cutover_script(target, plan, installs, str(agents), "a" * 40, "rel-new", str(tmp_path))
     return target, script, agents
 
 
@@ -345,7 +343,7 @@ def test_web_check_is_rendered_with_single_braces(tmp_path: Path) -> None:
     assert "{{" not in script.replace("${{", "")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="cutover.sh uses BSD mv -h and launchctl")
+@pytest.mark.requires_host("darwin")
 def test_healthy_cutover_succeeds_and_failed_one_reloads_unchanged_services(
     tmp_path: Path,
 ) -> None:
@@ -356,6 +354,7 @@ def test_healthy_cutover_succeeds_and_failed_one_reloads_unchanged_services(
     ok = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
     assert ok.returncode == 0, ok.stderr
     assert (home / "current").readlink() == Path("releases/rel-new")
+    assert (tmp_path / ".local" / "bin" / "meiva").readlink() == home / "current" / "bin" / "meiva"
     log.unlink()
     (home / "current").unlink()
     (home / "current").symlink_to("releases/rel-old")
@@ -370,30 +369,28 @@ def test_healthy_cutover_succeeds_and_failed_one_reloads_unchanged_services(
     assert len(web_boots) == 2
 
 
-class _ScriptedOps(Ops):
-    def __init__(self, target: FleetHostTarget, code: int) -> None:
-        super().__init__(target)
-        self.code: int = code
-        self.scripts: list[str] = []
+def _scripted(target: FleetHostTarget, code: int) -> tuple[Ops, list[str]]:
+    scripts: list[str] = []
 
-    @override
-    def sh(self, script: str, stdin: bytes = b"") -> tuple[int, bytes]:
-        self.scripts.append(script)
-        return self.code, b"running"
+    def runner(script: str, _stdin: bytes) -> tuple[int, bytes]:
+        scripts.append(script)
+        return code, b"running"
+
+    return Ops(target, runner=runner), scripts
 
 
 def test_drain_refuses_only_when_turns_cannot_be_settled(tmp_path: Path) -> None:
     target = _target(tmp_path)
     for code in (0, 3, 5):
-        ops = _ScriptedOps(target, code)
-        assert _drain_host(ops, target, f"{target.host_home}/releases/rel-x") == code
-        assert "/host-local/quiesce" in ops.scripts[0]
-        assert f"{target.drain_timeout_s}" in ops.scripts[0]
+        ops, scripts = _scripted(target, code)
+        assert drain_host(ops, target, f"{target.host_home}/releases/rel-x") == code
+        assert "/host-local/quiesce" in scripts[0]
+        assert f"{target.drain_timeout_s}" in scripts[0]
     with pytest.raises(RuntimeError, match="nothing was changed"):
-        _ = _drain_host(_ScriptedOps(target, 6), target, f"{target.host_home}/releases/rel-x")
+        _ = drain_host(_scripted(target, 6)[0], target, f"{target.host_home}/releases/rel-x")
 
 
-def test_cutover_script_stops_the_host_gracefully_never_with_kickstart_k(tmp_path: Path) -> None:
+def testcutover_script_stops_the_host_gracefully_never_with_kickstart_k(tmp_path: Path) -> None:
     _unused, script, _agents = _staged_cutover(tmp_path, install_web=False)
     assert "launchctl kill SIGTERM" in script
     host_kicks = [line for line in script.splitlines() if "kickstart -k" in line and "host" in line]

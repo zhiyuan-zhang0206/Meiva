@@ -1,14 +1,13 @@
 //! Endpoint resolution and the same-window navigation allow list.
 //!
-//! Two facts about the cluster shape drive everything here:
+//! One fact about the cluster shape drives everything here: the Agent Host browser
+//! port is a **single origin** serving the console, the gateway API and SSE, so the
+//! entry and the gateway are the same origin by default. The session cookie is
+//! host-only, so an entry page and a gateway on different hosts leave the cookie on
+//! the wrong host and login loops. A pinned gateway (advanced override, or a legacy
+//! two-port cluster discovered from `.env`) remains supported.
 //!
-//! * the gate (entry) and the gateway are the **same host on different ports**,
-//!   which is exactly how the web console derives `API_BASE`; and
-//! * the session cookie is host-only, so an entry page and a gateway on
-//!   different hosts leave the cookie on the wrong host and login loops.
-//!
-//! So the gateway is derived from the entry URL unless the user pins one, and
-//! same-window navigation is confined to those two exact origins.
+//! Same-window navigation is confined to the entry and gateway origins.
 
 use std::net::ToSocketAddrs;
 
@@ -16,18 +15,12 @@ use tauri::Url;
 
 use crate::settings::Settings;
 
-/// Gateway port the cluster serves its HTTP API on. Mirrors the web console's
-/// `NEXT_PUBLIC_GATEWAY_PORT` default.
-pub const DEFAULT_GATEWAY_PORT: u16 = 8000;
+/// Port of the single-origin front door (entry and gateway share it).
+pub const SINGLE_ORIGIN_PORT: u16 = 18280;
 
-/// Port the gate listens on — what a bare host in the onboarding field means.
-const GATE_PORT: u16 = 3000;
-
-/// The primary server field names a cluster, not an arbitrary service. Custom
-/// ports remain available through the advanced gateway override.
-#[cfg(any(target_os = "android", test))]
-pub(crate) const CUSTOM_ENTRY_PORT_ERROR: &str =
-    "Console port defaults to 3000 and the gateway port derives automatically from 8000; custom ports go through advanced settings.";
+/// Legacy two-port cluster: the web console gate and the gateway API.
+const LEGACY_GATE_PORT: u16 = 3000;
+const LEGACY_GATEWAY_PORT: u16 = 8000;
 
 /// The pair of URLs the app talks to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +34,7 @@ pub struct Endpoints {
 /// Parse a user-supplied server address.
 ///
 /// A bare host (`box.local`, `10.0.0.3`) or `host:port` is accepted and
-/// completed into `http://<host>:<port or 3000>`; anything with a scheme is
+/// completed into `http://<host>:<port or 18280>`; anything with a scheme is
 /// parsed as-is. Returns `None` for input that cannot become an http(s) URL.
 pub fn parse_entry(raw: &str) -> Option<Url> {
     let raw = raw.trim().trim_end_matches('/');
@@ -59,64 +52,47 @@ pub fn parse_entry(raw: &str) -> Option<Url> {
         return None;
     }
     url.host_str()?;
-    // A bare host means the gate's own port, not the scheme default: someone
-    // typing `box.local` into the onboarding field means the console, and the
-    // console is not on port 80.
+    // A bare host means the single origin's own port, not the scheme default:
+    // someone typing `box.local` into the onboarding field means the console,
+    // and the console is not on port 80.
     if url.port().is_none() && !scheme_supplied {
-        url.set_port(Some(GATE_PORT)).ok()?;
+        url.set_port(Some(SINGLE_ORIGIN_PORT)).ok()?;
     }
     Some(url)
 }
 
 /// Canonicalize the primary server field before persisting it.
 ///
-/// A cluster has one user-facing address: the console. Pasting its default
-/// gateway URL therefore maps to the console, while arbitrary ports belong to
-/// the explicit advanced override instead of being guessed here.
+/// A cluster has one user-facing origin. A bare host or an `http` URL without a
+/// port gets the single-origin port; an `https` URL without a port keeps the
+/// scheme default (a public domain); any explicit port is kept as entered.
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn normalize_entry_address(raw: &str) -> Result<String, String> {
-    normalize_address(raw, GATE_PORT, true)
+    normalize_address(raw)
 }
 
 /// Canonicalize the optional advanced gateway override before persisting it.
-///
-/// Custom ports deliberately pass through here; existing `settings.json`
-/// overrides are a supported advanced escape hatch.
 #[cfg(any(target_os = "android", test))]
 pub(crate) fn normalize_gateway_address(raw: &str) -> Result<String, String> {
-    normalize_address(raw, DEFAULT_GATEWAY_PORT, false)
+    normalize_address(raw)
 }
 
 #[cfg(any(target_os = "android", test))]
-fn normalize_address(
-    raw: &str,
-    target_port: u16,
-    reject_custom_port: bool,
-) -> Result<String, String> {
+fn normalize_address(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     let candidate = if raw.contains("://") {
         raw.to_string()
     } else {
         format!("http://{raw}")
     };
-    let explicit_port = explicit_port(raw);
     let mut url = Url::parse(&candidate)
         .ok()
         .filter(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
         .ok_or_else(|| format!("'{raw}' is not a server address"))?;
 
-    match explicit_port.or(url.port()) {
-        Some(port) if port == target_port => {}
-        Some(port) if port == alternate_cluster_port(target_port) => {
-            url.set_port(Some(target_port))
-                .expect("HTTP(S) URLs with a host can carry a port");
-        }
-        Some(_) if reject_custom_port => return Err(CUSTOM_ENTRY_PORT_ERROR.to_string()),
-        Some(_) => {}
-        None => {
-            url.set_port(Some(target_port))
-                .expect("HTTP(S) URLs with a host can carry a port");
-        }
+    if url.port().is_none() && url.scheme() == "http" {
+        url.set_port(Some(SINGLE_ORIGIN_PORT))
+            .expect("HTTP(S) URLs with a host can carry a port");
     }
 
     // Onboarding stores origins, not deep links: the window must always load
@@ -131,59 +107,31 @@ fn normalize_address(
     Ok(url.to_string())
 }
 
-#[cfg(any(target_os = "android", test))]
-fn alternate_cluster_port(target_port: u16) -> u16 {
-    match target_port {
-        GATE_PORT => DEFAULT_GATEWAY_PORT,
-        DEFAULT_GATEWAY_PORT => GATE_PORT,
-        _ => unreachable!("cluster address normalization only has cluster ports"),
-    }
-}
-
-/// `Url` removes a scheme's default port while parsing, but an explicitly
-/// entered `:80` or `:443` is still a custom port in the primary field.
-#[cfg(any(target_os = "android", test))]
-fn explicit_port(raw: &str) -> Option<u16> {
-    let authority = raw
-        .split_once("://")
-        .map_or(raw, |(_, remainder)| remainder)
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .rsplit('@')
-        .next()
-        .unwrap_or_default();
-    let port = if authority.starts_with('[') {
-        authority.split_once(']')?.1.strip_prefix(':')?
-    } else {
-        authority.rsplit_once(':')?.1
-    };
-    port.parse().ok()
-}
-
-/// The gateway that goes with an entry URL: same scheme and host, gateway port.
+/// The gateway that goes with an entry URL: the entry's own origin.
 pub fn derive_gateway(entry: &Url) -> Url {
-    derive_gateway_with_port(entry, DEFAULT_GATEWAY_PORT)
+    derive_gateway_with_port(entry, entry.port())
 }
 
-fn derive_gateway_with_port(entry: &Url, port: u16) -> Url {
+fn derive_gateway_with_port(entry: &Url, port: Option<u16>) -> Url {
     let mut gateway = entry.clone();
     gateway.set_path("");
     gateway.set_query(None);
     gateway.set_fragment(None);
     // set_port only fails for cannot-be-a-base URLs, which parse_entry rejects.
-    let _ = gateway.set_port(Some(port));
+    let _ = gateway.set_port(port);
     gateway
 }
 
-/// Derive the console (gate) URL that goes with a gateway URL: same scheme and
-/// host on port 3000.
+/// Derive the console entry that goes with a gateway URL: the same origin, except
+/// that a legacy gateway port maps back to its console port.
 fn derive_entry_from_gateway(gateway: &Url) -> Url {
     let mut entry = gateway.clone();
     entry.set_path("");
     entry.set_query(None);
     entry.set_fragment(None);
-    let _ = entry.set_port(Some(GATE_PORT));
+    if gateway.port() == Some(LEGACY_GATEWAY_PORT) {
+        let _ = entry.set_port(Some(LEGACY_GATE_PORT));
+    }
     entry
 }
 
@@ -192,29 +140,28 @@ fn derive_entry_from_gateway(gateway: &Url) -> Url {
 ///
 /// * **Gateway host** (`MEIVA_MACHINE_SERVE_GATEWAY=true`): the gate and gateway
 ///   run locally on this machine. The entry URL comes from
-///   `MEIVA_FRONTEND_HEALTHCHECK_URL` (default `http://localhost:3000/`), and
-///   the gateway is the same host on `MEIVA_GATEWAY_PORT` (default `8000`).
+///   `MEIVA_FRONTEND_HEALTHCHECK_URL` (default `http://localhost:18280/`), and
+///   the gateway is that same origin unless `MEIVA_GATEWAY_PORT` pins another port.
 /// * **Agent Runner host** (`MEIVA_MACHINE_SERVE_GATEWAY` is false or absent, and
 ///   `MEIVA_GATEWAY_URL` is configured): the machine does not run a local gate;
-///   its cluster lives at `MEIVA_GATEWAY_URL` (e.g. `http://10.0.0.5:8000`).
-///   The entry URL is derived on the same scheme and host at port `3000`
-///   (`http://10.0.0.5:3000/`), and the gateway URL is `MEIVA_GATEWAY_URL`.
+///   its cluster lives at `MEIVA_GATEWAY_URL` (e.g. `http://10.0.0.5:18280`).
+///   The entry is the same origin (a legacy `:8000` gateway maps to the `:3000`
+///   console), and the gateway URL is `MEIVA_GATEWAY_URL`.
 pub fn endpoints_from_env_text(text: &str) -> Option<Endpoints> {
     use crate::autologin::parse_env_value;
 
     let serve_gateway = parse_env_value(text, "MEIVA_MACHINE_SERVE_GATEWAY")
         .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes"));
-    let gateway_port = parse_env_value(text, "MEIVA_GATEWAY_PORT")
-        .and_then(|v| v.parse::<u16>().ok())
-        .unwrap_or(DEFAULT_GATEWAY_PORT);
+    let gateway_port =
+        parse_env_value(text, "MEIVA_GATEWAY_PORT").and_then(|v| v.parse::<u16>().ok());
 
     if serve_gateway {
         let entry = parse_env_value(text, "MEIVA_FRONTEND_HEALTHCHECK_URL")
             .and_then(|v| parse_entry(&v))
             .unwrap_or_else(|| {
-                parse_entry("http://localhost:3000").expect("default loopback entry URL")
+                parse_entry("http://localhost:18280").expect("default loopback entry URL")
             });
-        let gateway = derive_gateway_with_port(&entry, gateway_port);
+        let gateway = derive_gateway_with_port(&entry, gateway_port.or(entry.port()));
         return Some(Endpoints { entry, gateway });
     }
 
@@ -349,7 +296,7 @@ mod tests {
     fn bare_host_becomes_the_gate_url() {
         assert_eq!(
             parse_entry("box.local").map(|u| u.to_string()),
-            Some("http://box.local:3000/".to_string())
+            Some("http://box.local:18280/".to_string())
         );
     }
 
@@ -370,46 +317,39 @@ mod tests {
     }
 
     #[test]
-    fn server_address_normalization_uses_the_console_port() {
+    fn server_address_normalization_uses_the_single_origin_port() {
         assert_eq!(
             normalize_entry_address("10.0.0.72"),
-            Ok("http://10.0.0.72:3000/".to_string())
+            Ok("http://10.0.0.72:18280/".to_string())
         );
         assert_eq!(
-            normalize_entry_address("http://box.local:3000"),
-            Ok("http://box.local:3000/".to_string())
+            normalize_entry_address("http://box.local:18280"),
+            Ok("http://box.local:18280/".to_string())
         );
         assert_eq!(
-            normalize_entry_address("http://10.0.0.72:8000"),
-            Ok("http://10.0.0.72:3000/".to_string())
-        );
-        assert_eq!(
-            normalize_entry_address("https://box.local/login"),
-            Ok("https://box.local:3000/".to_string())
+            normalize_entry_address("https://meiva.example.com/login"),
+            Ok("https://meiva.example.com/".to_string())
         );
     }
 
     #[test]
-    fn server_address_normalization_rejects_custom_ports_and_strips_routes() {
+    fn server_address_normalization_keeps_custom_ports_and_strips_routes() {
         assert_eq!(
             normalize_entry_address("http://box.local:3100"),
-            Err(CUSTOM_ENTRY_PORT_ERROR.to_string())
+            Ok("http://box.local:3100/".to_string())
         );
         assert_eq!(
             normalize_entry_address("http://box.local:8000/login?next=%2F#top"),
-            Ok("http://box.local:3000/".to_string())
+            Ok("http://box.local:8000/".to_string())
         );
+        assert!(normalize_entry_address("ftp://box.local").is_err());
     }
 
     #[test]
-    fn gateway_override_normalization_mirrors_the_console_rules() {
+    fn gateway_override_normalization_mirrors_the_entry_rules() {
         assert_eq!(
             normalize_gateway_address("box.local"),
-            Ok("http://box.local:8000/".to_string())
-        );
-        assert_eq!(
-            normalize_gateway_address("http://box.local:3000"),
-            Ok("http://box.local:8000/".to_string())
+            Ok("http://box.local:18280/".to_string())
         );
         assert_eq!(
             normalize_gateway_address("https://box.local:3100/api"),
@@ -429,9 +369,14 @@ mod tests {
     }
 
     #[test]
-    fn gateway_is_the_entry_host_on_the_gateway_port() {
-        let entry = url("http://10.0.0.3:3000/some/path");
-        assert_eq!(derive_gateway(&entry).to_string(), "http://10.0.0.3:8000/");
+    fn gateway_is_the_entry_origin() {
+        let entry = url("http://10.0.0.3:18280/some/path");
+        assert_eq!(derive_gateway(&entry).to_string(), "http://10.0.0.3:18280/");
+        let public = url("https://meiva.example.com/login");
+        assert_eq!(
+            derive_gateway(&public).to_string(),
+            "https://meiva.example.com/"
+        );
     }
 
     #[test]
@@ -468,15 +413,19 @@ mod tests {
     #[test]
     fn navigation_allows_only_the_configured_origins() {
         let endpoints = resolve(&Settings {
-            entry_url: Some("http://box:3000".into()),
+            entry_url: Some("http://box:18280".into()),
             ..Settings::default()
         })
         .expect("resolved");
         assert!(is_allowed_nav(
-            &url("http://box:3000/agents"),
+            &url("http://box:18280/agents"),
             Some(&endpoints)
         ));
         assert!(is_allowed_nav(
+            &url("http://box:18280/api/system"),
+            Some(&endpoints)
+        ));
+        assert!(!is_allowed_nav(
             &url("http://box:8000/api/system"),
             Some(&endpoints)
         ));
@@ -556,7 +505,15 @@ mod tests {
     }
 
     #[test]
-    fn gateway_host_env_resolves_to_local_gate_and_gateway() {
+    fn gateway_host_env_defaults_to_the_single_origin() {
+        let env = "MEIVA_MACHINE_SERVE_GATEWAY=true\n";
+        let resolved = endpoints_from_env_text(env).expect("gateway host endpoints");
+        assert_eq!(resolved.entry.to_string(), "http://localhost:18280/");
+        assert_eq!(resolved.gateway.to_string(), "http://localhost:18280/");
+    }
+
+    #[test]
+    fn gateway_host_env_keeps_a_pinned_legacy_gateway_port() {
         let env = "\
 MEIVA_GATEWAY_URL=http://10.0.0.46:8000
 MEIVA_GATEWAY_PORT=8000
@@ -569,7 +526,18 @@ MEIVA_MACHINE_SERVE_GATEWAY=true
     }
 
     #[test]
-    fn agent_runner_host_env_derives_remote_gate_from_gateway_url() {
+    fn agent_runner_host_env_uses_the_single_origin_of_its_gateway() {
+        let env = "\
+MEIVA_GATEWAY_URL=http://10.0.0.46:18280
+MEIVA_MACHINE_SERVE_GATEWAY='false'
+";
+        let resolved = endpoints_from_env_text(env).expect("agent-runner endpoints");
+        assert_eq!(resolved.entry.to_string(), "http://10.0.0.46:18280/");
+        assert_eq!(resolved.gateway.to_string(), "http://10.0.0.46:18280/");
+    }
+
+    #[test]
+    fn agent_runner_host_env_maps_a_legacy_gateway_to_its_console() {
         let env = "\
 MEIVA_GATEWAY_URL=http://10.0.0.46:8000
 MEIVA_GATEWAY_PORT='8000'

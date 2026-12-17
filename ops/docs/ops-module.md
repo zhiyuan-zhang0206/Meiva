@@ -32,7 +32,7 @@ complete packet against its declared schema instead of rereading mutable disk.
 Malformed, mismatched or incomplete packets fail; absent packets identify a
 direct development invocation. Cluster bootstrap cannot replace this service
 birth carrier. Authoritative files remain in `config_inputs` when present.
-The [checked service inventory](../../services/supervision/roster/docs/service-roster.md) lives beside the roster;
+The checked service inventory lives beside the roster;
 its sentinel table is validated against that registration in both directions.
 Agent-runner units execute agents inside one agent host. There is no per-agent
 process launcher or restarter service. Native service sessions and the

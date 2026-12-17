@@ -31,6 +31,7 @@ from services.agent_runner.host_deploy.git_store import (
     release_ref,
     stage_controller_git_bundles,
 )
+from services.agent_runner.host_deploy.meiva_entry import LAUNCHER
 from services.agent_runner.host_deploy.plist import (
     BINARY_KINDS,
     SIDECAR_MODULES,
@@ -142,6 +143,9 @@ rollback() {{
 install -m 755 "$S/node_entry.py" "$S/web_entry.py" "$H/bin/"
 [ -n "$OLD" ] && flip previous "$OLD"
 flip current "releases/$R"
+UH={user_home}
+{{ mkdir -p "$UH/.local/bin" && ln -sfn "$H/current/bin/meiva" "$UH/.local/bin/meiva.new" \
+&& mv -f -h "$UH/.local/bin/meiva.new" "$UH/.local/bin/meiva"; }} || true
 for f in {retired_files}; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; \
 rm -f "$A/$f"; done
 for f in {install_files}; do cp "$S/plists/$f" "$A/$f"; done
@@ -458,7 +462,7 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
     return installs
 
 
-def _drain_host(ops: Ops, target: FleetHostTarget, release: str) -> int:
+def drain_host(ops: Ops, target: FleetHostTarget, release: str) -> int:
     """Quiesce the running host and wait for its turns; refuse when they could not be settled."""
     q, wait = shlex.quote, target.drain_timeout_s
     py = f"PYTHONPATH={q(release)} {release}/.venv/bin/python"
@@ -512,21 +516,25 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
     )
     for what, cmd in steps:
         ops.require(f"cd {q(release)} && {cmd}", what)
+    ops.write(f"{release}/bin/meiva", LAUNCHER.encode())
+    ops.require(f"chmod 755 {q(release)}/bin/meiva", "meiva entry")
 
 
-def _cutover_script(
+def cutover_script(
     target: FleetHostTarget,
     plan: TargetPlan,
     installs: Sequence[str],
     agents: str,
     sha: str,
     rid: str,
+    user_home: str,
 ) -> str:
     q, h = shlex.quote, target.host_home
     retired = [name for c in plan.sidecars for name in c.retire]
     reloads = [c.new_label for c in plan.sidecars] + ([plan.web_label] if plan.web_label else [])
     return _CUTOVER_SH.format(
         home=q(h),
+        user_home=q(user_home),
         rid=q(rid),
         stage=q(f"{h}/state/deploy-staging/cutover-{rid}"),
         agents=q(agents),
@@ -564,10 +572,12 @@ def apply_target(
     h, stage = target.host_home, f"{target.host_home}/state/deploy-staging/cutover-{rid}"
     installs = _stage(ops, plan, stage, bundle)
     _build_release(ops, target, stage, rid)
-    drain_code = _drain_host(ops, target, f"{target.host_home}/releases/{rid}")
-    agents = f"{ops.user_home()}/Library/LaunchAgents"
+    drain_code = drain_host(ops, target, f"{target.host_home}/releases/{rid}")
+    user_home = ops.user_home()
+    agents = f"{user_home}/Library/LaunchAgents"
     script_path = f"{stage}/cutover.sh"
-    ops.write(script_path, _cutover_script(target, plan, list(installs), agents, sha, rid).encode())
+    script = cutover_script(target, plan, list(installs), agents, sha, rid, user_home)
+    ops.write(script_path, script.encode())
     outcome = f"{h}/state/deploy-runs/cutover-{rid}.json"
     if detached_local and target.ssh_target is None:
         _ = subprocess.Popen(  # noqa: S603

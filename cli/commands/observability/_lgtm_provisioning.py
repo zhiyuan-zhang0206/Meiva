@@ -17,7 +17,7 @@ from base.log import logger
 from base.paths.scratch import ScratchSpace
 from base.telemetry import EventPipeline
 from cli.boundary.json_body import loads, response_value
-from cli.commands.converge.rendered_file import write_rendered_guarded
+from cli.commands.host_render.rendered_file import write_rendered_guarded
 from cli.commands.observability.plans.lgtm.dashboard_checks import (
     GrafanaReply,
     file_problems,
@@ -245,7 +245,7 @@ _ALERT_CONTACT_PATH = Path("alerting/contact.yml")
 # after: the checkout copy is its reference output, not its source. It is never orphan-cleanup
 # material, since it has no source template to vanish, so it stays in the rendered set even when
 # generation fails and the previous file must survive.
-# meiva:link cli/commands/converge/docs/rendered-files.md
+# meiva:link cli/commands/host_render/docs/rendered-files.md
 def render_provisioning(
     repo: Path,
     native_dir: Path,

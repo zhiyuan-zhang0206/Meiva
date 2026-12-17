@@ -18,7 +18,7 @@ triggers, and filters system, agent-owned, and completed rows. Declarative outpu
 read from the schedule's `latest.log`; compatibility daemon rows retain their
 session-backed controls and log source.
 
-**Role assignment**: gateway side (pure agent-runner does not run it)—Next.js server is a `frontend` session from `build_services` (not in `_AGENT_RUNNER_ONLY_SESSIONS`), roster derived by `services/supervision/roster/spec.py:services_for_capabilities` by capability; callers import its actual definition owner.
+**Role assignment**: gateway side (pure agent-runner does not run it)—Next.js server is a `frontend` session from `build_services` (not in `_AGENT_RUNNER_ONLY_SESSIONS`).
 
 ## Browser security boundary
 

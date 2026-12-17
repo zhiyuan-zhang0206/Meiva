@@ -22,13 +22,6 @@ class LokiWritePathProbeFailed(TypedDict):
     reason: str
 
 
-class LokiWritePathProbeThrottled(TypedDict):
-    """`loki_write_path_probe_throttled` payload — LGTM write-path healthcheck."""
-
-    consecutive_throttles: int
-    reason: str
-
-
 class CheckpointTableSizes(TypedDict):
     """`checkpoint_table_sizes` payload — physical sizes + live row counts.
 
@@ -101,13 +94,7 @@ EVENTS: dict[str, EventSpec] = {
         "Loki write-path probe failed",
         payload=LokiWritePathProbeFailed,
         tier="anomaly",
-        site="services/supervision/healthchecks/lgtm.py write-path probe",
-    ),
-    "loki_write_path_probe_throttled": telemetry_event(
-        "loki_write_path_probe_throttled",
-        "Loki write-path probe persistently throttled",
-        payload=LokiWritePathProbeThrottled,
-        tier="anomaly",
+        site="base/toolchain/health/lgtm.py write-path probe",
     ),
     "event_log_drop": telemetry_event(
         "event_log_drop",

@@ -64,7 +64,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.exter
     HostExternalMcpBridge,
     build_external_mcp_router,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_ops import (
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.external_mcp_ops import (
     run_schedule_loop_once,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_calls import (

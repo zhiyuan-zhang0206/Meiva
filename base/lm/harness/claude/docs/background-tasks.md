@@ -10,7 +10,10 @@ mean different things.
   retains the provider's call identifier and records the task ID, status, summary and output file
   path in the event stream. What else happens depends on whether a turn is running:
   - While one is, the running turn already received the notification in its own context, so
-    nothing more happens (recorded: a `TaskStop` inside the model's own turn).
+    nothing more happens (recorded: a `TaskStop` inside the model's own turn). The record files it as
+    an `attachment/queued_command` row with the `task-notification` origin and a `source_uuid` the CLI
+    made up; the turn's proof reads that row as part of the turn (`HumanInput.absorbed_report`), not as
+    a second input that would leave the turn unproved.
   - While none is, the CLI is expected to read it and answer in a turn of its own (below), so the
     session keeps the report and waits for that turn instead of delivering it.
 - **The CLI's own turn.** For a finished command, a failed command (non-zero exit) and a Monitor that
@@ -87,3 +90,30 @@ counting a few minutes after its due time and a recurring cron at `CronDelete` o
 seven-day expiry; `CronList` replaces the cron set when it is in the stream. While any of
 this is pending, the host keeps the session out of the idle TTL
 ([background work](../../docs/background-work.md)).
+
+## Outliving a host turn
+
+An agent-host turn opens a Claude session, runs one turn and closes it, and `close()` stops every
+task above. A turn that completes with `background_work()` still non-empty therefore keeps its session
+open instead (`HostClaudeResident` in
+`services/agent_runner/agent_host/invocation/provider/claude_resident.py`, owned by the agent's
+`HostClaudeResidents` in `external/host_claude_resident.py`):
+
+- **Reports.** The CLI's own turn over a finished task (above) is answered inside the process and
+  nobody else saw it. Its text is written to the agent's inbox as a `system` chat input that says
+  what the session already answered, so the agent's next foreground turn tells the user what matters.
+  A report the CLI did not answer within `ANSWER_WAIT_SECONDS` reaches the same path through
+  `route_unsolicited`. The operation key is the session id, the record offset and a digest of the
+  text, so a retried write is a duplicate, not a second input.
+- **Inputs meanwhile.** A foreground input for the same agent generation and session is delivered to
+  the kept process, after any turn the CLI is running by itself, and proved from the record floor
+  captured before the delivery, like any other host turn. When the kept process cannot take it, it is
+  closed and the input starts a fresh process on the same session.
+- **End.** The session closes when the CLI reports no background work and no turn is open, after
+  `RESIDENT_MAX_SECONDS` (6 h), when the agent stops being writable here or changes generation, and when
+  the host retires or closes the agent. While it is open its items are the agent's schedule work.
+  Closing it while the CLI still reports background work (a host restart or deploy, the 6 h limit, a
+  new session, or a CLI that died) stops that work, so the agent gets a `system` input listing what was
+  stopped: nothing else would ever report back from it, and an idle agent would wait for it forever.
+- **Limit.** Host SDK tools are registered per turn for the turn's running claim, so background work
+  that outlives its turn cannot call `meiva.*`; it can still use the CLI's own tools and files.

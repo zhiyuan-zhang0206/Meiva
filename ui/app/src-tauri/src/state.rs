@@ -16,6 +16,9 @@ use crate::urls::{self, Endpoints};
 pub struct AppState {
     config_dir: PathBuf,
     settings: Mutex<Settings>,
+    /// Session-only endpoints adopted when the configured ones stopped answering;
+    /// never persisted, dropped as soon as the settings change.
+    failover: Mutex<Option<Endpoints>>,
     #[cfg(any(target_os = "android", test))]
     android_secret: Mutex<Option<String>>,
     #[cfg(any(target_os = "android", test))]
@@ -29,6 +32,7 @@ impl AppState {
         Self {
             config_dir,
             settings: Mutex::new(settings),
+            failover: Mutex::new(None),
             #[cfg(any(target_os = "android", test))]
             android_secret: Mutex::new(None),
             #[cfg(any(target_os = "android", test))]
@@ -45,6 +49,9 @@ impl AppState {
     /// Resolved gate + gateway, or `None` when no server has been configured
     /// (Android before onboarding).
     pub fn endpoints(&self) -> Option<Endpoints> {
+        if let Some(adopted) = self.failover.lock().expect("failover lock").clone() {
+            return Some(adopted);
+        }
         urls::resolve_checked(&self.settings(), cfg!(target_os = "android"))
     }
 
@@ -53,7 +60,13 @@ impl AppState {
     pub fn update(&self, next: Settings) -> Result<(), String> {
         next.save(&self.config_dir)?;
         *self.settings.lock().expect("settings lock") = next;
+        *self.failover.lock().expect("failover lock") = None;
         Ok(())
+    }
+
+    /// Serve `adopted` instead of the configured endpoints until the settings change.
+    pub fn adopt_failover(&self, adopted: Endpoints) {
+        *self.failover.lock().expect("failover lock") = Some(adopted);
     }
 
     /// Whether the asynchronous Android Keystore load has completed.
@@ -120,6 +133,24 @@ mod tests {
 
     use super::AppState;
     use crate::settings::Settings;
+    use crate::urls::{self, Endpoints};
+
+    #[test]
+    fn adopted_failover_overrides_endpoints_until_settings_change() {
+        let dir = std::env::temp_dir().join("meiva-app-state-failover");
+        let state = AppState::new(dir.clone(), Settings::default());
+        let primary = state.endpoints().expect("default endpoints");
+        let origin = urls::parse_entry("https://meiva.example.com").expect("url");
+        state.adopt_failover(Endpoints {
+            entry: origin.clone(),
+            gateway: origin.clone(),
+        });
+        assert_eq!(state.endpoints().expect("adopted").entry, origin);
+
+        state.update(Settings::default()).expect("save");
+        assert_eq!(state.endpoints().expect("restored"), primary);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn android_autologin_skip_is_consumed_once() {

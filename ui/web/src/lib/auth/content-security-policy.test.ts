@@ -46,6 +46,17 @@ describe("gatewayOriginForRequest", () => {
     const policy = buildContentSecurityPolicy({ nonce: "test", gatewayOrigin, isDevelopment: false });
     expect(directive(policy, "connect-src")).toBe(expected);
   });
+  it("keeps connect-src on the page origin for the single-origin front door", () => {
+    const requestUrl = new URL("http://127.0.0.1:18280/control");
+    const gatewayOrigin = gatewayOriginForRequest(requestUrl, { gatewayPort: "" });
+    const policy = buildContentSecurityPolicy({ nonce: "test", gatewayOrigin, isDevelopment: false });
+    expect(gatewayOrigin).toBe("http://127.0.0.1:18280");
+    expect(directive(policy, "connect-src")).toBe(
+      "connect-src 'self' http://127.0.0.1:18280 ws://127.0.0.1:18280",
+    );
+    expect(policy).not.toContain(":8000");
+  });
+
   it("uses the configured API base origin without its path", () => {
     expect(
       gatewayOriginForRequest(new URL("https://console.example.test/control"), {

@@ -4,13 +4,20 @@ Ordinary macOS start persists a private, fsynced seed containing the exact root
 argv, working directory, run directory, log paths, and launch environment before
 calling `root_seed`. The helper launches root as its direct child using
 `posix_spawn` and `SETSID | CLOEXEC`; the session boundary leaves ppid unchanged.
-Linux does not use this helper: [Meiva Root — one application service owner](../../../supervision/meiva_root/docs/meiva_root.md).
+Linux does not use this helper: Meiva Root — one application service owner.
 
 The helper's LaunchAgent fixes `MEIVA_PERMISSIONS_HELPER_ROOT_SEED` to this home's
 seed. After helper restart, a valid seed may resume an unexpectedly lost root.
 Root's singleton flock and retained service custody independently refuse a
 competing or uncertain generation. A held foreign lock means conflict: no
 foreign PID is signalled, and there is no force override for that uncertainty.
+
+The keeper records the identity (pid, start time, executable) of the root it spawns in
+`root-child.json`. After a helper restart, a live lock holder that matches that record (same uid,
+the recorded root or its descendant) is re-adopted idempotently on startup, `root_seed`,
+`root_status` and `root_stop`, instead of being treated as foreign; an adopted root is watched by
+identity because it is no longer the helper's child. `root_*` calls are answered on their own
+connection thread, so a long desktop-automation call never delays `root_status`.
 
 `root_stop` first persists a private `root-stopped` intent, then sends TERM to its
 owned root. The marker survives helper restart; explicit `root_seed` may clear it

@@ -50,7 +50,6 @@ _DISK_CONSUMERS = (
     ("ui/web/package.json", "src/lib/transport/frontend-bind.test.ts"),
     ("ui/app/app-ui/", "src/app/app-ui-locale.test.ts"),
     ("tests/fixtures/events/", "src/lib/contracts/event-fixtures.test.ts"),
-    ("services/entrypoints/gate/static/login.html", "src/lib/transport/gate-login.test.ts"),
 )
 _RSC_MARKERS = ("next/navigation", "next/headers", '"use client"', "'use client'")
 # meiva:note

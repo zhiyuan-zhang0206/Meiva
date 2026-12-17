@@ -1,4 +1,3 @@
-import ast
 from pathlib import Path
 from typing import Any
 
@@ -162,25 +161,6 @@ def test_context_notes_skips_the_stores_that_are_off(
     )
     built = [note.build(ctx) for _plugin, note in _registry(memory_plugin).context_notes()]
     assert built == [None, None, None]
-
-
-def test_indexer_is_declared_by_the_plugin_not_the_core_roster() -> None:
-    from pathlib import Path as _Path
-
-    from meiva_builtins.plugins.meiva_memory.services import services
-    from services.supervision.roster import composition
-
-    assert [s.session for s in services(home=meiva_home(), endpoints=_table())] == [
-        "memory-indexer"
-    ]
-    assert "memory-indexer" in [s.session for s in composition.build_services(home=meiva_home())]
-    core_source = _Path(composition.__file__).read_text(encoding="utf-8")
-    literals = {
-        node.value
-        for node in ast.walk(ast.parse(core_source))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-    }
-    assert "memory-indexer" not in literals
 
 
 def test_per_agent_framing_names_its_index_and_inheritance_file(tmp_path: Path) -> None:

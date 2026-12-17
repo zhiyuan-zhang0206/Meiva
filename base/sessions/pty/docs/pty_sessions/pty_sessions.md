@@ -125,7 +125,7 @@ untouched for operator inspection.
 `base/sessions/backend.PtySessionBackend` (`get_shell_backend(home=...)` on POSIX).
 Above it: `meiva.shell.sessions`, the gateway ScheduleManager, the
 `ops.cluster_status`
-capture/kill, the worktree-removal guard (`base/deploy/git/worktree_guard.py`,
+capture/kill, the worktree-removal guard (`base/toolchain/git/worktree_guard.py`,
 read-only: it never creates a home). Every creation path crosses the same
 allocation lock.
 

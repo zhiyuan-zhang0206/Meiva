@@ -1,2 +1,0 @@
-[uses]
-"test_editable_install.py" = ["_guard_probe_child.py"]

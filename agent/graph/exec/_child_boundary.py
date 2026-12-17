@@ -16,8 +16,8 @@ from pathlib import Path
 from agent.execution.parent_facts import ParentFacts as ParentFacts
 from agent.execution.protocol import ResultPayload
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
-from base.sessions.exec_host.child_environment import ChildExecution, build_child_environment
 
+from ._child_environment import ChildExecution, build_child_environment
 from ._result import (
     ExecChildError,
     ExecCrashed,

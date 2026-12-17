@@ -10,7 +10,7 @@ import argparse
 
 
 def _h_firewall_status(args: argparse.Namespace) -> int:
-    from cli.commands.converge.firewall_command import cmd_firewall_status
+    from cli.commands.firewall.firewall_command import cmd_firewall_status
     from cli.database.runtime import runtime_of
 
     runtime = runtime_of(args)
@@ -23,7 +23,7 @@ def _h_firewall_status(args: argparse.Namespace) -> int:
 
 
 def _h_firewall_sync(args: argparse.Namespace) -> int:
-    from cli.commands.converge.firewall_command import cmd_firewall_sync
+    from cli.commands.firewall.firewall_command import cmd_firewall_sync
     from cli.database.runtime import runtime_of
 
     runtime = runtime_of(args)

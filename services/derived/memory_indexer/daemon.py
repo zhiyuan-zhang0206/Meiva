@@ -56,7 +56,7 @@ def memory_root(*, roles: MachineRoles, home: Path) -> Path:
     return gateway_memory_dir(roles=roles, home=home)
 
 
-def _endpoint(config: ConfigBoot, *, runtime: Path) -> ServiceEndpoint:
+def service_endpoint(config: ConfigBoot, *, runtime: Path) -> ServiceEndpoint:
     runtime.mkdir(parents=True, exist_ok=True)
     return ServiceEndpoints.from_boot(config, runtime=runtime).of("memory_indexer")
 
@@ -99,15 +99,15 @@ def dirty_paths(
 
 
 def _pidfile(config: ConfigBoot, *, runtime: Path) -> Path:
-    return _endpoint(config, runtime=runtime).pidfile
+    return service_endpoint(config, runtime=runtime).pidfile
 
 
 def _is_running(config: ConfigBoot, *, runtime: Path) -> bool:
-    return _endpoint_running(_endpoint(config, runtime=runtime))
+    return _endpoint_running(service_endpoint(config, runtime=runtime))
 
 
 def write_pidfile(config: ConfigBoot, *, runtime: Path) -> None:
-    _claim_pidfile(_endpoint(config, runtime=runtime))
+    _claim_pidfile(service_endpoint(config, runtime=runtime))
 
 
 def _claim_pidfile(endpoint: ServiceEndpoint) -> None:
@@ -635,14 +635,14 @@ def _main_explicit(launch: ExplicitLaunch) -> None:
     _hard_exit(code)
 
 
-def _main_configured() -> None:
+def _main_configured(new_boot: Callable[[], ConfigBoot]) -> None:
     """Log init + install the graceful-stop signal + run asyncio.
 
     Does not call `assert_schema_current` — memory_indexer does not
     read the main DB (only via the search backend); there is no main-DB
     schema-drift surface.
     """
-    config = ConfigBoot()
+    config = new_boot()
     config.boot()
     machine = ConfiguredMachineIdentity(config)
     process_home = meiva_home().resolve()
@@ -670,7 +670,7 @@ def _main_configured() -> None:
             image=image,
             home=process_home,
         )
-        endpoint = _endpoint(config, runtime=process_home / "run")
+        endpoint = service_endpoint(config, runtime=process_home / "run")
         code = _run_to_exit(
             launch_run=lambda: run(
                 inputs=MemoryIndexerInputs.from_boot(config),
@@ -695,7 +695,9 @@ def _main_configured() -> None:
     _hard_exit(code)
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def main(
+    argv: Sequence[str] | None = None, *, new_boot: Callable[[], ConfigBoot] = ConfigBoot
+) -> None:
     """Entry point. Any CLI flag selects the explicit launch (no `ConfigBoot`); no flags boots
     the configuration owner."""
     args = sys.argv[1:] if argv is None else list(argv)
@@ -704,7 +706,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             parse_explicit_launch(args, default_home=meiva_home().resolve(), environ=os.environ)
         )
     else:
-        _main_configured()
+        _main_configured(new_boot)
 
 
 if __name__ == "__main__":

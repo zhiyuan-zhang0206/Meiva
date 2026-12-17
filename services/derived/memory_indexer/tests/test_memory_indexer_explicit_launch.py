@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import subprocess
 import sys
@@ -17,15 +18,7 @@ from base.host.env import port_lease
 from services.derived.memory_indexer.cli import parse_explicit_launch
 
 _REPO = Path(__file__).resolve().parents[4]
-_NO_CONFIG_BOOT = (
-    "import sys\n"
-    "import base.config as c\n"
-    "def refuse(*_a, **_k):\n"
-    "    raise AssertionError('ConfigBoot must not be built in explicit launch')\n"
-    "c.ConfigBoot.__init__ = refuse\n"
-    "from services.derived.memory_indexer import daemon\n"
-    "daemon.main(sys.argv[1:])\n"
-)
+_CHILD = Path(__file__).with_name("explicit_launch_child.py")
 
 
 def test_defaults_derive_from_home(tmp_path: Path) -> None:
@@ -81,8 +74,7 @@ def test_explicit_launch_serves_healthz_without_config_boot(tmp_path: Path) -> N
     proc = subprocess.Popen(  # noqa: S603
         [
             sys.executable,
-            "-c",
-            _NO_CONFIG_BOOT,
+            str(_CHILD),
             "--home",
             str(tmp_path),
             "--health-port",
@@ -91,6 +83,7 @@ def test_explicit_launch_serves_healthz_without_config_boot(tmp_path: Path) -> N
             str(tmp_path / "memory"),
         ],
         cwd=_REPO,
+        env={**os.environ, "PYTHONPATH": str(_REPO)},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )

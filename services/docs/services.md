@@ -10,10 +10,10 @@ native ownership of the responding listener.
   heartbeat, schedule-manager, indexing, and backups.
 - [Agent-runner services](agent_runner_side/agent_runner_side.md) include agent-host,
   ops, browser, and local MCP services.
-- [Root deployment wiring](../supervision/meiva_root_glue/docs/meiva_root_glue.md) registers
+- Root deployment wiring registers
   the exact selected roster, service recovery, read-only diagnostics, and tree
   self-check.
-- [Protocol probes](../supervision/healthchecks/docs/healthchecks.md) return evidence;
+- Protocol probes return evidence;
   they have no spawn, session restart, or OS-job authority.
 
 Code lives in domain groups under `services/<group>/<service>/` (no `__init__.py` on a group): `supervision` (root supervisor, its wiring, protocol probes), `agent_runner` (agent host, ops server, pty sessions), `desktop` (browser, computer-use, permissions helper), `entrypoints` (Gate), `wake` (heartbeat, schedule manager), `derived` (memory index and search) and `backup` (scheduler, artifact handling, the dump itself). `external_bridge` and `pidfile.py` stay at the top. The capability split documented below cuts across these groups.

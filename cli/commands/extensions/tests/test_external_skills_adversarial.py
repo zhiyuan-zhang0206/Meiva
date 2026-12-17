@@ -14,7 +14,9 @@ from base.cluster.machine import MachineIdentityReader
 from base.config import ConfigBoot
 from base.native_process.os_platform import file_lock
 from base.telemetry import EventPipeline
-from cli.commands.converge.tests.external_skills import (
+from cli.commands.extensions import external_skills as bridge
+from cli.commands.extensions.external_skill_host import filesystem as bridge_fs
+from cli.commands.extensions.tests.external_skills_fixture import (
     SKILL,
     client_home,
     read_ledger,
@@ -22,8 +24,6 @@ from cli.commands.converge.tests.external_skills import (
     skill_source,
     target_path,
 )
-from cli.commands.extensions import external_skills as bridge
-from cli.commands.extensions.external_skill_host import filesystem as bridge_fs
 from cli.commands.extensions.tests.support import killed_converge as killed
 from cli.database.tests.cli_tests import operator_pipeline as operator_pipeline
 from cli.database.tests.command_inputs import command_config_machine as command_config_machine

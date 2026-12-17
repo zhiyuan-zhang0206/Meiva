@@ -1,4 +1,5 @@
 exports = ["fake_provider.py"]
 
 [uses]
+"test_memory_indexer_explicit_launch.py" = ["explicit_launch_child.py"]
 "test_memory_indexer_import.py" = ["child_daemon_import.py"]

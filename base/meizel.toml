@@ -1,4 +1,4 @@
-exports = ["agents", "api_contracts", "clock", "cluster", "config", "daemon", "db", "deploy", "events", "host", "lm", "log", "native_process", "packages", "paths", "sessions", "telemetry", "tests"]
+exports = ["agents", "api_contracts", "clock", "cluster", "config", "daemon", "db", "events", "host", "lm", "log", "native_process", "packages", "paths", "sessions", "telemetry", "tests", "toolchain"]
 
 [uses]
 "agents" = ["api_contracts", "clock", "cluster", "config", "db", "events", "host", "lm", "log", "native_process", "packages", "paths", "telemetry"]
@@ -8,7 +8,6 @@ exports = ["agents", "api_contracts", "clock", "cluster", "config", "daemon", "d
 "config" = ["api_contracts", "host", "log", "native_process", "paths"]
 "daemon" = ["agents", "clock", "cluster", "config", "db", "host", "log", "native_process", "paths", "telemetry"]
 "db" = ["host"]
-"deploy" = ["clock", "cluster", "host", "log", "native_process", "paths", "sessions"]
 "events" = ["api_contracts", "clock", "config", "host", "log"]
 "host" = ["log", "native_process", "paths"]
 "lm" = ["api_contracts", "clock", "config", "host", "log", "native_process", "paths", "telemetry"]
@@ -19,6 +18,7 @@ exports = ["agents", "api_contracts", "clock", "cluster", "config", "daemon", "d
 "sessions" = ["clock", "config", "host", "log", "native_process", "paths"]
 "telemetry" = ["api_contracts", "clock", "cluster", "config", "events", "host", "log", "native_process", "paths"]
 "tests" = ["agents", "clock", "cluster", "config", "daemon", "events", "host", "lm", "log", "native_process", "packages", "paths", "sessions", "telemetry"]
+"toolchain" = ["clock", "cluster", "daemon", "host", "native_process", "paths", "sessions", "telemetry"]
 
 [purity]
 "__init__.py" = "strict"

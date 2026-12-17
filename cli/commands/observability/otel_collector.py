@@ -29,23 +29,21 @@ from typing import assert_never
 import psutil
 
 from base.clock import Timers
-from base.cluster.listener_plan import TcpBind
 from base.cluster.machine import MachineIdentityReader, MachineRoles
 from base.cluster.port_preflight import (
     ListenerDiscoveryError,
-    resolve_tcp_bind,
     strict_listeners_on,
 )
-from base.deploy.release.collector import artifact as collector_artifact
-from base.deploy.release.collector import plan as collector_plan
 from base.host.atomic_io import write_bytes_atomic
 from base.host.net.ports import SYSTEM_URL_OPENER, StreamingUrlOpener
 from base.paths import otel_collector_active_config, otel_collector_config, otel_collector_dir
 from base.paths.scratch import ScratchSpace
 from base.telemetry.observability import collector_allowed_for_home, endpoint_override_is_explicit
 from base.telemetry.station_endpoint import validated_observability_base
-from cli.commands.converge.rendered_file import warn_sealed_inputs, write_rendered_guarded
-from cli.commands.converge.spec import ConvergeCtx
+from base.toolchain.collector import artifact as collector_artifact
+from base.toolchain.collector import plan as collector_plan
+from cli.commands.host_render.rendered_file import warn_sealed_inputs, write_rendered_guarded
+from cli.commands.host_render.spec import ConvergeCtx
 from cli.commands.observability.inputs import CollectorSettings, collector_settings_from_boot
 from cli.commands.observability.plans.authority import host_port
 from cli.commands.observability.plans.collector.exporters import (
@@ -75,7 +73,6 @@ from cli.commands.observability.plans.collector.render import (
 from cli.commands.observability.plans.collector.text import yaml_quote
 from cli.commands.observability.plans.observability_config import ObservabilityConfig
 from cli.commands.observability.url_split import split_url
-from services.supervision.roster.service_spec import ServiceSpec
 
 
 def _config_template(repo: Path) -> str:
@@ -287,23 +284,6 @@ def _harness_port_problem(home: Path, obs: ObservabilityConfig) -> str | None:
     return f"port {port} is unavailable: {failure}"
 
 
-def _planned_harness_port_problem(port: int, services: tuple[ServiceSpec, ...]) -> str | None:
-    harness = TcpBind("127.0.0.1", port)
-    for service in services:
-        binds = service.listen_binds
-        if binds is None or service.session == "otel-collector":
-            continue
-        try:
-            for bind in binds():
-                if bind.port == port and harness.overlaps(resolve_tcp_bind(bind)):
-                    return (
-                        f"port {port} conflicts with selected service {service.session} at {bind}"
-                    )
-        except (OSError, RuntimeError, ValueError):
-            return f"cannot resolve listeners for selected service {service.session}"
-    return None
-
-
 # meiva:note
 # Idempotent install: the pinned binary present and the config regenerated.
 #
@@ -325,7 +305,6 @@ def ensure_otel_collector(
     tag: str | None,
     platform_label: str,
     scratch: ScratchSpace,
-    planned_services: tuple[ServiceSpec, ...] = (),
 ) -> None:
     dest_dir = otel_collector_dir(meiva_home)
     marker = dest_dir / collector_plan.VERSION_MARKER
@@ -340,9 +319,7 @@ def ensure_otel_collector(
         print(plan.warning(), file=sys.stderr)
         return
     obs = settings.observability
-    harness_problem = _planned_harness_port_problem(
-        obs.harness_otlp_port, planned_services
-    ) or _harness_port_problem(meiva_home, obs)
+    harness_problem = _harness_port_problem(meiva_home, obs)
     dest_dir.mkdir(parents=True, exist_ok=True)
     version = collector_plan.OTELCOL_CONTRIB_VERSION
     match plan:
@@ -421,7 +398,6 @@ def ensure_otel_collector_step(ctx: ConvergeCtx) -> None:
         tag=collector_plan.platform_tag_for(platform.system, platform.machine),
         platform_label=f"{platform.system} {platform.machine}",
         scratch=ctx.scratch,
-        planned_services=ctx.planned_services,
     )
 
 

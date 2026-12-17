@@ -11,5 +11,5 @@ terminal ownership conflict. Unreadable native evidence is unavailable, rather
 than proof that the port is free. Interactive tabs and persistent browser state
 are governed by the explicit cluster lifecycle operation, not diagnostic failure.
 
-[Browser readiness](../../../supervision/healthchecks/docs/probe-contract/browser-two-questions.md)
+Browser readiness
 requires protocol evidence and the same native ownership boundary.
