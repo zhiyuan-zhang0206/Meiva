@@ -91,27 +91,30 @@ this is pending, the host keeps the session out of the idle TTL
 
 ## Outliving a host turn
 
-An agent-host turn opens a Claude session, runs one turn and closes it, and `close()` stops every
-task above. A turn that completes with `background_work()` still non-empty therefore keeps its session
-open instead (`HostClaudeResident` in
-`services/agent_runner/agent_host/invocation/provider/claude_resident.py`, owned by the agent's
-`HostClaudeResidents` in `external/host_claude_resident.py`):
+Every host turn of a Claude agent runs in the agent's one resident CLI (`HostClaudeResident` in
+`services/agent_runner/agent_host/invocation/provider/claude_resident.py`, owned by
+`HostClaudeResidents` in `external/host_claude_resident.py`). The turn settles and the process stays,
+so the work above keeps running and its reports arrive in the same process:
 
-- **Reports.** The CLI's own turn over a finished task (above) is answered inside the process and
-  nobody else saw it. Its text is written to the agent's inbox as a `system` chat input that says
-  what the session already answered, so the agent's next foreground turn tells the user what matters.
-  A notification the CLI did not answer is not written: only a turn the CLI completed is. The
-  operation key is the session id, the record offset and a digest of the text, so a retried write is
-  a duplicate, not a second input.
-- **Inputs meanwhile.** A foreground input for the same agent generation and session is delivered to
-  the kept process, after any turn the CLI is running by itself, and proved from the record floor
-  captured before the delivery, like any other host turn. When the kept process cannot take it, it is
-  closed and the input starts a fresh process on the same session.
-- **End.** The session closes when the CLI reports no background work and no turn is open, after
-  `RESIDENT_MAX_SECONDS` (6 h), when the agent stops being writable here or changes generation, and when
-  the host retires or closes the agent. While it is open its items are the agent's schedule work.
-  Closing it while the CLI still reports background work (a host restart or deploy, the 6 h limit, a
-  new session, or a CLI that died) stops that work, so the agent gets a `system` input listing what was
-  stopped: nothing else would ever report back from it, and an idle agent would wait for it forever.
-- **Limit.** Host SDK tools are registered per turn for the turn's running claim, so background work
-  that outlives its turn cannot call `meiva.*`; it can still use the CLI's own tools and files.
+- **Reports.** The CLI's own turn over a finished task or a fired timer (above) is answered inside the
+  process and nobody else saw it. Its text is written to the agent's inbox as a `system` chat input
+  that says what the session already answered, so the agent's next foreground turn tells the user
+  what matters. A notification the CLI did not answer is not written: only a turn the CLI completed
+  is. The operation key is the session id, the record offset and a digest of the text, so a retried
+  write is a duplicate, not a second input.
+- **Inputs.** A foreground input for the same agent generation, session and CLI shape is delivered to
+  the resident, after any turn the CLI is running by itself, and proved from the record floor
+  captured before the delivery, like any other host turn. A resident that cannot take it is closed
+  and the input starts a fresh process on the same session.
+- **End.** The policy and causes are in [background work](../../docs/background-work.md#when-a-cli-process-is-closed).
+  A CLI that dies ends its resident at once, so its work stops counting as the agent's schedule
+  work and the next input resumes the record in a fresh CLI. Closing a resident while the CLI still
+  reports background work (a host restart or deploy, a configuration change, an operator stop, the
+  size bound, or a CLI that died) stops that work, so the agent gets a `system` input listing what
+  was stopped: nothing else would ever report back from it, and an idle agent would wait for it
+  forever.
+- **SDK.** The resident holds one `ProcessSDKRegistration` (`provider/sdk_tools.py`) for its CLI: the
+  first input registers the CLI process for the agent and generation, later inputs renew their
+  grants, and every close path closes it, a dead CLI included. Background work and the CLI's own
+  turns therefore call `meiva.*` for as long as the CLI lives. A change of the CLI shape, `sdk_disable`
+  included, closes the resident and the next input opens a new one.

@@ -744,6 +744,36 @@ root = "base/lm/harness/session/transcript/tests"
 root = "base/lm/harness/tests"
 
 [[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/alibaba/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/anthropic/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/deepseek/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/google/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/moonshot/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/openai/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/typesafe/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/xiaomi/tests"
+
+[[tool.pyright.executionEnvironments]]
+root = "base/lm/providers/zhipu/tests"
+
+[[tool.pyright.executionEnvironments]]
 root = "base/lm/tests"
 
 [[tool.pyright.executionEnvironments]]
@@ -1245,42 +1275,42 @@ reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/lm_alibaba"
+root = "base/lm/providers/alibaba"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/lm_anthropic"
+root = "base/lm/providers/anthropic"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/lm_deepseek"
+root = "base/lm/providers/deepseek"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/lm_google"
+root = "base/lm/providers/google"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/lm_moonshot"
+root = "base/lm/providers/moonshot"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/lm_openai"
+root = "base/lm/providers/openai"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/lm_xiaomi"
+root = "base/lm/providers/xiaomi"
 reportAny = "error"
 reportExplicitAny = "error"
 
 [[tool.pyright.executionEnvironments]]
-root = "meiva_builtins/plugins/lm_zhipu"
+root = "base/lm/providers/zhipu"
 reportAny = "error"
 reportExplicitAny = "error"
 

@@ -8,7 +8,7 @@ import pytest
 
 from base import config
 from base.config.service_read import ConfigAuthority
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.config_registration import plugin_bootstrap_config
 from base.paths import meiva_home
 

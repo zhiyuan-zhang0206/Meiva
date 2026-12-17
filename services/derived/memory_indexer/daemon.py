@@ -20,10 +20,10 @@ from base.daemon.endpoints import ServiceEndpoint
 from base.daemon.health import Liveness, start_health_server, stop_health_server
 from base.daemon.shutdown import run_until_shutdown
 from base.host.exit_codes import hard_exit as _hard_exit
+from base.lm.providers.registry import build_model_catalog
 from base.log import prepare_process_logging
 from base.log.process import start_process_logging
 from base.native_process.loaded_commit import LoadedCommit
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 from services.derived.memory_indexer import config as indexer_config
 from services.derived.memory_indexer.backends.base import MemorySearchBackend, content_hash

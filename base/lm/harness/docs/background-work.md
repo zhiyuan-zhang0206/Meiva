@@ -16,15 +16,20 @@ of a turn does not touch background work, but it does end the foreground command
 
 ## When a CLI process is closed
 
+A Claude Code agent's CLI is its resident (`HostClaudeResident`), kept across turns;
+`HostClaudeResidents` in `services/agent_runner/agent_host/invocation/external/host_claude_resident.py`
+closes it, with the selection in `external/resident_policy.py`. Codex and Antigravity turns follow
+their own owner paths ([owner turn](owner-turn.md)).
+
 | Cause | Code |
 |---|---|
-| Idle TTL (`MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS`, 14,400 s) | `evict_runtimes` in `services/agent_runner/agent_host/runtime.py`, checked on the dispatcher’s periodic scan and before a cached runtime is reused |
-| LRU bound (`MEIVA_HOST_AGENT_CACHE_SIZE`, 32) | same function |
-| Config change rebuilds the runtime | `cached_runtime` retires the old one |
-| Terminate, restart, crash, cancelled turn | `AgentHost.drop_agent` |
-| Host shutdown | `AgentHost._close_runtimes` |
-| A turn faults or the stream ends | `HarnessBridge._retire` |
-| Harness switch | a new runtime is built for the new harness; the old record stays on disk |
+| Idle TTL (`EXTERNAL_IDLE_TTL_SECONDS`, 14,400 s), skipped while the CLI holds work | `evictions`, run by `HostClaudeResidents.sweep` on the host's periodic resident monitor and after a resident opens |
+| Size bound (`RESIDENT_LIMIT`, 32): idle residents first, those holding work last | same function |
+| The CLI shape changes (configuration, model, tools, harness switch) | `HostClaudeResidents.run` retires a resident whose identity differs; a runtime override retires the agent first |
+| The agent is no longer writable here at the resident's generation (transfer, freeze) | `HostClaudeResidents.quiesce` |
+| A turn is cancelled (operator stop, host shutdown) or ends other than completed | `HostClaudeResidents.run` |
+| The CLI dies | the resident's reader ends on the stream's end; the next input opens a fresh CLI with `--resume` |
+| Host shutdown | `HostClaudeResidents.close` from the adapter's `resident_scope` |
 
 Every close ends in `HarnessSessions._close` → `HarnessBridge.close`. The adapter reads
 its CLI's stream in its own read loop for as long as the session lives, idle or not; what

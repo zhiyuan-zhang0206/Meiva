@@ -33,7 +33,7 @@ def _catalog_cluster_projection() -> Iterator[None]:
     neither configuration nor a model catalog keep their settings-free boot.
     """
     config = sys.modules.get("base.config")
-    if config is None and "base.packages.plugin_providers" not in sys.modules:
+    if config is None and "base.lm.providers.registry" not in sys.modules:
         yield
         return
     if config is None:

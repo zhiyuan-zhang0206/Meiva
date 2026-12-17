@@ -25,12 +25,11 @@ One of the two without the other is recorded at the site; neither earns a lock.
 Locking every loader was refused: it would serialize plugin loading for a race no
 caller can currently cause.
 
-## The four sites
+## The three sites
 
 | Site | Concurrent entry | Module with a sibling-reference model | Conclusion |
 |---|---|---|---|
 | `base/packages/plugins/loading/plugin_loader.py:64` `load_plugin_module` | none in tree: SDK load, agent-host boot, CLI catalog — all once per process, on the process's own thread | no: repo plugin faces declare none (state models live in the `_state` sibling, imported by importlib under its own lock) | only (2) could hold later; no lock |
-| `base/packages/plugin_providers.py:22` `_load_one` | none in tree: catalog built once per process, request paths read `app.state.catalog` | no: no `provider.py` declares a model; they return `PluginContributions` | only (2) could hold later; no lock |
 | `services/supervision/roster/plugin_services.py:104` `load_plugin_module` | none in tree: `build_services` at root wiring and in single-threaded CLI commands | no: `services.py` declares `ServiceSpec` dataclasses | neither today; the name cannot vary, so a lock is the shape if (1) ever holds |
 | `base/packages/dashboard_supply.py:100` `_import_plugin_metrics` | none in tree: the supplier runs in the CLI render / converge process only | no: `metrics.py` declares `MetricSpec` values | neither today; a server-side supplier would need the lock |
 
@@ -48,11 +47,6 @@ caller can currently cause.
   that a new entry could cause, the second either binds a second module object (both passed the
   in-place check before either registered) or re-executes the registered one from two threads;
   serializing the new caller, not this loader, is the fix either way.
-- **`_load_one`** — reached from `base/packages/plugin_providers.py:77`
-  `build_model_catalog`, called by `meiva/boot.py:484` (`_load_inputs`, the SDK load),
-  `services/agent_runner/agent_host/lifecycle/configuration.py:113` (host boot) and
-  `gateway/app.py:703` / `:740` (app construction; `load_model_catalog` runs the build
-  once, then requests read `request.app.state.catalog`).
 - **`load_plugin_module` (roster)** — reached from
   `services/supervision/roster/composition.py:470` inside `build_services`, whose callers are
   `services/supervision/meiva_root_glue/glue.py:375` (root wiring, once at boot),
@@ -72,7 +66,7 @@ caller can currently cause.
 Across the repository, 47 modules declare a Pydantic model whose annotation names a
 class of the same module — the deferred-rebuild shape — and the two plugin
 `default_config.py` faces among them are the ones #8164 fixed. None is a module any
-of these four loaders executes. The plugin state models are the nearest case and are
+of these three loaders executes. The plugin state models are the nearest case and are
 out of reach twice over: they live in a `_state` sibling that `importlib` imports
 under its own per-name lock, and their annotations name imported types
 (`AnyMessage`, `add_messages`), not siblings.

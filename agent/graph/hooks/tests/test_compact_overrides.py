@@ -10,7 +10,7 @@ from agent.state import AgentState, CompactState
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home
 

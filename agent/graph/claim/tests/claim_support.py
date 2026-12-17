@@ -29,8 +29,8 @@ from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.lm.providers.registry import build_model_catalog
 from base.packages.composer_commands import CommandCatalog
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY, ExtensionRegistry
 from base.paths import meiva_home, resolve_meiva_home
 

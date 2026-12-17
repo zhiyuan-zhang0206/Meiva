@@ -160,7 +160,7 @@ def _source(*, periods: str = "", flat: tuple[str, str, str] = ("1.0", "0.1", "3
 
 def _repo(tmp_path: Path, *, source: str, models: dict[str, Any]) -> tuple[Path, Path]:
     root = tmp_path / "repo"
-    provider = root / "meiva_builtins/plugins/lm_fixture/provider.py"
+    provider = root / "base/lm/providers/fixture/provider.py"
     provider.parent.mkdir(parents=True)
     provider.write_text(source, encoding="utf-8")
     archive = root / "base/lm/pricing/pricing_catalog_archive.json"
@@ -305,7 +305,7 @@ def test_a_model_without_an_archive_entry_is_drift(tmp_path: Path) -> None:
     root, archive = _repo(tmp_path, source=_source(), models={})
 
     assert lattice_drift(archive, root).drifted == (
-        "meiva_builtins/plugins/lm_fixture/provider.py: fixture-chat has no archive entry",
+        "base/lm/providers/fixture/provider.py: fixture-chat has no archive entry",
     )
 
 

@@ -19,8 +19,8 @@ from base.events.live.bus import EventBus
 from base.events.live.publisher import AgentEventPublisher
 from base.events.live.tests.live_capture import idle_publisher
 from base.host.env.agent_slices import AgentSlices
+from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home, resolve_meiva_home
 from base.toolchain import editable_install
 

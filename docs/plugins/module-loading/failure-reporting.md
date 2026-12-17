@@ -18,8 +18,7 @@ disabled. `KeyboardInterrupt` / `SystemExit` still propagate — cancellation is
 not a plugin failure.
 
 The same containment applies at other plugin load sites, each
-reporting through one reporter: a plugin's `provider.py`
-(`base/packages/plugin_providers.py`), `services.py` (`services/supervision/roster/spec.py`), `setup.py`
+reporting through one reporter: `services.py` (`services/supervision/roster/spec.py`), `setup.py`
 (`cli/commands/extensions/_plugin_scaffold.py`), a built-in plugin's `metrics.py`
 (`base/packages/dashboard_supply.py`). The config face `default_config.py` is read by two more processes through
 `base/packages/plugins/config_face.py` (never importing `plugin.py`): `meiva plugins update`

@@ -25,7 +25,7 @@ from base.lm.catalog.decide.types import (
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.decision.call import decide
 from base.lm.factory import build_chat_model, validate_model_config
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home
 

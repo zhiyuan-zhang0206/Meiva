@@ -16,7 +16,7 @@ from base.api_contracts.question import QuestionType, TextQuestion
 from base.config.tests.configuration import defaults
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.paths import meiva_home
 

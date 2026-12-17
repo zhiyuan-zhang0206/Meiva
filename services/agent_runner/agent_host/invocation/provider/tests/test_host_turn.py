@@ -3,8 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from collections.abc import Generator
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,12 +19,16 @@ from base.lm.harness.claude.transcript.output_evidence import (
 )
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.delivery import HarnessInput
-from base.lm.harness.session import BackgroundWorkReporting
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from services.agent_runner.agent_host.invocation.provider.claude_record import (
     prove_host_turn,
     read_claude_input_timestamp,
     read_host_reply,
+)
+from services.agent_runner.agent_host.invocation.provider.claude_resident import (
+    BackgroundReport,
+    HostClaudeResident,
+    claude_resident,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
@@ -51,18 +54,50 @@ def config(tmp_path: Path) -> HostHarnessConfig:
     return HostHarnessConfig(Harness.CLAUDE_CODE, workspace, {"HOME": str(root)}, stub, home)
 
 
+async def _drop(_report: BackgroundReport) -> None:
+    return None
+
+
+def _kept(_resident: HostClaudeResident) -> None:
+    return None
+
+
 async def _run(
     cfg: HostHarnessConfig,
     key: str,
     content: str,
     resume: str | None = None,
+    *,
+    steering: ProviderChatSteering | None = None,
 ) -> HostHarnessOutcome:
-    return await run_host_turn(
+    """One turn in a resident CLI opened for it and closed after it, as across a host restart."""
+    resident = claude_resident(
         cfg,
-        HarnessInput.of(key, content),
-        resume=resume,
-        clock=system_clock(),
+        system_clock(),
+        key,
+        resume,
+        generation=0,
+        identity=None,
+        live_reply=False,
+        report=_drop,
+        ended=_kept,
     )
+    if isinstance(resident, HostHarnessOutcome):
+        return resident
+    async with asyncio.TaskGroup() as tasks:
+        failure = await resident.open(tasks)
+        if failure is not None:
+            _ = await resident.close()
+            return failure
+        try:
+            return await resident.turn(
+                HarnessInput.of(key, content),
+                tools=cfg.tools,
+                steering=steering,
+                observe_claude_rate_limit=cfg.observe_claude_rate_limit,
+            )
+        finally:
+            _ = await resident.close()
 
 
 def _launches(config: HostHarnessConfig) -> list[str]:
@@ -326,11 +361,10 @@ async def test_claude_owner_keeps_the_reader_for_the_steered_prompt(
 
     prompt = "fixture absorb next message" if absorb else "fixture defer next message"
     async with asyncio.timeout(5):
-        outcome = await run_host_turn(
+        outcome = await _run(
             config,
-            HarnessInput.of("opening", prompt),
-            resume=None,
-            clock=system_clock(),
+            "opening",
+            prompt,
             steering=ProviderChatSteering(
                 asyncio.Event(), prepare, acknowledgements.append, rejected.append
             ),
@@ -359,28 +393,9 @@ async def test_claude_owner_keeps_the_reader_for_the_steered_prompt(
     assert len(_launches(config)) == 1
 
 
-async def test_run_host_turn_exposes_active_session_for_background_work(
-    config: HostHarnessConfig,
-) -> None:
-    seen: list[BackgroundWorkReporting] = []
-    exited = False
-
-    @contextmanager
-    def track(session: BackgroundWorkReporting) -> Generator[None]:
-        nonlocal exited
-        seen.append(session)
-        try:
-            yield
-        finally:
-            exited = True
-
-    outcome = await run_host_turn(
-        config,
-        HarnessInput.of("track-bg", "hello"),
-        resume=None,
-        clock=system_clock(),
-        on_session=track,
-    )
-    assert outcome.status == "completed"
-    assert len(seen) == 1
-    assert exited is True
+async def test_a_claude_turn_has_no_process_of_its_own(config: HostHarnessConfig) -> None:
+    with pytest.raises(ValueError, match="resident CLI"):
+        _ = await run_host_turn(
+            config, HarnessInput.of("per-turn", "hello"), resume=None, clock=system_clock()
+        )
+    assert not (config.provider_home / "launches").exists()
