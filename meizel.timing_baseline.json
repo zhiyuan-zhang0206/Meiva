@@ -7,26 +7,6 @@
       "comparison": "time.monotonic() - started < N"
     },
     {
-      "path": "agent/tests/impersonation/external/test_external_close.py",
-      "function": "test_close_waits_for_a_dequeued_otlp_record_before_force_flush",
-      "comparison": "time.monotonic() - started >= N"
-    },
-    {
-      "path": "base/agents/impersonation/tests/test_host_transport.py",
-      "function": "test_live_submit_bounds_a_silent_server",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "base/agents/impersonation/tests/test_host_transport.py",
-      "function": "test_live_submit_does_not_mistake_a_server_request_for_its_reply",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "base/agents/inbox/tests/test_wake_publish.py",
-      "function": "test_wake_published_before_subscribe_is_not_replayed",
-      "comparison": "elapsed >= N"
-    },
-    {
       "path": "base/agents/sdk/tests/test_policy_owner.py",
       "function": "test_stop_retains_late_failure_and_actual_worker",
       "comparison": "time.monotonic() - started < N"
@@ -55,46 +35,6 @@
       "path": "base/clock/tests/test_timers.py",
       "function": "test_the_clock_awaits_through_its_timers_without_waiting",
       "comparison": "time.monotonic() - real_start < N"
-    },
-    {
-      "path": "base/db/tests/test_restore_budget.py",
-      "function": "test_the_budget_ends_a_restore_stuck_on_a_locked_table",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "base/db/tests/test_restore_budget.py",
-      "function": "test_the_client_deadline_abandons_a_restore_that_is_never_answered",
-      "comparison": "elapsed < N"
-    },
-    {
-      "path": "base/db/tests/test_restore_budget.py",
-      "function": "test_the_client_deadline_cuts_a_backend_that_never_answers",
-      "comparison": "elapsed < _DEADLINE_S + N"
-    },
-    {
-      "path": "base/db/tests/test_restore_budget.py",
-      "function": "test_the_client_deadline_cuts_a_backend_that_never_answers",
-      "comparison": "elapsed >= _DEADLINE_S * N"
-    },
-    {
-      "path": "base/db/tests/test_restore_budget.py",
-      "function": "test_the_client_deadline_cuts_a_sync_backend_that_never_answers",
-      "comparison": "elapsed < _CUT_FAILED_S"
-    },
-    {
-      "path": "base/db/tests/test_restore_budget.py",
-      "function": "test_the_client_deadline_cuts_a_sync_backend_that_never_answers",
-      "comparison": "elapsed >= _DEADLINE_S * N"
-    },
-    {
-      "path": "base/db/tests/test_restore_budget.py",
-      "function": "test_the_transaction_budget_interrupts_a_stalled_commit",
-      "comparison": "spent < _HANG_GUARD_S"
-    },
-    {
-      "path": "base/db/tests/test_restore_budget.py",
-      "function": "test_the_transaction_budget_interrupts_a_stalled_commit",
-      "comparison": "time.monotonic() - started >= N"
     },
     {
       "path": "base/host/env/tests/test_port_lease.py",
@@ -172,26 +112,6 @@
       "comparison": "time.monotonic() - started >= N + N"
     },
     {
-      "path": "gateway/tests/routers/cluster_endpoints/test_roster_snapshots.py",
-      "function": "test_a_fresh_read_of_blackhole_hosts_is_bounded_by_one_dial_budget",
-      "comparison": "elapsed < N"
-    },
-    {
-      "path": "gateway/tests/routers/memory_search/test_event_loop_isolation.py",
-      "function": "test_congested_gate_fails_fast_with_503",
-      "comparison": "elapsed < N"
-    },
-    {
-      "path": "gateway/tests/routers/memory_search/test_event_loop_isolation.py",
-      "function": "test_slow_embed_does_not_block_healthz",
-      "comparison": "health_elapsed < N"
-    },
-    {
-      "path": "gateway/tests/routers/memory_search/test_search_budget.py",
-      "function": "test_the_caller_deadline_bounds_the_search_below_the_gateway_deadline",
-      "comparison": "elapsed < N"
-    },
-    {
       "path": "meiva/tests/namespaces/web/test_web.py",
       "function": "test_fetch_batch_runs_concurrently",
       "comparison": "time.monotonic() - started < N"
@@ -210,11 +130,6 @@
       "path": "scripts/tests/test_test_selector.py",
       "function": "test_real_repository_map_covers_the_tree_and_stays_fine_grained",
       "comparison": "elapsed < N"
-    },
-    {
-      "path": "services/agent_runner/pty_sessions/tests/test_close_all.py",
-      "function": "test_a_job_that_ignores_termination_is_killed_after_its_grace",
-      "comparison": "time.monotonic() - started < _STUBBORN_HANG_GUARD_S"
     },
     {
       "path": "services/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
@@ -262,34 +177,9 @@
       "comparison": "remaining > N"
     },
     {
-      "path": "services/supervision/meiva_root/tests/test_meiva_root_stop_window.py",
-      "function": "test_force_kills_without_waiting_the_declared_window",
-      "comparison": "monotonic() - began < N"
-    },
-    {
-      "path": "services/supervision/meiva_root/tests/test_meiva_root_stop_window.py",
-      "function": "test_window_expiry_kills_once_and_reports_it",
-      "comparison": "monotonic() - began >= N"
-    },
-    {
-      "path": "services/supervision/meiva_root_glue/tests/test_diagnostic_work_ownership.py",
-      "function": "test_stop_keeps_an_admitted_report_in_its_worker_without_waiting_for_it",
-      "comparison": "monotonic() - started < N"
-    },
-    {
-      "path": "services/supervision/roster/tests/test_service_graceful_stop.py",
-      "function": "test_graceful_signal_reaches_the_daemon_and_runs_its_cleanup",
-      "comparison": "elapsed < N"
-    },
-    {
       "path": "services/tests/test_daemon_shutdown_bound.py",
       "function": "wait_bounded_exit",
       "comparison": "elapsed < _EXIT_BOUND_S"
-    },
-    {
-      "path": "tests/integration/test_schedule_runner_cleanup.py",
-      "function": "test_stall_exit_bounds_failure_records",
-      "comparison": "N <= elapsed < N"
     }
   ]
 }

@@ -28,7 +28,6 @@ from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.config import ConfigBoot
-from base.deploy.release.editable_install import current_interpreter_source_root
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
@@ -43,6 +42,7 @@ from base.native_process.turn_identity import HostedServiceResources
 from base.packages.composer_commands import CommandCatalog
 from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
+from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills
 from services.agent_runner.agent_host.invocation.host_native import HostNativeTurn
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor

@@ -23,8 +23,6 @@ METRIC_DISPOSITION: dict[str, dict[str, Literal["counter", "histogram", "gauge"]
     "llm_usage": {"latency_ms": "histogram"},
     "memory_search_stats": {"last_save_seconds": "gauge", "rows": "gauge"},
     "retryable_scan": {"oldest_pending_age_seconds": "gauge", "skipped": "counter"},
-    "root_health_expected": {"expected_since_timestamp_seconds": "gauge"},
-    "root_health_tick": {"last_tick_timestamp_seconds": "gauge"},
     "schedule_manager_state": {
         "convergence_abandoned": "gauge",
         "process_lost": "gauge",
@@ -99,15 +97,6 @@ def select_metric_attributes(
         reason = attributes.get("reason")
         if isinstance(reason, str):
             return {"reason": reason}
-    if event_name in {"root_health_expected", "root_health_tick"}:
-        home_id = attributes.get("home_id")
-        if (
-            isinstance(home_id, str)
-            and len(home_id) == 64
-            and all(char in "0123456789abcdef" for char in home_id)
-        ):
-            return {"process": process, "home_id": home_id}
-        return {"process": process}
     return {}
 
 

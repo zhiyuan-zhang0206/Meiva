@@ -69,7 +69,7 @@ services and are never named there.
 
 The daily job manages the rotated files in the roots above. Diagnostic output
 from supervisor-owned units has a separate lifecycle under the root run
-directory. See [Diagnosing a unit exit](../../../../services/supervision/meiva_root/docs/meiva_root.md#diagnosing-a-unit-exit)
+directory. See Diagnosing a unit exit
 for its location and rotation policy.
 
 Converge registers one low-traffic daily job per machine. macOS launchd and

@@ -30,7 +30,6 @@ DECLARED: dict[str, frozenset[str]] = {
     "clock-shift.yml": frozenset({"schedule", "workflow_dispatch"}),
     "issue-router.yml": frozenset({"issues"}),
     "main-typecheck.yml": frozenset({"workflow_dispatch"}),
-    "native-root-lifetime-proof.yml": frozenset({"pull_request", "workflow_dispatch"}),
     "promote-release.yml": frozenset({"workflow_dispatch"}),
     "random-order.yml": frozenset({"schedule", "workflow_dispatch"}),
     "refresh-test-durations.yml": frozenset({"schedule", "workflow_dispatch"}),

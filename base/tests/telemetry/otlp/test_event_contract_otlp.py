@@ -60,14 +60,6 @@ def test_memory_search_stats_payload_and_metric_disposition() -> None:
     assert METRIC_DISPOSITION["memory_search_stats"]["last_save_seconds"] == "gauge"
 
 
-def test_root_health_tick_payload_and_metric_disposition() -> None:
-    from base.events.contract import payload_keys
-    from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION
-
-    assert payload_keys("root_health_tick") == ("home_id", "last_tick_timestamp_seconds")
-    assert METRIC_DISPOSITION["root_health_tick"]["last_tick_timestamp_seconds"] == "gauge"
-
-
 def test_state_alert_gauges_payload_and_metric_dispositions() -> None:
     from base.events.contract import payload_keys
     from base.telemetry.otlp.telemetry_otlp import METRIC_DISPOSITION

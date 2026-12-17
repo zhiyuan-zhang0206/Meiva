@@ -123,24 +123,6 @@ def check_source(_home: Path, source: Path) -> Detail:
     return {"commit": commit, "changed_files": []}
 
 
-def check_services(home: Path, _source: Path) -> Detail:
-    from services.supervision.roster.composition import build_services
-
-    specs = [spec for spec in build_services(home=home) if spec.session in SERVICES]
-    if frozenset(spec.session for spec in specs) != SERVICES:
-        raise RuntimeError("the checkout does not implement the verification service roster")
-    rows: dict[str, Detail] = {}
-    for spec in specs:
-        if spec.identity_probe is None:
-            raise RuntimeError(f"service {spec.session} has no identity probe")
-        probe = spec.identity_probe()
-        rows[spec.session] = {"verdict": probe.verdict.name, "detail": probe.detail}
-    down = sorted(name for name, row in rows.items() if row["verdict"] != "ALIVE")
-    if down:
-        raise RuntimeError(f"services not alive after a successful start: {down}\n{rows}")
-    return {"services": rows}
-
-
 def check_frontend(home: Path, _source: Path) -> Detail:
     url = f"http://127.0.0.1:{_ports(home)['app']}"
     response = httpx.get(url, timeout=10)
@@ -356,7 +338,6 @@ def check_helper_chain(home: Path, _source: Path) -> Detail:
 CHECKS: dict[str, Callable[[Path, Path], Detail]] = {
     "toolchain": check_toolchain,
     "source": check_source,
-    "services": check_services,
     "frontend": check_frontend,
     "cors": check_cors,
     "scripted_agent": check_scripted_agent,

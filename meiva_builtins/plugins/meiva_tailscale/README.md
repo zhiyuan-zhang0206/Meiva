@@ -6,8 +6,6 @@ Builtin keepalive plugin that declares and supervises the `tailscale` mesh VPN w
 
 - **Manifest**: `meiva-plugin.json` (API v2, `category: "builtin"`)
 - **Configuration**: `default_config.py` (`TailscaleConfig` under `[meiva_tailscale]` in `~/.meiva/config.toml`)
-- **Service Declaration**: `services.py` -> `service_declaration/declaration.py` (`services(*, home, endpoints)`)
-- **Watchdog Daemon**: `service_declaration/daemon.py` (`python -m meiva_builtins.plugins.meiva_tailscale.service_declaration.daemon`)
 
 ## Lifecycle & Safety Guarantees
 

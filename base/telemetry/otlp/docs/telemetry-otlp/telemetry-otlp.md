@@ -60,7 +60,7 @@ Enablement flags, endpoint defaults and the read topology have their own node:
   import only the OTel API value types (`LogRecord`, `Observation`, `Context`).
 - `base/config/domains/observability/settings.py` — the producer-local `telemetry_otlp_*`
   settings plus gateway-local backend URLs.
-- `base/deploy/release/collector/artifact.py` — pinned downloader for release prep and
+- `base/toolchain/collector/artifact.py` — pinned downloader for release prep and
   `cli/commands/observability/otel_collector.py` converge. Converge and
   `deploy/otel-collector/otel-collector.yaml` implement cluster filtering and
   the credential-free (peer, monitoring role) Postgres receiver. Root health: `services/supervision/roster/spec.py`

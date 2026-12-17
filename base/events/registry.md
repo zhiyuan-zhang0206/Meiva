@@ -152,7 +152,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `memory_search_stats` | memory search store rows + last save duration (absolute state, 60s sample) | noise | rows, last_save_seconds | — | events |
 | `memory_index_patrol` | memory indexer patrol pass — paths still behind, consecutive failures, over-limit flag | noise | pending_paths, consecutive_failures, over_limit, last_success_at | — | events |
 | `upload_delivery_held` | a delivered upload batch was held after a permanent copy failure or its last copy attempt; nothing retries it and the person has to upload again | anomaly | agent_id, batch_id, reason | — | events |
-| `gate_auth_probe_failed` | gate auth probe failed — carries the classification (auth/timeout/network/application) and exception shape | anomaly | category, exception_type, exception_value, status, latency_ms | — | events |
 | `chrome_page_ttl_renewed` | Chrome page TTL deadline renewed via the renew_page tool; attributes carry page_id, target_id, ttl_s, new_expires_at | observation | — | — | events |
 | `browser_mcp_exit` | a browser-mcp daemon generation ended; attributes carry reason (stopped | upstream_exited | probes_unanswered | call_timeout_unanswered | call_timeouts_repeated); stopped is a service stop or update, every other reason is an upstream death the root restarts | observation | — | — | events |
 | `memory_search_rerank` | memory-search rerank skipped candidate notes it could not read; they are ranked out of this search | anomaly | — | — | events |
@@ -164,7 +163,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `node_exit` | LangGraph node exited | noise | count, nodes | — | events |
 | `service_started` | gateway/daemon started | noise | name, pid | — | events |
 | `halt` | turn stopped (idle/compact/system) | noise | body | — | events |
-| `launch_failures` | this start could not read the launch-failure report, so the unlaunched sessions it recorded stay unreported to the rollout aftermath block | anomaly | — | — | events |
 | `claude_opening_input_record_confirmed` | a Claude opening input was confirmed by its newly appended transcript row before the live echo, with the wire UUID and time from the SDK query returning to the confirmation | observation | wire_id, submit_to_accept_ms | — | events |
 | `agy_acp_startup` | an Antigravity ACP process completed startup, with elapsed milliseconds for spawn, initialize, session/new or session/load, and session/set_model | observation | resumed, spawn_ms, initialize_ms, open_session_ms, set_model_ms, total_ms | — | events |
 | `agy_acp_attribution_degraded` | an Antigravity ACP prompt reached its attribution deadline after completion and settled with only attributed output | anomaly | turn_id, unresolved_rows, pending_frames | — | events |
@@ -218,7 +216,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `understanding_rebuild_failed` | an understanding rebuild failed on its last allowed attempt and was closed as failed | anomaly | agent_id, rebuild_id, attempts, error | — | events |
 | `understanding_leaf_out_of_order` | an understanding leaf landed before an already grouped one; the agent's upper levels need a manual build | anomaly | agent_id, job_id, span_end | — | events |
 | `loki_write_path_probe_failed` | Loki write-path probe failed | anomaly | consecutive_failures, reason | — | events |
-| `loki_write_path_probe_throttled` | Loki write-path probe persistently throttled | anomaly | consecutive_throttles, reason | — | events |
 | `event_log_drop` | event-pipeline row shed | anomaly | n, queue, last_dropped_at | — | events |
 | `otlp_backend_disabled` | OTLP backend disabled for this process (init failure / collector unreachable); retry scheduled | anomaly | reason, endpoint | — | events |
 | `otlp_backend_recovered` | OTLP backend brought up after a disabled episode (periodic retry) | observation | endpoint, disabled_s | — | events |
@@ -230,22 +227,6 @@ A telemetry or log event is stored in Loki (seven days) only; no event is kept i
 | `converge_file_preserved` | converge kept a locally modified destination instead of overwriting — the current content no longer matches the recorded render; repeats every converge until resolved | anomaly | path, key, surface | — | events |
 | `converge_sealed_input_changed` | a render wrote a file a live root has sealed as a unit input, so that unit can no longer be spawned until a new generation or an explicit re-admission (task #6403) | anomaly | writer, units, paths, liveness | — | events |
 | `converge_file_overwritten` | converge restored a repo-owned destination from its source — the current content no longer matched the recorded render, and this surface follows the checkout | anomaly | path, key, surface | — | events |
-| `root_restart_failed` | root unit replacement failed at its down|up half — explicit failure state recorded; intent stays running and the health monitor has a finite automatic restart budget (task #4872) | anomaly | unit, stage, detail | — | events |
-| `root_restart_cleared` | root unit replacement succeeded — the recorded failure state was cleared (task #4872) | noise | unit, failed_for_s | — | events |
-| `root_unit_stopped` | root unit generation exited inside its stop window — one INFO event per successful stop, carrying the measured graceful duration (task #5318) | noise | unit, generation, stopped_in_s | — | events |
-| `root_unit_stop_escalated` | root unit outlived its declared stop window and root killed its captured leader group with one SIGKILL (task #5318) | anomaly | unit, generation, pid, starttime, graceful_waited_s, reason | — | events |
-| `root_unit_stop_aborted` | root unit outlived its declared stop window and root refused to kill it because the leader identity was never captured or no longer matched (task #5318) | anomaly | unit, generation, pid, starttime, graceful_waited_s, reason | — | events |
-| `root_unit_failure_state` | root unit sits in an explicit failure state (intent running, and restart_failed, restart attempts exhausted) — emitted every health round while it holds (task #4872) | anomaly | unit, kind, detail, attempts, last_error | — | events |
-| `root_unit_breaker_open` | root unit spent its automatic restart budget on one continuous outage — the circuit breaker is open, so only the backoff ladder's capped cadence or a recovered database replaces it (task #5315) | anomaly | unit, attempts, detail | — | events |
-| `root_unit_operator_stop_unattended` | an explicit operator stop left a unit down past the alarm age — the stop is policy, but no owner came back for it (task #5611) | anomaly | unit, held_h, caller, stopped_at | — | events |
-| `root_unit_breaker_closed` | root unit's open circuit breaker closed again — a fresh ALIVE observation or an observed operator stop ended the outage (task #5315) | noise | unit, open_for_s, detail | — | events |
-| `root_unit_left_behind_reclaimed` | a unit's recorded previous process outlived the root that spawned it — this root stopped it before spawning its own replacement | anomaly | unit, pid | — | events |
-| `root_unit_not_revivable` | root health round observed a terminal probe verdict the unit cannot revive (unknown identity, inspection error, foreign listener) — emitted every round it is observed, WARNING | anomaly | unit, detail | — | events |
-| `permissions_helper_unhealthy` | permissions helper failed its healthcheck (ping plus launchd job classification) — one alert per episode, held until a ping-alive round | anomaly | — | — | events |
-| `root_health_expected` | root health observation rounds expected, including before the first sample | noise | home_id, expected_since_timestamp_seconds | — | events |
-| `root_diagnostic` | root diagnostic sampled a failing verdict (every sample while it persists, WARNING), reached no verdict -- ran out of its observation deadline or could not inspect at all (inconclusive / unavailable, INFO) -- or recovered (once, INFO); observation only, no recovery authority | anomaly | diagnostic, verdict, detail, consecutive_failures | — | events |
-| `root_health_tick` | root completed one service health and diagnostic observation round | noise | home_id, last_tick_timestamp_seconds | — | events |
-| `service_start_unready` | a non-critical service missed its readiness window at meiva start | anomaly | service | — | events |
 | `schedule_recovery_gated` | the serving-receipt gate has refused schedule relaunches for longer than the configured window — the published receipt does not name the live root (a helper-reseeded root publishes none); one event per episode | anomaly | held_for_s | — | events |
 | `schedule_launch_refused` | a schedule needed a (re)launch and was refused or did not take — once per schedule per gate episode, carrying the reason | anomaly | schedule_id, reason | — | events |
 | `schedule_process_lost` | a schedule's session disappeared, or its session is a shell whose runner process is gone, and the manager recorded the schedule as an error — the detection itself, emitted once per loss at the moment it is seen; if nothing restarts the schedule, `schedule_stalled` follows two hours later as the second stage of the same outage | anomaly | schedule_id, status | — | events |

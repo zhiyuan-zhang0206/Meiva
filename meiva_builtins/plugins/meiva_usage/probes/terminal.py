@@ -19,11 +19,11 @@ from typing import Literal
 
 from loguru import logger
 
-from base.deploy.progress_timeout import STOP_KILL_REAP_S
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
 from base.native_process.os_platform import LockTimeoutError, file_lock
 from base.sessions.posixproc import wait_for_process_group_exit
 from base.sessions.pty.screen import PtyScreen
+from base.toolchain.progress_timeout import STOP_KILL_REAP_S
 from meiva_builtins.plugins.meiva_usage.types import UsageProbeError
 
 _COLUMNS = 132

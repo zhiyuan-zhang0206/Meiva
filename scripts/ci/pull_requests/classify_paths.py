@@ -8,7 +8,7 @@ prints `frontend=true|false` and `backend=true|false`, the lines the job appends
 import sys
 from pathlib import Path
 
-from base.deploy.git.repo_change import classify_change
+from base.toolchain.git.repo_change import classify_change
 from scripts.ci.test_selector import documentation_runtime_tests
 
 

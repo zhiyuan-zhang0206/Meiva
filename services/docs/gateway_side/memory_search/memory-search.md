@@ -29,7 +29,7 @@ persistence.
 
 ## Key Dependencies
 - [Memory-Indexer — Memory Pool Vector Index](../memory_indexer/memory-indexer.md) — writer (indexer daemon) and reader (gateway search)
-- [Root deployment wiring](../../../supervision/meiva_root_glue/docs/meiva_root_glue.md) — kept alive via `healthchecks/memory_search.py`
+- Root deployment wiring — kept alive via `healthchecks/memory_search.py`
 
 ## Entry Points
 - `services/derived/memory_search/daemon.py` — `.venv/bin/python -m services.derived.memory_search.daemon`

@@ -68,10 +68,6 @@ plugin-mechanism-files = "reasons"
 "scripts/audit/module_moves.py" = "imports the old and new module names the operator passes on the command line"
 "scripts/ci/tests/test_watch_pr.py" = "executes the watcher template the workflow embeds"
 "services/derived/embeddinggemma/engine.py" = "imports the LiteRT-LM runtime (litert_lm) by name at startup: it is installed outside the repository environment, in the interpreter or directory the host configures"
-"services/supervision/meiva_root/probes.py" = "resolves the healthcheck module an operator-installed plugin names"
-"services/supervision/meiva_root/wiring.py" = "resolves the --wiring module:attr the operator passes to the daemon"
-"services/supervision/meiva_root_glue/tests/test_plugin_services.py" = "imports the plugin module the test writes under tmp_path"
-"services/supervision/roster/plugin_services.py" = "loads discovered plugins, built-in or user-installed; core does not depend on them"
 "services/wake/schedule_manager/engine.py" = "runs schedule scripts (the one materialized from the database under $MEIVA_HOME/schedules, and the built-in templates in schedules/); run content, not a dependency"
 "tests/ci/test_structure_codegen.py" = "executes the selector script embedded in the CI workflow"
 "tests/e2e/fakes/child_budget_writer.py" = "executes the generated scenario program passed on its command line"
@@ -105,7 +101,6 @@ plugin-mechanism-files = "reasons"
 "meiva/skills/__init__.py" = "meiva.skills.<name> returns the skill or namespace node of the installed skill tree; skill names come from the skills installed on the machine"
 "meiva/skills/skill_proxies.py" = "Namespace descends the installed skill tree by attribute; skill names come from the skills installed on the machine"
 "scripts/audit/module_moves.py" = "checks that every name a module-move map references exists on the moved module; the names are the data being audited"
-"services/supervision/meiva_root/wiring.py" = "resolves the factory attribute named by the operator's wiring reference ('module:attribute')"
 
 [loads]
 "scripts/ci/pull_requests/gate/merge_ready.py" = ["scripts/ci/pull_requests/gate"]
@@ -117,7 +112,6 @@ plugin-mechanism-files = "reasons"
 "base/events/tests/test_declarations_layout.py" = ["base/events/declarations"]
 "schedules/tests/children/run_scripts.py" = ["schedules"]
 "scripts/host_ops/tcc/tests/test_tcc_onboard_helper_grants.py" = ["scripts/host_ops/tcc"]
-"services/supervision/meiva_root/probes.py" = ["services/supervision/healthchecks"]
 "tests/ci/test_path_scopes.py" = ["tests/path_scoped"]
 "tests/components/schedules/test_goal_watch_filter.py" = ["meiva_builtins/skills"]
 "tests/e2e/process_support.py" = ["services/agent_runner"]
@@ -322,7 +316,6 @@ config-readers = [
 # machinery. The exemption covers state only; a thread or task a facade starts is still reported.
 [ambient-state.sink-facades]
 "base/telemetry/delivery/state.py" = "the per-process event binding (pipeline, process, agent, machine, cluster, home, hostname): written once at the boot seam, read by every emit; no decision reads it to choose behaviour"
-"base/deploy/start_trace.py" = "the start-phase meter: spans are written at the call sites and read only by the one report printed at exit"
 "agent/graph/node_log/_lifecycle.py" = "snapshot cursor and node-exit aggregate buffered for the log/event stream; written by node exits, read only by the flush that emits them"
 "base/log/process.py" = "the concrete loguru startup and sink facade: its idempotency guard is read only by process logging initialization"
 "base/telemetry/delivery/reporting.py" = "per-seam failure counters for best-effort reporting: read only by the reporter"
@@ -345,7 +338,7 @@ config-readers = [
 "meiva/__init__.py::ambient-instance:extend" = "a namespace of functions built once and never rebound or filled afterwards"
 "meiva/files.py::ambient-instance:cwd" = "a namespace of functions built once and never rebound or filled afterwards"
 "meiva_builtins/plugins/meiva_memory/sdk.py::hidden-cache:_documented_pool" = "wraps one home's pool path in a documented constant"
-"base/deploy/release/editable_install.py::hidden-cache:_read_editable_install" = "caches the parsed allowlist violation state of an editable install to avoid repeating disk file-stats on every execute_code"
+"base/toolchain/editable_install.py::hidden-cache:_read_editable_install" = "caches the parsed allowlist violation state of an editable install to avoid repeating disk file-stats on every execute_code"
 "base/config/config_registry.py::hidden-singleton:build_registry" = "the static config registry derived from the Settings classes"
 "base/config/config_registry.py::hidden-singleton:field_infos" = "a static view of the config registry"
 "base/host/env/registry.py::hidden-singleton:agent_runner_cluster_aliases" = "a static view of the env registry"
@@ -361,9 +354,9 @@ config-readers = [
 # constants that use it without being part of the lattice (`path::NAME`).
 [clock-lattice]
 family-modules = [
-    "base/deploy/progress_timeout.py",
+    "base/toolchain/progress_timeout.py",
     "base/native_process/stop_timing.py",
-    "base/deploy/schedule_timing.py",
+    "base/toolchain/schedule_timing.py",
 ]
 
 [clock-lattice.independent-clocks]
@@ -584,8 +577,6 @@ native-fixtures = [
 ]
 native-markers = ["requires_host", "flaky", "native_permissions_helper"]
 native-modules = [
-    "base/deploy/tests/containers.py",
-    "base/deploy/tests/pgbouncer.py",
     "scripts/ci/migration_smoke.py",
     "scripts/ci/pgvector_runtime_smoke.py",
     "scripts/ci/vendor_pg_runtime.py",

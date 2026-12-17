@@ -33,20 +33,6 @@ def _enable_user_plugins(plugins: dict[str, dict[str, object]]) -> None:
     write_local({"plugins": {"meiva_memory": {"enabled": False}, **plugins}}, home=meiva_home())
 
 
-# meiva:note
-# A home patched only on base.paths leaves previously imported readers unchanged.
-# Check the roster's actual configuration input against the isolated unit home.
-def test_the_isolated_home_is_the_one_every_consumer_resolves(tmp_path: Path) -> None:
-    from services.supervision.roster.composition import build_services
-
-    home = tmp_path / "meiva"
-    assert paths.meiva_home() == home
-    collector = next(
-        service for service in build_services(home=home) if service.session == "otel-collector"
-    )
-    assert collector.config_inputs == (paths.otel_collector_active_config(home),)
-
-
 def test_scaffold_runs_despite_dangling_config(*, command_runtime: CommandRuntime) -> None:
     pdir = paths.plugins_dir(home=paths.meiva_home()) / "real"
     pdir.mkdir(parents=True)

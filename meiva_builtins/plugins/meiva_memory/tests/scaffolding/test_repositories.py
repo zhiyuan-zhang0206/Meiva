@@ -18,17 +18,17 @@ from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config import ConfigBoot, get_field, set_field
 from base.config.tests.configuration import snapshot_process_config
-from base.deploy.git.memory_repo import (
+from base.packages.plugins.loading.scaffold import ScaffoldFacts
+from base.paths import gateway_vault_dir, meiva_home, vault_dir
+from base.paths.tests.homes import unit_home as unit_home
+from base.toolchain.git.memory_repo import (
     MemoryBranchMismatch,
     MemoryRemoteMissing,
     init_local_repo,
     run_git,
 )
-from base.deploy.git.tests.memory_checkouts import commit_note, git_http_remote, make_bundle
-from base.deploy.git.tests.pool_server import PoolResponse, pool_server
-from base.packages.plugins.loading.scaffold import ScaffoldFacts
-from base.paths import gateway_vault_dir, meiva_home, vault_dir
-from base.paths.tests.homes import unit_home as unit_home
+from base.toolchain.git.tests.memory_checkouts import commit_note, git_http_remote, make_bundle
+from base.toolchain.git.tests.pool_server import PoolResponse, pool_server
 from meiva_builtins.plugins.meiva_memory.setup import scaffold
 
 

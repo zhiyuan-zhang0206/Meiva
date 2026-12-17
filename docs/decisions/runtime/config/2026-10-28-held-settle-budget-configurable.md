@@ -2,7 +2,7 @@
 
 ## Context
 
-`HANDOFF_SETTLE_RETRY_BUDGET_S = 5.0` (`base/deploy/progress_timeout.py`) is the whole wall-clock
+`HANDOFF_SETTLE_RETRY_BUDGET_S = 5.0` (`base/toolchain/progress_timeout.py`) is the whole wall-clock
 budget the wake that ends a takeover may spend settling its one owed checkpoint write before it
 fails closed (#5468). On 2026-10-28 the cluster update produced three `hosted_handoff_settle_failed`
 events — 15:48:09 on agent 426, then 16:05:03 on 2697 and 426 — each with `error_class=TimeoutError,

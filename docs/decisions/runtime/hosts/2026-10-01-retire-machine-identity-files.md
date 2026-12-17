@@ -12,7 +12,7 @@ them needs a hand step on every home that still uses them:
   `machine_serve_{gateway,agent_runner,observability_station}`, `memory_remote` and
   `gateway_url` were read as a fallback behind the matching `.env` key, by seven
   resolvers (`base/cluster/machine.py`, `base/config/data_plane.py`,
-  `base/host/env/bootstrap.py`, `base/deploy/git/memory_repo.py`,
+  `base/host/env/bootstrap.py`, `base/toolchain/git/memory_repo.py`,
   `cli/commands/management/config.py`, `cli/commands/_setup.py`,
   `cli/start_identity.py`) and by the memory plugin's pool script. The resolvers did
   not agree: the settings path took env first, the config command took the file first,
