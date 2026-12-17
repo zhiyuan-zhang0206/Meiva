@@ -13,13 +13,11 @@ boundary the graph binds is [the child process boundary](process.md).
 
 - `run_in_subprocess` (`_subprocess.py`) first verifies the current interpreter's editable-install records, from the `ParentFacts` its caller read once (environment, cwd, interpreter, checkout root, allowed editable roots; `daemon.read_parent_facts`). Invalid records refuse the call before any request file exists; the refusal text is `_guard.py`'s pure decision. The guard never repairs them; operators must inspect and converge the installation before new work. It then spawns one disposable child per exec, from the argv, environment and cwd that `plan_child_launch` (`_child_boundary.py`) returns as values (`python -I -X utf8 -m agent.execution.child`, same venv) — isolated mode keeps the inherited process cwd and `PYTHON*` environment out of trusted bootstrap import resolution, and explicit UTF-8 mode preserves portable text after `-I` ignores encoding env vars; a stuck native call is hard-killable without touching the agent process (issue #184); the parent polls every 50ms; whether a beat stops on cancel or deadline is `_poll.poll_stop`'s decision. The child leads its own session and process group. Persistent `meiva.shell.sessions` live outside it, so they survive domain close
 
-The direct launch plan and the exec-host service share the pure environment
-contract in `base/sessions/exec_host/child_environment.py`. Both remove ambient
-per-agent config carriers, export only explicit non-empty maps, and drop
-`VIRTUAL_ENV` when cwd is outside the actual child interpreter's checkout or
-inside a nested `.worktrees` or `.claude/worktrees` checkout. The direct path uses
-`ParentFacts.source_root`; the service uses its daemon interpreter's source root
-after merging the caller environment and preserving its own TCC helper identity.
+The launch plan builds the child's environment with the pure contract in
+`agent/graph/exec/_child_environment.py`: it starts from `ParentFacts.environ`, names
+the agent and the two envelope paths, and drops `VIRTUAL_ENV` when cwd is outside
+`ParentFacts.source_root` or inside a nested `.worktrees` or `.claude/worktrees`
+checkout.
 
 ## Timeouts and cleanup
 

@@ -43,7 +43,7 @@ def core_metrics() -> list[MetricSpec]:
                 "|dangling_tool_pairing_repaired"
                 "|delivery_stalled"
                 "|event_log_drop|exec_cancelled|exec_failed"
-                "|exec_memory_guard_killed|exec_node_timeout|exec_subprocess_killed|exec_timeout"
+                "|exec_node_timeout|exec_subprocess_killed|exec_timeout"
                 "|host_dispatcher_bad_channel"
                 "|host_turn_crashed|host_turn_uncancellable|label_generate_failed"
                 "|llm_cancelled|llm_provider_error"

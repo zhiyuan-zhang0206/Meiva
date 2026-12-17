@@ -1,9 +1,8 @@
-exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "exec_kill_notice.py", "kernel_identity.py", "loaded_commit.py", "os_platform.py", "ownership.py", "process_control.py", "reparent", "root_control", "runtime_incarnation.py", "stop_timing.py", "tests", "turn_identity.py"]
+exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "kernel_identity.py", "loaded_commit.py", "os_platform.py", "ownership.py", "process_control.py", "reparent", "root_control", "runtime_incarnation.py", "stop_timing.py", "tests", "turn_identity.py"]
 
 [uses]
 "code_version.py" = ["loaded_commit.py"]
 "exec_domain.py" = ["os_platform.py", "process_control.py"]
-"exec_kill_notice.py" = ["untyped.py"]
 "kernel_identity.py" = ["os_platform.py"]
 "loaded_commit.py" = ["untyped.py"]
 "os_platform.py" = ["untyped.py"]

@@ -44,11 +44,11 @@ def test_only_the_records_written_after_the_buffer_was_installed_reach_the_file(
     # The floor the root's own `basicConfig(level=INFO)` sets; without it the records never leave
     # the stdlib logger and this test would pass for the wrong reason.
     logging.getLogger().setLevel(logging.INFO)
-    logging.getLogger(_LOGGER).info("unit exec-host started (pid 1111)")
+    logging.getLogger(_LOGGER).info("unit agent-host started (pid 1111)")
 
     process.buffer_startup_records()
     written = datetime.now(UTC)
-    logging.getLogger(_LOGGER).info("unit exec-host started (pid 4242)")
+    logging.getLogger(_LOGGER).info("unit agent-host started (pid 4242)")
 
     add_file_sink(logs_dir(home=tmp_path) / "meiva-root.log")
     install_stdlib_intercept()
@@ -60,7 +60,7 @@ def test_only_the_records_written_after_the_buffer_was_installed_reach_the_file(
     ]
     records = [row["record"] for row in rows if "started" in str(row["record"].get("message"))]
 
-    assert [record["message"] for record in records] == ["unit exec-host started (pid 4242)"]
+    assert [record["message"] for record in records] == ["unit agent-host started (pid 4242)"]
     record = records[0]
     assert record["level"]["name"] == "INFO"
     assert record["name"] == _LOGGER

@@ -306,17 +306,16 @@ describes. Interrupt and control belong to [the agent graph](../../agent/graph/d
 
 `run/exec/<agent>/` holds one request and one result file for each running exec.
 The launching client deletes its exact request and result paths once the exec's
-process group is closed. Neither agent-host nor exec-host clears the shared tree
-at startup: independent clients, including direct fallback runs, can still own
-live envelopes while either daemon starts. Their instance locks do not cover
-those clients.
+process group is closed. The agent host does not clear the shared tree at
+startup: independent clients can still own live envelopes while it starts. Its
+instance lock does not cover those clients.
 
 An abruptly killed client can leave files behind. Allocating another request for
 the same agent prunes result and atomic temporary files older than one hour; it
-retains request evidence. Requests, unconsumed memory-guard notices and unused
-agent directories have no complete automatic collector. Manual recovery must
-first establish that no client or run uses this home. Stopping only one daemon
-does not prove the shared tree is unused. Removing a live envelope fails its exec.
+retains request evidence. Requests and unused agent directories have no
+complete automatic collector. Manual recovery must first establish that no
+client or run uses this home. Stopping the agent host does not prove the shared
+tree is unused. Removing a live envelope fails its exec.
 
 
 
