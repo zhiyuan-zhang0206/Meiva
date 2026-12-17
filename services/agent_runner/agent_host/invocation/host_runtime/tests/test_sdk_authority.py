@@ -1,12 +1,14 @@
 import asyncio
 import os
 import sys
+import time
 from collections.abc import AsyncGenerator
-from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from contextlib import AbstractContextManager, AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
+from sqlite3 import Connection
 from threading import Lock
 from typing import Literal
 from uuid import UUID
@@ -44,6 +46,7 @@ from base.daemon.schedules.occurrence import OccurrenceKey
 from base.db.sqlite.write import read_transaction
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime import provision as provision_module
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     LegacyAliasConfig,
@@ -537,3 +540,53 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
         _ = processing.cancel()
         with suppress(asyncio.CancelledError):
             _ = await processing
+
+
+def test_second_provision_opens_no_write_transaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path.resolve()
+    writes = _owner(home)
+    genesis = signed_membership()
+    cut = "a" * 64
+    payload = legacy_alias_payload(CLUSTER, cut, [(42, AGENT)])
+    config = NodeConfig(
+        node="mini",
+        cluster=CLUSTER,
+        operator_key=public_key(KEYS["operator"]).hex(),
+        genesis_digest=verify_document(genesis).revision.digest,
+        membership=[
+            SignedDocument(
+                payload=genesis.signing_bytes().decode(), signature=genesis.signature.hex()
+            )
+        ],
+        agents=[],
+        port=1,
+        local_token_file=home / "not-used",
+        legacy_aliases=LegacyAliasConfig(
+            source_sha256=cut,
+            document=SignedDocument(
+                payload=payload.decode(), signature=KEYS["operator"].sign(payload).hex()
+            ),
+        ),
+    )
+    first = provision(writes, config, home=home, user_home=home)
+    opened: list[Path] = []
+    real = provision_module.write_transaction
+
+    def counting(
+        database: Path, *, darwin: bool, timeout_s: float
+    ) -> AbstractContextManager[Connection]:
+        opened.append(database)
+        return real(database, darwin=darwin, timeout_s=timeout_s)
+
+    monkeypatch.setattr(provision_module, "write_transaction", counting)
+    started = time.perf_counter()
+    second = provision(writes, config, home=home, user_home=home)
+    elapsed = time.perf_counter() - started
+    assert opened == []
+    assert second.aliases is not None and second.aliases.digest == (
+        first.aliases.digest if first.aliases else None
+    )
+    assert second.trust.revision == first.trust.revision
+    assert elapsed < 1.0

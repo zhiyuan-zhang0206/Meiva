@@ -44,6 +44,16 @@ from .resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
 
+# Schema objects a previous activate/observe created; a missing one forces the write path.
+_OBSERVED_TABLES = ("host_authority", "placement_link")
+_ACTIVE_TABLES = (
+    *_OBSERVED_TABLES,
+    "host_inbox",
+    "schedule_occurrences",
+    "agent_publications",
+    "publication_read_state",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class _ConfiguredPlacement:
@@ -334,7 +344,11 @@ def _open_local_placement(
         current = _stored_authority(writes, placement.agent, conn)
         if not _allows_start(trust, placement, current):
             return False
-        already_active = _is_current(trust, placement, current, active=True)
+        already_active = (
+            conn is not None
+            and _has_tables(conn, *_ACTIVE_TABLES)
+            and _is_current(trust, placement, current, active=True)
+        )
         try:
             _verify_local_alias(entry, placement.chain[0], aliases)
             verify_startup_session(
@@ -389,7 +403,11 @@ def _observe_if_changed(
 ) -> None:
     with _agent_snapshot(writes, placement.agent) as conn:
         current = _stored_authority(writes, placement.agent, conn)
-        if _is_current(trust, placement, current, active=False):
+        if (
+            conn is not None
+            and _has_tables(conn, *_OBSERVED_TABLES)
+            and _is_current(trust, placement, current, active=False)
+        ):
             return
     writes.observe(placement.agent, placement.chain)
 

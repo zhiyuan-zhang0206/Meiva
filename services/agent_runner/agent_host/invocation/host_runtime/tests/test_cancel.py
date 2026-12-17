@@ -38,6 +38,10 @@ from base.cluster.authority.peer_contract.tests.signing import (
 from base.lm.harness import AssistantText
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.quiesce import (
+    QuiesceGate,
+    quiesce_route,
+)
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnGenerationMismatchError,
@@ -729,3 +733,47 @@ async def test_boundary_refusal_releases_the_original_receipt_for_the_next_owner
     assert following is not None and following.inbox_id == second
     assert following.publication_id != opening.publication_id
     assert refused == started[1:]
+
+
+def _now() -> datetime:
+    return datetime(2026, 12, 17, tzinfo=UTC)
+
+
+async def _call(route: object, body: dict[str, object]) -> dict[str, object]:
+    assert callable(route)
+    status, raw, _ = await route(json.dumps(body).encode())
+    assert status == 200
+    payload = json.loads(raw)
+    assert isinstance(payload, dict)
+    return payload
+
+
+async def test_status_only_does_not_begin_quiesce() -> None:
+    gate = QuiesceGate(_now)
+    route = quiesce_route(gate, lambda: 2)
+    payload = await _call(route, {"status_only": True})
+    assert payload["quiescing"] is False and payload["drained"] is False
+    assert payload["running_turns"] == 2 and payload["quiesce_started_at"] is None
+    assert not gate.is_quiescing()
+
+
+async def test_quiesce_begins_once_and_waits_for_the_running_turn() -> None:
+    gate = QuiesceGate(_now)
+    running = [1]
+    route = quiesce_route(gate, lambda: running[0])
+    task = asyncio.create_task(_call(route, {"timeout_s": 5.0}))
+    await asyncio.sleep(0.05)
+    assert gate.is_quiescing() and not task.done()
+    first = gate.begin()
+    running[0] = 0
+    gate.notify_turn_finished()
+    payload = await asyncio.wait_for(task, 2.0)
+    assert payload["quiescing"] is True and payload["drained"] is True
+    assert payload["quiesce_started_at"] == first.isoformat()
+    assert gate.begin() == first
+
+
+async def test_quiesce_times_out_with_a_running_turn() -> None:
+    gate = QuiesceGate(_now)
+    payload = await _call(quiesce_route(gate, lambda: 1), {"timeout_s": 0.05})
+    assert payload["drained"] is False and payload["running_turns"] == 1
