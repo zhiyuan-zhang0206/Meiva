@@ -199,7 +199,9 @@ def _segment(
     for position, row in enumerate(rows):
         fields = row.fields
         _, entries = parse_row(ParseState(), fields, line=row.offset)
-        successor = next((entry for entry in entries if isinstance(entry, HumanInput)), None)
+        successor = next(
+            (e for e in entries if isinstance(e, HumanInput) and not e.absorbed_report), None
+        )
         if successor is not None and successor.joined_running_turn and chain.seal is None:
             key = successor.wire_id
             if key is None or steered[len(accepted) : len(accepted) + 1] != (key,):
