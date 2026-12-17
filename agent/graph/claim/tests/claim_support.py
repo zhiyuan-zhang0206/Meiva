@@ -155,7 +155,9 @@ def make_runtime(
         extensions=extensions,
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
-        commands=CommandCatalog.system(skills=list, home=meiva_home(), environ={}),
+        commands=CommandCatalog.system(
+            skills=list, home=meiva_home(), read_field=lambda _domain, _field: True
+        ),
     )
     if inbox is not None:
         return _owning(ctx, [inbox])
