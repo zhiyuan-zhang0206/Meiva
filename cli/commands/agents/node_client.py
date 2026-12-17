@@ -81,13 +81,13 @@ class _Connection:
 
 
 @dataclass(frozen=True)
-class _ListOptions:
+class ListOptions:
     query: str
     limit: int | None
 
 
 @dataclass(frozen=True)
-class _TimelineOptions:
+class TimelineOptions:
     agent_id: int | UUID
     after_id: int | None
     limit: int | None
@@ -184,7 +184,7 @@ def _usable_token(path: Path) -> Path | None:
     return path
 
 
-def _list(client: httpx.Client, opts: _ListOptions) -> None:
+def print_agents(client: httpx.Client, opts: ListOptions) -> None:
     if opts.limit is not None and opts.limit < 1:
         raise ValueError("Node agent list --limit must be at least 1")
     response = client.get(_AGENTS).raise_for_status()
@@ -212,7 +212,7 @@ def _list(client: httpx.Client, opts: _ListOptions) -> None:
         )
 
 
-def _timeline(client: httpx.Client, opts: _TimelineOptions) -> None:
+def print_timeline(client: httpx.Client, opts: TimelineOptions) -> None:
     params = {"after_id": opts.after_id, "limit": opts.limit}
     agent = opts.agent_id
     response = client.get(
@@ -419,9 +419,9 @@ def run_node_command(args: argparse.Namespace) -> int:
         with _open_client(config) as client:
             match connection.agents_cmd:
                 case "ls":
-                    _list(client, options(args, _ListOptions))
+                    print_agents(client, options(args, ListOptions))
                 case "timeline":
-                    _timeline(client, options(args, _TimelineOptions))
+                    print_timeline(client, options(args, TimelineOptions))
                 case "send":
                     _send(client, options(args, _SendOptions))
                 case "questions":
