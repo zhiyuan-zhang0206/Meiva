@@ -40,13 +40,13 @@ def core_metrics() -> list[MetricSpec]:
                 '(level=~"warning|error|critical" or (level!~"warning|error|critical" and '
                 'category!="audit" and '
                 'event_name=~"audit_machine_unknown'
-                "|compact_turn_aborted|dangling_tool_pairing_repaired"
+                "|dangling_tool_pairing_repaired"
                 "|delivery_stalled"
                 "|event_log_drop|exec_cancelled|exec_failed"
                 "|exec_memory_guard_killed|exec_node_timeout|exec_subprocess_killed|exec_timeout"
                 "|host_dispatcher_bad_channel"
                 "|host_turn_crashed|host_turn_uncancellable|label_generate_failed"
-                "|llm_cancelled|llm_provider_error|llm_turn_aborted"
+                "|llm_cancelled|llm_provider_error"
                 "|page_restore_failed|page_restore_query_failed|page_serve_dir_missing"
                 '|screen_capture_notify_failed")))'
             ),

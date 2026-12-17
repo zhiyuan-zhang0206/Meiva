@@ -82,10 +82,9 @@ def core_metrics() -> list[MetricSpec]:
             time_basis="per_minute",
             description=(
                 "LLM failure signals per minute (5-minute buckets / 5): "
-                "llm_provider_error (provider rejection / classification error) "
-                "and llm_turn_aborted (turn aborted after retries exhausted). "
-                "The event_name field is spec metadata; the query covers both "
-                "failure events (all telemetry)."
+                "llm_provider_error (provider rejection / classification error). "
+                "The event_name field is spec metadata; the query reads that "
+                "telemetry event."
             ),
             event_name="llm_usage",
             category="telemetry",
@@ -95,10 +94,7 @@ def core_metrics() -> list[MetricSpec]:
             query=event_count(
                 "category={category}", "5m", matchers='event_name="llm_provider_error"'
             ),
-            targets=[
-                event_count("category={category}", "5m", matchers='event_name="llm_turn_aborted"'),
-            ],
-            target_names=["provider_error", "turn_aborted"],
+            target_names=["provider_error"],
             output=["grafana"],
             panel_id=22,
             section="LLM",

@@ -84,12 +84,8 @@ def test_transient_failures_are_retried_and_stalls_are_not() -> None:
 
 
 # meiva:note
-# A stall must ride the host's fatal-stream path, not the generic crash path:
-# the hosted runner routes only `FatalLLMStreamError` / `FatalProviderError` /
-# `CompactionFailedError` into the settled turn abort (`halted=True` plus the
-# user-visible Error event), while a plain `LLMStreamError` was only logged as a
-# crashed turn — the row settled to idling with no message and no error anyone
-# could see (an agent, 2026-10-18).
+# A stall must end the turn instead of re-streaming a silent server:
+# it is a `FatalLLMStreamError`, which the retry policy never retries.
 # meiva:link agent/graph/llm/docs/llm.md
 def test_a_stream_stall_is_fatal_so_the_turn_abort_is_announced() -> None:
     stall = LLMStreamStallTimeoutError("LLM stream stalled", stage="ttft")

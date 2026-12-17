@@ -77,12 +77,9 @@ def test_node_enter_is_file_destination() -> None:
     assert EVENTS["node_enter"].destination == "file"
 
 
-def test_llm_error_family_covers_provider_failures_and_turn_aborts() -> None:
+def test_llm_error_family_covers_provider_failures() -> None:
     fam = family_events(LLM_ERROR_FAMILY)
-    assert fam == (
-        "llm_turn_aborted",
-        "llm_provider_error",
-    )
+    assert fam == ("llm_provider_error",)
 
 
 _DECLARED_PAYLOAD_KEYS = {

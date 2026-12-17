@@ -23,13 +23,9 @@ class FatalLLMStreamError(LLMStreamError):
 # meiva:note
 # LLM stream inter-chunk timeout — no next chunk within the per-stage timeout
 # (TTFT for the first chunk, inter-chunk afterwards); the turn aborts instead of
-# hanging on a silent server. It is fatal like every other stream-layer abort,
-# and that is load-bearing: the hosted runner routes `FatalLLMStreamError` into
-# the settled turn abort (`halted=True` plus the user-visible Error event), while
-# a plain `LLMStreamError` escapes into the generic crashed-turn path that only
-# logs — the row settles to idling with no message and no error the user can see
-# (an agent, 2026-10-18: the third gemini-4-argon stream produced no first
-# chunk within the 30s TTFT floor and the agent looked silently idle). `stage`
+# hanging on a silent server. It is fatal like every other stream-layer abort, so
+# the node's retry policy never re-streams it: the error leaves the turn and the
+# host settles that turn through its failure path (`turn_unreadable`). `stage`
 # names WHAT bound expired — "ttft" (no first chunk), "mid-stream" (gap after at
 # least one chunk) or "total" (the per-attempt duration ceiling); it rides the
 # exception for diagnostics without parsing the message.
@@ -46,30 +42,6 @@ class LLMRetryBudgetExceededError(FatalLLMStreamError):
     This is excluded from the retry policy, so it reaches the normal turn
     failure path rather than beginning another provider invocation.
     """
-
-
-# meiva:note
-# External harness turn settled via the halt path (`reason` in `HARNESS_HALT_REASONS`:
-# `quota_exhausted` or `turn_stalled`). When raised before any delivered output, the turn's inputs
-# are requeued (`requeued_inbound_ids`) and the recovery breaker halts background wakes until a
-# new message. When raised after partial output without a completed reply (or on quota exhaustion),
-# already-delivered inputs are not requeued (`requeued_inbound_ids=()`) while the recovery breaker
-# still halts background wakes. Subclasses FatalLLMStreamError so graph/runloop abort paths emit
-# diagnostics and the turn's Error event while idling cleanly without marking a crash corpse.
-class HarnessTurnHaltedError(FatalLLMStreamError):
-    def __init__(
-        self, message: str, *, reason: str, requeued_inbound_ids: tuple[int, ...] = ()
-    ) -> None:
-        super().__init__(message)
-        self.reason = reason
-        self.requeued_inbound_ids = requeued_inbound_ids
-
-
-# meiva:link agent/graph/docs/harness-foreground.md
-class HarnessTurnRetryError(LLMStreamError):
-    def __init__(self, message: str, *, resume_input: dict[str, object]) -> None:
-        super().__init__(message)
-        self.resume_input = resume_input
 
 
 class FatalProviderError(Exception):
@@ -158,8 +130,8 @@ def classify_and_log_provider_error(
     message has to name what stopped working. `vendor` is the model's provider
     key (deepseek / claude / …) — `classification.provider` is only the SDK
     package that raised, which DeepSeek and Claude share. The exception
-    message names both, so the runloop's block / recovery notifications
-    identify the same account the event does.
+    message names both, so the turn's failure record identifies the same
+    account the event does.
     """
     classification = classify_error(exc)
     fatal_type_hit = is_fatal_provider_error_type(exc, agent.llm_policy)
@@ -192,50 +164,14 @@ def classify_and_log_provider_error(
 
 
 # meiva:note
-# Exhausted transient provider retries in `llm_node` become a `FatalLLMStreamError` at the
-# hosted invocation boundary (`PendingTurnFailure.from_invocation_error`) so `llm_node`
-# keeps re-raising the original transient exception while the host settles the turn with
-# `halted=True` and structured `(error_class, provider, status)` diagnostics without opening
-# the permanent heartbeat circuit breaker.
-# meiva:link agent/graph/llm/docs/failures-and-retry.md
-class LLMRetryExhaustedError(FatalLLMStreamError):
-    def __init__(
-        self,
-        message: str,
-        *,
-        error_class: str | None = None,
-        provider: str | None = None,
-        status: int | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.error_class = error_class
-        self.provider = provider
-        self.status = status
-
-
-# meiva:link agent/graph/llm/docs/failures-and-retry.md
-def retry_exhausted_error(exc: Exception) -> LLMRetryExhaustedError:
-    classification = classify_error(exc)
-    error = LLMRetryExhaustedError(
-        f"LLM transient provider retries exhausted "
-        f"(HTTP {classification.status}, provider={classification.provider}): {exc}",
-        error_class=classification.error_class.value,
-        provider=classification.provider,
-        status=classification.status,
-    )
-    error.__cause__ = exc
-    return error
-
-
-# meiva:note
 # LLM stream accumulated to `final_msg` with incomplete protocol fields (upstream drift):
 # - terminal reason missing from `response_metadata` — validator cannot determine whether
 #   the model stopped normally and must not fall through as idle.
 # - terminal reason claims a tool call while `final_msg.tool_calls` is empty (bug 169).
 # - `final_msg.usage_metadata` missing on an otherwise normal terminal frame.
 #
-# Subclasses `FatalLLMStreamError` so hosted invocations settle the turn abort (`halted=True`
-# plus the user-visible `Error` event) without re-streaming or crashing the turn.
+# Subclasses `FatalLLMStreamError` so the node's retry policy never re-streams it; the turn
+# fails and the host settles it through its failure path.
 # Thinking-block drift (`signature_delta` without `thinking_delta`) is repaired in
 # place by `sanitize_thinking_blocks` rather than raised here.
 # meiva:link agent/graph/llm/docs/failures-and-retry.md
@@ -246,9 +182,8 @@ class LLMStreamCorruptedError(FatalLLMStreamError):
 # meiva:note
 # LLM stream finished with a non-normal terminal reason (truncation via subclass
 # `LLMStreamTruncatedError`, safety/content_filter/recitation, or provider-specific
-# `stop_sequence` / `pause_turn`). Subclasses `FatalLLMStreamError` so the turn settles once
-# with `halted=True` and a user-visible `Error` event without automatic re-streaming, while
-# exposing `stop_reason` and `output_tokens` directly as attributes.
+# `stop_sequence` / `pause_turn`). Subclasses `FatalLLMStreamError` so the turn fails once
+# without automatic re-streaming, while exposing `stop_reason` and `output_tokens` directly as attributes.
 # meiva:link agent/graph/llm/docs/failures-and-retry.md
 class LLMStreamUnexpectedStopReasonError(FatalLLMStreamError):
     def __init__(

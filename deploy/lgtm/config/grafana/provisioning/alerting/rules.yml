@@ -2823,16 +2823,13 @@ groups:
                     params: [C]
 
       # meiva:note
-      # `llm_turn_aborted` is the end state after retries; `llm_provider_error` only matches 429 and
-      # billing rejections, so every PERMANENT rejection (400/401/403/404/422) ended a turn with
-      # nothing watching. A separate rule rather than widening that one: its two rules carry the
-      # vendor grouping and the 429/billing split this one must not disturb. Grouped by agent so each
-      # alert names the agent whose turn was lost; an event without an agent id (emitted before the
-      # call site passed one) renders as "unknown". An abort the host attributes to an operator's
-      # stop or restart (`cause="planned_restart"`, a release wave cutting the turn's CLI) is left
-      # out: the the rule is release interruptions not a problem. An abort without a cause still alerts.
-      - uid: meiva-ops-llm-turn-aborted
-        title: "LLM turn aborted after retries"
+      # A turn the host could not read settles interrupted and the agent's inbox moves on: a provider
+      # or stream failure that left the turn, a compaction failure, or the host's own parser or
+      # contract failing on the provider record. That turn's work is lost to the agent's user, so one
+      # occurrence is the signal. Grouped by agent so each alert names the agent whose turn was lost.
+      # An operator's stop or restart interrupts a turn through its own path and never reaches here.
+      - uid: meiva-ops-turn-unreadable
+        title: "Turn settled without a readable outcome"
         condition: D
         for: 0m
         keepFiringFor: *recovery-window
@@ -2841,16 +2838,15 @@ groups:
         execErrState: OK
         labels:
           severity: warning
-          ruleUID: meiva-ops-llm-turn-aborted
-          metric: llm_turn_aborted
+          ruleUID: meiva-ops-turn-unreadable
+          metric: turn_unreadable
           team: meiva-ops
         annotations:
-          summary: "agent {{ with $labels.agent_id }}{{ . }}{{ else }}unknown{{ end }}: turn aborted after retries ({{ $values.C }} in 15m)"
+          summary: "agent {{ $labels.agent_id }}: turn settled without a readable outcome ({{ $values.C }} in 15m)"
           description: >-
-            A turn failed every retry and was aborted (llm_turn_aborted). The `llm_provider_error`
-            rules only match rate limits and billing rejections, so a permanent rejection
-            (400/401/403/404/422) reached nobody. Read both when triaging: those rules carry
-            `attributes_status` and `attributes_vendor`, this one says the turn is lost.
+            A turn failed and the host settled it interrupted (turn_unreadable). The event's
+            `cause` names the failure; the provider record keeps what happened. A provider
+            rejection also shows on the `llm_provider_error` rows with its status and vendor.
         data:
           - refId: A
             datasourceUid: loki
@@ -2862,8 +2858,8 @@ groups:
                 uid: loki
               editorMode: code
               expr: >-
-                sum by (agent_id) (count_over_time({event_name="llm_turn_aborted"}
-                | json | cluster=".meiva" | category="telemetry" | attributes_cause != "planned_restart" [15m]))
+                sum by (agent_id) (count_over_time({event_name="turn_unreadable"}
+                | json | cluster=".meiva" | category="telemetry" [15m]))
               instant: true
               queryType: instant
             relativeTimeRange:
