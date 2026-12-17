@@ -288,6 +288,30 @@ def recover_codex_host_turn(
         )
 
 
+def find_codex_input_turn(home: Path, session_id: str, input_key: str) -> str | None:
+    """The native turn whose submitted user message carries this input key, read from the rollout."""
+    path = _plain_rollout(home, session_id)
+    if path is None:
+        return None
+    with _open_record(path) as (stream, opened):
+        if opened.st_size > _MAX_RECOVERY_BYTES:
+            raise CodexHostRecordError("Codex rollout exceeds its recovery read budget")
+        _ = _head(stream, session_id)
+        while (offset := stream.tell()) < opened.st_size:
+            payload = _read_recovery_event(stream, opened.st_size - offset)
+            item = None if payload is None else payload.get("item")
+            if (
+                payload is not None
+                and payload.get("type") == "item_completed"
+                and is_object_dict(item)
+                and item.get("type") == "UserMessage"
+                and item.get("client_id") == input_key
+                and isinstance(turn := payload.get("turn_id"), str)
+            ):
+                return turn
+    return None
+
+
 def _recovery_start(stream: BinaryIO, size: int, turn_id: str, input_key: str) -> int:
     start: int | None = None
     matched = False

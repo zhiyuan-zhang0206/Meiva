@@ -207,7 +207,7 @@ class HostClaudeResident:
                 )
                 if isinstance(read, LocatorMiss):
                     detail = f"unproved resume record: {read.reason}"
-                    return HostHarnessOutcome("unknown", self.session_id, detail)
+                    return HostHarnessOutcome("not_submitted", self.session_id, detail)
                 floor = read
             self._fresh = False
             outcome = await self._deliver(

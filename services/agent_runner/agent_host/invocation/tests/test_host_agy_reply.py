@@ -208,7 +208,7 @@ def _assert_unsealed_turn(
     assert entry.turn == record and entry.timing is not None and entry.timing[1] is not None
 
 
-async def test_antigravity_first_unsealed_stop_keeps_reconciliation_fence(tmp_path: Path) -> None:
+async def test_antigravity_first_unsealed_stop_settles_interrupted(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes, config = _configured(home)
     (home / "multi-step").unlink()
@@ -224,9 +224,8 @@ async def test_antigravity_first_unsealed_stop_keeps_reconciliation_fence(tmp_pa
         )
     async with asyncio.timeout(10):
         first = await executor.run_next(AGENT)
-        assert first is not None and first.status is HostTurnStatus.RECONCILIATION_REQUIRED
-        assert first.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
-        assert await executor.run_next(AGENT) is None
+        assert first is not None and first.status is HostTurnStatus.FAILED
+        assert first.failure_reason is HostTurnFailure.INTERRUPTED
     transcript = next(home.glob("**/transcript_full.jsonl")).read_text()
     assert "first unsealed input" in transcript and "queued input" not in transcript
 

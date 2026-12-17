@@ -428,22 +428,20 @@ class HostAgyResident:
             return _agy_sdk_input(entry, tools, display_to_user=self._display_to_user)
 
         try:
-            if self._task is None:
-                self._task = self._tasks.create_task(self._serve())
-            _ = await self._ready.wait()
-            if self._identity is None or self._task.done():
+            _ = await self.open()
+            if self._identity is None or self._task is None or self._task.done():
                 return HostHarnessOutcome(
                     "not_submitted", self._resume, "Antigravity process unavailable"
                 )
             if self._isolation_unconfirmed():
                 return HostHarnessOutcome(
-                    "unknown",
+                    "not_submitted",
                     self._identity,
-                    "Antigravity writer isolation requires reconciliation",
+                    "Antigravity writer isolation requires a fresh provider",
                 )
             if self._wanted is not None:
                 return HostHarnessOutcome(
-                    "unknown", self._identity, "Antigravity already has a foreground input"
+                    "not_submitted", self._identity, "Antigravity already has a foreground input"
                 )
             events = asyncio.Queue[BridgeEvent]()
             self._wanted = events
@@ -468,6 +466,12 @@ class HostAgyResident:
                 self._unconfirmed_isolation = True
             if events is not None:
                 self._wanted = None
+
+    async def open(self) -> int | None:  # the CLI pid, recorded before any input is submitted
+        if self._task is None:
+            self._task = self._tasks.create_task(self._serve())
+        _ = await self._ready.wait()
+        return self._session.cli_pid
 
     def _isolation_unconfirmed(self) -> bool:
         if self._session.transport_exit_unconfirmed():
@@ -622,7 +626,8 @@ async def _run_session(
             await interrupt_provider_turn(session, observed.turn_id)
         raise
     except CodexHostRecordError as error:
-        outcome = HostHarnessOutcome("unknown", expected, str(error))
+        status = "unknown" if submitted else "not_submitted"
+        outcome = HostHarnessOutcome(status, expected, str(error))
     except Exception as error:
         if submitted:
             await interrupt_provider_turn(session, observed.turn_id)

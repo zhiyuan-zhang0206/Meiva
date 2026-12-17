@@ -600,16 +600,9 @@ async def _until_browser_listener_stops(web: httpx.AsyncClient, path: str) -> No
             await asyncio.sleep(0.05)
 
 
-def _usage_reconciling(reply: httpx.Response) -> bool:
-    if reply.status_code != 200:
-        return False
-    activity = LiveHostUsage.model_validate_json(reply.content).activity
-    return activity is not None and activity.reconciliation_required >= 1
-
-
-def _turn_fenced(reply: httpx.Response) -> bool:
+def _turn_interrupted(reply: httpx.Response) -> bool:
     return reply.status_code == 200 and any(
-        item["status"] == "reconciliation_required" and item.get("cancel_requested")
+        item["status"] == "failed" and item.get("cancel_requested")
         for item in _PAGE.validate_json(reply.content)["entries"]
     )
 
@@ -667,22 +660,16 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                 "cancel_requested": True,
             }
             _ = await _submit(web, "queued-after-cancel", "next")
-            _ = await get_when(web, timeline, _turn_fenced)
-            _ = await get_when(web, _USAGE, _usage_reconciling)
+            _ = await get_when(web, timeline, _turn_interrupted)
 
         async with serve_fixture(home, "owner.log", owner):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
             result = _RECEIPT.validate_json((await web.post(stop, json={"generation": 0})).content)
-            assert (
-                result["cancel_requested"] is True and result["status"] == "reconciliation_required"
-            )
+            # An operator stop settles the turn interrupted; it never fences the inbox.
+            assert result["cancel_requested"] is True and result["status"] == "failed"
             entries = _PAGE.validate_json((await web.get(timeline)).content)["entries"]
-            assert entries[0]["status"] == "reconciliation_required" and entries[1]["status"] in {
-                "reconciliation_required",
-                "received",
-            }
-
-    assert len((provider / "launches").read_text(encoding="utf-8").splitlines()) == 1
+            assert entries[0]["status"] == "failed"
+            assert all(entry["status"] != "reconciliation_required" for entry in entries)
 
 
 async def test_harness_tool_sdk_uses_the_local_agent_authority(

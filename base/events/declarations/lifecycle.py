@@ -158,6 +158,12 @@ EVENTS: dict[str, EventSpec] = {
         payload=HarnessCloseResidue,
         tier="anomaly",
     ),
+    "turn_quarantined": telemetry_event(
+        "turn_quarantined",
+        "the host quarantined a turn after its own parser or contract rejected the provider "
+        "outcome, or its writer survived isolation; only that agent's new turns wait",
+        tier="anomaly",
+    ),
     "runtime_timeline_timing_coverage": telemetry_event(
         "runtime_timeline_timing_coverage",
         "host runtime timeline coverage for one turn, including matched observations and file-derived times",

@@ -19,6 +19,7 @@ from base.agents.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
+from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import TimelineHead
@@ -113,8 +114,13 @@ async def test_user_cancel_matches_only_the_explicit_claim_and_owner(tmp_path: P
     clean_exit = Event()
     attempts: list[int] = []
 
+    isolations: list[UUID] = []
+
     async def execute(turn: HostTurnInput) -> HostTurnResult:
         attempts.append(turn.inbound.receipt.inbox_id)
+        if turn.inbound.receipt.inbox_id == queued:
+            assert turn.previous is None
+            return _reply("queued")
         launched.set()
         try:
             _ = await Event().wait()
@@ -123,7 +129,11 @@ async def test_user_cancel_matches_only_the_explicit_claim_and_owner(tmp_path: P
             raise
         raise AssertionError("test provider unexpectedly completed")
 
-    turns = HostTurnExecutor(writes, execute, _now)
+    async def isolate(agent: UUID) -> bool:
+        isolations.append(agent)
+        return True
+
+    turns = HostTurnExecutor(writes, execute, _now, isolate_writer=isolate)
     processing = create_task(turns.run_next(AGENT))
     _ = await launched.wait()
     with pytest.raises(HostTurnGenerationMismatchError):
@@ -135,15 +145,40 @@ async def test_user_cancel_matches_only_the_explicit_claim_and_owner(tmp_path: P
     assert turns.request_cancel(AGENT, first, generation=0) == request
     clean_exit.set()
     settled = await processing
-    assert settled is not None and settled.cancel_requested
-    assert settled.status is HostTurnStatus.RECONCILIATION_REQUIRED
-    assert settled.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
+    assert settled is not None and settled.cancel_requested and isolations == [AGENT]
+    assert settled.status is HostTurnStatus.FAILED
+    assert settled.failure_reason is HostTurnFailure.INTERRUPTED
     assert turns.request_cancel(AGENT, first, generation=0) == settled
-    assert await turns.run_next(AGENT) is None and attempts == [first]
+    following = await turns.run_next(AGENT)
+    assert following is not None and following.inbox_id == queued
+    assert following.status is HostTurnStatus.COMPLETED and attempts == [first, queued]
     origin = signed_origin()
     writes.observe(AGENT, (origin, signed_handoff(origin, "air")))
     with pytest.raises(NotCurrentHostError):
         _ = turns.request_cancel(AGENT, first, generation=0)
+
+
+async def test_operator_stop_quarantines_when_the_writer_survives(tmp_path: Path) -> None:
+    writes = _owner(tmp_path)
+    first, queued = _submit(writes, "running"), _submit(writes, "queued")
+    launched = Event()
+
+    async def execute(_turn: HostTurnInput) -> HostTurnResult:
+        launched.set()
+        _ = await Event().wait()
+        raise AssertionError("test provider unexpectedly completed")
+
+    async def survives(_agent: UUID) -> bool:
+        return False
+
+    turns = HostTurnExecutor(writes, execute, _now, isolate_writer=survives)
+    processing = create_task(turns.run_next(AGENT))
+    _ = await launched.wait()
+    _ = turns.request_cancel(AGENT, first, generation=0)
+    settled = await processing
+    assert settled is not None and settled.status is HostTurnStatus.RECONCILIATION_REQUIRED
+    assert settled.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
+    assert await turns.run_next(AGENT) is None and turns.read(AGENT, queued) is None
 
 
 async def test_proven_completion_wins_a_cancel_and_old_retries_leave_new_turn_alone(
@@ -768,3 +803,7 @@ async def test_quiesce_fences_new_claims_and_shutdown_settles_the_running_turn(
     stored = turns.read(AGENT, first)
     assert stored is not None and stored.status is HostTurnStatus.FAILED
     assert turns.read(AGENT, queued) is None and attempts == [first]
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        notes = read_inbound_facts(conn, AGENT, after_id=queued, limit=8)
+    assert [(note.receipt.principal.value, note.kind) for note in notes] == [("system", "chat")]
+    assert f"inbox #{first}" in notes[0].content and "will not be replayed" in notes[0].content
