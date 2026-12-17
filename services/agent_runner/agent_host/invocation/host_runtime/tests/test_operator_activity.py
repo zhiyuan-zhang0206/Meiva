@@ -37,6 +37,8 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_sdk import (
     HostSDKServer,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.host_sdk_socket import (
     host_sdk_socket_path,
     serve_host_sdk,
 )

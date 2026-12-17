@@ -408,10 +408,9 @@ receipt continues to govern execution, retries, schedules and Native resume.
 
 ## Host SDK
 
-Set `enable_sdk` in Node configuration to grant tools launched by a running
-Native, Claude, Codex, or Antigravity turn a local SDK attachment. For Native,
-the host directly registers each `execute_code` process during the running
-claim. Its supported SDK includes verified identity and Agent message sending.
+Set `enable_sdk` in Node configuration to grant tools launched by a Native,
+Claude, Codex, or Antigravity provider process a local SDK attachment. For Native,
+the host directly registers each `execute_code` process while it runs. Its supported SDK includes verified identity and Agent message sending.
 External harnesses receive a Unix socket address and the `MEIVA_PYTHON`
 launcher. Use CodeAct from the harness's command tool:
 
@@ -436,10 +435,16 @@ and Codex. The turn prompt describes the enabled SDK capabilities.
 
 The socket derives the peer PID from the kernel. A request must come from the
 live provider process or one of its descendants and match the provider's
-registered native process birth, the exact running inbox claim, and the active
-host generation. The registration ends with delivery and provider observation
-and is discarded on host restart. A stop request or transfer revokes authority
-for later requests. A failed Node call reports the refusal without falling
+registered native process birth. The Agent must be writable on this host at
+the generation the process was registered for. The registration follows the
+provider process, not a host turn: it opens with the process's first input and
+closes when the host closes the process, and is discarded on host restart. A
+Claude Code CLI the host keeps open for background work therefore keeps the SDK
+for the turns it starts by itself, its background sub-agents and its background
+shells. A transfer or a new generation revokes authority for later requests;
+stopping an Agent interrupts or closes its process instead of refusing its
+calls. A background shell that completes outside the provider's process tree
+reports through its per-shell completion token. A failed Node call reports the refusal without falling
 back to the legacy gateway. SDK functions that require a legacy runtime context
 are outside this interface.
 
@@ -460,8 +465,8 @@ storage. Existing launch paths continue to use their established settings.
 The managed Codex profile explicitly delivers the SDK launcher, interpreter and
 socket path to command tools. A restricted profile grants the required Python
 runtime reads and the socket directory. Its limited network proxy allows the
-specific SDK socket. The host checks the kernel caller, running claim and
-placement for each invocation.
+specific SDK socket. The host checks the kernel caller, its registered process
+and placement for each invocation.
 See the [managed shell policy](../../../../../base/lm/harness/codex/docs/execution-policy.md#managed-profiles-and-explicit-full-access).
 
 ### Agent collaboration
