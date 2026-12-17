@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 
-from services.agent_runner.agent_host.invocation.host_memory_search import (
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.host_memory_search import (
     DEFAULT_MEMORY_SEARCH_URI,
     SemanticMemory,
     search_memory,
