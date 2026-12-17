@@ -1,4 +1,4 @@
-exports = ["configuration.py", "ids.py", "recurring.py", "tests"]
+exports = ["configuration.py", "ids.py", "recurring.py", "system_zone.py", "tests"]
 
 [dynamic-attrs]
 "configuration.py" = "_DynamicView is the structural type of the configuration view, which answers any domain name by forwarding to the live settings (base/config/_lite.py); a declaration with no body"
@@ -7,12 +7,14 @@ exports = ["configuration.py", "ids.py", "recurring.py", "tests"]
 "__init__.py" = "ratchet"
 "configuration.py" = "strict"
 "ids.py" = "strict"
+"system_zone.py" = { mode = "off", why = "the shell that reads the operating system's timezone (`TZ`, the `/etc/localtime` link) and the local offset its caller's clock reports, for the roots that build a wall clock; choosing among those readings is its only decision, covered by tests/test_system_zone.py" }
 
 [uses]
 "configuration.py" = ["__init__.py"]
 "ids.py" = []
 "recurring.py" = []
-"tests" = ["__init__.py", "configuration.py", "ids.py"]
+"system_zone.py" = []
+"tests" = ["__init__.py", "configuration.py", "ids.py", "system_zone.py"]
 
 [roots]
 "__init__.py" = { kinds = ["clock", "settings", "sleep"], why = "the wall clock's and timer's owner: every component that needs the time or waits asks this module (Clock, Timers, SYSTEM_TIMERS), so the one read of the host clock and the one call to time.sleep happen here and nowhere below it. A caller can still hand in its own `Clock` or `Timers`, but the defaults that other modules must not re-derive live at this door; it also reads the settings singleton in `clock_config_from_settings()`, the one door `Clock.from_settings()` uses when code was handed no clock: the fallback construction the clock lattice names, so the config read happens here rather than at each caller that needs a default clock" }

@@ -20,8 +20,7 @@ from typing import assert_never
 from base.agents.context import BusFactory, MeivaContext, deferred_event_bus
 from base.agents.context.clients import ClientSet
 from base.clock import SYSTEM_TIMERS, Clock
-from base.cluster.machine import MachineIdentityReader
-from base.cluster.machine.configured import ConfiguredMachineIdentity
+from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.host.env.agent_env import (
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
@@ -32,9 +31,9 @@ from base.log import guard_default_logging
 from base.packages.plugins.loading import StateGate
 from meiva.boot import (
     ClientInputs,
-    environment_clock,
-    environment_machine,
     initialize_context,
+    launched_clock,
+    launched_machine,
     process_clients,
 )
 
@@ -58,7 +57,7 @@ class BorrowedBoot:
 # processes of one agent, so it draws from the system generator rather than a seeded-at-start one.
 @dataclass(frozen=True, slots=True)
 class OwnedBoot:
-    machine: ConfiguredMachineIdentity
+    machine: MachineFacts
     clients: ClientSet
     clock: Clock
     user_home: Path
@@ -139,12 +138,13 @@ def own_external_process(environ: Mapping[str, str]) -> OwnedBoot:
     # Configuration is read from the launch snapshot; `environ` stays the live mapping the
     # processes this one starts inherit.
     launch = dict(environ)
-    machine = environment_machine(launch)
+    machine = launched_machine(launch)
+    clock = launched_clock(launch)
     rng = random.SystemRandom()
     return OwnedBoot(
         machine=machine,
-        clients=process_clients(inputs=ClientInputs.from_environment(launch), machine=machine),
-        clock=environment_clock(launch),
+        clients=process_clients(inputs=ClientInputs.launched(clock), machine=machine),
+        clock=clock,
         user_home=Path.home(),
         meiva_home=resolve_meiva_home(),
         environ=environ,

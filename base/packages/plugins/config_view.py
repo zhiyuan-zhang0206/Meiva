@@ -40,7 +40,7 @@ def write_default_disk_image(plugin: str, cls: type[BaseModel], *, home: Path) -
 
 
 # meiva:note
-# An agent's flat overlay routes each key to its single owning plugin; framework-scope keys stay with base/config/agent_pins.py. A key whose owner is unknown or ambiguous is dropped rather than raised, matching the framework pins reader's drift tolerance: the stored map was validated against a schema that may no longer exist, and a read must not be stricter than the boot that would consume it. Absent and empty overlays resolve to no pins.
+# An agent's flat overlay routes each key to its single owning plugin; framework-scope keys are not plugin pins. A key whose owner is unknown or ambiguous is dropped rather than raised, matching the framework pins reader's drift tolerance: the stored map was validated against a schema that may no longer exist, and a read must not be stricter than the boot that would consume it. Absent and empty overlays resolve to no pins.
 # meiva:link base/packages/plugins/docs/plugin-config/config-view.md
 def resolve_agent_plugin_pins(
     config_overlay: Mapping[str, object] | None,

@@ -21,7 +21,7 @@ import os
 import random
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import assert_never
 
@@ -33,10 +33,11 @@ from base.agents.sdk import call_policy
 from base.agents.sdk.call_policy import SamplingPolicyOwner
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.caller_identity import CallerIdentity
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.configuration import clock_config_from_boot
-from base.cluster.machine import MachineIdentityReader
-from base.cluster.machine.configured import ConfiguredMachineIdentity, MachineFields
+from base.clock.system_zone import system_timezone, zone_name
+from base.cluster.machine import MachineFacts, MachineIdentityReader
+from base.cluster.machine.configured import ConfiguredMachineIdentity
 from base.config import ConfigBoot
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV
@@ -76,9 +77,11 @@ def process_sampling_owner(
 
 # meiva:note
 # What the clients of one SDK process read, each on its first use: the clock its event pipeline
-# stamps with, the OTLP posture of that pipeline and the MCP request timeout. A root that holds
-# its environment builds them from that mapping (`from_environment`); nothing is read at
-# construction, so a root builds its clients before its configuration has to be readable.
+# stamps with, the OTLP posture of that pipeline and the MCP request timeout. A process the host
+# launched exports to this machine's collector and waits the module's request timeout
+# (`launched`); nothing is read at construction, so a root builds its clients before anything has
+# to be readable.
+# meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
 @dataclass(frozen=True, slots=True)
 class ClientInputs:
     now: Callable[[], datetime]
@@ -87,28 +90,15 @@ class ClientInputs:
     mcp_connect_timeout_seconds: Callable[[], float]
 
     @classmethod
-    def from_environment(cls, environment: Mapping[str, str]) -> ClientInputs:
-        def read[T](domain: str, name: str, kind: type[T]) -> T:
-            from base.config.environment_read import environment_field_reader
+    def launched(cls, clock: Clock) -> ClientInputs:
+        from base.telemetry.host_telemetry import DEFAULT_OTEL_ENDPOINT
 
-            value = environment_field_reader(environment)(domain, name)
-            if not isinstance(value, kind):
-                raise TypeError(f"{domain}.{name} must be {kind.__name__}, got {value!r}")
-            return value
-
-        def now() -> datetime:
-            return environment_clock(environment).now()
-
-        def otlp_enabled() -> bool:
-            return read("observability", "telemetry_otlp_enabled", bool)
-
-        def otlp_endpoint() -> str:
-            return read("observability", "telemetry_otlp_endpoint", str)
-
-        def mcp_timeout() -> float:
-            return read("sandbox", "mcp_connect_timeout_seconds", float)
-
-        return cls(now, otlp_enabled, otlp_endpoint, mcp_timeout)
+        return cls(
+            now=clock.now,
+            otlp_enabled=lambda: True,
+            otlp_endpoint=lambda: DEFAULT_OTEL_ENDPOINT,
+            mcp_connect_timeout_seconds=lambda: MCP_CONNECT_TIMEOUT_SECONDS,
+        )
 
     # meiva:note
     # The same readers over a `ConfigBoot` a root that still owns one hands in (the exec child and
@@ -124,29 +114,26 @@ class ClientInputs:
 
 
 # meiva:note
-# The cluster clock of a root that holds its environment: the configured zone, authoritative only
-# when the environment sets `MEIVA_TIMEZONE`.
-def environment_clock(environment: Mapping[str, str]) -> Clock:
-    from base.clock.configuration import clock_config_from_general
-    from base.config.domains.general import GeneralSettings
-
-    general = GeneralSettings.from_environment(dict(environment))
-    return Clock(
-        clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in environment),
-        timers=SYSTEM_TIMERS,
-    )
+# How long an SDK process waits for an MCP server to connect.
+MCP_CONNECT_TIMEOUT_SECONDS = 60.0
 
 
 # meiva:note
-# The machine identity of a root that holds its environment, read from that mapping's
-# `GeneralSettings` at each field's first read.
-def environment_machine(environment: Mapping[str, str]) -> ConfiguredMachineIdentity:
-    def general() -> MachineFields:
-        from base.config.domains.general import GeneralSettings
+# The wall clock of a launched process: UTC instants, formatted for people in the system timezone
+# (`TZ` in `environment` when the launcher set one, else the operating system's zone).
+def launched_clock(environment: Mapping[str, str]) -> Clock:
+    utc = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
+    local = utc.now().astimezone().tzinfo or UTC
+    name = zone_name(system_timezone(environment, local_zone=local))
+    return Clock(ClockConfig(name, name, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
 
-        return GeneralSettings.from_environment(dict(environment))
 
-    return ConfiguredMachineIdentity(general)
+# meiva:note
+# The machine a launched process acts on: the node name its launcher states in the launch
+# environment (`MEIVA_MACHINE_NAME`). A launched process serves no machine role of its own. A
+# launch without the name raises at the first read of it, not at construction.
+def launched_machine(environment: Mapping[str, str]) -> MachineFacts:
+    return MachineFacts.of(name=environment.get("MEIVA_MACHINE_NAME", ""), role=())
 
 
 # meiva:note
@@ -218,8 +205,7 @@ def launch_agent_id(env: Mapping[str, str]) -> int | None:
 
 # meiva:note
 # The context of a process the host launched, built from its launch environment `env` alone: its
-# identity, harness, machine, clock and clients all read that mapping. A root that runs the harness
-# dotenv pass does so before it calls this.
+# identity, harness and machine read that mapping, and its clock is the system clock it names.
 def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
     guard_default_logging()
     agent_id = launch_agent_id(env)
@@ -231,7 +217,8 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
     # The configuration this process was launched with: later writes to the live environment
     # (which `environ` still carries for the processes this one starts) do not reconfigure it.
     launch = dict(env)
-    machine = environment_machine(launch)
+    machine = launched_machine(launch)
+    clock = launched_clock(launch)
     raw_harness = env.get("MEIVA_HARNESS", "").strip()
     harness = Harness(raw_harness) if raw_harness in set(Harness) else Harness.MEIVA
     rng = _new_rng()
@@ -242,9 +229,9 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
             actor=None if schedule_id is None else f"schedule:{int(schedule_id)}",
         ),
         harness=harness,
-        clients=process_clients(inputs=ClientInputs.from_environment(launch), machine=machine),
+        clients=process_clients(inputs=ClientInputs.launched(clock), machine=machine),
         machine=machine,
-        clock_factory=lambda: environment_clock(launch),
+        clock_factory=lambda: clock,
         bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
         user_home=Path.home(),
         meiva_home=resolve_meiva_home(),
