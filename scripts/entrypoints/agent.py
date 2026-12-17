@@ -24,16 +24,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from base.cluster.machine.boot import gateway_access_from_boot
-from base.config import ConfigBoot
+from base.cluster.machine.boot import gateway_access_from_environment
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.env.boot_actions import boot_process_environment
 from base.host.net.http_dial import post as dial_post
+from base.paths import meiva_home
 from scripts.entrypoints.spawn_request import build_spawn_request, parse_spawn_agent_id
 
 
 def main() -> None:
-    access = gateway_access_from_boot(ConfigBoot())
+    home = meiva_home()
+    access = gateway_access_from_environment(boot_process_environment(home), home=home)
     request = build_spawn_request(access, idempotency_key=uuid.uuid4().hex)
     resp = dial_post(request.url, json=request.json, headers=request.headers)
     resp.raise_for_status()

@@ -8,7 +8,7 @@ the heavy upstream + the page-affinity / cold-start logic live in the daemon, so
 one Chrome client is shared instead of one per agent.
 
 Wired in meiva_builtins/mcps/chrome/.mcp.json; takes no arguments (the socket path is derived
-from settings, matching the daemon). The MCP daemon spawns it with cwd pinned to
+from the home's configuration, matching the daemon). The MCP daemon spawns it with cwd pinned to
 the repo root (`meiva/mcps/config.py:server_cwd`), so the relative interpreter path
 resolves there — launched directly rather than through `uv run`, which would hang
 one resident wrapper process per agent:
@@ -32,13 +32,15 @@ from mcp.server.stdio import stdio_server
 
 from base.agents.context.browser_identity import BROWSER_CALLER_ENV
 from base.clock import SYSTEM_TIMERS
-from base.config import ConfigBoot
+from base.config.domains.sandbox import SandboxSettings
+from base.config.domains.services.settings import ServiceSettings
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
     MEIVA_HOME_ENV,
     host_sdk_socket_from,
 )
+from base.host.env.boot_actions import boot_process_environment
 from base.host.net.resilience import retry_asleep
 from base.host.system.hostport import Host
 from base.lm.harness.registration import HANDLE_ENV
@@ -50,7 +52,7 @@ from services.desktop.browser.routing.mcp_socket_bridge import (
     is_transport_error,
 )
 
-from .routing.boot import browser_routes_from_boot
+from .routing.boot import browser_routes_from_environment
 from .routing.session import BrowserRoutes, RoutedBrowserSession
 
 # meiva:note
@@ -238,15 +240,17 @@ def main(argv: Sequence[str] | None = None) -> None:
             )
         )
         return
-    config = ConfigBoot()
-    config.boot()
     home = meiva_home()
+    env = boot_process_environment(home)
+    timeout_s = SandboxSettings.from_environment(env).mcp_connect_timeout_seconds
     asyncio.run(
         _serve(
-            socket_path=chrome_mcp_socket(home, config.view.services.browser_cdp_port),
-            timeout_reader=lambda: config.view.sandbox.mcp_connect_timeout_seconds,
-            routes=browser_routes_from_boot(
-                config, home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=os.environ)
+            socket_path=chrome_mcp_socket(
+                home, ServiceSettings.from_environment(env).browser_cdp_port
+            ),
+            timeout_reader=lambda: timeout_s,
+            routes=browser_routes_from_environment(
+                env, home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=env)
             ),
             agent_id=agent_id,
             caller=caller,

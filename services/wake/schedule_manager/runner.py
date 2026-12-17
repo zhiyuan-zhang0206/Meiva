@@ -17,7 +17,6 @@ from typing import Never
 
 from loguru import logger
 
-from base.config import ConfigBoot
 from base.host.atomic_io import write_text_atomic
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import meiva_home, prod_service_checkout_error
@@ -197,8 +196,6 @@ def main(argv: Sequence[str]) -> None:
         payload_path = Path(argv[1])
         if not _await_launch_gate(int(argv[2])):
             raise SystemExit(125)
-    boot = ConfigBoot()
-    boot.boot()
     refusal = prod_service_checkout_error(Path(__file__).resolve().parents[3], home=meiva_home())
     if refusal is not None:
         logger.error("schedule runner refused: {}", refusal)

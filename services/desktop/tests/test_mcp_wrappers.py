@@ -703,21 +703,17 @@ async def test_closed_before_write_retries_without_sending(side: str) -> None:
 
 @pytest.mark.parametrize("side", ["browser", "computer"])
 async def test_bridge_timeout_readers_are_dynamic_and_isolated(side: str) -> None:
-    from base.config import ConfigBoot
-
     wrapper = _WRAPPERS[side]
-    first, second = ConfigBoot(), ConfigBoot()
-    first.set_field("mcp_connect_timeout_seconds", 0.01)
-    second.set_field("mcp_connect_timeout_seconds", 1.0)
+    timeouts = {"first": 0.01, "second": 1.0}
     reads: list[str] = []
 
     def first_timeout() -> float:
         reads.append("first")
-        return first.view.sandbox.mcp_connect_timeout_seconds
+        return timeouts["first"]
 
     def second_timeout() -> float:
         reads.append("second")
-        return second.view.sandbox.mcp_connect_timeout_seconds
+        return timeouts["second"]
 
     class InitiallyBlockedReader(FakeReader):
         async def readline(self) -> bytes:
@@ -742,23 +738,7 @@ async def test_bridge_timeout_readers_are_dynamic_and_isolated(side: str) -> Non
     with pytest.raises(TimeoutError):
         await first_link.request({"method": "list_tools"})
     assert await second_link.request({"method": "list_tools"}) == "independent"
-    first.set_field("mcp_connect_timeout_seconds", 1.0)
+    timeouts["first"] = 1.0
     assert await first_link.request({"method": "list_tools"}) == "updated"
-    assert second.view.sandbox.mcp_connect_timeout_seconds == 1.0
+    assert timeouts["second"] == 1.0
     assert reads == ["first", "second", "first"]
-
-
-def test_wrapper_main_keeps_its_own_boot_bound_reader() -> None:
-    from base.config import ConfigBoot
-
-    first, second = ConfigBoot(), ConfigBoot()
-    first.set_field("mcp_connect_timeout_seconds", 0.25)
-    second.set_field("mcp_connect_timeout_seconds", 0.75)
-    first_reader = computer_wrapper.timeout_reader(first)
-    second_reader = computer_wrapper.timeout_reader(second)
-    seen: list[tuple[float, float]] = []
-    for owner, reader in ((first, first_reader), (second, second_reader)):
-        before = reader()
-        owner.set_field("mcp_connect_timeout_seconds", before + 1.0)
-        seen.append((before, reader()))
-    assert seen == [(0.25, 1.25), (0.75, 1.75)]

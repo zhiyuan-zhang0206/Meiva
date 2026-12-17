@@ -12,7 +12,9 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-__all__ = ["apply_process_timezone", "enter_scratch_home"]
+from base.host.env.dotenv_boot import load_meiva_env
+
+__all__ = ["apply_process_timezone", "boot_process_environment", "enter_scratch_home"]
 
 
 # meiva:note
@@ -35,6 +37,21 @@ def apply_process_timezone(name: str | None) -> None:
         return
     os.environ["TZ"] = name
     time.tzset()
+
+
+# meiva:note
+# The startup read of a program that owns its process: point it at `home`, load that home's `.env`
+# (and `mirror.env`) under the env-authority pass, apply an explicit `MEIVA_TIMEZONE`, and return
+# the resulting environment. The root builds the configuration values it needs from that mapping
+# (`<Domain>Settings.from_environment(env)`); nothing below it reads the process environment.
+#
+# Children inherit the loaded environment, as they inherited it from the configuration owner this
+# replaces. An invalid timezone name is left to the `GeneralSettings` validation the root runs.
+def boot_process_environment(home: Path) -> dict[str, str]:
+    os.environ["MEIVA_HOME"] = str(home)
+    _ = load_meiva_env(os.environ, home=home)
+    apply_process_timezone(os.environ.get("MEIVA_TIMEZONE") or None)
+    return dict(os.environ)
 
 
 # meiva:note

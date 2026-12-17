@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Protocol
 
 from base.cluster.machine.identity import (
     MachineRoles,
@@ -15,49 +16,75 @@ from base.cluster.machine.identity import (
 )
 from base.config import ConfigBoot
 
-__all__ = ["ConfiguredMachineIdentity"]
+__all__ = ["ConfiguredMachineIdentity", "MachineFields"]
 
 _UNSET = Unset.TOKEN
 
 
 # meiva:note
-# Explicitly owned machine identity resource backed by a root's ConfigBoot.
+# The machine fields of a root's `GeneralSettings` this owner reads. Stated here as a Protocol so
+# importing the owner does not build the settings model stack.
+class MachineFields(Protocol):
+    @property
+    def machine_name(self) -> str: ...
+    @property
+    def machine_serve_gateway(self) -> bool | None: ...
+    @property
+    def machine_serve_agent_runner(self) -> bool | None: ...
+    @property
+    def machine_serve_observability_station(self) -> bool | None: ...
+    @property
+    def machine_host(self) -> str: ...
+    @property
+    def machine_description(self) -> str: ...
+
+
+# meiva:note
+# Explicitly owned machine identity resource backed by a root's `GeneralSettings` (or, until its
+# last root moves, a `ConfigBoot`).
 # Construction reads no configuration fields; each field resolves lazily on first read
 # and caches independently. reset() clears only this owner's cached/overridden fields.
 class ConfiguredMachineIdentity:
-    def __init__(self, config: ConfigBoot) -> None:
-        self._config = config
+    def __init__(self, source: ConfigBoot | MachineFields) -> None:
+        self._source = source
         self._name: str | None = None
         self._role: MachineRoles | None = None
         self._description: str | None = None
         self._description_resolved: bool = False
         self._host: str | None = None
 
+    # meiva:note
+    # A `ConfigBoot` source is read through its view at each first field read, so constructing
+    # this owner prepares nothing; a `GeneralSettings` (or any `MachineFields`) is read directly.
+    def _general(self) -> MachineFields:
+        source = self._source
+        return source.view.general if isinstance(source, ConfigBoot) else source
+
     def name(self) -> str:
         if self._name is None:
-            self._name = validate_machine_name(self._config.view.general.machine_name)
+            self._name = validate_machine_name(self._general().machine_name)
         return self._name
 
     def role(self) -> MachineRoles:
         if self._role is None:
             self._role = roles_from_flags(
-                serve_gateway=bool(self._config.view.general.machine_serve_gateway),
-                serve_agent_runner=bool(self._config.view.general.machine_serve_agent_runner),
+                serve_gateway=bool(self._general().machine_serve_gateway),
+                serve_agent_runner=bool(self._general().machine_serve_agent_runner),
                 serve_observability_station=bool(
-                    self._config.view.general.machine_serve_observability_station
+                    self._general().machine_serve_observability_station
                 ),
             )
         return self._role
 
     def host(self) -> str:
         if self._host is None:
-            host: str = self._config.view.general.machine_host
+            host: str = self._general().machine_host
             self._host = host.strip() or "localhost"
         return self._host
 
     def description(self) -> str | None:
         if not self._description_resolved:
-            description: str = self._config.view.general.machine_description
+            description: str = self._general().machine_description
             self._description = description.strip() or None if description else None
             self._description_resolved = True
         return self._description

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import random
 import re
 from collections.abc import Awaitable, Callable, Sequence
@@ -18,12 +17,16 @@ from pathlib import Path
 from mcp import ClientSession, types
 
 from base.clock import SYSTEM_TIMERS, Clock, Timers
-from base.clock.configuration import clock_config_from_boot
+from base.clock.configuration import clock_config_from_general
 from base.cluster.machine import GatewayAccess, MachineNameMissing
-from base.cluster.machine.boot import gateway_access_from_boot
+from base.cluster.machine.boot import gateway_access_from_environment
 from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config import ConfigBoot
-from base.host.env.agent_env import MEIVA_HOME_ENV
+from base.config.domains.daemon.settings import DaemonSettings
+from base.config.domains.general import GeneralSettings
+from base.config.domains.observability.settings import ObservabilitySettings
+from base.config.domains.sandbox import SandboxSettings
+from base.config.domains.services.settings import ServiceSettings
+from base.host.env.boot_actions import boot_process_environment
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent, meiva_home
@@ -664,11 +667,10 @@ async def _serve_generation(
 
 
 # meiva:note
-# Process-entry wiring assembled from a booted ConfigBoot and captured LoadedCommit.
+# Process-entry wiring assembled from the booted process environment and captured LoadedCommit.
 @dataclass(frozen=True)
 class BrowserMcpEntryWiring:
     process_name: str
-    config: ConfigBoot
     image: LoadedCommit
     process_home: Path
     machine: ConfiguredMachineIdentity
@@ -676,35 +678,47 @@ class BrowserMcpEntryWiring:
     default_ttl_seconds: float
     clock: Clock
     gateway_access: GatewayAccess
-    connect_timeout_seconds: Callable[[], float]
+    connect_timeout_seconds: float
+    otlp_enabled: bool
+    otlp_endpoint: str
 
 
 # meiva:note
-# Assemble the process-entry collaborators from a booted ConfigBoot and captured LoadedCommit
-# so `main()` wires telemetry and daemon runtime parameters from one owner.
+# Assemble the process-entry collaborators from the environment the entry booted with
+# (`boot_process_environment`) and the captured LoadedCommit, so `main()` wires telemetry and
+# daemon runtime parameters from values read once.
 def build_entry_wiring(
     *,
-    config: ConfigBoot,
+    env: dict[str, str],
     image: LoadedCommit,
     home: Path,
     cdp_port_override: int | None = None,
 ) -> BrowserMcpEntryWiring:
-    machine = ConfiguredMachineIdentity(config)
+    general = GeneralSettings.from_environment(env)
+    observability = ObservabilitySettings.from_environment(env)
     process_home = home.resolve()
     cdp_port = (
-        config.view.services.browser_cdp_port if cdp_port_override is None else cdp_port_override
+        ServiceSettings.from_environment(env).browser_cdp_port
+        if cdp_port_override is None
+        else cdp_port_override
     )
     return BrowserMcpEntryWiring(
         process_name="browser-mcp",
-        config=config,
         image=image,
         process_home=process_home,
-        machine=machine,
+        machine=ConfiguredMachineIdentity(general),
         browser_cdp_port=cdp_port,
-        default_ttl_seconds=float(config.view.daemon.chrome_page_default_ttl_seconds),
-        clock=Clock(clock_config_from_boot(config), timers=SYSTEM_TIMERS),
-        gateway_access=gateway_access_from_boot(config),
-        connect_timeout_seconds=lambda: config.view.sandbox.mcp_connect_timeout_seconds,
+        default_ttl_seconds=float(
+            DaemonSettings.from_environment(env).chrome_page_default_ttl_seconds
+        ),
+        clock=Clock(
+            clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env),
+            timers=SYSTEM_TIMERS,
+        ),
+        gateway_access=gateway_access_from_environment(env, home=process_home),
+        connect_timeout_seconds=SandboxSettings.from_environment(env).mcp_connect_timeout_seconds,
+        otlp_enabled=observability.telemetry_otlp_enabled,
+        otlp_endpoint=observability.telemetry_otlp_endpoint,
     )
 
 
@@ -733,19 +747,9 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
     )
 
 
-def _boot_config(home: Path | None) -> tuple[ConfigBoot, Path]:
-    if home is not None:
-        resolved = home.expanduser().resolve()
-        config = ConfigBoot(environment={**os.environ, MEIVA_HOME_ENV: str(resolved)})
-        config.boot()
-        return config, resolved
-    config = (
-        ConfigBoot(environment=dict(os.environ))
-        if not os.environ.get("MEIVA_DB_URL")
-        else ConfigBoot()
-    )
-    config.boot()
-    return config, meiva_home()
+def _boot_environment(home: Path | None) -> tuple[dict[str, str], Path]:
+    resolved = meiva_home() if home is None else home.expanduser().resolve()
+    return boot_process_environment(resolved), resolved
 
 
 def _safe_machine_name(machine: ConfiguredMachineIdentity) -> str:
@@ -758,14 +762,12 @@ def _safe_machine_name(machine: ConfiguredMachineIdentity) -> str:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
-    config, home = _boot_config(args.home)
-    wiring = build_entry_wiring(
-        config=config, image=image, home=home, cdp_port_override=args.cdp_port
-    )
+    env, home = _boot_environment(args.home)
+    wiring = build_entry_wiring(env=env, image=image, home=home, cdp_port_override=args.cdp_port)
     pipeline = build_pipeline(
         now=wiring.clock.now,
-        otlp_enabled=lambda: wiring.config.view.observability.telemetry_otlp_enabled,
-        otlp_endpoint=lambda: wiring.config.view.observability.telemetry_otlp_endpoint,
+        otlp_enabled=lambda: wiring.otlp_enabled,
+        otlp_endpoint=lambda: wiring.otlp_endpoint,
         machine=wiring.machine,
         home=wiring.process_home,
         rng=random.SystemRandom(),
@@ -781,7 +783,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         run(
             home=wiring.process_home,
             browser_cdp_port=wiring.browser_cdp_port,
-            connect_timeout_reader=wiring.connect_timeout_seconds,
+            connect_timeout_reader=lambda: wiring.connect_timeout_seconds,
             clock=wiring.clock,
             gateway_access=wiring.gateway_access,
             default_ttl_seconds=wiring.default_ttl_seconds,
