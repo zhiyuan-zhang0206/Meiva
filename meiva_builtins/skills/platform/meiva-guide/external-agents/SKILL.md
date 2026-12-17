@@ -261,12 +261,12 @@ review a received file or patch as you would any other contribution.
 
 ## Availability Diagnosis and Published Client Skills
 
-- The spawn picker prints one word, `unavailable`, for three different probe
-  states (`available`, `unavailable`, `unknown`). When a harness is greyed out
-  or `meiva harness status` reports a problem, follow
-  [why a harness shows unavailable](references/harness-availability.md) for the
-  probe order, per-CLI login checks, the Refresh button, and the macOS Keychain /
-  credential-file false alarms.
+- `meiva harness status` probes the machine it runs on and reports each harness
+  as `available`, `unavailable` or `unknown`. A spawn does not consult it, so
+  read it on the target host first. When it reports a problem, follow
+  [why a harness shows unavailable](references/harness-availability.md) for
+  the probe order, the per-CLI login checks, the cross-machine `doctor`, and the
+  macOS Keychain and credential-file false alarms.
 - The Agent Host copies every built-in skill, this guide included, into the
   skill directory of each external harness it runs (`~/.claude/skills`,
   `~/.codex/skills`, `~/.gemini/config/skills`). It does this on startup and
