@@ -265,7 +265,6 @@ def test_embed_batch_emits_priced_billing_span(tmp_path: Path) -> None:
         env={
             "HOME": str(tmp_path),
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         },
@@ -288,7 +287,6 @@ def test_embed_batch_unpriced_catalog_emits_unpriced_billing_span(tmp_path: Path
         env={
             "HOME": str(tmp_path),
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         },
@@ -311,7 +309,6 @@ def test_embed_batch_emits_priced_accounting_without_usage_metadata(tmp_path: Pa
         env={
             "HOME": str(tmp_path),
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         },
@@ -347,7 +344,6 @@ def test_embed_query_async_emits_priced_billing_span(tmp_path: Path) -> None:
         env={
             "HOME": str(tmp_path),
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         },
@@ -383,7 +379,6 @@ def test_embed_batch_empty_short_circuit(tmp_path: Path) -> None:
         env={
             "HOME": str(tmp_path),
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         },
@@ -406,7 +401,6 @@ def test_embed_retries_then_succeeds(tmp_path: Path) -> None:
         env={
             "HOME": str(tmp_path),
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         },
@@ -429,7 +423,6 @@ def test_embed_raises_after_max_retries(tmp_path: Path) -> None:
         env={
             "HOME": str(tmp_path),
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_CONFIG_BOOT": "eager",
             "MEIVA_PROCESS_PROFILE": "agent",
         },

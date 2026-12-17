@@ -115,14 +115,14 @@ def test_a_crash_with_output_keeps_the_agent_facing_traceback() -> None:
 def test_a_crash_without_output_says_what_is_known_about_the_code(
     code_reached: bool | None, verdict: str, boot_failed: bool
 ) -> None:
-    exc = ExecChildError("BootstrapFetchError", "could not fetch cluster config", "tb")
+    exc = ExecChildError("RuntimeError", "could not read the host bootstrap", "tb")
 
     plan = plan_dispatch(
         ExecCrashed(output="", exc=exc, full_traceback="tb", code_reached=code_reached)
     )
 
     assert verdict in plan.body
-    assert "BootstrapFetchError: could not fetch cluster config" in plan.body
+    assert "RuntimeError: could not read the host bootstrap" in plan.body
     assert "(no output)" not in plan.body
     assert plan.boot_failed is boot_failed
     assert plan.crash is not None and plan.crash.child_traceback == "tb"

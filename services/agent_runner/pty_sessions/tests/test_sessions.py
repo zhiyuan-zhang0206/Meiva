@@ -461,7 +461,7 @@ def test_a_process_inside_a_session_is_told_it_is_hosted_there(unit_home: Path) 
     from base.sessions.pty.tests.pty_service import REPO
 
     name = "meiva-test-hosting-1"
-    new(name, REPO, {"MEIVA_HOME": str(unit_home), "MEIVA_CONFIG_FETCH": "skip"})
+    new(name, REPO, {"MEIVA_HOME": str(unit_home)})
     probe = (
         "import os; from pathlib import Path; "
         "from base.sessions.hosting import hosting_supervised_session as hosting; "

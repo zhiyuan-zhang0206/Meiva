@@ -180,7 +180,6 @@ def test_eval_isolation_env_aliases_parse(tmp_path: Path) -> None:
         env={
             **os.environ,
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_EVAL_ISOLATION": "true",
             "MEIVA_EVAL_NETWORK_ALLOWLIST": "web, understand",
         },

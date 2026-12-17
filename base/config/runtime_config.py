@@ -5,13 +5,8 @@ Every `Settings` field maps to one `.env` key (its env alias). A process reads
 environment, and pydantic-settings builds `Settings` from it; precedence is
 `env(.env) > Field default`, with no override layer in between.
 
-Since the 2026-08-01 config refactor, `.env` is the single source of truth only
-on a gateway-capable unit. A pure agent-runner's `.env` holds just the bootstrap
-env (gateway URL + identity); its cluster-scope fields arrive at Settings build
-via the gateway fetch (`base.host.env.bootstrap.inject_config_from_gateway`), which
-overrides env/.env for the fetched keys. This module's writes always target the
-unit's own `.env` — on a runner that is the bootstrap env plus any host-scope
-fields, never the cluster's config.
+Each unit's own `.env` is its configuration source; there is no remote
+configuration fetch. This module's writes always target the unit's own `.env`.
 
 Writes go straight to `.env` (`set_key` / `unset_key` by alias), so the file
 stays the one place a value lives. A change takes effect when the process that
@@ -20,9 +15,7 @@ processes that is (`restart_required`) and never restarts anything itself.
 
 `scope` decides WHICH unit's `.env` a field is written to:
 
-- `cluster-pinned` / `cluster-default` -> the gateway's `.env`. Agent-runners
-  and agents read these by fetching `GET /api/bootstrap` at their own startup,
-  so the gateway's file is the single cluster-wide copy.
+- `cluster-pinned` / `cluster-default` -> the gateway's `.env`.
 - `host` -> the target machine's own `.env` (per-machine; the gateway proposes a
   write over the ops RPC and the host disposes).
 - `agent` -> never in `.env`; a per-agent overlay set at spawn / restart.

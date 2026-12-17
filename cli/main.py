@@ -30,7 +30,6 @@ from typing import TYPE_CHECKING
 from pydantic import ValidationError
 
 from base.host.boundary.options import options
-from base.host.env.bootstrap import BootstrapFetchError
 from base.native_process.os_platform import ensure_line_buffered_stdio
 
 # Only the settings-free parser composition entry is imported here. Domain
@@ -104,22 +103,18 @@ def normalize_process_profile() -> None:
 
 
 # meiva:note
-# Verbs that must run without the config fetch build settings-lite instead.
-# `base.sessions.env_forwarding` does not forward this var, so processes a
-# lite verb spawns never inherit the opt-out.
+# The lite maintenance verbs receive the runner API token from the installed capability.
 def opt_into_lite_config(
     args_in: Sequence[str], *, environ: MutableMapping[str, str], home: Path
 ) -> None:
     if uses_lite_config(args_in):
-        environ.setdefault("MEIVA_CONFIG_FETCH", "skip")
         deliver_lite_api_token(environ, home=home)
 
 
 # meiva:note
 # Give an operator's lite CLI the runner token from its installed capability.
 #
-# Full runner boot consumes the same capability before fetching gateway config.
-# Lite verbs skip that boot pass, so they need its API token alone. A launcher
+# A launcher
 # descendant must keep its delivered authority boundary, even when a token is
 # missing; no source leaves the existing bearer behavior in place.
 def deliver_lite_api_token(environ: MutableMapping[str, str], *, home: Path) -> None:
@@ -237,7 +232,7 @@ def dispatch_parsed(
         return _invoke(args)
     except ValidationError as exc:
         return print_settings_load_failure(exc)
-    except (BootstrapFetchError, MachineRoleInvalid) as exc:
+    except MachineRoleInvalid as exc:
         print(f"✗ meiva: {exc}", file=sys.stderr)
         return 1
     finally:

@@ -451,7 +451,6 @@ def test_schedule_script_once_flag_skips_on_a_non_production_home(tmp_path: Path
         env={
             **os.environ,
             "MEIVA_HOME": str(tmp_path),
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_MACHINE_NAME": "runner-test",
         },
         capture_output=True,

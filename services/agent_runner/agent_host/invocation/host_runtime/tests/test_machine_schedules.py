@@ -173,7 +173,6 @@ def _start(home: Path) -> Generator[subprocess.Popen[bytes]]:
         "PATH": os.defpath,
         "HOME": str(home),
         "MEIVA_HOME": str(home),
-        "MEIVA_CONFIG_FETCH": "skip",
         "MEIVA_AGENT_ID": "123",
         "MEIVA_HOST_AGENT_UUID": "fixture-must-be-scrubbed",
     }

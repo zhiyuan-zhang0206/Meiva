@@ -416,13 +416,7 @@ def homes_get_their_own_ports(
 # real ~/.meiva/.env, and re-exec'd — replacing the pytest process mid-run.
 # `cli/tests/test_main_dispatch.py` stubbed it, and the exec guard here is the
 # backstop that turns a forgotten stub into a plain test failure instead of a
-# vanished run. (The refresh is gone; `meiva start`'s Settings build fetches in-
-# meiva:note
-# process, and no test reaches a live gateway: the suite pins `MEIVA_CONFIG_FETCH=skip`
-# meiva:note
-# and an unresolvable gateway URL, and the fetch functions take their environment as a
-# meiva:note
-# value, so a test dials only the server it starts itself.)
+# vanished run. (The refresh and the gateway configuration fetch are gone.)
 #
 # Sibling shape to watch for: the guard is what makes the next one a plain test
 # failure instead of a vanished run.

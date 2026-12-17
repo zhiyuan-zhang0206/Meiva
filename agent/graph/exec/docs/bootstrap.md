@@ -25,7 +25,7 @@ becomes a catchable `TimeoutError` and a crash envelope.
 `agent/tests/execution/test_exec_child.py` launches the real interpreter entry
 with a private home and request/result files. It tests the child's envelopes,
 runtime SDK tally and config/state round trips; parent orchestration is separate.
-The eager-config failure case removes `MEIVA_CONFIG_FETCH`, pins eager boot and
+The eager-config failure case pins eager boot and
 supplies a runner-profile database URL so authority validation does not mask the
 intended timeout-settings failure. The lite case removes both boot overrides
 and uses an invalid boot-path timezone. Both must report failure before user code.

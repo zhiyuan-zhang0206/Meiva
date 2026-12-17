@@ -40,8 +40,8 @@ Run after changing any config field, or let the pre-commit
     .venv/bin/python scripts/codegen/gen_config_lite_table.py
 
 The script is its own repair tool, designed to run in exactly the states that
-need it: it boots the config package under ``MEIVA_CONFIG_FETCH=skip`` (no .env
-load, no authority pass, no gateway fetch) and recreates a missing or corrupt
+need it: it boots the config package deferred, in a scratch home (no .env load,
+no authority pass) and recreates a missing or corrupt
 index as an empty stub before reading the registry.
 """
 
@@ -116,9 +116,8 @@ def _ensure_index_present() -> None:
 
 
 # Regeneration must be as repairable as the settings-lite verbs: a broken .env
-# (or an unreachable gateway) must not block the tool that regenerates the
-# config index. The scratch home carries no `.env` and `MEIVA_CONFIG_FETCH=skip`
-# stops any gateway fetch; the index is read for nothing but the surfaces this
+# must not block the tool that regenerates the config index. The scratch home
+# carries no `.env`; the index is read for nothing but the surfaces this
 # script rewrites anyway. The registry data itself comes from the model
 # declarations, never from the environment.
 from base.host.env.boot_actions import enter_scratch_home  # noqa: E402

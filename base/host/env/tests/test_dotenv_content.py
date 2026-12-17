@@ -145,7 +145,6 @@ def test_content_import_does_not_load_file_or_configuration_resources(tmp_path: 
         env={
             **os.environ,
             "MEIVA_HOME": str(tmp_path / "absent-home"),
-            "MEIVA_CONFIG_FETCH": "skip",
         },
         capture_output=True,
         text=True,

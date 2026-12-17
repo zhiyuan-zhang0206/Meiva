@@ -259,7 +259,6 @@ def _run_script(
         **os.environ,
         "MEIVA_HOME": str(tmp_path / "home"),
         "MEIVA_TIMEZONE": "Asia/Shanghai",
-        "MEIVA_CONFIG_FETCH": "skip",
     }
     env.pop("MEIVA_DEBT_SWEEP_AGENT_LABEL", None)
     if label is not None:

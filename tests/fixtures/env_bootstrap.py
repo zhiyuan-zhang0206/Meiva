@@ -146,9 +146,8 @@ if hasattr(time, "tzset"):
 #     production MEIVA_CLUSTER_SECRET, MEIVA_DB_URL and MEIVA_REDIS_URL land in the
 #     test process, overwriting the sentinels set a few lines below. A test
 #     suite holding production credentials is the real severity here.
-#   - every Settings read (`Settings` field defaults, the gateway config fetch)
-#     would follow the operator's cluster; the suite pins MEIVA_CONFIG_FETCH=skip
-#     (below) so no Settings construction may dial a gateway.
+#   - every Settings read (`Settings` field defaults) would follow the operator's
+#     cluster.
 #   - the CLI's `.env` writers resolve the home from the same variable, so
 #     `tests/cli` would rewrite the operator's real `~/.meiva/.env` (that happened
 #     three times on one dev box in a single night, 2026-07-28/29, during a
@@ -175,16 +174,6 @@ if _CI_VENDORED_RUNTIME_ROOT:
 # A mutation of settings.data_plane alone is lost when a rollout rebuilds it.
 _TEST_EVENTS_CHANNEL = f"meiva:events:test:{_SESSION_SUFFIX}"
 os.environ["MEIVA_EVENTS_CHANNEL"] = _TEST_EVENTS_CHANNEL
-
-# No Settings construction in the suite may fetch from a gateway. The config
-# source is role-derived (MEIVA_CONFIG_SOURCE is gone; a unit that does not serve
-# the gateway fetches at Settings build), and this test process is
-# agent-runner-only by default — without the skip, an SDK import would make
-# a live GET /api/bootstrap against whatever MEIVA_GATEWAY_URL leaks in. The
-# suite's cluster-scoped values (db/redis URLs, secret) are pinned explicitly in
-# this env block; subprocess tests that spawn real daemons/agents re-derive or
-# re-pin their own env per test.
-os.environ["MEIVA_CONFIG_FETCH"] = "skip"
 
 # meiva:link tests/docs/test-fixtures/history-dump-isolation.md
 os.environ["MEIVA_COMPACT_HISTORY_DUMP"] = "false"
@@ -247,19 +236,6 @@ os.environ.pop("MEIVA_ALERTS_WEBHOOK_TOKEN", None)
 # environment side says the same thing, so a `derive_env` refresh reproduces the sentinel
 # instead of the password the launching process carried.
 os.environ["MEIVA_RUNNER_DB_PASSWORD"] = SENTINELS["MEIVA_RUNNER_DB_PASSWORD"]
-
-# ── Boot mode: the suite exercises the eager config chain ──
-#
-# `import base.config` boots the boot-lite state by default (lazy v2, task
-# #3621): the boot-path fields resolve from the generated index without
-# constructing Settings, and the eager chain builds on the first touch of
-# anything else. The suite's fixtures and assertions (Settings construction,
-# `model_fields_set` probes, the metadata walks) assume the eager chain from
-# import time, so pin it here; the lite paths are exercised in their own
-# subprocess tests (base/config/tests/test_config_boot_lite.py). Read at
-# `base.config` import, hence inside this block. The `MEIVA_CONFIG_FETCH=skip`
-# pin below overrides this one, so `_config_chain_upgraded` upgrades explicitly.
-os.environ.setdefault("MEIVA_CONFIG_BOOT", "eager")
 
 # ── OS-scheduled jobs: the suite never arms one ──
 #
@@ -598,9 +574,8 @@ _PRISTINE_ENV: dict[str, str] = dict(os.environ)
 def _config_chain_upgraded() -> None:
     """Upgrade the boot-lite config before the first test, once the test modules are imported.
 
-    `MEIVA_CONFIG_BOOT=eager` above does not take effect: the `MEIVA_CONFIG_FETCH=skip` pin wins
-    over it in `ConfigBoot.boot`, so the process stays boot-lite and the first test to read a
-    non-boot field would upgrade it inside that test. The upgrade installs `Settings` and its
+    `import base.config` stays deferred (boot-lite), so the first test to read a non-boot field
+    would otherwise upgrade it inside that test. The upgrade installs `Settings` and its
     companions into `base.config`; the leak guard reads those as a leak, pops them, and leaves
     the latch saying "upgraded" with the names gone. Session scope runs before the guard's
     first snapshot, so the upgrade is part of every test's baseline. Only a process that

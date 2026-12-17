@@ -100,7 +100,7 @@ def counter(unit_home: Path) -> Path:
 # the subprocess call carries no shell and no caller input.
 def run(scenario: str, counter: Path, unit_home: Path, *, launched: bool) -> dict[str, object]:
     env = {key: value for key, value in os.environ.items() if key not in _LAUNCH_MARKERS}
-    env.update({"MEIVA_HOME": str(unit_home), "MEIVA_CONFIG_FETCH": "skip"})
+    env.update({"MEIVA_HOME": str(unit_home)})
     if launched:
         env["MEIVA_AGENT_ID"] = "42"
     proc = subprocess.run(  # noqa: S603

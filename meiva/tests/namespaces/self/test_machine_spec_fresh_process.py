@@ -29,7 +29,6 @@ def test_a_machine_read_in_a_fresh_process_loads_no_plugins_and_no_database_stac
         if key not in {"MEIVA_AGENT_ID", "MEIVA_CONFIG_BOOT"}
     }
     env["MEIVA_HOME"] = str(tmp_path)
-    env["MEIVA_CONFIG_FETCH"] = "skip"
     proc = subprocess.run(  # noqa: S603
         [sys.executable, "-I", "-B", "-X", "utf8", str(_PROBE), str(_REPO_ROOT)],
         cwd=_REPO_ROOT,

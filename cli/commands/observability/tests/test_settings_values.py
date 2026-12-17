@@ -41,7 +41,7 @@ def test_importing_the_readers_does_not_build_the_eager_configuration(tmp_path: 
     subprocess.run(
         [sys.executable, "-I", "-B", str(child)],
         check=True,
-        env={**os.environ, "MEIVA_HOME": str(tmp_path), "MEIVA_CONFIG_FETCH": "skip"},
+        env={**os.environ, "MEIVA_HOME": str(tmp_path)},
     )
 
 

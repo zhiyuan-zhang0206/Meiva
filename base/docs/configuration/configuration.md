@@ -14,10 +14,10 @@ it instead of failing (bounded; expiry raises the retryable
 keep the lite value. The
 gateway, ops daemons and agent host call `base.config.ensure_eager()` to
 keep full fail-fast at boot; `MEIVA_CONFIG_BOOT=eager` (process env only) is the
-operator escape hatch, and existing settings-lite `MEIVA_CONFIG_FETCH=skip`
-verbs keep deferring everything until first attribute access (`skip` wins over
-`eager`), so metadata-only repair code can load model declarations without
-reading a broken local `.env` or fetching runner configuration.
+operator escape hatch. Without it `import base.config` defers everything until
+the first config read, so metadata-only repair code can load model declarations
+without reading a broken local `.env`. There is no remote configuration fetch:
+each unit's configuration is its own environment and `$MEIVA_HOME/.env`.
 
 [Explicit Configuration Authority](authority.md) owns the explicit reader and
 consumer refresh contracts.

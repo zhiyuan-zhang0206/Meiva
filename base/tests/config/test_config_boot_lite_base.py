@@ -46,7 +46,7 @@ def _spawn(
 
 
 def test_skip_mode_defers_prepare_and_plants_placeholders(empty_home: Path) -> None:
-    proc = _spawn(empty_home, env={"MEIVA_CONFIG_FETCH": "skip"})
+    proc = _spawn(empty_home, env={})
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.startswith("DEFER False True "), proc.stdout
     assert proc.stdout.rstrip().endswith("True"), proc.stdout

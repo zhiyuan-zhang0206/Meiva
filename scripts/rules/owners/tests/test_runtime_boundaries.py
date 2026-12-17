@@ -19,13 +19,11 @@ postgres-dial-owners = "names"
 usage-ledger-insert-owners = "names"
 usage-ledger-reprice-owners = "names"
 usage-ledger-writer-owners = "names"
-bootstrap-mirror-owners = "names"
 
 [single-owner]
 usage-ledger-insert-owners = ["base/db/usage_ledger.py"]
 usage-ledger-reprice-owners = ["services/upkeep/events_maintenance/ledger_repricing.py"]
 usage-ledger-writer-owners = ["base/lm/usage/__init__.py", "base/lm/usage/receipt.py"]
-bootstrap-mirror-owners = ["base/host/env/bootstrap.py"]
 """
 _TABLE = decisions.decision_table(allowances.parse(_POLICY)[0])
 
@@ -169,16 +167,6 @@ def test_boundary_contracts_remain_available(src: str, dst: str, names: tuple[st
             "enqueue(ledger.write_usage_row)",
             "usage-ledger-writer",
         ),
-        (
-            "cli/commands/lifecycle/recover.py",
-            'writer.write_bytes(home / "run/bootstrap-mirror.json", data)',
-            "bootstrap-mirror",
-        ),
-        (
-            "cli/commands/lifecycle/recover.py",
-            '(home / "bootstrap-mirror-enrolled").unlink()',
-            "bootstrap-mirror",
-        ),
     ],
 )
 def test_external_state_bypasses_fail(path: str, source: str, decision: str) -> None:
@@ -197,7 +185,6 @@ def test_external_state_bypasses_fail(path: str, source: str, decision: str) -> 
         ),
         (_USAGE + "__init__.py", "ledger.write_usage_row(entry)"),
         (_USAGE + "receipt.py", "ledger.write_usage_row(entry)"),
-        ("base/host/env/bootstrap.py", 'home / "run" / "bootstrap-mirror.json"'),
         ("gateway/cluster/status.py", 'conn.execute("SELECT * FROM llm_usage_ledger")'),
         ("gateway/cluster/status.py", 'cursor.copy("COPY llm_usage_ledger TO STDOUT")'),
         (
@@ -281,40 +268,6 @@ def test_ledger_repricing_requires_the_owner(statement: str) -> None:
 def test_inert_text_and_readonly_ledger_access_pass(source: str) -> None:
     path = "gateway/agents/history/inbound.py"
     assert decisions.owner_bypasses(ast.parse(source), path, (), _TABLE) == {}
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        '(home / "run" / "bootstrap-mirror").with_suffix(".json").write_bytes(data)',
-        'STEM = "bootstrap-mirror"\ntarget = home.joinpath("run", STEM).with_suffix(".json")\n'
-        "os.replace(temp, target)",
-        'STEM = "bootstrap-mirror"\nopen(home / "run" / (STEM + ".json"), "wb")',
-        'STEM = "bootstrap-mirror"\n(home / f"{STEM}-enrolled").touch()',
-    ],
-)
-def test_composed_mirror_paths_require_the_bootstrap_owner(source: str) -> None:
-    path = "cli/commands/lifecycle/converge_host.py"
-    tree = ast.parse(source)
-    assert f"{path}::bootstrap-mirror" in decisions.owner_bypasses(tree, path, (), _TABLE)
-    assert decisions.owner_bypasses(tree, "base/host/env/bootstrap.py", (), _TABLE) == {}
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        'log.info("bootstrap-mirror")',
-        '(home / "bootstrap-mirror-backup.json").write_bytes(data)',
-        '(home / "bootstrap-mirror").with_suffix(".bak").write_bytes(data)',
-    ],
-)
-def test_unrelated_mirror_paths_and_text_pass(source: str) -> None:
-    assert (
-        decisions.owner_bypasses(
-            ast.parse(source), "cli/commands/lifecycle/converge_host.py", (), _TABLE
-        )
-        == {}
-    )
 
 
 @pytest.mark.parametrize(

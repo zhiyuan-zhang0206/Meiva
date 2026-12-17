@@ -79,7 +79,6 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 config = ConfigBoot(
     environment={
         "MEIVA_HOME": str(root),
-        "MEIVA_CONFIG_FETCH": "skip",
         "MEIVA_GATEWAY_URL": f"http://127.0.0.1:{server.server_port}",
         "MEIVA_API_TOKEN": "test-machine-token",
     }

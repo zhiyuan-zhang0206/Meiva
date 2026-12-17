@@ -58,14 +58,12 @@ def _clock_for(owner: ConfigBoot) -> Clock:
 
 
 def test_cluster_tz_returns_zoneinfo_when_authoritative() -> None:
-    owner = ConfigBoot(
-        environment={"MEIVA_CONFIG_FETCH": "skip", "MEIVA_TIMEZONE": "Asia/Shanghai"}
-    )
+    owner = ConfigBoot(environment={"MEIVA_TIMEZONE": "Asia/Shanghai"})
     assert _clock_for(owner).zone() == ZoneInfo("Asia/Shanghai")
 
 
 def test_cluster_tz_none_without_authoritative_value() -> None:
-    owner = ConfigBoot(environment={"MEIVA_CONFIG_FETCH": "skip"})
+    owner = ConfigBoot(environment={})
     assert _clock_for(owner).zone() is None
 
 
@@ -73,7 +71,7 @@ def test_cluster_tz_none_for_invalid_name() -> None:
     """Belt and braces: Settings already fails fast on a bad IANA name at
     construction, but a display path must degrade to the host zone rather
     than crash if one ever slips through."""
-    owner = ConfigBoot(environment={"MEIVA_CONFIG_FETCH": "skip"})
+    owner = ConfigBoot(environment={})
     owner.set_field("timezone", "Not/AZone")
     assert _clock_for(owner).zone() is None
 
@@ -82,9 +80,7 @@ def test_apply_sets_tz_and_rezones_posix() -> None:
     """With an authoritative MEIVA_TIMEZONE, the process wall clock follows the
     cluster zone: os.environ["TZ"] is set and time.localtime() re-resolves to
     it (tm_gmtoff is the observable)."""
-    owner = ConfigBoot(
-        environment={"MEIVA_CONFIG_FETCH": "skip", "MEIVA_TIMEZONE": "Asia/Shanghai"}
-    )
+    owner = ConfigBoot(environment={"MEIVA_TIMEZONE": "Asia/Shanghai"})
     apply_cluster_timezone(owner)
     assert os.environ["TZ"] == "Asia/Shanghai"
     assert time.localtime().tm_gmtoff == 8 * 3600
@@ -94,7 +90,7 @@ def test_apply_noop_without_authoritative_value() -> None:
     """A process without an authoritative value is left untouched — forcing
     the field default (America/Los_Angeles) onto a settings-lite maintenance
     verb or a bare checkout would be wrong."""
-    owner = ConfigBoot(environment={"MEIVA_CONFIG_FETCH": "skip"})
+    owner = ConfigBoot(environment={})
     before = os.environ.get("TZ")
     apply_cluster_timezone(owner)
     assert os.environ.get("TZ") == before

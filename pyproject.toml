@@ -408,8 +408,8 @@ asyncio_default_fixture_loop_scope = "function"
 # PendingDeprecationWarning by upgrading langgraph-checkpoint to 4.1.1 (it now
 # passes `Reviver(allowed_objects="core")`). The one filter here is a
 # test-harness artifact: starlette's TestClient warns when code under test
-# passes `timeout=` to its httpx-shaped client (bootstrap.fetch_bootstrap_config
-# does, correctly, for real httpx in prod) — not a prod issue.
+# passes `timeout=` to its httpx-shaped client (correct for real httpx in prod) —
+# not a prod issue.
 filterwarnings = [
     "ignore:You should not use the .timeout. argument with the TestClient:DeprecationWarning",
     # traceloop's own models still use pydantic v1 class-based `config`. Scoped to

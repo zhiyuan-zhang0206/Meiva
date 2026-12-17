@@ -27,7 +27,7 @@ def test_inspect_handler_builds_the_catalog_and_closes_its_owner(
             str(Path(__file__).with_name("child_plugins_inspect_root.py")),
             name,
         ],
-        env={**process_environment(), "MEIVA_HOME": str(unit_home), "MEIVA_CONFIG_FETCH": "skip"},
+        env={**process_environment(), "MEIVA_HOME": str(unit_home)},
         capture_output=True,
         text=True,
         timeout=60,

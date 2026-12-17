@@ -22,7 +22,7 @@ if SCENARIO != "read_only_owners":
     if SCENARIO == "dotenv":
         os.environ["MEIVA_HARNESS_HANDLE"] = "handle-for-the-dotenv-scenario"
 
-from base.config import ConfigBoot, boot_state, settings  # noqa: E402
+from base.config import ConfigBoot, boot_state  # noqa: E402
 
 
 # meiva:note
@@ -66,19 +66,8 @@ def live_owner() -> ConfigBoot:
 
 
 # meiva:note
-# The facade prepared this process's owner and its delivery was refused, because the home's start
-# intent admits another checkout. The owner a caller creates afterwards reads the same live
-# environment, so it reports the same refusal -- the boot's, not a re-derivation from the URL.
-def refused_home() -> None:
-    assert boot_state()["prepared"]
-    live = live_owner()
-    assert RUNTIME_REFUSAL in refusal(live), live.env_boot
-    assert refusal(live) == settings.env_boot.db_authority_refusal
-
-
-# meiva:note
-# A settings-lite process (`MEIVA_CONFIG_FETCH=skip`) prepares no process owner: this owner's own
-# dotenv pass is the process's first delivery, and its refusal is the only precise one there is.
+# `import base.config` prepares no process owner: this owner's own dotenv pass is the process's
+# first delivery, and its refusal is the only precise one there is.
 def dotenv() -> None:
     assert not boot_state()["prepared"]
     live = live_owner()
@@ -99,7 +88,6 @@ def owners_of_another_home() -> None:
 
 SCENARIOS = {
     "read_only_owners": read_only_owners,
-    "refused_home": refused_home,
     "dotenv": dotenv,
 }
 

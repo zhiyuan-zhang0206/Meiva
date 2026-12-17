@@ -17,7 +17,6 @@ def report(case: Case, *, agent_id: int = 0) -> dict[str, object]:
         env={
             "PATH": os.defpath,
             "MEIVA_HOME": os.environ["MEIVA_HOME"],
-            "MEIVA_CONFIG_FETCH": "skip",
             "MEIVA_AGENT_ID": str(agent_id),
         },
         capture_output=True,

@@ -219,7 +219,7 @@ gateway or starts old services.
 Before starting the selected candidate, check the configured credentials:
 
 ```bash
-MEIVA_HOME="$HOME/.meiva" MEIVA_CONFIG_FETCH=skip "$REPO/.venv/bin/python" \
+MEIVA_HOME="$HOME/.meiva" "$REPO/.venv/bin/python" \
   -m services.agent_runner.agent_host.invocation.host_runtime \
   --home "$NODE_HOME" --config "$NODE_HOME/node.json" \
   --check-managed-provider-credentials

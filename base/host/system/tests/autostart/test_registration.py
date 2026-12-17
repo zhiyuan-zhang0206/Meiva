@@ -17,7 +17,6 @@ def _run(scenario: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
         env={
             "HOME": str(home),
             "MEIVA_HOME": str(home / ".meiva"),
-            "MEIVA_CONFIG_FETCH": "skip",
             "PATH": "/usr/bin:/bin",
         },
         capture_output=True,

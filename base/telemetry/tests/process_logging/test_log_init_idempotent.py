@@ -20,7 +20,6 @@ import base.log.process as slog
 from base.host.proc import run_bounded
 from base.log.sinks import FILE_SINK_SIZE_LIMIT
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
 _PROCESS_LOGGING = Path(__file__).with_name("_process_logging_child.py")
 
 
@@ -39,7 +38,7 @@ def test_process_logging_opens_each_sink_once(
 ) -> None:
     child = run_bounded(
         [sys.executable, "-I", str(_PROCESS_LOGGING), role, str(tmp_path)],
-        env={**os.environ, "MEIVA_HOME": str(tmp_path), "MEIVA_CONFIG_FETCH": "skip"},
+        env={**os.environ, "MEIVA_HOME": str(tmp_path)},
         capture_output=True,
         text=True,
         timeout=30,
@@ -76,7 +75,7 @@ def test_the_log_file_follows_the_home_the_entry_hands_in(
 
     child = run_bounded(
         [sys.executable, "-I", str(_PROCESS_LOGGING), role, str(explicit)],
-        env={**os.environ, "MEIVA_HOME": str(ambient), "MEIVA_CONFIG_FETCH": "skip"},
+        env={**os.environ, "MEIVA_HOME": str(ambient)},
         capture_output=True,
         text=True,
         timeout=30,
@@ -121,75 +120,6 @@ def test_file_sink_rotates_and_expires(tmp_path: Path) -> None:
         )
     finally:
         slog.logger.remove(sink_id)
-
-
-# ─── records written while an init builds Settings ─────────────────────────
-#
-# `init_cli_process` / `init_gateway_process` resolve `logs_dir()` through
-# `base.paths`, whose import builds the Settings chain — and a configured
-# runner's Settings build is the gateway fetch, which warns when it continues
-# on a stale config snapshot (`base/host/env/bootstrap.py`). Importing `base.log`
-# dropped loguru's default handler, so that warning reaches stderr only if the
-# init opened the stderr sink before the import.
-
-_SETTINGS_BUILD_WARNING = Path(__file__).with_name("_log_init_child.py")
-
-
-@pytest.mark.parametrize("init", ["init_cli_process", "init_gateway_process"])
-def test_a_warning_written_while_the_init_builds_settings_reaches_stderr(
-    tmp_path: Path, init: str
-) -> None:
-    import json
-    import os
-    import subprocess
-    import sys
-
-    from base.host.env import bootstrap
-
-    home = tmp_path / "home"
-    (home / "run").mkdir(parents=True)
-    gateway = "http://127.0.0.1:1"
-    # A configured pure runner: its `.env` carries the role, the gateway URL and the
-    # name the gateway init gives its host.
-    (home / ".env").write_text(
-        f"MEIVA_MACHINE_NAME=probe-host\nMEIVA_MACHINE_SERVE_AGENT_RUNNER=true\nMEIVA_GATEWAY_URL={gateway}\n"
-    )
-    (home / ".env").chmod(0o600)
-    (home / "run" / "bootstrap-snapshot.json").write_text(
-        json.dumps(
-            {
-                "v": bootstrap.SNAPSHOT_VERSION,
-                "base_url": gateway,
-                "written_at": (home / ".env").stat().st_mtime - 10_000,
-                "values": {
-                    "MEIVA_DB_URL": "postgresql://meiva@127.0.0.1:1/meiva",
-                    "MEIVA_REDIS_URL": "redis://127.0.0.1:1/0",
-                },
-            }
-        )
-    )
-    env = {key: value for key, value in os.environ.items() if not key.startswith("MEIVA_")}
-    env.update(MEIVA_HOME=str(home))
-    child = subprocess.run(  # noqa: S603 — this interpreter, fixed child script, a private home
-        [
-            sys.executable,
-            "-I",
-            "-B",
-            str(_SETTINGS_BUILD_WARNING),
-            str(_REPO_ROOT),
-            init,
-            str(home),
-        ],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-
-    assert child.returncode == 0, child.stderr
-    assert "continuing on the last-known cluster config snapshot" in child.stderr
 
 
 # ─── owner-only log files (audit round-2 up-security-trust P1-1) ───────────

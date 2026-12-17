@@ -16,9 +16,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from base.api_contracts.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.db.sqlite.write import verify_sqlite_version
-from base.host.db_authority.unit import UnitCapabilityError, require_unit_capability
+from base.host.db_authority.unit import UnitCapabilityError
 from base.host.env.boot_policy import serve_flag
-from base.host.env.bootstrap import config_source_is_local, launcher_context, read_config_mirror
+from base.host.env.bootstrap import launcher_context
 from base.host.env.dotenv_boot import load_meiva_env
 from base.host.net.auth import new_session_id
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
@@ -106,25 +106,12 @@ def _runner_provider_environment(
     return environ
 
 
-def _remote_provider_values(node: str, host: str, *, home: Path, now: float) -> Mapping[str, str]:
-    try:
-        unit = require_unit_capability(home)
-    except (ValueError, OSError, UnitCapabilityError):
-        raise ValueError("the installed runner configuration authority is unavailable") from None
-    if unit.unit.machine != node:
-        raise ValueError("the installed runner configuration authority belongs to another machine")
-    mirror = read_config_mirror(home=home, bearer=unit.api.token, machine_host=host, now=now)
-    if mirror is None:
-        raise ValueError("no authorized runner configuration mirror is installed")
-    return mirror["values"]
-
-
 def _managed_provider_projection(
-    config: NodeConfig, *, config_home: Path, owner_home: Path, user_home: Path, now: float
+    config: NodeConfig, *, config_home: Path, owner_home: Path, user_home: Path
 ) -> tuple[str, Mapping[str, str]]:
     if config_home == owner_home or not is_default_home_of(config_home, user_home=user_home):
         raise ValueError("managed provider credentials require the installed configuration home")
-    local = {"MEIVA_PROCESS_PROFILE": "agent", "MEIVA_CONFIG_FETCH": "skip"}
+    local = {"MEIVA_PROCESS_PROFILE": "agent"}
     try:
         _ = load_meiva_env(local, home=config_home)
     except (ValueError, OSError, UnitCapabilityError):
@@ -134,11 +121,7 @@ def _managed_provider_projection(
         raise ValueError("the installed configuration does not identify this Owner node")
     if not serve_flag("MEIVA_MACHINE_SERVE_AGENT_RUNNER", local, {}):
         raise ValueError("the installed configuration does not authorize an agent runner")
-    if config_source_is_local(local, env_file={}):
-        return "local", local
-    return "authorized_mirror", _remote_provider_values(
-        config.node, host, home=config_home, now=now
-    )
+    return "local", local
 
 
 def _managed_projection_summary(
@@ -353,7 +336,6 @@ def main() -> None:
             config_home=home_from_env(os.environ, user_home=user_home).resolve(),
             owner_home=home,
             user_home=user_home,
-            now=clock.now().timestamp(),
         )
         if managed
         else ("launcher", os.environ)

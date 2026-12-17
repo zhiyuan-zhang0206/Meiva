@@ -35,7 +35,6 @@ def test_root_construction_does_not_prepare_configuration(tmp_path: Path) -> Non
         env={
             "HOME": str(user_home),
             "MEIVA_HOME": str(home),
-            "MEIVA_CONFIG_FETCH": "skip",
             "PATH": "/usr/bin:/bin",
         },
         capture_output=True,
