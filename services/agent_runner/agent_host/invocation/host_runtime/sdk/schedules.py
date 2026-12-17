@@ -51,6 +51,11 @@ from .machine_schedules import MachineScheduleHost, ScheduleWakeDelivery
 _log = logging.getLogger(__name__)
 
 
+# meiva:note
+# What a schedule runner child is launched with. `source_root` is the code tree this host loaded
+# (`LoadedCommit.source_root`): a release venv is built without the project installed, so the
+# runner (`python -m services.wake.schedule_manager.runner`, cwd in the schedule workspace) finds
+# the release only through the `PYTHONPATH` its launch spec names.
 @dataclass(frozen=True, slots=True)
 class ScheduleLaunch:
     interpreter: Path
@@ -58,6 +63,22 @@ class ScheduleLaunch:
     process_control: ProcessControl
     node_home: Path
     effective_uid: int
+    source_root: Path
+
+
+# meiva:note
+# The environment every schedule runner child gets: the host's schedule environment, the host SDK
+# socket (empty when the host serves none), this node's machine name and the loaded code tree on
+# `PYTHONPATH`, replacing whatever the host's own environment carried.
+def schedule_launch_environment(
+    launch: ScheduleLaunch, *, sdk_socket: Path | None, node: str
+) -> dict[str, str]:
+    environment = dict(launch.environment)
+    environment[HOST_SCHEDULE_SDK_SOCKET_ENV] = "" if sdk_socket is None else str(sdk_socket)
+    if not environment.get("MEIVA_MACHINE_NAME", "").strip():
+        environment["MEIVA_MACHINE_NAME"] = node
+    environment["PYTHONPATH"] = str(launch.source_root)
+    return environment
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,10 +319,9 @@ def build_schedule_runtimes(
     machine_peer: MachineSchedulePeer | None,
 ) -> ScheduleRuntimeHandles:
     wake_delivery = ScheduleWakeDelivery(writes, delivery)
-    environment = dict(launch.environment)
-    environment[HOST_SCHEDULE_SDK_SOCKET_ENV] = "" if sdk is None else str(sdk.path)
-    if not environment.get("MEIVA_MACHINE_NAME", "").strip():
-        environment["MEIVA_MACHINE_NAME"] = config.node
+    environment = schedule_launch_environment(
+        launch, sdk_socket=None if sdk is None else sdk.path, node=config.node
+    )
     launch = replace(launch, environment=environment)
     enabled = {
         entry.agent: entry.schedule_script_digests
