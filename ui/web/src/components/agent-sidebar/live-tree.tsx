@@ -7,8 +7,8 @@ import { Eye, EyeOff, Mail } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useMemo } from "react";
 
-import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
-import { activeLiveSubagents, RowActivity, RowWorkingRing } from "@/components/agents/row-activity";
+import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, AgentRowWorkingSlot, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
+import { activeLiveSubagents, RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   liveConversationAddress,
@@ -197,14 +197,14 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
                       onInspectActivity(address, link.agent, section);
                     }} />
                   )}
-                  {working ? <RowWorkingRing /> : null}
+                  <AgentRowWorkingSlot working={working} />
                   {hasUnread && (
                     <span
                       role="img"
                       aria-label={unreadLabel}
                       title={unreadLabel}
                       data-testid="attention-bar"
-                      className="pointer-events-none absolute right-[10px] top-1/2 h-3.5 w-[2.5px] -translate-y-1/2 rounded-full bg-meiva-sunset-orange"
+                      className={cn(ATTENTION_BAR_CLASS, "bg-meiva-sunset-orange")}
                     />
                   )}
                 </AgentRowPill>

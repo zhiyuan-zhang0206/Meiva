@@ -126,22 +126,26 @@ it("renders activity icons in shells → subagents → schedules order in equal 
   expect(inspect.mock.calls).toEqual([["shells"], ["subagents"], ["schedules"]]);
 });
 
-it("badges a single sub-agent and puts the working ring last in the trailing cells", () => {
-  const { container } = render(
-    <AgentRow
-      {...baseProps}
-      agent={ag(1, { status: "running", active_schedules_count: 1, active_workers_count: 1 })}
-      depth={0}
-      ancestorsIsLast={[]}
-      onInspect={vi.fn()}
-    />,
-  );
+it("badges a single sub-agent and keeps the working ring in the reserved right-edge slot", () => {
+  const props = { ...baseProps, depth: 0, ancestorsIsLast: [], onInspect: vi.fn() };
+  const counts = { active_schedules_count: 1, active_workers_count: 1, has_unread_user_messages: true };
+  const { container, rerender } = render(<AgentRow {...props} agent={ag(1, { status: "running", ...counts })} />);
   const workers = screen.getByRole("button", { name: /sub-agent/ });
   expect(workers.querySelector("[data-testid=activity-count]")?.textContent).toBe("1");
+  const slot = container.querySelector<HTMLElement>("[data-testid=working-slot]")!;
+  expect(slot.querySelector("[data-testid=working-ring]")).not.toBeNull();
   const schedule = screen.getByRole("button", { name: /schedule/ });
-  const ring = container.querySelector<HTMLElement>("[data-testid=working-ring]")!;
-  expect(schedule.compareDocumentPosition(ring) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(ring.parentElement?.classList.contains("size-5")).toBe(true);
+  expect(schedule.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(schedule.parentElement?.querySelector("[data-testid=working-ring]")).toBeNull();
+  // The slot is the pill's last flow child; only the absolutely placed attention bar follows it.
+  const bar = screen.getByTestId("attention-bar");
+  expect(slot.nextElementSibling).toBe(bar);
+
+  // Stopping work empties the slot but keeps it, so neither the icons nor the bar move.
+  rerender(<AgentRow {...props} agent={ag(1, { status: "idling", ...counts })} />);
+  const idleSlot = container.querySelector<HTMLElement>("[data-testid=working-slot]")!;
+  expect(idleSlot.classList.contains("size-3")).toBe(true);
+  expect(idleSlot.childElementCount).toBe(0);
 });
 
 describe("AgentRow response indicators", () => {

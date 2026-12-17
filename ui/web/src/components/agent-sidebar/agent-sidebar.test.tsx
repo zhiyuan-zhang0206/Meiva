@@ -110,6 +110,8 @@ it("shows the working ring on running live sidebar rows and removes it when idle
     />,
   );
   expect(container.querySelectorAll("[data-testid=working-ring]")).toHaveLength(0);
+  // Both rows keep their leading slot, so idling moves no title.
+  expect(container.querySelectorAll("[data-testid=working-slot]")).toHaveLength(2);
 });
 
 it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
