@@ -143,7 +143,6 @@ async def test_signed_live_roster_shows_current_agent_schedule_metadata(
         ingress_peer,
         owner_peer,
         owner_peer,
-        actions=["timeline"],
     )
     _add_migrated_worker({"mini": owner, "air": ingress}[worker_node], node=worker_node)
     if worker_node == "mini":

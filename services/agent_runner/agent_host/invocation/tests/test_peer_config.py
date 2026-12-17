@@ -18,6 +18,7 @@ def _peer(**overrides: str) -> PeerConfig:
             {
                 "port": 6102,
                 "node_key_file": "/node/peer-key",
+                "cluster_token_file": "/node/cluster-token",
                 "endpoints": {},
                 **overrides,
             }
@@ -101,3 +102,9 @@ def test_enrolled_key_path_rejects_symlinked_custody_and_leaf(tmp_path: Path) ->
         _ = read_node_key(alias / "node-key.hex", home=home, key_home=alias, owner_uid=os.geteuid())
     with pytest.raises(ValueError, match="canonical absolute path"):
         _ = read_node_key(leaf, home=home, key_home=custody, owner_uid=os.geteuid())
+
+
+def test_peer_config_requires_the_cluster_token_file() -> None:
+    raw: dict[str, object] = {"port": 6102, "node_key_file": "/node/peer-key", "endpoints": {}}
+    with pytest.raises(ValidationError, match=r"peer\.cluster_token_file is required"):
+        _ = PeerConfig.model_validate_json(json.dumps(raw))

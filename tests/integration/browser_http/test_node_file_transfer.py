@@ -256,7 +256,7 @@ async def _exercise_image_and_resume(
 
 
 @pytest.mark.parametrize("with_quote", [False, True], ids=["attachment", "attachment-and-quote"])
-async def test_files_and_chat_attachments_follow_the_signed_owner_over_real_http(
+async def test_files_and_chat_attachments_follow_the_owner_over_real_http(
     tmp_path: Path,
     unused_tcp_port_factory: Callable[[], int],
     with_quote: bool,
@@ -275,7 +275,6 @@ async def test_files_and_chat_attachments_follow_the_signed_owner_over_real_http
         air_peer,
         mini_peer,
         mini_peer,
-        actions=["timeline", "send", "workspace_files", "attachment"],
     )
     async with (
         serve_fixture(air, "ingress.log", partial(start_host, air, ingress, browser_port=gateway)),

@@ -50,9 +50,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_acti
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_relay import (
     OperatorRelay,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
-    OperatorPeerGrant,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
     provision,
@@ -156,17 +153,8 @@ async def test_operator_live_agents_tracks_a_spawned_hidden_worker(
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
 
-    grant = OperatorPeerGrant(
-        domain="meiva.operator-peer-grant.v1",
-        cluster=state.config.cluster,
-        ingress="mini",
-        audience="mini",
-        agent=parent.agent,
-        generation=0,
-        actions=("timeline",),
-    )
     relay = OperatorRelay(
-        writes, unused, (grant,), None, lambda: now, activity.read, activity.children
+        writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
     )
 
     with writes.node.commit_gate:
@@ -241,7 +229,7 @@ async def _live_rows(relay: OperatorRelay) -> list[dict[str, object]]:
 
 async def _only_live_row(relay: OperatorRelay) -> dict[str, object]:
     (row,) = await _live_rows(relay)
-    assert row["agent"] == str(relay.grants[0].agent)
+    assert row["agent"] == str(relay.local_agents()[0])
     return row
 
 
@@ -262,17 +250,8 @@ async def test_operator_live_agents_reports_running_and_idling_status(tmp_path: 
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
 
-    grant = OperatorPeerGrant(
-        domain="meiva.operator-peer-grant.v1",
-        cluster=state.config.cluster,
-        ingress="mini",
-        audience="mini",
-        agent=parent.agent,
-        generation=0,
-        actions=("timeline",),
-    )
     relay = OperatorRelay(
-        writes, unused, (grant,), None, lambda: now, activity.read, activity.children
+        writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
     )
     assert (await _only_live_row(relay))["status"] == "idling"
     running, finish = asyncio.Event(), asyncio.Event()
@@ -320,10 +299,10 @@ async def _assert_grandchild_activity(
 
     identities[_BIRTH_AGENT] = replace(identities[_BIRTH_AGENT], display_to_user=True)
     await _assert_no_active_workers(relay)
-    (grant,) = relay.grants
-    visible = replace(relay, grants=(grant, grant.model_copy(update={"agent": _BIRTH_AGENT})))
+    (parent,) = relay.local_agents()
+    visible = replace(relay, local_agents=lambda: (parent, _BIRTH_AGENT))
     rows = {row["agent"]: row for row in await _live_rows(visible)}
-    parent_row, child_row = rows[str(grant.agent)], rows[str(_BIRTH_AGENT)]
+    parent_row, child_row = rows[str(parent)], rows[str(_BIRTH_AGENT)]
     assert parent_row["active_workers_count"] == 0
     assert "subagents" not in parent_row
     assert child_row["parent_alias"] == parent_row["alias"]
@@ -766,17 +745,8 @@ async def test_operator_live_agents_projects_harness_subagents_and_unified_shell
     async def unused(*_args: object) -> tuple[int, bytes, str]:
         raise AssertionError("Live roster must use the read-only activity path")
 
-    grant = OperatorPeerGrant(
-        domain="meiva.operator-peer-grant.v1",
-        cluster=state.config.cluster,
-        ingress="mini",
-        audience="mini",
-        agent=parent.agent,
-        generation=0,
-        actions=("timeline",),
-    )
     relay = OperatorRelay(
-        writes, unused, (grant,), None, lambda: now, activity.read, activity.children
+        writes, unused, lambda: (parent.agent,), None, lambda: now, activity.read, activity.children
     )
     row = await _only_live_row(relay)
     _assert_unified_parent_row(row, child_alias)

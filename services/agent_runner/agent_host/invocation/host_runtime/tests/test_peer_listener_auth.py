@@ -11,6 +11,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from base.agents.inbox.host_write import OriginPrincipal
 from base.api_contracts.agent_contract import Harness
@@ -48,10 +49,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.listener impo
     StreamPeerRoute,
     serve_peer_listener,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
-    OperatorPeerGrant,
-    permits_operator_payload,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.routes import (
     LocalRoutes,
     local_operator_routes,
@@ -72,6 +69,17 @@ from services.agent_runner.host_deploy import (
 )
 
 _TOKEN = "cluster-bearer-token-fixture-0123456789abcdef"  # noqa: S105
+_TOKEN_DIGEST = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
+_AUTH = {"Authorization": f"Bearer {_TOKEN}"}
+
+
+def _peer_config(port: int, key: Path) -> PeerConfig:
+    return PeerConfig(
+        port=port,
+        node_key_file=key,
+        cluster_token_file=key.with_name("cluster-token"),
+        endpoints={},
+    )
 
 
 async def _ok(_body: bytes) -> tuple[int, bytes, str]:
@@ -90,11 +98,9 @@ async def _wait_ready(client: httpx.AsyncClient, port: int) -> None:
     pytest.fail("peer listener did not become ready")
 
 
-@pytest.mark.parametrize("require_auth", [False, True])
-async def test_peer_listener_optional_cluster_bearer_auth(
+async def test_peer_listener_requires_the_cluster_bearer_token(
     tmp_path: Path,
     unused_tcp_port_factory: Callable[[], int],
-    require_auth: bool,
 ) -> None:
     port = unused_tcp_port_factory()
     key = tmp_path / "node-key"
@@ -106,11 +112,11 @@ async def test_peer_listener_optional_cluster_bearer_auth(
     peer = PeerConfig(
         port=port,
         node_key_file=key,
-        cluster_token_file=token_file if require_auth else None,
+        cluster_token_file=token_file,
         endpoints={},
     )
     stop = asyncio.Event()
-    digest = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest() if require_auth else None
+    digest = hashlib.sha256(_TOKEN.encode("ascii")).hexdigest()
     task = asyncio.create_task(
         serve_peer_listener(
             peer,
@@ -126,22 +132,19 @@ async def test_peer_listener_optional_cluster_bearer_auth(
         async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
             await _wait_ready(client, port)
             unauth = await client.post(f"http://127.0.0.1:{port}/peer/ping", content=b"{}")
-            if require_auth:
-                assert unauth.status_code == 401
-                wrong = await client.post(
-                    f"http://127.0.0.1:{port}/peer/ping",
-                    headers={"Authorization": "Bearer wrong-token-0123456789abcdef0123456789"},
-                    content=b"{}",
-                )
-                assert wrong.status_code == 401
-                authed = await client.post(
-                    f"http://127.0.0.1:{port}/peer/ping",
-                    headers={"Authorization": f"Bearer {_TOKEN}"},
-                    content=b"{}",
-                )
-                assert authed.status_code == 200
-            else:
-                assert unauth.status_code == 200
+            assert unauth.status_code == 401
+            wrong = await client.post(
+                f"http://127.0.0.1:{port}/peer/ping",
+                headers={"Authorization": "Bearer wrong-token-0123456789abcdef0123456789"},
+                content=b"{}",
+            )
+            assert wrong.status_code == 401
+            authed = await client.post(
+                f"http://127.0.0.1:{port}/peer/ping",
+                headers={"Authorization": f"Bearer {_TOKEN}"},
+                content=b"{}",
+            )
+            assert authed.status_code == 200
     finally:
         stop.set()
         with suppress(asyncio.CancelledError):
@@ -172,7 +175,9 @@ def test_node_config_ignores_legacy_cluster_read(tmp_path: Path) -> None:
     }
     config = NodeConfig.model_validate_json(json.dumps(profile))
     assert config.node == "mini"
-    assert config.operator_peer_grants == []
+    retired = {**profile, "operator_peer_grants": []}
+    with pytest.raises(ValidationError, match="operator_peer_grants"):
+        _ = NodeConfig.model_validate_json(json.dumps(retired))
 
 
 class _CompatWake:
@@ -323,26 +328,6 @@ async def test_status_routes_and_operator_wire_serve_host_local_only(tmp_path: P
     assert (await status_routes["POST", "/host-local/status"](b"{}"))[0] == 200
     assert (await status_routes["POST", "/host-local/balances"](b"{}"))[0] == 200
 
-    grant = OperatorPeerGrant(
-        domain="meiva.operator-peer-grant.v1",
-        cluster=CLUSTER,
-        ingress="air",
-        audience="mini",
-        agent=AGENT,
-        generation=0,
-        actions=("workspace_document", "workspace_files"),
-    )
-    # domain-owner-ok: verifies removed legacy owner-doc: prefix is rejected
-    assert not permits_operator_payload(
-        grant, "workspace_files", {"source_item_id": f"owner-doc:{AGENT}:0:to-user"}
-    )
-    assert permits_operator_payload(
-        grant, "workspace_files", {"source_item_id": f"host-doc:{AGENT}:0:to-user"}
-    )
-    assert not permits_operator_payload(
-        grant, "workspace_files", {"source_item_id": f"host-live:{AGENT}:0:1:1"}
-    )
-
 
 async def test_peer_listener_serves_host_local_routes_only(
     tmp_path: Path,
@@ -354,7 +339,7 @@ async def test_peer_listener_serves_host_local_routes_only(
     _ = key.write_text(KEYS["mini"].private_bytes_raw().hex())
     key.chmod(0o600)
     db_path = ensure_host_db(tmp_path / "state")
-    peer_cfg = PeerConfig(port=port, node_key_file=key, cluster_token_file=None, endpoints={})
+    peer_cfg = _peer_config(port, key)
     exchange = AgentMessagePeerExchange(
         client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(404))),
         endpoint_for=lambda _n: httpx.URL("http://127.0.0.1:9999"),
@@ -378,10 +363,11 @@ async def test_peer_listener_serves_host_local_routes_only(
             stop,
             routes,
             poll_s=0.05,
+            cluster_token_digest=_TOKEN_DIGEST,
         )
     )
     try:
-        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False, headers=_AUTH) as client:
             await _wait_ready(client, port)
             resp = await client.post(
                 f"http://127.0.0.1:{port}/host-local/status-peer", content=b"{}"
@@ -466,16 +452,17 @@ async def test_node_config_deploy_and_peer_listener_routes(
     stop = asyncio.Event()
     task = asyncio.create_task(
         serve_peer_listener(
-            PeerConfig(port=port, node_key_file=key_file, cluster_token_file=None, endpoints={}),
+            _peer_config(port, key_file),
             tmp_path,
             LoadedCommit(source_root=tmp_path, sha="a" * 40),
             stop,
             routes,
             poll_s=0.05,
+            cluster_token_digest=_TOKEN_DIGEST,
         )
     )
     try:
-        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False, headers=_AUTH) as client:
             await _wait_ready(client, port)
             ann = ReleaseAnnouncement(
                 cluster=CLUSTER,

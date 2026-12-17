@@ -1,5 +1,4 @@
 import asyncio
-import json
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -17,8 +16,11 @@ from base.cluster.authority.peer_contract.tests.signing import (
 )
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.db.sqlite.write import read_transaction, write_transaction
-from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    live_operations,
+)
 from tests.integration.browser_http.node_fixture import (
+    CLUSTER_TOKEN,
     GATEWAY_TOKEN,
     configure_node,
     get_when,
@@ -26,10 +28,7 @@ from tests.integration.browser_http.node_fixture import (
     serve_fixture,
     start_host,
 )
-from tests.integration.browser_http.node_operator_fixture import (
-    configure_operator_relay,
-    operator_grant,
-)
+from tests.integration.browser_http.node_operator_fixture import configure_operator_relay
 
 _AGENT_ROUTE = f"/api/agents/{AGENT}"
 _VALUES: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
@@ -77,7 +76,13 @@ class _FaultProxy:
                 if line.lower().startswith(b"content-length:")
             )
             body = await reader.readexactly(length)
-            response = await self.downstream.request(method, route, content=body)
+            headers = [line.split(b":", 1) for line in head.split(b"\r\n")[1:] if b":" in line]
+            bearer = {
+                name.decode(): value.strip().decode()
+                for name, value in headers
+                if name.lower() == b"authorization"
+            }
+            response = await self.downstream.request(method, route, content=body, headers=bearer)
             if _LOST_KEY.encode() in body:
                 self.lost_attempts += 1
                 if self.lost_attempts == 1:
@@ -99,45 +104,36 @@ class _FaultProxy:
 
 
 async def _verify_peer_denials(peer: httpx.AsyncClient) -> None:
-    for ingress, target_agent, generation, action in (
-        ("laptop-air", str(AGENT), 0, "send"),
-        ("air", str(OTHER_AGENT), 0, "send"),
-        ("air", str(AGENT), 1, "send"),
-        ("air", str(AGENT), 0, "workspace_files"),
-    ):
-        response = await peer.post(
-            "/host-local/operator-peer",
-            content=canonical_json(
-                {
-                    "ingress": ingress,
-                    "agent": target_agent,
-                    "generation": generation,
-                    "action": action,
-                    "values": {
-                        "agent": target_agent,
-                        "content": "outside the authorized fixture scope",
-                        "operation_key": "must-never-commit",
-                    },
-                }
-            ),
+    member = {"Authorization": f"Bearer {CLUSTER_TOKEN}"}
+
+    def call(ingress: str, agent: str, generation: int, action: str) -> bytes:
+        return canonical_json(
+            {
+                "ingress": ingress,
+                "agent": agent,
+                "generation": generation,
+                "action": action,
+                "values": {
+                    "agent": agent,
+                    "content": "outside the cluster boundary",
+                    "operation_key": "must-never-commit",
+                },
+            }
         )
-        assert response.status_code == 403, response.text
 
-
-async def _verify_default_off(
-    source: Path, origin: Path, client: httpx.AsyncClient, browser_port: int
-) -> None:
-    config = _VALUES.validate_json(origin.read_bytes())
-    _ = config.pop("operator_peer_grants")
-    inactive = source / "operator-disabled.json"
-    _ = inactive.write_text(json.dumps(config))
-    disabled = partial(start_host, source, inactive, browser_port=browser_port)
-    async with serve_fixture(source, "disabled.log", disabled):
-        _ = await get_when(client, "/api/agents", lambda r: r.status_code == 200)
-        assert (await _send(client, "not-granted", "must be refused")).status_code == 404
-        assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}
-        assert (await _scoped_send(client, "no-scope", "must be refused")).status_code == 404
-        assert (await client.get(f"{_AGENT_ROUTE}/timeline")).status_code == 404
+    path = "/host-local/operator-peer"
+    body = call("air", str(AGENT), 0, "send")
+    assert (await peer.post(path, content=body)).status_code == 401
+    wrong = {"Authorization": "Bearer not-the-cluster-token-not-the-cluster-token"}
+    assert (await peer.post(path, content=body, headers=wrong)).status_code == 401
+    outsider = call("stranger", str(AGENT), 0, "send")
+    assert (await peer.post(path, content=outsider, headers=member)).status_code == 403
+    unknown = await peer.post(
+        path, content=call("air", str(OTHER_AGENT), 0, "send"), headers=member
+    )
+    assert unknown.status_code == 200 and unknown.json()["status"] == 404
+    moved = await peer.post(path, content=call("air", str(AGENT), 1, "send"), headers=member)
+    assert moved.status_code == 200 and moved.json()["status"] == 409
 
 
 async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
@@ -170,29 +166,27 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
     assert _VALUES.validate_json(cancelled.content)["cancel_requested"] is True
 
 
-def _assert_live(
-    response: httpx.Response, *, submit: bool, stop: bool, alias: str | None = "42"
-) -> None:
+def _assert_live(response: httpx.Response, *, alias: str | None = "42") -> None:
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
-    assert _VALUES.validate_json(response.content) == {
-        "agents": [
-            {
-                "agent": str(AGENT),
-                "alias": alias,
-                "generation": 0,
-                "harness": "claude_code",
-                "node": "mini",
-                "status": "idling",
-                "capabilities": {"submit": submit, "stop": stop, "activity": True},
-            }
-        ],
-    }
+    (row,) = _ROWS.validate_python(_VALUES.validate_json(response.content)["agents"])
+    assert (
+        row.items()
+        >= {
+            "agent": str(AGENT),
+            "alias": alias,
+            "generation": 0,
+            "harness": "claude_code",
+            "node": "mini",
+            "status": "idling",
+            "capabilities": live_operations().model_dump(mode="json", exclude_none=True),
+        }.items()
+    )
 
 
 async def _assert_lost_ack(client: httpx.AsyncClient, timeline: str, proxy: _FaultProxy) -> None:
     _ = await get_when(client, timeline, lambda r: r.status_code == 200)
-    _assert_live(await client.get(_LIVE_AGENTS), submit=True, stop=True)
+    _assert_live(await client.get(_LIVE_AGENTS))
     dropped = await _scoped_send(client, _LOST_KEY, "delivered once")
     assert dropped.status_code == 503
     _ = await get_when(
@@ -249,7 +243,6 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
             timeout=10,
         ) as client,
     ):
-        await _verify_default_off(source, origin, client, gateway_port)
         async with serve_fixture(source, "ingress.log", ingress):
             _ = await get_when(client, "/api/agents", lambda r: r.status_code == 200)
             assert (await _send(client, "offline-before-start", "not delivered")).status_code == 503
@@ -270,22 +263,15 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
             async with serve_fixture(source, "ingress.log", ingress):
                 await _assert_explicit_replay(client, timeline, proxy)
 
-    for origin_dir, expected in ((source, False), (target, True)):
-        db = origin_dir / "state" / "agents" / str(AGENT) / "agent.db"
-        with read_transaction(db, timeout_s=3) as conn:
-            table = object_of(
-                conn.execute("SELECT 1 FROM sqlite_schema WHERE name='host_inbox'").fetchone
-            )
-            assert (table is not None) == expected
-            if expected:
-                (count,) = cast(
-                    tuple[int], conn.execute("SELECT count(*) FROM host_inbox").fetchone()
-                )
-                assert count == 2
+    assert not (source / "state" / "agents" / str(AGENT)).exists()
+    db = target / "state" / "agents" / str(AGENT) / "agent.db"
+    with read_transaction(db, timeout_s=3) as conn:
+        (count,) = cast(tuple[int], conn.execute("SELECT count(*) FROM host_inbox").fetchone())
+        assert count == 2
 
 
 @pytest.mark.parametrize("legacy_aliases", [False, True], ids=["signed-birth", "original-alias"])
-async def test_operator_live_agents_requires_a_local_grant_and_reports_each_action(
+async def test_operator_live_agents_reports_the_full_capabilities_without_grants(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int], legacy_aliases: bool
 ) -> None:
     home = tmp_path.resolve()
@@ -293,9 +279,6 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
     config = configure_node(
         home, operator_port, legacy_aliases=legacy_aliases, birth=not legacy_aliases
     )
-    candidate = _VALUES.validate_json(config.read_bytes())
-    candidate["operator_peer_grants"] = [operator_grant("mini", ["timeline", "send"])]
-    _ = config.write_text(json.dumps(candidate))
     async with (
         serve_fixture(
             home, "owner.log", partial(start_host, home, config, browser_port=gateway_port)
@@ -308,8 +291,6 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
         client.headers["Authorization"] = f"Bearer {GATEWAY_TOKEN}"
         _assert_live(
             await get_when(client, _LIVE_AGENTS, lambda response: response.status_code == 200),
-            submit=True,
-            stop=False,
             alias="42" if legacy_aliases else None,
         )
         assert (await client.get("/api/chat/agents")).status_code == 404
@@ -327,9 +308,6 @@ async def test_operator_live_agents_requires_a_local_grant_and_reports_each_acti
         assert (
             await _send(client, "local-signed-capability", "runnable target")
         ).status_code == 200
-        assert (
-            await client.post(f"{_AGENT_ROUTE}/turns/1/cancel", json={"generation": 0})
-        ).status_code == 404
 
 
 async def _next_event(lines: AsyncIterator[str]) -> tuple[str, dict[str, JsonValue]]:
@@ -372,12 +350,6 @@ async def test_live_chat_stream_forwards_only_scoped_provider_drafts(
     origin, owner = configure_operator_relay(
         source, target, origin_port, owner_port, origin_peer, owner_peer, owner_peer
     )
-    target_config = _VALUES.validate_json(owner.read_bytes())
-    target_config["operator_peer_grants"] = [
-        operator_grant("air", ["timeline", "send", "cancel"]),
-        operator_grant("mini", ["timeline", "send", "cancel"]),
-    ]
-    _ = owner.write_text(json.dumps(target_config))
     async with (
         serve_fixture(
             source,
@@ -523,7 +495,7 @@ async def _assert_workspace_read(client: httpx.AsyncClient, workspace: Path) -> 
     assert (await client.get(to_user)).status_code == 503
 
 
-async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
+async def test_workspace_documents_follow_the_owner_without_grants(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     source, target = tmp_path.resolve() / "source", tmp_path.resolve() / "target"
@@ -532,7 +504,6 @@ async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
     origin_port, owner_port, origin_peer, owner_peer, gateway_port = (
         unused_tcp_port_factory() for _ in range(5)
     )
-    granted = ["timeline", "workspace_document"]
     origin, owner = configure_operator_relay(
         source,
         target,
@@ -541,7 +512,6 @@ async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
         origin_peer,
         owner_peer,
         owner_peer,
-        actions=granted,
     )
     ingress = partial(start_host, source, origin, browser_port=gateway_port)
     receiver = partial(start_host, target, owner)
@@ -556,14 +526,6 @@ async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
         async with serve_fixture(source, "ingress.log", ingress):
             _ = await get_when(client, "/api/agents", lambda r: r.status_code == 200)
             assert (await client.get(document)).status_code == 503
-        config = _VALUES.validate_json(origin.read_bytes())
-        config["operator_peer_grants"] = [operator_grant("air", ["timeline"])]
-        _ = origin.write_bytes(_VALUES.dump_json(config))
-        async with serve_fixture(source, "ingress.log", ingress):
-            _ = await get_when(client, "/api/agents", lambda r: r.status_code == 200)
-            assert (await client.get(document)).status_code == 403
-        config["operator_peer_grants"] = [operator_grant("air", granted)]
-        _ = origin.write_bytes(_VALUES.dump_json(config))
         async with (
             serve_fixture(source, "ingress.log", ingress),
             serve_fixture(target, "owner.log", receiver),
@@ -572,15 +534,12 @@ async def test_workspace_documents_use_the_exact_signed_grant_on_both_nodes(
             await _assert_workspace_read(client, target / "workspace")
 
 
-async def test_workspace_documents_allow_local_granted_reads_without_a_peer(
+async def test_workspace_documents_allow_local_reads_without_a_peer(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     home = tmp_path.resolve()
     owner_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
     config = configure_node(home, owner_port)
-    data = _VALUES.validate_json(config.read_bytes())
-    data["operator_peer_grants"] = [operator_grant("mini", ["workspace_document"])]
-    _ = config.write_bytes(_VALUES.dump_json(data))
     _ = (home / "workspace" / "to_user.md").write_text("local working document")
     document = f"{_AGENT_ROUTE}/workspace/to-user?generation=0"
     async with (
@@ -595,7 +554,8 @@ async def test_workspace_documents_allow_local_granted_reads_without_a_peer(
     ):
         reply = await get_when(client, document, lambda r: r.status_code == 200)
         assert _VALUES.validate_json(reply.content)["content"] == "local working document"
-        assert (await client.get(_LIVE_AGENTS)).json() == {"agents": []}
+        rows = _ROWS.validate_python((await client.get(_LIVE_AGENTS)).json()["agents"])
+        assert [row["agent"] for row in rows] == [str(AGENT)]
 
 
 async def _assert_prior_pages(
@@ -737,7 +697,6 @@ async def test_operator_prior_chat_attaches_only_at_start_of_the_scoped_timeline
         origin_peer,
         owner_peer,
         owner_peer,
-        actions=["timeline", "send"],
     )
     database = target / "state" / "agents" / str(AGENT) / "agent.db"
     first = datetime(2026, 12, 13, tzinfo=UTC)

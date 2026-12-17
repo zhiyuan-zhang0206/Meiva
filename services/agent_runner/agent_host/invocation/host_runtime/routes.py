@@ -287,7 +287,7 @@ class LocalRoutes:
         return _json(200, {"agents": []})
 
     async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
-        return _json(404, {"error": "operator relay is not granted for this Agent"})
+        return _json(404, {"error": "operator relay is not configured on this Node"})
 
     async def _external_or_404(self, action: str, body: bytes) -> JSONAnswer:
         agent = parse_agent_uuid(_AgentEnvelope.model_validate_json(body).agent)

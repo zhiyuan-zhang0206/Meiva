@@ -148,6 +148,16 @@ def configure_node(
     return config
 
 
+CLUSTER_TOKEN = "fixture-relay-cluster-token-0123456789abcdef"  # noqa: S105
+
+
+def write_cluster_token(home: Path) -> Path:
+    path = home / "cluster-token"
+    _ = path.write_text(CLUSTER_TOKEN, encoding="ascii")
+    path.chmod(0o600)
+    return path
+
+
 def signed_aliases(entries: tuple[tuple[int, UUID], ...]) -> dict[str, object]:
     payload = legacy_alias_payload(CLUSTER, _ALIAS_CUT, entries)
     return {
@@ -180,6 +190,7 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
         "host": "127.0.0.1",
         "port": port,
         "node_key_file": str(key),
+        "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }
     target: dict[str, object] = {

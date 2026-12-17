@@ -11,22 +11,14 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict
 
-from base.agents.inbox.host_write import NotCurrentHostError
 from base.api_contracts.live_chat import LiveSubagent
-from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import ClusterTrust, canonical_json
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
 from .listener import PeerRoute
 from .operator_activity import OperatorActivity
-from .operator_wire import (
-    LiveOperatorAgent,
-    OperatorPeerGrant,
-    WorkerObservation,
-    require_operator_scope,
-)
+from .operator_wire import LiveOperatorAgent, WorkerObservation
 
 _log = logging.getLogger(__name__)
 OPERATOR_WORKERS_PEER_PATH = "/host-local/operator-workers"
@@ -34,9 +26,17 @@ OPERATOR_WORKERS_REQUEST_LIMIT = 64 << 10
 OPERATOR_WORKERS_REPLY_LIMIT = 1 << 20
 _JSON = "application/json"
 
-type ReadRosterActivity = Callable[
-    [OperatorPeerGrant, ClusterTrust, PlacementPrefix], Awaitable[LiveOperatorAgent | None]
-]
+
+@dataclass(frozen=True, slots=True)
+class AgentRoute:
+    """Where one Agent is hosted: the node that answers for it and the generation it answers at."""
+
+    agent: UUID
+    audience: str
+    generation: int
+
+
+type ReadRosterActivity = Callable[[AgentRoute, ClusterTrust], Awaitable[LiveOperatorAgent | None]]
 
 
 class ReadWorkerObservations(Protocol):
@@ -116,71 +116,43 @@ def build_operator_workers(
     return OperatorWorkersPeer(node, activity, exchange)
 
 
-def _read_routes(
-    writes: HostLocalWrites, grants: list[OperatorPeerGrant]
-) -> tuple[ClusterTrust, dict[UUID, PlacementPrefix]]:
-    trust = writes.read_membership_snapshot()
-    routes: dict[UUID, PlacementPrefix] = {}
-    for agent in dict.fromkeys(grant.agent for grant in grants):
-        try:
-            routes[agent], _ = writes.read_route_evidence(agent)
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
-            _log.debug("Roster route unavailable for agent %s: %s", agent, type(error).__name__)
-    return trust, routes
-
-
-def _eligible_routes(
-    grants: list[OperatorPeerGrant], routes: dict[UUID, PlacementPrefix]
-) -> list[tuple[OperatorPeerGrant, PlacementPrefix]]:
-    eligible: list[tuple[OperatorPeerGrant, PlacementPrefix]] = []
-    for grant in grants:
-        if (target := routes.get(grant.agent)) is None:
-            continue
-        try:
-            require_operator_scope(grant, target, "capabilities")
-        except ValueError as error:
-            _log.debug("Roster scope refused for agent %s: %s", grant.agent, error)
-        else:
-            eligible.append((grant, target))
-    return eligible
-
-
 async def _collect_rows(
-    routes: list[tuple[OperatorPeerGrant, PlacementPrefix]],
+    routes: Sequence[AgentRoute],
     trust: ClusterTrust,
     read_activity: ReadRosterActivity,
     local: str,
     cutoff: float,
+    remote_rows: Sequence[LiveOperatorAgent] = (),
 ) -> tuple[dict[UUID, LiveOperatorAgent], set[str]]:
     limits = {
         node: asyncio.Semaphore(8 if node == local else 4)
-        for node in {grant.audience for grant, _ in routes}
+        for node in {route.audience for route in routes}
     }
-    rows: list[LiveOperatorAgent] = []
+    rows: list[LiveOperatorAgent] = list(remote_rows)
     incomplete: set[str] = set()
     completed: set[tuple[str, UUID]] = set()
 
-    async def read(grant: OperatorPeerGrant, target: PlacementPrefix) -> None:
+    async def read(route: AgentRoute) -> None:
         try:
-            async with limits[grant.audience]:
-                row = await read_activity(grant, trust, target)
+            async with limits[route.audience]:
+                row = await read_activity(route, trust)
         except (OSError, asyncio.CancelledError) as error:
-            incomplete.add(grant.audience)
+            incomplete.add(route.audience)
             if isinstance(error, asyncio.CancelledError):
                 raise
         else:
-            completed.add((grant.audience, grant.agent))
+            completed.add((route.audience, route.agent))
             if row is not None:
                 rows.append(row)
 
     try:
         async with asyncio.timeout_at(cutoff), asyncio.TaskGroup() as tasks:
-            for grant, target in routes:
-                _ = tasks.create_task(read(grant, target))
+            for route in routes:
+                _ = tasks.create_task(read(route))
     except TimeoutError:
-        for grant, _ in routes:
-            if (grant.audience, grant.agent) not in completed:
-                incomplete.add(grant.audience)
+        for route in routes:
+            if (route.audience, route.agent) not in completed:
+                incomplete.add(route.audience)
         _log.debug("Roster query deadline reached with %d verified rows", len(rows))
 
     entries: dict[UUID, LiveOperatorAgent] = {}
@@ -304,27 +276,31 @@ async def _collect_local_children(
 
 
 async def collect_roster(
-    writes: HostLocalWrites,
-    grants: tuple[OperatorPeerGrant, ...],
+    local: str,
+    trust: ClusterTrust,
+    routes: Sequence[AgentRoute],
     read_activity: ReadRosterActivity,
     local_children: ReadWorkerObservations,
     deadline: float,
     *,
+    remote_rows: Mapping[str, Sequence[LiveOperatorAgent]] | None = None,
+    failed_nodes: set[str] | None = None,
     remote_children: ReadRemoteWorkerObservations | None = None,
     peer_nodes: frozenset[str] = frozenset(),
 ) -> tuple[dict[UUID, LiveOperatorAgent], tuple[WorkerObservation, ...], set[str]]:
-    local = writes.node.local_node
-    eligible = [grant for grant in grants if grant.ingress == local and "timeline" in grant.actions]
-    if not eligible:
-        return {}, (), set()
     cutoff = asyncio.get_running_loop().time() + deadline
-    async with asyncio.timeout_at(cutoff):
-        trust, placements = await asyncio.to_thread(_read_routes, writes, eligible)
-    routes = _eligible_routes(eligible, placements)
     remote_peers = peer_nodes - {local}
-    has_remote = bool(remote_peers) or any(grant.audience != local for grant, _ in routes)
+    has_remote = bool(remote_peers) or any(route.audience != local for route in routes)
     reserve = min(0.2, deadline / 5) if has_remote else 0
-    entries, incomplete = await _collect_rows(routes, trust, read_activity, local, cutoff - reserve)
+    entries, incomplete = await _collect_rows(
+        routes,
+        trust,
+        read_activity,
+        local,
+        cutoff - reserve,
+        [row for rows in (remote_rows or {}).values() for row in rows],
+    )
+    incomplete |= failed_nodes or set()
     children = await _collect_local_children(entries, local, local_children, cutoff)
     if remote_children is not None and remote_peers:
         remote_obs = await _collect_remote_children(

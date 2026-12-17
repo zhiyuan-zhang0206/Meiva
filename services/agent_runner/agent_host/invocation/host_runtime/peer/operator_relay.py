@@ -1,11 +1,11 @@
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from sqlite3 import Error as SQLiteError
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
@@ -13,7 +13,6 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.cluster.authority.peer_contract.authority import AuthorityState
-from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
     PeerContractError,
@@ -31,6 +30,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import HostScop
 from ..config import NodeConfig
 from .operator_activity import OperatorActivity
 from .operator_roster import (
+    AgentRoute,
     OperatorWorkersPeer,
     ReadExternalRosterRows,
     ReadRemoteWorkerObservations,
@@ -43,21 +43,21 @@ from .operator_roster import (
 from .operator_wire import (
     MAX_OPERATOR_REPLY,
     MAX_OPERATOR_REQUEST,
+    OPERATOR_DIRECTORY_PATH,
     OPERATOR_PEER_PATH,
+    OPERATOR_ROSTER_PATH,
     LiveOperations,
     LiveOperatorAgent,
     OperatorAction,
-    OperatorCall,
-    OperatorPeerGrant,
-    OperatorQuery,
     OperatorReply,
+    PeerDirectoryReply,
+    PeerDirectoryRequest,
+    PeerHostedAgent,
+    PeerOperatorRequest,
+    PeerRosterReply,
     ScopedOperatorCall,
     WorkerObservation,
     live_operations,
-    operator_permission,
-    permits_operator_payload,
-    require_operator_scope,
-    verify_operator_grant,
 )
 
 type JSONAnswer = tuple[int, bytes, str]
@@ -82,41 +82,40 @@ class ReadActivity(Protocol):
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _JSON_CONTENT = "application/json"
 _EXCHANGE_TIMEOUT = 5.0
-_SCHEDULE_CAPABILITY: dict[str, JsonValue] = {"active_schedules": True}
-_LEGACY_ROSTER_CAPABILITY: dict[str, JsonValue] = {"active_schedules": True, "subagents": True}
-_ROSTER_CAPABILITY: dict[str, JsonValue] = {**_LEGACY_ROSTER_CAPABILITY, "worker_activity": True}
 _UNAVAILABLE: JSONAnswer = (
     503,
     b'{"error":"operator peer unavailable; operation outcome may be unconfirmed"}',
     _JSON_CONTENT,
 )
-_SCOPE_REFUSED: JSONAnswer = (
+_NOT_FOUND: JSONAnswer = (
     404,
-    b'{"error":"operator relay is not granted for this Agent"}',
+    b'{"error":"agent is not hosted on any cluster node"}',
     _JSON_CONTENT,
 )
-_PEER_REFUSED: JSONAnswer = (403, b'{"error":"operator peer proof refused"}', _JSON_CONTENT)
+_NOT_HOSTED_HERE = "agent is not hosted on this node"
+_PEER_REFUSED: JSONAnswer = (403, b'{"error":"operator peer refused"}', _JSON_CONTENT)
+_PLACEMENT_CHANGED: JSONAnswer = (
+    409,
+    b'{"error":"operator placement has changed"}',
+    _JSON_CONTENT,
+)
 
 
 class OperatorReplyVerificationError(PeerContractError):
     pass
 
 
-def load_operator_grants(
-    documents: tuple[tuple[bytes, bytes], ...], trust: ClusterTrust, *, node: str
-) -> tuple[OperatorPeerGrant, ...]:
-    grants = tuple(verify_operator_grant(trust, *doc) for doc in documents)
-    scopes = {(grant.ingress, grant.audience, grant.agent, grant.generation) for grant in grants}
-    if len(scopes) != len(grants) or any(node not in (g.ingress, g.audience) for g in grants):
-        raise PeerContractError("operator relay grants repeat a scope or name other Nodes")
-    return grants
-
-
 @dataclass(frozen=True, slots=True)
 class OperatorRelay:
+    """Serves the frontend's operator calls for Agents hosted on any cluster node.
+
+    A peer is trusted when its request carries the cluster token (checked by the peer listener) and
+    names a node the signed membership lists as active; no per-Agent authorization exists.
+    """
+
     writes: HostLocalWrites
     apply: ApplyOperator
-    grants: tuple[OperatorPeerGrant, ...]
+    local_agents: Callable[[], Sequence[UUID]]
     exchange: AgentMessagePeerExchange | None
     now: Callable[[], datetime]
     activity: ReadActivity
@@ -125,33 +124,33 @@ class OperatorRelay:
     remote_children: ReadRemoteWorkerObservations | None = None
     peer_nodes: frozenset[str] = frozenset()
     external_rows: ReadExternalRosterRows | None = None
+    homes: dict[UUID, AgentRoute] = field(default_factory=dict[UUID, AgentRoute])
 
-    def _bound_scope(
-        self, grant: OperatorPeerGrant, target: PlacementPrefix, action: OperatorQuery
-    ) -> HostScopeCheck:
+    def _member_scope(self, ingress: str, generation: int) -> HostScopeCheck:
+        local = self.writes.node.local_node
+
         def authorize(trust: ClusterTrust, state: AuthorityState) -> None:
-            _ = trust.require_active(grant.ingress)
-            _ = trust.require_active(grant.audience)
-            if not state.writable or state.placement != target:
+            _ = trust.require_active(ingress)
+            _ = trust.require_active(local)
+            if (
+                not state.writable
+                or state.placement.host_node != local
+                or state.placement.generation != generation
+            ):
                 raise NotCurrentHostError("operator placement changed during authorization")
-            require_operator_scope(grant, state.placement, action)
 
         return authorize
 
+    def _hosted_here(self, agent: UUID) -> bool:
+        return agent in self.local_agents()
+
     async def _remote(
-        self,
-        grant: OperatorPeerGrant,
-        _trust: ClusterTrust,
-        target: PlacementPrefix,
-        action: OperatorQuery,
-        values: dict[str, JsonValue],
-        *,
-        roster: bool = False,
+        self, route: AgentRoute, action: OperatorAction, values: dict[str, JsonValue]
     ) -> OperatorReply:
         started = self.now()
         rpc_status: int | str = "error"
         try:
-            answer = await self._remote_exchange(grant, target, action, values, roster=roster)
+            answer = await self._remote_exchange(route, action, values)
             rpc_status = answer.status
             return answer
         except PeerHTTPStatusError as error:
@@ -164,55 +163,35 @@ class OperatorRelay:
             latency_ms = max(0.0, (self.now() - started).total_seconds() * 1000.0)
             record_peer_rpc(
                 self.writes.node.local_node,
-                target_node=grant.audience,
+                target_node=route.audience,
                 route=f"{OPERATOR_PEER_PATH}:{action}",
                 status=rpc_status,
                 latency_ms=latency_ms,
             )
 
-    async def _remote_exchange(
-        self,
-        grant: OperatorPeerGrant,
-        target: PlacementPrefix,
-        action: OperatorQuery,
-        values: dict[str, JsonValue],
-        *,
-        roster: bool = False,
-    ) -> OperatorReply:
+    async def _post(self, node: str, path: str, body: bytes) -> bytes:
         if self.exchange is None:
             raise ConnectionError("operator relay has no enrolled peer exchange")
-        require_operator_scope(grant, target, action)
-        if action != "capabilities" and not permits_operator_payload(grant, action, values):
-            raise PeerContractError("This operator request requires the timeline scope")
-        outgoing = OperatorCall(
-            ingress=grant.ingress,
-            agent=grant.agent,
-            generation=grant.generation,
+        if len(body) > MAX_OPERATOR_REQUEST:
+            raise ValueError("operator relay request exceeds its limit")
+        async with asyncio.timeout(_EXCHANGE_TIMEOUT):
+            return await self.exchange.post_peer(node, path, body, limit=MAX_OPERATOR_REPLY)
+
+    async def _remote_exchange(
+        self, route: AgentRoute, action: OperatorAction, values: dict[str, JsonValue]
+    ) -> OperatorReply:
+        outgoing = PeerOperatorRequest(
+            ingress=self.writes.node.local_node,
+            agent=route.agent,
+            generation=route.generation,
             action=action,
             values=values,
         ).wire()
-        if len(outgoing) > MAX_OPERATOR_REQUEST:
-            raise ValueError("operator relay request exceeds its limit")
-        async with asyncio.timeout(_EXCHANGE_TIMEOUT):
-            reply = await self.exchange.post_peer(
-                grant.audience, OPERATOR_PEER_PATH, outgoing, limit=MAX_OPERATOR_REPLY
-            )
-        if roster:
-            current_target, _ = await asyncio.to_thread(
-                self.writes.read_route_evidence, grant.agent
-            )
-        else:
-            _, current_target, _ = await asyncio.to_thread(
-                self.writes.read_route_snapshot, grant.agent
-            )
-        if target != current_target:
-            raise NotCurrentHostError("operator relay placement changed while awaiting the reply")
+        reply = await self._post(route.audience, OPERATOR_PEER_PATH, outgoing)
         try:
             return OperatorReply.model_validate_json(reply)
         except ValueError as error:
-            raise OperatorReplyVerificationError(
-                "operator reply proof could not be verified"
-            ) from error
+            raise OperatorReplyVerificationError("operator reply could not be verified") from error
 
     async def scoped(self, raw: bytes) -> JSONAnswer:
         try:
@@ -221,15 +200,31 @@ class OperatorRelay:
                 return 400, b'{"error":"operator request targets a different Agent"}', _JSON_CONTENT
         except ValueError:
             return 400, b'{"error":"invalid operator request"}', _JSON_CONTENT
-        return (
-            await self.forward(
-                call.action,
-                call.agent,
-                canonical_json(dict[str, object](call.values)),
-                expected_generation=call.generation,
-            )
-            or _SCOPE_REFUSED
+        raw_values = canonical_json(dict[str, object](call.values))
+        answer = await self.forward(
+            call.action, call.agent, raw_values, expected_generation=call.generation
         )
+        if answer is not None:
+            return answer
+        if not self._hosted_here(call.agent):
+            return _NOT_FOUND
+        return await self._apply_here(call.action, call.agent, call.generation, raw_values)
+
+    async def _apply_here(
+        self, action: OperatorAction, agent: UUID, generation: int, raw: bytes
+    ) -> JSONAnswer:
+        local = self.writes.node.local_node
+        placements = await asyncio.to_thread(
+            lambda: list(self.writes.read_roster_placements((agent,)))
+        )
+        if not any(p.host_node == local and p.generation == generation for p in placements):
+            return _PLACEMENT_CHANGED
+        try:
+            return await self.apply(
+                action, agent, generation, raw, self._member_scope(local, generation)
+            )
+        except NotCurrentHostError:
+            return _PLACEMENT_CHANGED
 
     async def forward(
         self,
@@ -239,75 +234,75 @@ class OperatorRelay:
         *,
         expected_generation: int | None = None,
     ) -> JSONAnswer | None:
-        node = self.writes.node.local_node
-        configured = [
-            grant for grant in self.grants if grant.ingress == node and grant.agent == agent
-        ]
-        if not configured:
+        """None when the Agent is hosted here (the local handler answers); else the peer's answer."""
+        if self._hosted_here(agent) or self.exchange is None:
             return None
         try:
-            return await self._forward_configured(
-                action, agent, raw, configured, expected_generation
-            )
+            return await self._forward_remote(action, agent, raw, expected_generation)
         except NotCurrentHostError:
             if action == "workspace_files":
                 return 409, b'{"code":"file_generation_changed"}', _JSON_CONTENT
             return _UNAVAILABLE
         except OperatorReplyVerificationError:
-            if action == "workspace_files":
-                return _PEER_REFUSED
-            return _UNAVAILABLE
+            return _PEER_REFUSED if action == "workspace_files" else _UNAVAILABLE
         except (OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
 
-    async def _forward_configured(
+    async def _forward_remote(
         self,
         action: OperatorAction,
         agent: UUID,
         raw: bytes,
-        configured: list[OperatorPeerGrant],
         expected_generation: int | None,
+        *,
+        refreshed: bool = False,
     ) -> JSONAnswer | None:
-        trust, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, agent)
-        grant = self._matching_route(configured, target)
-        if expected_generation is not None and target.generation != expected_generation:
-            return 409, b'{"error":"operator placement has changed"}', _JSON_CONTENT
-        if grant is None and target.host_node == self.writes.node.local_node:
-            return None
-        if grant is None or operator_permission(action) not in grant.actions:
-            return _SCOPE_REFUSED
-        return await self._dispatch(grant, trust, target, action, raw)
-
-    async def _dispatch(
-        self,
-        grant: OperatorPeerGrant,
-        trust: ClusterTrust,
-        target: PlacementPrefix,
-        action: OperatorAction,
-        raw: bytes,
-    ) -> JSONAnswer:
+        route = self.homes.get(agent)
+        unreachable: set[str] = set()
+        if route is None or (
+            expected_generation is not None and route.generation != expected_generation
+        ):
+            unreachable = await self._refresh_directory()
+            route = self.homes.get(agent)
+            refreshed = True
+        if route is None:
+            return _UNAVAILABLE if unreachable else None
+        if expected_generation is not None and route.generation != expected_generation:
+            return _PLACEMENT_CHANGED
         values = _JSON_OBJECT.validate_json(raw)
-        if not permits_operator_payload(grant, action, values):
-            return _SCOPE_REFUSED
-        if grant.audience == self.writes.node.local_node:
-            return await self.apply(
-                action, grant.agent, grant.generation, raw, self._bound_scope(grant, target, action)
+        answer = await self._remote(route, action, values)
+        moved = answer.status == 404 and answer.values.get("error") == _NOT_HOSTED_HERE
+        if moved and self.homes.pop(agent, None) is not None and not refreshed:
+            return await self._forward_remote(
+                action, agent, raw, expected_generation, refreshed=True
             )
-        answer = await self._remote(grant, trust, target, action, values)
         return answer.status, canonical_json(dict[str, object](answer.values)), _JSON_CONTENT
 
-    @staticmethod
-    def _matching_route(
-        grants: list[OperatorPeerGrant], target: PlacementPrefix
-    ) -> OperatorPeerGrant | None:
-        return next(
-            (
-                grant
-                for grant in grants
-                if grant.audience == target.host_node and grant.generation == target.generation
-            ),
-            None,
-        )
+    async def _refresh_directory(self) -> set[str]:
+        """Ask every peer which Agents it hosts; returns the peers that did not answer."""
+        failed: set[str] = set()
+        request = PeerDirectoryRequest(ingress=self.writes.node.local_node).wire()
+
+        async def ask(node: str) -> None:
+            try:
+                reply = PeerDirectoryReply.model_validate_json(
+                    await self._post(node, OPERATOR_DIRECTORY_PATH, request)
+                )
+            except (OSError, ValueError, TimeoutError):
+                failed.add(node)
+                return
+            if reply.node != node:
+                failed.add(node)
+                return
+            for stale in [a for a, r in self.homes.items() if r.audience == node]:
+                del self.homes[stale]
+            for hosted in reply.agents:
+                self.homes[hosted.agent] = AgentRoute(hosted.agent, node, hosted.generation)
+
+        async with asyncio.TaskGroup() as tasks:
+            for node in sorted(self.peer_nodes - {self.writes.node.local_node}):
+                _ = tasks.create_task(ask(node))
+        return failed
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:
         try:
@@ -318,12 +313,18 @@ class OperatorRelay:
             return 400, b'{"error":"operator live roster takes no parameters"}', _JSON_CONTENT
         started = self.now()
         try:
+            trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
+            routes = await self._local_routes()
+            remote, failed = await self._peer_rosters()
             current, local_children, incomplete = await collect_roster(
-                self.writes,
-                self.grants,
+                self.writes.node.local_node,
+                trust,
+                routes,
                 self._activity,
                 self.local_children,
                 self.roster_deadline,
+                remote_rows=remote,
+                failed_nodes=failed,
                 remote_children=self.remote_children,
                 peer_nodes=self.peer_nodes,
             )
@@ -353,6 +354,40 @@ class OperatorRelay:
             payload["incomplete_nodes"] = sorted(incomplete)
         return 200, canonical_json(payload), _JSON_CONTENT
 
+    async def _local_routes(self) -> list[AgentRoute]:
+        local = self.writes.node.local_node
+        agents = tuple(self.local_agents())
+        placements = await asyncio.to_thread(
+            lambda: list(self.writes.read_roster_placements(agents))
+        )
+        return [
+            AgentRoute(p.agent, local, p.generation) for p in placements if p.host_node == local
+        ]
+
+    async def _peer_rosters(self) -> tuple[dict[str, tuple[LiveOperatorAgent, ...]], set[str]]:
+        rosters: dict[str, tuple[LiveOperatorAgent, ...]] = {}
+        failed: set[str] = set()
+        request = PeerDirectoryRequest(ingress=self.writes.node.local_node).wire()
+
+        async def ask(node: str) -> None:
+            try:
+                async with asyncio.timeout(self.roster_deadline):
+                    raw = await self._post(node, OPERATOR_ROSTER_PATH, request)
+                reply = PeerRosterReply.model_validate_json(raw)
+            except (OSError, ValueError, TimeoutError):
+                failed.add(node)
+                return
+            if reply.node == node and all(row.node == node for row in reply.agents):
+                rosters[node] = reply.agents
+            else:
+                failed.add(node)
+
+        if self.exchange is not None:
+            async with asyncio.TaskGroup() as tasks:
+                for node in sorted(self.peer_nodes - {self.writes.node.local_node}):
+                    _ = tasks.create_task(ask(node))
+        return rosters, failed
+
     async def _external_roster(
         self,
     ) -> tuple[tuple[Mapping[str, object], ...], tuple[WorkerObservation, ...]]:
@@ -369,95 +404,107 @@ class OperatorRelay:
             _RELAY_LOG.debug("External roster rows unavailable for the live roster")
             return (), ()
 
-    async def _activity(
-        self, grant: OperatorPeerGrant, trust: ClusterTrust, target: PlacementPrefix
+    async def _activity(self, route: AgentRoute, trust: ClusterTrust) -> LiveOperatorAgent | None:
+        try:
+            return await self.activity(
+                route.agent,
+                live_operations(),
+                self._member_scope(self.writes.node.local_node, route.generation),
+                include_schedules=True,
+                include_workers=True,
+                trust=trust,
+            )
+        except (NotCurrentHostError, SQLiteError, ValueError):
+            return None
+
+    async def _member(self, raw: bytes) -> tuple[PeerDirectoryRequest, ClusterTrust] | None:
+        """The calling peer's node, when the signed membership lists it as another active node."""
+        try:
+            if len(raw) > MAX_OPERATOR_REQUEST:
+                return None
+            request = PeerDirectoryRequest.model_validate_json(raw)
+            trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
+            _ = trust.require_active(request.ingress)
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return None
+        if request.ingress == self.writes.node.local_node:
+            return None
+        return request, trust
+
+    async def receive_directory(self, raw: bytes) -> JSONAnswer:
+        if await self._member(raw) is None:
+            return _PEER_REFUSED
+        try:
+            routes = await self._local_routes()
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return _UNAVAILABLE
+        reply = PeerDirectoryReply(
+            node=self.writes.node.local_node,
+            agents=tuple(PeerHostedAgent(agent=r.agent, generation=r.generation) for r in routes),
+        )
+        return 200, reply.wire(), _JSON_CONTENT
+
+    async def receive_roster(self, raw: bytes) -> JSONAnswer:
+        member = await self._member(raw)
+        if member is None:
+            return _PEER_REFUSED
+        request, trust = member
+        try:
+            routes = await self._local_routes()
+            rows = await asyncio.gather(
+                *(self._peer_row(route, request.ingress, trust) for route in routes)
+            )
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return _UNAVAILABLE
+        reply = PeerRosterReply(
+            node=self.writes.node.local_node, agents=tuple(row for row in rows if row is not None)
+        ).wire()
+        if len(reply) > MAX_OPERATOR_REPLY:
+            return _UNAVAILABLE
+        return 200, reply, _JSON_CONTENT
+
+    async def _peer_row(
+        self, route: AgentRoute, ingress: str, trust: ClusterTrust
     ) -> LiveOperatorAgent | None:
         try:
-            if grant.audience == self.writes.node.local_node:
-                return await self.activity(
-                    grant.agent,
-                    live_operations(grant),
-                    self._bound_scope(grant, target, "capabilities"),
-                    include_schedules=True,
-                    include_workers=True,
-                    trust=trust,
-                )
-            reply = await self._remote(
-                grant, trust, target, "capabilities", _ROSTER_CAPABILITY, roster=True
+            return await self.activity(
+                route.agent,
+                live_operations(),
+                self._member_scope(ingress, route.generation),
+                include_schedules=True,
+                include_workers=True,
+                trust=trust,
             )
-            for options in (_LEGACY_ROSTER_CAPABILITY, _SCHEDULE_CAPABILITY, {}):
-                if reply.status != 400:
-                    break
-                reply = await self._remote(
-                    grant, trust, target, "capabilities", options, roster=True
-                )
-            if reply.status >= 500:
-                raise ConnectionError(f"operator capabilities failed with status {reply.status}")
-            if reply.status != 200:
-                return None
-            row = LiveOperatorAgent.model_validate_json(
-                canonical_json(dict[str, object](reply.values))
-            )
-            expected_capabilities = live_operations(grant)
-            capabilities = (
-                row.capabilities.model_copy(update={"activity": expected_capabilities.activity})
-                if row.capabilities.activity is None
-                else row.capabilities
-            )
-            if (row.agent, row.generation, row.node, capabilities) != (
-                grant.agent,
-                grant.generation,
-                grant.audience,
-                expected_capabilities,
-            ):
-                raise PeerContractError("operator activity differs from its granted scope")
-            if capabilities != row.capabilities:
-                row = row.model_copy(update={"capabilities": capabilities})
-            return row
-        except PeerHTTPStatusError as error:
-            if error.status >= 500:
-                raise
-            return None
         except (NotCurrentHostError, SQLiteError, ValueError):
             return None
 
     async def receive(self, raw: bytes) -> JSONAnswer:
-        node = self.writes.node.local_node
+        local = self.writes.node.local_node
         try:
             if len(raw) > MAX_OPERATOR_REQUEST:
                 return 413, b'{"error":"operator relay request exceeds its limit"}', _JSON_CONTENT
-            call = OperatorCall.model_validate_json(raw)
-            grant = next(
-                (
-                    grant
-                    for grant in self.grants
-                    if (grant.ingress, grant.audience, grant.agent, grant.generation)
-                    == (call.ingress, node, call.agent, call.generation)
-                ),
-                None,
-            )
-            if grant is None or grant.ingress == node:
-                return _PEER_REFUSED
-            _, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, grant.agent)
-            require_operator_scope(grant, target, call.action)
-            if call.action != "capabilities" and not permits_operator_payload(
-                grant, call.action, call.values
-            ):
-                return _PEER_REFUSED
+            call = PeerOperatorRequest.model_validate_json(raw)
+            trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
+            _ = trust.require_active(call.ingress)
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _PEER_REFUSED
-
-        def authorize(current: ClusterTrust, state: AuthorityState) -> None:
-            _ = current.require_active(grant.ingress)
-            _ = current.require_active(grant.audience)
-            if not state.writable:
-                raise NotCurrentHostError("operator relay requires the active owner")
-            try:
-                require_operator_scope(grant, state.placement, call.action)
-            except ValueError as error:
-                raise NotCurrentHostError("operator relay authority changed") from error
-
-        status, body, _ = await self._execute_call(grant, call, authorize)
+        if call.ingress == local:
+            return _PEER_REFUSED
+        try:
+            _, target, _ = await asyncio.to_thread(self.writes.read_route_snapshot, call.agent)
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return _wrapped(404, _NOT_HOSTED_HERE)
+        if target.host_node != local:
+            return _wrapped(404, _NOT_HOSTED_HERE)
+        if target.generation != call.generation:
+            return _wrapped(409, "operator placement has changed")
+        status, body, _ = await self.apply(
+            call.action,
+            call.agent,
+            call.generation,
+            canonical_json(dict[str, object](call.values)),
+            self._member_scope(call.ingress, call.generation),
+        )
         try:
             values = _JSON_OBJECT.validate_json(body)
             response = OperatorReply.model_validate({"status": status, "values": values}).wire()
@@ -467,73 +514,15 @@ class OperatorRelay:
             return _UNAVAILABLE
         return 200, response, _JSON_CONTENT
 
-    async def _execute_call(
-        self, grant: OperatorPeerGrant, call: OperatorCall, authorize: HostScopeCheck
-    ) -> JSONAnswer:
-        if call.action != "capabilities":
-            return await self.apply(
-                call.action,
-                grant.agent,
-                grant.generation,
-                canonical_json(dict[str, object](call.values)),
-                authorize,
-            )
-        if call.values and (
-            call.values.keys()
-            not in (
-                _SCHEDULE_CAPABILITY.keys(),
-                _LEGACY_ROSTER_CAPABILITY.keys(),
-                _ROSTER_CAPABILITY.keys(),
-            )
-            or any(option is not True for option in call.values.values())
-        ):
-            return 400, b'{"error":"invalid operator activity options"}', _JSON_CONTENT
-        try:
-            row = await self.activity(
-                grant.agent,
-                live_operations(grant),
-                authorize,
-                include_schedules=call.values.get("active_schedules") is True,
-                include_workers=call.values.get("subagents") is True,
-            )
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            return _UNAVAILABLE
-        if row is None:
-            return 404, b'{"error":"operator activity requires a runnable Agent"}', _JSON_CONTENT
-        if call.values == _LEGACY_ROSTER_CAPABILITY:
-            return 200, _legacy_roster_wire(row), _JSON_CONTENT
-        return 200, canonical_json(row.model_dump(mode="json")), _JSON_CONTENT
 
-
-def _legacy_roster_wire(row: LiveOperatorAgent) -> bytes:
-    counts = {"active_shells_count", "active_schedules_count", "active_workers_count"}
-    legacy_worker_fields = counts | {"source", "external_id", "started_at"}
-    value = row.model_dump(
-        mode="json",
-        exclude={
-            "worker_observations": True,
-            "shells": True,
-            "active_shells_count": True,
-            "active_workers_count": True,
-            "parent_alias": True,
-            "subagents": True,
-            "worker": legacy_worker_fields,
-        },
-    )
-    direct = [
-        item.worker.model_dump(mode="json", exclude=legacy_worker_fields)
-        for item in row.worker_observations or ()
-        if item.parent == row.agent
-    ]
-    if direct:
-        value["subagents"] = direct
-    return canonical_json(value)
+def _wrapped(status: Literal[404, 409], error: str) -> JSONAnswer:
+    return 200, OperatorReply(status=status, values={"error": error}).wire(), _JSON_CONTENT
 
 
 def configure_operator_relay(
     config: NodeConfig,
     writes: HostLocalWrites,
-    trust: ClusterTrust,
+    local_agents: Callable[[], Sequence[UUID]],
     apply: ApplyOperator,
     activity: OperatorActivity,
     *,
@@ -541,28 +530,14 @@ def configure_operator_relay(
     now: Callable[[], datetime],
     remote_children: ReadRemoteWorkerObservations | None = None,
     external_rows: ReadExternalRosterRows | None = None,
-) -> OperatorRelay | None:
-    if not config.operator_peer_grants:
-        return None
-    grants = load_operator_grants(
-        tuple(grant.evidence() for grant in config.operator_peer_grants), trust, node=config.node
-    )
-    if exchange is None and any(grant.ingress != grant.audience for grant in grants):
-        raise ValueError("Remote operator relay needs an enrolled peer listener")
-    if config.peer is not None and any(
-        grant.ingress == config.node
-        and grant.audience != config.node
-        and grant.audience not in config.peer.endpoints
-        for grant in grants
-    ):
-        raise ValueError("operator relay grant has no enrolled peer endpoint")
+) -> OperatorRelay:
     peer_nodes: frozenset[str] = (
         frozenset(config.peer.endpoints) if config.peer is not None else frozenset()
     )
     return OperatorRelay(
         writes,
         apply,
-        grants,
+        local_agents,
         exchange,
         now,
         activity.read,
@@ -576,19 +551,19 @@ def configure_operator_relay(
 def configure_operator_peers(
     config: NodeConfig,
     writes: HostLocalWrites,
-    trust: ClusterTrust,
+    local_agents: Callable[[], Sequence[UUID]],
     apply: ApplyOperator,
     activity: OperatorActivity,
     *,
     exchange: AgentMessagePeerExchange | None,
     now: Callable[[], datetime],
     external_rows: ReadExternalRosterRows | None = None,
-) -> tuple[OperatorWorkersPeer | None, OperatorRelay | None]:
+) -> tuple[OperatorWorkersPeer | None, OperatorRelay]:
     workers = build_operator_workers(config.node, activity, exchange)
     relay = configure_operator_relay(
         config,
         writes,
-        trust,
+        local_agents,
         apply,
         activity,
         exchange=exchange,

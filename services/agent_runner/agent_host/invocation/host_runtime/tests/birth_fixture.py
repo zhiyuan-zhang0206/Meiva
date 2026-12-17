@@ -222,6 +222,7 @@ def _make_peer_config(
         peer=PeerConfig(
             port=46678 if name == "mini" else 46679,
             node_key_file=key_file,
+            cluster_token_file=home / "cluster-token",
             endpoints={peer_name: "http://127.0.0.1:1"},
         ),
         enable_sdk=True,

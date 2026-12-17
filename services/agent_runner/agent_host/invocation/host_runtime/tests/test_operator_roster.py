@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, NamedTuple, NotRequired, TypedDict
 from uuid import UUID
 
 import httpx
@@ -36,9 +36,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_rela
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
     LiveOperations,
     LiveOperatorAgent,
-    OperatorCall,
-    OperatorPeerGrant,
-    OperatorReply,
+    PeerRosterReply,
     WorkerObservation,
 )
 
@@ -50,7 +48,13 @@ class _NoWake:
         pytest.fail(f"roster must not wake {agent}")
 
 
-def _roster_fixture(home: Path) -> tuple[HostLocalWrites, tuple[OperatorPeerGrant, ...]]:
+class _Fleet(NamedTuple):
+    air: tuple[UUID, ...]
+    laptop: tuple[UUID, ...]
+    mini: tuple[UUID, ...]
+
+
+def _roster_fixture(home: Path) -> tuple[HostLocalWrites, _Fleet]:
     membership = signed_membership()
     log = MembershipLog(
         CLUSTER, public_key(KEYS[OPERATOR]), verify_document(membership).revision.digest
@@ -58,9 +62,12 @@ def _roster_fixture(home: Path) -> tuple[HostLocalWrites, tuple[OperatorPeerGran
     node = HostLocalNode(home, home / "node.db", log, "mini", False, 2, Lock())
     writes = HostLocalWrites(node, lambda _principal, _agent: False, _NoWake())
     writes.append_membership(membership)
-    grants: list[OperatorPeerGrant] = []
+    hosted: dict[str, list[UUID]] = {"air": [], "laptop-air": [], "mini": []}
     for i, audience in enumerate(("air",) * 12 + ("laptop-air",) * 8 + ("mini",) * 2):
         agent = UUID(f"0190a000-0000-7000-8000-{i:012x}")
+        hosted[audience].append(agent)
+        if audience != node.local_node:
+            continue
         (home / str(agent)).mkdir()
         origin = signed_link(
             index=0,
@@ -70,38 +77,22 @@ def _roster_fixture(home: Path) -> tuple[HostLocalWrites, tuple[OperatorPeerGran
             signer=OPERATOR,
             agent=agent,
         )
-        if audience == node.local_node:
-            writes.activate(agent, (origin,))
-        else:
-            writes.observe(agent, (origin,))
-        grant = OperatorPeerGrant(
-            domain="meiva.operator-peer-grant.v1",
-            cluster=CLUSTER,
-            ingress=node.local_node,
-            audience=audience,
+        writes.activate(agent, (origin,))
+    return writes, _Fleet(tuple(hosted["air"]), tuple(hosted["laptop-air"]), tuple(hosted["mini"]))
+
+
+def _peer_roster(node: str, agents: tuple[UUID, ...]) -> httpx.Response:
+    rows = tuple(
+        LiveOperatorAgent(
             agent=agent,
             generation=0,
-            actions=("timeline",),
+            harness=Harness.MEIVA,
+            node=node,
+            capabilities=LiveOperations(submit=False, stop=False),
         )
-        grants.append(grant)
-    return writes, tuple(grants)
-
-
-def _signed_capabilities(
-    request: httpx.Request, audience: str, status: Literal[200, 404, 503] = 200
-) -> httpx.Response:
-    call = OperatorCall.model_validate_json(request.content)
-    row = LiveOperatorAgent(
-        agent=call.agent,
-        generation=0,
-        harness=Harness.MEIVA,
-        node=audience,
-        capabilities=LiveOperations(submit=False, stop=False),
+        for agent in agents
     )
-    reply = OperatorReply(
-        status=status,
-        values=row.model_dump(mode="json") if status == 200 else {},
-    )
+    reply = PeerRosterReply(node=node, agents=rows)
     return httpx.Response(200, stream=httpx.ByteStream(reply.wire()))
 
 
@@ -148,13 +139,16 @@ def _worker_observations(parent: UUID) -> tuple[WorkerObservation, ...]:
 
 async def _peer_response_for_failure(
     request: httpx.Request,
+    fleet: _Fleet,
     failure: str,
     blocked: asyncio.Event,
     on_cancel: Callable[[], None],
 ) -> httpx.Response:
     audience = request.url.host
+    assert request.url.path == "/host-local/operator-peer-roster"
+    agents = fleet.air if audience == "air" else fleet.laptop
     if failure == "healthy" or audience != "air":
-        return _signed_capabilities(request, audience)
+        return _peer_roster(audience, agents)
     if failure == "stall":
         try:
             _ = await blocked.wait()
@@ -162,23 +156,21 @@ async def _peer_response_for_failure(
             on_cancel()
     if failure == "transport":
         raise httpx.ConnectError("peer offline")
-    if failure.startswith("http-"):
-        return httpx.Response(int(failure.removeprefix("http-")))
-    return _signed_capabilities(request, audience, 404 if failure == "signed-404" else 503)
+    if failure == "wrong-node":
+        return _peer_roster("laptop-air", agents)
+    return httpx.Response(int(failure.removeprefix("http-")))
 
 
 @pytest.mark.parametrize(
-    "failure", ["healthy", "stall", "transport", "http-503", "signed-503", "http-404", "signed-404"]
+    "failure", ["healthy", "stall", "transport", "http-503", "http-404", "wrong-node"]
 )
 async def test_live_roster_isolates_an_unavailable_host(
     tmp_path: Path,
-    failure: Literal[
-        "healthy", "stall", "transport", "http-503", "signed-503", "http-404", "signed-404"
-    ],
+    failure: Literal["healthy", "stall", "transport", "http-503", "http-404", "wrong-node"],
 ) -> None:
-    writes, grants = _roster_fixture(tmp_path.resolve())
-    local = {grant.agent: Harness.MEIVA for grant in grants if grant.audience == "mini"}
-    healthy = [grant.agent for grant in grants if grant.audience == "laptop-air"]
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    local = dict.fromkeys(fleet.mini, Harness.MEIVA)
+    healthy = list(fleet.laptop)
     activity = OperatorActivity(writes, local, None, lambda _agent, _generation: (), {}, {})
     blocked = asyncio.Event()
     cancelled = 0
@@ -189,7 +181,7 @@ async def test_live_roster_isolates_an_unavailable_host(
         cancelled += 1
 
     async def transport(request: httpx.Request) -> httpx.Response:
-        return await _peer_response_for_failure(request, failure, blocked, mark_cancelled)
+        return await _peer_response_for_failure(request, fleet, failure, blocked, mark_cancelled)
 
     async def children(
         *roots: UUID, membership_verified: bool = False
@@ -206,20 +198,21 @@ async def test_live_roster_isolates_an_unavailable_host(
         relay = OperatorRelay(
             writes,
             _unused,
-            grants,
+            lambda: fleet.mini,
             exchange,
             lambda: _NOW,
             activity.read,
             children,
             roster_deadline=0.75,
+            peer_nodes=frozenset({"air", "laptop-air"}),
         )
         status, body, _ = await relay.live_roster(b"{}")
 
-    assert (status, cancelled) == (200, 4 if failure == "stall" else 0)
+    assert (status, cancelled) == (200, 1 if failure == "stall" else 0)
     _assert_isolated_roster_payload(
         body,
         failure=failure,
-        grants=grants,
+        fleet=fleet,
         local=local,
         healthy_root=healthy[0],
         children_calls=children_calls,
@@ -230,13 +223,17 @@ def _assert_isolated_roster_payload(
     body: bytes,
     *,
     failure: str,
-    grants: tuple[OperatorPeerGrant, ...],
+    fleet: _Fleet,
     local: Mapping[UUID, Harness],
     healthy_root: UUID,
     children_calls: list[tuple[UUID, ...]],
 ) -> None:
     payload = TypeAdapter(_Roster).validate_json(body)
-    expected = [grant.agent for grant in grants if failure == "healthy" or grant.audience != "air"]
+    expected = [
+        *(fleet.air if failure == "healthy" else ()),
+        *fleet.laptop-air,
+        *fleet.mini,
+    ]
     assert [row["agent"] for row in payload["agents"]] == expected
     assert children_calls == [tuple(agent for agent in expected if agent not in local)]
     workers = next(
@@ -244,25 +241,23 @@ def _assert_isolated_roster_payload(
     )
     assert workers is not None and len(workers) == 4
     assert {worker.active_workers_count for worker in workers} == {0, 1}
-    expected_incomplete = (
-        ["air"] if failure in {"stall", "transport", "http-503", "signed-503"} else None
-    )
+    expected_incomplete = None if failure == "healthy" else ["air"]
     assert payload.get("incomplete_nodes") == expected_incomplete
 
 
 async def test_route_and_roster_read_committed_snapshots_while_writers_hold_locks(
     tmp_path: Path,
 ) -> None:
-    writes, grants = _roster_fixture(tmp_path.resolve())
-    grant = grants[-1]
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    agent = fleet.mini[-1]
     node = writes.node
     activity = OperatorActivity(
-        writes, {grant.agent: Harness.MEIVA}, None, lambda _agent, _generation: (), {}, {}
+        writes, {agent: Harness.MEIVA}, None, lambda _agent, _generation: (), {}, {}
     )
     relay = OperatorRelay(
         writes,
         _unused,
-        (grant,),
+        lambda: (agent,),
         None,
         lambda: _NOW,
         activity.read,
@@ -270,15 +265,15 @@ async def test_route_and_roster_read_committed_snapshots_while_writers_hold_lock
     )
     with ExitStack() as locks:
         _ = locks.enter_context(node.commit_gate)
-        for database in (node.node_database, node.agent_state_dir / str(grant.agent) / "agent.db"):
+        for database in (node.node_database, node.agent_state_dir / str(agent) / "agent.db"):
             _ = locks.enter_context(write_transaction(database, timeout_s=0, darwin=False))
         async with asyncio.timeout(1):
-            _, placement, _ = await asyncio.to_thread(writes.read_route_snapshot, grant.agent)
+            _, placement, _ = await asyncio.to_thread(writes.read_route_snapshot, agent)
             status, body, _ = await relay.live_roster(b"{}")
         assert placement.host_node == node.local_node
         assert status == 200
         payload = TypeAdapter(_Roster).validate_json(body)
-        assert [row["agent"] for row in payload["agents"]] == [grant.agent]
+        assert [row["agent"] for row in payload["agents"]] == [agent]
         assert "incomplete_nodes" not in payload
 
 
@@ -287,9 +282,8 @@ async def test_operator_activity_caches_unchanged_worker_snapshots(tmp_path: Pat
         WorkerIdentity,
     )
 
-    writes, grants = _roster_fixture(tmp_path.resolve())
-    local_agents = [grant.agent for grant in grants if grant.audience == "mini"]
-    parent, child = local_agents[0], local_agents[1]
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    parent, child = fleet.mini[0], fleet.mini[1]
     activity = OperatorActivity(
         writes,
         {parent: Harness.MEIVA, child: Harness.MEIVA},

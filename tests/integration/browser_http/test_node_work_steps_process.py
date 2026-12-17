@@ -20,10 +20,7 @@ from tests.integration.browser_http.node_fixture import (
     serve_fixture,
     start_host,
 )
-from tests.integration.browser_http.node_operator_fixture import (
-    configure_operator_relay,
-    operator_grant,
-)
+from tests.integration.browser_http.node_operator_fixture import configure_operator_relay
 
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
@@ -238,10 +235,6 @@ async def test_work_steps_use_scoped_sse_and_survive_owner_restart(
         source, target, source_port, target_port, source_peer, target_peer, target_peer
     )
     config = _OBJECT.validate_json(owner.read_bytes())
-    config["operator_peer_grants"] = [
-        operator_grant("air", ["timeline", "send"]),
-        operator_grant("mini", ["timeline"]),
-    ]
     delayed = provider == "agy-notification-first"
     agy_home = (
         _agy_fixture(config, target, record_delayed=delayed)

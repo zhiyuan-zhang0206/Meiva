@@ -51,10 +51,10 @@ async def serve_peer_listener(
     routes: tuple[PeerRoute | StreamPeerRoute | None, ...],
     *,
     poll_s: float,
-    cluster_token_digest: str | None = None,
+    cluster_token_digest: str,
 ) -> None:
     handlers, limits = _peer_route_table(routes)
-    auth_digests = None if cluster_token_digest is None else frozenset({cluster_token_digest})
+    auth_digests = frozenset({cluster_token_digest})
     waiting_for_interface = False
     while not stop.is_set():
         try:
