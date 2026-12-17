@@ -69,10 +69,22 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
     )
     clock = system_clock()
     cfg_disabled = HostHarnessConfig(
-        Harness.CODEX, tmp_path, {"HOME": str(tmp_path)}, exe, tmp_path, tools=disabled
+        Harness.CODEX,
+        tmp_path,
+        {"HOME": str(tmp_path)},
+        exe,
+        tmp_path,
+        tools=disabled,
+        meiva_home=tmp_path / "meiva-home",
     )
     cfg_enabled = HostHarnessConfig(
-        Harness.CODEX, tmp_path, {"HOME": str(tmp_path)}, exe, tmp_path, tools=enabled
+        Harness.CODEX,
+        tmp_path,
+        {"HOME": str(tmp_path)},
+        exe,
+        tmp_path,
+        tools=enabled,
+        meiva_home=tmp_path / "meiva-home",
     )
     assert "meiva.ui.set_steps" not in (
         open_host_codex_session(cfg_disabled, clock, live_reply=False).config.developer_instructions
@@ -96,6 +108,7 @@ def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: P
         exe,
         tmp_path,
         tools=enabled,
+        meiva_home=tmp_path / "meiva-home",
         display_to_user=False,
     )
     hidden_instructions = (
@@ -154,6 +167,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         Path(sys.executable),
         home,
         tools=tools,
+        meiva_home=home / "meiva-home",
         display_to_user=True,
     )
     hidden_cfg = HostHarnessConfig(

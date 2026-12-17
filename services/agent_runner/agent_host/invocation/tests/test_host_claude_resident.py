@@ -134,7 +134,14 @@ def _claude(root: Path) -> HostHarnessConfig:
     stub = root / "claude"
     _ = stub.write_text(f"#!{sys.executable}\n{_CLI.read_text(encoding='utf-8')}", encoding="utf-8")
     stub.chmod(0o700)
-    return HostHarnessConfig(Harness.CLAUDE_CODE, workspace, {"HOME": str(root)}, stub, provider)
+    return HostHarnessConfig(
+        Harness.CLAUDE_CODE,
+        workspace,
+        {"HOME": str(root)},
+        stub,
+        provider,
+        meiva_home=root / "meiva-home",
+    )
 
 
 def _record_dir(config: HostHarnessConfig) -> Path:

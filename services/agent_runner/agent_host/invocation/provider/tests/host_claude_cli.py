@@ -286,6 +286,22 @@ def _environment_reply() -> str:
     )
 
 
+def _sdk_home_reply() -> str:
+    # The home a `meiva` process started from the CLI's shell resolves: the same interpreter
+    # wrapper and environment the SDK runs with.
+    resolved = subprocess.run(  # noqa: S603 - the fixture runs the interpreter the host launched it with
+        [
+            os.environ["MEIVA_PYTHON"],
+            "-c",
+            "from base.paths.home import resolve_meiva_home; print(resolve_meiva_home())",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return resolved.stdout.strip()
+
+
 def _permission_reply() -> str:
     mode = sys.argv[sys.argv.index("--permission-mode") + 1]
     managed = os.environ.get("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST") == "1"
@@ -503,6 +519,8 @@ def _fixture_answer(
         answer = _environment_reply()
     if prompt == "read fixture permission mode":
         answer = _permission_reply()
+    if prompt == "resolve the sdk home":
+        answer = _sdk_home_reply()
     return answer
 
 

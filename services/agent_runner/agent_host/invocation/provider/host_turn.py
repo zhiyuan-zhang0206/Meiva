@@ -13,7 +13,7 @@ from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.env.agent_env import NETWORK_PROXY_KEYS
+from base.host.env.agent_env import MEIVA_HOME_ENV, NETWORK_PROXY_KEYS
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.lm.harness import (
     BridgeEvent,
@@ -140,10 +140,18 @@ def _require_session_id(value: str) -> str:
     return value
 
 
+# meiva:note
+# A provider CLI's own `meiva` processes (the SDK it runs from its shell) resolve the host home
+# the host names here, never the `~/.meiva` that the provider's HOME would imply: the launch spec
+# carries the home, as it carries the SDK socket.
+# meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
 def _provider_environment(config: HostHarnessConfig) -> dict[str, str]:
     environ = {key: value for key, value in config.environ.items() if key in HOST_HARNESS_ENV_KEYS}
     if config.tools is not None:
+        if config.meiva_home is None:
+            raise ValueError("A host harness with Meiva SDK tools requires the host home")
         environ.update(config.tools.environment())
+        environ[MEIVA_HOME_ENV] = str(config.meiva_home)
     socket_path = None if config.tools is None else config.tools.socket_path
     environ.update(desktop_mcp_environment(socket_path, config.environ))
     return environ

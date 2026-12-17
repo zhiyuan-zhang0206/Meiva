@@ -73,6 +73,7 @@ def test_managed_codex_keeps_the_turn_bound_sdk(executable: Path, full_access: b
             executable,
             root,
             tools=tools,
+            meiva_home=root / "meiva-home",
             codex_workspace_tools=True,
             harness_skip_permissions=full_access,
         ),
