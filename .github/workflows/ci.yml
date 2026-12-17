@@ -1644,6 +1644,7 @@ jobs:
           set -e
           set -o pipefail
           mkdir -p tmp/file-shards
+          shards=${{ needs.classify.outputs.shards }}
           if [[ -s tmp/selected/tests.txt ]] && compgen -G 'tmp/selected/static-*.txt' > /dev/null; then
             cat tmp/selected/static-*.txt | sort -u > tmp/file-shards/static-all.txt
             grep -vxFf tmp/file-shards/static-all.txt tmp/selected/tests.txt > tmp/file-shards/non-static.txt || true
@@ -1653,9 +1654,21 @@ jobs:
               printf '<testsuites><testsuite name="pytest" tests="0" errors="0" failures="0" skipped="0"/></testsuites>\n' > "tmp/junit-backend-selected-${{ matrix.group }}.xml"
               exit 0
             fi
+            # The planner needs one native file per group; use fewer groups when
+            # the selection holds fewer native files than shards.
+            native=$(wc -l < tmp/file-shards/non-static.txt)
+            if (( native < shards )); then
+              if (( ${{ matrix.group }} > native )); then
+                echo "Only $native native file(s) selected; group ${{ matrix.group }} has none."
+                echo "empty=true" >> "$GITHUB_OUTPUT"
+                printf '<testsuites><testsuite name="pytest" tests="0" errors="0" failures="0" skipped="0"/></testsuites>\n' > "tmp/junit-backend-selected-${{ matrix.group }}.xml"
+                exit 0
+              fi
+              shards=$((native))
+            fi
           fi
           timeout --kill-after=15s 4m uv run python -u -m scripts.ci.pull_requests.plan_file_shards \
-            --count ${{ needs.classify.outputs.shards }} --files-from tmp/selected/tests.txt \
+            --count "$shards" --files-from tmp/selected/tests.txt \
             --plan tmp/file-shards/plan.json --stacks tmp/file-shards/plan-stacks.log \
             2>&1 | tee tmp/file-shards/plan-collection.log
           set +e
