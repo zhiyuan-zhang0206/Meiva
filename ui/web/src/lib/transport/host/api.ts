@@ -105,7 +105,7 @@ export interface Api {
   checkAuth(): Promise<{ authenticated: boolean }>;
 }
 
-export function createFrozenChatApi(transport: HttpTransport, sessionInvalid: () => void, browserOrigin: () => string): Api {
+export function createHostApi(transport: HttpTransport, sessionInvalid: () => void, browserOrigin: () => string): Api {
   let session: NodeSession | null = null;
   let sessionRevision = 0;
 

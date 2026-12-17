@@ -2,7 +2,7 @@
 
 ## Layout (`ui/web/src/lib/transport`)
 
-`frozen-chat/` is the host's Chat API client: `api.ts` (`createFrozenChatApi`,
+`host/` is the host's Chat API client: `api.ts` (`createHostApi`,
 the `Api` object with its nested `liveChat`, `nodeSchedules` and `nodeStatus`
 clients), `live.ts` and the `*-wire.ts` decoders, `live-stream.ts` (the
 conversation event stream) and `host-files.ts` (workspace files and uploads).
@@ -15,7 +15,7 @@ the app imports.
 `PagePort` (page visibility and focus events, a diagnostics sink) and
 `KeySource` (operation-key entropy). `system-transport.ts` is the only module
 that builds them from real globals. `app/app-shell.tsx` builds the app's one
-client with `createFrozenChatApi(systemHttpTransport(), …)`, and
+client with `createHostApi(systemHttpTransport(), …)`, and
 `components/shell/providers.tsx` hands it to `ApiProvider` and the page port to
 `PageProvider`. The root takes them as inputs, so a test composes the same tree
 with its own.
@@ -44,7 +44,7 @@ while a node stays in `incomplete_nodes`.
 ## Test boundary
 
 `lib/transport/tests/fake-api.tsx` is the suite's fake transport: the client's
-whole surface built from `createFrozenChatApi`, every call a `vi.fn()` (nested
+whole surface built from `createHostApi`, every call a `vi.fn()` (nested
 clients included). A test answers the calls it cares about and renders under
 `ApiTestProvider` (or `renderWithApi` from `test-support/render.tsx`); an
 unanswered call rejects with its own name. No test replaces the transport module.

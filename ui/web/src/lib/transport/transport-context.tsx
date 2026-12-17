@@ -4,8 +4,8 @@ import { createContext, useContext, type ReactNode } from "react";
 
 import type { AgentInspectStatistics, CommandItem, AgentStepsSnapshot, AgentUuid, AnswerQuestions, BackendTimelineItem, ChatQuote, ConversationAddress, LiveChatViewChange, QuestionDisplay, PendingChatMessage, LiveConversationLink, LiveInspectorMetadata, LiveWorkspaceDocument, LiveWorkspaceDocumentKind } from "../contracts/types";
 
-import type { Api } from "./frozen-chat/api";
-import type { HostAttachmentUpload, HostWorkspace } from "./frozen-chat/live";
+import type { Api } from "./host/api";
+import type { HostAttachmentUpload, HostWorkspace } from "./host/live";
 import type { PagePort } from "./transport";
 
 const ApiContext = createContext<Api | null>(null);

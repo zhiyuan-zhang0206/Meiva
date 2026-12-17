@@ -9,9 +9,9 @@ import { PendingStrip } from "@/components/conversation/pending-strip";
 import { AgentStepsCard } from "@/components/conversation/steps/agent-steps";
 import { TimelineView } from "@/components/timeline";
 import { formatAbsolute } from "@/lib/format/time";
-import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/frozen-chat/live";
+import { createLiveChatClient, INBOX_REJECTED_BEFORE_ADMISSION, type LiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
 import { ApiError } from "@/lib/transport/api";
-import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveChatAgent, LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 import { renderWithProviders } from "@/test-support/render";
 
 import { useLiveReadState } from "./read-state";

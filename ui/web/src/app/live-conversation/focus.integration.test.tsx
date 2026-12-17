@@ -1,8 +1,8 @@
 import { screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { createLiveChatClient } from "@/lib/transport/frozen-chat/live";
-import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
+import { createLiveChatClient } from "@/lib/transport/host/live";
+import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useStore } from "@/lib/state/store";
 import { resetTransport } from "@/lib/transport/tests/fake-api";

@@ -8,7 +8,7 @@ import { vi, type MockedFunction } from "vitest";
 import type { ReactNode } from "react";
 
 import type { Api } from "../api";
-import { createFrozenChatApi } from "../frozen-chat/api";
+import { createHostApi } from "../host/api";
 import { ApiProvider } from "../transport-context";
 
 type Fake<T> = {
@@ -43,7 +43,7 @@ function fakeOf(real: object, prefix: string): Record<string, unknown> {
   return fake;
 }
 
-const real = createFrozenChatApi(
+const real = createHostApi(
   { fetch: () => Promise.reject(new Error("no network in tests")) },
   () => undefined,
   () => "http://localhost",

@@ -6,7 +6,7 @@ import type { StagedAttachment } from "@/components/conversation/composer-helper
 import type { BrowserObjectUrls } from "@/lib/browser/browser";
 import { errMsg } from "@/lib/contracts/errors";
 import { isRasterImageType } from "@/lib/format/utils";
-import type { HostAttachmentUpload } from "@/lib/transport/frozen-chat/live";
+import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 import { newOperationKey } from "@/lib/transport/operation-key";
 
 export interface StageQueueBatch {

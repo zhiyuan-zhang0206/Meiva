@@ -2,7 +2,7 @@ import { nodeBrowserOrigin, nodeSessionFetch } from "./node-session-test-mock";
 import { describe, expect, it, vi } from "vitest";
 
 import type { HttpTransport } from "../transport";
-import { createFrozenChatApi } from "./api";
+import { createHostApi } from "./api";
 import { isAgentStepsSnapshot } from "./live-steps-wire";
 import { readEarlierChatTimeline, readLiveRosterResult, readLiveTimeline, type LiveChatAgent, type LiveTurn } from "./live-wire";
 
@@ -23,7 +23,7 @@ async function connected(respond: HttpTransport["fetch"]) {
   const fetch = vi.fn(respond);
   const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
   const notify = vi.fn();
-  const api = createFrozenChatApi(transport, notify, nodeBrowserOrigin);
+  const api = createHostApi(transport, notify, nodeBrowserOrigin);
   await api.login("fixture");
   return { api, client: api.liveChat, fetch, notify };
 }
@@ -507,7 +507,7 @@ it("signs in and restores a browser session while the live roster is held", asyn
     return response.promise;
   });
   const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
-  const open = () => createFrozenChatApi(transport, vi.fn(), nodeBrowserOrigin);
+  const open = () => createHostApi(transport, vi.fn(), nodeBrowserOrigin);
   const first = open();
   await expect(Promise.race([first.login("fixture"), requested.promise])).resolves.toBeUndefined();
 
@@ -544,7 +544,7 @@ it("signs in and sends to agents with and without numeric aliases", async () => 
     }));
   });
   const transport: HttpTransport = { fetch: nodeSessionFetch(fetch) };
-  const api = createFrozenChatApi(transport, vi.fn(), nodeBrowserOrigin);
+  const api = createHostApi(transport, vi.fn(), nodeBrowserOrigin);
   await expect(api.login("wrong")).rejects.toMatchObject({ status: 401 });
   await expect(api.login("fixture")).resolves.toBeUndefined();
   expect(await api.checkAuth()).toEqual({ authenticated: true });
@@ -560,7 +560,7 @@ it("authenticates when the live roster is empty", async () => {
     fetch: nodeSessionFetch((path) => Promise.resolve(path === rosterPath
       ? Response.json({ agents: [] }) : new Response(null, { status: 404 }))),
   };
-  const api = createFrozenChatApi(transport, vi.fn(), nodeBrowserOrigin);
+  const api = createHostApi(transport, vi.fn(), nodeBrowserOrigin);
   await expect(api.login("fixture")).resolves.toBeUndefined();
   expect(await api.liveChat.roster(signalled)).toEqual([]);
 });

@@ -4,7 +4,7 @@ import { messageCardConfig } from "@/components/timeline/card";
 import { inboundKind } from "@/components/timeline/model/runs";
 import { groupTimelineSegments } from "@/components/timeline/model/segments";
 
-import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/frozen-chat/live-wire";
+import type { LiveTimelinePage, LiveTurn } from "@/lib/transport/host/live-wire";
 
 import { currentLiveTurn, currentTimelineItems, latestEntrySuggestions, livePendingMessages } from "./timeline";
 

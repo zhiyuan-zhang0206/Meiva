@@ -1,7 +1,7 @@
 # Frontend Data Flow
 
 Server data enters the UI through React Query, read from the host over the
-frozen-chat transport (`lib/transport/frozen-chat/`, built by `createFrozenChatApi`
+host transport (`lib/transport/host/`, built by `createHostApi`
 and provided through `ApiProvider`; see [Browser API requests](../frontend-state/api-requests.md)). The browser API
 origin is resolved by `lib/transport/gateway-origin.ts`, which also feeds the
 server-rendered CSP.

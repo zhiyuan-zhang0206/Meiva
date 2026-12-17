@@ -1,7 +1,7 @@
 "use client";
 
 import type { AgentUuid, ChatQuote, CommandItem } from "@/lib/contracts/types";
-import type { HostAttachmentUpload } from "@/lib/transport/frozen-chat/live";
+import type { HostAttachmentUpload } from "@/lib/transport/host/live";
 
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";

@@ -6,8 +6,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 
 import { isExternalAgent, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatViewChange, type LiveChatViewState, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
-import { isRetryableLiveRosterError, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
-import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
+import { isRetryableLiveRosterError, type LiveChatClient } from "@/lib/transport/host/live";
+import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import type { PendingSendIO } from "@/lib/transport/api";
 import { newOperationKey } from "@/lib/transport/operation-key";
 import { LiveChatViewProvider, type HostCommandCatalog, type LiveContinuationView } from "@/lib/transport/transport-context";
