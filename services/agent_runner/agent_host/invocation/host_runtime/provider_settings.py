@@ -46,10 +46,13 @@ def harness_config(
     clock: Callable[[], datetime],
     managed_claude_credentials: bool = False,
     on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
+    prepare_home: Callable[[Harness, Path], None] | None = None,
 ) -> HostHarnessConfig:
     executable, provider_home = config.provider_for(entry, user_home=user_home)
     if entry.harness in (Harness.CLAUDE_CODE, Harness.CODEX) and user_home.is_dir():
         provider_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if prepare_home is not None:
+        prepare_home(entry.harness, provider_home)
     return HostHarnessConfig(
         harness=entry.harness,
         workspace=require_external_directory(entry.workspace, home=home),
@@ -112,6 +115,7 @@ def harness_configs_for(
     clock: Callable[[], datetime],
     managed_claude_credentials: bool,
     on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
+    prepare_home: Callable[[Harness, Path], None] | None = None,
 ) -> dict[UUID, HostHarnessConfig]:
     return {
         entry.agent: harness_config(
@@ -123,6 +127,7 @@ def harness_configs_for(
             clock=clock,
             managed_claude_credentials=managed_claude_credentials,
             on_persist_balance=on_persist_balance,
+            prepare_home=prepare_home,
         )
         for entry in config.agents
         if entry.agent in local and entry.native is None

@@ -72,36 +72,11 @@ rather than re-deriving the choice.
 
 ## Choosing a harness for a new agent
 
-The spawn form reads `GET /api/cluster/machines/{name}/harnesses` for the
-machine that would run the agent. This only reads the last explicit check; an
-unchecked machine returns an empty list. Page loads and picker opens do not
-probe binaries or login stores. The gateway retains successful snapshots for its
-process lifetime; a gateway restart leaves them unchecked again.
-
-The Refresh button above Spawn calls
-`POST /api/cluster/machines/{name}/harnesses/refresh` for every ready runner
-machine in one action. That endpoint — and an external-harness spawn or restart
-against a machine with no cached snapshot (`ensure_machine_harnesses`) —
-dispatches `harness_probe` to its runner, which answers from
-`probe_local_harnesses()`. Concurrent refresh requests for one machine share the
-same in-flight probe, owned by the leading request. Cancelling a follower
-does not cancel that work; cancelling the leader settles all followers without
-replacing the snapshot. A failed refresh preserves the prior snapshot and is
-reported to the caller. A name no machine carries answers 404, and a machine
-without an agent-runner answers 503. Unchecked never means not installed.
-The route contract declares refresh retry-safe: repeating it only inspects CLI
-availability and replaces the snapshot; it does not launch or authenticate a
-session. The browser still makes one request per ready machine on each explicit
-refresh.
-
-Each row carries the probe's `status`, `reason`, `models`, and `default_model`
-unchanged, plus `launchable`, which the gateway composes from three facts: a
-launcher for that harness exists in this build (`LAUNCHABLE_HARNESSES`), the
-machine reports `available`, and an external harness reports at least one model
-(the built-in runtime needs neither an external CLI nor probed models). A harness
-can therefore be installed and signed in and still not launchable. The form keeps
-such a row visible and disabled; creating an agent the machine cannot start
-would only look like success.
+No spawn path reads the probe. Birth refuses only a harness this build has no launcher for
+(`LAUNCHABLE_HARNESSES`, `base/agents/birth/harness.py:_require_launchable`). A spawn on a
+harness that probes `unavailable` is accepted, and its first turn then fails. The probe's only
+readers are `meiva harness status` and the onboarding `doctor`
+(`scripts/host_ops/onboarding/harness_onboarding.py`).
 
 ## Claude Code subscription token
 

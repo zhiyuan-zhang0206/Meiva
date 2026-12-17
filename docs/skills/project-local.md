@@ -9,11 +9,10 @@ real repo-development workflow and Meiva-cluster-operations skills since
 2026-08-21 (issue #146): converge stopped syncing `.agents/skills/`
 fleet-wide, so those skills load exactly when the agent works inside the
 checkout (`meiva.cwd` under the repo) and never enter Meiva's fleet-wide runtime
-skill load directory. One deliberately narrower host integration copies the complete
-`meiva-guide` package into the global skill roots of the
-supported external agent clients present on the host; it is an external-client
-projection, not an Meiva runtime skill source — see
-[External-agent operator skill bridge](external-agent-operator-bridge.md).
+skill load directory. Separately, the Agent Host copies the built-in skills into the skill
+directories of the external harnesses it runs. That copy goes to external clients
+and is not a Meiva runtime skill source. See
+[External harness skills](external-agent-operator-bridge.md).
 The four general skills mirrored alongside them — `meiva-serious-engineering`,
 `meiva-serious-research`, and `meiva-corp` — are instead built-ins converged into `~/.meiva/skills/`;
 the mirror preserves the open-standard path while content-hash dedup keeps the

@@ -24,11 +24,9 @@ meiva-self-development, ...) are not fleet-distributed (issue #146;
 They reach agents only through the project-local mount; see
 [Project-local skills](project-local.md).
 
-The external-agent operator bridge is outside this load-directory contract. A
-host-global converge step (`cli/commands/extensions/external_skills.py`)
-projects the complete `meiva-guide` package into an already-present Codex or
-Claude Code home. See
-[External-agent operator skill bridge](external-agent-operator-bridge.md).
+External harness homes are outside this load-directory contract. The Agent Host
+converges the built-in skills into the Claude Code, Codex and Antigravity skill
+directories itself. See [External harness skills](external-agent-operator-bridge.md).
 
 General methodology and user-service skills (`meiva-serious-engineering`,
 `meiva-serious-research`, `meiva-corp`) are repo built-ins, so the first source
