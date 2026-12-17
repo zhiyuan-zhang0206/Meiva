@@ -1,0 +1,10 @@
+{
+  "cli": "Claude Code interactive session, as the CLI wrote it",
+  "scenario": "parallel_tool_results",
+  "recording": "one real session of a single turn on a managed agent (82 rows), read only, whose closing row the host failed to prove on 2026-12-17",
+  "sanitization": [
+    "every string that is not an identifier or a structural field became a placeholder naming only its length; request bodies, blobs, request shapes and attachment payloads were dropped; working directories and branches were removed or replaced",
+    "uuids, parent links, types, stop reasons, timestamps, the session id and the prompt id keep their value; message ids and tool use ids were replaced one for one by fake ids so the pairing of a call with its result is kept"
+  ],
+  "shape": "two parallel tool calls: the second call's assistant row is a child of the first, and each result row files under the assistant row that carried its call, so the first result's parent is not the tip"
+}
