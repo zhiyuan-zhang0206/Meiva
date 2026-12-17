@@ -418,6 +418,24 @@ class HostAgyResident:
             self._unconfirmed_background += 1
             logger.warning("Antigravity background outcome requires reconciliation")
 
+    def _admit(self) -> str | HostHarnessOutcome:
+        """The session a new foreground input goes to, or why it cannot be submitted now."""
+        if self._identity is None or self._task is None or self._task.done():
+            return HostHarnessOutcome(
+                "not_submitted", self._resume, "Antigravity process unavailable"
+            )
+        if self._isolation_unconfirmed():
+            return HostHarnessOutcome(
+                "not_submitted",
+                self._identity,
+                "Antigravity writer isolation requires a fresh provider",
+            )
+        if self._wanted is not None:
+            return HostHarnessOutcome(
+                "not_submitted", self._identity, "Antigravity already has a foreground input"
+            )
+        return self._identity
+
     async def turn(
         self,
         input: HarnessInput,
@@ -439,25 +457,13 @@ class HostAgyResident:
 
         try:
             _ = await self.open()
-            if self._identity is None or self._task is None or self._task.done():
-                return HostHarnessOutcome(
-                    "not_submitted", self._resume, "Antigravity process unavailable"
-                )
-            if self._isolation_unconfirmed():
-                return HostHarnessOutcome(
-                    "not_submitted",
-                    self._identity,
-                    "Antigravity writer isolation requires a fresh provider",
-                )
-            if self._wanted is not None:
-                return HostHarnessOutcome(
-                    "not_submitted", self._identity, "Antigravity already has a foreground input"
-                )
+            if isinstance(identity := self._admit(), HostHarnessOutcome):
+                return identity
             events = asyncio.Queue[BridgeEvent]()
             self._wanted, self._submitted, self._interrupted = events, False, None
             await self._session.deliver_with_opening((input,), prepare=prepare)
             outcome = await observed.wait(
-                self._session, input.key, self._identity, events=queued_events(events)
+                self._session, input.key, identity, events=queued_events(events)
             )
             if self._interrupted is not None and outcome.status != "completed":
                 outcome = replace(outcome, status="interrupted", detail=self._interrupted)
