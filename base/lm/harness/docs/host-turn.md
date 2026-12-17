@@ -48,9 +48,13 @@ the CLI's background work and timers keep running; `HostClaudeResidents` closes
 it by the policy in [background work](background-work.md#when-a-cli-process-is-closed).
 A failure before handing the input to the transport can be recorded as
 unsubmitted; a resident that died before the input reached it is replaced by a
-fresh CLI on the same record and the input is delivered there. A timeout,
-interruption, disconnect or provider failure after dispatch requires
-reconciliation, and the resident is closed.
+fresh CLI on the same record and the input is delivered there. A stop request
+for a turn whose input reached the CLI is sent in band (a stream-json
+`control_request` of subtype `interrupt`); the turn settles
+`FAILED(INTERRUPTED)` and the CLI stays, with its background work. If the CLI
+does not settle the interrupt in time the host closes it, and the turn still
+settles interrupted. A timeout, disconnect or provider failure after dispatch
+requires reconciliation, and the resident is closed.
 
 A turn the CLI starts by itself, over a finished background task or a fired
 timer, carries no input of ours. The resident proves it from the record and the

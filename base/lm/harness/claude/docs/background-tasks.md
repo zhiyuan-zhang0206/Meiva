@@ -122,6 +122,9 @@ so the work above keeps running and its reports arrive in the same process:
   the resident after any turn the CLI is running by itself, and proved from the record floor
   captured before the delivery, so an input racing the CLI's own turn has a proof of its own. A resident that cannot take it is closed
   and the input starts a fresh process on the same session.
+- **Interrupts.** Stopping a turn interrupts it in band (`HostClaudeResident.interrupt`): the CLI
+  ends the foreground turn and keeps its background work, which reports afterwards as usual. A CLI
+  that does not settle the interrupt within the policy's bound is closed instead.
 - **End.** The policy and causes are in [background work](../../docs/background-work.md#when-a-cli-process-is-closed).
   A CLI that dies ends its resident at once, so its work stops counting as the agent's schedule
   work and the next input resumes the record in a fresh CLI. Closing a resident while the CLI still

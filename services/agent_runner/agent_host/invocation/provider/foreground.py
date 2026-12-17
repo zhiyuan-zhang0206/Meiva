@@ -34,7 +34,7 @@ from .work_steps import ProviderWorkSteps
 
 type _Session = ClaudeSession | CodexSession | AgySession
 type HostHarnessStatus = Literal[
-    "completed", "unsealed_stop", "not_submitted", "auth_failed", "unknown"
+    "completed", "unsealed_stop", "not_submitted", "auth_failed", "interrupted", "unknown"
 ]
 type ClaudeRateLimitObserver = Callable[[RateLimitObserved], Awaitable[None]]
 
