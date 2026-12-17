@@ -603,7 +603,6 @@ Two parts of `tart_golden.py` ran for real; the part between them did not.
 | Surface | Why macOS | Hosted macOS CI today | Tart VM |
 |---|---|---|---|
 | Helper build and ad-hoc signature (the production path) | `swiftc`, `codesign` | yes (`helper-signing-smoke`, `scripts/ci/helper_smoke/signing_smoke.py`) | yes |
-| launchd -> helper -> root -> services ancestry; keeper conflict and restart | launchd | yes (`python -m scripts.ci.helper_smoke --skip-attribution`) | yes, plus tccd attribution |
 | Desktop grants and their attribution | tccd and the consent UI | no | yes |
 | Computer capability (capture, click, type) | grants, GUI session | no | yes |
 | Headed Chrome and browser profile | macOS Chrome, GUI session | no | yes |
