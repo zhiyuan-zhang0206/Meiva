@@ -61,7 +61,7 @@ Costs a few cents. Skipped whenever that variable is unset, which is every CI
 run and every ordinary local run. A dedicated Model Studio workspace is not
 reachable from the public default endpoint, so point the run at it with
 `MEIVA_LIVE_DASHSCOPE_BASE_URL=https://<workspace-id>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`
-— unset, the run uses whatever `MEIVA_DASHSCOPE_BASE_URL` resolves to.
+— unset, the run uses the provider's default endpoint.
 
 **Why not gate on `DASHSCOPE_API_KEY` itself** — the obvious design, and it is a
 trap that yields a test nobody can ever run. Two independent mechanisms close it:
@@ -71,14 +71,12 @@ env-authority pass DELETES it from `os.environ` at import unless this unit's own
 `.env` at all, so no provider key ever reaches `settings.lm.*` in tests. A gate
 reading `settings.lm.dashscope_api_key` is therefore permanently False. The
 opt-in variable is deliberately NOT a Settings alias so it survives both, and the
-fixture injects it with `monkeypatch.setattr`, which is the pattern
-`scripts/lint/no_os_environ.py` Rule 2 prescribes for exactly this reason.
+test hands it to the provider through its `ProviderKeys`.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
 
 import pytest
 from langchain_core.messages import (
@@ -87,14 +85,12 @@ from langchain_core.messages import (
     HumanMessage,
     message_chunk_to_message,
 )
-from pydantic import SecretStr
 
-from base.config import get_field, set_field
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.catalog import ModelCatalog
+from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.content import content_blocks, message_addl_kwargs, message_content
 from base.lm.factory import build_chat_model
-from base.packages.tests.model_catalog import inert_keys
 
 # All three registered Qwen models — the vendor could revise any of them
 # independently, and the two facts below were measured on the first two. For
@@ -111,31 +107,13 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(autouse=True)
-def _live_provider() -> Iterator[None]:
-    """Point the real provider at the opt-in key for the duration of the test.
-
-    `set_field` on `base.config` rather than `setenv`: the env is read
-    once at import, so a late `setenv` would silently no-op (the trap
-    `no_os_environ.py` Rule 2 exists to catch). The override is also pinned
-    empty — a stray `MEIVA_LLM_OVERRIDE` in the operator's shell would otherwise
-    route this to a fake model and the test would "pass" without calling
-    DashScope at all.
-    """
+def _live_keys() -> ProviderKeys:
+    """The opt-in key, and the opt-in workspace endpoint when one is named."""
     assert _LIVE_KEY is not None  # guaranteed by pytestmark; narrows for the type checker
-    old_key = get_field("dashscope_api_key")
-    old_override = get_field("llm_override")
-    old_url = get_field("dashscope_base_url")
-    set_field("dashscope_api_key", SecretStr(_LIVE_KEY))
-    set_field("llm_override", "")
+    keys = {"DASHSCOPE_API_KEY": _LIVE_KEY}
     if _LIVE_BASE_URL:
-        set_field("dashscope_base_url", _LIVE_BASE_URL)
-    try:
-        yield
-    finally:
-        set_field("dashscope_api_key", old_key)
-        set_field("llm_override", old_override)
-        set_field("dashscope_base_url", old_url)
+        keys["MEIVA_DASHSCOPE_BASE_URL"] = _LIVE_BASE_URL
+    return ProviderKeys(keys)
 
 
 def _stream(
@@ -151,7 +129,7 @@ def _stream(
         model,
         thinking={"type": "disabled"} if thinking_disabled else None,
         catalog=model_catalog,
-        keys=inert_keys(model_catalog),
+        keys=_live_keys(),
         llm_override="",
         overrides=ModelOverrides.from_pins({}),
     )
