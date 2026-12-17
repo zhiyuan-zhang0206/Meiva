@@ -1,10 +1,11 @@
-exports = ["agents", "extensions", "harness.py", "jobs", "management", "observability", "permissions.py", "tests"]
+exports = ["agents", "extensions", "firewall", "harness.py", "host_render", "jobs", "management", "observability", "permissions.py", "tests"]
 
 [uses]
+"firewall" = ["host_render"]
 "jobs" = []
 "management" = ["agents"]
-"extensions" = [ "duration.py"]
-"observability" = []
+"extensions" = ["duration.py", "host_render"]
+"observability" = ["host_render"]
 "tests" = [ "extensions", "permissions.py"]
 
 [external]

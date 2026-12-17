@@ -24,9 +24,6 @@
   "meiva_builtins/plugins/meiva_code/tests/test_meiva_code_walk.py": [
     "skipif(not subprocess.run(['which', 'git'], capture_output=True, check=False).stdout)"
   ],
-  "scripts/host_ops/tests/test_cutover_bootstrap.py": [
-    "skipif(sys.platform != 'darwin')"
-  ],
   "scripts/provision/tests/test_apt_lock.py": [
     "skipif(not Path('/proc').is_dir())"
   ],

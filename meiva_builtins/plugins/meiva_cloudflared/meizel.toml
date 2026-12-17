@@ -1,4 +1,1 @@
 exports = ["default_config.py", "plugin.py"]
-
-[uses]
-"tests" = ["default_config.py", "plugin.py"]
