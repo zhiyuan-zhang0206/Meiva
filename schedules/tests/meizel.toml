@@ -3,7 +3,6 @@
 "test_agent_directory.py" = ["support"]
 "test_c9_daily_report.py" = ["support"]
 "test_entry_process_name.py" = ["children"]
-"test_memory_steward.py" = ["support"]
 "test_model_update_tracker.py" = ["children", "support"]
 "test_scripts_entry.py" = ["children"]
 "test_telemetry_event.py" = ["children"]

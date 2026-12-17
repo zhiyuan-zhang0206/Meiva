@@ -1,7 +1,6 @@
 # meiva:note
 # DORMANT ON PURPOSE: nothing in this tree invokes this script —
-# the 04:00 schedule only wakes the memory-arbiter agent (`wake_arbiter` ->
-# `ensure_agent`), and the agent merges by hand under its own rules. The script is kept
+# the 04:00 `memory-arbiter` node schedule only wakes the arbiter agent, and the agent merges by hand under its own rules. The script is kept
 # safe for the day someone wires it up: it validates every PR it would merge and, unless
 # invoked with --apply, it merges nothing at all.
 from __future__ import annotations
