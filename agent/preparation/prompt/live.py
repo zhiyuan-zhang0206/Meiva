@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
-from base.agents.messages.reply_intent import delivery_disabled_entries
 from base.api_contracts.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices, Prompt
@@ -109,7 +108,7 @@ def skill_view(prompt: Prompt, *, home: Path, environ: Mapping[str, str]) -> Ski
     view = read_view(
         prompt.skills_to_inject_into_system_prompt,
         prompt.skills_to_expand_at_start,
-        (*prompt.sdk_disable, *delivery_disabled_entries(prompt.user_delivery_mode)),
+        prompt.sdk_disable,
         home=home,
         environ=environ,
     )
@@ -268,14 +267,11 @@ def render_expanded_reference(
     catalog: ModelCatalog,
     report: bool,
     extra_hidden_members: frozenset[str] = frozenset(),
-    user_delivery_mode: str | None = None,
 ) -> str:
     from meiva.sdk_surface.help import ModelHelpProfile
     from meiva.sdk_surface.help import render as render_help
 
-    base_profile = ModelHelpProfile.for_model(
-        model, catalog=catalog, user_delivery_mode=user_delivery_mode
-    )
+    base_profile = ModelHelpProfile.for_model(model, catalog=catalog)
     profile = (
         ModelHelpProfile(
             hidden_members=base_profile.hidden_members | extra_hidden_members,

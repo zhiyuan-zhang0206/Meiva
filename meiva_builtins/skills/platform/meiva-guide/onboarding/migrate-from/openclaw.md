@@ -21,8 +21,8 @@ control plane for sessions, tools, events and channel connections.
 | Skills / tools / plugins (ClawHub) | `meiva skill install` (Agent Skills standard), `meiva plugins`, MCP via `meiva mcp` | Skills already in SKILL.md form install directly; anything else needs porting to SKILL.md or an MCP server covering the same tool. |
 | Cron / webhooks | `meiva schedules` (declarative triggers) | |
 | Config `~/.openclaw/openclaw.json` (JSON5: channels, messages, providers, security) | No single equivalent — host settings live in the home's `.env` and each agent host's `node.json` | |
-| Control UI (`openclaw dashboard`, :18789) | Platform fleet view; per-report files via `meiva.ui.publish` | |
-| Companion apps (voice, canvas, camera, screen sharing) | No equivalent — Meiva delivers reports and text (`meiva.ui.publish`) | |
+| Control UI (`openclaw dashboard`, :18789) | Platform fleet view; per-report files in the agent's workspace | |
+| Companion apps (voice, canvas, camera, screen sharing) | No equivalent — Meiva delivers reports and text in its replies | |
 | Memory | Shared memory pool (`~/.meiva/vault/memory`) + per-agent memory | |
 | Self-hosted, single operator | Multi-machine cluster; agents can be spawned on any enrolled machine | |
 
@@ -49,7 +49,7 @@ control plane for sessions, tools, events and channel connections.
   handles identity, the dialog is where live work happens, and questions are
   the async channel.
 - **No companion apps.** Voice, canvas, camera, and screen-sharing surfaces
-  do not exist in Meiva. Published reports (`meiva.ui.publish`) are the replacement.
+  do not exist in Meiva. Reports in replies are the replacement.
 - **The security model moves.** OpenClaw treats inbound channel messages as
   untrusted and sandboxes what tools can do; Meiva's inbound surface is the
   platform itself, and an agent's shell actions run with the process's own

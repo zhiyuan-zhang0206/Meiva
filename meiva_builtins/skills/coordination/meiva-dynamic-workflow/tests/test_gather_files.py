@@ -8,14 +8,20 @@ from typing import Any
 
 import pytest
 
-from meiva.tests.fixtures.gateway_wire import GatewayStub, GatewayWire
-from meiva.tests.fixtures.gateway_wire import gateway_stub as gateway_stub
+from base.agents.incarnation.host_sdk import (
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+    SendAccepted,
+    SendToAgent,
+)
+from base.agents.incarnation.tests.host_sdk_stub import HostSDKStub
+from meiva.tests.fixtures.host_sdk import bound_host
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva_builtins.skills.tests.skill_script import load_skill_script
 
 REFERENCE = Path(__file__).resolve().parents[1] / "references/gather_files.py"
 _ORCHESTRATOR = 42
-_MESSAGES = f"/api/agents/{_ORCHESTRATOR}/messages"
 gather: Any = load_skill_script(
     "coordination", "meiva-dynamic-workflow", "references", "gather_files.py"
 )
@@ -31,12 +37,16 @@ def _checkpoint(
     return gather.Checkpoint(str(directory), expected, glob, required, _ORCHESTRATOR)
 
 
+def _accept(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
+    assert isinstance(request, SendToAgent)
+    return SendAccepted()
+
+
 @pytest.fixture
-def orchestrator(sdk_environment: object, gateway_stub: GatewayStub) -> Iterator[GatewayWire]:
-    with GatewayWire.open(gateway_stub, retries=2) as wire:
-        pin_agent(7, clients=wire.context.clients)
-        wire.stub.reply("POST", _MESSAGES, {"status": "enqueued"}, status=201)
-        yield wire
+def orchestrator(sdk_environment: object) -> Iterator[HostSDKStub]:
+    pin_agent(7)
+    with bound_host(_accept) as host:
+        yield host
 
 
 def test_landed_lists_the_named_files_that_exist_in_the_order_named(tmp_path: Path) -> None:
@@ -78,7 +88,7 @@ def test_the_wake_message_names_the_directory_the_count_and_the_files(tmp_path: 
 
 
 def test_a_k_of_n_checkpoint_wakes_when_the_kth_file_lands(
-    orchestrator: GatewayWire, tmp_path: Path
+    orchestrator: HostSDKStub, tmp_path: Path
 ) -> None:
     (tmp_path / "a.json").write_text("{}")
     checkpoint = _checkpoint(tmp_path, ("a.json", "b.json", "c.json"), required=2)
@@ -94,9 +104,10 @@ def test_a_k_of_n_checkpoint_wakes_when_the_kth_file_lands(
         timer.cancel()
         timer.join()
 
-    [sent] = orchestrator.sent
-    assert sent.path == _MESSAGES
-    assert sent.body["content"] == f"checkpoint reached in {tmp_path} (2/2): a.json, b.json"
+    [sent] = orchestrator.requests
+    assert isinstance(sent, SendToAgent)
+    assert (sent.target, sent.operation_key) == (_ORCHESTRATOR, gather.WAKE_OPERATION_KEY)
+    assert sent.content == f"checkpoint reached in {tmp_path} (2/2): a.json, b.json"
 
 
 def test_an_unconfigured_template_refuses_to_watch(tmp_path: Path) -> None:

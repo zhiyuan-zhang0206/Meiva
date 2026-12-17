@@ -11,7 +11,6 @@ from langchain_core.messages import HumanMessage
 
 from agent.messages import NoteTag, system_note_message
 from base.agents.context import MeivaContext
-from base.agents.messages.reply_intent import delivery_disabled_entries
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user import (
     ToUserLimits,
@@ -165,12 +164,7 @@ def sdk_expand_note(ctx: MeivaContext) -> HumanMessage | None:
     slices = ctx.require_agent()
     skipped = skipped_expand_entries(
         slices.read("agent", "sdk_expand_in_system_prompt"),
-        disabled=effective_sdk_disable(
-            (
-                *slices.prompt.sdk_disable,
-                *delivery_disabled_entries(slices.prompt.user_delivery_mode),
-            )
-        ),
+        disabled=effective_sdk_disable(slices.prompt.sdk_disable),
         plugin_expansions=read_plugin_expansions(),
     )
     if not skipped:
@@ -348,7 +342,7 @@ def preloaded_skills_note(ctx: MeivaContext) -> HumanMessage | None:
     view = read_view(
         (),
         prompt.skills_to_expand_at_start,
-        (*prompt.sdk_disable, *delivery_disabled_entries(prompt.user_delivery_mode)),
+        prompt.sdk_disable,
         home=ctx.require_meiva_home(),
         environ=ctx.require_environ(),
     )

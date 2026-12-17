@@ -17,10 +17,6 @@ if TYPE_CHECKING:
     from base.telemetry.delivery.receipts import DrainResult
 
 
-# The gateway client by name, for SDK modules on the `import meiva` path that must not import httpx.
-type GatewayHandle = httpx.Client
-
-
 def _reject_builder_result(factory: type[object], client: object, *, already_cached: bool) -> Never:
     error = TypeError(f"builder for {factory.__qualname__} returned {type(client).__qualname__}")
     if already_cached:
@@ -60,11 +56,9 @@ class ClientSet:
     # ── the three base clients ───────────────────────────────────────────
 
     @property
-    def gateway_url(self) -> str:
-        """The explicitly supplied endpoint, resolved once on first use."""
+    def gateway_url(self) -> str | None:
+        """The explicitly supplied endpoint, resolved once on first use; None when absent."""
         with self._lock:
-            if self._gateway_url is None:
-                raise RuntimeError("this context has no gateway endpoint")
             if callable(self._gateway_url):
                 self._gateway_url = self._gateway_url()
             return self._gateway_url
@@ -76,15 +70,6 @@ class ClientSet:
             if self._gateway is None:
                 self._gateway = self._build_gateway()
             return self._gateway
-
-    def with_gateway(self, builder: Callable[[str], httpx.Client]) -> ClientSet:
-        # meiva:link base/agents/context/docs/clients.md
-        return ClientSet(
-            gateway_url=self._gateway_url,
-            gateway=builder,
-            factories=self._factories,
-            pipeline_factory=self._pipeline_factory,
-        )
 
     # ── the SDK layer's own clients ──────────────────────────────────────
 
@@ -212,6 +197,9 @@ class ClientSet:
     # ── builders ─────────────────────────────────────────────────────────
 
     def _build_gateway(self) -> httpx.Client:
+        url = self.gateway_url
+        if url is None:
+            raise RuntimeError("this context has no gateway endpoint")
         if self._gateway_factory is None:
             raise RuntimeError("this context has no gateway client factory")
-        return self._gateway_factory(self.gateway_url)
+        return self._gateway_factory(url)

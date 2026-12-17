@@ -65,8 +65,8 @@ def suite_is_not_inside_an_exec_domain(monkeypatch: pytest.MonkeyPatch) -> None:
 # context pins its own, and one that binds a wire keeps it for its own body.
 #
 # This must stay the first autouse fixture declared in this module. A fixture declared earlier sets
-# up earlier and therefore tears down later, so a guard declared after `gateway_wire` would run
-# after that fixture restored its previous binding in its own teardown — and the leak would be back.
+# up earlier and therefore tears down later, so a guard declared after a context-binding fixture would
+# run after that fixture restored its previous binding in its own teardown — and the leak would be back.
 @pytest.fixture(autouse=True)
 def no_pinned_sdk_context_leaks() -> Iterator[None]:
     yield

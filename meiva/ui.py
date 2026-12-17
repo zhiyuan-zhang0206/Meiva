@@ -1,40 +1,16 @@
-"""User delivery and questioning namespace — publish updates and ask questions."""
+"""User questioning and progress namespace — ask questions and show progress steps."""
 
 from __future__ import annotations
 
 __all_for_meiva__ = [
     "ask",
     "close_question",
-    "publish",
     "set_steps",
 ]
 
 from uuid import uuid4
 
-from meiva.sdk_surface import agent_identity, attachment_transport, process_context
-
-
-def publish(content: str | None, *, suggestions: list[str] | None = None) -> int:
-    """Publish information without ending your turn (SDK delivery mode).
-
-    Optional suggestions are Agent-authored candidates for the independent composer
-    service. Use ask for a question that needs an answer. Reading does not imply approval.
-    Pass content=None to explicitly record no update. The runtime owns retry
-    identity. Returns the durable publication id.
-    """
-    from base.agents.context.gateway_client import transport
-    from base.api_contracts.user_delivery import PublishMessage, UserMessage
-
-    body = PublishMessage(content=content, suggestions=[] if suggestions is None else suggestions)
-    context = process_context.current_context()
-    result = transport.post(
-        f"/api/agents/{agent_identity.require_agent_id(context)}/user-messages",
-        body.model_dump(mode="json"),
-        idempotency_key=context.sdk_operation_uid(),
-        context=context,
-    )
-    _ = result.raise_for_status()
-    return UserMessage.model_validate(transport.json_object(result)).id
+from meiva.sdk_surface import attachment_transport, process_context
 
 
 def ask(questions: list[dict[str, object]], *, operation_key: str | None = None) -> list[int]:
@@ -54,28 +30,17 @@ def ask(questions: list[dict[str, object]], *, operation_key: str | None = None)
     Pass the same operation_key when retrying the same ask across calls. When
     omitted, the runtime supplies one.
     """
-    from base.agents.context.gateway_client import transport
-    from base.api_contracts.ask import AskResult, parse_ask_items
+    from base.api_contracts.ask import parse_ask_items
 
     body = parse_ask_items(questions)
-    host = attachment_transport.node_host_client()
-    if host is not None:
-        context = process_context.bound_context()
-        key = (
-            context.sdk_operation_uid()
-            if operation_key is None and context is not None
-            else operation_key
-        )
-        return host.ask(body, operation_key=str(uuid4()) if key is None else key)
-    context = process_context.current_context()
-    result = transport.post(
-        f"/api/agents/{agent_identity.require_agent_id(context)}/asks",
-        body.model_dump(mode="json"),
-        idempotency_key=context.sdk_operation_uid() if operation_key is None else operation_key,
-        context=context,
+    host = attachment_transport.require_node_host_client("meiva.ui.ask")
+    context = process_context.bound_context()
+    key = (
+        context.sdk_operation_uid()
+        if operation_key is None and context is not None
+        else operation_key
     )
-    _ = result.raise_for_status()
-    return AskResult.model_validate(transport.json_object(result)).ids
+    return host.ask(body, operation_key=str(uuid4()) if key is None else key)
 
 
 def close_question(question_id: int) -> None:
@@ -87,26 +52,11 @@ def close_question(question_id: int) -> None:
     question the user already answered or dismissed raises ValueError: it is not
     open to close. The runtime owns retry identity.
     """
-    from base.agents.context.gateway_client import transport
-
     if isinstance(question_id, bool) or not isinstance(question_id, int):
         raise TypeError("question_id must be an int")
-    host = attachment_transport.node_host_client()
-    if host is not None:
-        host.close_question(question_id)
-        return
-    context = process_context.current_context()
-    result = transport.post(
-        f"/api/agents/{agent_identity.require_agent_id(context)}/asks/{question_id}/close",
-        {},
-        idempotency_key=context.sdk_operation_uid(),
-        context=context,
+    attachment_transport.require_node_host_client("meiva.ui.close_question").close_question(
+        question_id
     )
-    if result.status_code == 404:
-        raise LookupError(f"question {question_id} does not exist")
-    if result.status_code == 409:
-        raise ValueError(f"question {question_id} is not open: the user already resolved it")
-    _ = result.raise_for_status()
 
 
 def set_steps(
@@ -123,9 +73,7 @@ def set_steps(
     from base.api_contracts.user_delivery import parse_steps_items
 
     items = parse_steps_items(steps)
-    host = attachment_transport.node_host_client()
-    if host is None:
-        raise RuntimeError("meiva.ui.set_steps requires an active node host SDK socket")
+    host = attachment_transport.require_node_host_client("meiva.ui.set_steps")
     context = process_context.bound_context()
     key = (
         context.sdk_operation_uid()

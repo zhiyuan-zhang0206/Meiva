@@ -3,8 +3,8 @@
 #
 # The mechanical scan is a real bash program: each test builds a small repository under
 # `tmp_path` whose `scripts/audit/tech_debt_candidates.sh` prints, fails or sleeps as the test
-# needs. The clearing worker and the P0 lead are reached through a gateway on a loopback port
-# that serves the directory pages a test scripts and records every request; the claim is the
+# needs. The clearing worker and the P0 lead are reached through a host SDK listener on a Unix
+# socket that serves the directory pages a test scripts and records every request; the claim is the
 # throwaway Postgres; the manual `--once --dry-run` run is the script itself in a child
 # interpreter.
 
@@ -26,7 +26,7 @@ from base.host.proc import run_bounded
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva.gateway_client import use_client
+from base.agents.incarnation.host_sdk import HostSDKError, SendFromSchedule, SpawnAgent
 from schedules.jobs.agent_directory import AgentDispatch
 from schedules.jobs.debt_sweep import (
     DebtSweep,
@@ -38,7 +38,7 @@ from schedules.jobs.debt_sweep import (
 )
 from schedules.plans.debt_sweep_scan import ScanExited, ScanUnrunnable
 from schedules.plans.directory_plan import ReportRecipient
-from schedules.tests.support.gateway_directory import AgentRowSpec, DirectoryPage, serve_gateway
+from schedules.tests.support.host_directory import AgentRowSpec, DirectoryPage, serve_host
 
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
@@ -109,15 +109,15 @@ def test_a_scan_that_outlives_its_bound_could_not_run(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("page", "action", "expected_id", "route"),
+    ("page", "action", "expected_id", "request_type"),
     [
         (
             DirectoryPage(_LABEL, None, (AgentRowSpec(13, _LABEL, "idling"),), None),
             "messaged",
             13,
-            "/api/agents/13/messages",
+            SendFromSchedule,
         ),
-        (DirectoryPage(_LABEL, None, (), None), "spawned", 400, "/api/keyed/v1/agents"),
+        (DirectoryPage(_LABEL, None, (), None), "spawned", 400, SpawnAgent),
     ],
 )
 def test_a_sweep_keeps_the_report_and_gives_the_worker_the_report_as_evidence(
@@ -126,12 +126,12 @@ def test_a_sweep_keeps_the_report_and_gives_the_worker_the_report_as_evidence(
     page: DirectoryPage,
     action: Literal["spawned", "messaged"],
     expected_id: int,
-    route: str,
+    request_type: type[SendFromSchedule | SpawnAgent],
 ) -> None:
     repo = _repo(tmp_path, _EVIDENCE)
     job = _job(tmp_path, repo)
 
-    with serve_gateway((page,)) as gateway, gateway.client() as client, use_client(client):
+    with serve_host((page,)) as host:
         done = run_sweep(_SLOT, job)
 
     artifact = (
@@ -143,9 +143,10 @@ def test_a_sweep_keeps_the_report_and_gives_the_worker_the_report_as_evidence(
         == f"args: --repo {repo}\ncandidate evidence\na warning\n"
     )
     assert done.scan.succeeded is True
-    [dispatch] = [request for request in gateway.requests if request.method == "POST"]
-    assert dispatch.path == route
-    prompt = str(dispatch.body.get("prompt") or dispatch.body.get("content"))
+    [dispatch] = [*host.messages(), *host.spawns()]
+    assert isinstance(dispatch, request_type)
+    prompt = dispatch.content if isinstance(dispatch, SendFromSchedule) else dispatch.prompt
+    assert prompt is not None
     assert f"`{artifact}`" in prompt
     assert done.scan.summary in prompt
     assert "(2026-09-22)" in prompt
@@ -158,14 +159,14 @@ def test_a_failed_scan_still_wakes_the_worker_with_the_failure_in_the_prompt(
     job = _job(tmp_path, repo)
     page = DirectoryPage(_LABEL, None, (), None)
 
-    with serve_gateway((page,)) as gateway, gateway.client() as client, use_client(client):
+    with serve_host((page,)) as host:
         done = run_sweep(_SLOT, job)
 
     assert done.scan.succeeded is False
     assert done.artifact.read_text(encoding="utf-8") == "broken\n\nmechanical scan exited 2\n"
-    [spawn] = [request for request in gateway.requests if request.path == "/api/keyed/v1/agents"]
-    assert "mechanical scan failed" in str(spawn.body["prompt"])
-    assert spawn.body["label"] == _LABEL
+    [spawn] = host.spawns()
+    assert "mechanical scan failed" in str(spawn.prompt)
+    assert spawn.label == _LABEL
 
 
 def test_a_failed_sweep_wakes_the_p0_lead(
@@ -185,16 +186,12 @@ def test_a_failed_sweep_wakes_the_p0_lead(
     )
     page = DirectoryPage(_LABEL, None, (), None)
 
-    with (
-        serve_gateway((page,), refuse=frozenset({"/api/keyed/v1/agents"})) as gateway,
-        gateway.client() as client,
-        use_client(client),
-    ):
+    with serve_host((page,), refuse=frozenset({"spawn"})) as host:
         sweep_day(_SLOT, None, job=job, recipient=_LEAD, inputs=inputs)
 
-    [message] = [request for request in gateway.requests if request.path.endswith("/messages")]
-    assert message.path == "/api/agents/17/messages"
-    content = str(message.body["content"])
+    [message] = host.messages()
+    assert message.target == 17
+    content = message.content
     assert content.startswith("Daily debt sweep failed:\n")
     assert "saved mechanical-scan report" in content
     assert "debt-sweep-daily failed: " in capsys.readouterr().out
@@ -220,17 +217,15 @@ def test_a_p0_lead_that_cannot_be_reached_is_an_error_not_a_silent_failure(
     page = DirectoryPage(_LABEL, None, (), None)
 
     with (
-        serve_gateway((page,), refuse=frozenset({"/api/keyed/v1/agents"})) as gateway,
-        gateway.client() as client,
-        use_client(client),
-        pytest.raises(Exception, match="404"),
+        serve_host((page,), refuse=frozenset({"spawn"})) as host,
+        pytest.raises(HostSDKError, match="refused the operation"),
     ):
         sweep_day(_SLOT, None, job=job, recipient=unreachable, inputs=inputs)
 
     out = capsys.readouterr().out
     assert "debt-sweep-daily failed: " in out
     assert "debt-sweep-daily could not notify the P0 lead" in out
-    assert not [request for request in gateway.requests if request.path.endswith("/messages")]
+    assert host.messages() == []
 
 
 @pytest.mark.parametrize(

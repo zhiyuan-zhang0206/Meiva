@@ -14,7 +14,15 @@ from pathlib import Path
 import pytest
 
 import meiva
-from base.agents.context.gateway_client.transport import GatewayTransportInputs
+from base.agents.incarnation.host_sdk import (
+    AgentDirectoryRead,
+    AgentDirectoryRow,
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+    ReadAgentDirectory,
+)
+from base.agents.incarnation.tests.host_sdk_stub import host_sdk_stub
 from base.cluster.machine import MachineIdentityReader
 from base.config import ConfigBoot
 from base.config.tests.configuration import data_plane_environment
@@ -25,7 +33,6 @@ from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from schedules.jobs.entry import cluster_timezone, fresh_schedule_entry, schedule_entry
 from schedules.plans.schedule_identity import parse_scheduled_for
-from schedules.tests.support.gateway_directory import AgentRowSpec, DirectoryPage, serve_gateway
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -58,55 +65,36 @@ def test_quiet_schedule_exit_never_builds_a_writer(tmp_path: Path) -> None:
         assert _writer_threads() == before
 
 
-def test_fresh_entry_resolves_configured_gateway_transport_readers(tmp_path: Path) -> None:
-    image = _repo_with_commits(tmp_path, 1)
-    environment = {
-        **data_plane_environment(),
-        "MEIVA_HOME": str(tmp_path / "home"),
-        "MEIVA_GATEWAY_MAX_RETRIES": "7",
-        "MEIVA_GATEWAY_RETRY_DELAY_SECONDS": "0.25",
-        "MEIVA_MEMORY_SEARCH_DEADLINE_SECONDS": "23",
-    }
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / ".env").write_text(
-        "MEIVA_GATEWAY_MAX_RETRIES=7\n"
-        "MEIVA_GATEWAY_RETRY_DELAY_SECONDS=0.25\n"
-        "MEIVA_MEMORY_SEARCH_DEADLINE_SECONDS=23\n"
+def _directory(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
+    if not isinstance(request, ReadAgentDirectory):
+        return HostSDKRefusal(reason="invalid_request")
+    row = AgentDirectoryRow(
+        agent_id=55,
+        label="schedule-probe",
+        status="idling",
+        spawner="user",
+        machine="test-machine",
+        last_active_at=datetime(2026, 10, 1, tzinfo=UTC),
+        display_to_user=False,
     )
-    with fresh_schedule_entry(image=image, home=tmp_path / "home", environment=environment):
-        inputs = meiva.context.clients.get(GatewayTransportInputs)
-        assert inputs.max_retries_reader() == 7
-        assert inputs.retry_delay_reader() == 0.25
-        assert inputs.memory_deadline_reader() == 23
+    return AgentDirectoryRead(agents=(row,), next_cursor=None)
 
 
-def test_fresh_entry_calls_gateway_sdk_with_its_configured_client(tmp_path: Path) -> None:
+def test_fresh_entry_reaches_the_host_through_its_schedule_socket(tmp_path: Path) -> None:
     image = _repo_with_commits(tmp_path, 1)
-    pages = (DirectoryPage("schedule-probe", None, (AgentRowSpec(55, "schedule-probe"),), None),)
     before = _writer_threads()
-    secret = "a" * 32
-    with serve_gateway(pages) as gateway:
+    with host_sdk_stub(_directory) as host:
         environment = {
             **data_plane_environment(),
             "MEIVA_HOME": str(tmp_path / "home"),
-            "MEIVA_GATEWAY_URL": gateway.url,
-            "MEIVA_CLUSTER_SECRET": secret,
+            **host.schedule_environ,
         }
-        home = tmp_path / "home"
-        home.mkdir()
-        (home / ".env").write_text(f"MEIVA_CLUSTER_SECRET={secret}\n")
         with fresh_schedule_entry(image=image, home=tmp_path / "home", environment=environment):
             page = meiva.agents.list_agents(query="schedule-probe", limit=1)
             assert [agent.agent_id for agent in page.agents] == [55]
             assert page.next_cursor is None
-            client = meiva.context.gateway
             assert _writer_threads() == before
-        assert client.is_closed
-        (request,) = gateway.requests
-        assert request.path == "/api/agents"
-        assert request.query == {"query": "schedule-probe", "limit": "1"}
-        assert request.headers["authorization"] == f"Bearer {secret}"
+        assert host.requests == [ReadAgentDirectory(query="schedule-probe", limit=1)]
 
 
 def test_a_fresh_entry_binds_a_context_whose_event_bus_is_built_on_first_read(

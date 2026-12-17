@@ -9,7 +9,7 @@ Agents move between working and idle. Report results and end the turn when work 
 ## Core API
 
 ### Lifecycle
-- `spawn(prompt=None, fork_from=None, machine=None, config_overlay=None, label=None, display_to_user=False) → int` — start a new agent, returns agent ID, non-blocking. `prompt` is the first message (should be self-contained); `fork_from` copies the parent agent's conversation state as of the call — a fork taken while that agent is inside a tool call carries the call without its result, and the new agent sees it as already interrupted rather than still running; `machine` defaults to self. `config_overlay` carries per-agent model selection and settings overrides. Its `harness` key selects the initial runtime loop ([Harness](harness.md)), the same key `restart` uses to switch it. `config_overlay={"eval_isolation": true}` starts an eval-isolated agent; `eval_network_allowlist` can explicitly retain `web` or `understand`, while `mcps` and `ui` have no allowlist. A fresh spawn requires an explicit `llm_model` in the overlay. Give its supported `reasoning_effort` when applicable. A fork keeps its source model and effort. Unspecified skills and prompt shaping are frozen from the cluster config at birth. `label` sets the new agent's role name, which peers and the fleet view show. Use `display_to_user=True` to show a new agent in the sidebar.
+- `spawn(prompt=None, fork_from=None, machine=None, config_overlay=None, label=None, display_to_user=False, operation_key=None) → int` — ask the host to start a fresh agent from your approved child profile; returns its agent ID without waiting. `prompt` is the first message (should be self-contained); `machine` defaults to self. `config_overlay` must give `llm_model` and may give `reasoning_effort` and `harness` ([Harness](harness.md)); any other key, and any `fork_from`, is refused. `label` sets the new agent's role name, which peers and the fleet view show. Use `display_to_user=True` to show a new agent in the sidebar.
 - `interrupt(agent_id, message) → bool` — interrupt the agent's running turn and tell it why: it is told its turn was interrupted by you, then receives the required `message` as a chat from you. Returns `True` when a running turn was interrupted or `False` when the agent was already idling (the message is delivered either way). Use it to make an agent that is busy in a long command read your message now; background work is not stopped.
 
 ### Visibility
@@ -26,8 +26,6 @@ Agents move between working and idle. Report results and end the turn when work 
 - `list_agents(*, display_to_user=None, query="", before_id=None, limit=100) → AgentDirectoryPage` — read one newest-first page, at most 200 rows; search by label substring or exact ID. `display_to_user=True` returns visible agents, `False` returns hidden agents, and `None` returns both. Continue with `next_cursor` and the same filters; no implicit traversal.
 - `get_status(agent_id) → Literal["running", "idling"]` — current status read directly by ID, independent of directory pages.
 Use `AgentRow.spawner` for the recorded spawner (`agent:<id>` for agent spawns).
-The gateway relationship endpoint
-provides the birth chain and ranked ties.
 
 ### Host runtime
 
@@ -52,13 +50,10 @@ runtime. When using `interrupt` across an uncertain response, retain the same
 
 ## Notes
 
-The runtime assigns each creation or fork an operation UID and reuses it when replaying the original execution. All SDK calls use the fixed keyed admission path. A fork pins its original source and commits its first prompt once. Replay returns the committed child before inspecting later source state. See [Keyed agent creation](strong-creation.md). Ambiguous transport outcomes are retried automatically under the same UID and replay the original birth.
+A creation is keyed by its `operation_key`: the host returns the original child for a repeated key instead of creating a twin. Forks are refused; the host creates fresh agents only. See [Keyed agent creation](strong-creation.md).
 
 **Harness.** Spawn selects the initial runtime loop. Restart can switch it. A message wakes an idle agent on its current harness. Details, value set and the local availability probe:
 [Harness](harness.md). The column contract is
 [agent harness identity](../../../base/agents/docs/harness/harness.md).
 
-**Fork copy boundary.** What `fork_from` copies from the parent checkpoint and how an in-flight
-tool call settles in the child: [Fork copy boundary](fork-copy-boundary.md).
-
-Launch recovery for an accepted agent is handled by the gateway.
+Launch recovery for an accepted agent is handled by the host.

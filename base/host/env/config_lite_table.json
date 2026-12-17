@@ -33,22 +33,6 @@
       null,
       "eval_allowlist"
     ],
-    "gateway_client_max_retries": [
-      "gateway",
-      "MEIVA_GATEWAY_MAX_RETRIES",
-      "int",
-      "literal",
-      3,
-      null
-    ],
-    "gateway_client_retry_delay_seconds": [
-      "gateway",
-      "MEIVA_GATEWAY_RETRY_DELAY_SECONDS",
-      "float",
-      "literal",
-      1.0,
-      null
-    ],
     "gateway_url": [
       "gateway",
       "MEIVA_GATEWAY_URL",
@@ -237,8 +221,6 @@
     "file_access": "to_user",
     "frontend_healthcheck_url": "services",
     "gateway_client_http_timeout_seconds": "gateway",
-    "gateway_client_max_retries": "gateway",
-    "gateway_client_retry_delay_seconds": "gateway",
     "gateway_health_url": "services",
     "gateway_otlp_endpoint": "observability",
     "gateway_pidfile": "services",
@@ -562,8 +544,6 @@
     "file_access": "MEIVA_TO_USER_FILE_ACCESS",
     "frontend_healthcheck_url": "MEIVA_FRONTEND_HEALTHCHECK_URL",
     "gateway_client_http_timeout_seconds": "MEIVA_GATEWAY_HTTP_TIMEOUT_SECONDS",
-    "gateway_client_max_retries": "MEIVA_GATEWAY_MAX_RETRIES",
-    "gateway_client_retry_delay_seconds": "MEIVA_GATEWAY_RETRY_DELAY_SECONDS",
     "gateway_health_url": "MEIVA_GATEWAY_HEALTH_URL",
     "gateway_otlp_endpoint": "MEIVA_GATEWAY_OTLP_ENDPOINT",
     "gateway_pidfile": "MEIVA_GATEWAY_PIDFILE",
@@ -887,8 +867,6 @@
     "file_access": "cluster-pinned",
     "frontend_healthcheck_url": "host",
     "gateway_client_http_timeout_seconds": "cluster-pinned",
-    "gateway_client_max_retries": "cluster-pinned",
-    "gateway_client_retry_delay_seconds": "cluster-pinned",
     "gateway_health_url": "host",
     "gateway_otlp_endpoint": "cluster-pinned",
     "gateway_pidfile": "host",
@@ -1212,8 +1190,6 @@
     "file_access": "common",
     "frontend_healthcheck_url": "gateway",
     "gateway_client_http_timeout_seconds": "gateway",
-    "gateway_client_max_retries": "gateway",
-    "gateway_client_retry_delay_seconds": "gateway",
     "gateway_health_url": "gateway",
     "gateway_otlp_endpoint": "common",
     "gateway_pidfile": "gateway",

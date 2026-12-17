@@ -172,19 +172,7 @@ LITE_MANIFEST: tuple[LiteField, ...] = (
     LiteField(
         "machine_serve_observability_station", "none", None, "machine_role() capability detection"
     ),
-    LiteField(
-        "gateway_client_max_retries",
-        "literal",
-        None,
-        "base/agents/context/gateway_client/transport.py GatewayTransportInputs",
-    ),
-    LiteField(
-        "gateway_client_retry_delay_seconds",
-        "literal",
-        None,
-        "base/agents/context/gateway_client/transport.py GatewayTransportInputs",
-    ),
-    LiteField("gateway_url", "literal", None, "sdk_call_policy / gateway transport"),
+    LiteField("gateway_url", "literal", None, "sdk_call_policy / ClientSet gateway endpoint"),
     LiteField(
         "user_delivery_mode", "literal", "user_delivery", "exec child protocol surface selection"
     ),

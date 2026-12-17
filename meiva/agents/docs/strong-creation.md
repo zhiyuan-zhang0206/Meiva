@@ -1,64 +1,26 @@
 # Keyed Agent Creation
 
-The SDK assigns an internal operation UID to each creation or fork. It reuses
-the UID for transport retries and when the runtime replays the original
-`execute_code` invocation. See
-[Execution and write replay](../../../agent/graph/exec/docs/process.md).
+`meiva.agents.spawn` sends one `SpawnAgent` request over the host SDK socket of
+the process that runs the caller. The host creates a fresh Agent from the
+caller's approved child profile; a fork and any overlay key other than
+`llm_model`, `reasoning_effort` and `harness` are refused before the request
+is sent.
 
-A Native fork pins a source checkpoint and copies its chain in the birth
-transaction. External forks pin a provider session and clone it on the first
-start. Both births commit the fork marker, first prompt and immutable receipt.
-Replay returns that child before checking mutable source state or defaults.
-See [External fork lifecycle](../../../base/lm/harness/docs/fork.md).
+## Operation key
 
-## Fixed admission
+`operation_key` names one creation intent. The host's managed birth records a
+receipt derived from that key, so a second request with the same key returns
+the child the first one created instead of creating a twin. Keep the key and
+the arguments unchanged while recovering an uncertain outcome; a different key
+is a different creation. When the caller passes no key the host allocates one,
+and that creation cannot be recovered by retrying.
 
-All calls use `POST /api/keyed/v1/agents` with `Idempotency-Key` and
-`Idempotency-Scope: principal-v1`. Every connection retry and caller retry uses
-that path, key and body. There is no capability GET, cached generation selection
-or fallback to another creation path, including after 404/405, 409, 422, 5xx or
-an uncertain transport outcome. A router without the guarded path rejects the
-request without creating an agent.
+A returned alias proves the birth was accepted, not that the child's process is
+ready or has run its first prompt.
 
-The transport retries connection failures and ambiguous outcomes (a lost
-read/write response, 429/502/503/504) under the same key and body; the gateway
-replays the original birth, so a retry never creates a twin. A replay of the original execution uses the same UID.
-The SDK builds this request as a value
-([Gateway Client Request Plans](../../gateway_client/README.md)).
+## Where it is available
 
-## Scope and result
-
-The server records birth identity using the verified authorization principal,
-POST method, guarded logical path and operation UID. Other operation paths have different receipt namespaces; keep the same path
-while recovering one intent.
-A changed body within the same namespace returns 409. A different verified
-principal identifies a different namespace, not the old receipt. SDK provenance
-labels such as `spawner` do not choose the authorization principal.
-
-Existing HTTP bearer and browser-session credentials authorize the same cluster
-administrator principal. Different credential bytes therefore do not inherently
-identify distinct operations. Authentication is still checked on every replay;
-a revoked credential cannot retrieve the accepted result.
-
-Maintain effective inputs across retries, including config request fields
-and any overlay recomputed by the caller: omitted `machine` resolves to the
-caller's own machine, and the established actor supplies `spawner` and prompt
-source. Changing context can change those fields even when the raw Python
-arguments look the same. Within the same verified principal and key, such a
-body change conflicts; it does not silently create another agent.
-
-A current server records an immutable birth and original launch attempt. The
-same intent may recover that original unadmitted attempt; after an explicit
-retry rotates it, placement changes, admission, termination or deletion, replay
-returns the historical agent ID without launching later work. A previously
-guarded key with missing required snapshot returns 409 rather than recovering
-from mutable metadata. Reusing the key cannot reset later operator config.
-
-A receipt proves birth acceptance and recovers the original agent id, not that
-its native process is ready or work executed. Existing launch failure handling
-and observed-attempt launch recovery remain separate gateway operations.
-
-## Compound operations
-
-A standalone spawn key does not make an entire script or workflow atomic.
-The SDK has one creation path and does not select behavior using a mode flag.
+Only a process the host launched as an Agent holds the agent socket. A host
+schedule process holds the schedule socket alone, so `spawn` there is refused
+by name ("is not available to host schedule processes"); outside a host the
+call fails with "requires an active node host SDK socket".

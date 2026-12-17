@@ -1,2 +1,0 @@
-[uses]
-"test_gateway_client_base_url.py" = ["child_get_context.py"]

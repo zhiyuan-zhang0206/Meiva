@@ -3,7 +3,6 @@
 "debt_sweep" = ["support"]
 "test_agent_directory.py" = ["support"]
 "test_c9_daily_report.py" = ["support"]
-"test_entry.py" = ["support"]
 "test_entry_process_name.py" = ["children"]
 "test_memory_steward.py" = ["support"]
 "test_model_update_tracker.py" = ["children", "support"]

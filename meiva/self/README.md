@@ -31,8 +31,10 @@ and `meiva/self/plans.py` for its inbound row.
 
 ## Role label
 
-- `set_label(text)` — Set role label (stable role name, not task summary, not a status line; a task name is a fair label for an ephemeral worker); peers discover you via this label using `meiva.agents.list_agents(query=...)`. The label is also stated in your own agent-ID context note at every window establishment. An empty string clears it. A label set here is never replaced automatically.
-- It calls `meiva.gateway_client.patch_label` (`PATCH /api/agents/{id}`, source `self`), so the gateway must be reachable. The gateway writes the label and the sticky `label_user_set` bit (the labeler does not overwrite it), records the `label_change` audit fact in the same transaction (attributed to `agent:<id>`, so a label set while a lease borrows the agent also lands in the lease's event log), and publishes `label_updated` so the fleet monitoring view refreshes. It does not depend on the Fleet plugin.
+An agent's role label is given by its spawner (`meiva.agents.spawn(..., label=...)`); peers find it
+with `meiva.agents.list_agents(query=...)`, and it is stated in the agent's own agent-ID context
+note at every window establishment. An external harness sets its own label with the host MCP
+`set_label` tool.
 
 ## Borrowed harness identity
 An external harness process acts as this agent automatically: the bridge writes one registration row, exports the handle, and the SDK borrows that identity on the process's first read that needs one. See [harness attach](harness/docs/harness-attach.md).

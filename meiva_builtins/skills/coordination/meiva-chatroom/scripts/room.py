@@ -9,6 +9,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -358,7 +359,7 @@ def _meiva_caller() -> int | None:
 def _meiva_send(agent_id: int, content: str) -> None:
     import meiva
 
-    meiva.agents.send_message(agent_id, content)
+    meiva.agents.send_message(agent_id, content, operation_key=f"chatroom-{uuid.uuid4()}")
 
 
 if __name__ == "__main__":

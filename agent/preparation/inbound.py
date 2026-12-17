@@ -93,7 +93,6 @@ def fork_marker_text(prefix: str, source: str, agent_id: int, workspace: Path | 
 
 def prepare_external_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
     from agent.preparation.prompt.context_notes import fork_notes, fork_tail_skills_note
-    from base.agents.messages.reply_intent import delivery_disabled_entries
     from base.host.boundary.json_values import is_object_list
     from base.paths import workspace_dir
 
@@ -120,7 +119,7 @@ def prepare_external_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[Ba
         prompt = ctx.require_agent().prompt
         note = fork_tail_skills_note(
             [skill for skill in tail_skills if isinstance(skill, str)],
-            (*prompt.sdk_disable, *delivery_disabled_entries(prompt.user_delivery_mode)),
+            prompt.sdk_disable,
             home=home,
             environ=ctx.require_environ(),
             created_at=now,
