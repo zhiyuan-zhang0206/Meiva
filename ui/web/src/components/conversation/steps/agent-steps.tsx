@@ -1,9 +1,10 @@
 "use client";
 
-import { CheckCircle2, Circle, Loader2, MinusCircle, PauseCircle } from "lucide-react";
+import { CheckCircle2, Circle, MinusCircle, PauseCircle } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef } from "react";
 
+import { WorkingRing } from "@/components/ui/working-ring";
 import type { AgentStepsSnapshot, StepItem } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
@@ -16,7 +17,7 @@ function StepIcon({ status }: { status: StepItem["status"] }) {
     case "done":
       return <CheckCircle2 aria-hidden className="size-3.5 shrink-0 text-muted-foreground/70" />;
     case "in_progress":
-      return <Loader2 aria-hidden className="size-3.5 shrink-0 animate-spin text-foreground" />;
+      return <WorkingRing className="text-foreground" />;
     case "blocked":
       return <PauseCircle aria-hidden className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />;
     case "skipped":

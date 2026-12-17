@@ -30,7 +30,7 @@ import {
   MIN_W_0,
   OVERFLOW_HIDDEN,
 } from "@/lib/layout/layout";
-import { useSyncedShimmer } from "@/components/ui/use-synced-shimmer";
+import { WorkingRing } from "@/components/ui/working-ring";
 
 import { CallBadge, DisclosureChevron, DISCLOSURE_TITLE_CLS } from "./view/card-summary/card-summary";
 import { useNow } from "./model/reasoning-clock";
@@ -112,7 +112,6 @@ export const TurnBlock = memo(function TurnBlock({
   const t = useTranslations("timeline");
   const rootRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
-  const titleRef = useSyncedShimmer(Boolean(turnActive));
   // meiva:note
   // Pure server-timestamp work duration (spec section 6, definition A):
   // - Working = serverNow - block's first item `started_at` (or `active_turn_started_at`
@@ -210,15 +209,8 @@ export const TurnBlock = memo(function TurnBlock({
 
   const titleContent = (
     <>
-      <Layers className="size-3.5 shrink-0 opacity-70" />
-      <span
-        ref={titleRef}
-        className={cn(
-          DISCLOSURE_TITLE_CLS,
-          "whitespace-nowrap tabular-nums",
-          turnActive && "timeline-title-working",
-        )}
-      >
+      {turnActive ? <WorkingRing /> : <Layers className="size-3.5 shrink-0 opacity-70" />}
+      <span className={cn(DISCLOSURE_TITLE_CLS, "whitespace-nowrap tabular-nums")}>
         {workedLabel}
       </span>
       {hasDetails ? <DisclosureChevron expanded={expanded} /> : null}
@@ -310,7 +302,6 @@ export const PendingLiveActivityWindow = memo(function PendingLiveActivityWindow
   startedAtMs?: number | null;
 }) {
   const t = useTranslations("timeline");
-  const titleRef = useSyncedShimmer(true);
   const liveNow = useNow(startedAtMs !== null);
   const label =
     startedAtMs !== null
@@ -332,8 +323,8 @@ export const PendingLiveActivityWindow = memo(function PendingLiveActivityWindow
         )}
       >
         <span className={cn("items-center gap-1.5 text-[13px] leading-snug", FLEX, FLEX_1, MIN_W_0)}>
-          <Layers className="size-3.5 shrink-0 opacity-70" />
-          <span ref={titleRef} className="truncate whitespace-nowrap tabular-nums timeline-title-working">
+          <WorkingRing />
+          <span className="truncate whitespace-nowrap tabular-nums">
             {label}
           </span>
         </span>

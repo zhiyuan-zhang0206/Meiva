@@ -119,22 +119,22 @@ it. The list is stably sorted by agent ID descending and status or activity
 changes never re-sort it. Each row renders as a compact inset Crisp Card pill
 (`.agent-row-item` / `.agent-row-pill`) with softened charcoal active text
 (`#3B3B3B` light / `#E2E4E8` dark at `font-weight: 450`) and readable mid-gray
-idle text (`#525252` light / `#A8ABB0` dark). A running agent's title sweeps
-with a lighter monochrome Silver Glint highlight (`agent-title-sweep`) over its
-normal row base color so running items never darken or bolden relative to idle
-rows (and stays at static row emphasis under reduced motion). The sweep is sized
-to each title (the gradient spans twice the title's width plus the glint), and
-every working title locks its CSS animation `startTime` to `0`, so all working
-titles, in the sidebar and the timeline's Working header alike, start at their
-left edge and reach their right edge together, whatever their width or depth.
-Offline agents suppress the working title shimmer on the row and report their
-offline state in the hover peek card's status slot. Positive active shell,
-hidden worker, and schedule activity renders left-to-right as vertically centered SquareTerminal,
-Bot, and Clock icons in the row's trailing controls. Each top-level pill has 10px
-of leading padding (plus descendant indent) and a fixed 12px (`pr-3`) trailing
-padding, keeping activity icons horizontally aligned whether or not the row has
-an attention bar.
-Only Sub-Agents (`Bot`) displays its numeric count as a lower-right corner badge, while Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
+idle text (`#525252` light / `#A8ABB0` dark). A running agent's title keeps its normal row color and weight; the row shows
+the working ring (`WorkingRing`, `components/ui/working-ring.tsx`) as the last
+of its trailing cells. The same ring marks every working state: sidebar rows,
+the timeline's Working header, the steps card's in-progress step and the
+Inspector's running rows. Every ring locks its CSS animation `startTime` to `0`,
+so all rings on the page turn in phase, and under reduced motion it breathes in
+place instead of turning. Offline agents show no ring and report their offline
+state in the hover peek card's status slot. Positive active shell, hidden
+worker, and schedule activity renders left-to-right as SquareTerminal, Bot, and
+Clock icons in the row's trailing controls, followed by the ring. Every trailing
+icon, the ring included, sits in the same 20px cell, so each row's trailing
+icons line up in one column whatever mix a row shows. Each top-level pill has
+10px of leading padding (plus descendant indent) and a fixed 12px (`pr-3`)
+trailing padding, keeping those cells aligned whether or not the row has an
+attention bar.
+Only Sub-Agents (`Bot`) displays its numeric count, from 1 up, as a corner badge inside its cell (backed by the row's background so it reads over the icon), so the count never widens the cell; Background Shells and Schedules render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
 They select the agent, open the Inspector and focus the matching subsection
 after the live snapshot arrives. Current Chat renders the clock only when the
 Agent's Host reports active schedules in the live roster. Clicking the clock
