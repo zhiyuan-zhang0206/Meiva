@@ -10,10 +10,8 @@ import httpx
 from services.agent_runner.agent_host.invocation.host_memory_search import (
     DEFAULT_MEMORY_SEARCH_URI,
     SemanticMemory,
+    search_memory,
     semantic_memory,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_ops import (
-    memory_search,
 )
 from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER
 from services.derived.memory_indexer.embeddings.embeddinggemma import (
@@ -93,7 +91,7 @@ def test_service_address_prefers_config_then_environment_then_the_local_default(
 async def test_semantic_hits_carry_passage_tags_and_score_inside_the_vault(tmp_path: Path) -> None:
     root = _notes(tmp_path)
     seen: list[httpx.Request] = []
-    rows = await memory_search(
+    rows = await search_memory(
         root, None, "vector recall", k=3, semantic=_semantic(_service(root, seen))
     )
     assert len(rows) == 1
@@ -109,7 +107,7 @@ async def test_semantic_hits_carry_passage_tags_and_score_inside_the_vault(tmp_p
 
 async def test_a_refusing_service_falls_back_to_the_local_markdown_scan(tmp_path: Path) -> None:
     root = _notes(tmp_path)
-    rows = await memory_search(
+    rows = await search_memory(
         root, None, "embeddings", k=3, semantic=_semantic(_service(root, [], status=409))
     )
     assert [row["path"] for row in rows] == ["notes/alpha.md"]
@@ -122,7 +120,7 @@ async def test_an_unreachable_service_falls_back_to_the_local_scan(tmp_path: Pat
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
 
-    rows = await memory_search(
+    rows = await search_memory(
         root, None, "embeddings", k=3, semantic=_semantic(httpx.MockTransport(refuse))
     )
     assert [row["path"] for row in rows] == ["notes/alpha.md"]

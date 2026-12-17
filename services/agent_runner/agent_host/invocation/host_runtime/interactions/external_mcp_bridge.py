@@ -20,7 +20,10 @@ from base.api_contracts.user_delivery import parse_steps_items
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_memory_search import SemanticMemory
+from services.agent_runner.agent_host.invocation.host_memory_search import (
+    SemanticMemory,
+    search_memory,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.external_mcp import (
     AuthConfig,
@@ -70,9 +73,6 @@ from .external_mcp_ops import (
     list_machines_snapshot,
     memory_read_safe,
     spawn_op_key,
-)
-from .external_mcp_ops import (
-    memory_search as ops_memory_search,
 )
 from .external_oauth import HostOAuthMixin, assert_oauth_principal_claim
 from .quote_admission import format_external_inbox_content
@@ -720,7 +720,7 @@ class HostExternalMcpBridge(
         )
 
     async def memory_search(self, query: str, *, k: int = 5) -> list[dict[str, object]]:
-        return await ops_memory_search(
+        return await search_memory(
             self.memory_root,
             self.memory_search_uri,
             query,

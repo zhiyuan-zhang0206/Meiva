@@ -9,14 +9,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.packages.docs.notes import parse_note
 from services.derived.memory_indexer.backends.base import EMBEDDING_SPACE_HEADER, INDEX_API_PREFIX
 from services.derived.memory_indexer.chunking import chunk_text
@@ -27,6 +29,7 @@ from services.derived.memory_indexer.embeddings.embeddinggemma import (
 )
 
 _log = logging.getLogger(__name__)
+_RAW_JSON = TypeAdapter(object)
 
 DEFAULT_MEMORY_SEARCH_URI = "http://127.0.0.1:19531"
 _PASSAGE_CHARS = 1200
@@ -133,3 +136,104 @@ async def semantic_search(
     root = memory_root.resolve()
     rows = [row for hit in hits if (row := _row(root, hit)) is not None]
     return rows[:k] or None
+
+
+# meiva:note
+# The local Markdown scan and the legacy text-search service call, the fallbacks of semantic recall.
+def _extract_markdown_title(text: str, fallback: str) -> str:
+    for line in text.splitlines():
+        line_s = line.strip()
+        if line_s.startswith("# "):
+            return line_s[2:].strip() or fallback
+    return fallback
+
+
+def _extract_snippet(text: str, lower_text: str, stripped: str, terms: list[str]) -> str:
+    idx = lower_text.find(stripped)
+    if idx < 0:
+        idx = next((pos for term in terms if (pos := lower_text.find(term)) >= 0), -1)
+    if idx < 0:
+        return text[:240].strip()
+    return text[max(0, idx - 60) : min(len(text), idx + 180)].strip()
+
+
+def _score_memory_file(
+    root: Path, candidate: Path, stripped: str, terms: list[str]
+) -> tuple[float, str, dict[str, object]] | None:
+    if candidate.is_symlink():
+        return None
+    try:
+        resolved = candidate.resolve(strict=True)
+        if not resolved.is_relative_to(root) or not resolved.is_file():
+            return None
+        rel_path = resolved.relative_to(root).as_posix()
+        text = resolved.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    lower_text, lower_path = text.lower(), rel_path.lower()
+    score = (5.0 if stripped in lower_text else 0.0) + (4.0 if stripped in lower_path else 0.0)
+    score += sum(
+        (2.0 if t in lower_text else 0.0) + (3.0 if t in lower_path else 0.0) for t in terms
+    )
+    if score <= 0.0:
+        return None
+    hit: dict[str, object] = {
+        "path": rel_path,
+        "title": _extract_markdown_title(text, resolved.stem),
+        "score": score,
+        "snippet": _extract_snippet(text, lower_text, stripped, terms),
+    }
+    return (score, rel_path, hit)
+
+
+def memory_search_local(
+    memory_root: Path | None, query: str, *, k: int = 5
+) -> list[dict[str, object]]:
+    if memory_root is None or not memory_root.is_dir():
+        return []
+    root = memory_root.resolve()
+    stripped = query.strip().lower()
+    if not stripped:
+        return []
+    terms = [term for term in stripped.split() if term]
+    scored = [
+        item
+        for candidate in sorted(root.rglob("*.md"))
+        if (item := _score_memory_file(root, candidate, stripped, terms)) is not None
+    ]
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [item[2] for item in scored[:k]]
+
+
+async def search_memory(
+    memory_root: Path | None,
+    memory_search_uri: str | None,
+    query: str,
+    *,
+    k: int = 5,
+    http_client: httpx.AsyncClient | None = None,
+    semantic: SemanticMemory | None = None,
+) -> list[dict[str, object]]:
+    if semantic is not None:
+        ranked = await semantic_search(semantic, memory_root, query, k=k)
+        if ranked is not None:
+            return ranked
+    if memory_search_uri:
+        url = f"{memory_search_uri.rstrip('/')}/search"
+        try:
+            if http_client is not None:
+                resp = await http_client.post(url, json={"query": query, "k": k})
+            else:
+                async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
+                    resp = await client.post(url, json={"query": query, "k": k})
+            if resp.status_code == 200:
+                parsed = _RAW_JSON.validate_json(resp.content)
+                if is_object_dict(parsed):
+                    raw_items = parsed.get("results")
+                    if raw_items is None:
+                        raw_items = parsed.get("hits")
+                    if is_object_list(raw_items):
+                        return [dict(entry) for entry in raw_items[:k] if is_object_dict(entry)]
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            _log.debug("Memory search service fallback to local scan: %s", type(exc).__name__)
+    return await asyncio.to_thread(memory_search_local, memory_root, query, k=k)

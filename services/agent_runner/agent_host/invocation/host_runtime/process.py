@@ -18,7 +18,6 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
-from services.agent_runner.agent_host.invocation.host_memory_search import semantic_memory
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
     BrowserListenerConfig,
@@ -43,7 +42,7 @@ from .interactions.activity import (
     run_initial_usage_sync,
 )
 from .interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
-from .interactions.external_mcp_ops import HostDeliverFn
+from .interactions.external_mcp_ops import HostDeliverFn, semantic_memory
 from .interactions.host_shells import HostShells
 from .interactions.questions import HostQuestions
 from .interactions.runtime_overrides import (
