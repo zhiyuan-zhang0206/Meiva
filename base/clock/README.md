@@ -8,14 +8,16 @@ controls time without patching `time` or `asyncio`.
 `Clock` carries the cluster timezone (one zone governs the whole cluster), whether
 that name is authoritative for this process, and whether agent-facing timestamps
 carry the weekday. A composition root builds it once (`Clock.from_settings()`, or
-`Clock(clock_config_from_boot(boot), timers=SYSTEM_TIMERS)` for an operation with its own boot view);
+`Clock(clock_config_from_boot(boot), timers=SYSTEM_TIMERS)` for an operation with its own boot view,
+or `Clock(clock_config_from_general(general, timezone_set=...), timers=SYSTEM_TIMERS)` for a root that
+built its `GeneralSettings` from its environment);
 components take the `Clock`, never the settings. `now()` is the injectable time
 source and `format_timestamp` is the single agent-facing timestamp representation.
 
 `base.clock` has no configuration import while loading its capabilities. The
 timezone formatting value, real timers and an explicitly constructed Clock are
 usable before configuration admission. `Clock.from_settings()` reads live settings
-only when called. A boot owner imports `clock_config_from_boot` from
+only when called. A boot owner imports `clock_config_from_boot` (or `clock_config_from_general`) from
 `base.clock.configuration`; this assembly module is allowed to load configuration.
 There is no forwarding export from the capability module. Importing a capability
 must not create `MEIVA_HOME` or trigger configuration-dependent startup work.

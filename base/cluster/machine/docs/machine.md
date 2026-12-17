@@ -12,8 +12,8 @@ Two labels define a host in a multi-machine deployment, both resolved by
 - **`MachineIdentityReader.role()`** — a **frozenset** of capabilities, not a single role.
   Test the required capability with membership in this owner's set.
 
-Source for both: the composition root's `ConfigBoot`, supplied by
-`base.cluster.machine.configured.ConfiguredMachineIdentity(config)`, else fail loud
+Source for both: the composition root's `GeneralSettings` (or, until its last root moves, its
+`ConfigBoot`), supplied by `base.cluster.machine.configured.ConfiguredMachineIdentity(source)`, else fail loud
 (`MachineNameMissing` / `MachineRoleMissing`); there is no second channel. The role comes from three
 *independent* booleans — `MEIVA_MACHINE_SERVE_GATEWAY` /
 `MEIVA_MACHINE_SERVE_AGENT_RUNNER` / `MEIVA_MACHINE_SERVE_OBSERVABILITY_STATION` —
@@ -24,10 +24,12 @@ There is **no TTY prompt**: a missing value fails loud with `MachineNameMissing`
 
 ## The capabilities
 
-`ConfiguredMachineIdentity(config)` wraps a composition root's `ConfigBoot` and lazily
-reads name, capabilities, reachable host, and description. Construction performs no configuration reads.
-The value module (`base.cluster.machine.identity`) is settings-free; only the configured owner
-(`base.cluster.machine.configured`) imports `ConfigBoot`, so importing a machine or pipeline type does not admit a home.
+`ConfiguredMachineIdentity(source)` wraps a composition root's `GeneralSettings` (any
+`MachineFields`) or `ConfigBoot` and lazily reads name, capabilities, reachable host, and
+description. Construction performs no configuration reads; a `ConfigBoot` source is prepared only at
+the first field read. The value module (`base.cluster.machine.identity`) is settings-free; the
+configured owner states the fields it reads as a Protocol, so importing a machine or pipeline type
+does not build the settings models.
 Each field has its own cache; resolving capabilities does not require a machine
 name, and an absent description is cached too. `reset()` invalidates only that
 owner, so a configuration repair can take effect without touching another
@@ -104,8 +106,9 @@ invariant.
 - [CLI](../../../../cli/docs/cli.md) — the `meiva` operator commands
 
 Gateway access is a value, `GatewayAccess(gateway_url, cluster_secret, remote_plane, machine_token,
-launcher_profile, gateway_home)`, built by a root from its configuration and the launch facts its
-`ConfigBoot` read once (`base/cluster/machine/boot.py:gateway_access_from_boot`).
+launcher_profile, gateway_home)`, built by a root from its configuration and its launch facts
+(`base/cluster/machine/boot.py`: `gateway_access_from_environment(env, home=...)` from a booted
+environment, `gateway_access_from_boot` from a `ConfigBoot`).
 `gateway_api_base(gateway_url)`, `gateway_bearer(access)` (in the strict `gateway_access.py`: a pure
 function of the value, token first), `gateway_auth_headers(access)` and
 `accepted_digests(access, *, home, unit, generation)` read neither settings nor the environment: the

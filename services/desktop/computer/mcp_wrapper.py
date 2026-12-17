@@ -31,7 +31,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from base.config import ConfigBoot
+from base.config.domains.sandbox import SandboxSettings
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
@@ -39,6 +39,7 @@ from base.host.env.agent_env import (
     MEIVA_HOME_ENV,
     host_sdk_socket_from,
 )
+from base.host.env.boot_actions import boot_process_environment
 from base.host.net.resilience import retry_asleep
 from base.paths import computer_mcp_socket, meiva_home
 from services.desktop.browser.routing.mcp_socket_bridge import (
@@ -123,11 +124,6 @@ async def _serve(*, sock: str, timeout_reader: Callable[[], float]) -> None:
         await server.run(server_read, server_write, server.create_initialization_options())
 
 
-def timeout_reader(config: ConfigBoot) -> Callable[[], float]:
-    config.boot()
-    return lambda: config.view.sandbox.mcp_connect_timeout_seconds
-
-
 @dataclass(frozen=True)
 class ComputerWrapperArgs:
     socket: Path | None = None
@@ -181,8 +177,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         timeout_s = _timeout_from_env()
         asyncio.run(_serve(sock=str(direct_sock), timeout_reader=lambda: timeout_s))
         return
-    sock = str(computer_mcp_socket(meiva_home()))
-    asyncio.run(_serve(sock=sock, timeout_reader=timeout_reader(ConfigBoot())))
+    home = meiva_home()
+    timeout_s = SandboxSettings.from_environment(
+        boot_process_environment(home)
+    ).mcp_connect_timeout_seconds
+    asyncio.run(_serve(sock=str(computer_mcp_socket(home)), timeout_reader=lambda: timeout_s))
 
 
 if __name__ == "__main__":
