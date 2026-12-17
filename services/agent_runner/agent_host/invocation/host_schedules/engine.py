@@ -48,7 +48,6 @@ type ScheduleScope = UUID | None
 # up a database that arrived with its agent (a transfer in) or one that was frozen.
 RESCAN: Final[timedelta] = timedelta(minutes=5)
 _IDLE: Final[float] = 30.0
-_STOP_GRACE_S: Final[float] = 5.0
 SCRIPT_FILE: Final[str] = "schedule.py"
 LOG_FILE: Final[str] = "latest.log"
 
@@ -144,16 +143,12 @@ class HostScheduleEngine:
         with self._lock:
             runs = dict(self._runs)
             self._runs.clear()
+        # A run never outlives the host: it ends `interrupted` whatever it was doing, so there is
+        # no grace period to wait out.
         for run in runs.values():
             with suppress(ProcessLookupError, PermissionError):
-                os.killpg(run.process.pid, signal.SIGTERM)
-        for run in runs.values():
-            try:
-                _ = run.process.wait(timeout=_STOP_GRACE_S)
-            except subprocess.TimeoutExpired:
-                with suppress(ProcessLookupError, PermissionError):
-                    os.killpg(run.process.pid, signal.SIGKILL)
-                _ = run.process.wait()
+                os.killpg(run.process.pid, signal.SIGKILL)
+            _ = run.process.wait()
         now = self.now()
         with self.databases.node_transaction(write=True) as conn:
             for schedule_id, nominal in runs:
