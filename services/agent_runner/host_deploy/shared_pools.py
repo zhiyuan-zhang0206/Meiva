@@ -32,6 +32,16 @@ def _digest(paths: Sequence[Path]) -> str:
     return sha.hexdigest()[:16]
 
 
+def _node_inputs(web: Path) -> list[Path]:
+    """Every file `pnpm install` reads: manifest, lockfile, workspace settings and patches."""
+    names = ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc")
+    found = [web / name for name in names if (web / name).is_file()]
+    patches = web / "scripts" / "patches"
+    if patches.is_dir():
+        found.extend(sorted(p for p in patches.rglob("*") if p.is_file()))
+    return found
+
+
 def _pool(host_home: Path, kind: str) -> Path:
     path = host_home / "shared" / kind
     path.mkdir(parents=True, exist_ok=True)
@@ -138,15 +148,21 @@ def ensure_shared_node_modules(
     gateway_port: int = 8280,
 ) -> bool:
     web = release_dir / "ui" / "web"
-    key = _digest([web / "package.json", web / "pnpm-lock.yaml"])
+    inputs = _node_inputs(web)
+    sha = hashlib.sha256()
+    for path in inputs:
+        sha.update(path.relative_to(web).as_posix().encode() + b"\0" + path.read_bytes())
+    key = sha.hexdigest()[:16]
     modules = _pool(host_home, "node_modules") / key
     hit = modules.is_dir()
     if not hit:
         staging = modules.with_name(f".tmp-{key}-{os.getpid()}")
         shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True)
-        for name in ("package.json", "pnpm-lock.yaml"):
-            _ = shutil.copy2(web / name, staging / name)
+        for path in inputs:
+            target = staging / path.relative_to(web)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _ = shutil.copy2(path, target)
         cmd = [str(pnpm_bin), "install", "--frozen-lockfile", "--prefer-offline"]
         if pnpm_store_path is not None:
             cmd.extend(["--store-dir", str(pnpm_store_path)])
