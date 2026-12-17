@@ -11,10 +11,6 @@
   "cli/commands/extensions/tests/test_external_skills_adversarial.py": [
     "skipif(not hasattr(Path, 'chmod'))"
   ],
-  "cli/commands/extensions/tests/test_mcp_install.py": [
-    "skipif(shutil.which('uv') is None)",
-    "skipif(shutil.which('uv') is None)"
-  ],
   "meiva/tests/namespaces/sdk_surface/test_help_profile.py": [
     "skip('no model declares a help doc style yet')"
   ],
