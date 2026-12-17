@@ -426,9 +426,9 @@ def prepare_host_usage_db(
                 now=now,
             )
             if seeded:
-                logger.info("Seeded %s subscription balances into host.db", seeded)
+                logger.info("Seeded {} subscription balances into host.db", seeded)
     except (OSError, SQLiteError, WriteConnectionRejectedError) as error:
-        logger.warning("Host subscription balance seeding failed (%s)", type(error).__name__)
+        logger.warning("Host subscription balance seeding failed ({})", type(error).__name__)
     return host_db
 
 
@@ -439,7 +439,7 @@ def make_balance_persister(host_db: Path, *, darwin: bool) -> Callable[[Subscrip
                 _ = upsert_subscription_balance(conn, balance)
         except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError) as error:
             logger.warning(
-                "Failed to persist subscription balance to host.db (%s)", type(error).__name__
+                "Failed to persist subscription balance to host.db ({})", type(error).__name__
             )
 
     return persist
@@ -625,7 +625,7 @@ class HostUsageSync:
                     updated_at=updated_at,
                 )
         except (OSError, SQLiteError, WriteConnectionRejectedError) as error:
-            logger.warning("Failed to sync usage hours to host.db (%s)", type(error).__name__)
+            logger.warning("Failed to sync usage hours to host.db ({})", type(error).__name__)
             return 0
 
     def on_rows_indexed(self, agent: UUID, rows: Sequence[HostUsageRow]) -> None:
@@ -645,7 +645,7 @@ async def run_initial_usage_sync(
             await asyncio.sleep(_BACKFILL_STEP_PAUSE_S)
         _ = await asyncio.to_thread(sync.sync_hours, None)
     except (OSError, SQLiteError, WriteConnectionRejectedError, ValueError) as error:
-        logger.warning("Initial host usage backfill failed (%s)", type(error).__name__)
+        logger.warning("Initial host usage backfill failed ({})", type(error).__name__)
 
 
 def build_usage_ledger(

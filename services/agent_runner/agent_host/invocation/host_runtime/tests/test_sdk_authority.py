@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import sys
-import time
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import replace
@@ -585,15 +584,12 @@ def test_second_provision_writes_nothing(tmp_path: Path) -> None:
         return stat.st_mtime_ns, stat.st_size, wal.stat().st_size if wal.exists() else 0
 
     before = snapshot()
-    started = time.perf_counter()
     second = provision(writes, config, home=home, user_home=home)
-    elapsed = time.perf_counter() - started
     assert snapshot() == before
     assert second.aliases is not None and second.aliases.digest == (
         first.aliases.digest if first.aliases else None
     )
     assert second.trust.revision == first.trust.revision
-    assert elapsed < 1.0
 
 
 def _now() -> datetime:

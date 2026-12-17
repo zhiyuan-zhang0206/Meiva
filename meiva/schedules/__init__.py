@@ -1,4 +1,4 @@
-"""Host schedules that deliver a message to an agent on a trigger."""
+"""Machine schedules that deliver a message to an agent on a trigger."""
 
 from __future__ import annotations
 
@@ -99,9 +99,9 @@ def at(
     enabled: bool = True,
     machine: str | None = None,
 ) -> Schedule:
-    """Create a one-shot schedule; a missed instant fires once after host recovery.
+    """Create a one-shot schedule; a missed instant fires once after machine recovery.
 
-    At `run_at` the host delivers `message` to `target_agent_id`, which defaults
+    At `run_at` the machine delivers `message` to `target_agent_id`, which defaults
     to you. You own the schedule.
     """
     if run_at.utcoffset() is None:
