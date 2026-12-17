@@ -26,7 +26,6 @@ from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
 
 from .chat_view import node_chat_view_router
 from .live_chat import stream_live_chat
-from .live_labels import LiveChatLabels
 from .schedules import node_schedules_router
 from .session import NodeSessions
 from .status import live_node_status_router
@@ -405,7 +404,6 @@ def create_browser_app(
     monotonic: Callable[[], float],
     wall_clock: Callable[[], float],
     mint_session: Callable[[], str],
-    live_chat_labels: LiveChatLabels | None = None,
     browser_origins: tuple[str, ...] = (),
     session_db_path: Path | None = None,
     lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None,
@@ -436,18 +434,7 @@ def create_browser_app(
 
     @app.get("/api/chat/live/agents", dependencies=[Depends(sessions.authenticate)])
     async def operator_live_agents(focus: LiveRosterFocus = None) -> Response:
-        response = await call_host(
-            "operator-live-agents", {} if focus is None else {"focus": focus}
-        )
-        if live_chat_labels is None or response.status_code != 200:
-            return response
-        try:
-            labeled = live_chat_labels.apply(bytes(response.body))
-        except ValueError:
-            raise HTTPException(503, "Local agent host roster is unavailable") from None
-        return Response(
-            labeled, media_type="application/json", headers={"Cache-Control": "no-store"}
-        )
+        return await call_host("operator-live-agents", {} if focus is None else {"focus": focus})
 
     @app.post("/api/attention/focus", dependencies=[Depends(sessions.authenticate)])
     async def attention_focus(submission: AttentionFocusIn) -> Response:
