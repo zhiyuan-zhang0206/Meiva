@@ -1,7 +1,7 @@
 # meiva:note
 # The OS-job gates, and what a generated job spec is anchored to.
 #
-# `MEIVA_OS_JOBS_ENABLED` stops the suite from arming a job at all; the default-home
+# The explicit `enabled` value stops a caller from arming a job at all; the default-home
 # gate (`owns_os_job_home`) stops any other home from registering or removing one,
 # because labels and crontab markers name a job, not a home; and the anchoring makes
 # any job that IS armed name the binary and `$MEIVA_HOME` of the checkout that wrote
@@ -11,22 +11,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import date
 from functools import partial
 from pathlib import Path
 
 import pytest
 
-from base.config import ConfigBoot
-from base.config.domains.packages import PackagesSettings
-from base.host.system import logs_content, logs_job, packages_job, pr_flow_job
 from base.host.system.boot_autostart import registration as autostart
 from base.host.system.boot_autostart.content import launchd_plist_content
-from base.host.system.cron import health_content, health_job, heartbeat_population, mechanics
+from base.host.system.cron import health_content, health_job, mechanics
 from base.host.system.hostport import Host
-from base.host.system.job_values import JobRoots, cron_environment, plist_path
-from base.host.system.packages_content import RefreshSchedule
-from base.host.system.tests.fake_commands import DARWIN_ARM64, FakeCommands, Reply, fake_host
+from base.host.system.job_values import JobRoots, cron_environment
+from base.host.system.tests.fake_commands import fake_host
 from base.paths.scratch import SYSTEM_SCRATCH, ScratchSpace
 from base.sessions.tests.refuse_helper import refuse_helper
 from services.desktop.permissions_helper.tests.support import (
@@ -72,25 +67,6 @@ def _probe_host(user_home: Path | None = None) -> Host:
 # ---------------------------------------------------------------------------
 
 
-def test_suite_default_is_off(process_config: ConfigBoot) -> None:
-    """The whole suite runs with registration disabled — this is the invariant the
-    e2e leak violated (nine launchd health probes on a dev box), so assert it
-    directly rather than trusting the conftest comment."""
-    assert process_config.get_field("os_jobs_enabled") is False
-
-
-# meiva:note
-# The two facts a rendered job definition needs from the caller: the machine the expectation
-# belongs to, and the day an exception's window is counted from. The gates asserted below are
-# independent of both, so the values only have to be explicit.
-_MACHINE = "macmini"
-_TODAY = date(2026, 11, 8)
-_PACKAGES = PackagesSettings.from_environment({})
-_REFRESH = RefreshSchedule(
-    refresh_enabled=_PACKAGES.refresh_enabled, tick_seconds=_PACKAGES.refresh_tick_seconds
-)
-
-
 def _register_calls(enabled: bool) -> list[object]:
     return [
         pytest.param(
@@ -106,29 +82,6 @@ def _register_calls(enabled: bool) -> list[object]:
             ),
             id="autostart",
         ),
-        pytest.param(
-            partial(logs_job.register_logs_job, enabled=enabled, machine=_MACHINE, today=_TODAY),
-            id="logs-maintenance",
-        ),
-        pytest.param(
-            partial(
-                packages_job.register_packages_job,
-                enabled=enabled,
-                schedule=_REFRESH,
-                machine=_MACHINE,
-                today=_TODAY,
-            ),
-            id="packages-refresh",
-        ),
-        pytest.param(
-            partial(
-                pr_flow_job.register_pr_flow_job,
-                enabled=enabled,
-                machine=_MACHINE,
-                today=_TODAY,
-            ),
-            id="pr-flow",
-        ),
     ]
 
 
@@ -137,9 +90,6 @@ _REGISTERS_ENABLED = _register_calls(True)
 _UNREGISTER_CALLS: dict[str, Callable[..., None]] = {
     "health-probe": health_job.unregister_os_cron,
     "autostart": autostart.unregister_autostart,
-    "logs-maintenance": logs_job.unregister_logs_job,
-    "packages-refresh": packages_job.unregister_packages_job,
-    "pr-flow": pr_flow_job.unregister_pr_flow_job,
 }
 _UNREGISTERS = [pytest.param(call, id=name) for name, call in _UNREGISTER_CALLS.items()]
 
@@ -152,10 +102,7 @@ def test_registration_never_reaches_the_backend_when_gated(
     host = _probe_host(default_home)
     roots = JobRoots(home=default_home / ".meiva", repo=default_home, user_home=default_home)
     assert callable(call)
-    if isinstance(call, partial) and call.func is pr_flow_job.register_pr_flow_job:
-        call(production=True, roots=roots, host=host)
-    else:
-        call(roots=roots, host=host)
+    call(roots=roots, host=host)
 
 
 def test_registration_dispatches_when_enabled(
@@ -172,36 +119,17 @@ def test_registration_dispatches_when_enabled(
             roots=roots,
             scratch=_scratch(),
         ),
-        lambda: logs_job.register_logs_job(
-            roots=roots, enabled=True, host=host, machine=_MACHINE, today=_TODAY
-        ),
-        lambda: packages_job.register_packages_job(
-            roots=roots,
-            enabled=True,
-            schedule=_REFRESH,
-            host=host,
-            machine=_MACHINE,
-            today=_TODAY,
-        ),
-        lambda: pr_flow_job.register_pr_flow_job(
-            roots=roots,
-            enabled=True,
-            production=True,
-            host=host,
-            machine=_MACHINE,
-            today=_TODAY,
-        ),
     ]
     for call in calls:
         with pytest.raises(RuntimeError, match="unsupported host platform for OS jobs"):
             call()
 
 
-def test_deregistration_is_not_gated_by_the_os_jobs_switch(
+def test_deregistration_is_not_gated_by_the_enabled_value(
     default_home: Path,
 ) -> None:
-    """Cleanup has to work wherever registration is switched off (the suite runs
-    with it off) — otherwise a leak under an older build can never be swept."""
+    """Cleanup has to work wherever registration is switched off — otherwise a leak under
+    an older build can never be swept."""
     host = _probe_host()
     roots = JobRoots(home=default_home / ".meiva", repo=default_home, user_home=default_home)
     for call in _UNREGISTER_CALLS.values():
@@ -227,10 +155,7 @@ def test_a_scratch_home_registers_nothing(
     host = _probe_host(unit_home)
     roots = JobRoots(home=unit_home, repo=unit_home, user_home=unit_home)
     assert callable(call)
-    if isinstance(call, partial) and call.func is pr_flow_job.register_pr_flow_job:
-        call(production=True, roots=roots, host=host)
-    else:
-        call(roots=roots, host=host)
+    call(roots=roots, host=host)
 
 
 @pytest.mark.parametrize("call", _UNREGISTERS)
@@ -255,30 +180,6 @@ def test_the_default_home_owns_the_jobs_however_it_is_spelled(
 # ---------------------------------------------------------------------------
 # What a generated job spec is anchored to
 # ---------------------------------------------------------------------------
-
-
-def test_the_meiva_binary_falls_back_to_path_without_a_venv(
-    tmp_path: Path,
-) -> None:
-    commands = FakeCommands()
-    commands.on("launchctl", Reply("", "", 0), repeat=True)
-    host = fake_host(
-        commands,
-        platform=DARWIN_ARM64,
-        programs={"meiva": "/usr/local/bin/meiva"},
-    )
-    roots = JobRoots(home=tmp_path / "home", repo=tmp_path / "repo", user_home=tmp_path / "user")
-    heartbeat = heartbeat_population.verified(
-        logs_content.LABEL,
-        roots=roots,
-        uid=host.uid,
-        schedule=logs_content.schedule(),
-        machine=_MACHINE,
-        today=_TODAY,
-    )
-    assert logs_job.register_macos(roots=roots, host=host, heartbeat=heartbeat) == 0
-    written = plist_path(logs_content.LABEL, user_home=roots.user_home).read_text(encoding="utf-8")
-    assert "/usr/local/bin/meiva" in written
 
 
 def test_health_probe_plist_pins_meiva_home(tmp_path: Path) -> None:

@@ -13,7 +13,6 @@ if TYPE_CHECKING:
         GeneralSettings,
         LmSettings,
         ObservabilitySettings,
-        PackagesSettings,
         SandboxSettings,
         ServiceSettings,
         ToUserSettings,
@@ -44,5 +43,4 @@ class SettingsDomains:
     services: ServiceSettings
     observability: ObservabilitySettings
     display: DisplaySettings
-    packages: PackagesSettings
     general: GeneralSettings

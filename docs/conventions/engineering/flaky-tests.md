@@ -120,7 +120,7 @@ registry, ports, and session home. Give the component under test the location
 of its durable marker as a parameter (a path under `tmp_path`), rather than inheriting
 worker state. Do not use a
 non-root, session-scoped fixture to mutate process globals. The OS scheduler
-cannot be redirected: keep `MEIVA_OS_JOBS_ENABLED=false`, and never run a
+cannot be redirected: never run a
 non-pytest script that imports application modules from a worktree.
 
 **Lintability — lintable now.** The

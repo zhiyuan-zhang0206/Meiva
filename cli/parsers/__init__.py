@@ -16,7 +16,6 @@
 # - ``cli.commands.agents.parsers`` — agents + notices, beside their implementations
 # - ``cli.commands.agents.impersonation_parsers`` — external sessions and relays
 # - ``logs`` — local log rotation and retention
-# - ``jobs`` — the heartbeat expectation set of the generated OS jobs
 # - ``cli.commands.extensions.parsers`` — skill, MCP and memory
 # - ``management`` — schedules
 
@@ -32,7 +31,6 @@ from cli.commands.extensions.parsers.skill import add_skill_parser
 from cli.parsers.computer import add_computer_parser
 from cli.parsers.firewall import add_firewall_parser
 from cli.parsers.harness import add_harness_parser
-from cli.parsers.jobs import add_jobs_parser
 from cli.parsers.logs import add_logs_parser
 from cli.parsers.management import add_schedules_parser
 from cli.parsers.observability import add_observability_parser
@@ -48,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     # order below IS the `meiva --help` listing order — keep it in sync with the command surface.
     parser = argparse.ArgumentParser(
         prog="meiva",
-        description="Meiva host operator commands: agents, schedules, extensions, logs and jobs.",
+        description="Meiva host operator commands: agents, schedules, extensions and logs.",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -58,7 +56,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_permissions_parser(sub)
     add_observability_parser(sub)
     add_computer_parser(sub)
-    add_jobs_parser(sub)
     add_logs_parser(sub)
     add_agents_parser(sub)
     add_schedules_parser(sub)

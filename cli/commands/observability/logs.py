@@ -33,11 +33,7 @@ _ROTATED_LOG_ARCHIVE = re.compile(r".+\.log\.[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _AGENT_SHELL_SERVICE = re.compile(r"agent-[0-9]+-shell-[0-9]+-")
 
 # meiva:note
-# Every family keeps seven days, matching base.host.system.logs_content.FAMILY_DAYS.
-#
-# The two tables must move together:
-# cli/parsers/tests/test_logs_retention.py::test_retention_family_sets_stay_in_sync fails when
-# only one of them changes, which is why both are updated in the same change.
+# Every family keeps seven days unless `meiva logs retention --family-days` overrides it.
 FAMILY_DEFAULT_DAYS = {
     "agent": 7,
     "shell": 7,
@@ -156,34 +152,9 @@ def log_service(match: re.Match[str]) -> str | None:
     return service_stdout.removeprefix("meiva-").split(".out.log", 1)[0]
 
 
-# meiva:note
-# The daily job's single entry point: rotate, then retain with the family windows of
-# `FAMILY_DEFAULT_DAYS`, so the job command carries no policy of its own.
-DEFAULT_ROTATE_SIZE_MIB = 64
-
 # The flat window `meiva logs retention` applies when it is given neither `--older-than` nor
 # `--family-days`.
 LOG_RETENTION_DAYS = 14
-
-
-def cmd_logs_maintenance(
-    *,
-    logs_path: Path,
-    now: datetime,
-    family_days: Mapping[str, int] = FAMILY_DEFAULT_DAYS,
-    rotate_size_mib: int = DEFAULT_ROTATE_SIZE_MIB,
-) -> int:
-    rotated = cmd_logs_rotate(dry_run=False, size_mib=rotate_size_mib, logs_path=logs_path, now=now)
-    if rotated != 0:
-        return rotated
-    return cmd_logs_retention(
-        older_than_days=None,
-        family_days=family_days,
-        default_retention_days=None,
-        dry_run=False,
-        logs_path=logs_path,
-        now=now,
-    )
 
 
 def log_family(match: re.Match[str]) -> str:

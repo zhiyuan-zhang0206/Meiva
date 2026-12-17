@@ -810,9 +810,6 @@ root = "cli/commands/extensions/tests"
 root = "cli/commands/host_render/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "cli/commands/jobs/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "cli/commands/management/tests"
 
 [[tool.pyright.executionEnvironments]]

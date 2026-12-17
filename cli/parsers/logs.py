@@ -86,18 +86,6 @@ def _h_logs_rotate(args: argparse.Namespace) -> int:
     )
 
 
-def _h_logs_maintenance(args: argparse.Namespace) -> int:
-    from base.paths import logs_dir
-    from cli.commands.observability.logs import cmd_logs_maintenance
-    from cli.database.runtime import runtime_of
-
-    runtime = runtime_of(args)
-    return cmd_logs_maintenance(
-        logs_path=logs_dir(home=runtime.home),
-        now=runtime.clock.now(),
-    )
-
-
 def add_logs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     logs_p = sub.add_parser("logs", help="manage local log files")
     logs_sub = logs_p.add_subparsers(dest="logs_cmd", required=True)
@@ -135,16 +123,6 @@ def add_logs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="list matching expired files and totals without deleting",
     )
     retention_p.set_defaults(func=_h_logs_retention)
-    maintenance_p = logs_sub.add_parser(
-        "maintenance",
-        help="rotate then retain, using the family retention windows",
-        description=(
-            "The daily job's entry point: rotate every managed log, then delete expired "
-            "files using the family retention windows. The job command names this "
-            "behaviour and carries no policy of its own."
-        ),
-    )
-    maintenance_p.set_defaults(func=_h_logs_maintenance)
 
     rotate_p = logs_sub.add_parser(
         "rotate",
@@ -164,11 +142,6 @@ def add_logs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     rotate_p.add_argument(
         "--size-mib",
         type=_positive_mib,
-        # meiva:note
-        # The literal stays here on purpose. `cli.parsers` must build the whole argument
-        # tree without importing settings, and reaching the command module for its
-        # DEFAULT_ROTATE_SIZE_MIB would do exactly that (test_command_import_boundary...).
-        # The two values are pinned together by the command module's own default.
         default=64,
         metavar="N",
         help="rotation size threshold in MiB (default: 64)",

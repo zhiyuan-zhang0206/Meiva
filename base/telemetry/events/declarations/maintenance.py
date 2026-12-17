@@ -30,17 +30,6 @@ class DebtSweepDaily(TypedDict):
     worker_agent_id: int
 
 
-# meiva:note
-# PrFlowDaily carries a complete cluster-local day's snapshot. The exporter re-emits its trailing
-# window for the Loki table. A day without merges has no latency percentiles.
-# meiva:link base/telemetry/events/docs/maintenance-payloads.md
-class PrFlowDaily(TypedDict):
-    day: str
-    merged_count: int
-    ready_to_merge_median_seconds: NotRequired[float]
-    ready_to_merge_p90_seconds: NotRequired[float]
-
-
 class UnderstandingEnqueueFailed(TypedDict):
     agent_id: int
     compact_version: int
@@ -169,13 +158,6 @@ EVENTS: dict[str, EventSpec] = {
         "daily tech-debt mechanical scan and clearing-worker dispatch",
         payload=DebtSweepDaily,
         site="schedules/jobs/debt_sweep.py:sweep_day (positional emit)",
-    ),
-    "pr_flow_daily": telemetry_event(
-        "pr_flow_daily",
-        "daily PR-flow aggregates — ready->merged percentiles "
-        "(absolute gauges, one sample per complete day)",
-        payload=PrFlowDaily,
-        site="scripts/ci/pull_requests/pr_flow_export.py:emit_events (positional emit)",
     ),
     "understanding_enqueue_failed": telemetry_event(
         "understanding_enqueue_failed",

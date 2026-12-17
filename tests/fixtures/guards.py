@@ -186,11 +186,6 @@ def _restore_metering(sdk_metering: None) -> None:
     # Its consumer-local override reads the real installation ledger.
 
 
-# The old `_stub_os_cron` patched only pytest; registration leaked in the e2e
-# gateway subprocess, where monkeypatch could not reach. The inherited
-# `MEIVA_OS_JOBS_ENABLED=false` setting covers both processes.
-
-
 # meiva:note
 # Replace `module.name` AND every already-imported alias of it.
 #

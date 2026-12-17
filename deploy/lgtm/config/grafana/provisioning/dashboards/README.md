@@ -52,8 +52,6 @@ restored by task #3689). All sections are **expanded by default**
    Top-20 cost drill-downs by model and agent. Every panel reads usage-time
    `attributes_cost_usd` snapshots from telemetry `llm_usage` events
    (2026-08-23 #384).
-8. **`PR flow`** — PR ready→merged median/p90 by day, from the daily export
-   job's Loki events (task #2139).
 
 The dashboard timezone is `Asia/Shanghai` (2026-08-23 #384). All panels follow
 the dashboard time picker; there are no per-panel `timeFrom` overrides.
@@ -68,20 +66,13 @@ rather than in the title: the registry renders the suffix, and for `per_minute`
 also appends each query part's bucket divisor (`[5m]` -> ` / 5`), so title and
 query cannot drift.
 
-The `PR flow` row reads the daily macmini export job's `pr_flow_daily` events
-from Loki. The job re-emits the trailing window at 00:25 cluster time. The
-instant query takes the last value per day and percentile in a 26h lookback,
-so a missed run leaves a gap. Grafana turns the query's `percentile` values
-into the median and p90 columns.
-
-The dashboard now has 83 panel entries (75 panels + 8 row headers): core
+The dashboard now has 80 panel entries (73 panels + 7 row headers): core
 ids remain below 1000 (the four new stat tiles are 44–47), plugin ids are
 >= 1000 (the three plugin rows are 1001 / 1004 / 1007; their panels are
 1002–1013), host/data-plane panels are 2101–2112, the cost-analysis panels are
 38, 39, 41–43, the event panels are 2201–2203 (business/anomaly logs,
 event-type table, raw stream), the Fleet growth panels are 2301–2302
-(Max Agent ID + deriv rate, task #2010), and the PR-flow row is 2008 with
-panels 2401–2404 (task #2139). The
+(Max Agent ID + deriv rate, task #2010). The
 duplicate plugin spawn-rate panel (1006) was removed because the Fleet
 summaries cover the same information.
 
@@ -113,7 +104,7 @@ summaries cover the same information.
 Datasources (provisioned in `../datasources/datasources.yml`): **Loki**
 (fixed uid `loki`) for event panels; **Prometheus** (uid `prometheus`)
 for the fixed gauges published by the gateway and
-the PR-flow export job (Fleet growth task #2010, PR flow task #2139),
+the Fleet growth tiles (task #2010),
 turn-duration percentile alerting, and the
 host & data-plane panels
 (per-machine OTel Collector sidecar scrapes, `job="meiva-infra"` + `host_name` (OS
@@ -131,8 +122,7 @@ event-stream panels: the Events trio and the gateway sample count) and
 `base/telemetry/metrics/core/host.py` (the `Host & data plane` section), plus the
 smaller registration modules beside them (`cost` and
 `frontend` — the line budget splits of the first two, task
-#3697 — and `fleet`,
-`pr_flow`). Each returns its specs from `core_metrics()`; `collect_core_metrics()` in
+#3697 — and `fleet`). Each returns its specs from `core_metrics()`; `collect_core_metrics()` in
 `base/telemetry/metrics/core/catalog.py` runs the **same
 query safety validation as plugin metrics** (`validate_spec_queries`) and
 fills `plugin = "core"`.
@@ -148,7 +138,7 @@ registrations: `name` / `title` / `description` / `event_name` / `category` /
 `unit` / `panel` (`timeseries` / `stat` / `barchart` / `table`) / `query`
 (Grafana query template — LogQL over the Loki event stream,
 `query_type="logql"`, for event-stream metrics; `query_type="promql"` for the
-Prometheus-gauge tiles (Fleet growth, memory search, PR flow); `query_type` has no
+Prometheus-gauge tiles (Fleet growth, memory search); `query_type` has no
 default, and the Postgres `sql` dialect is retired with the ops datasource), plus the
 Task #882 fields:
 
@@ -166,7 +156,7 @@ Task #882 fields:
   dashboard placement pins (task #3697): the as-is panel id and section row
   (core panels), the render rank within the section, an absolute grid
   position for the rare flow deviation, and verbatim Grafana transformations
-  (the PR-flow day tables' `joinByField` + `organize`). Plugin panel ids are
+  (day tables' `joinByField` + `organize`). Plugin panel ids are
   allocated per plugin block, sorted by plugin name from 1001.
 
 ### Loki legend naming

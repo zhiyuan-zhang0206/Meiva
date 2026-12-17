@@ -332,10 +332,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "compares every workflow's trigger set with the table this repository declares",
     ),
-    "tests/harness/test_os_job_leak_guard.py": (
-        "contract",
-        "tests the session OS-job leak guard, tests/_os_jobs.py",
-    ),
 }
 
 

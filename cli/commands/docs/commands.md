@@ -33,7 +33,6 @@ subpackages hold the domains, each an independent package door:
 - `converge/` — the step contract (`spec.py`), the rendered-file guard
   (`rendered_file.py`) and the firewall wiring behind `meiva firewall status` /
   `meiva firewall sync` (`firewall.py`, `firewall_command.py`, `plans/firewall_report.py`).
-- `jobs/` — `meiva jobs heartbeats` (`heartbeats.py`).
 
 The lifecycle, cluster and data-plane command packages of the legacy
 PostgreSQL/Redis cluster lifecycle CLI were retired.

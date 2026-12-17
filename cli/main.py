@@ -23,7 +23,6 @@ import os
 import sys
 from collections.abc import Callable, MutableMapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -60,7 +59,6 @@ __all__ = [
     "opt_into_lite_config",
     "parse_command_args",
     "print_settings_load_failure",
-    "run_command",
 ]
 
 # meiva:note
@@ -254,7 +252,7 @@ def main(argv: list[str]) -> int:
     if node_args is not None:
         return _invoke(node_args)
 
-    return run_command(argv, producer_factory=operator_producer)
+    return dispatch_command(argv, producer_factory=operator_producer)
 
 
 def operator_producer(
@@ -274,23 +272,6 @@ def operator_producer(
         otlp_enabled=command.otlp_enabled,
         otlp_endpoint=command.otlp_endpoint,
         rng=command.rng,
-    )
-
-
-# meiva:note
-# Run one command, recording this process's job heartbeat as it exits.
-#
-# A definition the scheduler runs carries `MEIVA_JOB_HEARTBEAT` (the file the run must write) and
-# nothing else does, so this is the one place a job command proves it ran: the exit code it
-# really reported, from the pid that did the work, written whether it succeeded or failed.
-def run_command(argv: list[str], *, producer_factory: ProducerFactory) -> int:
-    from base.host.system.cron.heartbeat_record import recording_exit
-
-    return recording_exit(
-        lambda: dispatch_command(argv, producer_factory=producer_factory),
-        environ=os.environ,
-        pid=os.getpid(),
-        clock=lambda: datetime.now(UTC),
     )
 
 

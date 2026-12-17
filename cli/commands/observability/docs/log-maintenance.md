@@ -66,15 +66,9 @@ not `other` days later. `services=-` is the explicit "nothing is unmapped"
 reading. Native archives in the catch-all (`loki.log.<date>` and friends) are not
 services and are never named there.
 
-The daily job manages the rotated files in the roots above. Diagnostic output
-from supervisor-owned units has a separate lifecycle under the root run
-directory. See Diagnosing a unit exit
-for its location and rotation policy.
-
-Converge registers one low-traffic daily job per machine. macOS launchd and
-Linux cron run rotation followed by retention at 04:40 local time; the second
-command runs only when rotation succeeds. Re-converge replaces the job definitions idempotently, and cluster destroy
-removes them.
+No scheduled job runs these commands: an operator runs rotation and then retention
+by hand. Diagnostic output from supervisor-owned units has a separate lifecycle under
+the root run directory. See Diagnosing a unit exit for its location and rotation policy.
 
 Raw session output is queried in Loki, not tailed from a file — Grafana Explore
 (Loki datasource), `logcli`, or the HTTP API:

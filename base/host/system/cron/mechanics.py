@@ -41,7 +41,7 @@ def write_launchd_plist(path: Path, body: bytes | str) -> None:
 
 
 # meiva:note
-# Why registration is gated on `general.os_jobs_enabled`.
+# Why registration is gated on an `enabled` value.
 #
 # Every other host resource a test isolates — `$MEIVA_HOME`, the database, redis, the service
 # ports, the session records — is addressed by a value the process reads, so redirecting the
@@ -49,11 +49,9 @@ def write_launchd_plist(path: Path, body: bytes | str) -> None:
 # `~/Library/LaunchAgents` per OS user, `crontab` edits ONE table per user. A test-scoped home
 # therefore isolates everything about a registered job except the namespace it lands in.
 #
-# So the suite turns registration off wholesale (`MEIVA_OS_JOBS_ENABLED=false`, set in
-# `tests/fixtures/env_bootstrap.py` and inherited by every subprocess it spawns) instead of
-# registering into the operator's namespace and unregistering afterwards: a job that is never
-# armed cannot fire mid-run, and cannot survive a session that is SIGKILLed before its teardown.
-# Each `register_*` takes the switch as an `enabled` value from its composition root.
+# So a caller that must not touch the operator's namespace (the test suite) passes `enabled=False`
+# instead of registering and unregistering afterwards: a job that is never armed cannot fire
+# mid-run, and cannot survive a session that is SIGKILLed before its teardown.
 #
 # Deregistration is deliberately NOT gated — a cleanup path has to work wherever registration is
 # forbidden.
@@ -62,7 +60,7 @@ def write_launchd_plist(path: Path, body: bytes | str) -> None:
 # meiva:note
 # Log that `kind` was not registered because OS jobs are disabled.
 def skip_os_job(kind: str) -> None:
-    logger.info("OS jobs disabled (MEIVA_OS_JOBS_ENABLED=false) — not registering {}", kind)
+    logger.info("OS jobs disabled — not registering {}", kind)
 
 
 # meiva:note
@@ -79,26 +77,6 @@ def owns_os_job_home(kind: str, *, roots: JobRoots) -> bool:
         return True
     logger.info("{} is not the default home: leaving the {} OS job alone", roots.home, kind)
     return False
-
-
-def reload_launchd_job(label: str, plist_path: Path, *, host: Host) -> int:
-    # meiva:note
-    # Replace a loaded LaunchAgent after its caller writes the plist.
-    host.run(
-        ["launchctl", "bootout", f"gui/{host.uid}/{label}"],
-        capture_output=True,
-        timeout=TOOL_TIMEOUT_S,
-    )
-    result = host.run(
-        ["launchctl", "bootstrap", f"gui/{host.uid}", str(plist_path)],
-        capture_output=True,
-        text=True,
-        timeout=TOOL_TIMEOUT_S,
-    )
-    if result.returncode != 0:
-        logger.error("launchctl bootstrap failed for {}: {}", label, result.stderr)
-        return 1
-    return 0
 
 
 # meiva:note
@@ -127,12 +105,6 @@ def bootout_launchd_job(label: str, *, host: Host) -> bool:
         )
         return False
     return True
-
-
-def remove_launchd_job(label: str, plist_path: Path, *, host: Host) -> bool:
-    retired = bootout_launchd_job(label, host=host)
-    plist_path.unlink(missing_ok=True)
-    return retired
 
 
 def require_crontab(
