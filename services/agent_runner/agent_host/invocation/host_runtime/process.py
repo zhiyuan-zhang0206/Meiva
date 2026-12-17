@@ -283,8 +283,8 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             if managed is None
             else AgentMessageDelivery(writes, managed.sign, outbox.wake)
         )
-        nonce, grants = process.read_nonce, process.config.operator_peer_grants
-        watch = LiveChatWatch(active, nonce()[:32]) if nonce is not None and grants else None
+        nonce = process.read_nonce
+        watch = LiveChatWatch(active, nonce()[:32]) if nonce is not None else None
         shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
         steps = HostSteps(writes, process.clock.now)
         sdk = await _start_sdk(
@@ -585,7 +585,7 @@ async def _run_live_services(
         op_workers, op_relay = configure_operator_peers(
             config,
             writes,
-            provisioned.trust,
+            lambda: tuple(active),
             local_routes.apply_operator,
             operator_activity,
             exchange=None if peer is None else peer.exchange,

@@ -285,6 +285,7 @@ def test_birth_reuses_only_the_configured_external_peer_key(tmp_path: Path, enro
         port=45679,
         node_key_home=custody,
         node_key_file=key if enrolled else custody / "other.hex",
+        cluster_token_file=custody / "cluster-token",
         endpoints={},
     )
     node = read_config(request.config, home=request.home).model_copy(update={"peer": peer})

@@ -36,6 +36,7 @@ from tests.integration.browser_http.node_fixture import (
     get_when,
     serve_fixture,
     start_host,
+    write_cluster_token,
 )
 from tests.integration.browser_http.node_fixture import (
     operator_key as _node_key,
@@ -503,6 +504,7 @@ async def test_node_gateway_works_with_peer_interface_absent(
         "protected_peer_network": "192.0.2.0/24",
         "port": peer_port,
         "node_key_file": str(key_path),
+        "cluster_token_file": str(write_cluster_token(home)),
         "endpoints": {},
     }
     _ = config.write_text(json.dumps(node), encoding="utf-8")

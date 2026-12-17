@@ -131,7 +131,12 @@ def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, N
         payload=membership.decode(), signature=KEYS[OPERATOR].sign(membership).hex()
     )
     peer = (
-        PeerConfig(port=18282, node_key_file=key_file, endpoints={"air": "http://127.0.0.1:18282"})
+        PeerConfig(
+            port=18282,
+            node_key_file=key_file,
+            cluster_token_file=key_file.with_name("cluster-token"),
+            endpoints={"air": "http://127.0.0.1:18282"},
+        )
         if with_peer
         else None
     )

@@ -14,11 +14,12 @@ import json
 import os
 import plistlib
 import pwd
+import secrets
 import shlex
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -40,6 +41,13 @@ from services.agent_runner.host_deploy.plist import (
     validate_clean_plist,
 )
 
+from .cluster_token import (
+    HostConfigPlan,
+    choose_cluster_token,
+    plan_host_config,
+    read_held_token,
+    write_private,
+)
 from .fleet_config import FleetHostTarget, load_fleet_config
 from .fleet_services import FleetServices, wanted_kinds
 from .sidecar_units import LGTM_KINDS, lgtm_refusal, recipe_for, shell_probe
@@ -68,16 +76,16 @@ ensure_web_build(home, rel, **kw)
 _DRAIN_PY: Final[str] = """\
 import json, sys, time, urllib.error, urllib.request
 from pathlib import Path
-from services.agent_runner.agent_host.invocation.host_runtime.config import (
-    read_config, read_local_token)
+from services.agent_runner.agent_host.invocation.host_runtime.config import read_local_token
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 from services.agent_runner.host_deploy.node_deploy import count_running_turns
 home, wait = Path(sys.argv[1]), float(sys.argv[2])
 config = resolve_host_config_path(home)
-cfg = read_config(config, home=home)
-head = {"Authorization": "Bearer " + read_local_token(cfg.local_token_file, home=home)}
+# The running host's config predates this release's schema: read only the two fields needed.
+cfg = json.loads(config.read_text(encoding="utf-8"))
+head = {"Authorization": "Bearer " + read_local_token(Path(cfg["local_token_file"]), home=home)}
 req = urllib.request.Request(
-    f"http://127.0.0.1:{cfg.port}/host-local/quiesce",
+    f"http://127.0.0.1:{int(cfg['port'])}/host-local/quiesce",
     json.dumps({"timeout_s": wait}).encode(), head)
 try:
     body = json.load(urllib.request.urlopen(req, timeout=wait + 10))
@@ -109,6 +117,12 @@ H={home}; R={rid}; S={stage}; A={agents}; U=$(id -u); B="$H/state/backups/cutove
 OUT="$H/state/deploy-runs/cutover-$R.json"; mkdir -p "$H/state/deploy-runs" "$B" "$H/bin"
 finish() {{ printf '{{"ok":%s,"release_id":"%s","detail":"%s"}}\\n' "$1" "$R" "$2" > "$OUT"; \
 [ "$1" = true ]; exit $?; }}
+CFG={config_name}; CB="$H/state/backups/cutover-$R/config"
+if [ -n "$CFG" ]; then
+  [ "$(shasum -a 256 "$H/$CFG" | cut -d' ' -f1)" = {config_sha} ] \
+  || finish false "$CFG changed since the plan; nothing was changed"
+  mkdir -p "$CB" && cp -p "$H/$CFG" "$CB/$CFG" || finish false "could not back up $CFG"
+fi
 boot() {{ for _ in 1 2 3 4 5; do launchctl bootstrap "gui/$U" "$A/$1.plist" && break; sleep 1; done
   launchctl kickstart -k "gui/$U/$1"; }}
 reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true; sleep 1; boot "$1"; }}
@@ -129,6 +143,7 @@ NEWF=""; for f in {install_files}; do [ -f "$A/$f" ] || NEWF="$NEWF $f"; done
 OLD=$(readlink "$H/current" 2>/dev/null || true); OLD_PREV=$(readlink "$H/previous" 2>/dev/null || true)
 flip() {{ ln -sfn "$2" "$H/$1.new" && mv -f -h "$H/$1.new" "$H/$1"; }}
 rollback() {{
+  [ -n "$CFG" ] && [ -f "$CB/$CFG" ] && cp -p "$CB/$CFG" "$H/$CFG"
   [ -n "$OLD" ] && flip current "$OLD"; [ -n "$OLD_PREV" ] && flip previous "$OLD_PREV"
   for e in node_entry.py web_entry.py; do [ -f "$BB/$e" ] && cp -p "$BB/$e" "$H/bin/$e"; done
   for f in $NEWF; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; rm -f "$A/$f"; done
@@ -144,6 +159,10 @@ rollback() {{
 install -m 755 "$S/node_entry.py" "$S/web_entry.py" "$H/bin/"
 [ -n "$OLD" ] && flip previous "$OLD"
 flip current "releases/$R"
+if [ -n "$CFG" ] && ! {{ cp -p "$CB/$CFG" "$H/$CFG.new" && cat "$S/$CFG" > "$H/$CFG.new" \
+&& mv -f "$H/$CFG.new" "$H/$CFG"; }}; then
+  rollback; finish false "could not install the new $CFG; rolled back"
+fi
 UH={user_home}
 {{ mkdir -p "$UH/.local/bin" && ln -sfn "$H/current/bin/meiva" "$UH/.local/bin/meiva.new" \
 && mv -f -h "$UH/.local/bin/meiva.new" "$UH/.local/bin/meiva"; }} || true
@@ -163,7 +182,7 @@ for _ in $(seq 1 {tries}); do
 done
 if [ "$ok" != true ]; then
   rollback
-  finish false "healthz failed; rolled back current, entrypoints and plists"
+  finish false "healthz failed; rolled back current, entrypoints, plists and host config"
 fi
 rm -rf "$H/web/current" "$H/web/previous" "$H/web/releases"
 finish true ok
@@ -189,6 +208,7 @@ class TargetPlan:
     web_rendered: bytes | None
     host_clean: bool | None
     host_error: str | None
+    host_config: HostConfigPlan | None = None
 
     def report(self) -> dict[str, object]:
         sidecars = [
@@ -207,6 +227,7 @@ class TargetPlan:
             "sidecars": sidecars,
             "web": {"label": self.web_label, "changed": self.web_rendered is not None},
             "host_plist": {"clean": self.host_clean, "error": self.host_error},
+            "host_config": None if self.host_config is None else self.host_config.report(),
         }
 
 
@@ -446,7 +467,17 @@ def plan_target(
     sidecars = tuple(planned[k] for k in sorted(planned))
     clean, error = _check_host(ops, target, agents)
     web = _plan_web(ops, target, agents)
-    return TargetPlan(target.name, sidecars, target.web_label, web, clean, error)
+    config = _plan_config(ops, target)
+    return TargetPlan(target.name, sidecars, target.web_label, web, clean, error, config)
+
+
+def _plan_config(ops: Ops, target: FleetHostTarget) -> HostConfigPlan | None:
+    """The host.json (or legacy node.json) change; None when the target has no config yet."""
+    for name in ("host.json", "node.json"):
+        raw = ops.read(f"{target.host_home}/{name}")
+        if raw is not None:
+            return plan_host_config(name, raw, target.host_home)
+    return None
 
 
 def _local_run(
@@ -475,6 +506,9 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
         installs[f"{plan.web_label}.plist"] = plan.web_rendered
     for name, data in installs.items():
         ops.write(f"{stage}/plists/{name}", data)
+    config = plan.host_config
+    if config is not None and config.rendered is not None:
+        write_private(ops, f"{stage}/{config.name}", config.rendered)
     return installs
 
 
@@ -543,7 +577,10 @@ def cutover_script(
     q, h = shlex.quote, target.host_home
     retired = [name for c in plan.sidecars for name in c.retire]
     reloads = [c.new_label for c in plan.sidecars] + ([plan.web_label] if plan.web_label else [])
+    config = plan.host_config if plan.host_config and plan.host_config.rendered else None
     return _CUTOVER_SH.format(
+        config_name=q(config.name) if config else '""',
+        config_sha=q(config.sha256) if config else '""',
         home=q(h),
         user_home=q(user_home),
         rid=q(rid),
@@ -577,6 +614,7 @@ def apply_target(
     rid: str,
     bundle: Path,
     detached_local: bool,
+    cluster_token: str | None = None,
 ) -> dict[str, object]:
     if blocked := [f"{c.kind}: {c.blocked}" for c in plan.sidecars if c.blocked]:
         raise RuntimeError("sidecars blocked; nothing was changed: " + "; ".join(blocked))
@@ -584,6 +622,11 @@ def apply_target(
     installs = _stage(ops, plan, stage, bundle)
     _build_release(ops, target, stage, rid)
     drain_code = drain_host(ops, target, f"{target.host_home}/releases/{rid}")
+    token_path = None if plan.host_config is None else plan.host_config.token_path
+    if token_path is not None:
+        if cluster_token is None:
+            raise RuntimeError("target has a peer section but no cluster token was provisioned")
+        write_private(ops, token_path, cluster_token.encode("ascii"))
     user_home = ops.user_home()
     agents = f"{user_home}/Library/LaunchAgents"
     script_path = f"{stage}/cutover.sh"
@@ -619,7 +662,9 @@ def run_cutover(
     detached_local: bool = False,
     ops_factory: Callable[[FleetHostTarget, str | None], Ops] = Ops,
     services: FleetServices | None = None,
+    token_peers: Sequence[FleetHostTarget] = (),
 ) -> dict[str, object]:
+    """`token_peers` are further cluster hosts whose held cluster token must be reused."""
     sha, rid, record = resolve_release(repo, ref)
     bundle: Path | None = None
     if apply:
@@ -636,13 +681,28 @@ def run_cutover(
         )
         bundle = staged.full.path
 
+    planned = {t.name: _planned(t, ops_factory(t, ssh_config), services) for t in targets}
+    token: str | None = None
+    if apply:
+        configs = [(ops, plan.host_config) for ops, plan in planned.values()]
+        for peer in (t for t in token_peers if t.name not in planned):
+            peer_ops = ops_factory(peer, ssh_config)
+            configs.append((peer_ops, _plan_config(peer_ops, peer)))
+        token = _provision_token(configs)
+
     def one(target: FleetHostTarget) -> dict[str, object]:
-        ops = ops_factory(target, ssh_config)
-        plan = plan_target(ops, target, services)
+        ops, plan = planned[target.name]
         row = plan.report()
         if apply and bundle is not None:
             row["apply"] = apply_target(
-                ops, target, plan, sha=sha, rid=rid, bundle=bundle, detached_local=detached_local
+                ops,
+                target,
+                plan,
+                sha=sha,
+                rid=rid,
+                bundle=bundle,
+                detached_local=detached_local,
+                cluster_token=token,
             )
         return row
 
@@ -654,6 +714,24 @@ def run_cutover(
             done = {name: fut.result() for name, fut in futures.items()}
     rows = [done[t.name] if t.name in done else one(t) for t in targets]
     return {"mode": "apply" if apply else "dry-run", "sha": sha, "release_id": rid, "targets": rows}
+
+
+def _planned(
+    target: FleetHostTarget, ops: Ops, services: FleetServices | None
+) -> tuple[Ops, TargetPlan]:
+    return ops, plan_target(ops, target, services)
+
+
+def _provision_token(configs: Iterable[tuple[Ops, HostConfigPlan | None]]) -> str:
+    """The cluster token the targets and the other fleet hosts already hold, or a new one."""
+    return choose_cluster_token(
+        (
+            read_held_token(ops, config.token_path)
+            for ops, config in configs
+            if config is not None and config.token_path is not None
+        ),
+        lambda: secrets.token_urlsafe(32),
+    )
 
 
 class _Args(argparse.Namespace):
@@ -691,6 +769,7 @@ def main(argv: Sequence[str]) -> int:
         ssh_config=args.ssh_config,
         detached_local=args.detached_local,
         services=fleet.services,
+        token_peers=list(hosts.values()),
     )
     print(json.dumps(report, indent=2))
     return 0
