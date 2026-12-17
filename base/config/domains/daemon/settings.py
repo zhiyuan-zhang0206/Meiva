@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from pydantic import Field, field_validator
-from pydantic_core import PydanticCustomError
+from pydantic import Field
 
 from base.config.base import EnvSettings
 from base.config.domains.daemon.personal_dream_fields import PersonalDreamFields
@@ -73,77 +72,6 @@ class DaemonSettings(
             "scope": "cluster-pinned",
         },
     )
-
-    host_agent_cache_size: int = Field(
-        title="Agent runtimes kept warm per host",
-        default=32,
-        alias="MEIVA_HOST_AGENT_CACHE_SIZE",
-        description="Hosted agent-runner: how many agents' prepared runtimes (chat model + this agent's startup housekeeping already done for them) the host keeps warm, evicted least-recently-used. A cold entry costs one model build plus this agent's startup housekeeping on its next wake; an unbounded cache would let a fleet-wide wake burst hold one per local agent forever.",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    host_checkpoint_blob_cache_mb: int = Field(
-        title="Checkpoint immutable blob cache limit (MiB)",
-        default=64,
-        ge=0,
-        alias="MEIVA_HOST_CHECKPOINT_BLOB_CACHE_MB",
-        description="Hosted agent-runner: memory cap in MiB for the per-host LRU cache of immutable checkpoint_blobs rows keyed by (thread_id, checkpoint_ns, channel, version). Default 64 MiB holds ~32 active agents' ~2 MiB message snapshots (matching host_agent_cache_size=32) so warm and post-TTL wakes skip re-downloading unchanged blobs over WAN/Tailscale; set 0 to disable.",
-        json_schema_extra={
-            "help_text": "Set 0 to disable checkpoint blob caching.",
-            "capability": "agent-runner",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    host_agent_idle_ttl_seconds: float = Field(
-        title="Idle native agent runtime retention (seconds)",
-        default=900.0,
-        ge=0,
-        allow_inf_nan=False,
-        alias="MEIVA_HOST_AGENT_IDLE_TTL_SECONDS",
-        description="Hosted agent-runner: idle TTL for a native agent runtime. The 15-minute default lets the host reclaim lightweight chat models on a quiet runner. The shared LRU size cap also applies.",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    host_external_harness_idle_ttl_seconds: float = Field(
-        title="Idle external harness runtime retention (seconds)",
-        default=14400.0,
-        ge=0,
-        allow_inf_nan=False,
-        alias="MEIVA_HOST_EXTERNAL_HARNESS_IDLE_TTL_SECONDS",
-        description="Hosted agent-runner: idle TTL for external harness runtimes. Four hours avoids repeated CLI startup and history replay across normal conversation gaps. The shared LRU size cap and background-work protection still apply.",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    @field_validator(
-        "host_agent_idle_ttl_seconds", "host_external_harness_idle_ttl_seconds", mode="before"
-    )
-    @classmethod
-    def _ttl_seconds_not_bool(cls, value: object) -> object:
-        if isinstance(value, bool):
-            raise PydanticCustomError("float_type", "Runtime cache TTL must be a number of seconds")
-        return value
 
     host_harness_switch_stage_timeout_seconds: float = Field(
         title="Harness switch stage timeout (seconds)",

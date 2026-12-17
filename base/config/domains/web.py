@@ -204,7 +204,7 @@ class WebSettings(EnvSettings):
         title="Web page summary model",
         default="deepseek-flash",
         alias="MEIVA_WEB_FETCH_MODEL",
-        description="Model for `meiva.web.fetch` page-content summarization. Separate from `understand_text_model` so the cheap fetch path does not use the agent's main model.",
+        description="Model for `meiva.web.fetch` page-content summarization. Separate from `meiva.understand`'s text model so the cheap fetch path does not use the agent's main model.",
         json_schema_extra={
             "restart_required": "agent",
             "writable": True,
