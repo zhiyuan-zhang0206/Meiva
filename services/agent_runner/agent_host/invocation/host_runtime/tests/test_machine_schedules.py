@@ -593,7 +593,9 @@ def test_machine_wake_delivers_once_and_holds_unproved_legacy_claim(tmp_path: Pa
             with read_transaction(node_db, timeout_s=2) as conn:
                 assert read_occurrence(conn, OccurrenceKey("13", slot)) is None
             with read_transaction(agent_db, timeout_s=2) as conn:
-                (effect,) = read_inbound_facts(conn, AGENT, after_id=0, limit=5)
+                facts = read_inbound_facts(conn, AGENT, after_id=0, limit=5)
+            # A stop that interrupts the wake turn queues one system restart note beside it.
+            (effect,) = (fact for fact in facts if fact.receipt.principal.value != "system")
             assert effect.content == "synthetic wake"
             assert effect.receipt.principal.value == f"machine-schedule:{_OWNER}"
             assert effect.receipt.inbox_id == 1 and list(work.iterdir()) == []

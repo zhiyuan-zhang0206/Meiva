@@ -85,6 +85,9 @@ def stage_restart_note(conn: Connection, agent: UUID, settled: HostTurnRecord) -
         conn, settled.inbox_id
     ):
         return
+    interrupted_input = sqlite_store.read_inbound_fact(conn, agent, settled.inbox_id)
+    if interrupted_input is None or interrupted_input.receipt.principal == RESTART_NOTE_PRINCIPAL:
+        return
     request = InboundRequest(
         agent=agent,
         routed_generation=settled.generation,
