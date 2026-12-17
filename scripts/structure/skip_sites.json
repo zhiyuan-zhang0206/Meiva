@@ -54,7 +54,7 @@
   "services/desktop/permissions_helper/tests/test_native_observations.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
-  "tests/components/services/test_meiva_root_custody_contract.py": [
+  "tests/components/services/test_helper_child_custody_contract.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
   "tests/harness/test_ci_rerun_workflow.py": [

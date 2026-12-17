@@ -325,7 +325,7 @@ def test_helper_ping_settles_until_cold_start_answers() -> None:
         client.PermissionsHelperError("socket not ready"),
         {},
         {"pong": False},
-        {"pong": True, "root_stop_intent_v1": True, "helper_shutdown_v1": True},
+        {"pong": True, "helper_shutdown_v1": True},
     ]
 
     def ping() -> dict[str, object]:
@@ -388,7 +388,6 @@ def test_unloaded_helper_bootstraps_and_must_answer_ping(
             "pong": True,
             "preflight_screen": True,
             "ax_trusted": True,
-            "root_stop_intent_v1": True,
             "helper_shutdown_v1": True,
         }
     )
@@ -408,9 +407,7 @@ def test_helper_start_clears_shutdown_intent_only_after_native_job_absence(
     from services.desktop.permissions_helper import lifecycle
 
     app, commands, _, env = install_env(tmp_path, loaded=loaded)
-    helper = serve(
-        ScriptedHelper(ping={"pong": True, "root_stop_intent_v1": True, "helper_shutdown_v1": True})
-    )
+    helper = serve(ScriptedHelper(ping={"pong": True, "helper_shutdown_v1": True}))
     marker = env.build.home / "run" / "meiva-root" / "helper-stopped"
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_bytes(b"stopped\n")

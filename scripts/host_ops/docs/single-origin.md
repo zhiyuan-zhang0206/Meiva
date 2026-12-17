@@ -60,14 +60,10 @@ What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
   `retire` phase boots them out and keeps their plists. Retire only after the public hostname
   works through the new ingress. After cutover, `~/.codex/staging` and `~/.meiva/source` are
   archived on every host and removed later.
-- The retired `meiva_cloudflared` plugin's keepalive (formerly started by `meiva_root`) must not run beside the managed sidecar:
-  two connectors on one tunnel split traffic, one of them to the dead httpd route. Stop it before
-  the switch and set `cloudflared_enabled=false` in the cluster config so a `meiva_root` restart
-  cannot bring it back. The same `meiva_root` also still runs a `pty_sessions` daemon that duplicates
-  `io.meiva.host.<node>.sidecar.pty-sessions` and a `meiva_tailscale` daemon; `retire_root` stops the
-  whole root durably (see `docs/conventions/operations/retire-meiva-root.md`), and
-  `tailscale_keeper` replaces the tailscale daemon. Stopping the root is what stops the old
-  cloudflared, so `retire_root --accept-tunnel-gap` and this switch run back to back.
+- The retired `meiva_cloudflared` plugin's keepalive must not run beside the managed sidecar: two
+  connectors on one tunnel split traffic, one of them to the dead httpd route. `meiva_root` (which
+  started it) is retired on every host; stop any leftover `cloudflared` process outside the managed
+  job before the switch.
 - `chat-loopback.*` and `zzyasus-tunnel` (macbook-air ssh port forwards) are node-to-node links.
   The `ui/app` route fallback only chooses which origin a client opens, so it does not cover them;
   whether anything still uses them is a question for their owners, and exit code 255 means the ssh

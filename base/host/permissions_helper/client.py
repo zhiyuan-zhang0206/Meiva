@@ -92,21 +92,6 @@ from .wire import (
     RequestGrantsResult as RequestGrantsResult,
 )
 from .wire import (
-    RootConflictInfo as RootConflictInfo,
-)
-from .wire import (
-    RootExitInfo as RootExitInfo,
-)
-from .wire import (
-    RootSeedConfig as RootSeedConfig,
-)
-from .wire import (
-    RootSeedReport as RootSeedReport,
-)
-from .wire import (
-    RootStatus as RootStatus,
-)
-from .wire import (
     ScreencaptureResult as ScreencaptureResult,
 )
 from .wire import (
@@ -639,26 +624,6 @@ class PermissionsHelperClient(StatefulCalls):
         else:
             result = self.call("signal", pid=pid, sig=sig)
         return result["sent"]
-
-    def seed_root(self, config: RootSeedConfig) -> RootStatus:
-        """Tell the root keeper what meiva-root to launch and keep alive.
-
-        The seed never disrupts a live root it already started — it applies to the
-        next spawn. A run dir already held by another live root leaves the keeper
-        in `conflict`: nothing is spawned, nothing is killed.
-        """
-        result: RootStatus = self.call("root_seed", config=config)
-        return result
-
-    def root_status(self) -> RootStatus:
-        """Report the root keeper's state (works even when no seed is configured)."""
-        result: RootStatus = self.call("root_status")
-        return result
-
-    def stop_root(self) -> RootStatus:
-        """Durably stop the owned root; foreign or unknown custody always refuses."""
-        result: RootStatus = self.call("root_stop")
-        return result
 
     def shutdown_helper(self, run_dir: Path) -> HelperShutdownResult:
         """Close this home's native admission, retain intent, and request exit zero."""

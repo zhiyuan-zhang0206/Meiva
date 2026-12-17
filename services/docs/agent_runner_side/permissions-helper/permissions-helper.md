@@ -36,9 +36,6 @@ path and what a rebuild does to them moved to their own node: [Permissions Helpe
   it runs in ([Permissions Helper — launchd ownership and a fixed signing identity](launchd-and-stable-signing.md)).
 
 
-## Root seeding
-The helper also seeds `meiva-root` (`root_seed` / `root_status` / `root_stop`): [Root seeding — the macOS permission ancestor](root-seeding.md).
-
 ## Key Dependencies
 - [Tool Calls & Code Execution](../../../../agent/graph/docs/tool-calls.md) — skills that drive the desktop call this helper via `base.host.permissions_helper.client`
 - `services/desktop/permissions_helper/__init__.py:converge` — builds+signs+loads the helper; the legacy cluster lifecycle CLI's converge phase, which called it during start and then probed both helper grants, was retired
