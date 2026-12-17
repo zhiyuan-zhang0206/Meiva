@@ -6,7 +6,9 @@ from typing import Final, TypeGuard
 from base.db.sqlite.agent_migration import migrate_host_db_legacy_owner_schema
 from base.host.boundary.untyped import object_sequence
 
-HOST_SCHEMA_VERSION: Final[int] = 12
+from ..registry_store import ensure_registry_schema
+
+HOST_SCHEMA_VERSION: Final[int] = 13
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -502,6 +504,7 @@ def ensure_host_schema(
 ) -> int:
     for statement in _SCHEMA_STATEMENTS:
         _ = conn.execute(statement)
+    ensure_registry_schema(conn)
     ext_pks = _table_pk_columns(conn, "external_agents")
     if ext_pks.get("alias") == 1 or ext_pks.get("uuid") == 0:
         _migrate_external_agents_v5_to_v6(conn)

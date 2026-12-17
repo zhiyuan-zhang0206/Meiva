@@ -50,22 +50,76 @@ PREFLIGHT_SCRIPT: Final[str] = (
 )
 
 
-def read_active_agent_ids(config_path: Path) -> tuple[str, ...] | None:
+# The Agent registry tables belong to host_runtime's `registry_store.py`; this package cannot
+# import host_runtime, and `test_host_registry.py` checks that both read the same Agents.
+_REGISTRY_IMPORTED_SQL: Final[str] = (
+    "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_registry_documents'"
+)
+_REGISTRY_MARKER_SQL: Final[str] = (
+    "SELECT 1 FROM host_registry_documents WHERE name = 'registry_import'"
+)
+_REGISTRY_ACTIVE_SQL: Final[str] = (
+    "SELECT agent_uuid FROM host_agent_registry"
+    " WHERE kind IN ('configured', 'managed') AND status = 'active' ORDER BY position"
+)
+
+
+class AgentRegistryMissingError(RuntimeError):
+    """The home has neither an imported host.db registry nor a legacy host.json roster."""
+
+
+def read_active_agent_ids(home: Path, config_path: Path) -> tuple[str, ...]:
+    """The active local Agents: host.db's registry once imported, else a legacy host.json."""
+    from base.db.sqlite.write import read_transaction
+
+    database = home / "state" / "host.db"
+    if database.is_file():
+        with read_transaction(database, timeout_s=2.0) as conn:
+            if (
+                conn.execute(_REGISTRY_IMPORTED_SQL).fetchone() is not None
+                and conn.execute(_REGISTRY_MARKER_SQL).fetchone() is not None
+            ):
+                rows = object_of(conn.execute(_REGISTRY_ACTIVE_SQL).fetchall)
+                return tuple(_text_column(row) for row in _rows(rows))
+    legacy = _legacy_active_agent_ids(config_path)
+    if legacy is None:
+        raise AgentRegistryMissingError(
+            f"{database} has no Agent registry and {config_path} lists no agents;"
+            " run `host registry import` first"
+        )
+    return legacy
+
+
+def _rows(rows: object) -> list[object]:
+    if not is_object_list(rows):
+        raise TypeError("host_agent_registry returned no row list")
+    return rows
+
+
+def _text_column(row: object) -> str:
+    if isinstance(row, tuple) and row and isinstance(row[0], str):
+        return row[0]
+    raise TypeError(f"host_agent_registry returned an invalid agent_uuid row: {row!r}")
+
+
+def _legacy_active_agent_ids(config_path: Path) -> tuple[str, ...] | None:
     if not config_path.is_file():
         return None
-    try:
-        doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        _log.warning("Unable to inspect %s for active agents: %s", config_path, exc)
-        return None
+    doc = object_of(json.loads, config_path.read_text(encoding="utf-8"))
     if not is_object_dict(doc):
-        return None
+        raise ValueError(f"{config_path} is not a JSON object")
     raw_agents = doc.get("agents")
-    if not is_object_list(raw_agents):
+    if raw_agents is None:
         return None
+    if not is_object_list(raw_agents):
+        raise ValueError(f"{config_path} agents is not a list")
     ids: list[str] = []
     for entry in raw_agents:
-        if is_object_dict(entry) and entry.get("activate", True):
+        if (
+            is_object_dict(entry)
+            and entry.get("activate", True)
+            and not entry.get("directory_only", False)
+        ):
             agent_id = entry.get("agent")
             if isinstance(agent_id, str) and agent_id:
                 ids.append(agent_id)
@@ -76,12 +130,9 @@ def active_agent_dbs(home: Path, config_path: Path) -> list[Path]:
     agents_dir = home / "state" / "agents"
     if not agents_dir.is_dir():
         return []
-    active_ids = read_active_agent_ids(config_path)
-    if active_ids is None:
-        return sorted(agents_dir.glob("*/agent.db"))
     return sorted(
         candidate
-        for agent_id in active_ids
+        for agent_id in read_active_agent_ids(home, config_path)
         if (candidate := agents_dir / agent_id / "agent.db").is_file()
     )
 

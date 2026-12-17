@@ -34,9 +34,11 @@ from services.agent_runner.host_deploy import default_run_subprocess, reap_stale
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ..provider.host_turn import HOST_HARNESS_ENV_KEYS
 from .config import NodeConfig, read_config, read_local_token, require_directory, validate_http_url
+from .host_registry import HostRegistry
 from .peer.peer_worker import digest_local_token
 from .process import HostProcess, serve_host
 from .provider_settings import linked_file_policy
+from .registry_import import import_legacy_registry
 from .schedules import ScheduleLaunch
 
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
@@ -349,6 +351,17 @@ def main() -> None:
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = take_instance_lock(home)
     try:
+        imported = import_legacy_registry(
+            HostRegistry(home, darwin=sys.platform == "darwin", now=clock.now), args.config
+        )
+        if imported.imported:
+            logging.getLogger(__name__).info("Imported the host.json Agent registry: %s", imported)
+            config = apply_external_runtime_overrides(
+                read_config(args.config, home=home),
+                issuer_url=args.external_mcp_issuer_url,
+                allow_fake_ip_webhooks=args.external_mcp_allow_fake_ip_webhooks,
+                environ=os.environ,
+            )
         image = LoadedCommit.capture()
         _reap_stale_deploys(home=home, user_home=user_home, node=config.node, uid=os.geteuid())
         token_digest = digest_local_token(read_local_token(config.local_token_file, home=home))

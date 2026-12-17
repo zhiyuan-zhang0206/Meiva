@@ -1,14 +1,17 @@
-exports = ["__main__.py", "birth.py", "config.py", "host_db"]
+exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_registry.py", "registry_import.py"]
 
 [uses]
-"__main__.py" = ["config.py", "native.py", "peer", "process.py", "provider_settings.py", "schedules.py"]
-"birth.py" = ["config.py", "provider_settings.py", "provision.py"]
-"host_db" = ["peer"]
+"__main__.py" = ["config.py", "host_registry.py", "native.py", "peer", "process.py", "provider_settings.py", "registry_import.py", "schedules.py"]
+"birth.py" = ["config.py", "host_registry.py", "provider_settings.py", "provision.py", "registry_import.py"]
+"config.py" = ["registry_store.py"]
+"host_registry.py" = ["config.py", "host_db", "registry_store.py"]
+"registry_import.py" = ["config.py", "host_registry.py", "registry_store.py"]
+"host_db" = ["peer", "registry_store.py"]
 "native.py" = ["config.py", "interactions", "host_sdk.py"]
 "host_sdk.py" = ["birth.py", "interactions", "machine_schedules.py", "peer"]
 "host_sdk_socket.py" = ["host_sdk.py"]
 "peer" = ["config.py"]
-"process.py" = ["interactions", "birth.py", "config.py", "host_sdk.py", "host_sdk_socket.py", "peer", "provider_settings.py", "provision.py", "quiesce.py", "routes.py", "schedules.py"]
+"process.py" = ["interactions", "birth.py", "config.py", "host_registry.py", "host_sdk.py", "host_sdk_socket.py", "peer", "provider_settings.py", "provision.py", "quiesce.py", "routes.py", "schedules.py"]
 "provider_settings.py" = ["config.py", "peer"]
 "provision.py" = ["config.py", "history.py", "resume.py"]
 "resume.py" = ["config.py", "history.py", "provider_settings.py"]
@@ -17,7 +20,7 @@ exports = ["__main__.py", "birth.py", "config.py", "host_db"]
 "history_references.py" = ["config.py"]
 "routes.py" = ["config.py", "history.py", "interactions", "peer"]
 "schedules.py" = ["config.py", "machine_schedules.py", "host_sdk.py", "peer"]
-"tests" = ["__init__.py", "__main__.py", "birth.py", "config.py", "host_db", "interactions", "host_sdk.py", "host_sdk_socket.py", "peer", "provider_settings.py", "provision.py", "quiesce.py", "routes.py"]
+"tests" = ["__init__.py", "__main__.py", "birth.py", "config.py", "host_db", "host_registry.py", "registry_import.py", "registry_store.py", "interactions", "host_sdk.py", "host_sdk_socket.py", "peer", "provider_settings.py", "provision.py", "quiesce.py", "routes.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -25,4 +28,5 @@ exports = ["__main__.py", "birth.py", "config.py", "host_db"]
 [roots]
 "__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid", "platform", "random"], why = "standalone host-local host entry captures launch flags, provider delivery, installed service home, interpreter, host clock and runtime randomness" }
 "native.py" = { kinds = ["settings"], why = "standalone Native composition builds graph and model configuration from the explicit node home and process settings" }
-"birth.py" = { kinds = ["argv", "clock", "pid", "random"], why = "offline Agent birth command captures flags and its effective user for enrolled key custody, and mints the UUID with its UTC clock and cryptographic randomness" }
+"registry_import.py" = { kinds = ["argv", "clock", "platform"], why = "offline registry import, shrink and export command captures flags, its UTC clock for backup names and the platform for fsync semantics" }
+"birth.py" = { kinds = ["argv", "clock", "pid", "platform", "random"], why = "offline Agent birth command captures flags and its effective user for enrolled key custody, the platform for fsync semantics, and mints the UUID with its UTC clock and cryptographic randomness" }

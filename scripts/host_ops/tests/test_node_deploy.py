@@ -13,6 +13,9 @@ from pydantic import TypeAdapter
 from scripts.host_ops.host_deploy.node_deploy import NodeDeployer
 from scripts.host_ops.host_deploy.node_entry import build_entry_env, resolve_entry_target
 
+# A legacy host.json roster: the deployer reads the active Agents from it before the import.
+_NODE_JSON = '{"node":"mini","agents":[{"agent":"0190a000-0000-7000-8000-000000000001"}]}'
+
 _OBJ = TypeAdapter(dict[str, object])
 
 
@@ -100,7 +103,7 @@ def test_stage_preflight_pass_and_fail_closed(tmp_path: Path) -> None:
     user_home.mkdir()
     home.mkdir()
     config = home / "node.json"
-    _ = config.write_text('{"node":"mini"}', encoding="utf-8")
+    _ = config.write_text(_NODE_JSON, encoding="utf-8")
     src = _make_source(tmp_path, "repo")
     calls: list[list[str]] = []
 
@@ -149,7 +152,7 @@ def test_activate_drains_backs_up_flips_and_auto_rollbacks(tmp_path: Path) -> No
     user_home.mkdir()
     home.mkdir()
     config = home / "node.json"
-    _ = config.write_text('{"node":"mini"}', encoding="utf-8")
+    _ = config.write_text(_NODE_JSON, encoding="utf-8")
     _seed_sqlite_databases(home)
     agent_db = home / "state" / "agents" / "0190a000-0000-7000-8000-000000000001" / "agent.db"
 
@@ -245,7 +248,7 @@ def test_activate_detached_and_manual_rollback(tmp_path: Path) -> None:
     user_home.mkdir()
     home.mkdir()
     config = home / "node.json"
-    _ = config.write_text('{"node":"mini"}', encoding="utf-8")
+    _ = config.write_text(_NODE_JSON, encoding="utf-8")
 
     src1 = _make_source(tmp_path, "repo-v1")
     src2 = _make_source(tmp_path, "repo-v2")
@@ -333,7 +336,7 @@ def test_node_deploy_graceful_restart_on_activate_and_rollback(tmp_path: Path) -
     user_home.mkdir()
     home.mkdir()
     config = home / "node.json"
-    _ = config.write_text('{"node":"mini"}', encoding="utf-8")
+    _ = config.write_text(_NODE_JSON, encoding="utf-8")
 
     src1 = _make_source(tmp_path, "repo-v1")
     src2 = _make_source(tmp_path, "repo-v2")
@@ -394,7 +397,7 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
     user_home.mkdir()
     home.mkdir()
     config = home / "node.json"
-    _ = config.write_text('{"node":"mini"}', encoding="utf-8")
+    _ = config.write_text(_NODE_JSON, encoding="utf-8")
 
     def noop_run(
         _args: Sequence[str], _env: dict[str, str] | None = None, *, cwd: Path | None = None

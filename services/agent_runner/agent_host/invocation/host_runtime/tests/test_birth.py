@@ -47,8 +47,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NativeConfig,
     NodeConfig,
     PeerConfig,
+    RouteConfig,
     read_config,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.host_registry import route_row
 from services.agent_runner.agent_host.invocation.host_runtime.provider_settings import (
     build_local_birth_profiles,
     harness_config,
@@ -58,9 +60,14 @@ from services.agent_runner.agent_host.invocation.host_runtime.provider_settings 
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     provision,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
+    RegistryConflictError,
+    upsert_rows,
+)
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
-from .birth_fixture import birth_fixture, birth_writer
+from .birth_fixture import birth_fixture, birth_writer, fixture_registry
+from .registry_fixture import placement
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 
@@ -253,13 +260,16 @@ def test_local_birth_profiles_build_from_executables_and_workspace_root(
     if failure is not None:
         with pytest.raises(ValueError, match=failure):
             _ = prepare_managed_birth(
-                configured, home=request.home, uid=os.geteuid(), user_home=tmp_path
+                configured,
+                registry=fixture_registry(request.home),
+                uid=os.geteuid(),
+                user_home=tmp_path,
             )
         assert not (request.home / "state" / "managed-chat-births.json").exists()
         return
 
     state = prepare_managed_birth(
-        configured, home=request.home, uid=os.geteuid(), user_home=tmp_path
+        configured, registry=fixture_registry(request.home), uid=os.geteuid(), user_home=tmp_path
     )
     assert state is not None
     expected_profiles = build_local_birth_profiles(
@@ -293,11 +303,18 @@ def test_birth_reuses_only_the_configured_external_peer_key(tmp_path: Path, enro
     operation = replace(request, key_file=key)
     if not enrolled:
         with pytest.raises(ValueError, match="within the explicit home"):
-            _ = configure_birth(operation, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
+            _ = configure_birth(
+                operation,
+                allocate_agent=lambda: _BIRTH_AGENT,
+                registry=fixture_registry(request.home),
+            )
         assert not (request.home / "state" / "births").exists()
         return
     first = configure_birth(
-        operation, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit, owner_uid=os.geteuid()
+        operation,
+        allocate_agent=lambda: _BIRTH_AGENT,
+        registry=fixture_registry(request.home),
+        owner_uid=os.geteuid(),
     )
     assert first.route.agent == _BIRTH_AGENT
     link = first.route.chain()[0]
@@ -318,7 +335,7 @@ def test_native_model_credentials_require_an_explicit_source(tmp_path: Path) -> 
     assert managed.key_file is None
 
 
-def test_birth_reuses_reserved_identity_and_workspace_after_failed_config_write(
+def test_birth_reuses_reserved_identity_and_workspace_after_failed_registry_write(
     tmp_path: Path,
 ) -> None:
     request, old_agent = birth_fixture(tmp_path)
@@ -328,17 +345,19 @@ def test_birth_reuses_reserved_identity_and_workspace_after_failed_config_write(
         allocated.append(_BIRTH_AGENT)
         return _BIRTH_AGENT
 
-    def fail_config(path: Path, body: str) -> None:
-        if path == request.config:
-            raise OSError("simulate unavailable config replacement")
-        _commit(path, body)
-
-    with pytest.raises(OSError, match="unavailable config replacement"):
-        _ = configure_birth(request, allocate_agent=allocate, write_json=fail_config)
+    registry = fixture_registry(request.home)
+    config_before = request.config.read_bytes()
+    blocker = route_row(RouteConfig(agent=_BIRTH_AGENT, placement=placement(_BIRTH_AGENT, "air")))
+    with registry.write() as conn:
+        _ = upsert_rows(conn, (blocker,), recorded_at="2026-12-17T00:00:00+00:00")
+    with pytest.raises(RegistryConflictError, match="registered as a remote route"):
+        _ = configure_birth(request, allocate_agent=allocate, registry=registry)
     assert read_config(request.config, home=request.home).agents == [old_agent]
     prepared = set(request.workspace_root.iterdir()) - {old_agent.workspace}
     assert len(prepared) == 1
-    result = configure_birth(request, allocate_agent=allocate, write_json=_commit)
+    with registry.write() as conn:
+        _ = conn.execute("DELETE FROM host_agent_registry WHERE agent_uuid = ?", (blocker.agent,))
+    result = configure_birth(request, allocate_agent=allocate, registry=registry)
     assert result.workspace in prepared
     assert result.workspace != old_agent.workspace
     assert result.route.agent == _BIRTH_AGENT
@@ -349,14 +368,18 @@ def test_birth_reuses_reserved_identity_and_workspace_after_failed_config_write(
     assert config.agents[0] == old_agent
     assert len(config.agents) == 2
     assert config.routes == []
-    assert configure_birth(request, allocate_agent=allocate, write_json=_commit) == result
+    assert configure_birth(request, allocate_agent=allocate, registry=registry) == result
     assert allocated == [_BIRTH_AGENT]
     assert set(request.workspace_root.iterdir()) == {*prepared, old_agent.workspace}
+    assert request.config.read_bytes() == config_before
+    assert not (request.home / "state" / "births").exists()
 
 
 def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> None:
     request, old_agent = birth_fixture(tmp_path)
-    result = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
+    result = configure_birth(
+        request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
+    )
     config = read_config(request.config, home=request.home)
     writes = birth_writer(request, config)
     active = provision(writes, config, home=request.home, user_home=request.home).local_agents
@@ -381,34 +404,40 @@ def test_birth_rejects_other_enrolled_key_and_replaced_workspace(tmp_path: Path)
         _ = configure_birth(
             replace(request, key_file=other_key),
             allocate_agent=lambda: _BIRTH_AGENT,
-            write_json=_commit,
+            registry=fixture_registry(request.home),
         )
     assert not (request.home / "state" / "births").exists()
 
-    result = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
+    result = configure_birth(
+        request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
+    )
     _ = result.workspace.rename(request.workspace_root / "displaced")
     result.workspace.mkdir()
     config_before = request.config.read_bytes()
     with pytest.raises(ValueError, match="workspace was replaced"):
-        _ = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
+        _ = configure_birth(
+            request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
+        )
     assert request.config.read_bytes() == config_before
 
 
 def test_birth_does_not_reuse_key_for_different_config_or_stale_membership(tmp_path: Path) -> None:
     request, _ = birth_fixture(tmp_path)
-    _ = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
+    _ = configure_birth(
+        request, allocate_agent=lambda: _BIRTH_AGENT, registry=fixture_registry(request.home)
+    )
     with pytest.raises(ValueError, match="operation key already identifies a different creation"):
         _ = configure_birth(
             replace(request, model="different"),
             allocate_agent=lambda: _BIRTH_AGENT,
-            write_json=_commit,
+            registry=fixture_registry(request.home),
         )
 
     genesis = signed_membership()
     trust = verify_document(genesis)
     head = signed_membership(version=2, previous=trust.revision)
     log = MembershipLog(CLUSTER, trust.operator_key, trust.revision.digest)
-    with write_transaction(request.home / "state" / "node.db", darwin=False, timeout_s=2) as conn:
+    with write_transaction(request.home / "state" / "host.db", darwin=False, timeout_s=2) as conn:
         log.create_schema(conn)
         log.append(conn, genesis)
         log.append(conn, head)
@@ -416,7 +445,7 @@ def test_birth_does_not_reuse_key_for_different_config_or_stale_membership(tmp_p
         _ = configure_birth(
             replace(request, operation_key=OperationKey("stale")),
             allocate_agent=lambda: _BIRTH_AGENT,
-            write_json=_commit,
+            registry=fixture_registry(request.home),
         )
 
     preferred_root = tmp_path / "host-preferred"
@@ -438,7 +467,7 @@ def test_birth_does_not_reuse_key_for_different_config_or_stale_membership(tmp_p
         _ = configure_birth(
             replace(preferred_req, operation_key=OperationKey("stale-host-db")),
             allocate_agent=lambda: _BIRTH_AGENT,
-            write_json=_commit,
+            registry=fixture_registry(preferred_req.home),
         )
 
 
@@ -447,7 +476,11 @@ def test_birth_requires_daemon_instance_lock(tmp_path: Path) -> None:
     lock = HeldInstanceLock(request.home)
     try:
         with pytest.raises(AlreadyRunningError):
-            _ = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, write_json=_commit)
+            _ = configure_birth(
+                request,
+                allocate_agent=lambda: _BIRTH_AGENT,
+                registry=fixture_registry(request.home),
+            )
     finally:
         lock.close()
 
