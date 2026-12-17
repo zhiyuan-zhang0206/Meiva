@@ -19,6 +19,7 @@ from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter, Validatio
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.runtime_event import LegacyAgentAlias
 from base.host.boundary.options import options
+from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.net.auth import bearer_header
 from base.paths.home import home_from_env
 
@@ -289,8 +290,8 @@ def readable_host_config(path: Path) -> Path:
 
 
 class _HostConfig(BaseModel):
-    port: int = Field(gt=0, le=65535)
-    local_token_file: Path
+    port: int = Field(default=DEFAULT_HOST_PORT, gt=0, le=65535)
+    local_token_file: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -311,8 +312,10 @@ def _post_host_local(
     payload: dict[str, object],
 ) -> int:
     try:
-        host = _HostConfig.model_validate_json(readable_host_config(host_config).read_bytes())
-        config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=host.local_token_file)
+        config_path = readable_host_config(host_config)
+        host = _HostConfig.model_validate_json(config_path.read_bytes())
+        token_file = host.local_token_file or default_local_token_file(config_path.parent)
+        config = _Config(url=f"http://127.0.0.1:{host.port}", token_file=token_file)
         with _open_client(config) as client:
             response = client.post(path, json=payload)
         if response.is_error:

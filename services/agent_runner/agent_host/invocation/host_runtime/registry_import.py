@@ -1,46 +1,35 @@
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-registry.md
-"""Move the legacy `host.json` Agent registry into host.db, and back for a rollback.
+"""Import the legacy `host.json` Agent registry into host.db.
 
 `import` runs at every Agent Host start. It is idempotent: while the legacy files are unchanged it
 only compares a digest. It upserts the configured Agents and routes of a full `host.json`, the
 managed children of `state/managed-chat-births.json` and the reservations of `state/births/`,
 replaces the signed registry documents, then rebuilds the configuration from host.db inside the
-same transaction and commits only if it equals the legacy view. It never rewrites a file.
-
-`shrink` backs up the legacy files, then rewrites `host.json` to its node bootstrap and retires the
-managed-births file and the reservation directory. `export` renders all three back from host.db,
-so a release that predates the registry can start on this home again.
+same transaction and commits only if it equals the legacy view. It never writes a file: the
+running host only reads `host.json`. `host_json_ops.py` holds the operator writes.
 """
 
 from __future__ import annotations
 
-import argparse
 import hashlib
-import shutil
 import stat
-import sys
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Final
 
 from pydantic import TypeAdapter
 
-from base.host.atomic_io import write_text_atomic
 from base.host.boundary.untyped import object_mapping
 
 from .config import (
     AgentConfig,
     NodeConfig,
-    compose_node_json,
-    is_full_host_json,
-    node_bootstrap,
-    read_config,
+    config_from_host_json,
     read_host_json,
-    require_directory,
 )
+from .host_json import is_full_host_json
 from .host_registry import (
     BirthReservation,
     HostRegistry,
@@ -55,7 +44,6 @@ from .registry_store import (
     mark_imported,
     read_registry,
     read_reservation,
-    read_reservations,
     replace_documents,
     upsert_rows,
     write_reservation,
@@ -77,14 +65,7 @@ class RegistryImport:
 
 
 @dataclass(frozen=True, slots=True)
-class RegistryShrink:
-    backup_dir: str | None
-    bytes_before: int
-    bytes_after: int
-
-
-@dataclass(frozen=True, slots=True)
-class _LegacySources:
+class LegacySources:
     raw: bytes
     managed: bytes | None
     journals: tuple[tuple[str, bytes], ...]
@@ -109,12 +90,17 @@ def births_dir(home: Path) -> Path:
 
 
 def import_legacy_registry(registry: HostRegistry, config_path: Path) -> RegistryImport:
-    sources = _read_sources(registry.home, config_path)
+    sources = read_legacy_sources(registry.home, config_path)
     digest = sources.digest()
     with registry.write() as conn:
         if import_marker(conn) == digest:
             return RegistryImport(digest, imported=False)
-    legacy = NodeConfig.model_validate_json(sources.raw) if is_full_host_json(sources.raw) else None
+    home = registry.home
+    legacy = (
+        config_from_host_json(sources.raw, None, home=home)
+        if is_full_host_json(sources.raw)
+        else None
+    )
     children = _managed_children(sources.managed, legacy)
     reservations = {
         receipt: BirthReservation.model_validate_json(body) for receipt, body in sources.journals
@@ -136,7 +122,7 @@ def import_legacy_registry(registry: HostRegistry, config_path: Path) -> Registr
         for receipt, reservation in reservations.items():
             _merge_reservation(conn, receipt, reservation, recorded_at)
         mark_imported(conn, digest, recorded_at=recorded_at)
-        _verify(conn, sources.raw, legacy, children, reservations)
+        _verify(conn, sources.raw, legacy, children, reservations, home=home)
     return RegistryImport(
         digest,
         imported=True,
@@ -148,62 +134,7 @@ def import_legacy_registry(registry: HostRegistry, config_path: Path) -> Registr
     )
 
 
-def shrink_host_json(registry: HostRegistry, config_path: Path) -> RegistryShrink:
-    """Rewrite `host.json` to its bootstrap after a verified import; keep the legacy files."""
-    home = registry.home
-    _ = import_legacy_registry(registry, config_path)
-    sources = _read_sources(home, config_path)
-    before = read_config(config_path, home=home)
-    if not sources.legacy():
-        return RegistryShrink(None, len(sources.raw), len(sources.raw))
-    backup = _backup(home, config_path, registry.recorded_at())
-    body = _to_json(node_bootstrap(sources.raw))
-    _write_private(config_path, body)
-    try:
-        after = read_config(config_path, home=home)
-    except Exception:
-        _ = shutil.copy2(backup / config_path.name, config_path)
-        raise
-    if after != before:
-        _ = shutil.copy2(backup / config_path.name, config_path)
-        raise RegistryConflictError("the node bootstrap does not reproduce the configuration")
-    managed = managed_birth_scope(home)
-    managed.unlink(missing_ok=True)
-    if births_dir(home).is_dir():
-        shutil.rmtree(births_dir(home))
-    with registry.write() as conn:
-        mark_imported(
-            conn, _read_sources(home, config_path).digest(), recorded_at=registry.recorded_at()
-        )
-    return RegistryShrink(str(backup), len(sources.raw), len(body.encode()))
-
-
-def export_legacy_registry(registry: HostRegistry, config_path: Path) -> Path:
-    """Render the full legacy `host.json`, managed-births file and reservations from host.db."""
-    home = registry.home
-    config = read_config(config_path, home=home)
-    backup = _backup(home, config_path, registry.recorded_at())
-    children = registry.managed_children()
-    with registry.write() as conn:
-        reservations = read_reservations(conn)
-    _write_private(config_path, config.model_dump_json(indent=2, exclude_unset=True) + "\n")
-    if children:
-        combined = config.model_copy(update={"agents": [*config.agents, *children]})
-        _write_private(
-            managed_birth_scope(home), combined.model_dump_json(indent=2, exclude_unset=True) + "\n"
-        )
-    if reservations:
-        births_dir(home).mkdir(mode=0o700, parents=True, exist_ok=True)
-    for receipt, body in sorted(reservations.items()):
-        _write_private(births_dir(home) / f"{receipt}.json", body)
-    with registry.write() as conn:
-        mark_imported(
-            conn, _read_sources(home, config_path).digest(), recorded_at=registry.recorded_at()
-        )
-    return backup
-
-
-def _read_sources(home: Path, config_path: Path) -> _LegacySources:
+def read_legacy_sources(home: Path, config_path: Path) -> LegacySources:
     raw = read_host_json(config_path, home=home)
     managed_path = managed_birth_scope(home)
     managed = managed_path.read_bytes() if managed_path.is_file() else None
@@ -220,7 +151,7 @@ def _read_sources(home: Path, config_path: Path) -> _LegacySources:
             ):
                 raise ValueError(f"unexpected entry in the birth reservations: {path.name}")
             journals.append((receipt, path.read_bytes()))
-    return _LegacySources(raw, managed, tuple(journals))
+    return LegacySources(raw, managed, tuple(journals))
 
 
 def _managed_children(managed: bytes | None, legacy: NodeConfig | None) -> tuple[AgentConfig, ...]:
@@ -264,11 +195,13 @@ def _verify(
     legacy: NodeConfig | None,
     children: Sequence[AgentConfig],
     reservations: dict[str, BirthReservation],
+    *,
+    home: Path,
 ) -> None:
     stored = read_registry(conn)
     if stored is None:
         raise RegistryConflictError("the registry import left no marker")
-    rebuilt = NodeConfig.model_validate_json(compose_node_json(node_bootstrap(raw), stored))
+    rebuilt = config_from_host_json(raw, stored, home=home)
     managed = {
         entry.agent: entry
         for entry in (AgentConfig.model_validate_json(body) for body in stored.entries["managed"])
@@ -295,64 +228,6 @@ def _verify(
         raise RegistryConflictError("host.db does not reproduce the legacy Agent registry")
 
 
-def _backup(home: Path, config_path: Path, stamp: str) -> Path:
-    safe = "".join(char if char.isalnum() else "-" for char in stamp)
-    root = home / "state" / "backups"
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    backup = root / f"registry-{safe}"
-    attempt = 1
-    while True:
-        try:
-            backup.mkdir(mode=0o700)
-            break
-        except FileExistsError:
-            attempt += 1
-            backup = root / f"registry-{safe}-{attempt}"
-    _ = shutil.copy2(config_path, backup / config_path.name)
-    managed = managed_birth_scope(home)
-    if managed.is_file():
-        _ = shutil.copy2(managed, backup / managed.name)
-    if births_dir(home).is_dir():
-        _ = shutil.copytree(births_dir(home), backup / "births")
-    return backup
-
-
 def _to_json(value: object, *, indent: int | None = 2) -> str:
     body = _DOCUMENT_BODY.dump_json(value, indent=indent).decode()
     return body + "\n" if indent is not None else body
-
-
-def _write_private(path: Path, body: str) -> None:
-    write_text_atomic(path, body, encoding="utf-8", mode=0o600, sync_parent=True)
-
-
-class _Arguments(argparse.Namespace):
-    action: str
-    home: Path
-    config: Path | None
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Import, shrink or export the host.json Agent registry held in host.db."
-    )
-    _ = parser.add_argument("action", choices=("import", "shrink", "export"))
-    _ = parser.add_argument("--home", type=Path, required=True)
-    _ = parser.add_argument("--config", type=Path, default=None)
-    args = _Arguments()
-    _ = parser.parse_args(argv, namespace=args)
-    home = require_directory(args.home)
-    config_path = home / "host.json" if args.config is None else args.config
-    registry = HostRegistry(home, darwin=sys.platform == "darwin", now=lambda: datetime.now(UTC))
-    if args.action == "import":
-        result: object = asdict(import_legacy_registry(registry, config_path))
-    elif args.action == "shrink":
-        result = asdict(shrink_host_json(registry, config_path))
-    else:
-        result = {"backup_dir": str(export_legacy_registry(registry, config_path))}
-    _ = sys.stdout.write(_to_json(result))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

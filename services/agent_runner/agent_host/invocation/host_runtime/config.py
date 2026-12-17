@@ -34,6 +34,7 @@ from base.lm.effort import EFFORT_VOCAB
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 from services.agent_runner.host_deploy import LocalDeployConfig
 
+from .host_json import host_json_document, node_bootstrap
 from .registry_store import (
     REGISTRY_FIELDS,
     StoredRegistry,
@@ -51,7 +52,6 @@ _PROTECTED_STATE = frozenset({"run", "state"})
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{32,256}")
 _SDK_PATH = r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$"
 _SCHEDULE_SECRET_ENV = TypeAdapter(dict[str, str])
-_JSON_OBJECT = TypeAdapter(dict[str, object])
 
 
 def validate_http_url(value: str | None) -> str | None:
@@ -570,26 +570,21 @@ def read_config(path: Path, *, home: Path) -> NodeConfig:
     After the import, registry fields still present in `host.json` are import input only.
     """
     raw = read_host_json(path, home=home)
-    stored = read_stored_registry(registry_database(home))
+    return config_from_host_json(raw, read_stored_registry(registry_database(home)), home=home)
+
+
+def config_from_host_json(raw: bytes, stored: StoredRegistry | None, *, home: Path) -> NodeConfig:
+    document = host_json_document(raw, home=home)
     if stored is None:
-        if not is_full_host_json(raw):
+        if "agents" not in document:
             raise ValueError("host.json is a node bootstrap but host.db has no Agent registry")
-        return NodeConfig.model_validate_json(raw)
-    return NodeConfig.model_validate_json(compose_node_json(node_bootstrap(raw), stored))
+        return NodeConfig.model_validate_json(json.dumps(document))
+    return NodeConfig.model_validate_json(compose_node_json(node_bootstrap(document), stored))
 
 
 def read_host_json(path: Path, *, home: Path) -> bytes:
+    """The raw `host.json`. The running host only reads it; see `host_json_ops.py` for writes."""
     return _file_in_home(path, home).read_bytes()
-
-
-def node_bootstrap(raw: bytes) -> dict[str, object]:
-    """The `host.json` fields that stay in the file once the registry lives in host.db."""
-    document = _json_object(raw)
-    return {key: value for key, value in document.items() if key not in REGISTRY_FIELDS}
-
-
-def is_full_host_json(raw: bytes) -> bool:
-    return "agents" in _json_object(raw)
 
 
 def compose_node_json(bootstrap: dict[str, object], stored: StoredRegistry) -> str:
@@ -602,11 +597,6 @@ def compose_node_json(bootstrap: dict[str, object], stored: StoredRegistry) -> s
     ]
     head = json.dumps(bootstrap)[1:-1]
     return "{" + ",".join(part for part in (head, *parts) if part) + "}"
-
-
-def _json_object(raw: bytes) -> dict[str, object]:
-    document = _JSON_OBJECT.validate_json(raw)
-    return dict(document)
 
 
 def read_local_token(path: Path, *, home: Path) -> str:

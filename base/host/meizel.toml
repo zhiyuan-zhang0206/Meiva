@@ -1,4 +1,4 @@
-exports = ["atomic_io.py", "boundary", "converge", "db_authority", "env", "exit_codes.py", "git", "net", "permissions_helper", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system", "tests", "tool_pins.py"]
+exports = ["atomic_io.py", "boundary", "converge", "db_authority", "env", "exit_codes.py", "git", "host_bootstrap.py", "net", "permissions_helper", "private_storage.py", "proc.py", "remote_hosts", "resource", "runtime_interpreter.py", "system", "tests", "tool_pins.py"]
 
 [uses]
 "converge" = ["boundary", "system"]
@@ -18,5 +18,6 @@ exports = ["atomic_io.py", "boundary", "converge", "db_authority", "env", "exit_
 "runtime_interpreter.py" = { kinds = ["argv", "pid"], why = "loaded_runtime() and admit_loaded_source() inspect the running interpreter's own binary (sys.executable), environment prefix (sys.prefix) and launch flags (sys.flags) to verify that the imported modules belong to one canonical installation of the checkout; a caller handing those facts in would decide that verification by assertion instead of reading the running interpreter" }
 
 [purity]
+"host_bootstrap.py" = "strict"
 "__init__.py" = "strict"
 "exit_codes.py" = "strict"
