@@ -1,11 +1,4 @@
-import type {
-  MarkUserMessagesSeen,
-  PublicationReadCommand,
-  PublicationReadOutcome,
-  SuggestionFeedback,
-  UserMessageFeed,
-  UserMessagesSeen,
-} from "../../contracts/types";
+import type { SuggestionFeedback } from "../../contracts/types";
 import type { HarnessAvailability } from "../../contracts/models";
 import type {
   AgentMachineRow,
@@ -226,17 +219,8 @@ export function createControlApi(http: Http) {
       return f(settingPath(key), putJson({ value })).then(ok<UserSettingRow>);
     },
 
-    getUserMessages: (agent: number | string, signal?: AbortSignal, pending = false): Promise<UserMessageFeed> =>
-      f(`/api/agents/${agent}/user-messages?pending=${pending}&newest=true&limit=100`, { signal }).then(ok<UserMessageFeed>),
-
     recordSuggestionFeedback: (agentId: number, body: SuggestionFeedback, key: string): Promise<{ saved: boolean }> =>
       f(`/api/agents/${agentId}/reply-suggestion/feedback`, keyedJson(body, key)).then(ok<{ saved: boolean }>),
-
-    markUserMessagesSeen: (agentId: number, body: MarkUserMessagesSeen, key: string): Promise<UserMessagesSeen> =>
-      f(`/api/keyed/v1/agents/${agentId}/user-messages/seen`, keyedJson(body, key)).then(ok<UserMessagesSeen>),
-
-    writePublicationReadState: (agentUuid: string, body: PublicationReadCommand, key: string): Promise<PublicationReadOutcome> =>
-      f(`/api/keyed/v1/agents/${agentUuid}/user-messages/read-state`, keyedJson(body, key)).then(ok<PublicationReadOutcome>),
 
     // meiva:note
     // One submission settles every open question of the agent. A 409 is not an error: the open set

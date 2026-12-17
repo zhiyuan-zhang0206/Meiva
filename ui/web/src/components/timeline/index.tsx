@@ -12,7 +12,7 @@ import type { CompactTransitionBuffer } from "@/lib/layout/compact-transition";
 import { BAR_CLEAR_TOP_PADDING_CLASS, FLEX_1, MIN_H_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { cn } from "@/lib/format/utils";
 
-import { defaultMarkdownChunk, mayBeMarkdownMetadata, useMarkdownMetadataClassifier } from "@/components/content/chat-markdown/markdown-source";
+import { mayBeMarkdownMetadata, useMarkdownMetadataClassifier } from "@/components/content/chat-markdown/markdown-source";
 import { ConnectionNotice } from "@/components/notifications/connection-notice";
 import { QuoteNavigation, QuoteSelection, QuoteTarget } from "./view/quote/quote";
 import { TimelineGroupList, useTimelineGroupWindow } from "./view/group-list";
@@ -24,8 +24,6 @@ import { useTimelineExpansion } from "./view/use-timeline-expansion";
 import { useStickyThresholds } from "./model/sticky-thresholds";
 import { findRowNode, READING_TOP_PX, readTurnAnchor, TAIL, type RowRef, type ViewAnchor } from "./anchor/dom";
 import { rankOf } from "./anchor/rows";
-import { readMemoryPlace } from "./anchor/saved";
-import { isQuietTailReturn } from "./anchor/unread";
 import { usePlacement, type RevealDecision } from "./anchor/use-placement";
 import { useViewportAnchor, type AnchorChangeCause } from "./anchor/use-viewport-anchor";
 import { LoadOlderSpinner, LoadOlderKeyboardButton, ColdLoadSpinner, FOOTER_HEIGHT_VAR, ScrollToBottomButton } from "./overlays";
@@ -33,17 +31,6 @@ import { TimelineImageScope, useTimelineInitialImageGate } from "./model/image-l
 
 export { timelineReadingKey, type ReloadRestoreConfig } from "./model/reading-position";
 export type { RevealDecision } from "./anchor/use-placement";
-export { hasSavedPlace as hasSavedTimelinePlace, hasTailDeparture } from "./anchor/saved";
-
-export function hasQuietTailReturn(
-  entryKey: string | undefined,
-  contentKey: string | undefined,
-  items: readonly BackendTimelineItem[],
-  buffer: CompactTransitionBuffer | null,
-): boolean {
-  const memory = readMemoryPlace(entryKey, contentKey);
-  return memory !== null && "last" in memory && isQuietTailReturn(items, memory, buffer, defaultMarkdownChunk.peek()?.isMarkdownMetadataOnly);
-}
 
 // meiva:note
 // Cold fill: a conversation whose first page does not fill the viewport reads at most this many

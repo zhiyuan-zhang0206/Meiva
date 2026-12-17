@@ -232,15 +232,6 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
         Idempotency.AT_LEAST_ONCE_WITH_KEY,
         note="the agent withdraws its own open question; closing an already withdrawn one is a no-op",
     ),
-    ("GET", "/api/agents/{agent_id}/user-messages"): RouteContract(),
-    ("POST", "/api/keyed/v1/agents/{agent_id}/user-messages/seen"): RouteContract(
-        Idempotency.AT_LEAST_ONCE_WITH_KEY,
-        note="advances the agent's monotonic seen cursor; the cursor and its receipt commit together",
-    ),
-    ("POST", "/api/keyed/v1/agents/{agent_id}/user-messages/read-state"): RouteContract(
-        Idempotency.AT_LEAST_ONCE_WITH_KEY,
-        note="applied after the host commits; queued after the ingress durably accepts",
-    ),
     ("GET", "/api/questions"): RouteContract(note="unresolved questions across the fleet"),
     ("GET", "/api/questions/open"): RouteContract(),
     ("GET", "/api/attention/counts"): RouteContract(),

@@ -7,7 +7,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { useApi } from "@/lib/transport/transport-context";
 import { useBreakpoint } from "@/lib/layout/breakpoint";
-import { AGENTS_QUERY_KEY, AGENT_DETAIL_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY } from "@/lib/fold/agents";
+import { AGENTS_QUERY_KEY, AGENT_DIRECTORY_QUERY_KEY } from "@/lib/fold/agents";
 import { inspectLiveQueryKey } from "@/lib/inspector/inspector-queries";
 import { useInspectorOpen } from "@/lib/inspector/inspector-panel-store";
 import { errMsg } from "@/lib/contracts/errors";
@@ -15,7 +15,7 @@ import { useSidebarCollapsed } from "@/lib/agents/sidebar";
 import { useStore } from "@/lib/state/store";
 import { useUserSettings } from "@/lib/state/use-user-settings";
 
-import type { AgentRow, ConversationAddress, ManualUnreadCommand } from "@/lib/contracts/types";
+import type { AgentRow, ConversationAddress } from "@/lib/contracts/types";
 
 import { SidebarBody } from "./body";
 import { useSidebarDirectory } from "./directory";
@@ -30,7 +30,6 @@ import { cn } from "@/lib/format/utils";
 
 export function AgentSidebar(props: Props) {
   const client = useApi();
-  const t = useTranslations("agentRow");
   // R4 layer 4: one responsive mechanism — breakpoint + conditional render.
   // The desktop rail and the mobile drawer are mutually exclusive surfaces;
   // only the active one mounts (the old always-mounted pair hid the inactive
@@ -92,28 +91,8 @@ export function AgentSidebar(props: Props) {
     [setActiveId, setMobileSidebarOpen],
   );
 
-  const updateManualUnread = useCallback(async (uuid: string, id: number, command: ManualUnreadCommand) => {
-    try {
-      const outcome = await client.writePublicationReadState(uuid, command, client.newOperationKey());
-      if (outcome.state === "queued") return;
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: AGENTS_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: AGENT_DIRECTORY_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: [...AGENT_DETAIL_QUERY_KEY, id] }),
-      ]);
-    } catch {
-      showToast(t(command.action === "mark" ? "markUnreadFailed" : "clearUnreadFailed"));
-    }
-  }, [client, queryClient, showToast, t]);
+  const handleSelect = useCallback((agent: AgentRow) => selectAgent(agent.agent_id), [selectAgent]);
 
-  const handleSelect = useCallback((agent: AgentRow) => {
-    selectAgent(agent.agent_id);
-    if (agent.agent_uuid && agent.manual_unread_revision != null) {
-      void updateManualUnread(agent.agent_uuid, agent.agent_id, { action: "clear", observed_revision: agent.manual_unread_revision });
-    }
-  }, [selectAgent, updateManualUnread]);
-
-  const markUnread = (uuid: string, id: number) => updateManualUnread(uuid, id, { action: "mark" });
   const { setOpen: setInspectorOpen } = useInspectorOpen();
   const onInspect: NonNullable<DesktopProps["onInspect"]> = (id, section) => {
     selectAgent(id);
@@ -153,7 +132,6 @@ export function AgentSidebar(props: Props) {
         directory={directory}
         activeId={activeId}
         onSelect={handleSelect}
-        onMarkUnread={markUnread}
         onInspect={onInspect}
         onVisibility={props.onVisibility}
         onSpawn={props.onSpawn}
@@ -179,7 +157,6 @@ export function AgentSidebar(props: Props) {
         directory={directory}
         activeId={activeId}
         onSelect={handleSelect}
-        onMarkUnread={markUnread}
         onInspect={onInspect}
         onVisibility={props.onVisibility}
         onSpawn={props.onSpawn}

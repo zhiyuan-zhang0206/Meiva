@@ -12,7 +12,7 @@ import { transport } from "@/test-support/fake-api";
 import { Composer } from "@/components/conversation/composer";
 import { TimelineView } from "@/components/timeline";
 import { fakeBrowser } from "@/lib/browser/testing";
-import { USER_SETTING_DEFAULTS, type BackendTimelineItem, type ConversationSnapshotResponse, type RuntimeTimelinePage, type UserMessageFeed } from "@/lib/contracts/types";
+import { USER_SETTING_DEFAULTS, type BackendTimelineItem, type ConversationSnapshotResponse, type RuntimeTimelinePage } from "@/lib/contracts/types";
 import { setCachedImageDimensions } from "@/lib/timeline/image-dimensions-cache";
 import { RuntimeTimelinePool } from "@/lib/timeline/runtime-timeline-pool";
 import { RuntimeTimelinePoolProvider, useRuntimeTimeline } from "@/lib/timeline/use-runtime-timeline";
@@ -560,7 +560,7 @@ describe("warm V2 agent switches without flash", () => {
     };
   }
 
-  it("A -> B -> A between two warm V2 agents never hides the timeline or mounts cold-load-spinner while /user-messages is in flight", async () => {
+  it("A -> B -> A between two warm V2 agents never hides the timeline or mounts cold-load-spinner", async () => {
     const pageA = makeV2Tail(101, [
       { seq: "1", kind: "input", text: "Prompt A" },
       { seq: "2", kind: "reply", text: "Reply A" },
@@ -571,8 +571,6 @@ describe("warm V2 agent switches without flash", () => {
     ]);
 
     let timelineRequests = 0;
-    const heldFeeds: ReturnType<typeof deferred<UserMessageFeed>>[] = [];
-    let holdFeeds = false;
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     client.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "behavior.replySuggestions": false });
@@ -584,12 +582,6 @@ describe("warm V2 agent switches without flash", () => {
     transport.getRuntimeTimeline.mockImplementation((agentId) => {
       timelineRequests += 1;
       return Promise.resolve(agentId === 101 ? pageA : pageB);
-    });
-    transport.getUserMessages.mockImplementation(() => {
-      if (!holdFeeds) return Promise.resolve({ mode: "prefix", seen_id: 0, items: [] });
-      const pending = deferred<UserMessageFeed>();
-      heldFeeds.push(pending);
-      return pending.promise;
     });
 
     const pool = new RuntimeTimelinePool(transport, () => 1_000);
@@ -648,7 +640,6 @@ describe("warm V2 agent switches without flash", () => {
       expect(rowsShown()).toBe(true);
       expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
 
-      holdFeeds = true;
       timelineRequests = 0;
 
       view.rerender(wrapV2(102));
@@ -678,165 +669,6 @@ describe("warm V2 agent switches without flash", () => {
       expect(sawSpinner).toBe(false);
       expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
       expect(timelineRequests).toBe(0);
-      expect(heldFeeds.length).toBeGreaterThanOrEqual(2);
-
-      await act(async () => {
-        for (const pending of heldFeeds) pending.resolve({ mode: "prefix", seen_id: 0, items: [] });
-        await Promise.resolve();
-      });
-      expect(rowsShown()).toBe(true);
-      expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
-    } finally {
-      view.unmount();
-      pool.dispose();
-      client.clear();
-    }
-  });
-
-  it.each([
-    { rosterUnread: true, label: "roster marks unread" },
-    { rosterUnread: false, label: "roster is stale quiet while V2 pool received the new reply" },
-  ])("preserves unread-reveal on warm V2 tail return when a new reply arrived while away ($label)", async ({ rosterUnread }) => {
-    const initialA = makeV2Tail(201, [
-      { seq: "1", kind: "input", text: "Old prompt A" },
-      { seq: "2", kind: "reply", text: "Old reply A" },
-    ]);
-    const updatedA = makeV2Tail(201, [
-      { seq: "3", kind: "input", text: "New prompt A" },
-      { seq: "4", kind: "reply", text: "New unread reply A" },
-    ]);
-    const pageB = makeV2Tail(202, [
-      { seq: "1", kind: "reply", text: "Reply B" },
-    ]);
-
-    let feedGate: ReturnType<typeof deferred<UserMessageFeed>> | null = null;
-    const seenCalls: number[] = [];
-
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    client.setQueryData(["user-settings"], { ...USER_SETTING_DEFAULTS, "behavior.replySuggestions": false });
-    client.setQueryData(["config", null], { fields: [] });
-    transport.getConfig.mockResolvedValue({ fields: [] });
-    transport.getPendingMessages.mockResolvedValue([]);
-    transport.getAgentQuestions.mockResolvedValue([]);
-    transport.getToUser.mockResolvedValue({ content: null, version: null, modified_at: null, legacy_html: false });
-    transport.getRuntimeTimeline.mockImplementation((agentId, selector) => {
-      if (agentId === 201 && selector && "after_seq" in selector) return Promise.resolve(updatedA);
-      return Promise.resolve(agentId === 201 ? initialA : pageB);
-    });
-    transport.getUserMessages.mockImplementation(() => {
-      if (feedGate) return feedGate.promise;
-      return Promise.resolve({ mode: "prefix", seen_id: 1, items: [] });
-    });
-    transport.writePublicationReadState.mockImplementation((_id, body) => {
-      if (body.action === "advance_seen") seenCalls.push(body.up_to_id);
-      return Promise.resolve({ state: "applied", seen_id: body.action === "advance_seen" ? body.up_to_id : 0, manual_unread_revision: null });
-    });
-
-    const pool = new RuntimeTimelinePool(transport, () => 1_000);
-    pool.setVisibleRoster([
-      { agent_id: 201, display_to_user: true, last_active_at: "2026-12-02T00:00:02Z" },
-      { agent_id: 202, display_to_user: true, last_active_at: "2026-12-02T00:00:01Z" },
-    ]);
-    pool.handleConnectionEvent({ type: "open" });
-    const un1 = pool.select(201, { isVisible: true });
-    await waitFor(() => expect(pool.getView(201).fresh).toBe(true));
-    un1();
-    const un2 = pool.select(202, { isVisible: true });
-    await waitFor(() => expect(pool.getView(202).fresh).toBe(true));
-    un2();
-
-    let top = 0;
-    const resizeCallbacks = new Set<() => void>();
-    const geometry = timelineGeometry({
-      top: () => top,
-      setTop: (value) => { top = value; },
-      height: () => 5000,
-      resizeCallbacks,
-    });
-    function MeasuredV2Timeline(props: ComponentProps<typeof TimelineView>) {
-      return <div {...geometry.root}><TimelineView {...props} viewportObserverFactory={geometry.observer} /></div>;
-    }
-
-    const { hub } = fakeStreamHub();
-    const entry = `warm-v2-unread-${rosterUnread}`;
-
-    function V2Home({ id, unreadA }: { id: number; unreadA: boolean }) {
-      const timeline = useRuntimeTimeline(id, { isVisible: true });
-      const props = homePageProps();
-      const agentA = makeAgent({ agent_id: 201, agent_uuid: "0190a000-0000-7000-8000-000000000201", status: "idling", has_unread_user_messages: unreadA });
-      const agentB = makeAgent({ agent_id: 202, agent_uuid: "0190a000-0000-7000-8000-000000000202", status: "idling", has_unread_user_messages: false });
-      return (
-        <HomePageView
-          {...props}
-          bfcacheId={entry}
-          settings={{ settings: { ...USER_SETTING_DEFAULTS, "behavior.replySuggestions": false }, isLoading: false }}
-          agents={{ ...props.agents, activeId: id, activeAgent: id === 201 ? agentA : agentB, agents: [agentA, agentB] }}
-          timeline={timeline}
-          TimelineView={MeasuredV2Timeline}
-        />
-      );
-    }
-
-    const wrapV2 = (id: number, unreadA = false) => (
-      <QueryClientProvider client={client}>
-        <WallClockProvider wallNow={() => 2_000}>
-          <ApiProvider api={transport}>
-            <StreamHubProvider hub={hub}>
-              <RuntimeTimelinePoolProvider pool={pool}>
-                <TestStreamProvider>
-                  <V2Home id={id} unreadA={unreadA} />
-                </TestStreamProvider>
-              </RuntimeTimelinePoolProvider>
-            </StreamHubProvider>
-          </ApiProvider>
-        </WallClockProvider>
-      </QueryClientProvider>
-    );
-
-    const view = renderWithBrowser(wrapV2(201, false));
-    try {
-      await waitFor(() => expect(screen.getByText("Old reply A")).toBeTruthy());
-      expect(rowsShown()).toBe(true);
-
-      view.rerender(wrapV2(202, false));
-      await waitFor(() => expect(screen.getByText("Reply B")).toBeTruthy());
-
-      pool.handleTimelineSignal({ role: "timeline_head", agent_id: 201, head_seq: "4", freshness: "fresh" });
-      await waitFor(() => expect(pool.getView(201).items.some((item) => item.payload === "New unread reply A")).toBe(true));
-      await waitFor(() => expect(pool.getView(201).fresh).toBe(true));
-
-      feedGate = deferred<UserMessageFeed>();
-      top = 0;
-      view.rerender(wrapV2(201, rosterUnread));
-
-      expect(rowsShown()).toBe(false);
-      expect(seenCalls).toEqual([]);
-
-      await act(async () => {
-        feedGate!.resolve({
-          mode: "prefix",
-          seen_id: 1,
-          items: [{
-            id: 5,
-            agent_id: 201,
-            mode: "prefix",
-            source_key: "pub-201-4",
-            content: "New unread reply A",
-            suggestions: [],
-            created_at: "2026-12-02T00:00:01Z",
-            seen: false,
-          }],
-        });
-        await Promise.resolve();
-      });
-
-      await waitFor(() => expect(rowsShown()).toBe(true));
-      expect(screen.queryByTestId("cold-load-spinner")).toBeNull();
-      const promptNode = timelineViewport().querySelector<HTMLElement>('.timeline-item[data-item-id="3.0"]');
-      expect(promptNode).not.toBeNull();
-      const offset = Math.round(promptNode!.getBoundingClientRect().top - timelineViewport().getBoundingClientRect().top);
-      expect(offset).toBe(56);
-      await waitFor(() => expect(seenCalls).toEqual([5]));
     } finally {
       view.unmount();
       pool.dispose();
@@ -868,7 +700,6 @@ describe("warm V2 agent switches without flash", () => {
     transport.getRuntimeTimeline.mockImplementation((agentId) =>
       Promise.resolve(agentId === 301 ? pageA : pageB),
     );
-    transport.getUserMessages.mockImplementation(() => new Promise<UserMessageFeed>(() => undefined));
 
     const pool = new RuntimeTimelinePool(transport, () => 1_000);
     pool.setVisibleRoster([
@@ -971,7 +802,6 @@ describe("warm V2 agent switches without flash", () => {
       max_input_tokens: 0, soft_compact_tokens: 0, hard_compact_tokens: 0,
     });
     transport.getFiringAlerts.mockResolvedValue({ alerts: [], count: 0 });
-    transport.getUserMessages.mockResolvedValue({ mode: "prefix", seen_id: 0, items: [] });
     transport.getConversationSnapshot.mockResolvedValue(composed());
 
     const v2Calls: { agentId: number; selector: unknown }[] = [];
@@ -1030,7 +860,6 @@ describe("warm V2 agent switches without flash", () => {
       expect(tab.sources[0].readyState).toBe(1);
 
       v2Calls.length = 0;
-      transport.getUserMessages.mockImplementation(() => new Promise<UserMessageFeed>(() => undefined));
 
       act(() => useStore.setState({ activeId: 401 }));
       expect(screen.getByText("V2 warm reply")).toBeTruthy();
@@ -1114,7 +943,6 @@ describe("warm V2 agent switches without flash", () => {
       transport.getPendingMessages.mockResolvedValue([]);
       transport.getAgentQuestions.mockResolvedValue([]);
       transport.getToUser.mockResolvedValue({ content: null, version: null, modified_at: null, legacy_html: false });
-      transport.getUserMessages.mockResolvedValue({ mode: "prefix", seen_id: 0, items: [] });
       transport.getRuntimeTimeline.mockResolvedValue(page);
 
       const pool = new RuntimeTimelinePool(transport, () => Date.now());

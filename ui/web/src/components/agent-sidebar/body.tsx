@@ -140,8 +140,7 @@ function TreeNode({ node, depth, ancestorsIsLast, ...rest }: TreeNodeProps) {
 function SidebarAgentRow({
   agent, depth, ancestorsIsLast, ...props
 }: InnerProps & { agent: AgentRow; depth: number; ancestorsIsLast: readonly boolean[] }) {
-  const { agent_id: id, agent_uuid: uuid } = agent;
-  const { onMarkUnread } = props;
+  const { agent_id: id } = agent;
   return (
     <AgentRowItem
       agent={agent}
@@ -151,7 +150,6 @@ function SidebarAgentRow({
       depth={depth}
       ancestorsIsLast={ancestorsIsLast}
       onSelect={() => props.onSelect(agent)}
-      onMarkUnread={onMarkUnread && uuid ? () => onMarkUnread(uuid, id) : undefined}
       onInspect={props.onInspect && ((section) => props.onInspect?.(id, section))}
       onVisibility={props.onVisibility && ((visible) => props.onVisibility?.(id, visible))}
       onRestart={(msg) => props.onRestart(id, msg)}

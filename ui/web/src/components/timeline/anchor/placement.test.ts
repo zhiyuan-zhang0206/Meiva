@@ -208,15 +208,6 @@ describe("unread boundary", () => {
   const reply = row("4.0");
   const showReply = { decided: true, itemId: reply.item_id };
 
-  function delivered(item: BackendTimelineItem, id: number): BackendTimelineItem {
-    return {
-      ...item,
-      userDelivery: {
-        id, agent_id: 42, mode: "prefix", source_key: `harness:${item.item_id}`,
-        content: item.payload, suggestions: [], created_at: "2026-11-10T00:00:00Z", seen: false,
-      },
-    };
-  }
 
   it("includes the adjacent human prompt across ordinary work within the same turn", () => {
     const machine = machineFor(null);
@@ -265,20 +256,10 @@ describe("unread boundary", () => {
     const old = rows(1, 3);
     const machine = machineFor(tailDeparture(old, null));
     const fx = effects();
-    const reveal = { decided: true, itemId, entrySeenId: 0 };
-    machine.step(inputs({ items: old.map((item) => item.item_id === itemId ? delivered(item, 1) : item), reveal }), fx);
+    const reveal = { decided: true, itemId };
+    machine.step(inputs({ items: old.map((item) => item.item_id === itemId ? item : item), reveal }), fx);
     expect(fx.loadOlder).not.toHaveBeenCalled();
     expect(fx.place).toHaveBeenCalledWith(TAIL);
-  });
-
-  it("opens on the first new unread reply when an older delivery leads the feed", () => {
-    const old = rows(1, 3);
-    const machine = machineFor(tailDeparture(old, null));
-    const fx = effects();
-    const items = [delivered(old[0], 6), ...old.slice(1), delivered(reply, 5), delivered(row("5.0"), 7)];
-    const reveal = { decided: true, itemId: old[0].item_id, entrySeenId: 5 };
-    machine.step(inputs({ items, reveal }), fx);
-    expect(fx.place).toHaveBeenCalledWith({ kind: "bounded-tail", row: { itemId: "5.0", rank: 0 } });
   });
 
   it.each([false, true])("ignores an old delivery after archiving the departure row (new reply: %s)", (hasNewReply) => {
@@ -292,9 +273,9 @@ describe("unread boundary", () => {
     }));
     const machine = machineFor(tailDeparture(before, null));
     const fx = effects();
-    const archived = [delivered(earlier, 1), watermark];
-    const items = hasNewReply ? [...archived, human, delivered(reply, 2)] : archived;
-    machine.step(inputs({ items, reveal: { decided: true, itemId: earlier.item_id, entrySeenId: 0 } }), fx);
+    const archived = [earlier, watermark];
+    const items = hasNewReply ? [...archived, human, reply] : archived;
+    machine.step(inputs({ items, reveal: { decided: true, itemId: earlier.item_id } }), fx);
     expect(fx.loadOlder).not.toHaveBeenCalled();
     expect(fx.place).toHaveBeenCalledWith(hasNewReply
       ? { kind: "bounded-tail", row: { itemId: human.item_id, rank: 0 } }
@@ -304,12 +285,12 @@ describe("unread boundary", () => {
   it.each(["published", "unpublished", "published while paging"])("reads the prompt across a page boundary (%s)", (publication) => {
     const machine = machineFor(tailDeparture([human], null));
     const fx = effects();
-    const reveal = publication === "published" ? showReply : { decided: true, itemId: null, entrySeenId: 0 };
+    const reveal = publication === "published" ? showReply : { decided: true, itemId: null };
     const latest = { items: [work, reply], hasMoreOlder: true, reveal };
     machine.step(inputs(latest), fx);
     expect(fx.loadOlder).toHaveBeenCalledTimes(1);
     expect(machine.snapshot()).toMatchObject({ visible: false, fillAllowed: false });
-    const finalReply = publication === "published while paging" ? delivered(reply, 2) : reply;
+    const finalReply = publication === "published while paging" ? reply : reply;
     machine.step(inputs({ ...latest, items: [work, finalReply], loadingOlder: true }), fx);
     expect(fx.place).not.toHaveBeenCalled();
     machine.step(inputs({ ...latest, items: [human, work, finalReply] }), fx);
@@ -351,8 +332,8 @@ describe("unread boundary", () => {
     const machine = machineFor(tailDeparture([partial], null));
     const fx = effects();
     machine.step(inputs({
-      items: [archived, human, work, delivered(reply, 1), secondPrompt, delivered(reused, 2)],
-      reveal: { ...showReply, entrySeenId: 0 },
+      items: [archived, human, work, reply, secondPrompt, reused],
+      reveal: { ...showReply },
     }), fx);
     expect(fx.place).toHaveBeenCalledWith({ kind: "bounded-tail", row: { itemId: human.item_id, rank: 0 } });
   });
@@ -360,11 +341,11 @@ describe("unread boundary", () => {
   it.each([false, true])("recognizes an archived streaming watermark whose delivery arrived later (new reply: %s)", (hasNewReply) => {
     const partial = row("6.1", { partial: true, payload: "Full reply text", source_message_id: "departure" });
     const otherBlock = row("s1.boundary.5.0", { source_message_id: "departure", source_block_idx: 0 });
-    const archived = delivered({ ...partial, item_id: "s1.boundary.5.1", partial: false, source_block_idx: 1 }, 1);
+    const archived = { ...partial, item_id: "s1.boundary.5.1", partial: false, source_block_idx: 1 };
     const machine = machineFor(tailDeparture([partial], null));
     const fx = effects();
-    const items = hasNewReply ? [otherBlock, archived, human, work, delivered(reply, 2)] : [otherBlock, archived];
-    machine.step(inputs({ items, reveal: { decided: true, itemId: archived.item_id, entrySeenId: 0 } }), fx);
+    const items = hasNewReply ? [otherBlock, archived, human, work, reply] : [otherBlock, archived];
+    machine.step(inputs({ items, reveal: { decided: true, itemId: archived.item_id } }), fx);
     expect(fx.loadOlder).not.toHaveBeenCalled();
     expect(fx.place).toHaveBeenCalledWith(hasNewReply
       ? { kind: "bounded-tail", row: { itemId: human.item_id, rank: 0 } }
@@ -377,32 +358,32 @@ describe("unread boundary", () => {
   ])("uses the archived prompt only if the same streaming block appended content (%o)", ({ suffix, opensAtPrompt }) => {
     const partial = row("6.0", { partial: true, payload: "Short start", source_message_id: "departure" });
     const archivedPrompt = { ...human, item_id: "s1.boundary.4.0" };
-    const archived = delivered({
+    const archived = {
       ...partial, item_id: "s1.boundary.5.0", partial: false, source_block_idx: 0, payload: partial.payload + suffix,
-    }, 1);
+    };
     const machine = machineFor(tailDeparture([human, partial], null));
     const fx = effects();
     machine.step(inputs({
       items: [archivedPrompt, archived],
-      reveal: { decided: true, itemId: archived.item_id, entrySeenId: 0 },
+      reveal: { decided: true, itemId: archived.item_id },
     }), fx);
     expect(fx.place).toHaveBeenCalledWith(opensAtPrompt
       ? { kind: "bounded-tail", row: { itemId: archivedPrompt.item_id, rank: 1 } }
       : TAIL);
   });
 
-  it("recognizes the same streaming block when it finalizes and an older delivery leads the feed", () => {
-    const older = delivered(row("0.0"), 1);
+  it("recognizes the same streaming block when it finalizes after an older reveal target", () => {
+    const older = row("0.0");
     const partial = { ...reply, source_message_id: "departure", partial: true, payload: "Short start" };
-    const finalReply = delivered({
+    const finalReply = {
       ...reply, source_message_id: "departure", source_block_idx: 0,
       reading_locator: "loc-final", payload: partial.payload + " with new content",
-    }, 2);
+    };
     const machine = machineFor(tailDeparture([older, human, work, partial], null));
     const fx = effects();
     machine.step(inputs({
       items: [older, human, work, finalReply],
-      reveal: { ...showReply, itemId: older.item_id, entrySeenId: 0 },
+      reveal: { ...showReply, itemId: older.item_id },
     }), fx);
     expect(fx.place).toHaveBeenCalledWith({ kind: "bounded-tail", row: { itemId: human.item_id, rank: 0 } });
   });
@@ -756,15 +737,9 @@ describe("isQuietTailReturn", () => {
     expect(isQuietTailReturn([human, reply, row("4.0", { kind: "inbound_chat", source: "user", reading_locator: "runtime:v2:4" }), work], departure, null)).toBe(true);
   });
 
-  it("is false when a new reply follows the watermark, even with userDelivery attached", () => {
+  it("is false when a new reply follows the watermark", () => {
     const departure = tailDeparture([human, reply], null);
-    const newer = row("4.0", {
-      reading_locator: "runtime:v2:4",
-      userDelivery: {
-        id: 2, agent_id: 42, mode: "prefix", source_key: "key-4",
-        content: "Row 4.0", suggestions: [], created_at: "2026-12-02T00:00:00Z", seen: false,
-      },
-    });
+    const newer = row("4.0", { reading_locator: "runtime:v2:4" });
     expect(isQuietTailReturn([human, reply, newer], departure, null)).toBe(false);
   });
 

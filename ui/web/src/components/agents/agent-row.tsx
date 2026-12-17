@@ -10,7 +10,7 @@
 import { isImeComposition } from "@/lib/input/enter-to-send";
 
 import * as Popover from "@radix-ui/react-popover";
-import { Eye, EyeOff, GitFork, Mail, Pencil, RotateCw, Shrink } from "lucide-react";
+import { Eye, EyeOff, GitFork, Pencil, RotateCw, Shrink } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 
@@ -70,7 +70,6 @@ export interface AgentRowProps {
    *  vertical line at that depth (the family branch has ended). */
   ancestorsIsLast: readonly boolean[];
   onSelect: () => void;
-  onMarkUnread?: () => Promise<void>;
   onInspect?: (section: InspectorActivitySection) => void;
   onVisibility?: (show: boolean) => void;
   onRestart: (message: string) => void;
@@ -164,7 +163,6 @@ export function AgentRow({
   pending,
   depth,
   onSelect,
-  onMarkUnread,
   onInspect,
   onVisibility,
   onRestart,
@@ -179,7 +177,6 @@ export function AgentRow({
   const pendingRenameRef = useRef(false);
   const focusRenameOnCloseRef = useRef(false);
   const [forkOpen, setForkOpen] = useState(false);
-  const [markingUnread, setMarkingUnread] = useState(false);
 
   const offline = agent.liveness_state === "offline";
   const working = isAgentRunning(agent);
@@ -196,16 +193,6 @@ export function AgentRow({
   const submit = () => {
     onRename(draft);
     setEditing(false);
-  };
-
-  const markUnread = async () => {
-    if (!onMarkUnread || markingUnread) return;
-    setMarkingUnread(true);
-    try {
-      await onMarkUnread();
-    } finally {
-      setMarkingUnread(false);
-    }
   };
 
   const restart = () => {
@@ -372,11 +359,6 @@ export function AgentRow({
         >
           <Pencil /> {t("menuRename")}
         </ContextMenuItem>
-        {onMarkUnread && (
-          <ContextMenuItem onSelect={() => void markUnread()} disabled={markingUnread}>
-            <Mail /> {t("menuMarkUnread")}
-          </ContextMenuItem>
-        )}
         {onVisibility && (
           <ContextMenuItem onSelect={toggleVisibility}>
             {visible ? <EyeOff /> : <Eye />} {visibilityLabel}

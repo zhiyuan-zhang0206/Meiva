@@ -99,8 +99,3 @@ export function hasSavedPlace(entryKey: string | undefined, contentKey: string |
 export function rowAnchor(place: SavedPlace, row = place.identity.row): Extract<ViewAnchor, { kind: "row" }> {
   return { kind: "row", row, offset: place.offset };
 }
-
-export function hasTailDeparture(entryKey: string | undefined, contentKey: string | undefined): boolean {
-  const memory = readMemoryPlace(entryKey, contentKey);
-  return memory !== null && "last" in memory;
-}

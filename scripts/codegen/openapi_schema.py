@@ -66,16 +66,6 @@ from base.api_contracts.status import (
     SubscriptionBalance,
     SubscriptionWindow,
 )
-from base.api_contracts.user_delivery import (
-    AdvancePublicationSeen,
-    ClearPublicationUnread,
-    MarkPublicationUnread,
-    MarkSeen,
-    PublicationReadQueued,
-    PublicationReadResult,
-    SeenResult,
-    UserMessage,
-)
 from base.api_contracts.web.alerts import FiringAlerts
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.commands import CommandItem
@@ -85,7 +75,6 @@ from base.api_contracts.web.inventory import (
     SkillView,
 )
 from base.api_contracts.web.memory import MemoryNoteResponse
-from base.api_contracts.web.publications import UserMessageFeed
 from base.api_contracts.web.schedules import (
     HostScheduleEntry,
     HostSchedulesSnapshot,
@@ -205,8 +194,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     Object,
     OpenQuestion,
     PendingInbound,
-    PublicationReadQueued,
-    PublicationReadResult,
     QuestionItem,
     QuestionResult,
     QuestionsFeed,
@@ -223,7 +210,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     ScheduleSummary,
     ScheduleView,
     SdkCall,
-    SeenResult,
     ServiceItem,
     ServicesStatus,
     ShellCaptureResponse,
@@ -243,21 +229,15 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     TimelineUploadFile,
     ToUserDocument,
     TokenUsageResponse,
-    UserMessage,
-    UserMessageFeed,
     WorkerObservation,
     WorkspaceDirListing,
     WorkspaceFileResponse,
 )
 _REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (
     SpawnAgentRequest,
-    AdvancePublicationSeen,
     AttentionFocusIn,
     ChatViewWrite,
-    ClearPublicationUnread,
     HostScheduleTarget,
-    MarkPublicationUnread,
-    MarkSeen,
     QuestionAnswer,
     Quote,
     QuoteV2,

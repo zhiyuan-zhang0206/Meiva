@@ -24,7 +24,6 @@ import { unreadBoundary } from "./unread";
 export interface RevealDecision {
   decided: boolean;
   itemId: string | null;
-  entrySeenId?: number;
   olderPages?: number;
 }
 

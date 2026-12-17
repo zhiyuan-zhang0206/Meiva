@@ -2,8 +2,7 @@
 
 import { isHostQuote, type ChatQuote, type Quote } from "@/lib/contracts/types";
 
-import { useSeenPosition } from "@/lib/context/use-seen-position";
-import { useUserMessages, withUserMessages } from "@/lib/context/use-user-messages";
+import { useReadingAgent } from "@/lib/context/use-reading-agent";
 import { useTranslations } from "next-intl";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ComponentType } from "react";
@@ -20,7 +19,7 @@ import { CurrentSharedContextPanel, type SharedContextPanel as ContextPanelCompo
 import { ContextPanelToggle } from "@/components/shell/context-panel-toggle";
 import type { HeaderBar as HeaderBarComponent } from "@/components/shell/header-bar";
 import { HomeLayout } from "@/components/shell/home-layout";
-import { hasQuietTailReturn, hasSavedTimelinePlace, hasTailDeparture, timelineReadingKey, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
+import { timelineReadingKey, type ReloadRestoreConfig, type TimelineView as TimelineViewComponent } from "@/components/timeline";
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { usePendingMessages, withoutTimelineDuplicates } from "@/lib/agents/use-pending-messages";
@@ -31,7 +30,7 @@ import { useReplySuggestion } from "@/lib/composer/use-reply-suggestion";
 import { useToUser } from "@/lib/context/use-to-user";
 import { useWorkspaceFileHistory } from "@/lib/context/workspace-file-history";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
-import type { AgentRow, AgentUuid, ConversationAddress, DeliveredUploadStatus, LiveConversationLink, UserMessage } from "@/lib/contracts/types";
+import type { AgentRow, AgentUuid, ConversationAddress, DeliveredUploadStatus, LiveConversationLink } from "@/lib/contracts/types";
 import { errMsg } from "@/lib/contracts/errors";
 import { noteMessageReceipt } from "@/lib/format/interaction-timing";
 import { cn } from "@/lib/format/utils";
@@ -72,7 +71,6 @@ type AgentsView = Pick<
   ReturnType<typeof useAgents>,
   | "agents"
   | "ancestors"
-  | "nodes"
   | "activeAgent"
   | "pendingActions"
   | "pendingSpawnCount"
@@ -141,7 +139,6 @@ export interface HomePageProps {
 }
 
 const NO_UNREAD_REVEAL = { decided: true, itemId: null } as const;
-const NO_PUBLICATIONS: readonly UserMessage[] = [];
 
 export function HomePageView(props: HomePageProps) {
   const {
@@ -171,7 +168,6 @@ export function HomePageView(props: HomePageProps) {
   const { isNarrow, isLarge } = breakpoint;
   const {
     agents: roster,
-    nodes,
     activeAgent,
     activeId,
     pendingActions,
@@ -292,14 +288,10 @@ export function HomePageView(props: HomePageProps) {
       />
     </ErrorBoundary>
   );
-  const publicationTarget = activeAgent?.agent_id === activeId
-    ? activeAgent.agent_uuid ?? (nodes == null ? activeAgent.agent_id : null)
-    : null;
   const mainColumn = (
     <HomeContent
         activeId={activeId}
         activeAgent={activeAgent}
-        publicationTarget={publicationTarget}
         switchingConversation={switchingConversation}
         onUnhide={activeAgent?.display_to_user === false
           ? () => void setAgentVisibility(activeAgent.agent_id, true)
@@ -382,7 +374,6 @@ export function HomePageView(props: HomePageProps) {
 interface HomeContentProps {
   activeId: number | null;
   activeAgent: AgentRow | undefined;
-  publicationTarget: number | string | null;
   switchingConversation: boolean;
   onUnhide?: () => void;
   agentsLoading: boolean;
@@ -410,7 +401,6 @@ interface HomeContentProps {
 function HomeContent({
   activeId,
   activeAgent,
-  publicationTarget,
   switchingConversation,
   onUnhide,
   agentsLoading,
@@ -578,73 +568,17 @@ function HomeContent({
   const composerMode: "disabled" | "idle" | "busy" = frozenChat
     ? resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled"
     : activeId == null ? "disabled" : agentBusy ? "busy" : "idle";
-  const readablePublicationTarget = frozenChat ? null : publicationTarget;
-  const publications = useUserMessages(activeId, readablePublicationTarget);
   const questions = useQuestions(frozenChat ? null : activeId);
   const pendingQuestions = questions.awaiting;
   const showMobileAttention = !frozenChat && breakpoint.isNarrow;
   const mobileAttention = useMobileAttention(showMobileAttention);
   const liveItems = resumed?.items;
   const displayedItems = useMemo(() => {
-    const archive = withUserMessages(items, publications.data?.items ?? []);
-    return liveItems?.length ? [...archive, ...liveItems] : archive;
-  }, [items, liveItems, publications.data]);
+    return liveItems?.length ? [...items, ...liveItems] : items;
+  }, [items, liveItems]);
   const pageOlder: TimelineViewState["loadOlder"] = resumed?.hasMoreOlder
     ? (origin) => resumed.loadOlder(origin === "reader") : loadOlder;
-  const loadOlderForReveal = useCallback(() => loadOlder("background"), [loadOlder]);
-  // meiva:note
-  // A first visit or a warm tail return whose live timeline is already ready and unchanged past
-  // its departure watermark (with no cached unseen delivery) can show its tail immediately instead
-  // of hiding behind the loading ring for the /user-messages round-trip. Unqualified or changed
-  // tail returns still wait for the entry seen feed so unread boundaries stay intact.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/sticky-scroll.md
-  const openedState = () => {
-    const tailReturn = hasTailDeparture(scrollMemoryKey, threadKey);
-    const pub = publications.data;
-    const hasCachedUnseen =
-      pub?.items.some((message) => message.content !== null && message.id > pub.seen_id) ?? false;
-    const quietTailReturn =
-      tailReturn &&
-      sourceReady &&
-      !isLoading &&
-      timeline.sourceFresh !== false &&
-      !hasCachedUnseen &&
-      hasQuietTailReturn(scrollMemoryKey, threadKey, displayedItems, compactBuffer);
-    return {
-      agentId: activeId,
-      threadKey,
-      rosterRow: activeAgent !== undefined,
-      shown: false,
-      quiet: activeAgent?.has_unread_user_messages === false && (!tailReturn || quietTailReturn),
-      savedPlace: hasSavedTimelinePlace(scrollMemoryKey, threadKey, reloadRestore),
-    };
-  };
-  const [opened, setOpened] = useState(openedState);
-  if (opened.agentId !== activeId || opened.threadKey !== threadKey) setOpened(openedState());
-  else if (!opened.rosterRow && activeAgent !== undefined) setOpened({ ...openedState(), shown: opened.shown });
-  const onOpeningShown = useCallback(() => {
-    setOpened((current) => current.agentId === activeId && current.threadKey === threadKey && !current.shown
-      ? { ...current, shown: true }
-      : current);
-  }, [activeId, threadKey]);
-  const openedQuiet = opened.agentId === activeId && opened.quiet;
-  const seenReveal = useSeenPosition({
-    agentId: activeId,
-    publicationTarget: readablePublicationTarget,
-    feed: {
-      seenId: publications.data?.seen_id,
-      messages: publications.data?.items ?? NO_PUBLICATIONS,
-      updatedAt: publications.dataUpdatedAt,
-      failed: publications.isError && !publications.isFetching,
-    },
-    items: displayedItems,
-    timelineLoading: isLoading,
-    hasMoreOlder,
-    loadingOlder,
-    loadOlder: loadOlderForReveal,
-    revealWanted: !opened.savedPlace && !openedQuiet,
-    openingShown: opened.agentId === activeId && opened.shown,
-  });
+  useReadingAgent(activeId);
   const replySuggestion = useReplySuggestion({
     agentId: activeId,
     status: activeAgent?.status,
@@ -729,9 +663,8 @@ function HomeContent({
             onCancelBackgroundLoadOlder={cancelBackgroundOlderLoad}
             loading={(isLoading && !resumed?.available) || resumed?.loading === true || ((agentsLoading || liveRoster?.loading === true) && selectedAddress === null)}
             maxWidthCss={contentColumnMaxWidth}
-            onOpeningShown={onOpeningShown}
             onReadingTail={resumed?.onReadingTail}
-            reveal={openedQuiet || liveItems?.length ? NO_UNREAD_REVEAL : seenReveal}
+            reveal={NO_UNREAD_REVEAL}
             quoteAgent={resumed?.agent}
             onQuote={resumed?.available || !frozenChat ? acceptQuote : undefined}
             bottomOverlayHeight={bottomOverlayHeight}

@@ -110,12 +110,12 @@ export function isQuietTailReturn(
 }
 
 export function unreadBoundary(
-  items: readonly BackendTimelineItem[], reveal: { itemId: string | null; entrySeenId?: number },
+  items: readonly BackendTimelineItem[], reveal: { itemId: string | null },
   departure: TailDeparture | undefined,
   buffer: CompactTransitionBuffer | null,
   isMetadataOnly?: MarkdownMetadataClassifier,
 ): { row: RowRef | null; needsOlder: boolean } {
-  const { itemId, entrySeenId } = reveal;
+  const { itemId } = reveal;
   const delivery = itemId === null ? -1 : items.findIndex((item) => item.item_id === itemId && !isSilentTimelineItem(item, isMetadataOnly));
   const watermark = departure ? departureIndex(items, departure, buffer) : -1;
   const missingDeparture = departure?.last != null && watermark === -1;
@@ -127,9 +127,7 @@ export function unreadBoundary(
         item.payload.startsWith(partialPrefix) && item.payload.trimEnd().length > partialPrefix.length;
       if (position <= watermark && !grewAtWatermark) return false;
       if (position === delivery) return true;
-      const publication = item.userDelivery;
-      return isReply(item, isMetadataOnly) && (publication === undefined ||
-        (watermark >= 0 && entrySeenId !== undefined && publication.content !== null && publication.id > entrySeenId));
+      return isReply(item, isMetadataOnly);
     });
   }
   if (index < 0) return { row: null, needsOlder: missingDeparture };

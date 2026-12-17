@@ -1,5 +1,4 @@
 import type { ChatQuote } from "./types-quote";
-import type { UserMessage } from "./types-user-delivery";
 import type { components } from "./types-generated";
 
 type Schemas = components["schemas"];
@@ -58,8 +57,7 @@ export interface BackendTimelineItem {
   readonly rawChatPayload?: string;
   readonly nonHumanWake?: boolean;
   readonly explicitVisibility?: boolean;
-  readonly deliveryMode?: UserMessage["mode"];
-  readonly userDelivery?: UserMessage;
+  readonly deliveryMode?: components["schemas"]["UserDeliveryMode"];
   readonly frozenChat?: FrozenChatEvidence;
 }
 
@@ -80,7 +78,7 @@ export interface ChatStartEvent extends BaseEvent {
   readonly item_id: string;
   readonly non_human_wake?: boolean;
   readonly explicit_visibility?: boolean;
-  readonly delivery_mode?: UserMessage["mode"] | null;
+  readonly delivery_mode?: components["schemas"]["UserDeliveryMode"] | null;
   readonly source_message_id?: string | null;
 }
 export interface ChatDeltaEvent extends BaseEvent {
@@ -89,7 +87,7 @@ export interface ChatDeltaEvent extends BaseEvent {
   readonly content: string;
   readonly non_human_wake?: boolean;
   readonly explicit_visibility?: boolean;
-  readonly delivery_mode?: UserMessage["mode"] | null;
+  readonly delivery_mode?: components["schemas"]["UserDeliveryMode"] | null;
   readonly source_message_id?: string | null;
 }
 export interface CompactRequestEvent extends BaseEvent {
