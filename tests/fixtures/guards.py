@@ -165,7 +165,7 @@ def _restore_metering(sdk_metering: None) -> None:
     the SDK installation (`meiva.sdk_surface.install`), which replaces every public
     `meiva.*` callable — plus the `meiva.mcps._call_raw` MCP funnel — with a recording
     proxy, and nothing ever put them back. `load_extensions()` is reached directly
-    *and* lazily, via `meiva/__init__.py:ensure_plugins_loaded` on an `meiva.*` miss, so
+    *and* lazily, via `meiva/__init__.py:ensure_sdk_surface_installed` on an `meiva.*` miss, so
     merely touching the namespace permanently swapped out the callables every later
     test in that xdist worker would see.
 

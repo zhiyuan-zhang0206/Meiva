@@ -1,30 +1,7 @@
 from __future__ import annotations
 
-from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
-from base.lm.harness.handoff import EntryPoint, HarnessContribution
-
-FLEET_HANDOFF = HarnessContribution(
-    harnesses=frozenset({Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY}),
-    entries=(
-        EntryPoint(
-            "meiva.ui",
-            "deliver through the configured user delivery protocol",
-        ),
-    ),
-    overlaps=(
-        "When you need the user to answer or decide, ask with `meiva.ui.ask` (see "
-        "`meiva.help(meiva.ui)`) in preference to your CLI's own ask-user or question tool. "
-        "Meiva shows the question to the user in Meiva, keeps it open until they answer and "
-        "hands the answer back to you, while a question raised inside the CLI session is never "
-        "seen by them.",
-    ),
-    discipline=(
-        "Send assignments and progress with `meiva.agents.send_message`. When your work "
-        "is complete, send the result to your delegator and end the turn.",
-    ),
-)
 
 
 def fleet_self_section(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:

@@ -118,7 +118,7 @@ def non_agent_import_unbound_context() -> None:
     from meiva.sdk_surface.tests.installation_holder import held_installation
 
     with held_installation(installation.Installation.bare(sampling=fixed_sampling_owner())):
-        meiva.ensure_plugins_loaded()
+        meiva.ensure_sdk_surface_installed()
     assert process_context.is_host_process()
     assert getattr(meiva, "context", None) is None
     error = ValueError("retained explicit load failure")
@@ -127,7 +127,7 @@ def non_agent_import_unbound_context() -> None:
     assert process_context.is_host_process()
     assert getattr(meiva, "context", None) is None
     try:
-        meiva.ensure_plugins_loaded()
+        meiva.ensure_sdk_surface_installed()
     except ValueError as caught:
         assert caught is error
     else:
@@ -225,7 +225,7 @@ def external_profile_actor() -> None:
             environ=os.environ,
         )
     )
-    boot.ensure_plugins_loaded()
+    boot.ensure_sdk_surface_installed()
     print(
         json.dumps(
             {
@@ -248,7 +248,7 @@ def unreadable_external_profile() -> None:
     from meiva.sdk_surface import installation
 
     try:
-        boot.ensure_plugins_loaded()
+        boot.ensure_sdk_surface_installed()
     except ValueError as exc:
         print(json.dumps({"rejected": True, "installed": installation.installed() is not None}))
         print(type(exc).__name__)

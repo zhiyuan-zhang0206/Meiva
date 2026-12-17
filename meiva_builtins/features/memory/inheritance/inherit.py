@@ -18,9 +18,8 @@ from .inherited_blocks import (
     render_inherited,
     split_ancestors,
 )
-from .workspace import INHERIT_FILE
-from .workspace import read_workspace_inherit as read_workspace_inherit
 
+INHERIT_FILE = "INHERIT.md"
 _PER_AGENT_MEMORY_DIRNAME = "memory"
 
 

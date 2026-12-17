@@ -782,7 +782,7 @@ jobs:
         # on the first name listing, and `install.mark_load_failed()` keeps the whole process
         # failing. The census counts those sites across the repository and fails while any is
         # unbound; a new inheriting site has to be listed with its reason in the script.
-        run: uv run python scripts/audit/ensure_plugins_loaded_context_census.py
+        run: uv run python scripts/audit/ensure_sdk_surface_installed_context_census.py
 
       - name: Run pyright
         if: ${{ github.event_name != 'pull_request' }}
