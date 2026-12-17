@@ -58,9 +58,8 @@ What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
 - `~/.codex/staging` httpd routers: a public ingress router (public hostname to `:3000/:8000`)
   where a host had one, and `chat.local-3000`. List their launchd labels in `retire_labels`; the
   `retire` phase boots them out and keeps their plists. Retire only after the public hostname
-  works through the new ingress, then delete `~/.codex/staging` and `~/.meiva/source` on every
-  host: nothing reads them once the routers are gone, and the rollback for a failed switch does
-  not need them.
+  works through the new ingress. After cutover, `~/.codex/staging` and `~/.meiva/source` are
+  archived on every host and removed later.
 - The `meiva_cloudflared` plugin (started by `meiva_root`) must not run beside the managed sidecar:
   two connectors on one tunnel split traffic, one of them to the dead httpd route. Stop it before
   the switch and set `cloudflared_enabled=false` in the cluster config so a `meiva_root` restart
