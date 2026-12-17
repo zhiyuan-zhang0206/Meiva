@@ -17,6 +17,7 @@ from base.agents.context import MeivaContext
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.clock import Clock, ClockConfig
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
@@ -27,7 +28,7 @@ def _context() -> MeivaContext:
     return MeivaContext(
         agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
     )
 
 

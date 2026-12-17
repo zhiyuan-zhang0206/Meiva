@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any
 
 from base.agents.context import MeivaContext
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults
 from base.host.env.agent_slices import AgentSlices
 from base.paths import meiva_home, memory_dir
@@ -13,7 +13,7 @@ from meiva_builtins.plugins.meiva_memory.notes import memory_index_note
 def _context(**pins: Any) -> MeivaContext:
     return MeivaContext(
         agent=AgentSlices.resolve(pins, default_reader=defaults()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
         meiva_home=resolve_meiva_home(),
     )
 

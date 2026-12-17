@@ -31,7 +31,8 @@ from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.tests.langgraph_views import command_update
 from base.api_contracts.agent_contract import Harness
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
@@ -99,7 +100,7 @@ def _runtime(
         extensions=extensions,
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
     )
     if not hosted:
         return Runtime(context=ctx)

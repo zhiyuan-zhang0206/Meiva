@@ -5,4 +5,4 @@ exports = ["attention_report.py", "attention-report-schedule.py", "tests"]
 "tests" = ["attention_report.py"]
 
 [roots]
-"attention-report-schedule.py" = { kinds = ["environ", "home", "argv", "settings"], why = "The attention report entry is the composition root of its round: it reads the home it runs under, its scheduled slot (or the wall clock for a manual `--once` run, read from argv) and the user's attention quotas and report recipients from the cluster configuration, and passes them into the round" }
+"attention-report-schedule.py" = { kinds = ["environ", "home", "argv"], why = "The attention report entry is the composition root of its round: it reads the home it runs under, its scheduled slot (or the wall clock for a manual `--once` run, read from argv) and the user's attention quotas and report recipients from the launch environment the schedule entry's context carries (`DaemonSettings.from_environment`), and passes them into the round" }

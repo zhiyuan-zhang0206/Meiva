@@ -141,7 +141,11 @@ def _run_watcher(
         ("WATCHER_ID = 0", "WATCHER_ID = 42"),
         ("import atexit\n", ""),
         ("import meiva\n", ""),
-        ("from base.clock import Clock\n", ""),
+        ("from base.clock import SYSTEM_TIMERS, Clock, ClockConfig\n", ""),
+        (
+            'clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)\n',
+            "clock = injected_clock\n",
+        ),
         ("from base.host.system.hostport import Host\n", ""),
         ("from base.paths import workspace_dir\n", ""),
         ("from base.paths.home import resolve_meiva_home\n", ""),
@@ -162,7 +166,7 @@ def _run_watcher(
                     register=on_atexit if on_atexit is not None else _ignore_atexit
                 ),
                 "meiva": fake_meiva,
-                "Clock": types.SimpleNamespace(from_settings=lambda: clock),
+                "injected_clock": clock,
                 "Host": types.SimpleNamespace(system=system_host),
                 "workspace_dir": workspace_for_test,
                 "resolve_meiva_home": lambda: meiva_home,

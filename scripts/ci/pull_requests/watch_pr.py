@@ -66,7 +66,7 @@ import sys
 from pathlib import Path
 
 import meiva
-from base.clock import Clock
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.system.hostport import Host
 from base.paths import workspace_dir
 from base.paths.home import resolve_meiva_home
@@ -138,7 +138,8 @@ def finish(message: str) -> bool:
     return delivered
 
 
-clock = Clock.from_settings()
+# The watcher reads only instants and elapsed time, never the cluster zone.
+clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
 host = Host.system(environ=os.environ)
 workflows = repo_has_workflows(Path(CI_UTILS))
 start = clock.monotonic()

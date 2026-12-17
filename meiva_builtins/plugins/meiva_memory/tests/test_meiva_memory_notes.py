@@ -8,7 +8,7 @@ from agent.preparation.prompt.context_notes import FRAMEWORK_NOTES
 from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
@@ -35,7 +35,7 @@ def _context(machine: MachineIdentityReader, agent_id: int | None = 1, **pins: A
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True) if agent_id is not None else None,
         machine=machine,
         agent=_slices(**pins),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
         meiva_home=resolve_meiva_home(),
     )
 

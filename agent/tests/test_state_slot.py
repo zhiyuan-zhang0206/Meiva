@@ -73,7 +73,8 @@ from agent.tests.state_slot_views import (
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.tests.langgraph_views import command_update
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.tests.configuration import defaults, fixture_slices
@@ -498,7 +499,7 @@ def make_runtime_and_config(
         clients=snapshot_clients(),
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
     )
     runtime = Runtime(context=ctx)
     config: RunnableConfig = {"configurable": {"thread_id": str(agent_id)}}

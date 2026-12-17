@@ -17,7 +17,7 @@ from base.agents.context import MeivaContext, NativeOwnerPrompt
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.questions.model import OpenQuestion
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.tests.configuration import defaults, fixture_slices
@@ -79,7 +79,7 @@ def _fork_graft(
         identity=AgentIdentity(agent_id=_FORKED_ID, owns_loop=True),
         machine=machine,
         agent=fixture_slices({"memory_inherit_depth": 0}, default_reader=defaults()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
         meiva_home=resolve_meiva_home(),
         user_home=home,
         environ={},

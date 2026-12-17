@@ -36,7 +36,8 @@ from agent.state import AgentState, CompactState, SkillRecallState, build_agent_
 from base import paths
 from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
@@ -145,7 +146,7 @@ def _runtime(
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=catalog,
             provider_keys=inert_keys(catalog),
-            clock_factory=Clock.from_settings,
+            clock_factory=system_clock,
             environ=os.environ,
         )
     )

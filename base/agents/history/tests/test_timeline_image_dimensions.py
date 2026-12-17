@@ -10,7 +10,7 @@ from base.agents.history.timeline import build_timeline_items
 from base.agents.messages.image_dimensions import ImageDimensions
 from base.agents.messages.kwargs import MeivaMsgType
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 
 
 def _png_data_uri(width: int, height: int) -> str:
@@ -21,7 +21,7 @@ def _png_data_uri(width: int, height: int) -> str:
 
 
 def _policy() -> TimestampPolicy:
-    return TimestampPolicy.from_clock(Clock.from_settings(), timestamps_enabled=False)
+    return TimestampPolicy.from_clock(system_clock(), timestamps_enabled=False)
 
 
 def test_inbound_item_reads_meiva_image_dimensions_and_preserves_none_holes() -> None:

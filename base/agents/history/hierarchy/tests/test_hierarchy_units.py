@@ -7,11 +7,11 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 
 from base.agents.history.hierarchy.units import PREVIEW_CHARS, MessageUnit, divide_units
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.config import settings
 
 _TIMELINE_INPUTS = TimestampPolicy.from_clock(
-    Clock.from_settings(), timestamps_enabled=settings.general.message_timestamps
+    system_clock(), timestamps_enabled=settings.general.message_timestamps
 )
 
 

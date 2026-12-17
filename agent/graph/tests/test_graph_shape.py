@@ -29,7 +29,7 @@ from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk, sin
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.api_contracts.agent_contract import Harness
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.untyped import object_mapping
 from base.lm.providers.registry import build_model_catalog
@@ -72,7 +72,7 @@ def make_context(harness: Harness = Harness.MEIVA) -> MeivaContext:
         event_publisher=sink_publisher(),
         agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
     )
 
 

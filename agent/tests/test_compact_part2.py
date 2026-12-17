@@ -40,7 +40,8 @@ from agent.state import AgentState, CompactState, ContextReset
 from agent.tests.scripted_model import ScriptedChatModel
 from base.agents.context import MeivaContext
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
@@ -105,7 +106,7 @@ def _runtime_with_llm(llm: BaseChatModel) -> Runtime[MeivaContext]:
         ),
         bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
-        clock_factory=Clock.from_settings,
+        clock_factory=system_clock,
     )
     return Runtime(context=ctx)
 
@@ -130,7 +131,7 @@ async def test_generate_summary_returns_summary():
         slices,
         agent_id=228,
         catalog=build_model_catalog(home=meiva_home()),
-        now=Clock.from_settings().now,
+        now=system_clock().now,
         inputs=TimestampPolicy.off(),
     )
 
@@ -156,7 +157,7 @@ async def test_generate_summary_remembers_the_call_that_produced_it() -> None:
         slices,
         agent_id=228,
         catalog=build_model_catalog(home=meiva_home()),
-        now=Clock.from_settings().now,
+        now=system_clock().now,
         inputs=TimestampPolicy.off(),
     )
 

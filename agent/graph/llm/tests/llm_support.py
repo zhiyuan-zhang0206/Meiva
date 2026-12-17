@@ -22,7 +22,8 @@ from agent.graph.llm.goto import LlmGoto
 from base.agents.context import MeivaContext
 from base.agents.observation.turn_progress import TurnProgress
 from base.agents.tests.langgraph_views import command_update
-from base.clock import SYSTEM_TIMERS, Clock
+from base.clock import SYSTEM_TIMERS
+from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.events.live.bus import EventBus
@@ -155,7 +156,7 @@ def llm_runtime(
             agent=fixture_slices(pins, default_reader=defaults()),
             bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=model_catalog,
-            clock_factory=Clock.from_settings,
+            clock_factory=system_clock,
             rng=seeded_rng(),
         )
     )

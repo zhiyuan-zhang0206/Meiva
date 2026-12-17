@@ -58,7 +58,7 @@ import json
 import os
 
 from base.agents.birth.harness import probe_local_harnesses
-from base.clock import Clock
+from base.clock import utc_now
 
 rows = [
     {
@@ -68,7 +68,7 @@ rows = [
         "binary": probe.binary,
         "on_path": probe.on_path,
     }
-    for probe in probe_local_harnesses(now=Clock.from_settings().now(), environ=os.environ)
+    for probe in probe_local_harnesses(now=utc_now(), environ=os.environ)
 ]
 print("__PROBE__" + json.dumps(rows))
 """

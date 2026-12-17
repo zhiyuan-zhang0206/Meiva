@@ -20,7 +20,7 @@ from agent.state import CompactState, MemoryState, build_agent_state
 from base.agents.context import MeivaContext
 from base.agents.incarnation.host_capability_wire import MemoryHit
 from base.agents.incarnation.host_sdk import HostSDKRefusal
-from base.clock import Clock
+from base.clock.tests.fakes import system_clock
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.packages.plugins.extensions import EMPTY
@@ -61,7 +61,7 @@ def _runtime(catalog: ModelCatalog, host: HostReads, **pins: Any) -> Runtime[Mei
             ),
             catalog=catalog,
             environ=host.environ,
-            clock_factory=Clock.from_settings,
+            clock_factory=system_clock,
             meiva_home=resolve_meiva_home(),
         )
     )
