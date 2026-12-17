@@ -16,6 +16,12 @@ Opt in per host with a `single_origin` block in the fleet config (`browser_port:
 }
 ```
 
+Optional `cloudflared.access_team` plus `cloudflared.access_aud` (both or neither) render
+`originRequest.access` (`required: true`, `teamName`, `audTag`) so the connector itself refuses any
+request without a valid Cloudflare Access JWT; `cloudflared.protocol` (`auto`, `http2`, `quic`) pins
+the transport. Copy both from the old tunnel config when migrating a Cloudflare Access protected
+hostname, or the new sidecar silently drops that enforcement.
+
 What the code does, `scripts/host_ops/host_deploy/single_origin.py`:
 
 - `switch` edits the installed host and web plists in place (`--browser-port`, `--web-upstream-port`,
