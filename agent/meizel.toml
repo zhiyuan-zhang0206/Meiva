@@ -10,7 +10,7 @@ exports = ["checkpoint.py", "execution", "graph", "hooks", "llm", "messages", "n
 "runtime/native" = ["checkpoint.py"]
 "state.py" = ["state_channels.py"]
 "tests" = ["execution", "graph", "hooks", "llm", "messages", "nodes.py", "preparation", "runtime", "process_boot.py", "state.py"]
-"turn" = ["llm", "checkpoint.py", "graph", "state.py", "state_channels.py"]
+"turn" = ["checkpoint.py", "state.py"]
 
 [dynamic-attrs]
 "state.py" = "feature state handles read and write the graph-state channels named <feature>__<field>; the fields come from each feature's own declared state class, which exists only once its agent-runtime module is loaded"

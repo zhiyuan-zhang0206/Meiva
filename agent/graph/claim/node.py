@@ -124,7 +124,7 @@ async def claim_node_impl(
                 # Turn boundary: one graph invocation = one turn. This
                 # invocation already routed work (turn_active), and the next
                 # thing to do is block for the next inbound — end the
-                # invocation instead, so the runloop closes this turn's root
+                # invocation instead, so the native session closes this turn's root
                 # span and re-invokes on the same thread; the fresh
                 # invocation's claim does the long wait. exit_requested stays
                 # False: this END means "turn over", not "process exit".

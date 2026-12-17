@@ -59,8 +59,9 @@ context for compaction and to END for idle or lifecycle control. Routing uses
   no inbound work, including quiet idle agents. Normal admission fences remain;
   a halted empty-inbox claim returns idle without a model call. Unowned intent
   and crash-marked rows stay outside this ownership-recovery scan.
-- An expected fatal turn is prepared once with the halted checkpoint and logged
-  (`llm_turn_aborted` / `compact_turn_aborted`). Old claimed work is consumed,
+- A fatal turn (an LLM, stream or compaction failure) raises out of the graph,
+  and the host settles it through its turn-failure path (`turn_unreadable`, see
+  [host-local](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md)). Old claimed work is consumed,
   never replayed; fresh user or peer chat remains subject to the existing gate.
 - `services/agent_runner/agent_host/daemon.py` joins background tasks, drains scheduled turns,
   stops ownership renewal, then releases settled ownership before closing pools.

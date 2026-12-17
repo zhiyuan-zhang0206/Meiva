@@ -50,9 +50,9 @@ yet (that is an evaluation arm, not a platform rule), so a query over production
 defers" would repeat the absence-is-not-an-event error: count the unlabelled rows and the
 declaration rate before reading any other share.
 
-A failed try publishes no Error: retries may still succeed, so Error is
-published once by the runloop after the retry layer is exhausted, while
-Cancelled stays with the node. Only a success whose command carries `messages`
+A failed try publishes no Error: retries may still succeed. A turn whose
+retries are exhausted fails, and the host settles it through its turn-failure
+path (`turn_unreadable`), while Cancelled stays with the node. Only a success whose command carries `messages`
 closes the heartbeat circuit breaker — the cancel-shaped return never does (no
 stream completed; the partial generation was discarded).
 
