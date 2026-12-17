@@ -2,9 +2,9 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { isExternalAgent, liveConversationLabel, type AgentUuid, type LiveChatViewChange, type LiveChatViewState, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
+import { isExternalAgent, liveConversationLabel, type AgentUuid, type ConversationAddress, type LiveChatViewChange, type LiveChatViewState, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
 import { useStore } from "@/lib/state/store";
 import { isRetryableLiveRosterError, type LiveChatClient } from "@/lib/transport/frozen-chat/live";
 import type { LiveChatAgent } from "@/lib/transport/frozen-chat/live-wire";
@@ -24,6 +24,14 @@ import { useLiveConversation } from "./view";
 import { useLiveWorkspaceTabs } from "./workspace-tabs";
 
 const EMPTY_ROSTER: readonly LiveChatAgent[] = [];
+// How long an opened Agent the roster does not list may stay "loading" before the view says it is
+// unavailable. The roster is asked for it by name (its focus), so a hidden worker is listed; this
+// bound only covers an Agent no host answers for.
+export const LIVE_FOCUS_WAIT_MS = 15_000;
+
+function rowMatches(row: LiveChatAgent, address: ConversationAddress): boolean {
+  return typeof address === "number" ? row.alias === String(address) : row.agent === address;
+}
 
 export function LiveChat({ children, client, getJournal }: {
   readonly children: ReactNode;
@@ -43,12 +51,26 @@ export function LiveChat({ children, client, getJournal }: {
   const scope = useId();
   const selected = useStore((state) => state.activeId);
   const rosterKey = useMemo(() => ["live-chat", "roster", scope] as const, [scope]);
+  const [answeredFocus, setAnsweredFocus] = useState<ConversationAddress | null>(null);
+  const [expiredFocus, setExpiredFocus] = useState<ConversationAddress | null>(null);
+  const focusedRef = useRef<ConversationAddress | null>(null);
   const roster = useQuery({
     queryKey: rosterKey,
     queryFn: async ({ signal }) => {
+      // Only an opened Agent the plain roster did not list is sent as the focus, and stays the focus
+      // while it is open: the plain roster remains the common request (and the wire a peer without
+      // focus support accepts), and a focused hidden worker does not drop out on the next poll.
+      const opened = useStore.getState().activeId;
+      const known = queryClient.getQueryData<readonly LiveChatAgent[]>(rosterKey);
+      const focus = opened !== null && (focusedRef.current === opened ||
+        (known !== undefined && !known.some((row) => rowMatches(row, opened))))
+        ? opened
+        : null;
+      focusedRef.current = focus;
       try {
-        const rows = await client.roster(signal);
+        const rows = await client.roster(signal, focus);
         if (!signal.aborted) {
+          if (focus !== null) setAnsweredFocus(focus);
           setSettledViewOverrides((current) =>
             current.size === 0 ? current : pruneSettledOverrides(current, rows));
         }
@@ -65,8 +87,7 @@ export function LiveChat({ children, client, getJournal }: {
     gcTime: 0,
     refetchInterval: (query) => {
       const list = query.state.data;
-      const found = list?.some((row) =>
-        typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
+      const found = selected !== null && list?.some((row) => rowMatches(row, selected));
       return selected !== null && list !== undefined && !found && client.hasIncompleteNodes() ? 1_500 : 5_000;
     },
     retry: (_failureCount, error) => isRetryableLiveRosterError(error),
@@ -74,11 +95,19 @@ export function LiveChat({ children, client, getJournal }: {
   });
   const { failureReason, isError, isFetching, isPending, refetch } = roster;
   const agents = roster.data ?? EMPTY_ROSTER;
-  const continuing = agents.find((row) =>
-    typeof selected === "number" ? row.alias === String(selected) : row.agent === selected);
-  const awaitingIncomplete = roster.data !== undefined && selected !== null &&
-    continuing === undefined && client.hasIncompleteNodes();
-  const loading = isPending || awaitingIncomplete;
+  const continuing = selected === null ? undefined : agents.find((row) => rowMatches(row, selected));
+  const missing = roster.data !== undefined && selected !== null && continuing === undefined;
+  const awaitingFocus = missing && expiredFocus !== selected &&
+    (answeredFocus !== selected || client.hasIncompleteNodes());
+  const loading = isPending || awaitingFocus;
+  useEffect(() => {
+    if (!missing) return;
+    if (answeredFocus !== selected) {
+      void queryClient.invalidateQueries({ queryKey: rosterKey }, { cancelRefetch: false });
+    }
+    const timeout = window.setTimeout(() => setExpiredFocus(selected), LIVE_FOCUS_WAIT_MS);
+    return () => window.clearTimeout(timeout);
+  }, [answeredFocus, missing, queryClient, rosterKey, selected]);
   const failed = (isError || failureReason !== null) &&
     (roster.data === undefined || (selected !== null && continuing === undefined));
   const { agent, node, generation, harness, alias, kind } = continuing ?? {};

@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from typing import Literal, Protocol
@@ -29,7 +29,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import HostScop
 
 from ..config import NodeConfig
 from .directory import PeerDirectory
-from .operator_activity import OperatorActivity
+from .operator_activity import OperatorActivity, WorkerIdentity
 from .operator_roster import (
     AgentRoute,
     OperatorWorkersPeer,
@@ -55,6 +55,7 @@ from .operator_wire import (
     PeerHostedAgent,
     PeerOperatorRequest,
     PeerRosterReply,
+    RosterFocus,
     ScopedOperatorCall,
     WorkerObservation,
     live_operations,
@@ -125,6 +126,7 @@ class OperatorRelay:
     peer_nodes: frozenset[str] = frozenset()
     external_rows: ReadExternalRosterRows | None = None
     directory: PeerDirectory | None = None
+    workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
 
     def __post_init__(self) -> None:
         if self.directory is None and self.exchange is not None:
@@ -293,16 +295,14 @@ class OperatorRelay:
 
     async def live_roster(self, raw: bytes) -> JSONAnswer:
         try:
-            parameters = _JSON_OBJECT.validate_json(raw)
+            focus = _roster_focus(raw)
         except ValueError:
-            parameters = None
-        if parameters != {}:
-            return 400, b'{"error":"operator live roster takes no parameters"}', _JSON_CONTENT
+            return 400, b'{"error":"operator live roster takes only a focus"}', _JSON_CONTENT
         started = self.now()
         try:
             trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
-            routes = await self._local_routes()
-            remote, failed = await self._peer_rosters()
+            routes = self._listed(await self._local_routes(), focus)
+            remote, failed = await self._peer_rosters(focus)
             current, local_children, incomplete = await collect_roster(
                 self.writes.node.local_node,
                 trust,
@@ -334,7 +334,10 @@ class OperatorRelay:
         external, external_children = await self._external_roster()
         payload: dict[str, object] = {
             "agents": visible_roster(
-                current, (*local_children, *external_children), external_agents=external
+                current,
+                (*local_children, *external_children),
+                external_agents=external,
+                focus=focus,
             )
         }
         if incomplete:
@@ -351,10 +354,26 @@ class OperatorRelay:
             AgentRoute(p.agent, local, p.generation) for p in placements if p.host_node == local
         ]
 
-    async def _peer_rosters(self) -> tuple[dict[str, tuple[LiveOperatorAgent, ...]], set[str]]:
+    # meiva:note
+    # The roster's own rows: every local Agent except hidden workers, which reach the roster as
+    # their parent's worker observations instead. A host carries thousands of finished hidden
+    # workers; reading each one's activity row overran the roster deadline, so the local node
+    # reported itself incomplete in its own answer. The operator's focus is listed even if hidden.
+    def _listed(self, routes: list[AgentRoute], focus: RosterFocus | None) -> list[AgentRoute]:
+        def listed(agent: UUID) -> bool:
+            identity = self.workers.get(agent)
+            if identity is None or identity.display_to_user:
+                return True
+            return focus is not None and focus.matches(agent, identity.alias)
+
+        return [route for route in routes if listed(route.agent)]
+
+    async def _peer_rosters(
+        self, focus: RosterFocus | None
+    ) -> tuple[dict[str, tuple[LiveOperatorAgent, ...]], set[str]]:
         rosters: dict[str, tuple[LiveOperatorAgent, ...]] = {}
         failed: set[str] = set()
-        request = PeerDirectoryRequest(ingress=self.writes.node.local_node).wire()
+        request = PeerDirectoryRequest(ingress=self.writes.node.local_node, focus=focus).wire()
 
         async def ask(node: str) -> None:
             try:
@@ -437,7 +456,7 @@ class OperatorRelay:
             return _PEER_REFUSED
         request, trust = member
         try:
-            routes = await self._local_routes()
+            routes = self._listed(await self._local_routes(), request.focus)
             rows = await asyncio.gather(
                 *(self._peer_row(route, request.ingress, trust) for route in routes)
             )
@@ -502,6 +521,20 @@ class OperatorRelay:
         return 200, response, _JSON_CONTENT
 
 
+def _roster_focus(raw: bytes) -> RosterFocus | None:
+    """`{}`, or `{"focus": "<alias>"}` / `{"focus": "<agent UUID>"}` for the Agent being opened."""
+    parameters = _JSON_OBJECT.validate_json(raw)
+    if parameters == {}:
+        return None
+    match parameters:
+        case {"focus": str() as value} if len(parameters) == 1:
+            if value.isascii() and value.isdigit():
+                return RosterFocus(alias=value)
+            return RosterFocus(agent=parse_agent_uuid(value))
+        case _:
+            raise ValueError("operator live roster takes only a focus")
+
+
 def _wrapped(status: Literal[404, 409], error: str) -> JSONAnswer:
     return 200, OperatorReply(status=status, values={"error": error}).wire(), _JSON_CONTENT
 
@@ -534,6 +567,7 @@ def configure_operator_relay(
         peer_nodes=peer_nodes,
         external_rows=external_rows,
         directory=directory,
+        workers=activity.workers,
     )
 
 

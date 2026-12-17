@@ -474,3 +474,103 @@ def test_visible_roster_nests_cluster_workers_under_their_external_spawner() -> 
     assert external_row.get("active_workers_count") == 2
     nested = next(item for item in items if item.get("agent") is not None)
     assert nested.get("active_workers_count") == 1
+
+
+def _hidden_worker_relay(
+    writes: HostLocalWrites, parent: UUID, hidden: UUID, read: list[UUID]
+) -> OperatorRelay:
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
+        WorkerIdentity,
+    )
+
+    async def activity(agent: UUID, capabilities: LiveOperations, *_args: object, **_kw: object):
+        read.append(agent)
+        worker = None
+        if agent == hidden:
+            worker = LiveSubagent(
+                agent=hidden,
+                alias="77",
+                status="idling",
+                harness=Harness.MEIVA,
+                node="mini",
+                display_to_user=False,
+            )
+        return LiveOperatorAgent(
+            agent=agent,
+            generation=0,
+            harness=Harness.MEIVA,
+            node="mini",
+            capabilities=capabilities,
+            alias="77" if agent == hidden else None,
+            worker=worker,
+            worker_parent=parent if agent == hidden else None,
+        )
+
+    async def children(*_roots: UUID, membership_verified: bool = False):
+        return ()
+
+    return OperatorRelay(
+        writes,
+        _unused,
+        lambda: (parent, hidden),
+        None,
+        lambda: _NOW,
+        activity,
+        children,
+        workers={hidden: WorkerIdentity(parent, 77, "worker", False, None)},
+    )
+
+
+# meiva:note
+# A host's finished hidden workers are not roster rows: they reach the roster through their
+# parent. Reading every one of them overran the deadline and the local node reported itself
+# incomplete in its own answer, so the roster never reads them unless the operator opens one.
+async def test_the_roster_reads_no_hidden_worker_and_the_local_node_is_complete(
+    tmp_path: Path,
+) -> None:
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    parent, hidden = fleet.mini
+    read: list[UUID] = []
+    status, body, _ = await _hidden_worker_relay(writes, parent, hidden, read).live_roster(b"{}")
+    assert status == 200 and read == [parent]
+    payload = TypeAdapter(_Roster).validate_json(body)
+    assert [row["agent"] for row in payload["agents"]] == [parent]
+    assert "incomplete_nodes" not in payload
+
+
+@pytest.mark.parametrize("focus", ["77", "0190a000-0000-7000-8000-000000000015"])
+async def test_a_focused_hidden_worker_is_listed_by_alias_or_uuid(
+    tmp_path: Path, focus: str
+) -> None:
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    parent, hidden = fleet.mini
+    assert str(hidden) == "0190a000-0000-7000-8000-000000000015"
+    read: list[UUID] = []
+    relay = _hidden_worker_relay(writes, parent, hidden, read)
+    status, body, _ = await relay.live_roster(f'{{"focus":"{focus}"}}'.encode())
+    assert status == 200 and sorted(read) == sorted([parent, hidden])
+    payload = TypeAdapter(_Roster).validate_json(body)
+    assert {row["agent"] for row in payload["agents"]} == {parent, hidden}
+
+
+@pytest.mark.parametrize("raw", [b'{"focus":"0"}', b'{"focus":"x"}', b'{"other":1}'])
+async def test_the_roster_refuses_anything_but_a_focus(tmp_path: Path, raw: bytes) -> None:
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    parent, hidden = fleet.mini
+    status, _, _ = await _hidden_worker_relay(writes, parent, hidden, []).live_roster(raw)
+    assert status == 400
+
+
+# meiva:note
+# A peer request without a focus is byte-identical to the wire peers already accept.
+def test_the_peer_roster_request_carries_a_focus_only_when_one_is_given() -> None:
+    from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+        PeerDirectoryRequest,
+        RosterFocus,
+    )
+
+    assert PeerDirectoryRequest(ingress="air").wire() == b'{"ingress":"air"}'
+    focused = PeerDirectoryRequest(ingress="air", focus=RosterFocus(alias="77"))
+    assert PeerDirectoryRequest.model_validate_json(focused.wire()) == focused
+    with pytest.raises(ValueError, match="exactly one"):
+        _ = RosterFocus()
