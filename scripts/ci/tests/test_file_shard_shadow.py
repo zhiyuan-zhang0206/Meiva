@@ -118,6 +118,22 @@ def check(
     return result, json.loads(output.read_text())
 
 
+def test_a_subset_with_fewer_files_than_groups_plans_fewer_groups_only_when_asked(
+    tmp_path: Path,
+) -> None:
+    project(tmp_path)
+    output = tmp_path / "plan.json"
+    args = ["--collect-only", "-m", "not flaky", "--file-shard-count", "8"]
+    refused = run(tmp_path, *args, "--file-shard-plan", str(output), "tests/a/test_first.py")
+    assert refused.returncode != 0
+    assert "at least one eligible file per group" in refused.stdout + refused.stderr
+    shrunk = run(
+        tmp_path, *args, "--file-shard-plan", str(output), "--file-shard-shrink", "tests/a"
+    )
+    assert shrunk.returncode == 0, shrunk.stdout + shrunk.stderr
+    assert len(json.loads(output.read_text())["groups"]) == 2
+
+
 def test_file_groups_preserve_parameters_dynamic_collection_and_fixture_behavior(
     tmp_path: Path,
 ) -> None:

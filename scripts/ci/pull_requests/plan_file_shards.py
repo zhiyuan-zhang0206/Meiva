@@ -69,6 +69,8 @@ def main(argv: list[str]) -> int:
                     "scripts.ci.file_shard_shadow",
                     f"--file-shard-count={args.count}",
                     f"--file-shard-plan={args.plan}",
+                    # A selected subset may collect fewer eligible files than shards.
+                    *(["--file-shard-shrink"] if files else []),
                     *files,
                 ]
             )
