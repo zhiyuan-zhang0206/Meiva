@@ -172,15 +172,23 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
 
         removed = await call_tool(client, 3, "post_reply", {"content": "nope"}, session_hdrs)
         assert removed["isError"] is True
-        spawned = await call_tool(
+        spawn_args = {"model": "gemini-4-hydrogen", "fork_from": 405}
+        unbound = await call_tool(client, 4, "spawn_agent", spawn_args, session_hdrs)
+        assert unbound["isError"] is True
+        assert "claim_identity" in str(unbound)
+        assert backend.spawned == []
+        claimed = await call_tool(
             client,
-            4,
-            "spawn_agent",
-            {"model": "gemini-4-hydrogen", "fork_from": 405},
+            5,
+            "claim_identity",
+            {"client_name": "spawning-agent", "label": "Spawning Agent"},
             session_hdrs,
         )
+        assert claimed["isError"] is False
+        caller_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
+        spawned = await call_tool(client, 6, "spawn_agent", spawn_args, session_hdrs)
         assert spawned["isError"] is False
-        assert backend.spawned == [{"model": "gemini-4-hydrogen", "fork_from": 405}]
+        assert backend.spawned == [(spawn_args, caller_uuid)]
 
 
 async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:

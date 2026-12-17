@@ -14,6 +14,7 @@ from typing import cast
 from uuid import UUID
 
 import httpx
+import pytest
 from fastapi import FastAPI, Response
 from pydantic import TypeAdapter
 
@@ -434,6 +435,8 @@ async def test_bridge_claim_and_label_directory(tmp_path: Path) -> None:
         )
         assert spawned["harness"] == "antigravity"
         assert len(registered) == 1 and registered[0].harness is Harness.ANTIGRAVITY
+        facts = registered[0].managed_birth
+        assert facts is not None and (facts.parent, facts.spawner) == (None, UUID(str(c1["uuid"])))
 
         await _init_session(client)
         _ = await _claim_alias(client, label="Duet")
@@ -642,11 +645,11 @@ async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
             499, "Ping remote", from_agent_uuid=None, operation_key="fixture-k1"
         )
     )["queued"] is True
-    assert (
-        await bridge.spawn_agent(
-            {"machine": "air", "model": "sonnet", "prompt": "Work", "operation_key": "fixture-sp1"}
-        )
-    )["machine"] == "air"
+    spawner = await bridge.claim_identity("remote-spawner", "Remote Spawner", "antigravity")
+    work = {"machine": "air", "model": "sonnet", "prompt": "Work", "operation_key": "fixture-sp1"}
+    with pytest.raises(LookupError, match="Unknown spawning external agent"):
+        _ = await bridge.spawn_agent(work, spawner="0190a000-0000-7000-8000-000000000998")
+    assert (await bridge.spawn_agent(work, spawner=str(spawner["uuid"])))["machine"] == "air"
     assert [tag for tag, _ in calls] == [
         "peer_call",
         "peer_call",
