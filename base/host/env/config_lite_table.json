@@ -1525,10 +1525,6 @@
   ],
   "required_fields": [],
   "builtin_cluster_config_fields": {
-    "lm_typesafe": [
-      "local_endpoint",
-      "local_models"
-    ],
     "meiva_usage": [
       "collectors"
     ]

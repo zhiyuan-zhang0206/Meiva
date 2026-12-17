@@ -22,8 +22,8 @@ from agent.llm import execute_code
 from agent.tests.test_compact import make_fake_llm, pinned_slices
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.lm.catalog import ModelCatalog
+from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 
 

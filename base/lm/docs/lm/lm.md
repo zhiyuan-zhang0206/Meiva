@@ -1,11 +1,11 @@
 # Language Model Provider Layer
 
-`base/lm/` — provider-neutral contracts above LangChain, below the agent kernel. Core registers no providers or chat models; enabled plugins own every chat binding and model fact. The repository's eight `lm_*` plugins are enabled by default. Mechanics: [Provider Plugin Mechanics](../provider-plugins.md); design: [model-providers-as-plugins](../model-providers-as-plugins.md).
+`base/lm/` — provider-neutral contracts above LangChain, below the agent kernel. Core registers no providers or chat models; the static provider registry (`base/lm/providers/registry.py`) lists the nine built-in packages under `base/lm/providers/`, which own every chat binding and model fact. Mechanics: [Provider Mechanics](../provider-mechanics.md); design: [model providers](../model-providers.md).
 
 ## Core Responsibilities
 
 ### factory (`factory.py`)
-`build_chat_model(model, *, catalog, keys, llm_override, overrides)` dispatches through plugin-owned prefix bindings:
+`build_chat_model(model, *, catalog, keys, llm_override, overrides)` dispatches through provider-owned prefix bindings:
 
 | Prefix | LangChain Class | Key Env |
 |---|---|---|
@@ -18,8 +18,8 @@
 | `glm-` | ReasoningContentChatModel (Zhipu) | GLM_API_KEY |
 | `qwen` | ReasoningContentChatModel (Alibaba) | DASHSCOPE_API_KEY + `MEIVA_DASHSCOPE_BASE_URL` |
 
-- `base/lm/catalog/__init__.py:ModelCatalog` is an immutable value built from the enabled plugins (`plugin_providers.build_model_catalog()`). A withdrawn model resolves persisted config to its declared spawnable fallback, never after provider failure.
-- `validate_model_config()` / `validate_model_launch()` — pre-checks (`POST /api/keyed/v1/agents`): model registered, explicit effort supported; launch also needs the key in `keys` ([Provider Plugin Mechanics](../provider-plugins.md)), else 400. Effort is exact, never translated.
+- `base/lm/catalog/__init__.py:ModelCatalog` is an immutable value built from the built-in providers (`providers.registry.build_model_catalog()`). A withdrawn model resolves persisted config to its declared spawnable fallback, never after provider failure.
+- `validate_model_config()` / `validate_model_launch()` — pre-checks (`POST /api/keyed/v1/agents`): model registered, explicit effort supported; launch also needs the key in `keys` ([Provider Mechanics](../provider-mechanics.md)), else 400. Effort is exact, never translated.
 - [Effective Agent Model Configuration](../model-configuration.md) — effective agent model validation.
 - Gateway lifespan builds and retains its catalog; zero bindings rejects boot, and a fresh construction can retry.
 - [LM Media Capabilities and Attachments](../media-capabilities.md) — per-model media resolution and attachment packing.
@@ -34,7 +34,7 @@ LangChain types `AIMessage(Chunk).content` weakly as `str | list[str | dict[str,
 - `extract_reasoning_tokens()` — `usage_metadata.output_token_details` preferred, else char estimates.
 
 ### stop classification (`stop.py`)
-- `classify_stop(..., stops=catalog.stops)` → `StopCategory` (NORMAL/TRUNCATED/UNEXPECTED/CORRUPTED) by `model_provider`; plugin bindings declare four client-class keys for eight providers (anthropic ← claude+deepseek, openai ← gpt+mimo+glm+qwen, google_genai, moonshot). TRUNCATED retries with raised max_tokens; an unregistered provider key fails.
+- `classify_stop(..., stops=catalog.stops)` → `StopCategory` (NORMAL/TRUNCATED/UNEXPECTED/CORRUPTED) by `model_provider`; provider bindings declare four client-class keys for eight providers (anthropic ← claude+deepseek, openai ← gpt+mimo+glm+qwen, google_genai, moonshot). TRUNCATED retries with raised max_tokens; an unregistered provider key fails.
 
 ### billing (`usage.py` + `pricing/__init__.py` + `pricing_catalog_archive.json`) — [LLM Billing Catalog](../../pricing/docs/pricing.md)
 - `usage.py` records one `meiva.billing.call` span for each completed provider call. Its v1 attributes use the `meiva.billing.*` ledger schema and deliberately carry no task dimension. Usage queries are scoped to agents and birth lineages. Core/provider-plugin manufacturer resolution, catalog pricing, and tracing guards are centralized so call sites provide the response, usage kind and their explicit catalog.
@@ -46,8 +46,8 @@ LangChain types `AIMessage(Chunk).content` weakly as `str | list[str | dict[str,
 
 ### context budget — [Model Context Budget](context-budget.md)
 
-### provider plugins
-- [Provider Plugin Mechanics](../provider-plugins.md) — plugin binding and `key_env`
+### providers
+- [Provider Mechanics](../provider-mechanics.md) — provider binding and `key_env`
 
 ### Claude Agent SDK bridge
 [Provider harness](../../harness/docs/harness.md) — shared half; unwired.

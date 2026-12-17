@@ -487,8 +487,10 @@ def _fixture_answer(
                 "cwd": str(Path.cwd() / "sub"),
             }
         )
-    if prompt == "fixture background task":
-        _start_background_task(record, common, session)
+    if prompt in _BACKGROUND_FIXTURES:
+        _start_background_task(record, common, session, prompt)
+    if prompt == "fixture schedule wakeup":
+        _schedule_wakeup(record, common, session)
     if prompt == "check provider environment":
         answer = _environment_reply()
     if prompt == "read fixture permission mode":
@@ -496,26 +498,91 @@ def _fixture_answer(
     return answer
 
 
-def _start_background_task(record: Path, common: dict[str, object], session: str) -> None:
-    task = {"task_id": "task-fixture", "session_id": session}
+# prompt -> (task id, task type, description, release file, the CLI's own answer)
+_BACKGROUND_FIXTURES = {
+    "fixture background task": (
+        "task-fixture",
+        "local_agent",
+        "fixture sub-agent",
+        "release-background-fixture",
+        "background fixture done",
+    ),
+    "fixture background bash": (
+        "bash-fixture",
+        "local_bash",
+        "fixture background command",
+        "release-bash-fixture",
+        "background bash done",
+    ),
+}
+
+
+def _wait_for(release: Path) -> bool:
+    deadline = monotonic() + 30
+    while not release.is_file():
+        if monotonic() >= deadline:
+            return False
+        sleep(0.01)
+    return True
+
+
+def _own_turn(
+    record: Path,
+    common: dict[str, object],
+    session: str,
+    name: str,
+    answer: str,
+    origin: dict[str, object] | None,
+) -> None:
+    """A turn the CLI runs by itself: content and a result with no echoed user message."""
+    _emit({"type": "system", "subtype": "init", "session_id": session, "cwd": str(Path.cwd())})
+    message = {
+        "role": "assistant",
+        "id": f"msg-{name}",
+        "model": "claude-sonnet-5-5",
+        "stop_reason": "end_turn",
+        "content": [{"type": "text", "text": answer}],
+    }
+    parent, _ = _previous_turns(record)
+    row = dict(common, type="assistant", uuid=name, parentUuid=parent)
+    _append(record, dict(row, message=message, timestamp=datetime.now(UTC).isoformat()))
+    _emit({"type": "assistant", "message": message, "session_id": session})
+    result: dict[str, object] = {
+        "type": "result",
+        "subtype": "success",
+        "duration_ms": 1,
+        "duration_api_ms": 1,
+        "is_error": False,
+        "num_turns": 1,
+        "session_id": session,
+        "result": answer,
+        "stop_reason": "end_turn",
+        "usage": {},
+    }
+    if origin is not None:
+        result["origin"] = origin
+    _emit(result)
+
+
+def _start_background_task(
+    record: Path, common: dict[str, object], session: str, prompt: str
+) -> None:
+    task_id, task_type, description, release, answer = _BACKGROUND_FIXTURES[prompt]
+    task = {"task_id": task_id, "session_id": session}
     _emit(
         dict(
             task,
             type="system",
             subtype="task_started",
-            description="fixture sub-agent",
-            uuid="task-started-fixture",
-            task_type="local_agent",
+            description=description,
+            uuid=f"task-started-{task_id}",
+            task_type=task_type,
         )
     )
 
     def finish() -> None:
-        release = record.parent / "release-background-fixture"
-        deadline = monotonic() + 30
-        while not release.is_file():
-            if monotonic() >= deadline:
-                return
-            sleep(0.01)
+        if not _wait_for(record.parent / release):
+            return
         _emit(dict(task, type="system", subtype="task_updated", patch={"status": "completed"}))
         _emit(
             dict(
@@ -523,41 +590,56 @@ def _start_background_task(record: Path, common: dict[str, object], session: str
                 type="system",
                 subtype="task_notification",
                 status="completed",
-                output_file="/tasks/task-fixture.output",
-                summary="fixture sub-agent finished",
-                uuid="task-notification-fixture",
+                output_file=f"/tasks/{task_id}.output",
+                summary=f"{description} finished",
+                uuid=f"task-notification-{task_id}",
             )
         )
-        _emit({"type": "system", "subtype": "init", "session_id": session, "cwd": str(Path.cwd())})
-        answer = "background fixture done"
-        message = {
-            "role": "assistant",
-            "id": "msg-background-fixture",
-            "model": "claude-sonnet-5-5",
-            "stop_reason": "end_turn",
-            "content": [{"type": "text", "text": answer}],
-        }
-        parent, _ = _previous_turns(record)
-        row = dict(common, type="assistant", uuid="background-fixture", parentUuid=parent)
-        _append(record, dict(row, message=message, timestamp=datetime.now(UTC).isoformat()))
-        _emit({"type": "assistant", "message": message, "session_id": session})
-        _emit(
-            {
-                "type": "result",
-                "subtype": "success",
-                "duration_ms": 1,
-                "duration_api_ms": 1,
-                "is_error": False,
-                "num_turns": 1,
-                "session_id": session,
-                "result": answer,
-                "stop_reason": "end_turn",
-                "usage": {},
-                "origin": {"kind": "task-notification", "producer": "session-task"},
-            }
-        )
+        origin: dict[str, object] = {"kind": "task-notification", "producer": "session-task"}
+        _own_turn(record, common, session, f"answer-{task_id}", answer, origin)
 
     threading.Thread(target=finish, daemon=True).start()
+
+
+def _schedule_wakeup(record: Path, common: dict[str, object], session: str) -> None:
+    call: dict[str, object] = {
+        "type": "tool_use",
+        "id": "toolu_wakeup_fixture",
+        "name": "ScheduleWakeup",
+        "input": {"delaySeconds": 60, "prompt": "WAKE fired", "reason": "fixture", "noop": False},
+    }
+    message = {
+        "role": "assistant",
+        "id": "msg-wakeup-call",
+        "model": "claude-sonnet-5-5",
+        "content": [call],
+    }
+    _emit({"type": "assistant", "message": message, "session_id": session})
+    returned = {
+        "type": "tool_result",
+        "tool_use_id": "toolu_wakeup_fixture",
+        "content": "Next wakeup scheduled (in 60s).",
+    }
+    _emit(
+        {
+            "type": "user",
+            "message": {"role": "user", "content": [returned]},
+            # No `scheduledFor`: this process's wall clock is not the host's under `--clock-at`,
+            # so the host dates the timer from the delay in the content.
+            "tool_use_result": {
+                "clampedDelaySeconds": 60,
+                "wasClamped": False,
+            },
+            "session_id": session,
+            "uuid": "wakeup-result-fixture",
+        }
+    )
+
+    def fire() -> None:
+        if _wait_for(record.parent / "release-wakeup-fixture"):
+            _own_turn(record, common, session, "wakeup-fixture", "wakeup fired", None)
+
+    threading.Thread(target=fire, daemon=True).start()
 
 
 def _revive_fixture(deferred: dict[str, object] | None, record: Path, session: str) -> None:

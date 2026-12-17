@@ -51,7 +51,7 @@ Context thresholds scale with the catalog window. DeepSeek Flash retains its mod
 
 ## Provider key channel
 
-Behavior owner: [Provider Plugin Mechanics](../../../../lm/docs/provider-plugins.md).
+Behavior owner: [Provider Mechanics](../../../../lm/docs/provider-mechanics.md).
 
 Provider key validation uses the declared environment channel, with the local environment file as fallback. Legacy Settings aliases do not authorize a spawn. Construction can use the fallback after a gateway profile removes a provider key from the process environment without restoring that key to the process.
 

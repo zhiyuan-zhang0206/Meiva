@@ -435,10 +435,11 @@ def rewrite_provider(
 
 
 def _provider_units(root: Path) -> list[Path]:
+    providers = root / "base/lm/providers"
+    if not providers.is_dir():
+        return []
     return [
-        package
-        for package in sorted((root / "meiva_builtins/plugins").glob("lm_*"))
-        if (package / "provider.py").is_file()
+        package for package in sorted(providers.iterdir()) if (package / "provider.py").is_file()
     ]
 
 

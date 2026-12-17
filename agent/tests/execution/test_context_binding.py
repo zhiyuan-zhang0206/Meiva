@@ -22,7 +22,7 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.sdk.tally import SdkCallTally
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
-from base.packages.plugin_providers import build_model_catalog
+from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 from meiva.tests.fixtures.pin_agent import snapshot_clients
 

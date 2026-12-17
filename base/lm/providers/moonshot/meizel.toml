@@ -1,0 +1,5 @@
+exports = ["provider.py"]
+
+
+[uses]
+"tests" = ["provider.py"]

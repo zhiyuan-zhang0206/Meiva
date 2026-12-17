@@ -49,10 +49,10 @@ from base.lm.provider_api import (
     Question,
     YesNo,
 )
+from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
 from base.packages.extensions import install_registry
 from base.packages.extensions.install_registry import InstalledPackage
-from base.packages.plugin_providers import build_model_catalog
 from base.packages.plugins.extensions import EMPTY
 from base.packages.tests.model_catalog import inert_keys
 from base.paths import meiva_home

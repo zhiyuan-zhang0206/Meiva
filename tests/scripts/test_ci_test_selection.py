@@ -359,7 +359,8 @@ def test_subset_shards_plan_and_execute_like_the_full_shards_over_the_published_
     subset, full, classify = jobs["backend-selected"], jobs["backend-shard"], jobs["classify"]
     run = _step(subset, "Run selected pytest subset")["run"]
     full_run = _step(full, "Run pytest shard")["run"]
-    assert "--count ${{ needs.classify.outputs.shards }} --files-from tmp/selected/tests.txt" in run
+    assert "shards=${{ needs.classify.outputs.shards }}\n" in run
+    assert '--count "$shards" --files-from tmp/selected/tests.txt' in run
     assert "--file-shard-group=${{ matrix.group }}" in run
     # meiva:note
     # The plan digest compares the pytest overrides of planning and execution, so the executor
@@ -438,6 +439,60 @@ def test_subset_shard_fails_on_planning_or_pytest(
     plan = next(call for call in calls if call[1] == "python")
     assert "--files-from" in plan and plan[plan.index("--count") + 1] == "2"
     assert all("--file-shard-group=1" in call for call in calls if call[1] == "pytest")
+
+
+@pytest.mark.parametrize(("group", "planned"), [(1, True), (2, False)])
+# meiva:note
+# The repository's own shell over a fake `uv` and `timeout` the test owns, as above. One native
+# file and two shards: group 1 plans a single group and group 2 reports an empty subset.
+def test_subset_with_fewer_native_files_than_shards(
+    tmp_path: Path, group: int, *, planned: bool
+) -> None:
+    script = _step(_workflow_jobs()["backend-selected"], "Run selected pytest subset")["run"]
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    timeout = binary / "timeout"
+    timeout.write_text('#!/bin/sh\nshift 2\nexec "$@"\n')
+    timeout.chmod(0o755)
+    uv = binary / "uv"
+    uv.write_text(
+        f"#!{sys.executable}\n"
+        "import json, pathlib, sys\n"
+        "path = pathlib.Path('calls.json')\n"
+        "calls = json.loads(path.read_text()) if path.exists() else []\n"
+        "calls.append(sys.argv[1:])\n"
+        "path.write_text(json.dumps(calls))\n"
+    )
+    uv.chmod(0o755)
+    work = tmp_path / "work"
+    selected = work / "tmp" / "selected"
+    selected.mkdir(parents=True)
+    _ = (selected / "tests.txt").write_text("a/test_native.py\nb/test_static.py\n")
+    _ = (selected / "static-1.txt").write_text("b/test_static.py\n")
+    output = tmp_path / "github-output"
+    closed = script.replace("${{ needs.classify.outputs.shards }}", "2").replace(
+        "${{ matrix.group }}", str(group)
+    )
+    result = subprocess.run(  # noqa: S603
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", closed],
+        cwd=work,
+        env=os.environ
+        | {"PATH": str(binary) + os.pathsep + os.environ["PATH"], "GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls_file = work / "calls.json"
+    if planned:
+        calls = cast("list[list[str]]", json.loads(calls_file.read_text()))
+        plan = next(call for call in calls if call[1] == "python")
+        assert plan[plan.index("--count") + 1] == "1"
+        assert not output.exists() or "empty=true" not in output.read_text()
+    else:
+        assert not calls_file.exists()
+        assert "empty=true" in output.read_text()
+        assert (work / f"tmp/junit-backend-selected-{group}.xml").is_file()
 
 
 def test_zero_execution_never_reads_green() -> None:

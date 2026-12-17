@@ -18,8 +18,8 @@ from opentelemetry.sdk.trace import ReadableSpan
 
 from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.pricing import PriceBook, quote
+from base.lm.providers.registry import build_model_catalog
 from base.log import logger
-from base.packages.plugin_providers import build_model_catalog
 from base.paths import meiva_home
 from base.telemetry.tests.capture.armed_tracing import armed_billing
 from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError

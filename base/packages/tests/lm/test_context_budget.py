@@ -4,12 +4,12 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from base.config.tests.configuration import model_overrides
-from base.lm.catalog import ModelCatalog
-from base.lm.context_budget import (
+from base.lm.attach.context_budget import (
     UnknownModelWindowError,
     latest_input_tokens,
     resolve_context_budget,
 )
+from base.lm.catalog import ModelCatalog
 
 
 def test_budget_is_thirty_forty_percent_of_a_1m_window(*, model_catalog: ModelCatalog) -> None:
