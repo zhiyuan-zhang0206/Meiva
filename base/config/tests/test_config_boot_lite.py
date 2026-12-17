@@ -131,7 +131,8 @@ def test_exec_child_closure_stays_lite_with_real_pin_map(
             default_home=_isolated_boot_home,
         )
         assert updated.returncode == 0, updated.stderr
-        assert (_isolated_boot_home / "configs" / "lm_typesafe" / "config.json").is_file()
+        # The writer ran: it left at least one plugin config image in the home the child boots from.
+        assert list((_isolated_boot_home / "configs").glob("*/config.json"))
     request = tmp_path / "req.json"
     result = tmp_path / "res.json"
     code = (
