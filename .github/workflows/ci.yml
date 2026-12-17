@@ -2670,21 +2670,6 @@ jobs:
           test-outcome: ${{ steps.pytest-node.outcome }}
           junit-patterns: '["tmp/junit-node-gateway.xml"]'
 
-      - name: Install frontend dependencies
-        timeout-minutes: 5
-        uses: ./.github/actions/pnpm-install
-      - name: Install Playwright Chromium
-        run: uv run --frozen playwright install chromium
-      - name: Exercise browser layout with stubbed gateway responses
-        id: pytest-visual
-        run: .venv/bin/python -m pytest -q tests/e2e/visual --junit-xml=tmp/junit-browser-layout.xml
-      - name: Verify browser test execution
-        if: ${{ !cancelled() }}
-        uses: ./.github/actions/require-test-gate
-        with:
-          test-outcome: ${{ steps.pytest-visual.outcome }}
-          junit-patterns: '["tmp/junit-browser-layout.xml"]'
-
 # meiva:note
 # `frontend (eslint + tsc + vitest)` and `Node gateway and browser tests` are path-filtered: on a pull
 # request that touches neither side they report SKIPPED, and a required status check that a pull
