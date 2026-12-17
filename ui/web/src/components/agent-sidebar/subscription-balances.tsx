@@ -7,7 +7,7 @@ import type { ComponentType } from "react";
 import { Spinner } from "@/components/ui/spinner";
 import type { SubscriptionBalance } from "@/lib/contracts/types";
 import { FLEX } from "@/lib/layout/layout";
-import type { PluginStatCard } from "@/lib/plugins/plugin-stats";
+import type { StatusCard } from "@/lib/agents/status-card";
 import { useApi } from "@/lib/transport/transport-context";
 import { cn } from "@/lib/format/utils";
 
@@ -28,7 +28,7 @@ function windowDuration(minutes: number): string {
 
 function balanceCards(
   row: SubscriptionBalance, now: Date, t: Translate, fetchFailed: boolean, repeated: boolean,
-): PluginStatCard[] {
+): StatusCard[] {
   const account = repeated ? ` · ${row.account}` : "";
   const title = `${t(providerLabels[row.provider])}${account}`;
   const groups = row.provider === "antigravity" ? (["gemini", "claude_gpt"] as const) : ["default"] as const;
@@ -44,7 +44,7 @@ function balanceCards(
     const details = [row.node];
     if (stale) details.push(t("statusBalanceStale"));
     if (windows.length === 0) details.push(t("statusBalanceMissing"));
-    const resets: PluginStatCard["resets"] = [];
+    const resets: StatusCard["resets"] = [];
     for (const window of windows) {
       const name = window.duration_minutes != null
         ? windowDuration(window.duration_minutes)
@@ -63,7 +63,7 @@ function balanceCards(
 
 export function SubscriptionBalances({
   now, card: Card,
-}: { now: Date; card: ComponentType<{ card: PluginStatCard; now: Date }> }) {
+}: { now: Date; card: ComponentType<{ card: StatusCard; now: Date }> }) {
   const api = useApi();
   const t = useTranslations("sidebar");
   const supported = api.nodeStatus?.balances !== undefined;

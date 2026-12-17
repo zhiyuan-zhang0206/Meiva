@@ -184,14 +184,6 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
         note="bounded read of one selected background task",
     ),
     ("GET", "/api/agents/{agent_id}/neighbors"): RouteContract(),
-    ("GET", "/api/plugins"): RouteContract(
-        note="read cluster plugin choices and presentation metadata"
-    ),
-    ("PUT", "/api/plugins"): RouteContract(
-        note="set one cluster plugin choice and refresh its local cache; repeating writes the same choice"
-    ),
-    ("GET", "/api/inventory"): RouteContract(),
-    ("PUT", "/api/inventory"): RouteContract(note="full inventory replace — PUT is idempotent"),
     ("POST", "/api/agents/{agent_id}/release"): RouteContract(
         Idempotency.NON_IDEMPOTENT,
         note="a repeat drains the current turn and records its optional note again",
@@ -339,7 +331,6 @@ ROUTE_CONTRACTS: dict[tuple[str, str], RouteContract] = {
     ("POST", "/api/agents/{agent_id}/reply-suggestion"): RouteContract(
         note="read-only draft: a decision gate and a chat model call, writing only llm_usage; completed results are cached per agent message",
     ),
-    ("GET", "/api/ui/contributions"): RouteContract(),
     ("GET", "/api/agents/{agent_id}/uploads/{filename}"): RouteContract(),
     ("GET", "/api/agents/{agent_id}/uploads/{batch_id}/{ordinal}"): RouteContract(
         note="read-only: serves one accepted delivered file from the agent's workspace if its size and SHA-256 match the frozen manifest"

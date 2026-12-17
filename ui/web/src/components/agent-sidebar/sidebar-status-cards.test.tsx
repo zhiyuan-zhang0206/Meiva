@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveHostUsage, LiveSubscriptionBalances, StatsDashboard } from "@/lib/contracts/types";
 import { transport } from "@/test-support/fake-api";
@@ -27,7 +27,6 @@ function makeStats(overrides: Partial<StatsDashboard> = {}): StatsDashboard {
     anthropic_cost_usd: 5.67,
     google_cost_usd: 1.15,
     alerts: ZERO_ALERTS,
-    plugin_stats: [],
     attention: { switches: 3, looks: 5, glances: 1, looks_without_message: 2, focused_seconds: 600, mean_look_seconds: 120, quiet_seconds: 0, messages: 4 },
     ...overrides,
   };
@@ -219,170 +218,10 @@ describe("StatusCards tri-state (loading / data / error)", () => {
   });
 });
 
-describe("plugin status cards", () => {
-  function statsWith(pluginStats: StatsDashboard["plugin_stats"]): StatsDashboard {
-    return makeStats({
-      working_count: 7,
-      tokens: { input: 100, output: 50, cache_read: 0, cache_hit_pct: 0 },
-      cost_usd: 0,
-      openai_cost_usd: 0,
-      anthropic_cost_usd: 0,
-      google_cost_usd: 0,
-      plugin_stats: pluginStats,
-    });
-  }
-  it("renders every structured deadline with relative text and full-time tooltip", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.pluginStatDeclarations = [{ plugin: "meiva_usage", id: "quota", label: "Quota" }];
-    state.stats = statsWith([{
-      plugin: "meiva_usage", id: "quota", value: "40% left", detail: "5h 80% left · 7d 40% left",
-      status: "ok", updated_at: new Date(SCENARIO_NOW).toISOString(), updated_by: "main-mini",
-      resets: [
-        { label: "5h", resets_at: "2026-05-20T08:02:00+08:00" },
-        { label: "7d", resets_at: new Date(SCENARIO_NOW + 86400_000 * 2).toISOString() },
-        { label: "expired", resets_at: new Date(SCENARIO_NOW).toISOString() },
-        { label: "soon", resets_at: new Date(SCENARIO_NOW + 30_000).toISOString() },
-        { label: "1d+", resets_at: new Date(SCENARIO_NOW + (47 * 60 + 59) * 60_000).toISOString() },
-      ],
-    }]);
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    let clock = SCENARIO_NOW;
-    wrap(<WallClockProvider wallNow={() => clock}><AgentSidebar {...handlers} /></WallClockProvider>);
-    openStatus();
-    expect(await screen.findByText("5h · resets in 2m")).toBeTruthy();
-    expect(await screen.findByText("7d · resets in 2d")).toBeTruthy();
-    expect(await screen.findByText("expired · awaiting refresh")).toBeTruthy();
-    expect(await screen.findByText("soon · resets soon")).toBeTruthy();
-    expect(await screen.findByText("1d+ · resets in 1d 23h")).toBeTruthy();
-    expect(screen.getByText("5h · resets in 2m").getAttribute("title")).toMatch(/2026-05-20/);
-    try {
-      clock += 120_000;
-      act(() => { vi.advanceTimersByTime(1000); });
-      expect(screen.getByText("5h · awaiting refresh")).toBeTruthy();
-    } finally { vi.useRealTimers(); }
-  });
-  it.each([true, false])("keeps retained-error age and deadlines coherent (stale=%s)", async (stale) => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.pluginStatDeclarations = [{ plugin: "meiva_usage", id: "snapshot", label: "Snapshot" }];
-    state.stats = statsWith([{
-      plugin: "meiva_usage", id: "snapshot", value: "40% left", detail: stale ? "network down" : "healthy",
-      status: stale ? "error" : "ok", updated_at: new Date(SCENARIO_NOW - (stale ? 3600_000 : 0)).toISOString(),
-      updated_by: "main-mini", resets: [
-        { label: "5h", resets_at: new Date(SCENARIO_NOW + 120_000).toISOString() },
-        { label: "7d", resets_at: new Date(SCENARIO_NOW - 120_000).toISOString() },
-      ],
-    }]);
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    const value = await screen.findByText("40% left");
-    expect(value.parentElement?.className.includes("opacity-60")).toBe(stale);
-    expect(value.className.includes("text-destructive")).toBe(stale);
-    expect(await screen.findByTitle(stale ? "Updated 1h ago" : "Updated just now")).toBeTruthy();
-    expect(await screen.findByText("5h · resets in 2m")).toBeTruthy();
-    expect(await screen.findByText("7d · awaiting refresh")).toBeTruthy();
-  });
-  it("a declared card renders the plugin's value and detail in the unwindowed section above Usage", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.pluginStatDeclarations = [{ plugin: "codex_usage", id: "codex-a", label: "Codex A" }];
-    state.stats = statsWith([
-      {
-        plugin: "codex_usage",
-        id: "codex-a",
-        value: "Weekly reset 10-04 17:14 UTC+08:00",
-        detail: "52% remaining · 0 resets available",
-        status: "ok",
-        updated_at: new Date().toISOString(),
-        updated_by: "main-mini",
-      },
-    ]);
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    const codex = await screen.findByText("Codex A");
-    const usageHeading = await screen.findByText("Usage");
-    expect(codex.compareDocumentPosition(usageHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(await screen.findByText("Weekly reset 10-04 17:14 UTC+08:00")).toBeTruthy();
-    expect(await screen.findByText("52% remaining · 0 resets available")).toBeTruthy();
-  });
-  it("a declared card with no value row is the empty state; orphan values stay hidden", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.pluginStatDeclarations = [
-      { plugin: "codex_usage", id: "codex-b", label: "Codex B" },
-      { plugin: "codex_usage", id: "codex-a", label: "Codex A" },
-    ];
-    state.stats = statsWith([
-      {
-        plugin: "codex_usage",
-        id: "codex-a",
-        value: "71%",
-        detail: null,
-        status: "ok",
-        updated_at: new Date().toISOString(),
-        updated_by: null,
-      },
-      {
-        plugin: "codex_usage",
-        id: "retired",
-        value: "orphan-value",
-        detail: null,
-        status: "ok",
-        updated_at: new Date().toISOString(),
-        updated_by: null,
-      },
-    ]);
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    expect(await screen.findByText("Codex B")).toBeTruthy();
-    expect(await screen.findByText("71%")).toBeTruthy();
-    expect(screen.queryByText("orphan-value")).toBeNull();
-    expect(await screen.findByTitle("No data yet")).toBeTruthy();
-  });
-  it("error status colors the value and keeps the plugin's message", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.pluginStatDeclarations = [{ plugin: "codex_usage", id: "codex-b", label: "Codex B" }];
-    state.stats = statsWith([
-      {
-        plugin: "codex_usage",
-        id: "codex-b",
-        value: "!",
-        detail: "token revoked",
-        status: "error",
-        updated_at: new Date().toISOString(),
-        updated_by: null,
-      },
-    ]);
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    expect((await screen.findByText("!")).className).toContain("text-destructive");
-    expect(await screen.findByText("token revoked")).toBeTruthy();
-  });
-  it("a stale value is dimmed and its tooltip carries the age", async () => {
-    state.agents = [makeAgent({ agent_id: 1 })];
-    state.pluginStatDeclarations = [
-      { plugin: "deepseek_balance", id: "balance", label: "Balance" },
-    ];
-    state.stats = statsWith([
-      {
-        plugin: "deepseek_balance",
-        id: "balance",
-        value: "custom-42",
-        detail: null,
-        status: "ok",
-        updated_at: new Date(SCENARIO_NOW - 2 * 60 * 60 * 1000).toISOString(),
-        updated_by: null,
-      },
-    ]);
-    wrap(<AgentSidebar {...handlers} />);
-    openStatus();
-    expect((await screen.findByText("custom-42")).closest("div")?.className).toContain("opacity-60");
-    expect(await screen.findByTitle("Updated 2h ago")).toBeTruthy();
-  });
-});
-
 describe("StatusCards window selector", () => {
-  it("hides stale windowed values while retaining plugin cards", async () => {
+  it("hides stale windowed values", async () => {
     state.agents = [makeAgent({ agent_id: 1 })];
     state.statsWindowHours = 1;
-    state.pluginStatDeclarations = [{ plugin: "deepseek_balance", id: "bal", label: "DeepSeek" }];
     state.stats = makeStats({
       window_hours: 24,
       cost_usd: 10.5,
@@ -390,21 +229,9 @@ describe("StatusCards window selector", () => {
       anthropic_cost_usd: 3.1,
       google_cost_usd: 1.4,
       alerts: { state: "ok" as const, firing: 2, critical: 1, error: 1, warning: 0 },
-      plugin_stats: [
-        {
-          plugin: "deepseek_balance",
-          id: "bal",
-          value: "$42.80",
-          detail: null,
-          status: "ok",
-          updated_at: new Date().toISOString(),
-          updated_by: null,
-        },
-      ],
     });
     wrap(<AgentSidebar {...handlers} />);
     openStatus();
-    expect(await screen.findByText("$42.80")).toBeTruthy();
     expect(await screen.findAllByText("…")).toHaveLength(11);
     expect(screen.queryAllByTitle("Updating for 1h…")).toHaveLength(0);
   });

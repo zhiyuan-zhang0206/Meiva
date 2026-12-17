@@ -27,10 +27,7 @@ import {
   useStatsWindow,
   type StatsWindowHours,
 } from "@/lib/agents/sidebar";
-import {
-  usePluginStatCards,
-  type PluginStatCard as PluginStatCardModel,
-} from "@/lib/plugins/plugin-stats";
+import type { StatusCard as StatusCardModel } from "@/lib/agents/status-card";
 import type { LiveHostUsage, StatsDashboard } from "@/lib/contracts/types";
 import {
   FLEX,
@@ -79,7 +76,6 @@ export function StatusCards({
   const frozen = useFrozenChat();
   const liveUsage = summary && "scope" in summary ? summary : undefined;
   const stats = summary && !("scope" in summary) ? summary : undefined;
-  const pluginCards = usePluginStatCards(stats?.plugin_stats ?? undefined, now, !frozen);
   const errMsg = error ? (frozen ? t("statusLiveUsageUnavailable") : formatErrMsg(error)) : null;
   const failedWithoutData = errMsg !== null && summary === undefined;
   const firstLoad = summary === undefined && error === null && fetching;
@@ -226,14 +222,7 @@ export function StatusCards({
           ) : null}
         </div>
       </div>
-      {frozen ? <SubscriptionBalances now={now} card={PluginStatCard} /> : null}
-      {pluginCards.length > 0 && (
-          <div className="divide-y divide-border/50 px-3 py-1.5">
-            {pluginCards.map((card) => (
-              <PluginStatCard key={card.key} card={card} now={now} />
-            ))}
-          </div>
-      )}
+      {frozen ? <SubscriptionBalances now={now} card={StatusCard} /> : null}
       <div className="border-t border-border">
         <div className={cn("items-center justify-between px-3 pt-1.5 pb-1", FLEX)}>
           <div className={cn("items-center gap-1.5 text-[10px] font-medium tracking-wide text-muted-foreground", FLEX)}>
@@ -295,7 +284,7 @@ export function StatusCards({
 }
 
 // meiva:note
-// One declared plugin row: label + the plugin's primary value + optional
+// One status row: label + the primary value + optional
 // supporting text. Values and details wrap, preserving provider line breaks
 // so reset schedules remain readable without a hover. The empty state ("—")
 // means the card is declared but no value
@@ -303,7 +292,7 @@ export function StatusCards({
 // whose last write is old, so a stopped refresh cannot pass for a fresh one —
 // the age itself rides the tooltip.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
-function PluginStatCard({ card, now }: { card: PluginStatCardModel; now: Date }) {
+function StatusCard({ card, now }: { card: StatusCardModel; now: Date }) {
   const t = useTranslations("sidebar");
   const { formatAbsolute } = useTimeFormat();
   const age = card.updatedAt !== null ? formatRelativeTime(card.updatedAt, now) : null;

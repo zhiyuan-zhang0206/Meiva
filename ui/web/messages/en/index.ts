@@ -12,7 +12,6 @@ import displaySettings from "./interface/displaySettings.json";
 import insights from "./operations/insights.json";
 import toUser from "./interface/toUser.json";
 import inspector from "./interface/inspector.json";
-import inventory from "./operations/inventory.json";
 import login from "./interface/login.json";
 import markers from "./agents/markers.json";
 import nav from "./interface/nav.json";
@@ -37,7 +36,6 @@ const messages = {
   insights,
   inspector,
   toUser,
-  inventory,
   login,
   markers,
   nav,

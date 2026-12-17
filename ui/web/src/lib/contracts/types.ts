@@ -181,7 +181,6 @@ export type StatsDashboard = Schemas["StatsDashboard"];
 export type StatsAttention = Schemas["StatsAttention"];
 export type AttentionFocusIn = Schemas["AttentionFocusIn"];
 export type StatsTokens = Schemas["StatsTokens"];
-export type PluginStat = Schemas["PluginStat"];
 
 // meiva:note
 // The alerts Grafana reports firing right now (`GET /api/alerts/firing`, and the `alerts` field
@@ -314,19 +313,6 @@ export type ResolvedConfigView = Schemas["ResolvedConfigView"];
 // Drives the config-page machine selector.
 export type AgentMachineRow = Schemas["AgentMachineRow"];
 
-// --- Inventory (Plugins & MCP, cross-machine matrix) ---
-//
-// GET /api/inventory -> InventoryAggregate (the column = machine, row =
-// plugin/MCP-server matrix). Per-host cell state is InventoryItemHostState.
-// PUT /api/inventory?machine= returns InventoryWriteResult (per-item ok/reason
-// + atomic `applied`). Re-exported from the generated layer so the inventory
-// page imports from the stable `@/lib/types` path.
-export type InventoryAggregate = Schemas["InventoryAggregate"];
-export type InventoryItemAggregate = Schemas["InventoryItemAggregate"];
-export type InventoryItemHostState = Schemas["InventoryItemHostState"];
-export type InventoryWriteResult = Schemas["InventoryWriteResult"];
-export type InventoryItemWriteResult = Schemas["InventoryItemWriteResult"];
-
 // GET /api/skills -> SkillsView: this gateway host's skills load dir correlated
 // with the install registry (name / source layer / enabled / local drift).
 export type SkillsView = Schemas["SkillsView"];
@@ -345,14 +331,6 @@ export type ResourceSample = Schemas["ResourceSample"];
 export type ClusterPanel = Schemas["ClusterPanel"];
 export type ClusterStatus = Schemas["ClusterStatus"];
 export type SystemStatus = Schemas["SystemStatus"];
-
-// --- Plugin status card contributions (GET /api/ui/contributions) ---
-//
-// What the cluster's enabled plugins declare under `contributions.ui`
-// (`stats`) in their meiva-plugin.json.
-
-export type UiStatContribution = Schemas["UiStatContribution"];
-export type UiContributionsResponse = Schemas["UiContributionsResponse"];
 
 // --- File Upload ---
 
@@ -402,9 +380,6 @@ export type {
   UserMessageFeed,
   UserMessagesSeen,
 } from "./types-user-delivery";
-
-export type ClusterPluginsView = Schemas["ClusterPluginsView"];
-export type ClusterPluginSaved = Schemas["ClusterPluginSaved"];
 
 export { type ChatQuote, type HostQuote, type HostQuoteInput, type Quote, isChatQuote, isHostQuote, isQuote, quoteRequest } from "./types-quote";
 

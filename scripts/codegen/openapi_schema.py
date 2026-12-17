@@ -81,15 +81,8 @@ from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.commands import CommandItem
 from base.api_contracts.web.feedback import SuggestionFeedback
 from base.api_contracts.web.inventory import (
-    InventoryAggregate,
-    InventoryItemAggregate,
-    InventoryItemHostState,
-    InventoryItemWriteResult,
-    InventoryWriteResult,
     SkillsView,
     SkillView,
-    UiContributionsResponse,
-    UiStatContribution,
 )
 from base.api_contracts.web.memory import MemoryNoteResponse
 from base.api_contracts.web.publications import UserMessageFeed
@@ -131,7 +124,6 @@ from scripts.codegen.web_schemas.agents import (
 )
 from scripts.codegen.web_schemas.cluster import (
     ClusterPanel,
-    PluginStat,
     ServiceItem,
     ServicesStatus,
     StatsAttention,
@@ -151,7 +143,6 @@ from scripts.codegen.web_schemas.models import (
     HarnessModelOption,
     ModelsResponse,
 )
-from scripts.codegen.web_schemas.plugins import ClusterPluginSaved, ClusterPluginsView
 from scripts.codegen.web_schemas.uploads import UploadSendRequest
 
 _RESPONSE_MODELS: tuple[type[object], ...] = (
@@ -175,8 +166,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     BackgroundTaskUnavailable,
     ChatViewState,
     ClusterPanel,
-    ClusterPluginSaved,
-    ClusterPluginsView,
     ClusterStatus,
     CommandItem,
     CompactAgentResponse,
@@ -197,11 +186,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     ImageDimensions,
     InspectorScheduleInfo,
     InterruptAgentResponse,
-    InventoryAggregate,
-    InventoryItemAggregate,
-    InventoryItemHostState,
-    InventoryItemWriteResult,
-    InventoryWriteResult,
     LiveHostModel,
     LiveHostPeerObservation,
     LiveHostStatus,
@@ -221,7 +205,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     Object,
     OpenQuestion,
     PendingInbound,
-    PluginStat,
     PublicationReadQueued,
     PublicationReadResult,
     QuestionItem,
@@ -260,8 +243,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     TimelineUploadFile,
     ToUserDocument,
     TokenUsageResponse,
-    UiContributionsResponse,
-    UiStatContribution,
     UserMessage,
     UserMessageFeed,
     WorkerObservation,

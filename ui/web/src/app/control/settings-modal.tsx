@@ -5,8 +5,6 @@ import {
   Activity,
   CalendarClock,
   Cpu,
-  Plug,
-  Puzzle,
   Settings2,
   Sparkles,
   X,
@@ -17,7 +15,6 @@ import type { ComponentProps, ComponentType } from "react";
 
 import ConfigPanel from "./config/config-panel";
 import DisplayPanel from "./display/display-panel";
-import { McpInventory, PluginsInventory } from "./inventory/inventory-panel";
 import { SchedulesPanel } from "./schedules/schedules-panel";
 import SkillsPanel from "./skills/skills-panel";
 import StatusPanel from "./status/status-panel";
@@ -35,8 +32,6 @@ export const SETTINGS_PANELS = [
   { id: "config", icon: Settings2, group: "preferences" },
   { id: "schedules", icon: CalendarClock, group: "manage" },
   { id: "skills", icon: Sparkles, group: "manage" },
-  { id: "plugins", icon: Puzzle, group: "manage" },
-  { id: "mcp", icon: Plug, group: "manage" },
   { id: "status", icon: Activity, group: "system" },
   { id: "app", icon: Cpu, group: "system" },
 ] as const;
@@ -62,8 +57,6 @@ export function panelFor(anchor: string): SettingsPanelId {
 export interface SettingsPanelSlots {
   Config: ComponentType<ComponentProps<typeof ConfigPanel>>;
   Display: ComponentType<ComponentProps<typeof DisplayPanel>>;
-  Plugins: ComponentType<ComponentProps<typeof PluginsInventory>>;
-  Mcp: ComponentType<ComponentProps<typeof McpInventory>>;
   Skills: ComponentType<ComponentProps<typeof SkillsPanel>>;
   Schedules: ComponentType<ComponentProps<typeof SchedulesPanel>>;
   Status: ComponentType<ComponentProps<typeof StatusPanel>>;
@@ -84,8 +77,6 @@ export function SettingsModal({
   onOpenChange,
   Config,
   Display,
-  Plugins,
-  Mcp,
   Skills,
   Schedules,
   Status,
@@ -132,8 +123,6 @@ export function SettingsModal({
               scheduleId={scheduleId}
               Config={Config}
               Display={Display}
-              Plugins={Plugins}
-              Mcp={Mcp}
               Skills={Skills}
               Schedules={Schedules}
               Status={Status}
@@ -150,8 +139,6 @@ function SettingsModalBody({
   scheduleId,
   Config,
   Display,
-  Plugins,
-  Mcp,
   Skills,
   Schedules,
   Status,
@@ -232,8 +219,6 @@ function SettingsModalBody({
             )}
             {active === "schedules" && <Schedules focusedScheduleId={scheduleId} />}
             {active === "skills" && <Skills />}
-            {active === "plugins" && <Plugins />}
-            {active === "mcp" && <Mcp />}
             {active === "status" && <Status />}
             {active === "app" && appBridge && <AppSettingsEntry bridge={appBridge} />}
           </ControlSection>
@@ -249,8 +234,6 @@ export function SettingsModalHost() {
     <SettingsModalHostView
       Config={ConfigPanel}
       Display={DisplayPanel}
-      Plugins={PluginsInventory}
-      Mcp={McpInventory}
       Skills={SkillsPanel}
       Schedules={SchedulesPanel}
       Status={StatusPanel}

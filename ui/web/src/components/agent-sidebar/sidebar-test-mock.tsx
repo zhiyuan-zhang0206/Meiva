@@ -20,7 +20,6 @@ import type {
   ModelsResponse,
   StatsDashboard,
   SystemStatus,
-  UiStatContribution,
 } from "@/lib/contracts/types";
 import type { StatsWindowHours } from "@/lib/agents/sidebar";
 import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX, BREAKPOINT_WIDE_PX } from "@/lib/layout/breakpoint";
@@ -78,7 +77,6 @@ export const state = {
   stats: undefined as StatsDashboard | undefined,
   statsError: null as unknown,
   statsFetching: false,
-  pluginStatDeclarations: [] as UiStatContribution[],
 };
 
 // meiva:note
@@ -156,9 +154,6 @@ export function wrap(
     return Promise.resolve({ key, value });
   });
   transport.getStatsDashboard.mockImplementation(statsAnswer());
-  transport.getUiContributions.mockResolvedValue({
-    stats: state.pluginStatDeclarations,
-  });
   // meiva:note
   // The create popover mounts the real spawn form; it asks the gateway which hosts can run an
   // agent and which models they offer.
@@ -280,7 +275,6 @@ export function resetSidebarTestState(): void {
   state.stats = undefined;
   state.statsError = null;
   state.statsFetching = false;
-  state.pluginStatDeclarations = [];
   state.isLoading = false;
   useStore.setState({ activeId: null, mobileSidebarOpen: false, searchQuery: "", showHiddenLiveAgents: false });
 }

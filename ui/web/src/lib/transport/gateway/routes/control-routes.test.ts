@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { configPath, harnessAvailabilityPath, inventoryPath, resolvedConfigPath, settingPath } from "./config-routes";
+import { configPath, harnessAvailabilityPath, resolvedConfigPath, settingPath } from "./config-routes";
 import { memoryNotePath, agentQuestionsPath } from "./control-routes";
 
 describe("config routes", () => {
@@ -15,7 +15,6 @@ describe("config routes", () => {
 
   it("escapes names that are not path-safe", () => {
     expect(configPath("a b/c")).toBe("/api/config?machine=a%20b%2Fc");
-    expect(inventoryPath("a&b")).toBe("/api/inventory?machine=a%26b");
     expect(settingPath("display.show agent")).toBe("/api/settings/display.show%20agent");
     expect(harnessAvailabilityPath("mac mini")).toBe("/api/cluster/machines/mac%20mini/harnesses");
   });

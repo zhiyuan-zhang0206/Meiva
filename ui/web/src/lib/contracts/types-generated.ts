@@ -275,23 +275,6 @@ export interface components {
             current_paused: boolean;
             machines: components["schemas"]["MachineStatus"][];
         };
-        ClusterPluginSaved: {
-            name: string;
-            enabled: boolean;
-            restart_required: boolean;
-        };
-        ClusterPluginView: {
-            name: string;
-            enabled: boolean;
-            description: string;
-            display_name?: string | null;
-            user_toggleable: boolean;
-            category: "provider" | "builtin" | "extension";
-            provider_kinds?: ("llm" | "decision")[];
-        };
-        ClusterPluginsView: {
-            plugins: components["schemas"]["ClusterPluginView"][];
-        };
         ClusterStatus: {
             machine_name: string;
             serve_gateway: boolean;
@@ -498,39 +481,6 @@ export interface components {
             status: components["schemas"]["InterruptResult"];
         };
         InterruptResult: "interrupted" | "not_running";
-        InventoryAggregate: {
-            machines: string[];
-            unreachable: string[];
-            plugins: components["schemas"]["InventoryItemAggregate"][];
-            mcp_servers: components["schemas"]["InventoryItemAggregate"][];
-        };
-        InventoryItemAggregate: {
-            name: string;
-            kind: string;
-            description: string;
-            hosts: {
-                [key: string]: components["schemas"]["InventoryItemHostState"];
-            };
-        };
-        InventoryItemHostState: {
-            present: boolean;
-            enabled: boolean;
-            can_enable?: boolean | null;
-            reason?: string | null;
-        };
-        InventoryItemWriteResult: {
-            ok: boolean;
-            reason?: string | null;
-        };
-        InventoryWriteResult: {
-            applied: boolean;
-            plugin_results: {
-                [key: string]: components["schemas"]["InventoryItemWriteResult"];
-            };
-            mcp_results: {
-                [key: string]: components["schemas"]["InventoryItemWriteResult"];
-            };
-        };
         LiveGeneration: number;
         LiveHostModel: {
             model: components["schemas"]["_DisplayText"];
@@ -767,16 +717,6 @@ export interface components {
             quote?: components["schemas"]["Quote"] | null;
             created_at: string;
             browser_send_id?: string | null;
-        };
-        PluginStat: {
-            plugin: string;
-            id: string;
-            value: string;
-            detail: string | null;
-            status: "ok" | "warn" | "error";
-            updated_at: string;
-            updated_by: string | null;
-            resets?: components["schemas"]["StatReset"][];
         };
         PublicationReadQueued: {
             state: "queued";
@@ -1184,10 +1124,6 @@ export interface components {
             content_type: string;
             sha256: string;
         };
-        StatReset: {
-            label: string;
-            resets_at: string;
-        };
         StatsAttention: {
             switches: number;
             looks: number;
@@ -1211,7 +1147,6 @@ export interface components {
             anthropic_cost_usd?: number | null;
             google_cost_usd?: number | null;
             alerts: components["schemas"]["FiringAlerts"];
-            plugin_stats: components["schemas"]["PluginStat"][];
             attention: components["schemas"]["StatsAttention"];
             as_of?: string | null;
         };
@@ -1311,14 +1246,6 @@ export interface components {
             hard_compact_tokens: number;
         };
         TriggerKind: "at" | "cron" | "every";
-        UiContributionsResponse: {
-            stats: components["schemas"]["UiStatContribution"][];
-        };
-        UiStatContribution: {
-            plugin: string;
-            id: string;
-            label: string;
-        };
         UnitIdentity: {
             machine: string;
             home: string;

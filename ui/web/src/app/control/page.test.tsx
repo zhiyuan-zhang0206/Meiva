@@ -11,8 +11,6 @@ import { SettingsModal, SettingsModalHostView, panelFor } from "./settings-modal
 
 function Config() { return <div>GENERAL_CONFIG</div>; }
 function Display() { return <div>GENERAL_DISPLAY</div>; }
-function Plugins() { return <div>PLUGINS_BODY</div>; }
-function Mcp() { return <div>MCP_BODY</div>; }
 function Skills() { return <div>SKILLS_BODY</div>; }
 function Schedules({ focusedScheduleId }: { focusedScheduleId?: number | null }) {
   return <div>SCHEDULES_BODY:{focusedScheduleId ?? "none"}</div>;
@@ -42,8 +40,6 @@ function renderModal({
           onOpenChange={onOpenChange}
           Config={Config}
           Display={Display}
-          Plugins={Plugins}
-          Mcp={Mcp}
           Skills={Skills}
           Schedules={Schedules}
           Status={Status}
@@ -86,8 +82,6 @@ describe("SettingsModal", () => {
       "General",
       "Schedules",
       "Skills",
-      "Plugins",
-      "MCP",
       "Status",
     ]);
   });
@@ -135,8 +129,6 @@ describe("SettingsModalHostView shortcuts", () => {
         <SettingsModalHostView
           Config={Config}
           Display={Display}
-          Plugins={Plugins}
-          Mcp={Mcp}
           Skills={Skills}
           Schedules={Schedules}
           Status={Status}

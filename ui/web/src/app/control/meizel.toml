@@ -2,12 +2,11 @@ exports = ["anchor", "section.tsx", "settings-modal.tsx", "status", "visibility.
 
 [uses]
 "config" = ["visibility.tsx"]
-"inventory" = ["visibility.tsx"]
 "page.test.tsx" = ["page.tsx", "settings-modal.tsx"]
 "schedules" = ["visibility.tsx"]
 "section.test.tsx" = ["section.tsx"]
 "section.tsx" = ["visibility.tsx"]
-"settings-modal.tsx" = ["anchor", "config", "display", "inventory", "schedules", "section.tsx", "skills", "status"]
+"settings-modal.tsx" = ["anchor", "config", "display", "schedules", "section.tsx", "skills", "status"]
 "skills" = ["visibility.tsx"]
 "status" = ["visibility.tsx"]
 "visibility.test.tsx" = ["visibility.tsx"]
