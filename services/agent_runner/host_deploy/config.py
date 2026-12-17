@@ -28,6 +28,8 @@ class LocalDeployConfig(BaseModel):
     web_label: Annotated[str, Field(min_length=1)] | None = None
     browser_port: Port = 8280
     web_port: Port = 8290
+    # The Agent Host browser port is the single origin: the web build is same-origin.
+    single_origin: bool = False
     keep_releases: Annotated[int, Field(ge=1, le=20)] = 2
     backup_host_db: bool = True
     min_free_mb: Annotated[int, Field(ge=128)] = 2048

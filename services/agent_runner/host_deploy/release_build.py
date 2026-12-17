@@ -172,6 +172,7 @@ def _build(
                 extra_path=deploy_cfg.extra_path,
                 user_home=user_home,
                 gateway_port=deploy_cfg.browser_port,
+                single_origin=deploy_cfg.single_origin,
             )
             meta["cache_hit"] = hit
         if hit:

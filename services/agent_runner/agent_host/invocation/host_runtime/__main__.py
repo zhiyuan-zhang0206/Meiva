@@ -49,6 +49,7 @@ class _HostArguments(argparse.Namespace):
     check_managed_provider_credentials: bool
     browser_host: str
     browser_port: int | None
+    web_upstream_port: int | None
     browser_origin: list[str]
     browser_session_db: Path | None
     browser_token_file: Path | None
@@ -309,6 +310,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     _ = parser.add_argument("--browser-host", default="127.0.0.1")
     _ = parser.add_argument("--browser-port", type=int, default=None)
+    _ = parser.add_argument(
+        "--web-upstream-port",
+        type=int,
+        default=None,
+        help="Serve the web console on the browser port by proxying it from this loopback port",
+    )
     _ = parser.add_argument("--browser-origin", action="append", default=[])
     _ = parser.add_argument("--browser-session-db", type=Path, default=None)
     _ = parser.add_argument("--browser-token-file", type=Path, default=None)
@@ -368,7 +375,11 @@ def main() -> None:
             home=home,
             fallback_token_digest=token_digest,
             commit_sha=image.sha,
-            web_upstream_port=config.web_upstream_port,
+            web_upstream_port=(
+                args.web_upstream_port
+                if args.web_upstream_port is not None
+                else config.web_upstream_port
+            ),
         )
         environment = _harness_environment(
             config, user_home, os.environ, projection if managed else None
