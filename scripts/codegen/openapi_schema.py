@@ -94,13 +94,6 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.resource.reading import ResourceSample
 from ops.cluster_status import ClusterStatus
-from ops.rpc_schemas import (
-    CompactAgentResponse,
-    InterruptAgentResponse,
-    RestartAgentResponse,
-    SpawnAgentRequest,
-    SpawnedAgent,
-)
 from scripts.codegen.web_schemas.agents import (
     AgentMessageEnqueued,
     AgentRow,
@@ -157,7 +150,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     ClusterPanel,
     ClusterStatus,
     CommandItem,
-    CompactAgentResponse,
     ConfigFieldWriteResult,
     ConfigWriteResult,
     ContextBreakdownResponse,
@@ -174,7 +166,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     HostTurnActivity,
     ImageDimensions,
     InspectorScheduleInfo,
-    InterruptAgentResponse,
     LiveHostModel,
     LiveHostPeerObservation,
     LiveHostStatus,
@@ -201,7 +192,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     ResolvedConfigView,
     ResolvedFieldView,
     ResourceSample,
-    RestartAgentResponse,
     RetryLaunchAccepted,
     RuntimeEventV2,
     ScheduleCreate,
@@ -216,7 +206,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     ShellTaskDetail,
     SkillView,
     SkillsView,
-    SpawnedAgent,
     StagedFile,
     StatsAttention,
     StatsDashboard,
@@ -234,7 +223,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     WorkspaceFileResponse,
 )
 _REQUEST_MODELS: tuple[type[object] | TypeAliasType, ...] = (
-    SpawnAgentRequest,
     AttentionFocusIn,
     ChatViewWrite,
     HostScheduleTarget,

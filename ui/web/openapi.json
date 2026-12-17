@@ -2048,19 +2048,6 @@
         "title": "CommandItem",
         "type": "object"
       },
-      "CompactAgentResponse": {
-        "properties": {
-          "inbound_id": {
-            "title": "Inbound Id",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "inbound_id"
-        ],
-        "title": "CompactAgentResponse",
-        "type": "object"
-      },
       "ConfigFieldWriteResult": {
         "description": "Per-field verdict of a PUT /api/config write — `ok` plus a human-readable\n`reason` when the field was rejected (capability / scope / unknown).\n\n`reason` is None iff ok. The host-side op is authoritative for host-scope\nfields (re-validates remote_writable + capability); cluster fields can't\nfail a capability check, so they don't appear here on a self PUT.",
         "properties": {
@@ -2084,25 +2071,6 @@
           "ok"
         ],
         "title": "ConfigFieldWriteResult",
-        "type": "object"
-      },
-      "ConfigNormalization": {
-        "description": "Spawn config_overlay settlement receipt (task #4306): the sent id and\nthe registered fallback it was rewritten to; present only on a rewrite.",
-        "properties": {
-          "requested": {
-            "title": "Requested",
-            "type": "string"
-          },
-          "resolved": {
-            "title": "Resolved",
-            "type": "string"
-          }
-        },
-        "required": [
-          "requested",
-          "resolved"
-        ],
-        "title": "ConfigNormalization",
         "type": "object"
       },
       "ConfigWriteResult": {
@@ -3292,26 +3260,6 @@
         ],
         "title": "InspectorScheduleInfo",
         "type": "object"
-      },
-      "InterruptAgentResponse": {
-        "properties": {
-          "status": {
-            "$ref": "#/components/schemas/InterruptResult"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "InterruptAgentResponse",
-        "type": "object"
-      },
-      "InterruptResult": {
-        "enum": [
-          "interrupted",
-          "not_running"
-        ],
-        "title": "InterruptResult",
-        "type": "string"
       },
       "LiveGeneration": {
         "maximum": 9223372036854775807,
@@ -5766,26 +5714,6 @@
         "title": "ResourceSample",
         "type": "object"
       },
-      "RestartAgentResponse": {
-        "description": "POST /api/agents/{id}/restart response.\n\n`enqueued`: native restart is durable; the host completes claim and\n    checkpoint settlement before admitting the next incarnation.",
-        "properties": {
-          "status": {
-            "$ref": "#/components/schemas/RestartResult"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "title": "RestartAgentResponse",
-        "type": "object"
-      },
-      "RestartResult": {
-        "enum": [
-          "enqueued"
-        ],
-        "title": "RestartResult",
-        "type": "string"
-      },
       "RetryLaunchAccepted": {
         "description": "Historical committed intent; neither a wake nor execution acknowledgement.",
         "properties": {
@@ -7871,176 +7799,6 @@
           "skills"
         ],
         "title": "SkillsView",
-        "type": "object"
-      },
-      "SpawnAgentRequest": {
-        "additionalProperties": false,
-        "description": "POST /api/keyed/v1/agents request body — for frontend / SDK; frontend does\nnot need to know checkpoint ids.\n\nIf `fork_from` is given, the gateway resolves the source internally.\nNative forks pin a checkpoint and External forks pin a provider session\non the source runner after schema expansion.\n\nFork config rule: a fork keeps the source's effective config so the\ninherited context stays cache-valid. The only allowed config change is\nADDING skills to `skills_to_inject_into_system_prompt` /\n`skills_to_expand_at_start` (supersets); anything else is rejected with\n`fork_config_change_not_allowed`. A fork WITHOUT config inherits the\nsource's resolved overlay + preset verbatim.\n\n`spawner` default \"user\" — frontend spawn button does not need to\npass it; external callers (claude-code / SDK paths `agent:N` etc.)\npass their own identifier so the frontend sidebar groups them under\na separate root section by spawner.\n\n`prompt_source` is **required only when prompt is given** —\nINSERTed into inbound_messages.source; the envelope wrap marks who\nthe message came from. Frontend passes \"user\"; SDK paths pass\nf\"agent:{my_id}\". This differs from spawner: spawner is \"who\ncreated the agent\", source is \"from whom the prompt arrived\".\n\nThe schema does not give prompt_source a default — to avoid the\n\"caller forgot to pass it and got silently tagged user,\ncontaminating envelope source\" anti-pattern (one of the\n`or default` forms AGENTS.md prohibits); both kinds of callers must\nexplicitly identify themselves.",
-        "properties": {
-          "prompt": {
-            "anyOf": [
-              {
-                "maxLength": 1000000,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prompt"
-          },
-          "spawner": {
-            "default": "user",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Spawner",
-            "type": "string"
-          },
-          "display_to_user": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Defaults to visible for human credentials and hidden for machine credentials.",
-            "title": "Display To User"
-          },
-          "fork_from": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Fork From"
-          },
-          "prompt_source": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prompt Source"
-          },
-          "machine": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Machine"
-          },
-          "config": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Config"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
-          }
-        },
-        "title": "SpawnAgentRequest",
-        "type": "object"
-      },
-      "SpawnedAgent": {
-        "description": "Creation receipt; execution_observed never asserts a completed turn.\n\nRunner RPCs carry only `id`. The gateway adds the optional observation\nfields after the launch request is accepted, preserving older ID consumers.",
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "integer"
-          },
-          "config_normalized": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ConfigNormalization"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "accepted": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Accepted"
-          },
-          "execution_observed": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Execution Observed"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AvailabilityReason"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "observed_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Observed At"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "title": "SpawnedAgent",
         "type": "object"
       },
       "StagedFile": {

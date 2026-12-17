@@ -12,13 +12,11 @@ coordination. Its design rationale is recorded in
 | Plugin and MCP inventory | `ops/inventory/` (`toggles` judges the all-or-nothing toggle request; the shell reads the host and writes the toggles) |
 | Private production files | `ops/private_files/` (read-only verifier of the registered files; `verdicts` and `report` judge and render what the shell found) |
 | Agent lifecycle | `ops/agents/` (birth and wake); `ops/lifecycle/` (lifecycle RPC ops) |
-| RPC | `ops/rpc_schemas/` (wire vocabulary); `ops/cluster/rpc.py` (gateway client) and `ops/cluster/rpc_plans.py` (its decisions) |
 | Op clusters the ops server dispatches | `ops/lifecycle/`, `ops/cluster/operations.py`, `ops/inventory/` |
 | Stop and restart | the agent host settles its own running turns on SIGTERM (the legacy cluster lifecycle CLI that orchestrated stop and restart was retired) |
 
-Each package door is the module it grew from; `ops.agents`,
-`ops.rpc_schemas` and `ops.cluster.operations_status`
-kept their import paths. Module names never repeat the package name, so the
+Each package door is the module it grew from; `ops.agents` and
+`ops.cluster.operations_status` kept their import paths. Module names never repeat the package name, so the
 op clusters read `ops.lifecycle`, `ops.cluster.operations.operations`
 and `ops.inventory`. `ops/private_files/` owns the private-file
 verifier and its manifest.
@@ -63,12 +61,9 @@ database connection opened and closed inside its `shell-sessions` phase
 a batch that cannot be written is returned to the caller to report. Nothing is staged on disk
 for the next start.
 
-The import boundary is `base < ops < {gateway, cli}`. The supported RPC
-vocabulary lives in the `ops/rpc_schemas/` door; focused agent contracts live in
-its focused schema submodules. Gateway-only
-schemas stay in `gateway/schemas/`.
-The [content bound](../rpc_schemas/docs/content.md) is a shared character
-constraint for prompts and replies, separate from transport and model budgets.
+The import boundary is `base < ops < {gateway, cli}`. The session models the
+status snapshot reports (`SessionInfo`, `ShellInfo`, `AgentSessionGroup`) live in
+`ops/cluster_status/model.py`.
 The client and daemon reject unknown kinds before machine lookup, dedupe, or dispatch.
 Cluster identity remains the installed home path, resolved before runtime
 configuration construction.

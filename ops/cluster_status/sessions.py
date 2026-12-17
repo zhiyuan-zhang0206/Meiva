@@ -29,7 +29,7 @@ from base.cluster import session_name
 from base.sessions.backend import PtySessionBackend, get_shell_backend
 from base.sessions.protocol import SessionBackend
 from ops.cluster_status.listing import SessionStart, session_rows
-from ops.cluster_status.model import trim_captured_lines
+from ops.cluster_status.model import SessionInfo, ShellInfo, trim_captured_lines
 from ops.cluster_status.shell_plans import (
     ListedShell,
     confirm_kill_all,
@@ -38,7 +38,6 @@ from ops.cluster_status.shell_plans import (
     kill_one_result,
     listed_shells,
 )
-from ops.rpc_schemas import SessionInfo, ShellInfo
 
 __all__ = [
     "ShellNotFoundError",

@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 
-from ops.rpc_schemas import SessionInfo
+from ops.cluster_status.model import SessionInfo
 
 __all__ = ["SessionStart", "session_rows"]
 
