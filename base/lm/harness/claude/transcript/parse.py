@@ -41,7 +41,7 @@ from base.lm.harness.session.transcript.entries import (
 # `attachment/queued_command` of an input absorbed mid-turn, whose `prompt` is the text of the input or, for an input
 # of several blocks (two texts, a text and an image; seen on CLI 2.1.290 to 2.1.322), the list of its content blocks,
 # read like a user row's content. Rows ignored on purpose: the bookkeeping types
-# and context attachments listed below, the `isMeta` and compact-summary rows, the CLI's synthetic
+# and context attachments listed below, the `isMeta` rows other than a fired timer's and the compact-summary rows, the CLI's synthetic
 # `<synthetic>` assistant row ("No response requested.") and a sub-agent's prompt echo. A synthetic assistant row
 # with `isApiErrorMessage` is the CLI's record of an API error (`error`, `apiErrorStatus`): a `Failure`.
 # Observed on a long real session and ignored on purpose too: title, link and rename rows, file-history deltas, the
@@ -112,6 +112,7 @@ _ENDING_STOPS = frozenset({"end_turn", "max_tokens", "refusal", "stop_sequence"}
 _INTERRUPT_PREFIX = "[Request interrupted by user"
 _LOCAL_COMMAND_PREFIXES = ("<local-command-stdout>", "<local-command-caveat>")
 _SYNTHETIC_MODEL = "<synthetic>"
+_SCHEDULED_TURN = "scheduled"
 _HUMAN_ORIGIN = "human"
 _NOTIFICATION_FIELD = re.compile(
     r"<(task-id|tool-use-id|status|summary)>(.*?)</\1>|<(?:note|result|usage)>",
@@ -422,6 +423,8 @@ def _usage(data: Mapping[str, object]) -> Usage:
 def _user(
     state: ParseState, row: _Row, raw: Mapping[str, object], message: Mapping[str, object]
 ) -> tuple[ParseState, tuple[AnyEntry, ...]]:
+    if raw.get("isMeta") is True and raw.get("turnOrigin") == _SCHEDULED_TURN:
+        return state, _scheduled_wake(row, raw, message)
     if raw.get("isMeta") is True or raw.get("isCompactSummary") is True:
         return state, ()
     content = message.get("content")
@@ -463,6 +466,33 @@ def _user_text(row: _Row, raw: Mapping[str, object], text: str) -> tuple[AnyEntr
             wire_id=row.uuid,
             text=text,
             origin=_origin(raw.get("origin"), text),
+        ),
+    )
+
+
+# meiva:note
+# A timer the model set (`ScheduleWakeup`, a session cron) firing: the CLI opens its own turn with an `isMeta` user
+# row whose `turnOrigin` is `scheduled` and whose text is the timer's prompt, with no `origin` field (observed on CLI
+# 2.1.322; `wakeupSource` was `loop_wakeup`). It is read as an input with a scheduled-wake origin, so the projection
+# opens a turn the CLI started by itself, as for a finished background task.
+def _scheduled_wake(
+    row: _Row, raw: Mapping[str, object], message: Mapping[str, object]
+) -> tuple[AnyEntry, ...]:
+    text = _text(message.get("content"))
+    if text is None:
+        return (_missing(row, "message.content"),)
+    source = raw.get("wakeupSource")
+    kind = f"{_SCHEDULED_TURN}/{source}" if isinstance(source, str) else _SCHEDULED_TURN
+    turn = raw.get("promptId")
+    return (
+        HumanInput(
+            **_entry_fields(row),
+            turn=turn if isinstance(turn, str) else None,
+            wire_id=row.uuid,
+            text=text,
+            origin=HumanOrigin(
+                kind=kind, cause=harness_cause(kind), text=f"Scheduled wake-up: {text}"
+            ),
         ),
     )
 

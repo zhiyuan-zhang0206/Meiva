@@ -1,0 +1,24 @@
+{
+  "cli": "Claude Code 2.1.322",
+  "flags": "-p --input-format stream-json --output-format stream-json --verbose --replay-user-messages --model haiku",
+  "scenario": "an input absorbed mid-turn (7777...7772, attachment/queued_command only), then the CLI resumed with --resume and the same uuid sent again: the CLI ran it a second time as a new user row",
+  "recording": "probe 2026-12-18 (resume_redelivery)",
+  "sanitization": [
+    "dropped row types session-owner, api-request, api-request-shape, api-request-blob, cost-state, file-history-snapshot, atis-latch, tools-used, last-prompt",
+    "kept attachment rows only of type queued_command, date, total_tokens_reminder",
+    "cleared thinking signatures",
+    "replaced /private/tmp/... paths with /work/path, cwd with /work/<scenario>, the local user name with user; dropped gitBranch, slug and turnAttributionKey",
+    "every field the parser reads is unchanged"
+  ],
+  "subagent_records": [],
+  "result_messages": [
+    {
+      "subtype": "success",
+      "num_turns": 2
+    },
+    {
+      "subtype": "success",
+      "num_turns": 1
+    }
+  ]
+}

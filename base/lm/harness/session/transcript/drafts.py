@@ -139,6 +139,18 @@ class AnomalyReport:
     entry_key: str
 
 
+# meiva:note
+# An input of ours that the record shows a second time after it was already delivered: the CLI ran it
+# again. Claude Code de-duplicates a resent uuid across `--resume` only when the earlier copy is a `user`
+# row, so an input it absorbed mid-turn (an `attachment/queued_command`) and that was sent again runs twice.
+# The projection reports it and attributes nothing to it; whoever redelivers inputs checks the record first.
+@dataclass(frozen=True, slots=True)
+class Redelivery:
+    input_key: str
+    turn: str | None
+    entry_key: str
+
+
 @dataclass(frozen=True, slots=True)
 class Projection:
     drafts: tuple[TimelineDraft, ...] = ()
@@ -149,3 +161,4 @@ class Projection:
     anomalies: tuple[AnomalyReport, ...] = ()
     usage: tuple[MessageUsage, ...] = ()
     active_turn: str | None = None
+    redelivered: tuple[Redelivery, ...] = ()
