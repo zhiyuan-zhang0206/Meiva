@@ -13,6 +13,12 @@ import withBundleAnalyzer from "@next/bundle-analyzer";
 // empty by default.
 
 const nextConfig: NextConfig = {
+  // Release builds symlink node_modules into a shared pool outside this dir;
+  // the deploy sets MEIVA_TURBOPACK_ROOT to a root that contains both.
+  ...(process.env.MEIVA_TURBOPACK_ROOT
+    ? { turbopack: { root: process.env.MEIVA_TURBOPACK_ROOT } }
+    : {}),
+
   // -- Security hardening --
   // Strip X-Powered-By header, don't expose the stack
   poweredByHeader: false,
