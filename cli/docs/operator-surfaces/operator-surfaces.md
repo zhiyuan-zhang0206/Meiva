@@ -14,8 +14,11 @@
   local Agent Host runtime for subsequent turns (`--clear` restores the birth configuration), and
   `meiva agents reconcile` records turn reconciliation on the local Agent Host.
 - `meiva agents questions ID` / `meiva agents answer ID`: both read the agent's placement
-  generation from the Node roster and use the placement-scoped questions route (the unscoped one
-  serves only External MCP agents). The gateway settles all of an agent's
+  generation from the cluster live roster opened on that agent
+  (`GET /api/chat/live/agents?focus=<uuid>`, the Chat UI's lookup, which lists an agent on any
+  node and a hidden worker too) and use the placement-scoped questions route (the unscoped one
+  serves only External MCP agents). An agent no node lists stops both verbs before anything is
+  read or posted; the error names any node that did not answer. The gateway settles all of an agent's
   open questions in one submission, so `answer` takes one `--answer ID=TEXT` (a numbered reply) or
   `--skip ID` for every open question of that agent, or `--skip-all`, and posts them with the open
   set it just read; a partial cover exits 1 without posting, and a changed set (409) prints the
