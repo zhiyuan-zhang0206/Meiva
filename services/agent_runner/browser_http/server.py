@@ -16,7 +16,6 @@ from base.clock import Clock
 from base.daemon.health import RouteHandler
 
 from .app import CallHost, create_browser_app
-from .live_labels import LiveChatLabels
 
 _log = logging.getLogger(__name__)
 _SHUTDOWN_TIMEOUT_S = 5.0
@@ -30,7 +29,6 @@ class BrowserListenerConfig:
     mint_session: Callable[[], str]
     browser_origins: tuple[str, ...] = ()
     session_db_path: Path | None = None
-    live_chat_labels: LiveChatLabels | None = None
     tls_cert_file: Path | None = None
     tls_key_file: Path | None = None
     extra_routers: tuple[APIRouter, ...] = ()
@@ -46,7 +44,6 @@ def build_browser_listener(
     mint_session: Callable[[], str],
     browser_origins: tuple[str, ...] = (),
     session_db_path: Path | None = None,
-    live_chat_labels: LiveChatLabels | None = None,
     tls_cert_file: Path | None = None,
     tls_key_file: Path | None = None,
     extra_routers: tuple[APIRouter, ...] = (),
@@ -71,7 +68,6 @@ def build_browser_listener(
         mint_session=mint_session,
         browser_origins=browser_origins,
         session_db_path=session_db_path,
-        live_chat_labels=live_chat_labels,
         tls_cert_file=tls_cert_file,
         tls_key_file=tls_key_file,
         extra_routers=extra_routers,
@@ -137,7 +133,6 @@ async def maybe_start_browser_server(
         monotonic=clock.timers.monotonic,
         wall_clock=lambda: clock.now().timestamp(),
         mint_session=browser.mint_session,
-        live_chat_labels=browser.live_chat_labels,
         browser_origins=browser.browser_origins,
         session_db_path=browser.session_db_path,
         extra_routers=browser.extra_routers,
