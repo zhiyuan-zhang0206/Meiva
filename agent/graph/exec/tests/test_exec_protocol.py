@@ -40,6 +40,7 @@ from agent.execution.protocol import (
     write_request,
     write_result,
 )
+from agent.execution.tests.launch import exec_launch
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.host.boundary.json_values import is_object_dict
@@ -47,7 +48,7 @@ from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva.tests.fixtures.pin_agent import exec_context, exec_launch
+from meiva.tests.fixtures.pin_agent import exec_context
 
 _NOW = datetime(2026, 10, 27, 12, 0, tzinfo=UTC)
 

@@ -19,11 +19,12 @@ from agent.execution.protocol import (
     read_result,
     write_request,
 )
+from agent.execution.tests.launch import exec_launch
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.log.tests.log_records import LogRecords
 from base.native_process.tests.host_pipe import live_host_control
-from meiva.tests.fixtures.pin_agent import exec_context, exec_launch
+from meiva.tests.fixtures.pin_agent import exec_context
 
 AGENT_ID = 424242
 

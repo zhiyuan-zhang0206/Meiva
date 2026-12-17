@@ -17,6 +17,7 @@ from agent.execution.protocol import (
     read_result,
     write_request,
 )
+from agent.execution.tests.launch import exec_launch
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.sdk.tally import SdkCallTally
@@ -24,7 +25,7 @@ from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
-from meiva.tests.fixtures.pin_agent import exec_launch, snapshot_clients
+from meiva.tests.fixtures.pin_agent import snapshot_clients
 
 
 def _start(tmp_path: Path, agent_id: int, code: str) -> tuple[subprocess.Popen[str], Path]:

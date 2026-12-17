@@ -20,12 +20,13 @@ from agent.execution.protocol import (
     read_result,
     write_request,
 )
+from agent.execution.tests.launch import exec_launch
 from base.agents.context.clients import ClientSet
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.native_process.tests.host_pipe import live_host_control
-from meiva.tests.fixtures.pin_agent import exec_context, exec_launch
+from meiva.tests.fixtures.pin_agent import exec_context
 
 _AGENT_ID = 424242
 _TRACE_DRAIN_PROBE = Path(__file__).with_name("_exec_trace_drain_child.py")
