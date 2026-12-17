@@ -121,6 +121,7 @@ def _web_env(
     extra_path: str | None,
     user_home: Path | None,
     gateway_port: int,
+    single_origin: bool = False,
 ) -> dict[str, str]:
     pnpm_dir = Path(pnpm_bin).parent if Path(pnpm_bin).is_absolute() else None
     env = _launchd_env(
@@ -132,6 +133,9 @@ def _web_env(
         MEIVA_NODE_CHAT="1",
         MEIVA_NODE_GATEWAY_URL=f"http://127.0.0.1:{gateway_port}",
     )
+    if single_origin:
+        # An empty gateway port makes every page call its own origin, whatever host reaches it.
+        env["NEXT_PUBLIC_GATEWAY_PORT"] = ""
     return env
 
 
@@ -234,10 +238,11 @@ def ensure_web_build(
     extra_path: str | None = None,
     user_home: Path | None = None,
     gateway_port: int = 8280,
+    single_origin: bool = False,
 ) -> bool:
     """Provide `<release>/ui/web/.next`, from the pool when the web inputs are unchanged."""
     web = release_dir / "ui" / "web"
-    key = tree_digest(web)[:16]
+    key = tree_digest(web)[:16] + ("-so" if single_origin else "")
     pooled = _pool(host_home, "web-builds") / key / ".next"
     hit = (pooled / "BUILD_ID").is_file() and not force_rebuild
     if hit:
@@ -250,6 +255,7 @@ def ensure_web_build(
             extra_path=extra_path,
             user_home=user_home,
             gateway_port=gateway_port,
+            single_origin=single_origin,
         )
         # cwd must hold package.json: a corepack pnpm shim reads packageManager from it.
         # node_modules is a symlink into the pool, outside `ui/web`; Turbopack
