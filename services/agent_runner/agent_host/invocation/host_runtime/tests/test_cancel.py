@@ -41,7 +41,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 
-from ...settlement.recovery import MAX_RESTART_NOTES_IN_A_ROW
 from ..interactions.timeline_turn import render_timeline_entry
 from ..peer.live_chat import LiveChatWatch
 from ..peer.queue_workers import QueueWake, run_inbox
@@ -595,7 +594,8 @@ async def test_a_restart_that_interrupts_a_restart_note_queues_a_fresh_one_up_to
     writes = fixture_host(tmp_path)
     work = submit_chat(writes, "long work")
     interrupted = [await _shut_down_during_next_turn(writes)]
-    while len(interrupted) <= MAX_RESTART_NOTES_IN_A_ROW:
+    # The documented bound: three notes in a row for one interrupted input.
+    while len(interrupted) <= 3:
         interrupted.append(await _shut_down_during_next_turn(writes))
     assert interrupted[0] == work
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
