@@ -166,7 +166,7 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
         steps = HostSteps(writes, lambda: _NOW)
-        delivery = AgentMessageDelivery(writes, KEYS["mini"].sign)
+        delivery = AgentMessageDelivery(writes)
         sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, delivery, steps=steps)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         cli = await lifetime.enter_async_context(_caller(path, nested=True))

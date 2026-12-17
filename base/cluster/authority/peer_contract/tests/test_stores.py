@@ -9,11 +9,8 @@ import pytest
 from base.cluster.authority.peer_contract.authority import (
     AuthorityState,
     AuthorityStatus,
-    authorize_agent_origin,
-    authorize_agent_request,
 )
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -21,25 +18,18 @@ from base.cluster.authority.peer_contract.tests.signing import (
     EMPTY,
     KEYS,
     OTHER_AGENT,
-    authenticated_request,
     cluster_trust,
     public_key,
     signed_handoff,
-    signed_link,
     signed_membership,
     signed_origin,
-    signed_request,
     verified_placement,
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import (
-    OPERATOR,
-    InvalidSignatureError,
     MembershipGapError,
     PeerContractError,
     RevokedNodeError,
-    StaleMembershipError,
-    body_digest,
 )
 from base.db.sqlite.write import write_transaction
 
@@ -200,68 +190,3 @@ def test_copied_active_authority_is_readable_without_foreign_write_rights(tmp_pa
     with write_transaction(target, darwin=False, timeout_s=0) as conn:
         activated = target_store.read(conn)
         assert activated.writable and activated.placement.generation == 1
-
-
-def test_consumer_uses_committed_membership_and_the_route_bound_body(tmp_path: Path) -> None:
-    def write(name: str):
-        return write_transaction(tmp_path / name, darwin=False, timeout_s=0)
-
-    genesis = signed_membership()
-    log = MembershipLog(CLUSTER, public_key(KEYS["operator"]), body_digest(genesis.signing_bytes()))
-    with write("node.db") as conn:
-        log.create_schema(conn)
-        log.append(conn, genesis)
-    with write("node.db") as conn:
-        trust = log.read(conn)
-    assert trust is not None
-    held = verified_placement(signed_origin("laptop-air"))
-    store = AgentAuthorityStore(CLUSTER, OTHER_AGENT, "mini")
-    destination = signed_link(
-        index=0,
-        agent=OTHER_AGENT,
-        host="mini",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-    )
-    body = b'{"message":"hello"}'
-    signed = signed_request(body=body)
-    with write("agent.db") as conn:
-        store.create_schema(conn)
-        store.activate(conn, trust=trust, chain=(destination,))
-        _ = conn.execute("CREATE TABLE received (principal TEXT, body BLOB)")
-
-    def receive(action: str, request_body: bytes) -> None:
-        with write("node.db") as conn:
-            current = log.read(conn)
-        assert current is not None
-        with write("agent.db") as conn:
-            assert store.read(conn).writable
-            proof = authorize_agent_request(
-                current, signed, local_node="mini", action=action, body=request_body, held=held
-            )
-            _ = conn.execute(
-                "INSERT INTO received (principal, body) VALUES (?, ?)",
-                (proof.principal, proof.peer.body),
-            )
-
-    with pytest.raises(InvalidSignatureError):
-        receive("inbox.accept", b"{}")
-    with pytest.raises(PeerContractError, match="another node or action"):
-        receive("inbox.lookup", body)
-    receive("inbox.accept", body)
-    old_peer = authenticated_request(signed_request(), trust=trust)
-    revoked = signed_membership(version=2, previous=trust.revision, revoked=frozenset({"laptop-air"}))
-    with write("node.db") as conn:
-        log.append(conn, revoked)
-    with write("node.db") as conn:
-        current = log.read(conn)
-    assert current is not None
-    with pytest.raises(StaleMembershipError):
-        _ = authorize_agent_origin(current, old_peer, local_node="mini", held=held)
-    with pytest.raises(RevokedNodeError):
-        receive("inbox.accept", body)
-    with write("agent.db") as conn:
-        assert conn.execute("SELECT principal, body FROM received").fetchall() == [
-            (f"agent:{AGENT}", body)
-        ]

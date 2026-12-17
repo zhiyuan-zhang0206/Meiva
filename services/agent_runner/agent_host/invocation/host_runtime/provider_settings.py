@@ -286,13 +286,8 @@ def select_birth_profile(
 
 
 def initial_known_principals(config: NodeConfig, operator: OriginPrincipal) -> set[OriginPrincipal]:
-    known = {OriginPrincipal(f"agent:{entry.agent}") for entry in (*config.agents, *config.routes)}
-    known.update(
-        OriginPrincipal(f"agent:{entry.managed_birth.parent}")
-        for entry in config.agents
-        if entry.managed_birth is not None and entry.managed_birth.parent is not None
-    )
-    known.update((operator, OriginPrincipal("system")))
+    """The fixed non-Agent principals this node admits; every Agent principal is admitted."""
+    known = {operator, OriginPrincipal("system")}
     if config.machine_schedules is not None:
         known.add(machine_schedule_principal(config.node))
     return known

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import asdict, replace
+from dataclasses import replace
 
 import pytest
 
@@ -9,10 +9,7 @@ from base.cluster.authority.peer_contract.authority import (
     AuthorityState,
     AuthorityStatus,
     AuthorityUpdate,
-    StaleOriginError,
-    UnprovenOriginError,
     activate_authority,
-    authorize_agent_origin,
     freeze_authority,
     observe_supersession,
 )
@@ -24,8 +21,6 @@ from base.cluster.authority.peer_contract.placement import (
     PlacementLink,
     PlacementPrefix,
     Reconciliation,
-    StaleRedirectError,
-    accept_redirect,
     reconcile_placement,
     verify_placement_chain,
 )
@@ -35,9 +30,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
     EMPTY,
     KEYS,
     OTHER_AGENT,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
-    authenticated_request as _peer,
 )
 from base.cluster.authority.peer_contract.tests.signing import (
     cluster_trust as _trust,
@@ -58,9 +50,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin as _origin,
 )
 from base.cluster.authority.peer_contract.tests.signing import (
-    signed_request as _request,
-)
-from base.cluster.authority.peer_contract.tests.signing import (
     verified_placement as _verified,
 )
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -73,12 +62,10 @@ from base.cluster.authority.peer_contract.trust import (
     MembershipGapError,
     NodeKey,
     PeerContractError,
-    PeerRequest,
     RevokedNodeError,
     StaleMembershipError,
     UnknownNodeError,
     WrongClusterError,
-    body_digest,
     verify_membership,
 )
 
@@ -270,12 +257,8 @@ def test_retired_key_cannot_reenroll_after_its_record_leaves_the_roster(node_id:
         == "air"
     )
 
-    unsigned = replace(_request(sender="air"), sender_node=node_id)
-    signed = replace(unsigned, signature=KEYS["evil"].sign(unsigned.signing_bytes()))
-    assert _peer(signed, trust=reenrolled).node_id == node_id
-    legacy = replace(unsigned, signature=KEYS["air"].sign(unsigned.signing_bytes()))
-    with pytest.raises(InvalidSignatureError):
-        _ = _peer(legacy, trust=reenrolled)
+    assert reenrolled.require_active(node_id) == _public(KEYS["evil"])
+    assert reenrolled.require_active(node_id) != retired.public_key
 
 
 def test_reassignment_cannot_skip_the_key_retirement_boundary() -> None:
@@ -364,8 +347,6 @@ def test_all_placement_transitions_reject_a_signed_fork(depth: int) -> None:
         _ = activate_authority(_trust(), local_node=fork[-1].host_node, current=current, chain=fork)
     with pytest.raises(PlacementConflictError):
         _ = observe_supersession(_trust(), current=current, chain=fork)
-    with pytest.raises(PlacementConflictError):
-        _ = accept_redirect(_trust(), held=current.placement, routed_generation=0, chain=fork)
     assert not _read_committed(freeze_authority(current)).writable
 
 
@@ -389,8 +370,6 @@ def test_placement_transitions_reject_wrong_scope_even_at_bootstrap(
         _ = activate_authority(_trust(), local_node="mini", current=ABSENT, chain=(link,))
     with pytest.raises(error):
         _ = observe_supersession(_trust(), current=ABSENT, chain=(link,))
-    with pytest.raises(error):
-        _ = accept_redirect(_trust(), held=EMPTY, routed_generation=-1, chain=(link,))
 
 
 def test_activation_requires_the_head_host_and_cannot_unfreeze() -> None:
@@ -433,136 +412,6 @@ def test_handoff_back_to_local_requires_committing_the_new_activation() -> None:
     committed = _read_committed(candidate)
     assert committed.writable and committed.placement.generation == 2
     assert activate_authority(_trust(), local_node="mini", current=committed, chain=chain) is None
-
-
-def test_redirect_must_be_signed_and_advance_both_the_route_and_durable_prefix() -> None:
-    origin = _origin()
-    handoff = _handoff(origin, "air")
-    chain = (origin, handoff)
-    held = _verified(origin)
-    accepted = accept_redirect(_trust(), held=held, routed_generation=0, chain=chain)
-    assert accepted.host_node == "air"
-    assert accept_redirect(_trust(), held=accepted, routed_generation=0, chain=chain) == accepted
-    with pytest.raises(StaleRedirectError):
-        _ = accept_redirect(_trust(), held=held, routed_generation=1, chain=chain)
-    with pytest.raises(StaleRedirectError):
-        _ = accept_redirect(_trust(), held=accepted, routed_generation=-1, chain=(origin,))
-    with pytest.raises(InvalidSignatureError):
-        _ = accept_redirect(
-            _trust(),
-            held=held,
-            routed_generation=0,
-            chain=(origin, replace(handoff, host_node="laptop-air")),
-        )
-
-
-def test_peer_authentication_returns_all_signed_scope() -> None:
-    peer = _peer(_request(generation=2))
-    assert peer.cluster_id == CLUSTER
-    assert peer.node_id == "laptop-air"
-    assert peer.audience_node == "mini"
-    assert peer.agent == AGENT
-    assert peer.generation == 2
-    assert peer.action == "inbox.accept"
-    assert peer.body_digest == body_digest(b"{}")
-    assert peer.body == b"{}"
-
-
-def test_peer_authentication_rejects_wrong_destination_body_cluster_and_key() -> None:
-    with pytest.raises(PeerContractError, match="addressed"):
-        _ = _peer(_request(audience="air"))
-    with pytest.raises(PeerContractError, match="addressed"):
-        _ = _peer(_request(action="inbox.lookup"))
-    with pytest.raises(InvalidSignatureError, match="body"):
-        _ = _peer(_request(body=b"{ }"))
-    with pytest.raises(WrongClusterError):
-        _ = _peer(_request(cluster="other"))
-    forged = replace(_request(), signature=KEYS["evil"].sign(_request().signing_bytes()))
-    with pytest.raises(InvalidSignatureError):
-        _ = _peer(forged)
-
-
-@pytest.mark.parametrize(
-    "tampered",
-    [
-        replace(_request(), agent=OTHER_AGENT),
-        replace(_request(), generation=5),
-        replace(_request(action="inbox.lookup"), action="inbox.accept"),
-        replace(_request(audience="air"), audience_node="mini"),
-    ],
-)
-def test_changing_any_signed_origin_scope_breaks_authentication(tampered: PeerRequest) -> None:
-    with pytest.raises(InvalidSignatureError):
-        _ = _peer(tampered)
-
-
-def test_revoked_or_unenrolled_sender_is_not_authenticated() -> None:
-    with pytest.raises(RevokedNodeError):
-        _ = _peer(_request(), trust=_trust(revoked=frozenset({"laptop-air"})))
-    with pytest.raises(UnknownNodeError):
-        _ = _peer(replace(_request(), sender_node="evil"))
-
-
-def test_peer_evidence_cannot_be_reissued_by_dataclass_replace() -> None:
-    peer = _peer(_request())
-    assert "_verified" not in asdict(peer)
-    assert not hasattr(peer, "_verified")
-    with pytest.raises(ValueError, match="InitVar"):
-        _ = replace(peer, generation=42)
-    with pytest.raises(TypeError):
-        _ = replace(peer, _verified=object())
-
-
-def test_authorized_origin_is_bound_to_agent_audience_and_verified_host() -> None:
-    held = _verified(_origin("laptop-air"))
-    trust = _trust()
-    peer = _peer(_request())
-    proof = authorize_agent_origin(trust, peer, local_node="mini", held=held)
-    assert proof.principal == f"agent:{AGENT}" and proof.peer is peer
-
-    other_agent = _link(
-        index=0,
-        host="laptop-air",
-        kind=LinkKind.ORIGIN,
-        previous=None,
-        signer=OPERATOR,
-        agent=OTHER_AGENT,
-    )
-    other_held = verify_placement_chain(
-        trust, held=PlacementPrefix(CLUSTER, OTHER_AGENT), chain=(other_agent,)
-    )
-    with pytest.raises(PeerContractError, match="another agent"):
-        _ = authorize_agent_origin(trust, peer, local_node="mini", held=other_held)
-    with pytest.raises(PeerContractError, match="another node"):
-        _ = authorize_agent_origin(trust, peer, local_node="air", held=held)
-    with pytest.raises(PeerContractError, match="host node"):
-        _ = authorize_agent_origin(
-            trust, _peer(_request(sender="air")), local_node="mini", held=held
-        )
-    with pytest.raises(WrongClusterError):
-        _ = authorize_agent_origin(
-            trust, peer, local_node="mini", held=replace(held, cluster_id="other")
-        )
-
-
-def test_origin_uses_its_signed_generation_and_current_membership() -> None:
-    origin = _origin("mini")
-    held = _verified(origin, _handoff(origin, "laptop-air"))
-    trust = _trust()
-    with pytest.raises(StaleOriginError):
-        _ = authorize_agent_origin(trust, _peer(_request()), local_node="mini", held=held)
-    with pytest.raises(UnprovenOriginError):
-        _ = authorize_agent_origin(
-            trust, _peer(_request(generation=5)), local_node="mini", held=held
-        )
-    current = _peer(_request(generation=1))
-    assert authorize_agent_origin(trust, current, local_node="mini", held=held).peer is current
-    newer = _verify_membership(
-        _membership(version=2, previous=trust.revision, revoked=frozenset({"laptop-air"})),
-        held=trust.revision,
-    )
-    with pytest.raises(StaleMembershipError):
-        _ = authorize_agent_origin(newer, current, local_node="mini", held=held)
 
 
 def test_authority_storage_uses_lowercase_and_rejects_unknown_status() -> None:

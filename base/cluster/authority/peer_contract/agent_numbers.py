@@ -140,17 +140,6 @@ class AgentNumberStore:
             (str(agent), alias),
         )
 
-    def remote_agents(self, conn: Connection) -> tuple[UUID, ...]:
-        cursor = conn.execute("SELECT agent FROM host_remote_agent_numbers")
-        result: list[UUID] = []
-        while (row := object_of(cursor.fetchone)) is not None:
-            match row:
-                case (str() as agent,):
-                    result.append(UUID(agent))
-                case _:
-                    raise PeerContractError("Malformed durable remote Agent UUID")
-        return tuple(result)
-
     def number(self, conn: Connection, agent: UUID) -> int | None:
         for query in (
             "SELECT alias FROM host_agent_numbers WHERE agent = ?",

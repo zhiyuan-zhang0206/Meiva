@@ -20,7 +20,6 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_handoff,
     signed_membership,
     signed_origin,
-    signed_request,
     verify_document,
 )
 from base.cluster.authority.peer_contract.trust import (
@@ -28,13 +27,11 @@ from base.cluster.authority.peer_contract.trust import (
     InvalidSignatureError,
     PeerContractError,
     RevokedNodeError,
-    authenticate_peer,
     canonical_json,
 )
 from base.cluster.authority.peer_contract.wire import (
     PeerWireError,
     decode_membership_document,
-    decode_peer_request,
     decode_placement_link,
 )
 from base.db.sqlite.write import write_transaction
@@ -130,7 +127,7 @@ def test_numbering_slots_are_signed_disjoint_and_permanent() -> None:
             _ = verify_document(signed(incompatible, 2, trust.revision.digest), held=trust.revision)
 
 
-def test_placement_and_peer_codecs_preserve_existing_signed_payloads() -> None:
+def test_placement_codec_preserves_existing_signed_payloads() -> None:
     link = signed_origin()
     assert decode_placement_link(link.signing_bytes(), link.signature) == link
     v1_payload = canonical_json(
@@ -152,42 +149,33 @@ def test_placement_and_peer_codecs_preserve_existing_signed_payloads() -> None:
     assert (
         verify_placement_chain(cluster_trust(), held=EMPTY, chain=(decoded_v1,)).host_node == "mini"
     )
-    request = signed_request()
-    decoded = decode_peer_request(request.signing_bytes(), request.signature)
-    assert request == decoded
-    peer = authenticate_peer(
-        cluster_trust(), decoded, audience_node="mini", action="inbox.accept", body=b"{}"
-    )
-    assert peer.node_id == "laptop-air"
-    forgery = decode_peer_request(request.signing_bytes(), b"\0" * 64)
+    forgery = decode_placement_link(link.signing_bytes(), b"\0" * 64)
     with pytest.raises(InvalidSignatureError):
-        _ = authenticate_peer(
-            cluster_trust(), forgery, audience_node="mini", action="inbox.accept", body=b"{}"
-        )
+        _ = verify_placement_chain(cluster_trust(), held=EMPTY, chain=(forgery,))
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        (b'"sender":"laptop-air"', b'"sender":"laptop-air","sender":"laptop-air"'),
-        (b'"sender":"laptop-air"', b'"sender": "laptop-air"'),
-        (b'"sender":"laptop-air"', b'"sender":"laptop-air","operator_key":"fake-root"'),
+        (b'"owner":"mini"', b'"owner":"mini","owner":"mini"'),
+        (b'"owner":"mini"', b'"owner": "mini"'),
+        (b'"owner":"mini"', b'"owner":"mini","operator_key":"fake-root"'),
         (b'"generation":0', b'"generation":true'),
         (b'"generation":0', b'"generation":-1'),
         (b'"generation":0', b'"generation":9223372036854775808'),
         (b'"agent":"' + str(AGENT).encode(), b'"agent":"not-a-uuid'),
-        (b'"meiva.peer-request.v1"', b'"meiva.other.v1"'),
+        (b'"meiva.placement.v1"', b'"meiva.other.v1"'),
     ],
 )
-def test_peer_codec_rejects_ambiguous_noncanonical_or_overflowing_payloads(
+def test_placement_codec_rejects_ambiguous_noncanonical_or_overflowing_payloads(
     change: tuple[bytes, bytes],
 ) -> None:
-    request = signed_request()
-    original = request.signing_bytes()
+    link = signed_origin()
+    original = link.signing_bytes()
     malformed = original.replace(*change, 1)
     assert malformed != original
     with pytest.raises(PeerWireError):
-        _ = decode_peer_request(malformed, request.signature)
+        _ = decode_placement_link(malformed, link.signature)
 
 
 def test_version_kind_and_signature_bounds_are_decoded_at_the_boundary() -> None:

@@ -6,6 +6,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
+from typing import Protocol
 from uuid import UUID
 
 from base.agents.inbox.host_write import (
@@ -22,18 +23,9 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
-from base.cluster.authority.peer_contract.placement import (
-    PlacementPrefix,
-    accept_redirect,
-    verify_placement_chain,
-)
+from base.cluster.authority.peer_contract.authority import AuthorityStatus
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
-from base.cluster.authority.peer_contract.trust import (
-    ClusterTrust,
-    PeerContractError,
-    authenticate_peer,
-)
+from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
 
 from .agent_message_outbox import (
@@ -48,14 +40,10 @@ from .agent_message_outbox import (
 from .agent_message_wire import (
     INBOX_ACCEPT,
     INBOX_ACK,
-    INBOX_REDIRECT,
     MAX_AGENT_MESSAGE_BODY_BYTES,
     AckBody,
     AgentMessagePacket,
-    AgentMessageScope,
     PeerInbound,
-    redirect_body,
-    signed_message_packet,
 )
 from .host_local import HostLocalWrites
 
@@ -74,6 +62,22 @@ _RETRYABLE = (
 
 
 @dataclass(frozen=True, slots=True)
+class AgentHome:
+    """The node that hosts an Agent and the placement generation it hosts the Agent at."""
+
+    node: str
+    generation: int
+
+
+class AgentLocator(Protocol):
+    """Finds the node hosting an Agent this node does not host, by asking the hosts themselves."""
+
+    async def locate(self, agent: UUID) -> AgentHome | None: ...
+
+    def forget(self, agent: UUID) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
 class AgentMessageBatch:
     attempted: int
     settled: int
@@ -82,8 +86,8 @@ class AgentMessageBatch:
 @dataclass(frozen=True, slots=True)
 class AgentMessageDelivery:
     writes: HostLocalWrites
-    sign: Callable[[bytes], bytes]
     wake_outbox: Callable[[UUID], None] | None = None
+    locator: AgentLocator | None = None
 
     def enqueue(
         self,
@@ -105,9 +109,9 @@ class AgentMessageDelivery:
             payload_json,
         )
         _ = message.as_peer_inbound(MAX_SEQ).body()
-        with self._source_transaction(message.source) as (conn, _, authority):
+        with self._source_transaction(message.source) as (conn, _, generation):
             if authorize_source is not None:
-                authorize_source(conn, authority.read(conn).placement.generation)
+                authorize_source(conn, generation)
             queued = enqueue_message(conn, message)
         if self.wake_outbox is not None and queued.receipt is None:
             self.wake_outbox(queued.source)
@@ -129,61 +133,68 @@ class AgentMessageDelivery:
             return AgentMessageBatch(0, 0)
         settled = 0
         for message in messages:
+            home: AgentHome | None = None
             try:
-                attempt = await asyncio.to_thread(self._prepare, message)
-                if attempt.envelope.audience_node == self.writes.node.local_node:
+                home = await self.home_of(message.target)
+                if home is None:
+                    continue
+                attempt = await asyncio.to_thread(self._prepare, message, home)
+                if attempt.audience == self.writes.node.local_node:
                     reply = await asyncio.to_thread(self.receive, attempt)
                 else:
                     reply = await exchange(attempt)
-                settled += await asyncio.to_thread(self._apply_reply, message, attempt, reply)
+                settled += await asyncio.to_thread(self._settle_ack, message, attempt, reply)
             except _RETRYABLE:
+                if home is not None and home.node != self.writes.node.local_node:
+                    self.forget_home(message.target)
                 continue
         return AgentMessageBatch(len(messages), settled)
 
+    async def home_of(self, agent: UUID) -> AgentHome | None:
+        """This node when it hosts the Agent, else the host the cluster directory reports."""
+        local = await asyncio.to_thread(self.local_home, agent)
+        if local is not None or self.locator is None:
+            return local
+        return await self.locator.locate(agent)
+
+    def forget_home(self, agent: UUID) -> None:
+        if self.locator is not None:
+            self.locator.forget(agent)
+
+    def local_home(self, agent: UUID) -> AgentHome | None:
+        """The local placement when this node hosts the Agent; None for any other Agent."""
+        database = self._database(agent)
+        if not database.is_file():
+            return None
+        with read_transaction(database, timeout_s=self.writes.node.timeout_s) as conn:
+            state = self._authority(agent).read(conn)
+        local = self.writes.node.local_node
+        if state.placement.host_node != local or state.status not in {
+            AuthorityStatus.ACTIVE,
+            AuthorityStatus.FROZEN,
+        }:
+            return None
+        return AgentHome(local, state.placement.generation)
+
     def receive(self, packet: AgentMessagePacket) -> AgentMessagePacket:
+        """Accept one message for an Agent this node hosts; the peer route admitted the sender."""
         if len(packet.body) > MAX_AGENT_MESSAGE_BODY_BYTES:
             raise PeerContractError("agent message exceeds the peer body limit")
+        if packet.action != INBOX_ACCEPT:
+            raise PeerContractError("agent message peer request has an unknown action")
         inbound = PeerInbound.model_validate_json(packet.body)
-        origin = packet.envelope
-        request = inbound.inbound(OriginPrincipal(f"agent:{parse_agent_uuid(origin.agent)}"))
-        target = request.agent
-        self.authenticate_origin(packet, request.principal, target, action=INBOX_ACCEPT)
-        trust, route, chain = self.writes.read_route_snapshot(target)
-        if route.generation > inbound.routed_generation:
-            return signed_message_packet(
-                self.sign,
-                AgentMessageScope(
-                    trust.cluster_id,
-                    self.writes.node.local_node,
-                    origin.sender_node,
-                    target,
-                    route.generation,
-                ),
-                action=INBOX_REDIRECT,
-                body=redirect_body(packet, chain),
-                placement=chain,
-            )
-        self._require_received_route(route, inbound.routed_generation)
-        receipt = self.writes.accept_peer(target, origin, packet.body).receipt
-        trust, route, _ = self.writes.read_route_snapshot(target)
-        self._require_received_route(route, inbound.routed_generation)
-        receipt_body = AckBody(
+        request = inbound.inbound(OriginPrincipal(f"agent:{parse_agent_uuid(packet.agent)}"))
+        if self.local_home(request.agent) is None:
+            raise NotCurrentHostError("agent message recipient is not hosted on this node")
+        receipt = self.writes.accept(request).receipt
+        body = AckBody(
             attempt=packet.attempt_digest,
             digest=receipt.digest,
             receipt_generation=receipt.generation,
             inbox_id=receipt.inbox_id,
         ).body()
-        return signed_message_packet(
-            self.sign,
-            AgentMessageScope(
-                trust.cluster_id,
-                self.writes.node.local_node,
-                origin.sender_node,
-                target,
-                route.generation,
-            ),
-            action=INBOX_ACK,
-            body=receipt_body,
+        return AgentMessagePacket(
+            self.writes.node.local_node, packet.sender, request.agent, INBOX_ACK, body
         )
 
     def _pending(self, source: UUID, limit: int) -> list[AgentMessage]:
@@ -193,44 +204,25 @@ class AgentMessageDelivery:
         with self._source_transaction(source) as (conn, _, _):
             return pending_batch(conn, source, limit=limit)
 
-    def _prepare(self, message: AgentMessage) -> AgentMessagePacket:
-        with self._source_transaction(message.source) as (conn, trust, store):
-            origin, chain = store.read_placement_evidence(conn)
-            route = self._target_state(message, origin).placement
-            target_node = route.host_node
-            if target_node is None:
-                raise NotCurrentHostError("agent message has no verified target route")
-            _ = trust.require_active(target_node)
-            body = message.as_peer_inbound(route.generation).body()
-        return signed_message_packet(
-            self.sign,
-            AgentMessageScope(
-                trust.cluster_id,
-                self.writes.node.local_node,
-                target_node,
-                message.source,
-                origin.placement.generation,
-            ),
-            action=INBOX_ACCEPT,
-            body=body,
-            placement=chain,
+    def _prepare(self, message: AgentMessage, home: AgentHome) -> AgentMessagePacket:
+        with self._source_transaction(message.source, write=False) as (_, trust, _):
+            _ = trust.require_active(home.node)
+        body = message.as_peer_inbound(home.generation).body()
+        return AgentMessagePacket(
+            self.writes.node.local_node, home.node, message.source, INBOX_ACCEPT, body
         )
-
-    def _apply_reply(
-        self, message: AgentMessage, attempt: AgentMessagePacket, reply: AgentMessagePacket
-    ) -> bool:
-        response = reply.envelope
-        if response.action == INBOX_REDIRECT:
-            self._observe_redirect(message, attempt, reply)
-            return False
-        return self._settle_ack(message, attempt, reply)
 
     def _settle_ack(
         self, message: AgentMessage, attempt: AgentMessagePacket, reply: AgentMessagePacket
     ) -> bool:
+        if (reply.action, reply.sender, reply.audience, reply.agent) != (
+            INBOX_ACK,
+            attempt.audience,
+            self.writes.node.local_node,
+            message.target,
+        ):
+            raise PeerContractError("agent message reply is from a different target or node")
         routed = PeerInbound.model_validate_json(attempt.body).routed_generation
-        if reply.placement or reply.envelope.generation != routed:
-            raise PeerContractError("agent message acknowledgement has an unexpected route")
         ack = AckBody.decode(reply.body)
         request = message.request()
         if (
@@ -247,152 +239,25 @@ class AgentMessageDelivery:
             ack.digest,
             ack.inbox_id,
         )
-        with self._source_transaction(message.source) as (conn, trust, store):
-            self._authenticate_reply(trust, message, attempt, reply, action=INBOX_ACK)
-            current = store.read(conn)
-            route = self._target_state(message, current).placement
-            if current.placement.generation != attempt.envelope.generation or (
-                route.host_node,
-                route.generation,
-            ) != (reply.envelope.sender_node, routed):
-                raise PeerContractError("agent message acknowledgement uses a superseded placement")
+        with self._source_transaction(message.source) as (conn, _, _):
             return settle_message(conn, message, receipt, ack_digest=reply.attempt_digest)
-
-    def _authenticate_reply(
-        self,
-        trust: ClusterTrust,
-        message: AgentMessage,
-        attempt: AgentMessagePacket,
-        reply: AgentMessagePacket,
-        *,
-        action: str,
-    ) -> None:
-        if (reply.envelope.agent, reply.envelope.sender_node) != (
-            message.target,
-            attempt.envelope.audience_node,
-        ):
-            raise PeerContractError("agent message reply is from a different target or node")
-        _ = authenticate_peer(
-            trust,
-            reply.envelope,
-            audience_node=self.writes.node.local_node,
-            action=action,
-            body=reply.body,
-        )
-
-    def authenticate_origin(
-        self, packet: AgentMessagePacket, principal: OriginPrincipal, target: UUID, *, action: str
-    ) -> None:
-        with self.writes.node.commit_gate:
-            self.authenticate_origin_at_gate(
-                self._trust(), packet, principal, target, action=action
-            )
-
-    def authenticate_origin_at_gate(
-        self,
-        trust: ClusterTrust,
-        packet: AgentMessagePacket,
-        principal: OriginPrincipal,
-        target: UUID,
-        *,
-        action: str,
-    ) -> None:
-        origin = packet.envelope
-        _ = authenticate_peer(
-            trust,
-            origin,
-            audience_node=self.writes.node.local_node,
-            action=action,
-            body=packet.body,
-        )
-        held = self._known_placement(origin.agent)
-        offered = verify_placement_chain(trust, held=held, chain=packet.placement)
-        if offered.generation < held.generation or (offered.generation, offered.host_node) != (
-            origin.generation,
-            origin.sender_node,
-        ):
-            raise PeerContractError("signed agent origin does not hold the current generation")
-        if not self.writes.admit_inbound(principal, target):
-            raise PrincipalNotAuthorizedError(principal.value)
-        if offered.generation > held.generation:
-            _ = self._read_authority(target)
-            self._commit_observation(trust, origin.agent, packet)
-
-    def _observe_redirect(
-        self, message: AgentMessage, attempt: AgentMessagePacket, reply: AgentMessagePacket
-    ) -> None:
-        routed = PeerInbound.model_validate_json(attempt.body).routed_generation
-        if reply.body != redirect_body(attempt, reply.placement):
-            raise PeerContractError(
-                "agent message redirect does not bind the attempt and placement evidence"
-            )
-        with self.writes.node.commit_gate:
-            trust = self._trust()
-            self._authenticate_reply(trust, message, attempt, reply, action=INBOX_REDIRECT)
-            held = self._known_placement(message.target)
-            offered = accept_redirect(
-                trust, held=held, routed_generation=routed, chain=reply.placement
-            )
-            if offered.generation != reply.envelope.generation:
-                raise PeerContractError(
-                    "agent message redirect does not match the offered placement"
-                )
-            if offered.generation > held.generation:
-                self._commit_observation(trust, message.target, reply)
-
-    def _commit_observation(
-        self, trust: ClusterTrust, agent: UUID, packet: AgentMessagePacket
-    ) -> None:
-        database = self._database(agent)
-        database.parent.mkdir(parents=True, exist_ok=True)
-        store = self._authority(agent)
-        with self._write(self._database(agent)) as conn:
-            store.create_schema(conn)
-            store.observe(conn, trust=trust, chain=packet.placement)
-
-    def _known_placement(self, agent: UUID) -> PlacementPrefix:
-        database = self._database(agent)
-        if database.is_file():
-            return self._read_authority(agent).placement
-        return PlacementPrefix(self.writes.node.membership.cluster_id, agent)
-
-    def _require_received_route(self, route: PlacementPrefix, routed: int) -> None:
-        if route.host_node != self.writes.node.local_node:
-            raise NotCurrentHostError("agent message recipient is not owned by the addressed node")
-        if route.generation < routed:
-            raise UnprovenFutureHostError(routed, route.generation)
-        if route.generation > routed:
-            raise StaleHostRouteError(routed, route.generation)
-
-    def _target_state(self, message: AgentMessage, source: AuthorityState) -> AuthorityState:
-        if message.target == message.source:
-            return source
-        return self._read_authority(message.target)
-
-    def _read_authority(self, agent: UUID) -> AuthorityState:
-        database = self._database(agent)
-        if not database.is_file():
-            raise NotCurrentHostError(f"no committed placement for agent {agent}")
-        with read_transaction(database, timeout_s=self.writes.node.timeout_s) as conn:
-            return self._authority(agent).read(conn)
 
     @contextmanager
     def _source_transaction(
         self, source: UUID, *, write: bool = True
-    ) -> Generator[tuple[Connection, ClusterTrust, AgentAuthorityStore]]:
+    ) -> Generator[tuple[Connection, ClusterTrust, int]]:
         with self.writes.node.commit_gate:
-            trust = self._trust()
+            trust = self.writes.read_membership_snapshot()
             database = self._database(source)
             if not database.is_file():
                 raise NotCurrentHostError(f"no committed placement for agent {source}")
-            store = self._authority(source)
             transaction = (
                 self._write(database)
                 if write
                 else read_transaction(database, timeout_s=self.writes.node.timeout_s)
             )
             with transaction as conn:
-                state = store.read(conn)
+                state = self._authority(source).read(conn)
                 if (
                     state.status is AuthorityStatus.FROZEN
                     and state.placement.host_node == self.writes.node.local_node
@@ -402,7 +267,7 @@ class AgentMessageDelivery:
                     raise NotCurrentHostError(f"agent {source} has no active local owner")
                 if write:
                     install_outbox(conn)
-                yield conn, trust, store
+                yield conn, trust, state.placement.generation
 
     def _database(self, agent: UUID) -> Path:
         database = self.writes.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
@@ -417,12 +282,3 @@ class AgentMessageDelivery:
     def _authority(self, agent: UUID) -> AgentAuthorityStore:
         node = self.writes.node
         return AgentAuthorityStore(node.membership.cluster_id, agent, local_node=node.local_node)
-
-    def _trust(self) -> ClusterTrust:
-        node = self.writes.node
-        with read_transaction(node.node_database, timeout_s=node.timeout_s) as conn:
-            trust = node.membership.read(conn)
-        if trust is None:
-            raise NotCurrentHostError("signed node membership has not been installed")
-        _ = trust.require_active(node.local_node)
-        return trust

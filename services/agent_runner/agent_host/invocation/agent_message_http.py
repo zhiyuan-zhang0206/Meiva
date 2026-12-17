@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
-from pydantic import BaseModel, ConfigDict
+from pydantic import UUID7, BaseModel, ConfigDict
 
 from base.agents.inbox.host_write import (
     AgentFrozenError,
@@ -16,7 +16,6 @@ from base.agents.inbox.host_write import (
 )
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.trust import PeerContractError
-from base.cluster.authority.peer_contract.wire import decode_peer_request, decode_placement_link
 from base.daemon.http_transport import RouteHandler
 from base.host.net.peer_exchange import PeerReplyTooLargeError, post_peer_bytes
 
@@ -29,42 +28,24 @@ MAX_AGENT_MESSAGE_PACKET_BYTES = 1024 * 1024
 _JSON = "application/json"
 
 
-class _SignedBytes(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    payload: str
-    signature: str
-
-    @classmethod
-    def encode(cls, payload: bytes, signature: bytes) -> "_SignedBytes":
-        return cls(payload=_b64(payload), signature=_b64(signature))
-
-    def decode(self) -> tuple[bytes, bytes]:
-        return b64decode(self.payload, validate=True), b64decode(self.signature, validate=True)
-
-
 class _Packet(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    envelope: _SignedBytes
+    sender: str
+    audience: str
+    agent: UUID7
+    action: str
     body: str
-    placement: list[_SignedBytes]
-
-
-def _b64(raw: bytes) -> str:
-    return b64encode(raw).decode("ascii")
 
 
 def _encode(packet: AgentMessagePacket) -> bytes:
-    envelope = packet.envelope
     raw = (
         _Packet(
-            envelope=_SignedBytes.encode(envelope.signing_bytes(), envelope.signature),
-            body=_b64(packet.body),
-            placement=[
-                _SignedBytes.encode(link.signing_bytes(), link.signature)
-                for link in packet.placement
-            ],
+            sender=packet.sender,
+            audience=packet.audience,
+            agent=packet.agent,
+            action=packet.action,
+            body=b64encode(packet.body).decode("ascii"),
         )
         .model_dump_json()
         .encode()
@@ -80,12 +61,26 @@ def _decode(raw: bytes) -> AgentMessagePacket:
     try:
         packet = _Packet.model_validate_json(raw)
         return AgentMessagePacket(
-            decode_peer_request(*packet.envelope.decode()),
+            packet.sender,
+            packet.audience,
+            packet.agent,
+            packet.action,
             b64decode(packet.body, validate=True),
-            tuple(decode_placement_link(*link.decode()) for link in packet.placement),
         )
     except ValueError as exc:
         raise PeerContractError("invalid agent message peer packet") from exc
+
+
+def _admit_member(delivery: AgentMessageDelivery, packet: AgentMessagePacket) -> bool:
+    """Whether the packet comes from another active member and is addressed to this node."""
+    local = delivery.writes.node.local_node
+    if packet.audience != local or packet.sender == local:
+        return False
+    try:
+        _ = delivery.writes.read_membership_snapshot().require_active(packet.sender)
+    except (NotCurrentHostError, PeerContractError):
+        return False
+    return True
 
 
 async def unconfigured_exchange(_packet: AgentMessagePacket) -> AgentMessagePacket:
@@ -102,7 +97,7 @@ class AgentMessagePeerExchange:
 
     async def __call__(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         raw = await self.post_peer(
-            packet.envelope.audience_node,
+            packet.audience,
             AGENT_MESSAGE_PEER_PATH,
             _encode(packet),
             limit=MAX_AGENT_MESSAGE_PACKET_BYTES,
@@ -145,15 +140,17 @@ def agent_message_peer_route(
     async def handler(raw: bytes) -> tuple[int, bytes, str]:
         try:
             packet = _decode(raw)
+            if not await asyncio.to_thread(_admit_member, delivery, packet):
+                return 403, b'{"error":"agent message sender is not another active member"}', _JSON
             if agent_call is not None and (
-                packet.envelope.action == agent_call[0]
+                packet.action == agent_call[0]
                 if isinstance(agent_call[0], str)
-                else packet.envelope.action in agent_call[0]
+                else packet.action in agent_call[0]
             ):
                 reply = await agent_call[1](packet)
             else:
                 receive = delivery.receive
-                if packet.envelope.action in additional_actions and additional_receiver is not None:
+                if packet.action in additional_actions and additional_receiver is not None:
                     receive = additional_receiver
                 reply = await asyncio.to_thread(receive, packet)
             return 200, _encode(reply), _JSON
@@ -162,7 +159,7 @@ def agent_message_peer_route(
         except PrincipalNotAuthorizedError:
             return 403, b'{"error":"agent message principal refused"}', _JSON
         except ValueError:
-            return 422, b'{"error":"agent message peer proof refused"}', _JSON
+            return 422, b'{"error":"agent message peer request refused"}', _JSON
         except (
             AgentFrozenError,
             NotCurrentHostError,

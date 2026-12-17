@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
+from base.agents.inbox.host_write import OriginPrincipal
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
@@ -71,11 +71,12 @@ from .provider_settings import harness_config, harness_configs_for, initial_know
 from .provision import ProvisionedNode, ensure_placement_directory, provision, vault_memory_root
 from .quiesce import HOST_QUIESCE_PATH, QuiesceGate, quiesce_route
 from .routes import HostCommands, LocalRoutes, local_operator_routes, operator_worker_identities
-from .schedules import ScheduleLaunch, machine_grants, machine_schedule_sender, start_host_schedules
+from .schedules import ScheduleLaunch, machine_schedule_sender, start_host_schedules
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
 _PEER_TIMEOUT_S = 5.0
+_PEERS = ("agent:", "external:", "machine-schedule:")
 
 
 class _NativeTurnGraph(Protocol):
@@ -209,14 +210,11 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     inbox, outbox = QueueWake(loop), QueueWake(loop)
     operator = OriginPrincipal(f"operator:{config.cluster}")
     known = initial_known_principals(config, operator)
-    remote_machines: set[tuple[OriginPrincipal, UUID]] = set()
 
     def admit(principal: OriginPrincipal, agent: UUID) -> bool:
-        return agent in active and (
-            principal in known
-            or (principal, agent) in remote_machines
-            or principal.value.startswith("external:")
-        )
+        # Any Agent, external identity or machine schedule of a cluster member may reach an
+        # Agent hosted here; the peer route has already checked the cluster token and membership.
+        return agent in active and (principal in known or principal.value.startswith(_PEERS))
 
     boot = HostLocalBoot(
         MembershipLog(config.cluster, bytes.fromhex(config.operator_key), config.genesis_digest),
@@ -230,12 +228,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     resume_config = await asyncio.to_thread(runtime.load)
     provisioned = await asyncio.to_thread(
         provision, writes, resume_config, home=home, user_home=process.user_home, euid=process.euid
-    )
-    grants = machine_grants(config, provisioned.trust)
-    remote_machines.update(
-        (machine_schedule_principal(grant.source), grant.target)
-        for grant in grants.values()
-        if grant.audience == config.node
     )
     active.update(provisioned.local_agents)
     balances = await asyncio.to_thread(
@@ -269,7 +261,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             provisioned.trust,
             writes,
             home,
-            grants=grants,
             owner_uid=process.euid,
             wake_outbox=outbox.wake,
             timeout_s=_PEER_TIMEOUT_S,
@@ -281,7 +272,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             if peer is not None
             else None
             if managed is None
-            else AgentMessageDelivery(writes, managed.sign, outbox.wake)
+            else AgentMessageDelivery(writes, outbox.wake)
         )
         nonce = process.read_nonce
         watch = LiveChatWatch(active, nonce()[:32]) if nonce is not None else None
@@ -344,7 +335,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             writes,
             stop,
             active,
-            known,
             inbox,
             outbox,
             operator,
@@ -369,7 +359,6 @@ class _BirthWorkers:
     writes: HostLocalWrites
     stop: asyncio.Event
     active: set[UUID]
-    known: set[OriginPrincipal]
     inbox: QueueWake
     outbox: QueueWake
     delivery: AgentMessageDelivery | None
@@ -416,9 +405,6 @@ class _BirthWorkers:
         worker = managed_worker(facts, settings.model)
         if worker is not None:
             self.workers[entry.agent] = worker
-        self.known.add(OriginPrincipal(f"agent:{entry.agent}"))
-        if facts.parent is not None:
-            self.known.add(OriginPrincipal(f"agent:{facts.parent}"))
         self.active.add(entry.agent)
         self.start(entry.agent)
 
@@ -437,7 +423,6 @@ async def _run_live_services(
     writes: HostLocalWrites,
     stop: asyncio.Event,
     active: set[UUID],
-    known: set[OriginPrincipal],
     inbox: QueueWake,
     outbox: QueueWake,
     operator: OriginPrincipal,
@@ -469,7 +454,6 @@ async def _run_live_services(
             writes,
             stop,
             active,
-            known,
             inbox,
             outbox,
             delivery,
@@ -482,7 +466,7 @@ async def _run_live_services(
         )
         birth_service = await _start_birth_service(managed, sdk, provisioned, workers)
         peer = _register_agent_calls(
-            process, writes, turns, delivery, sdk, peer, birth_service=birth_service, known=known
+            process, writes, turns, delivery, sdk, peer, birth_service=birth_service
         )
         live_status = host_status(
             config,
@@ -581,6 +565,7 @@ async def _run_live_services(
             local_routes.apply_operator,
             operator_activity,
             exchange=None if peer is None else peer.exchange,
+            directory=None if peer is None else peer.directory,
             now=process.clock.now,
             external_rows=partial(mcp_bridge.list_node_roster, live=True),
         )
@@ -685,7 +670,7 @@ def _start_peer_tasks(
         )
     )
     _ = tasks.create_task(mcp_bridge.run_host_sync(peer, stop))
-    if peer.machine is not None and process.config.machine_schedules is not None:
+    if process.config.machine_schedules is not None:
         _ = tasks.create_task(peer.machine.reconcile_until_stop(peer.exchange, stop, poll_s=poll_s))
 
 
@@ -713,8 +698,6 @@ async def _start_birth_service(
         active=workers.active,
     )
     sdk.register_managed_births(service)
-    for remote_agent in await asyncio.to_thread(service.remote_agents):
-        workers.known.add(OriginPrincipal(f"agent:{remote_agent}"))
     return service
 
 
@@ -768,7 +751,6 @@ def _register_agent_calls(
     peer: PeerWorker | None,
     *,
     birth_service: ManagedBirthService | None = None,
-    known: set[OriginPrincipal] | None = None,
 ) -> PeerWorker | None:
     if sdk is None or not process.config.enable_sdk or process.read_nonce is None:
         return peer
@@ -776,8 +758,6 @@ def _register_agent_calls(
     def on_remote_child(agent: UUID, alias: int) -> None:
         if birth_service is not None:
             birth_service.record_remote_alias(agent, alias)
-        if known is not None:
-            known.add(OriginPrincipal(f"agent:{agent}"))
 
     agent_calls = AgentPeerCalls(
         writes,

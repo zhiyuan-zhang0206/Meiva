@@ -13,13 +13,11 @@ from base.cluster.authority.peer_contract.trust import (
     MembershipDocument,
     NodeKey,
     PeerContractError,
-    PeerRequest,
 )
 
 __all__ = [
     "PeerWireError",
     "decode_membership_document",
-    "decode_peer_request",
     "decode_placement_link",
 ]
 
@@ -64,21 +62,8 @@ class _PlacementPayload(TypedDict):
     signer: str
 
 
-@with_config(ConfigDict(extra="forbid", strict=True))
-class _PeerPayload(TypedDict):
-    domain: str
-    cluster: str
-    sender: str
-    audience: str
-    agent: UUID
-    generation: _Generation
-    action: str
-    body: _Digest
-
-
 _MEMBERSHIP: TypeAdapter[_MembershipPayload] = TypeAdapter(_MembershipPayload)
 _PLACEMENT: TypeAdapter[_PlacementPayload] = TypeAdapter(_PlacementPayload)
-_PEER: TypeAdapter[_PeerPayload] = TypeAdapter(_PeerPayload)
 
 
 class _SignedPayload(Protocol):
@@ -141,23 +126,6 @@ def decode_placement_link(payload: bytes, signature: bytes) -> PlacementLink:
             kind=raw["kind"],
             previous_digest=raw["previous"],
             signer=raw["signer"],
-            signature=bytes(signature),
-        ),
-    )
-
-
-def decode_peer_request(payload: bytes, signature: bytes) -> PeerRequest:
-    raw = _decode(_PEER, payload, signature)
-    return _require_canonical(
-        payload,
-        PeerRequest(
-            cluster_id=raw["cluster"],
-            sender_node=raw["sender"],
-            audience_node=raw["audience"],
-            agent=raw["agent"],
-            generation=raw["generation"],
-            action=raw["action"],
-            body_digest=raw["body"],
             signature=bytes(signature),
         ),
     )

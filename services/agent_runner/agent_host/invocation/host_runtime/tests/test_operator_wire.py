@@ -40,6 +40,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage
     HostUsageLedgerService,
     upsert_usage_rows,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.peer.directory import PeerDirectory
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_activity import (
     OperatorActivity,
 )
@@ -263,6 +264,7 @@ async def _relay_http(tmp_path: Path) -> "AsyncGenerator[httpx.AsyncClient]":
             activity_a.read,
             activity_a.children,
             peer_nodes=frozenset({"mini"}),
+            directory=PeerDirectory(exchange, "air", frozenset({"mini"})),
         )
         token = "t" * 40
         app = create_browser_app(
@@ -397,6 +399,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             activity_a.read,
             activity_a.children,
             peer_nodes=frozenset({"mini"}),
+            directory=PeerDirectory(exchange_a, "air", frozenset({"mini"}), retry_after_s=0),
         )
         token = "t" * 40
         app = create_browser_app(

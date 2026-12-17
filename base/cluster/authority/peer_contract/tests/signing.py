@@ -15,14 +15,10 @@ from base.cluster.authority.peer_contract.placement import (
 )
 from base.cluster.authority.peer_contract.trust import (
     OPERATOR,
-    AuthenticatedPeer,
     ClusterTrust,
     MembershipDocument,
     MembershipRevision,
     NodeKey,
-    PeerRequest,
-    authenticate_peer,
-    body_digest,
     verify_membership,
 )
 
@@ -120,31 +116,3 @@ def signed_handoff(previous: PlacementLink, to: str, signer: str | None = None) 
 
 def verified_placement(*chain: PlacementLink) -> PlacementPrefix:
     return verify_placement_chain(cluster_trust(), held=EMPTY, chain=chain)
-
-
-def signed_request(
-    *,
-    sender: str = "laptop-air",
-    audience: str = "mini",
-    body: bytes = b"{}",
-    cluster: str = CLUSTER,
-    agent: uuid.UUID = AGENT,
-    generation: int = 0,
-    action: str = "inbox.accept",
-) -> PeerRequest:
-    unsigned = PeerRequest(
-        cluster, sender, audience, agent, generation, action, body_digest(body), b""
-    )
-    return replace(unsigned, signature=KEYS[sender].sign(unsigned.signing_bytes()))
-
-
-def authenticated_request(
-    request: PeerRequest, *, trust: ClusterTrust | None = None
-) -> AuthenticatedPeer:
-    return authenticate_peer(
-        trust if trust is not None else cluster_trust(),
-        request,
-        audience_node="mini",
-        action="inbox.accept",
-        body=b"{}",
-    )
