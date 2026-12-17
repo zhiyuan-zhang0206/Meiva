@@ -23,6 +23,9 @@ from base.daemon.schedules.host_read import (
 from base.daemon.schedules.host_read_store import (
     ScheduleOutcome,
     ScheduleReadUnavailableError,
+    read_runtime_evidence,
+    read_scope,
+    record_schedule_admission,
     record_schedule_outcome,
 )
 from base.daemon.schedules.legacy_wake import generated_wake
@@ -42,12 +45,14 @@ from services.wake.schedule_manager.gated_launch import (
     GatedOccurrenceDispatchResult,
     OccurrenceHostPort,
     dispatch_gated_occurrence,
-    read_outcome_ok,
 )
 from services.wake.schedule_manager.occurrence_consumer import settle_occurrence
 from services.wake.schedule_manager.run_custody import (
     SYSTEM_PROCESS_IDENTITY_CONTROL,
+    ClaimReadState,
     GroupLiveness,
+    OutcomeStatus,
+    inspect_outcome_file,
     observe_run_group,
     read_run_claim,
     schedule_run_location,
@@ -343,27 +348,45 @@ class HostScheduleRunner[Host: UUID | str]:
                     return None
             return generation, existing
 
+    # meiva:note
+    # Settle the cursor's open occurrence once no process of its run can still act: its claimed
+    # group is empty, or it is `execution_unknown` with no claim (its launch gate was never
+    # released). It then reaches a terminal outcome here, restart or not: success needs the
+    # payload member and an ok outcome file, a timed-out outcome stays a timeout, everything else
+    # is a failure. A live or unprovable group, an unreadable claim, or a `claimed` slot with no
+    # claim (an interrupted launch, left to the operator recovery) stays open.
     def _recover(
         self, host_key: Host, definition: HostScheduleDefinition, existing: OccurrenceRecord
     ) -> None:
         if not self._effects_clear(existing.key):
             return
         state_dir, run_id = self._run_location(host_key, existing.key, existing.host_generation)
-        if not read_outcome_ok(state_dir / "outcome.json", expected_run_id=run_id):
+        reading = read_run_claim(state_dir, definition.schedule_id, run_id)
+        if reading.state is ClaimReadState.UNREADABLE:
             return
-        native_claim = read_run_claim(state_dir, definition.schedule_id, run_id).claim
-        if native_claim is None or native_claim.member is None:
+        native_claim = reading.claim
+        if native_claim is not None:
+            ownership = observe_run_group(
+                native_claim,
+                process_control=self.process_control,
+                identity_control=SYSTEM_PROCESS_IDENTITY_CONTROL,
+            )
+            if ownership.group is not GroupLiveness.EMPTY:
+                return
+        elif existing.state is not OccurrenceState.EXECUTION_UNKNOWN:
             return
-        ownership = observe_run_group(
-            native_claim,
-            process_control=self.process_control,
-            identity_control=SYSTEM_PROCESS_IDENTITY_CONTROL,
-        )
-        if ownership.group is not GroupLiveness.EMPTY:
-            return
-        self._record_outcome(
-            host_key, existing.key, existing.host_generation, ScheduleOutcome.SUCCEEDED
-        )
+        status = inspect_outcome_file(state_dir / "outcome.json", expected_run_id=run_id)
+        if (
+            status is OutcomeStatus.SUCCEEDED
+            and native_claim is not None
+            and native_claim.member is not None
+        ):
+            outcome = ScheduleOutcome.SUCCEEDED
+        elif status is OutcomeStatus.TIMED_OUT:
+            outcome = ScheduleOutcome.TIMEOUT
+        else:
+            outcome = ScheduleOutcome.FAILED
+        self._record_recovered_outcome(host_key, existing, outcome)
         _ = settle_occurrence(
             self.host.occurrence_store(host_key, settle_while_frozen=True),
             existing.key,
@@ -371,6 +394,20 @@ class HostScheduleRunner[Host: UUID | str]:
             known_completed=True,
         )
         _ = self._admit_or_advance(host_key, definition, existing.key, self.now())
+
+    def _record_recovered_outcome(
+        self, host_key: Host, existing: OccurrenceRecord, outcome: ScheduleOutcome
+    ) -> None:
+        key, generation = existing.key, existing.host_generation
+        with self.host.schedule_transaction(host_key, write=True) as (conn, authority):
+            if not authority.is_host or authority.host_generation != generation:
+                return
+            if (
+                read_scope(conn) is not None
+                and read_runtime_evidence(conn, key, generation) is None
+            ):
+                record_schedule_admission(conn, key, generation, admitted_at=self.now())
+            record_schedule_outcome(conn, key, generation, finished_at=self.now(), outcome=outcome)
 
     def _record_outcome(
         self, host_key: Host, key: OccurrenceKey, generation: int, outcome: ScheduleOutcome

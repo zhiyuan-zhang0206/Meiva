@@ -419,6 +419,7 @@ def main() -> None:
                 SYSTEM_PROCESS_CONTROL,
                 home,
                 os.geteuid(),
+                image.source_root,
             ),
             os.geteuid(),
             os.getpid(),

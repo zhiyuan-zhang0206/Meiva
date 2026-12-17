@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import os
 import sqlite3
+import subprocess
 import sys
+import sysconfig
+import venv
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+
+import pytest
 
 from base.agents.incarnation.identity import build_agent_uuid
 from base.daemon.schedules.host_definition import (
@@ -30,6 +36,7 @@ from base.daemon.schedules.occurrence import (
     CustodyGate,
     OccurrenceKey,
     OccurrenceRecord,
+    OccurrenceState,
     OccurrenceStorePort,
     OccurrenceTransition,
     TransitionStoreResult,
@@ -41,7 +48,18 @@ from base.daemon.schedules.sqlite_store import (
     transition_occurrence,
 )
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
+from base.paths import repo_root
+from services.agent_runner.agent_host.invocation.host_runtime.sdk.schedules import (
+    ScheduleLaunch,
+    schedule_launch_environment,
+)
 from services.wake.schedule_manager.host_local import HostScheduleRunner
+from services.wake.schedule_manager.run_custody import (
+    RunClaim,
+    capture_run_leader,
+    schedule_run_location,
+    write_run_claim,
+)
 
 _AGENT = build_agent_uuid(timestamp_ms=1_700_000_000_000, random_bytes=b"\x01" * 10)
 _NEXT_CRON = datetime(2099, 1, 1, 12, 0, tzinfo=UTC)
@@ -261,3 +279,170 @@ def test_run_now_executes_script_writes_latest_log_and_preserves_cursor(
         assert len(runs) == 1
         assert runs[0].nominal_fire_at == now
         assert runs[0].outcome is ScheduleOutcome.SUCCEEDED
+
+
+def _every_definition(schedule_id: int, nominal: datetime, script: str) -> HostScheduleDefinition:
+    return HostScheduleDefinition(
+        schedule_id=schedule_id,
+        trigger_kind="every",
+        script=script,
+        timeout_seconds=60,
+        next_launch_at=nominal,
+        enabled=True,
+        run_at=None,
+        cron_expr=None,
+        interval_seconds=600,
+        timezone="UTC",
+        secret_env_vars=(),
+    )
+
+
+def _install(host: _SqliteHost, definition: HostScheduleDefinition, now: datetime) -> None:
+    seed = ScheduleReadSeed(
+        id=definition.schedule_id,
+        name="Script job",
+        description=None,
+        enabled=True,
+        status="scheduled",
+        last_error=None,
+        created_at=now - timedelta(days=1),
+        updated_at=now - timedelta(hours=1),
+        created_by_agent_id=None,
+        next_launch_at=definition.next_launch_at,
+    )
+    with host.schedule_transaction("mini", write=True) as (conn, _):
+        install_host_schedule_schema(conn)
+        install_occurrence_schema(conn)
+        import_host_schedule(conn, definition)
+        seed_host_schedule_reads(
+            conn, machine="mini", host_agent_id=None, generation=0, rows=(seed,)
+        )
+
+
+# meiva:note
+# A release venv is built without the project installed (`uv sync --no-install-project`), so its
+# interpreter imports only third-party packages. This builds that interpreter: a fresh venv that
+# reads this environment's site-packages through a path line, which adds the directory without
+# processing its `.pth` files, so the editable install of the checkout is not on `sys.path`.
+def _release_like_interpreter(root: Path) -> Path:
+    venv.EnvBuilder(with_pip=False, symlinks=True).create(root)
+    interpreter = root / "bin" / "python"
+    site_packages = subprocess.run(  # noqa: S603
+        [str(interpreter), "-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    _ = (Path(site_packages) / "release-deps.pth").write_text(
+        sysconfig.get_paths()["purelib"] + "\n", encoding="utf-8"
+    )
+    return interpreter
+
+
+def test_due_script_runs_through_the_production_launch_spec_of_a_release_venv(
+    tmp_path: Path, unit_home: Path
+) -> None:
+    interpreter = _release_like_interpreter(tmp_path / "release-venv")
+    workspace = tmp_path.resolve() / "workspace"
+    workspace.mkdir()
+    bare = subprocess.run(  # noqa: S603
+        [str(interpreter), "-c", "import services"], cwd=workspace, check=False
+    )
+    assert bare.returncode != 0, "the release-like interpreter must not import the checkout"
+
+    now = datetime.now(UTC)
+    nominal = now - timedelta(seconds=5)
+    state_dir = (tmp_path / "schedule-runs").resolve()
+    state_dir.mkdir()
+    host = _SqliteHost(tmp_path / "node.db", state_dir)
+    definition = _every_definition(11, nominal, "print('release-launch-ok')")
+    _install(host, definition, now)
+    launch = ScheduleLaunch(
+        interpreter,
+        {"PATH": "/usr/bin:/bin", "HOME": str(unit_home), "MEIVA_HOME": str(unit_home)},
+        SYSTEM_PROCESS_CONTROL,
+        unit_home,
+        os.geteuid(),
+        repo_root(),
+    )
+    runner = HostScheduleRunner[str](
+        host=host,
+        interpreter=launch.interpreter,
+        launch_env=schedule_launch_environment(launch, sdk_socket=None, node="mini"),
+        now=lambda: now,
+        process_control=SYSTEM_PROCESS_CONTROL,
+        permit_script=lambda _host, sid, digest: sid == 11 and digest == definition.approval_digest,
+    )
+
+    [dispatched] = runner.run_due("mini", workspace)
+
+    assert dispatched.settlement is not None and dispatched.settlement.known_completed
+    run_dir, _ = schedule_run_location(state_dir, "mini", OccurrenceKey("11", nominal), 0)
+    assert "release-launch-ok" in (run_dir / "latest.log").read_text(encoding="utf-8")
+    with host.schedule_transaction("mini", write=False) as (conn, _):
+        [run] = read_recent_schedule_runs(conn, 11, limit=10)
+        assert run.outcome is ScheduleOutcome.SUCCEEDED
+        after = read_host_schedule(conn, 11)
+        assert after is not None and after.next_launch_at is not None
+        assert after.next_launch_at > now
+
+
+@pytest.mark.parametrize("with_claim", [True, False], ids=["dead-group", "no-claim"])
+def test_execution_unknown_run_without_a_live_process_settles_failed_and_advances(
+    tmp_path: Path, unit_home: Path, with_claim: bool
+) -> None:
+    now = datetime.now(UTC)
+    nominal = now - timedelta(minutes=30)
+    state_dir = (tmp_path / "schedule-runs").resolve()
+    state_dir.mkdir()
+    workspace = tmp_path.resolve() / "workspace"
+    workspace.mkdir()
+    host = _SqliteHost(tmp_path / "node.db", state_dir)
+    definition = _every_definition(52, nominal, "print('never-runs')")
+    _install(host, definition, now)
+    key = OccurrenceKey("52", nominal)
+    with host.schedule_transaction("mini", write=True) as (conn, custody):
+        claimed = claim_occurrence(conn, key, custody, admitted_at=nominal)
+        assert claimed.record is not None
+        _ = transition_occurrence(
+            conn,
+            claimed.record,
+            OccurrenceTransition.MARK_EXECUTION_UNKNOWN,
+            custody,
+            expected_generation=0,
+        )
+    if with_claim:
+        # The runner leader that died at start (the `ModuleNotFoundError`): a claim
+        # with no payload member and no outcome file, its process group long gone.
+        run_dir, run_id = schedule_run_location(state_dir, "mini", key, 0)
+        run_dir.mkdir(mode=0o700)
+        leader = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True
+        )
+        try:
+            owned = capture_run_leader(leader.pid, process_control=SYSTEM_PROCESS_CONTROL)
+            _ = write_run_claim(
+                run_dir, RunClaim(52, run_id, owned, owned.pid, now + timedelta(minutes=1))
+            )
+        finally:
+            leader.kill()
+            _ = leader.wait()
+    runner = HostScheduleRunner[str](
+        host=host,
+        interpreter=Path(sys.executable),
+        launch_env={"MEIVA_HOME": str(unit_home)},
+        now=lambda: now,
+        process_control=SYSTEM_PROCESS_CONTROL,
+        permit_script=lambda _host, sid, digest: sid == 52 and digest == definition.approval_digest,
+    )
+
+    assert runner.run_due("mini", workspace) == ()
+
+    with host.schedule_transaction("mini", write=False) as (conn, _):
+        settled = read_occurrence(conn, key)
+        assert settled is not None and settled.state is OccurrenceState.COMPLETED
+        [run] = read_recent_schedule_runs(conn, 52, limit=10)
+        assert run.outcome is ScheduleOutcome.FAILED
+        after = read_host_schedule(conn, 52)
+        assert after is not None and after.next_launch_at is not None
+        assert after.next_launch_at > now
