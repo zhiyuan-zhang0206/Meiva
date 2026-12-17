@@ -32,11 +32,6 @@ EXEMPTIONS = {
     ("release-android.yml", "push"): "Version-tag releases; GitHub ignores paths for tags.",
     ("release-app.yml", "push"): "Version-tag releases; GitHub ignores paths for tags.",
     (
-        "attribution-gate.yml",
-        "pull_request",
-    ): "Its input is the pull request description, which no paths filter can express; the "
-    "workflow only comments and never fails a check.",
-    (
         "cache-warm.yml",
         "push",
     ): "Runs on every `main` push with `concurrency.cancel-in-progress: true`: its `decide` "

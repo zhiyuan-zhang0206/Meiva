@@ -20,7 +20,6 @@ import yaml
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
 DECLARED: dict[str, frozenset[str]] = {
-    "attribution-gate.yml": frozenset({"pull_request"}),
     "audit-branch-protection.yml": frozenset({"schedule", "workflow_dispatch"}),
     "cache-warm.yml": frozenset({"push", "workflow_dispatch"}),
     "ci-app.yml": frozenset({"pull_request", "push", "workflow_dispatch"}),

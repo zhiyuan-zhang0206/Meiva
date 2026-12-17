@@ -239,7 +239,6 @@ def test_coding_tools_section_all_expanded_keeps_preamble_only():
     # search steering: rg over recursive grep/find (recursive grep times out on
     # the worktree-heavy checkout) — guard for the user-reported slowness
     assert "`rg` (ripgrep)" in text
-    assert "Co-authored-by:" not in text
     assert "## meiva." not in text
     assert not text.endswith("\n\n")
 
