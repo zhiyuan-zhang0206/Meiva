@@ -57,7 +57,10 @@ Agent-to-agent and external-to-agent communication:
 
 Each agent can have a **label** (`meiva.agents.spawn(..., label=...)`) — a
 human-readable role/name that persists once set; it is also stated in the
-agent's own agent-ID context note at each window establishment.
+agent's own agent-ID context note at each window establishment. The operator
+relabels an agent with `meiva agents label <agent_id> "<text>"` (`""` clears
+it); `meiva agents ls` and the web roster show the new label. A Meiva agent
+does not relabel itself or others.
 
 SDK reference: `meiva.agents` (`spawn` / `send_message` / `interrupt` /
 `get_status` / `get_last_message` / `list_agents`).

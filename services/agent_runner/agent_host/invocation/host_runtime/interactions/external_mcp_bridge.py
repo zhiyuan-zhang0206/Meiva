@@ -37,6 +37,7 @@ from ..host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
     HostRuntimeStateMixin,
+    build_external_roster_rows,
     ensure_host_db,
     host_db_connection,
 )
@@ -55,7 +56,6 @@ from .external_host_state import (
 )
 from .external_http import (
     ExternalWatch,
-    external_roster_rows,
     format_utc,
     parse_work_step_inputs,
 )
@@ -265,7 +265,7 @@ class HostExternalMcpBridge(
 
     def list_node_roster(self, *, live: bool) -> list[dict[str, object]]:
         with self.open_db(read_only=True) as conn:
-            return external_roster_rows(self.store, conn, live=live)
+            return build_external_roster_rows(self.store, conn, live=live)
 
     def _active_used_aliases(self) -> set[int]:
         dir_only = {e.agent for e in self.configured_agents if e.directory_only}

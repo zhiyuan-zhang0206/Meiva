@@ -15,6 +15,7 @@ from base.agents.inbox.host_write import OperationKeyConflictError
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ExternalAgentRecord,
     ExternalAgentStore,
+    build_external_roster_rows,
     ensure_host_db,
     host_db_connection,
     update_external_runtime_state,
@@ -22,7 +23,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_http import (
     ExternalWatch,
     JSONAnswer,
-    external_roster_rows,
     external_timeline_entries,
     handle_external_http_action,
     wrap_scoped_handler,
@@ -60,7 +60,14 @@ class _StubBridge:
 
     def list_node_roster(self, *, live: bool) -> list[dict[str, object]]:
         with self.open_db(read_only=True) as conn:
-            return external_roster_rows(self.store, conn, live=live)
+            return build_external_roster_rows(self.store, conn, live=live)
+
+    async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
+        with self.open_db() as conn:
+            updated = self.store.update_label(
+                conn, agent_uuid=agent_uuid, label=label, now=self.now_iso()
+            )
+        return {"agent_uuid": updated.uuid, "label": updated.label}
 
 
 def _passthrough_errors(
@@ -343,3 +350,30 @@ def test_external_roster_projects_running_status_and_subagents(tmp_path: Path) -
     assert subs[0]["status"] == "running"
     assert subs[0]["active_workers_count"] == 2
     assert "subagents" not in roster[str(duet_uuid)]
+
+
+async def test_operator_label_of_an_external_agent_is_stored_and_cleared(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    bridge = _StubBridge(db_path)
+    ext_uuid = UUID("0190a000-0000-7000-8000-000000009018")
+    with host_db_connection(db_path) as conn:
+        _ = bridge.store.claim_identity(
+            conn,
+            client_name="codex-18",
+            label="Codex 18",
+            harness="codex",
+            connected_host="mini",
+            now="2026-12-15T12:00:00Z",
+            allocate_uuid=lambda: str(ext_uuid),
+        )
+
+    async def label(text: str) -> tuple[int, dict[str, JsonValue]]:
+        body = json.dumps({"agent": str(ext_uuid), "label": text}).encode()
+        answer = await handle_external_http_action(bridge, "label", ext_uuid, body)
+        assert answer is not None
+        return answer[0], _OBJ.validate_json(answer[1])
+
+    assert await label("  Reviewer  ") == (200, {"agent": str(ext_uuid), "label": "Reviewer"})
+    assert [row["label"] for row in bridge.list_node_roster(live=True)] == ["Reviewer"]
+    assert await label("") == (200, {"agent": str(ext_uuid), "label": None})
+    assert [row["label"] for row in bridge.list_node_roster(live=True)] == [None]
