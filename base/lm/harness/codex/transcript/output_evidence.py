@@ -445,17 +445,23 @@ def _observe_response(
     if turn.successor_cut is not None:
         return True
     if kind == "message" and role == "user":
-        entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
-        return not any(isinstance(entry, (Anomaly, Notice)) for entry in entries) and (
-            any(
-                user_response_mirrors(payload, item, native_turn)
-                for item in (turn.submitted, *turn.steered)
-            )
-        )
+        return _mirrors_input(turn, row, payload, native_turn)
     if kind == "agent_message" or (kind == "message" and role == "assistant"):
         turn.unattributed_output = True
         return True
     return False
+
+
+def _mirrors_input(
+    turn: _Turn, row: RecordRow, payload: Mapping[str, object], native_turn: str
+) -> bool:
+    entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
+    if any(isinstance(entry, (Anomaly, Notice)) for entry in entries):
+        return False
+    return any(
+        user_response_mirrors(payload, item, native_turn)
+        for item in (turn.submitted, *turn.steered)
+    )
 
 
 def _provider_context(payload: Mapping[str, object], turn: str) -> bool | None:

@@ -34,7 +34,7 @@ from base.lm.harness.session.transcript.entries import (
     AgentText,
     TurnEnd,
 )
-from base.lm.harness.session.transcript.projection import LedgerStatus
+from base.lm.harness.session.transcript.projection import LedgerStatus, LedgerTurn
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 from base.log import logger
 
@@ -182,21 +182,8 @@ def prove_absorbed_turn(
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate):
         raise ClaudeHostRecordError("Claude appended record cannot be decoded")
-    ledger = claude_ledger(((row.offset, row.fields) for row in rows), (input_key,))
-    turn = ledger.turns[0] if ledger.turns else None
-    if (
-        turn is None
-        or turn.origin is not TurnOrigin.HARNESS
-        or turn.inputs != (input_key,)
-        or turn.status is not LedgerStatus.COMPLETED
-        or ledger.redelivered
-    ):
-        raise ClaudeHostRecordError("Claude record does not show its own turn taking this input")
-    stop = next((row for row in rows if row.offset == turn.closed_at), None)
-    stop = None if stop is None else _last_block(rows, stop)
-    uuid = None if stop is None else stop.fields.get("uuid")
-    if stop is None or not isinstance(uuid, str) or not uuid or not _ends_turn(stop, session):
-        raise ClaudeHostRecordError("Claude closing row has no identity")
+    turn = _own_turn(rows, input_key)
+    stop, uuid = _closing_row(rows, turn.closed_at, session)
     start = floor.offset if floor is not None else 0
     return ClaudeHostRecord(
         origin="harness",
@@ -208,6 +195,31 @@ def prove_absorbed_turn(
         end=start + stop.end,
         digest=sha256(data[: stop.end]).hexdigest(),
     )
+
+
+def _own_turn(rows: Sequence[RecordRow], input_key: str) -> LedgerTurn:
+    ledger = claude_ledger(((row.offset, row.fields) for row in rows), (input_key,))
+    turn = ledger.turns[0] if ledger.turns else None
+    if (
+        turn is None
+        or turn.origin is not TurnOrigin.HARNESS
+        or turn.inputs != (input_key,)
+        or turn.status is not LedgerStatus.COMPLETED
+        or ledger.redelivered
+    ):
+        raise ClaudeHostRecordError("Claude record does not show its own turn taking this input")
+    return turn
+
+
+def _closing_row(
+    rows: Sequence[RecordRow], closed_at: int | None, session: str
+) -> tuple[RecordRow, str]:
+    stop = next((row for row in rows if row.offset == closed_at), None)
+    stop = None if stop is None else _last_block(rows, stop)
+    uuid = None if stop is None else stop.fields.get("uuid")
+    if stop is None or not isinstance(uuid, str) or not uuid or not _ends_turn(stop, session):
+        raise ClaudeHostRecordError("Claude closing row has no identity")
+    return stop, uuid
 
 
 # meiva:note
