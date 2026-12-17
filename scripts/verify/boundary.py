@@ -25,12 +25,10 @@ from typing import NotRequired, TypedDict
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
-# The start profile (the deleted native preview's, plus a declared time zone): no cron,
-# boot or logs jobs, no browser, no remote memory or transfer, no GitHub gate, no
+# The start profile (the deleted native preview's, plus a declared time zone): no browser, no remote memory or transfer, no GitHub gate, no
 # telemetry export, and the scripted model scenario in place of a provider. No key of
 # any kind: nothing secret enters a boundary.
 PROFILE = {
-    "MEIVA_OS_JOBS_ENABLED": "0",
     "MEIVA_PROVISION_BUILTIN_SCHEDULES": "0",
     "MEIVA_BROWSER_ENABLED": "0",
     "MEIVA_MEMORY_KEEP_LOCAL": "1",

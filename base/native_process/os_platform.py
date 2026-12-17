@@ -8,11 +8,9 @@ from __future__ import annotations
 import contextlib
 import os
 import platform
-import re
-import subprocess
 import sys
 import time
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TextIO
@@ -70,115 +68,6 @@ def is_macos() -> bool:
 def is_linux() -> bool:
     """Whether this process runs on Linux, queried directly from Python."""
     return Platform.current().system == "linux"
-
-
-# meiva:note
-# The label is one key of the process environment, and a caller that was handed an environment
-# (`Host.environ` where it holds a host) must be answered from that one: a reader reaching for the
-# live `os.environ` cannot be told a different answer, which is what made every caller of this an
-# ambient acquisition.
-def launchd_job_label(environ: Mapping[str, str]) -> str | None:
-    """The launchd label naming this process, or None outside a LaunchAgent.
-
-    launchd sets ``XPC_SERVICE_NAME`` only for the job's DIRECT child — the job
-    process itself. Every exec'd descendant reads ``"0"`` on current macOS
-    (2026-09-17, three LaunchAgent shapes incl. the bash -> python chain a
-    converge runs under), so this is a hint, not proof of ownership:
-    destructive converges must confirm against the live process tree with
-    :func:`descends_from_launchd_job`. Per-process scheduler identity, not
-    operator-configurable Meiva settings.
-    """
-    return environ.get("XPC_SERVICE_NAME")
-
-
-def _launchd_print(
-    label: str,
-    *,
-    uid: int,
-    macos: bool | None = None,
-) -> subprocess.CompletedProcess[str] | None:
-    on_macos = is_macos() if macos is None else macos
-    if not on_macos:
-        return None
-    return subprocess.run(  # noqa: S603
-        ["launchctl", "print", f"gui/{uid}/{label}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
-# meiva:note
-# Resolve an optional PID to the current process ID when None.
-def resolve_pid(pid: int | None) -> int:
-    return os.getpid() if pid is None else pid
-
-
-def descends_from_launchd_job(
-    label: str,
-    *,
-    uid: int,
-    macos: bool | None = None,
-    current_pid: int | None = None,
-    launchctl_print: tuple[int, str] | None = None,
-    parent_pids: Mapping[int, int | None] | None = None,
-) -> bool:
-    """True when this process runs inside the live process tree of launchd job ``label``.
-
-    The ownership boundary behind the self-reload guards (``base/host/system/cron``,
-    ``base/os_watchdog_probe``): ``launchctl bootout`` terminates the job's
-    whole process tree, so a converge running beneath the job it is about to
-    replace would kill its own recovery. The inherited ``XPC_SERVICE_NAME``
-    cannot prove ownership — only the job's direct child reads the label
-    while descendants read ``"0"`` (docs/postmortems/0008) — so ask the scheduler
-    for the job's current pid and walk this process's ancestry instead.
-
-    False off macOS, when the job is not loaded/not running (it owns no live
-    process then), and whenever an ancestor cannot be read: callers proceed
-    with a replacement unless ownership is PROVEN.
-    """
-    on_macos = is_macos() if macos is None else macos
-    if not on_macos:
-        return False
-    if launchctl_print is not None:
-        returncode, stdout = launchctl_print
-    else:
-        result = _launchd_print(label, uid=uid, macos=on_macos)
-        if result is None:
-            return False
-        returncode, stdout = result.returncode, result.stdout
-    if returncode != 0:
-        return False
-    match = re.search(r"(?m)^\s*pid = (\d+)\s*$", stdout)
-    if match is None:
-        return False  # loaded but not running — it owns no live process
-    job_pid = int(match.group(1))
-    pid = resolve_pid(current_pid)
-    while pid > 1:  # bounded by reaching launchd (pid 1)
-        if pid == job_pid:
-            return True
-        parent = parent_pids.get(pid) if parent_pids is not None else _parent_pid(pid)
-        if parent is None or parent == pid:
-            return False
-        pid = parent
-    return False
-
-
-def _parent_pid(pid: int) -> int | None:
-    """The parent pid of ``pid``, or None when ps cannot answer."""
-    result = subprocess.run(  # noqa: S603
-        ["ps", "-o", "ppid=", "-p", str(pid)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    value = result.stdout.strip()
-    if result.returncode != 0 or not value:
-        return None
-    try:
-        return int(value)
-    except ValueError:
-        return None
 
 
 def raise_fd_limit(desired: int) -> None:
@@ -309,31 +198,6 @@ def file_lock(path: Path, *, timeout_s: float | None = None) -> Generator[None]:
             yield
         finally:
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-
-
-# meiva:note
-# The lock is one file per account, outside every home: a per-home lock would not serialize two
-# clusters sharing one crontab. Which account is a value the converge entry already read
-# (`UserSession.user_home`, carried in `JobRoots`), so the caller hands it in rather than this
-# function asking the process for its own home.
-@contextlib.contextmanager
-def crontab_lock(*, user_home: Path) -> Generator[None]:
-    """Serialize read-modify-write cycles over the user's crontab.
-
-    `crontab -l` → filter → `crontab -` is three steps with no atomicity:
-    two co-located clusters (or a gateway restart racing a converge) both
-    read the old crontab, and the second writer overwrites the first's
-    just-added line — for the watchdog-probe that line is the last line of
-    supervision, and losing it silently leaves agent-host/ops/browser
-    sessions down with nobody watching (audit 2026-08-08 P1).
-
-    The lock file lives OUTSIDE $MEIVA_HOME (a per-home lock would not
-    serialize across clusters sharing one crontab) but inside the user's
-    home, so a /tmp sweep cannot unlink it mid-hold. It is advisory —
-    every crontab rewrite in the repo must go through this lock.
-    """
-    with file_lock(user_home / ".meiva-crontab.lock"):
-        yield
 
 
 def ensure_line_buffered_stdio(*, streams: Iterable[TextIO] | None = None) -> None:

@@ -2,7 +2,7 @@ exports = ["catalog.py"]
 
 [uses]
 "catalog.py" = ["cost.py", "delivery.py", "events.py", "host.py", "observability.py", "panels.py"]
-"delivery.py" = ["fleet.py", "pr_flow.py"]
+"delivery.py" = ["fleet.py"]
 "observability.py" = ["exec_envelope.py", "frontend.py"]
 "tests" = ["catalog.py", "exec_envelope.py", "frontend.py", "observability.py"]
 

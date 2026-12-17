@@ -31,7 +31,6 @@ from base.config.domains.general import GeneralSettings
 from base.config.domains.lm import LmSettings
 from base.config.domains.observability.alerts import AlertsSettings
 from base.config.domains.observability.settings import ObservabilitySettings
-from base.config.domains.packages import PackagesSettings
 from base.config.domains.sandbox import SandboxSettings
 from base.config.domains.services.settings import ServiceSettings
 from base.config.domains.storage.data_plane import DataPlaneSettings
@@ -87,7 +86,6 @@ class Settings(BaseModel):
     services: ServiceSettings = Field(default_factory=ServiceSettings)
     observability: ObservabilitySettings = Field(default_factory=ObservabilitySettings)
     display: DisplaySettings = Field(default_factory=DisplaySettings)
-    packages: PackagesSettings = Field(default_factory=PackagesSettings)
     general: GeneralSettings = Field(default_factory=GeneralSettings)
 
     def __init__(
@@ -225,7 +223,6 @@ def facade_exports() -> dict[str, object]:
         "GeneralSettings": GeneralSettings,
         "LmSettings": LmSettings,
         "ObservabilitySettings": ObservabilitySettings,
-        "PackagesSettings": PackagesSettings,
         "SandboxSettings": SandboxSettings,
         "ServiceSettings": ServiceSettings,
         "WebSettings": WebSettings,

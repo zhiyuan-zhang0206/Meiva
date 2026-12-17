@@ -1,20 +1,17 @@
-exports = ["accounting.py", "classify_paths.py", "commands.py", "export_process.py", "gh_process.py", "pr_flow_export.py", "status.py"]
+exports = ["accounting.py", "classify_paths.py", "commands.py", "status.py"]
 
 [uses]
 "commands.py" = ["accounting.py", "diagnose.py", "monitor.py", "owner_operations.py", "status.py"]
 "diagnose.py" = ["job_rerun.py"]
 "monitor.py" = ["status.py"]
 "owner_operations.py" = ["job_rerun.py"]
-"pr_flow_export.py" = ["export_process.py", "gh_process.py"]
-"tests" = ["accounting.py", "commands.py", "diagnose.py", "export_process.py", "gate/merge_gate.py", "gate/merge_ready.py", "job_rerun.py", "monitor.py", "pr_flow_export.py", "pyright_scope.py", "status.py", "test_cache.py"]
+"tests" = ["accounting.py", "commands.py", "diagnose.py", "gate/merge_gate.py", "gate/merge_ready.py", "job_rerun.py", "monitor.py", "pyright_scope.py", "status.py", "test_cache.py"]
 "watch_pr.py" = ["status.py"]
 
 [roots]
 "accounting.py" = { kinds = ["clock", "environ", "platform", "argv"], why = "CLI entrypoint resolves the current UTC timestamp for --report rollups; builds the host of this process with Host.system(), handing it the process environment; the __main__ guard reads argv[1:] once and hands it to main" }
 "classify_paths.py" = { kinds = ["cwd", "argv"], why = "CI classify entrypoint resolves the checked-out repository root from cwd; it also reads its command line (argv) in its `__main__` guard, as the process entry" }
 "commands.py" = { kinds = ["environ"], why = "CLI entrypoint hands the process environment to the owner-operations dispatch; it is not deployment configuration" }
-"export_process.py" = { kinds = ["clock", "random"], why = "Tool entry composes its process resources from the launch configuration; builds the process clock from SYSTEM_TIMERS for the event stream it composes; builds the random generator its event pipeline mints the process's `service.instance.id` from" }
 "plan_file_shards.py" = { kinds = ["argv"], why = "CI script entry: its __main__ block raises SystemExit with main(sys.argv[1:])" }
-"pr_flow_export.py" = { kinds = ["clock", "environ", "home", "pid", "argv"], why = "CLI entrypoint resolves the current UTC timestamp, resolves the home it operates once in its __main__ block and boots the process environment from it (the cluster timezone is read from that environment); the __main__ guard reads argv[1:] once and hands it to main" }
 "pyright_scope.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
 "watch_pr.py" = { kinds = ["clock", "environ", "home", "platform"], why = "watcher template resolves the home once to place the verdict file in the launching agent's workspace; builds its process clock over SYSTEM_TIMERS (it reads instants and elapsed time, never the cluster zone); builds the host of this process with Host.system(), handing it the process environment" }

@@ -1,5 +1,0 @@
-exports = []
-
-[uses]
-"test_content.py" = ["child_definition.py"]
-"test_scheduler.py" = ["child_definition.py"]

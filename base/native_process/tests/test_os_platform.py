@@ -16,8 +16,6 @@ import pytest
 
 from base.native_process.os_platform import (
     Platform,
-    crontab_lock,
-    descends_from_launchd_job,
     ensure_line_buffered_stdio,
     primary_disk_path,
     pty_max,
@@ -99,56 +97,6 @@ class TestEnsureLineBufferedStdio:
         stream = io.StringIO()
         ensure_line_buffered_stdio(streams=(stream, sys.stderr))
         ensure_line_buffered_stdio(streams=(stream, sys.stderr))
-
-
-# meiva:note
-# The crontab lock lives in the account home the caller names, so a converge that already read that
-# home decides where the lock is. A reader that fell back to its own `~` would lock another file.
-def test_crontab_lock_holds_the_file_under_the_home_it_is_given(tmp_path: Path) -> None:
-    home = tmp_path / "account"
-    home.mkdir()
-
-    with crontab_lock(user_home=home):
-        locked = home / ".meiva-crontab.lock"
-        assert locked.is_file()
-
-    assert locked.read_text() == ""
-
-
-class TestLaunchdOwnership:
-    def _check(
-        self,
-        *,
-        print_rc: int,
-        print_out: str,
-        ps: dict[int, int | None],
-    ) -> bool:
-        return descends_from_launchd_job(
-            "com.x",
-            uid=501,
-            macos=True,
-            current_pid=500,
-            launchctl_print=(print_rc, print_out),
-            parent_pids=ps,
-        )
-
-    def test_off_macos_is_never_owned(self) -> None:
-        assert descends_from_launchd_job("com.x", uid=501, macos=False) is False
-
-    def test_unloaded_job_owns_no_process(self) -> None:
-        assert self._check(print_rc=113, print_out="Could not find service", ps={}) is False
-
-    def test_loaded_but_not_running_owns_no_process(self) -> None:
-        assert self._check(print_rc=0, print_out="state = not running\n", ps={}) is False
-
-    def test_ancestor_chain_proves_ownership(self) -> None:
-        assert self._check(print_rc=0, print_out="\tpid = 200\n", ps={500: 300, 300: 200}) is True
-
-    def test_chain_reaching_launchd_is_external(self) -> None:
-        assert self._check(print_rc=0, print_out="pid = 999\n", ps={500: 300, 300: 1}) is False
-
-    def test_unreadable_ancestor_is_not_proof(self) -> None:
-        assert self._check(print_rc=0, print_out="pid = 200\n", ps={500: 300}) is False
 
 
 # -- Platform: the facts a Host reports, validated at construction --

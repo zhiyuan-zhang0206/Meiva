@@ -224,9 +224,6 @@ if TYPE_CHECKING:
         ObservabilitySettings as ObservabilitySettings,
     )
     from base.config._full import (
-        PackagesSettings as PackagesSettings,
-    )
-    from base.config._full import (
         SandboxSettings as SandboxSettings,
     )
     from base.config._full import (

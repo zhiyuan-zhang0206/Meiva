@@ -37,7 +37,6 @@ _ENTRIES = [
     ("scripts/ci/e2e_scope.py", None),
     ("scripts/ci/host_marks_census.py", None),
     ("scripts/ci/pull_requests/accounting.py", None),
-    ("scripts/ci/pull_requests/pr_flow_export.py", None),
     ("scripts/ci/pull_requests/pyright_scope.py", None),
     ("scripts/ci/shard_counts.py", None),
     ("scripts/ci/test_selector.py", None),
@@ -194,7 +193,7 @@ def test_a_parser_of_the_argument_list_requires_it(file: str, name: str) -> None
 
 # meiva:note
 # The console script `meiva = cli.main:entry` is the process entry of the CLI, not a `__main__`
-# guard: `entry()` reads `sys.argv[1:]` once and hands it to `main`, and `main` and `run_command`
+# guard: `entry()` reads `sys.argv[1:]` once and hands it to `main`, and `main` and `dispatch_command`
 # take it as a required parameter and never read `sys.argv` themselves.
 def test_the_cli_entry_reads_the_command_line_once() -> None:
     entries = _functions("cli/main.py", "entry")
@@ -210,7 +209,7 @@ def test_the_cli_entry_reads_the_command_line_once() -> None:
     assert handed, "cli/main.py: `entry()` must call `main(sys.argv[1:])`"
 
 
-@pytest.mark.parametrize("name", ["main", "run_command"])
+@pytest.mark.parametrize("name", ["main", "dispatch_command"])
 def test_the_cli_dispatch_takes_its_argument_list_and_does_not_read_it(name: str) -> None:
     functions = _functions("cli/main.py", name)
     assert len(functions) == 1 and _requires_argv(functions[0]), f"`{name}` needs a required argv"

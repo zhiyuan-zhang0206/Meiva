@@ -103,8 +103,8 @@ class MetricSpec(BaseModel):
     section: str | None = None
     order: int | None = Field(default=None, ge=0)
     position: tuple[int, int] | None = None
-    # Grafana transformations copied verbatim into the rendered panel (the
-    # PR-flow day tables' joinByField + organize).
+    # Grafana transformations copied verbatim into the rendered panel (a
+    # day table's joinByField + organize).
     transformations: list[dict[str, object]] | None = None
     thresholds: list[ThresholdStep] | None = None
     time_basis: TimeBasis | None = None

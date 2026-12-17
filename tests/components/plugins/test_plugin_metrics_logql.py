@@ -7,7 +7,6 @@ from typing import Any
 from base.telemetry.metrics.core import catalog
 from base.telemetry.metrics.plugin_metrics import (
     MetricSpec,
-    render_query,
     render_targets,
     render_title,
 )
@@ -148,7 +147,7 @@ def test_dashboard_json_matches_core_registrations() -> None:
         _assert_dashboard_panel_matches_spec(panels_by_title[render_title(spec)], spec)
 
 
-def test_dashboard_has_131_loki_targets() -> None:
+def test_dashboard_has_130_loki_targets() -> None:
     path = _REPO_ROOT / "deploy/lgtm/config/grafana/provisioning/dashboards/meiva-ops-main.json"
     panels = json.loads(path.read_text())["panels"]
     loki_targets = [
@@ -157,7 +156,7 @@ def test_dashboard_has_131_loki_targets() -> None:
         for target in panel.get("targets", [])
         if target.get("datasource", panel.get("datasource", {})).get("uid") == "loki"
     ]
-    assert len(loki_targets) == 131
+    assert len(loki_targets) == 130
 
 
 def test_agent_max_id_gauge_names_match_the_otlp_contract() -> None:
@@ -172,32 +171,6 @@ def test_agent_max_id_gauge_names_match_the_otlp_contract() -> None:
     assert specs["core_agent_max_id"].panel == "timeseries"
     assert specs["core_agent_max_id_growth_rate"].query_type == "promql"
     assert f"deriv(max({gauge})[1h:])" in (specs["core_agent_max_id_growth_rate"].query)
-
-
-def test_pr_flow_table_uses_the_latest_event_for_each_day_and_percentile() -> None:
-    latency = next(spec for spec in _load_core() if spec.name == "core_pr_flow_ready_to_merge")
-    assert latency.query_type == "logql"
-    assert latency.panel == "table"
-    assert latency.unit == "s"
-    query = render_query(latency)
-    for percentile in ("median", "p90"):
-        assert f"attributes.ready_to_merge_{percentile}_seconds" in query
-        assert f'label_format percentile="{percentile}"' in query
-    assert query.count('event_name="pr_flow_daily"') == 2
-    assert query.count("last_over_time(") == 2
-    assert query.count("[26h]) by (day, percentile)") == 2
-    assert latency.transformations == [
-        {"id": "labelsToFields", "options": {}},
-        {
-            "id": "groupingToMatrix",
-            "options": {
-                "columnField": "percentile",
-                "rowField": "day",
-                "valueField": "Value #A",
-            },
-        },
-        {"id": "organize", "options": {"renameByName": {"day\\percentile": "day"}}},
-    ]
 
 
 def test_dashboard_legends_and_time_ranges_are_explicit() -> None:

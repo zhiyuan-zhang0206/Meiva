@@ -123,7 +123,7 @@ def helper_job_plist_path(home: Path, *, facts: LaunchdFacts) -> Path:
 
 
 # meiva:note
-# One home's job definition is published by `base.host.system.job_values.write_launchd_plist`, the
+# One home's job definition is published by `base.host.system.cron.mechanics.write_launchd_plist`, the
 # same writer every other LaunchAgent in this tree uses: the mode retirement demands and the mode an
 # installation produces are one fact. Retirement repairs a definition an older installation left
 # group-writable before it reads one.
