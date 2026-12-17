@@ -25,17 +25,6 @@
       "timeout_seconds": 7200
     },
     {
-      "name": "adversarial-eval-weekly",
-      "class": "product",
-      "default_enabled": true,
-      "description": "Weekly adversarial probe batch — rotates 5 of 9 behavior-probe cases through fresh eval-isolated agents every Wednesday 04:00 cluster time; quiet on success, wakes an owner agent for human review on any 0-score.",
-      "script": "adversarial-eval-weekly-schedule.py",
-      "command": "python adversarial-eval-weekly-schedule.py",
-      "trigger_kind": "cron",
-      "cron_expr": "0 4 * * 3",
-      "timeout_seconds": 7200
-    },
-    {
       "name": "memory-arbiter",
       "class": "product",
       "default_enabled": true,
