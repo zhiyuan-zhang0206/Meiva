@@ -53,7 +53,6 @@ from .fleet_services import FleetServices, wanted_kinds
 from .sidecar_units import LGTM_KINDS, lgtm_refusal, recipe_for, shell_probe
 
 SIDECAR_HEALTH_PORT: Final[int] = 18281
-_DRAIN_REFUSED: Final[int] = 6
 _HERE: Final[Path] = Path(__file__).resolve().parent
 
 _POOLS_PY: Final[str] = """\
@@ -71,36 +70,51 @@ ensure_shared_node_modules(home, rel, **kw)
 ensure_web_build(home, rel, **kw)
 """
 
-# Exit codes: 0 drained, 3 still running on a host that will settle them on SIGTERM, 6 still running
-# on a host that cannot (no quiesce route), anything else: host unreachable.
+# Drain exit codes. Proceed: 0 drained, 3 still running on a host that settles them on SIGTERM,
+# 4 no listener on the local port (the host is not running). Refuse: 6 still running on a host
+# with no quiesce route, and every other code (5 quiesce failed, 1 the snippet raised, 255 ssh).
+_DRAIN_PROCEED: Final[frozenset[int]] = frozenset({0, 3, 4})
+# Runs under the staged release's venv against the running host's config, full or shrunk.
 _DRAIN_PY: Final[str] = """\
 import json, sys, time, urllib.error, urllib.request
 from pathlib import Path
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_local_token
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
-from services.agent_runner.host_deploy.node_deploy import count_running_turns
+from services.agent_runner.host_deploy.node_deploy import (
+    count_running_turns, running_host_local_endpoint)
 home, wait = Path(sys.argv[1]), float(sys.argv[2])
 config = resolve_host_config_path(home)
-# The running host's config predates this release's schema: read only the two fields needed.
-cfg = json.loads(config.read_text(encoding="utf-8"))
-head = {"Authorization": "Bearer " + read_local_token(Path(cfg["local_token_file"]), home=home)}
+port, token_file = running_host_local_endpoint(config)
+head = {"Authorization": "Bearer " + read_local_token(token_file, home=home)}
 req = urllib.request.Request(
-    f"http://127.0.0.1:{int(cfg['port'])}/host-local/quiesce",
-    json.dumps({"timeout_s": wait}).encode(), head)
+    f"http://127.0.0.1:{port}/host-local/quiesce", json.dumps({"timeout_s": wait}).encode(), head)
 try:
     body = json.load(urllib.request.urlopen(req, timeout=wait + 10))
 except urllib.error.HTTPError as err:
     if err.code != 404:
+        print(f"quiesce returned HTTP {err.code}")
         sys.exit(5)
     end = time.monotonic() + wait
     while count_running_turns(home, config) > 0 and time.monotonic() < end:
         time.sleep(1)
     sys.exit(6 if count_running_turns(home, config) > 0 else 0)
-except OSError:
+except urllib.error.URLError as err:
+    print(f"quiesce failed: {err.reason}")
+    sys.exit(4 if isinstance(err.reason, ConnectionRefusedError) else 5)
+except OSError as err:
+    print(f"quiesce failed: {err}")
     sys.exit(5)
 print(json.dumps(body))
 sys.exit(0 if body.get("drained") else 3)
 """
+
+# A fresh release tree has no bytecode, so the new host's first start would compile every module
+# it imports while the fleet waits on its health check. Staging compiles it while the old release
+# still serves, niced and on two workers; the venv compiles in `uv sync --compile-bytecode`. Paths
+# stay relative to the release so the exclusion never matches the host home's own path.
+_COMPILE_SOURCE_SH: Final[str] = (
+    "nice -n 10 .venv/bin/python -m compileall -q -j 2 -x '/(\\.venv|node_modules|tests?)/' ."
+)
 
 _MATERIALIZE_SH: Final[str] = """\
 set -eu
@@ -519,16 +533,15 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
 
 
 def drain_host(ops: Ops, target: FleetHostTarget, release: str) -> int:
-    """Quiesce the running host and wait for its turns; refuse when they could not be settled."""
+    """Quiesce the running host and wait for its turns; fail closed on any undefined outcome."""
     q, wait = shlex.quote, target.drain_timeout_s
     py = f"PYTHONPATH={q(release)} {release}/.venv/bin/python"
-    rc, out = ops.sh(f"cd {q(release)} && {py} -c {q(_DRAIN_PY)} {q(target.host_home)} {wait}")
-    if rc == _DRAIN_REFUSED:
-        raise RuntimeError(
-            "host has running turns and no quiesce route; nothing was changed: "
-            + out.decode(errors="replace")[-200:]
-        )
-    return rc
+    rc, out = ops.sh(f"cd {q(release)} && {py} -c {q(_DRAIN_PY)} {q(target.host_home)} {wait} 2>&1")
+    if rc in _DRAIN_PROCEED:
+        return rc
+    no_route = "host has running turns and no quiesce route"
+    reason = no_route if rc == 6 else f"drain did not reach a defined outcome (exit {rc})"
+    raise RuntimeError(f"{reason}; nothing was changed: " + out.decode(errors="replace")[-400:])
 
 
 def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> None:
@@ -552,8 +565,8 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
         ),
         (
             "venv",
-            f"{env} UV_PROJECT_ENVIRONMENT={q(venv)} {q(target.uv_bin)} sync --frozen "
-            f"--no-install-project --no-dev --python {py}",
+            f"{env} UV_PROJECT_ENVIRONMENT={q(venv)} nice -n 10 {q(target.uv_bin)} sync --frozen "
+            f"--no-install-project --no-dev --compile-bytecode --python {py}",
         ),
         (
             "web pools",
@@ -564,6 +577,7 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
             "backend preflight",
             f"MEIVA_HOME={q(h)} PYTHONPATH={q(release)} .venv/bin/python -c {q(preflight)}",
         ),
+        ("bytecode", _COMPILE_SOURCE_SH),
     )
     for what, cmd in steps:
         ops.require(f"cd {q(release)} && {cmd}", what)

@@ -646,6 +646,16 @@ import, or a failed health check afterwards, restores that backup together with 
 previous release. Hosts before and after this change
 cannot relay to each other, so every host is cut over in the same run.
 
+Staging compiles the release's bytecode (`uv sync --compile-bytecode` for the venv and a
+niced two-worker `compileall` of the source tree) while the old release still serves, so the
+new host's first start does not compile every module it imports. Before activation the cutover
+quiesces the running host through `/host-local/quiesce` on its local port, with its host-local
+token. `running_host_local_endpoint` (`host_deploy/node_deploy.py`) reads both from either
+`host.json` shape: a full file names `port` and `local_token_file`, a shrunk bootstrap leaves
+them to their `base.host.host_bootstrap` conventions. The drain fails closed: it proceeds only
+when the host drained (exit 0), will settle its remaining turns on SIGTERM (3), or has no
+listener on its local port (4). Any other exit refuses the cutover with nothing activated.
+
 ## Imported legacy Agent numbers
 
 Run the [offline authority conversion](../../../../../docs/future/runner-local-authority.md)
