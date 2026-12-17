@@ -9,4 +9,4 @@ exports = ["agent_directory.py", "c9_report.py", "debt_sweep.py", "entry.py", "m
 "model_tracker.py" = ["agent_directory.py"]
 
 [roots]
-"entry.py" = { kinds = ["clock", "home", "random", "settings"], why = "Schedule process entry boots configuration before assembling its runtime; it resolves the account home and builds the random generator once, for the SDK context it binds; builds the process clock from SYSTEM_TIMERS; reads the cluster timezone every schedule fires in" }
+"entry.py" = { kinds = ["home", "random", "settings"], why = "Schedule process entry boots configuration before assembling its runtime; it resolves the account home and builds the random generator once, for the SDK context it binds; reads the cluster timezone every schedule fires in" }

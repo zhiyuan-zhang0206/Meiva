@@ -1,5 +1,5 @@
 # meiva:note
-# The llm node's streaming request: live fan-out over the shared stall rules. The deadlines and the chunk consumer are `agent/graph/llm_stream/stream.py`; this shell stamps latency and decode timing.
+# The llm node's streaming request: the stream observer over the shared stall rules. The deadlines and the chunk consumer are `agent/graph/llm_stream/stream.py`; this shell stamps latency and decode timing.
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -7,7 +7,7 @@ from collections.abc import Callable
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessageChunk, AnyMessage
 
-from agent.graph._callbacks import RedisStreamHandler
+from agent.graph._callbacks import StreamObserver
 from agent.graph.llm_stream.deadlines import decode_window_ms, milliseconds_between
 from agent.graph.llm_stream.stream import consume_stream_with_stall_timeout, stream_bounds
 from agent.llm import execute_code
@@ -20,7 +20,7 @@ async def consume_llm(
     messages: list[AnyMessage],
     *,
     chunks: list[AIMessageChunk],
-    handler: RedisStreamHandler,
+    handler: StreamObserver,
     agent: AgentSlices,
     catalog: ModelCatalog,
 ) -> tuple[float | None, float | None]:
@@ -45,7 +45,7 @@ async def stream_llm(
     messages: list[AnyMessage],
     *,
     chunks: list[AIMessageChunk],
-    handler: RedisStreamHandler,
+    handler: StreamObserver,
     agent: AgentSlices,
     catalog: ModelCatalog,
     monotonic: Callable[[], float],

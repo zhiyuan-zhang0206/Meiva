@@ -1,7 +1,7 @@
 # meiva:note
 # build_graph: assemble the self-cycling topology, all Command(goto=) routing.
 #
-# Deps (llm / event_publisher / the Native host hooks) are injected via `Runtime[MeivaContext]` —
+# Deps (llm / the Native host hooks) are injected via `Runtime[MeivaContext]` —
 # build_graph does not take them; the caller passes them via
 # `graph.ainvoke(..., context=MeivaContext(...))`. Node functions access them via
 # `runtime.context.X`.

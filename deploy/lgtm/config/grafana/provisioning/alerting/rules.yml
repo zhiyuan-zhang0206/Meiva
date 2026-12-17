@@ -72,7 +72,7 @@
 # Threshold calibration (unchanged from the Postgres rules — the data is the
 # same stream):
 #   WARNING+ERROR+CRITICAL      ~5-19 / 5m normally, one 54/5m spike in 2h
-#   sse_drop+event_log_drop     SUM(payload.n) — real dropped events, not
+#   event_log_drop              SUM(payload.n) — real dropped events, not
 #                               report rows (2026-08-08: the rules + rollup
 #                               counted report rows, understating the backlog
 #                               by the 5s aggregation factor). 7d live data:
@@ -223,9 +223,9 @@ groups:
                   query:
                     params: [E]
 
-      # ── R2: SSE / event-log drop backlog (real drops in 10m > 100; p95≈13, degraded 160-342) ──
-      - uid: meiva-ops-sse-drop-backlog
-        title: "Event-pipeline drop backlog (sse_drop / event_log_drop)"
+      # ── R2: event-log drop backlog (real drops in 10m > 100; p95≈13, degraded 160-342) ──
+      - uid: meiva-ops-event-log-drop-backlog
+        title: "Event-pipeline drop backlog (event_log_drop)"
         condition: D
         for: 5m
         keepFiringFor: *recovery-window
@@ -234,17 +234,16 @@ groups:
         execErrState: OK
         labels:
           severity: warning
-          ruleUID: meiva-ops-sse-drop-backlog
+          ruleUID: meiva-ops-event-log-drop-backlog
           metric: event_drop_rate
           team: meiva-ops
         annotations:
-          summary: "{{ $values.C }} real SSE/event-log drops in 10 minutes across {{ $values.N }} agent(s) (threshold 100)"
+          summary: "{{ $values.C }} real event-log drops in 10 minutes across {{ $values.N }} agent(s) (threshold 100)"
           description: >-
-            Events with event_name ∈ sse_drop / event_log_drop summed payload.n to
+            Events with event_name = event_log_drop summed payload.n to
             {{ $values.C }} in the last 10 minutes (real drops; each report row
-            carries the real drop count n since the previous report). SSE drops =
-            degraded live view; event_log_drop = lost log-sink queue rows. Check
-            the affected agent's event publisher / log-sink queue. {{ $values.N }}
+            carries the real drop count n since the previous report):
+            lost log-sink queue rows. Check the affected process's log-sink queue. {{ $values.N }}
             counts the distinct agent ids among the drop rows; a drop from a shared
             process carries none, so it adds to the total but not to the count.
         data:
@@ -258,7 +257,7 @@ groups:
                 uid: loki
               editorMode: code
               expr: >-
-                sum(sum_over_time({service_name="unknown_service", event_name=~"sse_drop|event_log_drop"} | json | cluster=".meiva" |
+                sum(sum_over_time({service_name="unknown_service", event_name="event_log_drop"} | json | cluster=".meiva" |
                 category="telemetry" |
                 unwrap attributes_n [10m]))
               instant: true
@@ -287,7 +286,7 @@ groups:
                 uid: loki
               editorMode: code
               expr: >-
-                count(sum by (agent_id) (count_over_time({service_name="unknown_service", event_name=~"sse_drop|event_log_drop", agent_id=~".+"} | json | cluster=".meiva" |
+                count(sum by (agent_id) (count_over_time({service_name="unknown_service", event_name="event_log_drop", agent_id=~".+"} | json | cluster=".meiva" |
                 category="telemetry" [10m]))) or vector(0)
               instant: true
               queryType: instant

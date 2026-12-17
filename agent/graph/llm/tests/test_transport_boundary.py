@@ -29,11 +29,14 @@ async def test_transport_authority_stays_at_the_model_boundary(
             raise error
         yield AIMessageChunk(content="one chunk")
 
-    handler = StubHandler(fail_with=None if during_model_iteration else error)
+    def on_chunk(_chunk: AIMessageChunk, _now: float) -> None:
+        if not during_model_iteration:
+            raise error
+
     expected = ModelConnectionError if during_model_iteration else httpx.ConnectError
     with pytest.raises(expected) as raised:
         await consume_stream_with_stall_timeout(
-            stream(), chunks=[], on_chunk=handler.process_chunk, bounds=_ONE_SECOND
+            stream(), chunks=[], on_chunk=on_chunk, bounds=_ONE_SECOND
         )
     if during_model_iteration:
         assert raised.value.__cause__ is error
@@ -43,15 +46,12 @@ async def test_transport_authority_stays_at_the_model_boundary(
         assert not is_retryable_provider_error(error)
 
 
-@pytest.mark.parametrize("timeout_origin", ["stream_model", "stream_callback"])
 async def test_builtin_timeout_does_not_borrow_owned_stall_authority(
-    timeout_origin: str, model_catalog: ModelCatalog
+    model_catalog: ModelCatalog,
 ) -> None:
     error = TimeoutError("application operation failed")
-    model = ScriptedModel(
-        scripts=[[error] if timeout_origin == "stream_model" else [AIMessageChunk(content="x")]]
-    )
-    handler = StubHandler(fail_with=error if timeout_origin == "stream_callback" else None)
+    model = ScriptedModel(scripts=[[error]])
+    handler = StubHandler()
     agent = fixture_slices(
         default_reader=defaults(
             lm__llm_stream_ttft_timeout_seconds=5.0, lm__llm_stream_inter_chunk_timeout_seconds=5.0

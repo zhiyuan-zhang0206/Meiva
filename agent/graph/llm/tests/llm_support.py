@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Literal
-from unittest.mock import MagicMock
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -17,17 +16,14 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 from pydantic import Field, SkipValidation, TypeAdapter
 
-from agent.graph._callbacks import RedisStreamHandler
+from agent.graph._callbacks import StreamObserver
 from agent.graph.llm.goto import LlmGoto
 from base.agents.context import MeivaContext
 from base.agents.observation.turn_progress import TurnProgress
 from base.agents.tests.langgraph_views import command_update
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
-from base.events.live.publisher import AgentEventPublisher
 from base.host.boundary.json_values import is_object_list
 from base.lm.catalog import ModelCatalog
 
@@ -110,18 +106,8 @@ class ScriptedModel(BaseChatModel):
                 await asyncio.sleep(step)
 
 
-# meiva:note
-# A stream handler that takes every chunk, or raises `fail_with` on the first, as a failing live-view fan-out would.
-def StubHandler(fail_with: BaseException | None = None) -> RedisStreamHandler:  # noqa: N802
-    publisher = MagicMock(spec=AgentEventPublisher)
-    if fail_with is not None:
-        publisher.configure_mock(**{"emit.side_effect": fail_with})
-    return RedisStreamHandler(
-        event_publisher=publisher,
-        agent_id=1,
-        msg_idx=0,
-        turn_progress=TurnProgress(),
-    )
+def StubHandler() -> StreamObserver:  # noqa: N802
+    return StreamObserver(agent_id=1, turn_progress=TurnProgress())
 
 
 # meiva:note
@@ -138,23 +124,16 @@ def command_messages(result: NodeCommand) -> list[AnyMessage]:
     return [_ANY_MESSAGE.validate_python(message) for message in messages]
 
 
-def sink_publisher() -> AgentEventPublisher:
-    return MagicMock(spec=AgentEventPublisher)
-
-
 def llm_runtime(
     llm: BaseChatModel,
     *,
     model_catalog: ModelCatalog,
     pins: Mapping[str, object] | None = None,
-    event_publisher: AgentEventPublisher | None = None,
 ) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
             llm=llm,
-            event_publisher=event_publisher or sink_publisher(),
             agent=fixture_slices(pins, default_reader=defaults()),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=model_catalog,
             clock_factory=system_clock,
             rng=seeded_rng(),

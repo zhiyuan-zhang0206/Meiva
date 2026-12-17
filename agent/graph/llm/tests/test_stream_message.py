@@ -4,15 +4,13 @@
 from __future__ import annotations
 
 import time
-from typing import cast
-from unittest.mock import MagicMock
 
 import pytest
 from langchain_core.messages import AIMessageChunk, HumanMessage
 
-from agent.graph._callbacks import RedisStreamHandler
+from agent.graph._callbacks import StreamObserver
 from agent.graph.llm._stream import stream_llm
-from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk, sink_publisher
+from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk
 from agent.graph.llm_stream.stream import stream_message
 from agent.llm.errors import LLMStreamStallTimeoutError, LLMStreamTruncatedError
 from base.agents.observation.turn_progress import TurnProgress
@@ -90,14 +88,13 @@ async def test_a_summary_cut_off_by_the_output_limit_is_a_failure(
 
 
 # meiva:note
-# The node's real wiring: `stream_llm` hands every chunk to its handler's fan-out through the shared consumer, so the text a turn streams reaches the frontend publisher.
-async def test_stream_llm_delivers_chunks_to_the_handler_fan_out(
+# The node's real wiring: `stream_llm` hands every chunk to its observer through the shared
+# consumer and stamps the call's latency, so the turn record carries what the stream measured.
+async def test_stream_llm_delivers_chunks_to_the_observer(
     model_catalog: ModelCatalog,
 ) -> None:
-    publisher = sink_publisher()
-    handler = RedisStreamHandler(
-        event_publisher=publisher, agent_id=1, msg_idx=0, turn_progress=TurnProgress()
-    )
+    progress = TurnProgress()
+    handler = StreamObserver(1, progress)
     model = ScriptedModel(scripts=[[AIMessageChunk(content="streamed text"), end_turn_chunk("!")]])
     chunks: list[AIMessageChunk] = []
 
@@ -110,7 +107,7 @@ async def test_stream_llm_delivers_chunks_to_the_handler_fan_out(
         catalog=model_catalog,
         monotonic=time.monotonic,
     )
-    handler.flush_deltas()
 
-    emitted = str(cast("MagicMock", publisher.emit).call_args_list)
-    assert "streamed text" in emitted
+    assert progress.snapshot(1) is not None
+    assert handler.llm_latency_ms is not None
+    assert "".join(str(chunk.content) for chunk in chunks) == "streamed text!"

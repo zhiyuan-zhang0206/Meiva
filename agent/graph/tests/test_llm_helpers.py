@@ -1,15 +1,15 @@
 """Mutmut gap tests for `agent/graph/llm/node.py` (baseline an earlier PR).
 
 `capture_meiva_overview` in `_base_prompt.py` captures `meiva.help(meiva)` stdout.
-The cancel-task/stream-first boundary discards partial generations and publishes
-Cancelled only for cancellation; normal completion calls handler.finish().
+The cancel-task/stream-first boundary discards partial generations only for cancellation;
+normal completion ends the turn.
 Stop-reason and thinking-block validation cover the remaining mutation gaps.
 """
 
 from __future__ import annotations
 
 import random
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 import anthropic
 import httpx2
@@ -22,20 +22,15 @@ from langgraph.runtime import ExecutionInfo, Runtime
 from langgraph.types import Command
 
 from agent.graph import llm_node
-from agent.graph.llm.tests.llm_support import ScriptedModel, sink_publisher
-from agent.graph.tests.node_output import messages_of, typed_events
+from agent.graph.llm.tests.llm_support import ScriptedModel
+from agent.graph.tests.node_output import messages_of
 from agent.preparation.prompt.system_prompt import capture_meiva_overview, get_meiva_overview
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.tests.langgraph_views import command_update
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults
-from base.events.live.bus import EventBus
-from base.events.live.projection import Cancelled, Event
-from base.events.live.publisher import AgentEventPublisher
-from base.events.live.tests.live_capture import LiveEvents
 from base.host.env.agent_slices import AgentSlices, LlmCallPolicy
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
@@ -148,14 +143,11 @@ def test_get_meiva_overview_advertises_a_surface_namespace(
 # meiva:note
 # Assembles the Runtime a node runs in. Without an admitted Native turn on `resources` (the
 # container/eval shape) nothing can interrupt it; a test that needs an interrupt binds a scripted
-# stop authority to `resources`. SSE fan-out goes through
-# `ctx.event_publisher.emit`; the default is a sink so the node's `assert ctx.event_publisher`
-# passes, and a test that reads the events passes `live_events.publisher`.
+# stop authority to `resources`.
 def make_runtime(
     *,
     resources: HostedTurnResources,
     llm: BaseChatModel | None = None,
-    event_publisher: AgentEventPublisher | None = None,
     execution_info: ExecutionInfo | None = None,
     pins: Mapping[str, object] | None = None,
 ) -> Runtime[MeivaContext]:
@@ -164,11 +156,9 @@ def make_runtime(
     ctx = MeivaContext(
         hosted_resources=resources,
         llm=llm,
-        event_publisher=event_publisher if event_publisher is not None else sink_publisher(),
         agent=AgentSlices.resolve(
             {"llm_model": "deepseek-flash", **(pins or {})}, default_reader=defaults()
         ),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
         rng=seeded_rng(),
@@ -176,24 +166,14 @@ def make_runtime(
     return Runtime(context=ctx, execution_info=execution_info)
 
 
-# meiva:note
-# Whether the published events contain a Cancelled(agent_id=...).
-def _has_cancelled_event(events: Sequence[Event], agent_id: int) -> bool:
-    return any(isinstance(e, Cancelled) and e.agent_id == agent_id for e in events)
-
-
-async def test_stream_normal_completion_no_cancelled_event(
+async def test_stream_normal_completion_ends_the_turn(
     hosted_resources: HostedTurnResources,
-    live_events: LiveEvents,
 ) -> None:
-    """stream completes first (cancel_event never set) → takes stream-normal branch:
-    (a) **does not** publish Cancelled event
-    (b) goto=before_exec (tool_calls present → go to exec) or after_exec (idle)
-    (c) handler.finish() called → LLMDone event present
+    """stream completes first (cancel_event never set) → takes stream-normal branch: the
+    reply is committed and the turn ends (end_turn, no tool_calls → halted=True, goto=claim).
 
     Locks mutmut_44 `if cancel_task in done:` inversion: after inversion the stream-normal
-    branch is mistakenly taken as cancel-branch, would publish Cancelled event in a non-cancel
-    scenario.
+    branch is mistakenly taken as cancel-branch and commits nothing.
     """
 
     fake_llm = ScriptedModel(
@@ -216,25 +196,15 @@ async def test_stream_normal_completion_no_cancelled_event(
         make_runtime(
             resources=hosted_resources,
             llm=fake_llm,
-            event_publisher=live_events.publisher,
         ),
         CONFIG,
         rng=_rng(),
     )
-    events = await typed_events(live_events)
 
-    # (a) no Cancelled event
-    assert not _has_cancelled_event(events, agent_id=7), (
-        "stream-normal branch mistakenly took cancel branch —— `cancel_task in done` mutation flipped"
-    )
-    # (b) Command shape: end_turn + no tool_calls → halted=True goto=after_exec
     assert isinstance(result, Command)
     assert result.goto == "claim"
     assert command_update(result)["halted"] is True
-    # (c) finish() called → LLMDone emitted
-    assert "llm_done" in [e.role for e in events], (
-        "stream-normal branch must call handler.finish() and emit LLMDone"
-    )
+    assert "hi" in str(messages_of(result)[0].content)
 
 
 # meiva:note
@@ -260,7 +230,6 @@ async def test_reasoning_tokens_without_action_end_the_turn(
         make_runtime(
             resources=hosted_resources,
             llm=fake_llm,
-            event_publisher=sink_publisher(),
         ),
         CONFIG,
         rng=_rng(),
@@ -298,7 +267,6 @@ async def test_empty_completed_response_ends_normally(
         make_runtime(
             resources=hosted_resources,
             llm=fake_llm,
-            event_publisher=sink_publisher(),
         ),
         CONFIG,
         rng=_rng(),
@@ -380,7 +348,6 @@ async def test_thinking_blocks_without_action_end_the_turn(
         make_runtime(
             resources=hosted_resources,
             llm=fake_llm,
-            event_publisher=sink_publisher(),
         ),
         CONFIG,
         rng=_rng(),
@@ -420,7 +387,6 @@ async def test_deepseek_reasoning_content_without_action_ends_the_turn(
         make_runtime(
             resources=hosted_resources,
             llm=fake_llm,
-            event_publisher=sink_publisher(),
         ),
         CONFIG,
         rng=_rng(),
@@ -472,7 +438,6 @@ async def test_llm_node_permanent_provider_error_fails_fast_with_structured_fiel
             make_runtime(
                 resources=hosted_resources,
                 llm=fake_llm,
-                event_publisher=sink_publisher(),
             ),
             CONFIG,
             rng=_rng(),

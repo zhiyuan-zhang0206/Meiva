@@ -13,8 +13,7 @@ if any side field changes, the other side test will turn red."""
 import random
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
-from unittest.mock import MagicMock
+from typing import cast
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
@@ -27,25 +26,18 @@ from agent.graph.exec.output import overflow_dir
 from agent.graph.exec.process import SubprocessExecProcess
 from agent.graph.exec.tests.process_inputs import live_parent_facts
 from agent.graph.llm.tests.llm_support import ScriptedModel
-from agent.graph.tests.node_output import messages_of, typed_events
+from agent.graph.tests.node_output import messages_of
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
-from base.events.live.projection import ExecOutput, ExecStart, TokenUsage
-from base.events.live.tests.live_capture import LiveEvents
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
 from base.paths import meiva_home, resolve_meiva_home
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva.tests.fixtures.pin_agent import snapshot_clients
-
-if TYPE_CHECKING:
-    from base.events.live.publisher import AgentEventPublisher
 
 
 # meiva:note
@@ -56,14 +48,11 @@ def _rng() -> random.Random:
 
 # meiva:note
 # Assembles the Runtime a node runs in. The turn has no inbound queue (the container/eval shape),
-# so nothing can interrupt it and it touches no database. SSE fan-out goes through
-# `ctx.event_publisher.emit`; the default is a sink so the node's `assert ctx.event_publisher`
-# passes, and a test that reads the events passes `live_events.publisher`.
+# so nothing can interrupt it and it touches no database.
 def _make_runtime(
     hosted_resources: HostedTurnResources,
     *,
     llm: BaseChatModel | None = None,
-    event_publisher: object | None = None,
     agent_id: int = 7,
     config_defaults: Mapping[str, object] | None = None,
 ) -> Runtime[MeivaContext]:
@@ -73,11 +62,7 @@ def _make_runtime(
         meiva_home=resolve_meiva_home(),
         hosted_resources=hosted_resources,
         llm=llm,
-        event_publisher=cast(
-            "AgentEventPublisher", event_publisher if event_publisher is not None else MagicMock()
-        ),
         agent=fixture_slices(default_reader=defaults(**(config_defaults or {}))),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         clients=snapshot_clients(),
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
         catalog=build_model_catalog(home=meiva_home()),
@@ -100,8 +85,7 @@ async def test_llm_node_collects_chunks_into_final_message(
 ) -> None:
     """llm_node merges streaming chunks into AIMessage into state.messages.
 
-    streaming → Redis behavior is separately tested in agent/graph/tests/test_callbacks.py
-    via RedisStreamHandler (agent/graph/_callbacks.py) inline dispatch inside _stream loop;
+    The stream observer's per-chunk measurements are tested in agent/graph/tests/test_callbacks.py;
     this test only verifies node's chunk-to-AIMessage merging semantics.
     """
     # Last chunk carries usage_metadata——real provider stream tail has this shape,
@@ -138,15 +122,15 @@ async def test_llm_node_collects_chunks_into_final_message(
 # (last_active_at set, last_message_text, corpse marker still set) of the agent's row.
 async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
     hosted_resources: HostedTurnResources,
-    live_events: LiveEvents,
 ) -> None:
     """ChatAnthropic + bind_tools real chunk shape (content is list-of-blocks,
-    not string) goes through _stream loop → handler.process_chunk → publish full event stream.
+    not string) goes through _stream loop → observer.process_chunk, whose per-block timing the
+    committed AIMessage carries.
 
     Regression guard: early llm_node went through LangChain `on_llm_new_token` callback,
     after switching to ChatAnthropic callback never fires (`isinstance(content, str)` always
-    False, see langchain_anthropic/chat_models.py:1267) — entire stream publish
-    path broken. This test uses real anthropic chunk shape to guard inline dispatch path.
+    False, see langchain_anthropic/chat_models.py:1267). This test uses real anthropic chunk
+    shape to guard the inline dispatch path.
     """
     fake_llm = ScriptedModel(
         scripts=[
@@ -191,71 +175,20 @@ async def test_llm_node_dispatches_chunks_to_handler_with_anthropic_shape(
     state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
     config: RunnableConfig = {"configurable": {"thread_id": "7"}}
 
-    await llm_node(
+    result = await llm_node(
         state,
-        _make_runtime(
-            hosted_resources=hosted_resources,
-            llm=fake_llm,
-            event_publisher=live_events.publisher,
-        ),
+        _make_runtime(hosted_resources=hosted_resources, llm=fake_llm),
         config,
         rng=_rng(),
     )
 
-    roles = [e.role for e in await typed_events(live_events)]
-    # Three independent streams all trigger *Start, finally LLMDone sent by finish()
-    assert "reasoning_start" in roles
-    assert "reasoning_delta" in roles
-    assert "chat_start" in roles
-    assert "chat_delta" in roles
-    assert "code_start" in roles
-    assert "code_delta" in roles
-    assert roles[-2:] == ["llm_done", "token_usage"]
-
-
-async def test_llm_node_publishes_reasoning_tokens(
-    hosted_resources: HostedTurnResources,
-    live_events: LiveEvents,
-) -> None:
-    """usage_metadata.output_token_details.reasoning rides through to the
-    published TokenUsage event end-to-end (gemini/openai reasoning-token
-    surfacing — not just the model/UI layers). Drives the real _llm_node_impl
-    publish path with a gemini-shaped final chunk."""
-    fake_llm = ScriptedModel(
-        scripts=[
-            [
-                AIMessageChunk(content=[{"type": "text", "text": "ok", "index": 0}]),
-                AIMessageChunk(
-                    content=[],
-                    response_metadata={"model_provider": "google_genai", "finish_reason": "STOP"},
-                    usage_metadata={
-                        "input_tokens": 5,
-                        "output_tokens": 200,
-                        "total_tokens": 205,
-                        "output_token_details": {"reasoning": 180},
-                    },
-                ),
-            ]
-        ]
-    )
-    state = AgentState(messages=[HumanMessage(content="hi")], halted=False)
-    config: RunnableConfig = {"configurable": {"thread_id": "7"}}
-
-    await llm_node(
-        state,
-        _make_runtime(
-            hosted_resources=hosted_resources,
-            llm=fake_llm,
-            event_publisher=live_events.publisher,
-        ),
-        config,
-        rng=_rng(),
-    )
-
-    usage = [e for e in await typed_events(live_events) if isinstance(e, TokenUsage)]
-    assert len(usage) == 1
-    assert usage[0].reasoning_tokens == 180
-    assert usage[0].output_tokens == 200
+    kwargs = messages_of(result)[0].additional_kwargs
+    # Thinking, text and code each streamed through the observer: block 0 was timed as
+    # reasoning, and every block (thinking 0, text 1, code 2) recorded its end.
+    reasoning = cast(dict[str, int], kwargs["meiva_reasoning_ms_by_block"])
+    ended = cast(dict[str, str], kwargs["meiva_block_ended_at"])
+    assert set(reasoning) == {"0"}
+    assert set(ended) == {"0", "1", "2"}
 
 
 async def test_llm_node_preserves_usage_metadata(
@@ -297,40 +230,6 @@ async def test_llm_node_preserves_usage_metadata(
     assert isinstance(msg, AIMessage)
     assert msg.content == "print(1)"
     assert msg.usage_metadata == {"input_tokens": 42, "output_tokens": 7, "total_tokens": 49}
-
-
-async def test_exec_node_publishes_exec_start_and_output(
-    hosted_resources: HostedTurnResources,
-    live_events: LiveEvents,
-) -> None:
-    """exec_node's two events:
-    - before executing publish `exec_start` (UI draws [executing] marker)
-    - after finishing publish `exec_output` (UI dev mode sees agent-visible stdout)
-    """
-    state = AgentState(messages=[_ai_with_code('print("ok")')], halted=False)
-    config: RunnableConfig = {"configurable": {"thread_id": "7"}}
-
-    # exec_node actually runs subprocess (async) -- use simplest code to avoid side effects
-    await exec_node(
-        state,
-        _make_runtime(
-            hosted_resources=hosted_resources,
-            event_publisher=live_events.publisher,
-        ),
-        config,
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
-    )
-
-    events = await typed_events(live_events)
-    exec_starts = [e for e in events if isinstance(e, ExecStart)]
-    # item_id = f"{exec_msg_idx}.0" where exec_msg_idx = len(state.messages) = 1
-    assert exec_starts == [ExecStart(agent_id=7, item_id="1.0", call_item_id="0.0")]
-
-    exec_outputs = [e for e in events if isinstance(e, ExecOutput)]
-    assert len(exec_outputs) == 1
-    assert exec_outputs[0].agent_id == 7
-    assert exec_outputs[0].call_item_id == "0.0"
-    assert "ok" in exec_outputs[0].content
 
 
 async def test_exec_node_output_uses_wrap_code_output_envelope(

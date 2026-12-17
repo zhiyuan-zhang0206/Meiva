@@ -105,7 +105,7 @@ def test_sink_empty_event_raises(sink_logger: Logger) -> None:
 
 def test_sink_agent_id_dash_sentinel_maps_to_null(sink_logger: Logger) -> None:
     """agent_id="-" (gateway init default) → DB NULL."""
-    sink_logger.info("from gateway", event="sse_drop")  # pyright: ignore[reportUnknownMemberType]
+    sink_logger.info("from gateway", event="llm_cancelled")  # pyright: ignore[reportUnknownMemberType]
     _event, agent_id, _level, _payload = _last_event()
     assert agent_id is None
 
@@ -116,7 +116,7 @@ _AGENT = 8905
 def test_sink_agent_id_numeric_string_converts_to_int(sink_logger: Logger) -> None:
     """agent_id="42" (the string `init_subprocess_logger` binds) → the event carries 42."""
     tid = _AGENT
-    sink_logger.bind(agent_id=str(tid)).info("from agent", event="sse_drop")  # pyright: ignore[reportUnknownMemberType]
+    sink_logger.bind(agent_id=str(tid)).info("from agent", event="llm_cancelled")  # pyright: ignore[reportUnknownMemberType]
     _event, agent_id, _level, _payload = _last_event()
     assert agent_id == tid
 
@@ -154,7 +154,7 @@ def test_sink_payload_excludes_meta_columns_includes_msg(
 ) -> None:
     """payload jsonb does not duplicate agent_id/event (columns already store them); msg goes into payload
     as a debug grep entry point."""
-    sink_logger.info("hello {name}", event="sse_drop", name="world", custom_field=1)  # pyright: ignore[reportUnknownMemberType]
+    sink_logger.info("hello {name}", event="llm_cancelled", name="world", custom_field=1)  # pyright: ignore[reportUnknownMemberType]
     _event, _agent_id, _level, payload = _last_event()
     assert "agent_id" not in payload
     assert "agent_id" not in payload
@@ -181,11 +181,11 @@ def test_sink_preserves_llm_usage_source_in_payload(sink_logger: Logger) -> None
 
 def test_sink_level_is_recorded(sink_logger: Logger) -> None:
     """WARNING / ERROR level goes into level field — used by sidebar warn_24h/err_24h."""
-    sink_logger.warning("uh oh", event="sse_drop")  # pyright: ignore[reportUnknownMemberType]
+    sink_logger.warning("uh oh", event="llm_cancelled")  # pyright: ignore[reportUnknownMemberType]
     _event, _agent_id, level, _payload = _last_event()
     assert level == "warning"
 
-    sink_logger.error("boom", event="sse_drop")  # pyright: ignore[reportUnknownMemberType]
+    sink_logger.error("boom", event="llm_cancelled")  # pyright: ignore[reportUnknownMemberType]
     _event, _agent_id, level, _payload = _last_event()
     assert level == "error"
 
@@ -239,7 +239,7 @@ def test_sink_opt_exception_without_active_exc_skips_garbage_payload(
     Fix: `exc.type is not None` guard skips empty records. This test locks the guard behavior —
     even if a caller mistakenly uses opt(exception=True), no garbage fields will pollute the payload."""
     # outside an except block, opt(exception=True) → no active exception
-    sink_logger.opt(exception=True).warning("no active exc", event="sse_drop")  # pyright: ignore[reportUnknownMemberType]
+    sink_logger.opt(exception=True).warning("no active exc", event="llm_cancelled")  # pyright: ignore[reportUnknownMemberType]
 
     _event, _agent_id, _level, payload = _last_event()
     assert "traceback" not in payload, (

@@ -23,7 +23,6 @@ from agent.graph.llm_stream.stream import stream_message
 from agent.hooks import Hook
 from agent.hooks.compact_anchor import SummaryText, closing_request_of
 from agent.hooks.compact_anchor import compose_summary_message as compose_summary_message
-from agent.hooks.compact_events import emit_compact_finished, emit_compact_started
 from agent.hooks.history_dump import dump_history, history_dump_note
 from agent.llm.errors import FatalLLMStreamError, FatalProviderError
 from agent.messages import (
@@ -42,7 +41,6 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.questions.model import OpenQuestion
 from base.agents.questions.render import reminder_text
 from base.agents.to_user import DOCUMENT_FILENAME
-from base.events.live.projection import Cancelled, CompactDone, CompactionMode, CompactionStatus
 from base.host.env.agent_slices import AgentSlices
 from base.lm.attach.context_budget import latest_input_tokens, resolve_context_budget
 from base.lm.catalog import ModelCatalog
@@ -331,15 +329,6 @@ async def auto_compact_for_llm(
         body=f"start: tokens≈{occupancy}, compressing {len(content_msgs)} messages",
     )
     agent_id = agent_id_from_config(config)
-    publisher = runtime.context.event_publisher
-    started_at = runtime.context.require_clock().now()
-    compact_run_id = emit_compact_started(
-        publisher,
-        agent_id,
-        compact_id=f"auto-{state.compact.version}-{started_at.isoformat()}",
-        started_at=started_at,
-        mode=CompactionMode.AUTO,
-    )
 
     try:
         async with subscribe_interrupt(
@@ -360,25 +349,7 @@ async def auto_compact_for_llm(
                 interrupted,
             )
     except ModelInterruptedError as interrupt:
-        emit_compact_finished(
-            publisher,
-            agent_id,
-            compact_run_id,
-            finished_at=runtime.context.require_clock().now(),
-            status=CompactionStatus.REPLACED,
-        )
-        if publisher is not None:
-            publisher.emit(Cancelled(agent_id=agent_id).model_dump_json())
         return {**interrupt_halt(interrupt.reason), "goto": CLAIM}
-    except BaseException:
-        emit_compact_finished(
-            publisher,
-            agent_id,
-            compact_run_id,
-            finished_at=runtime.context.require_clock().now(),
-            status=CompactionStatus.FAILURE,
-        )
-        raise
 
     logger.info(
         "[{label}] {body}",
@@ -394,9 +365,6 @@ async def auto_compact_for_llm(
         compact_kind="auto",
         compact=state.compact,
     )
-    if publisher is not None:
-        publisher.emit(CompactDone(agent_id=agent_id).model_dump_json())
-
     now = runtime.context.require_clock().now()
     dump_path = dump_history(
         state.messages,
@@ -408,8 +376,6 @@ async def auto_compact_for_llm(
         "meiva_msg_type": MeivaMsgType.COMPACT_SUMMARY.value,
         "meiva_created_at": now.isoformat(),
     }
-    if compact_run_id is not None:
-        summary_extras["meiva_compact_id"] = compact_run_id
     summary_kwargs: dict[str, object] = {"additional_kwargs": summary_extras}
     transition = build_compact_transition(
         summary,
@@ -427,9 +393,6 @@ async def auto_compact_for_llm(
         inputs=runtime.context.timestamp_policy(),
     )
     transition["compact"] = state.compact.next_segment()
-    emit_compact_finished(
-        publisher, agent_id, compact_run_id, finished_at=now, status=CompactionStatus.SUCCESS
-    )
     return dict(transition)
 
 

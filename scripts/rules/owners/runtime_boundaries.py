@@ -21,7 +21,6 @@ _LEDGER = "base/db/usage_ledger.py"
 
 _TIMELINE = frozenset({_HISTORY + "timeline.py", _HISTORY + "timeline_item.py"})
 _RECORD_LOCATION = frozenset({"record_location", "session_file", "unreadable_file"})
-_PROJECTION_EVENTS = frozenset({"InboundCommitted"})
 
 
 def _claim_projection(fact: Fact) -> bool:
@@ -36,8 +35,6 @@ def _claim_projection(fact: Fact) -> bool:
         _EXTERNAL + "output_evidence.py",
     }:
         return not fact.names or not _RECORD_LOCATION.issuperset(fact.names)
-    if fact.dst == "base/events/live/projection.py":
-        return bool(_PROJECTION_EVENTS.intersection(fact.names))
     return (
         fact.dst in _TIMELINE
         or fact.dst.startswith(_TRANSCRIPT)

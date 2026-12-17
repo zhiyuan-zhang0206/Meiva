@@ -6,9 +6,8 @@
 # `(state, runtime: Runtime[MeivaContext], config: RunnableConfig)` and read their
 # dependencies as `runtime.context.X`:
 #
-# - **handles** the host built and owns: `llm`, `event_publisher` and the cluster `bus`
-#   (`EventBus`, or `bus_factory` for a root that builds its one bus on first use) — a node that
-#   touches a handle expects it non-None;
+# - **handles** the host built and owns, such as `llm` — a node that touches a handle expects it
+#   non-None;
 #   the eval driver and tests populate only the ones their path needs;
 # - **`agent`**: the agent's resolved per-turn configuration (`AgentSlices`, see
 #   `base.host.env.agent_slices`), built by the host when the turn starts;
@@ -42,7 +41,6 @@ from __future__ import annotations
 import asyncio
 import enum
 import random
-import threading
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Sized
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -58,7 +56,7 @@ from base.agents.sdk.operation_ids import OperationIds
 from base.agents.sdk.tally import SdkCallTally
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.usage import ExternalUsageStage, ExternalUsageTurn, ScheduledUsageReceipt
-from base.clock import Clock, Timers
+from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.cluster.machine import MachineIdentityReader
 from base.host.boundary.json_values import is_object_dict
@@ -70,12 +68,10 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
 
 __all__ = [
-    "BusFactory",
     "ContextCaptureOwner",
     "MeivaContext",
     "NativeHostPrompt",
     "agent_id_from_config",
-    "deferred_event_bus",
 ]
 
 # The handle types are annotations only: the exec child builds this same type from its request
@@ -86,43 +82,15 @@ if TYPE_CHECKING:
 
     from base.agents.context.extensions import ExtensionRegistry
     from base.agents.questions.model import OpenQuestion
-    from base.events.live.bus import EventBus
-    from base.events.live.publisher import AgentEventSink
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
     from base.telemetry.delivery.receipts import Event
 
 
 # meiva:note
-# What builds a root's one event bus when the context first needs it (`MeivaContext.bus_factory`).
-# The alias is evaluated lazily, so naming the bus type here does not import the Redis stack.
-type BusFactory = Callable[[], EventBus]
-
-
-# meiva:note
 # The exclusive attachment owning admission and direct local audit capture.
 class ContextCaptureOwner(SdkCaptureOwner, Protocol):
     def capture_local_event(self, event: Event) -> Event: ...
-
-
-# meiva:note
-# The `bus_factory` of a process root that has no bus at start and must not import the Redis stack
-# to get one: the first call builds an in-memory `EventBus` with the default bus configuration,
-# drawing its retry jitter from `rng`, and every later call answers that same bus. Nothing connects
-# until the bus is used.
-def deferred_event_bus(*, rng: random.Random, timers: Timers) -> BusFactory:
-    lock = threading.Lock()
-    built: list[EventBus] = []
-
-    def bus() -> EventBus:
-        with lock:
-            if not built:
-                from base.events.live.bus import EventBus, EventBusConfig
-
-                built.append(EventBus(EventBusConfig(), rng=rng, timers=timers))
-            return built[0]
-
-    return bus
 
 
 def agent_id_from_config(
@@ -196,13 +164,6 @@ class MeivaContext:
     # The provider API keys this run's process composition root holds, for the decision calls
     # a node makes.
     provider_keys: ProviderKeys | None = None
-
-    event_publisher: AgentEventSink | None = None
-    """Best-effort SSE event fan-out (chat / reasoning / code deltas, exec
-    output chunks, timeline snapshots). Required by graph runtime; graph entry
-    points assert non-None. `emit()` is non-blocking, so a slow central Redis
-    degrades the live view instead of stalling the agent's control flow (the
-    exec poll loop that watches cancel/deadline, the llm stream loop)."""
 
     @property
     def native_turn(self) -> NativeTurn | None:
@@ -311,16 +272,6 @@ class MeivaContext:
         if not enabled and self.clock_factory is None:
             return TimestampPolicy.off()
         return TimestampPolicy.from_clock(self.require_clock(), timestamps_enabled=enabled)
-
-    bus: EventBus | None = None
-    """The cluster Redis / live-events handle, for the same."""
-
-    # meiva:note
-    # The root's one event bus, for a process whose root must not import the Redis stack at start
-    # (an exec child, a script an agent launched): the factory builds the bus on first
-    # `require_bus()` and answers the same one afterwards. A root that already holds a bus passes
-    # `bus` instead.
-    bus_factory: BusFactory | None = None
 
     agent: AgentSlices | None = None
     exec_model: str | None = field(default=None, kw_only=True)
@@ -468,16 +419,6 @@ class MeivaContext:
     stall guard, dispatcher and heartbeat read it."""
 
     host_exiting: Callable[[], bool] = lambda: False
-
-    def require_bus(self) -> EventBus:
-        """The cluster event bus handle; a context built without one fails here."""
-        if self.bus is not None:
-            return self.bus
-        if self.bus_factory is None:
-            raise RuntimeError(
-                "this MeivaContext carries no EventBus (ctx.bus and ctx.bus_factory are None)"
-            )
-        return self.bus_factory()
 
     def require_agent(self) -> AgentSlices:
         """The agent's slices; a graph run built without them fails here, not on first read."""

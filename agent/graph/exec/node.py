@@ -73,12 +73,9 @@ from agent.messages import exec_output_message
 from agent.nodes import CLAIM, EXEC
 from agent.state import AttachState, validate_plugin_state_keys
 from base.agents.context import MeivaContext, agent_id_from_config
-from base.agents.history.native_source import native_tool_call_item
 from base.agents.messages.kwargs import ExecStatus, read_meiva_kwargs
 from base.agents.observation import ended_with
 from base.agents.sdk.operation_ids import ExecutionIdentity
-from base.events.live.projection import Cancelled, ExecOutput, ExecStart
-from base.events.live.publisher import AgentEventSink
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
@@ -110,9 +107,6 @@ from ._result import (
     ExecTimedOut as ExecTimedOut,
 )
 from ._stream import (
-    ExecOutputChunkPublisher as ExecOutputChunkPublisher,
-)
-from ._stream import (
     StreamingTextIO as StreamingTextIO,
 )
 from .output import ExecEnvelope, OutputLimits, overflow_dir, wrap_code_output
@@ -130,8 +124,6 @@ async def exec_node(
 ) -> Command[ExecGoto]:
     """Run agent-written code in one disposable child process. See module docstring."""
     require_native_harness(runtime.context.harness)
-    event_publisher = runtime.context.event_publisher
-    assert event_publisher is not None, "exec_node requires ctx.event_publisher"  # noqa: S101
     async with node_lifecycle(
         "exec",
         messages=state.messages,
@@ -269,7 +261,6 @@ async def run_agent_code(
     ctx: MeivaContext,
     agent_id: int,
     code: str,
-    chunk_publisher: ExecOutputChunkPublisher,
     *,
     process: ExecProcess,
     execution_identity: ExecutionIdentity | None = None,
@@ -291,7 +282,6 @@ async def run_agent_code(
                 code,
                 ctx,
                 cancel_event,
-                chunk_publisher,
                 state=state.model_dump(exclude={NATIVE_CHECKPOINT_CHANNEL}),
                 config_overlay=config_overlay,
                 execution_identity=execution_identity,
@@ -393,11 +383,9 @@ def _log_dispatch(plan: DispatchPlan, envelope: ExecEnvelope, agent_id: int) -> 
 
 # meiva:note
 # Execute the dispatch plan `plan_dispatch` makes for one `ExecResult`: wrap the envelope the
-# plan's markers describe, log the outcome, and tell the frontend about a cancel (symmetric
-# with the llm_node cancel path; a timeout is not a user cancel and sends nothing).
+# plan's markers describe and log the outcome.
 def dispatch_exec_result(
     result: ExecResult,
-    event_publisher: AgentEventSink,
     agent_id: int,
     *,
     elapsed_seconds: float,
@@ -420,8 +408,6 @@ def dispatch_exec_result(
         referenced_messages=referenced_messages,
     )
     _log_dispatch(plan, envelope, agent_id)
-    if plan.kind is DispatchKind.CANCELLED:
-        event_publisher.emit(Cancelled(agent_id=agent_id).model_dump_json())
     return plan, envelope
 
 
@@ -451,24 +437,11 @@ async def _exec_single_call(
     ctx: MeivaContext,
     agent_id: int,
     call: ToolCall,
-    exec_msg_idx: int,
     execution_identity: ExecutionIdentity,
     *,
-    call_item_id: str | None,
     process: ExecProcess,
 ) -> tuple[ExecStepDelta, bool]:
     """Execute one invocation; return its state delta and whether it compacted."""
-    assert ctx.event_publisher is not None, (  # noqa: S101
-        "exec_node_impl requires ctx.event_publisher"
-    )
-    # Deferring notes/media keeps result positions consecutive. Streaming and
-    # checkpoint reconstruction must use those same positions.
-    ctx.event_publisher.emit(
-        ExecStart(
-            agent_id=agent_id, item_id=f"{exec_msg_idx}.0", call_item_id=call_item_id
-        ).model_dump_json()
-    )
-
     state_messages_update: list[AnyMessage] = []
     clock = ctx.require_clock()
     if call["name"] != "execute_code" or "code" not in call["args"]:
@@ -479,28 +452,10 @@ async def _exec_single_call(
             body_start=0,
             created_at=clock.now(),
         )
-        ctx.event_publisher.emit(
-            ExecOutput(
-                agent_id=agent_id,
-                item_id=f"{exec_msg_idx}.0",
-                content=str(error.content),
-                call_item_id=call_item_id,
-            ).model_dump_json()
-        )
         return (
             ExecStepDelta(messages=[error], halted=False, plugin={}, halt={}, attach=None),
             False,
         )
-
-    # Streaming chunks and the final ExecOutput share the same item_id
-    # computed above; the frontend uses it to append chunks to the same
-    # code_output item; on completion, ExecOutput upserts at the same id,
-    # replacing with wrap_code_output envelope version.
-    chunk_publisher = ExecOutputChunkPublisher(
-        ctx.event_publisher,
-        agent_id,
-        item_id=f"{exec_msg_idx}.0",
-    )
 
     started_at = clock.now()
     (
@@ -514,14 +469,12 @@ async def _exec_single_call(
         ctx,
         agent_id,
         code_from_args(call["args"], source=f"tool_call {call['id']!r}"),
-        chunk_publisher,
         process=process,
         execution_identity=execution_identity,
     )
     agent = ctx.require_agent()
     plan, envelope = dispatch_exec_result(
         result,
-        ctx.event_publisher,
         agent_id,
         elapsed_seconds=exec_ms / 1000,
         timestamp=clock.now_timestamp() if agent.read("general", "message_timestamps") else None,
@@ -542,17 +495,6 @@ async def _exec_single_call(
     compact_halt = not plan.writes_back
     attach_state: AttachState | None = None
     if not compact_halt:
-        # The UI shows exactly what the agent sees in exec output — same blob
-        # fed back to the LLM below (ExecOutput shares item_id with the chunk).
-        ctx.event_publisher.emit(
-            ExecOutput(
-                agent_id=agent_id,
-                item_id=f"{exec_msg_idx}.0",
-                content=envelope.text,
-                call_item_id=call_item_id,
-            ).model_dump_json()
-        )
-
         msg = exec_output_message(
             content=envelope.text,
             tool_call_id=call["id"] or "",
@@ -623,15 +565,11 @@ def _remaining_exec_calls(
 def _skipped_call_results(
     calls: Sequence[ToolCall],
     ctx: MeivaContext,
-    agent_id: int,
-    start_index: int,
-    messages: Sequence[BaseMessage],
 ) -> list[ToolMessage]:
     """Pair calls left unexecuted by a lifecycle halt or cancellation."""
-    assert ctx.event_publisher is not None  # noqa: S101
     now = ctx.require_clock().now()
     results: list[ToolMessage] = []
-    for ordinal, call in enumerate(calls):
+    for call in calls:
         message = exec_output_message(
             content="Not executed: an earlier tool call halted or cancelled this turn.",
             tool_call_id=call["id"] or "",
@@ -640,14 +578,6 @@ def _skipped_call_results(
             created_at=now,
         )
         results.append(message)
-        ctx.event_publisher.emit(
-            ExecOutput(
-                agent_id=agent_id,
-                item_id=f"{start_index + ordinal}.0",
-                content=str(message.content),
-                call_item_id=native_tool_call_item(messages, len(messages), call["id"] or ""),
-            ).model_dump_json()
-        )
     return results
 
 
@@ -682,9 +612,7 @@ async def exec_node_impl(
         runtime.context,
         agent_id,
         call,
-        len(state.messages),
         identity,
-        call_item_id=native_tool_call_item(state.messages, len(state.messages), call["id"] or ""),
         process=process,
     )
     update = step.update()
@@ -698,15 +626,7 @@ async def exec_node_impl(
         [message for message in step.messages if not isinstance(message, ToolMessage)],
     )
     if step.halted:
-        results.extend(
-            _skipped_call_results(
-                calls[1:],
-                runtime.context,
-                agent_id,
-                len(state.messages) + len(results),
-                state.messages,
-            )
-        )
+        results.extend(_skipped_call_results(calls[1:], runtime.context))
     elif len(calls) > 1:
         update["messages"] = replacements + results
         update["pending_exec_notes"] = notes

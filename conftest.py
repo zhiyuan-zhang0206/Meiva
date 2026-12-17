@@ -59,11 +59,9 @@ from tests.fixtures.env_bootstrap import (  # noqa: E402 -- isolation first: no 
     session_ports,
 )
 from tests.fixtures.guards import homes_get_their_own_ports  # noqa: E402
-from tests.fixtures.provisioning import event_bus  # noqa: E402
 
 __all__ = [
     "distinct_free_ports",
-    "event_bus",
     "homes_get_their_own_ports",
     "process_config",
     "session_ports",

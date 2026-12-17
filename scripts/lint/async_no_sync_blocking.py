@@ -12,7 +12,7 @@ What it flags — any of these inside an `async def` (not inside a nested
 - `with ...connection()` / `conn.cursor()` and direct `execute` /
   `fetchone` / `fetchall` / `commit` / `rollback` calls
 - known sync DB helpers (`insert_inbound_message`, `get_agent_status`,
-  `agent_exists`, `publish_agent_updated_sync`, ...)
+  `agent_exists`, ...)
 - sync ops (`spawn_agent`, ...)
 - process/session backends (`kill_session`, `has_session`, `force_kill`,
   `process_alive`, `capture_pane`)
@@ -85,7 +85,6 @@ LIBRARY_BLOCKING_NAMES = {
 # in `DEFINITION_DIRS` (see `stale_repo_helpers`).
 REPO_BLOCKING_HELPERS = {
     # DB helpers (sync database access on a fresh connection)
-    "publish_agent_updated_sync",
     "process_provider_keys",
     "write_fields",
     # sync ops (subprocess / .env)

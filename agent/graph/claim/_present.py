@@ -1,4 +1,4 @@
-"""Claim-node display logic: SSE event publishing for the frontend timeline.
+"""Claim-node display logic: the claimed chat inputs the host observes for its timeline.
 
 Extracted from agent/graph/claim/node.py (Phase 2 display isolation).
 """
@@ -10,7 +10,6 @@ from langchain_core.messages import BaseMessage
 from agent.state import BaseAgentState
 from base.agents.context import MeivaContext
 from base.agents.history.timeline import build_timeline_items
-from base.events.live.projection import InboundCommitted
 from base.native_process.turn_identity import ClaimedInput
 
 
@@ -39,17 +38,3 @@ def observe_claimed_inputs(
                     browser_send_id=item.browser_send_id,
                 )
             )
-
-
-async def publish_inbound_committed(
-    ctx: MeivaContext, agent_id: int, inbound_ids: list[int]
-) -> None:
-    """Publish one InboundCommitted SSE event per chat inbound that has been
-    envelope-wrapped into state.messages, triggering frontend timeline reload."""
-    assert ctx.event_publisher is not None, (  # noqa: S101
-        "publish_inbound_committed requires ctx.event_publisher"
-    )
-    for inbound_id in inbound_ids:
-        ctx.event_publisher.emit(
-            InboundCommitted(agent_id=agent_id, inbound_id=inbound_id).model_dump_json()
-        )

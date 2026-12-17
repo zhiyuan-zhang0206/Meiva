@@ -32,7 +32,6 @@ import { assetUrl } from "@/lib/transport/api";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
 import type { BackendTimelineItem, TimelineUploadFile } from "@/lib/contracts/types";
-import { SSE_EVENT_WINDOW_MS } from "@/lib/contracts/constants-generated";
 import {
   getCachedImageDimensions,
   normalizeImageDimensions,
@@ -53,10 +52,9 @@ import { isLiveReasoning } from "./model/reasoning-clock";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 
 // Cap how often a streaming item re-parses its content (markdown / Prism).
-// One re-parse per SSE event window (~25 FPS) reads as live while removing the
-// per-chunk parse storm that pegs the mobile main thread. The window is the
-// same constant the agent-side publisher coalesces into (generated from
-// base/events/live/projection.py EVENT_COALESCE_MS). The reveal hook (use-stream-reveal.ts) commits to React no more often than this.
+// One re-parse per 40ms window (~25 FPS) reads as live while removing the
+// per-chunk parse storm that pegs the mobile main thread. The reveal hook
+// (use-stream-reveal.ts) commits to React no more often than this.
 //
 // A FIXED window is not enough: the parse is O(payload length), so as a code
 // block streams, each flush re-highlights the whole accumulated text — total
@@ -67,7 +65,7 @@ import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 // 300-line block re-parses ~1x/s while chat/reasoning keep the live 40ms
 // cadence. Once the stream has settled and the reveal has flushed (<=250ms), the
 // final text renders in full.
-const STREAM_PARSE_INTERVAL_BASE_MS = SSE_EVENT_WINDOW_MS;
+const STREAM_PARSE_INTERVAL_BASE_MS = 40;
 const STREAM_PARSE_INTERVAL_MAX_MS = 1000;
 const STREAM_PARSE_INTERVAL_BYTES_PER_STEP = 2400;
 

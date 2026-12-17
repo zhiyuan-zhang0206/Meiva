@@ -56,8 +56,6 @@ async def init_context_node(
     ctx = runtime.context
     require_native_harness(ctx.harness)
     standing = ctx.builds_standing_context()
-    event_publisher = runtime.context.event_publisher
-    assert event_publisher is not None, "init_context requires ctx.event_publisher"  # noqa: S101
     async with node_lifecycle(
         INIT_CONTEXT,
         messages=state.messages,

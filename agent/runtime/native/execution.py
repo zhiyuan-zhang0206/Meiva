@@ -161,7 +161,6 @@ async def _monitor_invocation(
         if stop is not None:
             return await _abort_stalled_invocation(
                 agent_id,
-                ctx,
                 service,
                 scope,
                 invoke_task,
@@ -177,7 +176,6 @@ async def _monitor_invocation(
         if age is not None and age >= timing.no_progress_timeout_s:
             return await _abort_stalled_invocation(
                 agent_id,
-                ctx,
                 service,
                 scope,
                 invoke_task,
@@ -189,15 +187,13 @@ async def _monitor_invocation(
 
 
 # meiva:note
-# Cancel a stalled invocation, emit one best-effort SSE `Error` event so the frontend shows the
-# abort instead of silence, and classify the unwind using `asyncio.wait` (never
+# Cancel a stalled invocation, log the abort, and classify the unwind using `asyncio.wait` (never
 # `asyncio.wait_for(asyncio.shield(...))`, whose outer shield hangs when the inner task cancels):
 # returns the result if the invocation finished before the cancel landed, raises
 # `TurnStallTimeoutError` when it unwound cancelled, and retains the straggler via `retain_task`
 # before raising `HostRestartRequiredError` when it refused to unwind.
 async def _abort_stalled_invocation(
     agent_id: int,
-    ctx: MeivaContext,
     service: HostedServiceResources,
     scope: HostedTurnResources,
     invoke_task: asyncio.Task[dict[str, object]],
@@ -215,7 +211,7 @@ async def _abort_stalled_invocation(
         await finish_unwound_native_stop(scope.native_turn, stops, stop, effective=False)
         return _unwrap_invocation_result(service, scope, invoke_task, hooks)
     if stalled:
-        _emit_stall_abort(ctx, agent_id, age_s, hooks)
+        _log_stall_abort(agent_id, age_s)
     elif stop is not None:
         logger.warning(
             "Native stop command {command_id} passed its deadline", command_id=stop.command_id
@@ -243,9 +239,7 @@ async def _abort_stalled_invocation(
         raise TurnStallTimeoutError(agent_id) from None
 
 
-def _emit_stall_abort(
-    ctx: MeivaContext, agent_id: int, age_s: float, hooks: NativeGraphHooks
-) -> None:
+def _log_stall_abort(agent_id: int, age_s: float) -> None:
     logger.error(
         "hosted turn for agent {agent_id} made no progress for "
         "{no_progress_s:.0f}s — aborting the invocation; the next wake "
@@ -253,10 +247,4 @@ def _emit_stall_abort(
         event="host_turn_stall_timeout",
         agent_id=agent_id,
         no_progress_s=age_s,
-    )
-    hooks.emit_error(
-        ctx,
-        agent_id,
-        f"The turn was aborted after {age_s:.0f}s with no progress. "
-        "Send a new message to start new work.",
     )

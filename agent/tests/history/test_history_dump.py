@@ -23,7 +23,6 @@ import stat
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 from langchain_core.language_models import BaseChatModel
@@ -51,13 +50,10 @@ from agent.tests.test_compact import compact_summary_row, owning_inbox
 from base.agents.context import MeivaContext
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.domains.agent.settings import AgentCompactionSettings
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import HistoryDump
@@ -194,7 +190,6 @@ def _runtime_with_llm(
             meiva_home=home,
             user_home=home.parent,
             llm=llm,
-            event_publisher=MagicMock(),
             agent=fixture_slices(
                 {
                     "history_dump_enabled": enabled,
@@ -208,7 +203,6 @@ def _runtime_with_llm(
                     else defaults(general__message_timestamps=timestamps_enabled)
                 ),
             ),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             catalog=build_model_catalog(home=home),
             clock_factory=system_clock,
         )
@@ -241,7 +235,6 @@ def _make_runtime(
         meiva_home=home,
         user_home=home.parent,
         llm=llm if llm is not None else _fake_llm("synthetic summary"),
-        event_publisher=MagicMock(),
         agent=fixture_slices(
             {"history_dump_enabled": enabled, "history_dump_keep": 5},
             default_reader=(
@@ -250,7 +243,6 @@ def _make_runtime(
                 else defaults(general__message_timestamps=timestamps_enabled)
             ),
         ),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=home),
         clock_factory=system_clock,
     )

@@ -2,7 +2,6 @@
 
 import asyncio
 import random
-from collections.abc import Sequence
 
 from langchain_core.messages import AIMessageChunk, HumanMessage
 from langchain_core.runnables import RunnableConfig
@@ -14,7 +13,6 @@ from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.node_output import messages_of
 from agent.graph.tests.test_llm_helpers import make_runtime
 from agent.state import AgentState
-from base.events.live.projection import Cancelled, Event
 from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
@@ -28,10 +26,6 @@ def _rng() -> random.Random:
 
 def _config(agent_id: int) -> RunnableConfig:
     return {"configurable": {"thread_id": str(agent_id)}}
-
-
-def _has_cancelled(events: Sequence[Event], agent_id: int) -> bool:
-    return any(isinstance(e, Cancelled) and e.agent_id == agent_id for e in events)
 
 
 async def _queue_later(stops: ScriptedStops, delay: float, kind: StopKind) -> None:

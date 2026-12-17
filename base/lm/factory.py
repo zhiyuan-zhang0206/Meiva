@@ -20,7 +20,7 @@ Current provider matrix:
 
 kimi uses `ChatMoonshot` (`langchain-moonshot`) and captures reasoning in
 `additional_kwargs["reasoning_content"]` (not canonical content blocks) — the
-streaming fan-out (`RedisStreamHandler`) and timeline (`base/agents/history/timeline.py`)
+stream observer (`StreamObserver`) and timeline (`base/agents/history/timeline.py`)
 handle that style. Its binding lives in `base/lm/providers/moonshot`.
 
 glm / mimo / qwen use `ReasoningContentChatModel` (`base/lm/compat/openai_reasoning.py`), a

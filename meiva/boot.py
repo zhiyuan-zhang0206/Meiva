@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import assert_never
 
-from base.agents.context import MeivaContext, deferred_event_bus
+from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.external_caller import external_caller
@@ -226,7 +226,6 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
         clients=process_clients(inputs=ClientInputs.launched(clock), machine=machine),
         machine=machine,
         clock_factory=lambda: clock,
-        bus_factory=deferred_event_bus(rng=rng, timers=SYSTEM_TIMERS),
         user_home=Path.home(),
         meiva_home=resolve_meiva_home(),
         environ=env,

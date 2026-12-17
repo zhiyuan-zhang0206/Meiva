@@ -137,9 +137,6 @@ db = [
     "async_pool()",
     "Database.from_settings()",
 ]
-bus = [
-    "EventBus.from_settings()",
-]
 
 # ambient-readers (meizel.contracts.ambient_read): repository functions and objects that read the
 # world on their caller's behalf, by kind. A call to one (or, without parentheses, an import or
@@ -433,7 +430,7 @@ rule-inputs = [
 "base/lm/providers/openai/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
 "base/lm/providers/xiaomi/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
 "base/lm/providers/zhipu/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references; an earlier task)."
-"base/agents/context/__init__.py" = "The exec child builds an `MeivaContext` from its request envelope: the handle types (psycopg pool, redis bus, chat model) are annotation-only fields it never holds, and importing them would put the whole DB / LM stack on its boot path."
+"base/agents/context/__init__.py" = "The exec child builds an `MeivaContext` from its request envelope: the handle types (psycopg pool, chat model) are annotation-only fields it never holds, and importing them would put the whole DB / LM stack on its boot path."
 "base/agents/context/clients.py" = "The same exec-child boot path: a ClientSet builds psycopg / redis / httpx clients on first use only, so its client types are annotation-only."
 "base/agents/messages/kwargs.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "base/config/__init__.py" = "Boot-lite facade: the names are served at runtime by the lite latch; TYPE_CHECKING keeps `from base.config import X` consumers resolving without an eager import that would rebuild the config chain the lite facade defers."

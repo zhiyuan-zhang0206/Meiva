@@ -15,7 +15,7 @@
 #   - `claim/_routing.py`  — claim lifecycle routing: ClaimGoto + batch winner resolution
 #   - `claim/_dispatch.py` — claim per-kind dispatch: batch state, markers, handlers
 #   - `claim/_decide.py`   — claim post-dispatch decision → single Command
-#   - `claim/_present.py`  — claim display: SSE publishing for the frontend timeline
+#   - `claim/_present.py`  — claim display: the claimed chat inputs the host observes
 #   - `claim/_chat_inbound.py` — claim chat inbound: row → HumanMessage assembly
 #   - `llm/node.py`        — llm node (stream + cancel = discard partial turn)
 #   - `llm/_stream.py`     — llm streaming consumption (stall timeouts, non-stream fallback, cache retry)

@@ -33,11 +33,8 @@ from agent.state import AgentState, CapabilitiesState
 from base import paths
 from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import NoteTag
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
@@ -64,7 +61,6 @@ def _runtime(
     ctx = MeivaContext(
         meiva_home=meiva_home(),
         agent=_slices(pins),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
         environ=ENVIRON,

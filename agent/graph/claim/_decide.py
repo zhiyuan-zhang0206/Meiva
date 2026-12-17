@@ -13,12 +13,10 @@ from agent.graph.hooks.compact import (
     build_compact_transition,
     emit_compaction_monitoring,
 )
-from agent.hooks.compact_events import emit_compact_finished
 from agent.hooks.history_dump import dump_history, history_dump_note
 from agent.nodes import BEFORE_TURN, CLAIM, INIT_CONTEXT
 from base.agents.context import MeivaContext
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
-from base.events.live.projection import CompactDone, CompactionStatus
 from base.native_process.runtime_incarnation import RowDisposition
 
 
@@ -37,15 +35,7 @@ def _markers_only(messages: list[BaseMessage]) -> list[BaseMessage]:
 
 
 # meiva:link agent/graph/docs/context-window/replacement.md
-def _interrupt_outcome(ctx: MeivaContext, agent_id: int, st: BatchState) -> _Outcome:
-    if st.compact_payload is not None and st.compact_payload[2] is not None:
-        emit_compact_finished(
-            ctx.event_publisher,
-            agent_id,
-            st.compact_payload[2],
-            finished_at=ctx.require_clock().now(),
-            status=CompactionStatus.REPLACED,
-        )
+def _interrupt_outcome(st: BatchState) -> _Outcome:
     if st.committed_chat_ids:
         return _Outcome(
             command=Command[ClaimGoto](
@@ -71,9 +61,7 @@ async def _compact_outcome(
 ) -> _Outcome:
     if st.compact_payload is None:
         raise RuntimeError("decide compact path requires a compact payload")
-    summary_text, compact_kind, compact_run_id = st.compact_payload
-    if ctx.event_publisher is None:
-        raise RuntimeError("decide compact path requires ctx.event_publisher")
+    summary_text, compact_kind = st.compact_payload
     emit_compaction_monitoring(
         state.messages,
         summary_text,
@@ -82,14 +70,6 @@ async def _compact_outcome(
         compact=state.compact,
     )
     now = ctx.require_clock().now()
-    ctx.event_publisher.emit(CompactDone(agent_id=agent_id).model_dump_json())
-    emit_compact_finished(
-        ctx.event_publisher,
-        agent_id,
-        compact_run_id,
-        finished_at=now,
-        status=CompactionStatus.SUCCESS,
-    )
     if st.committed_chat_ids:
         _defer_compacted_chats(ctx, st.committed_chat_ids)
         st.new_msgs = _markers_only(st.new_msgs)
@@ -110,8 +90,6 @@ async def _compact_outcome(
         "meiva_msg_type": compact_kind,
         "meiva_created_at": now.isoformat(),
     }
-    if compact_run_id is not None:
-        summary_kwargs["meiva_compact_id"] = compact_run_id
     transition = build_compact_transition(
         summary_text,
         resume=st.next_goto,
@@ -170,7 +148,7 @@ async def decide(
     routing: Routing,
 ) -> _Outcome:
     if st.interrupted and routing.interrupt_applies:
-        return _interrupt_outcome(ctx, agent_id, st)
+        return _interrupt_outcome(st)
 
     if st.compact_payload is not None:
         return await _compact_outcome(ctx, state, agent_id, st)

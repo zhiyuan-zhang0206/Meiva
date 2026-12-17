@@ -12,7 +12,7 @@ from pydantic import SkipValidation
 
 from agent.graph import llm_node
 from agent.graph.llm.node import Attempt, llm_attempt
-from agent.graph.llm.tests.llm_support import ScriptedModel, sink_publisher
+from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.test_llm_helpers import (
     CONFIG,
     FakeAnthropicError,
@@ -62,7 +62,6 @@ async def test_llm_node_billing_error_logs_billing_vendor_and_model(
             make_runtime(
                 resources=hosted_resources,
                 llm=fake_llm,
-                event_publisher=sink_publisher(),
                 pins={"llm_model": "deepseek-flash"},
             ),
             CONFIG,
@@ -94,7 +93,6 @@ async def test_llm_node_transient_provider_error_propagates_for_retry(
     runtime = make_runtime(
         resources=hosted_resources,
         llm=fake_llm,
-        event_publisher=sink_publisher(),
     )
     with pytest.raises(FakeProviderStatusError) as exc_info:
         await llm_attempt(state, runtime, CONFIG, Attempt(1, time.time()))
@@ -123,7 +121,6 @@ async def test_llm_node_configured_fatal_error_type_fails_fast(
             make_runtime(
                 resources=hosted_resources,
                 llm=fake_llm,
-                event_publisher=sink_publisher(),
                 pins={"llm_fatal_provider_error_types": "engine_overloaded_error"},
             ),
             CONFIG,
@@ -153,7 +150,6 @@ async def test_retried_llm_node_records_total_retry_duration(
     runtime = make_runtime(
         resources=hosted_resources,
         llm=fake_llm,
-        event_publisher=sink_publisher(),
     )
 
     await llm_attempt(
@@ -312,7 +308,6 @@ async def test_llm_usage_event_carries_latency_ms(
         make_runtime(
             resources=hosted_resources,
             llm=fake_llm,
-            event_publisher=sink_publisher(),
         ),
         CONFIG,
         rng=_rng(),

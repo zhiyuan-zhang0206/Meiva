@@ -1,46 +1,39 @@
-"""LLM streaming → SSE event fan-out: chat text + reasoning thinking + tool args code.
+"""LLM streaming observer: per-block timing facts measured while the stream flows.
 
 Stream chunk shapes (we always `bind_tools(...)` so
 `coerce_content_to_string=False` — content is list-of-blocks, not string):
 
-| chunk shape                                              | publish path              |
+| chunk shape                                              | observed as               |
 |----------------------------------------------------------|---------------------------|
-| `content=[{"type":"text", "text":"..."}]`                | ChatStart / ChatDelta      |
-| `content=[{"type":"thinking", "thinking":"..."}]`        | ReasoningStart / ReasoningDelta |
-| `content=[{"type":"thinking", "signature":"..."}]`       | skip (signature_delta has no visible text) |
-| `tool_call_chunks=[{"args":"...JSON frag..."}]`          | CodeStart / CodeDelta      |
-| `content=""` or `[]` (message_start / usage frame)        | no-op                      |
+| `content=[{"type":"text", "text":"..."}]`                | text block activity       |
+| `content=[{"type":"thinking", "thinking":"..."}]`        | reasoning block timing    |
+| `content=[{"type":"thinking", "signature":"..."}]`       | skip (no visible text)    |
+| `tool_call_chunks=[{"args":"...JSON frag..."}]`          | code block activity       |
+| `content=""` or `[]` (message_start / usage frame)        | no-op                     |
 
-Code uses `tool_call_chunks[].args` to accumulate JSON fragments, uses
-`parse_partial_json` to extract the current value of the "code" field and
-publish increments — `tool_call_chunks` is langchain's standardized args
-view, present for every provider regardless of whether the tool call also
-appears as a content block (anthropic `tool_use`) or only here (gemini /
-openai). Providers differ on the chunk's `index`: anthropic sets the
-`tool_use` content_block_index, gemini leaves it `None`. The code item's
-block_idx is therefore computed locally (number of text/thinking content
-blocks + the tool call's first-appearance ordinal), matching the committed
-snapshot rule in `base/agents/history/timeline.py` rather than trusting the raw index.
+Code uses `tool_call_chunks[].args` to accumulate JSON fragments and
+`parse_partial_json` to read the current value of the "code" field —
+`tool_call_chunks` is langchain's standardized args view, present for every
+provider regardless of whether the tool call also appears as a content block
+(anthropic `tool_use`) or only here (gemini / openai). Providers differ on the
+chunk's `index`: anthropic sets the `tool_use` content_block_index, gemini
+leaves it `None`. The code block_idx is therefore computed locally (number of
+text/thinking content blocks + the tool call's first-appearance ordinal),
+matching the committed snapshot rule in `base/agents/history/timeline.py`
+rather than trusting the raw index.
 
-`finish()` handles the rare case where partial JSON is only valid at the
-last fragment, and publishes LLMDone — LLMDone is the frontend's timeline
-reload trigger (after stream completes LangGraph state.messages is committed,
-frontend fetches once to overwrite any partial items).
+What the observer measures is stamped on the committed AIMessage by `llm_node`:
+the per-block "thought for X seconds", the per-block end time and the call's
+latency and decode window. Each flowing chunk also marks turn progress for the host's
+stall guard.
 
 **Why not use LangChain `AsyncCallbackHandler`**: ChatAnthropic with tools
 bound never triggers `on_llm_new_token` (`isinstance(content, str)` is
-always False, see `langchain_anthropic/chat_models.py:1267`). Switched from
-callback to `llm_node` calling `process_chunk` / `finish` inline in the
-stream loop — control flow is explicit and does not depend on framework
-internal callback timing.
+always False, see `langchain_anthropic/chat_models.py:1267`). `llm_node`
+calls `process_chunk` / `finish` inline in the stream loop — control flow is
+explicit and does not depend on framework internal callback timing.
 
-Per-call instance: `llm_node` creates a new one on each entry (binds the
-current agent_id + independent buf state).
-
-Fan-out hands each event to the turn's `AgentEventSink` (`emit`, a
-non-blocking enqueue), not an awaited Redis publish: these are best-effort
-live-view events that must never stall the llm stream loop on a slow central
-Redis. `process_chunk` / `finish` are therefore synchronous.
+Per-call instance: `llm_node` creates a new one on each entry.
 """
 
 import json
@@ -53,18 +46,6 @@ from langchain_core.messages.tool import ToolCallChunk
 from langchain_core.utils.json import parse_partial_json
 
 from base.agents.observation.turn_progress import TurnProgress
-from base.api_contracts.user_delivery import UserDeliveryMode
-from base.events.live.coalescer import DeltaCoalescer
-from base.events.live.projection import (
-    ChatDelta,
-    ChatStart,
-    CodeDelta,
-    CodeStart,
-    LLMDone,
-    ReasoningDelta,
-    ReasoningStart,
-)
-from base.events.live.publisher import AgentEventSink
 from base.host.boundary.untyped import object_of
 from base.lm.reasoning import to_canonical_reasoning
 
@@ -73,54 +54,26 @@ def _is_str_object_dict(value: object) -> TypeGuard[dict[str, object]]:
     return isinstance(value, dict)
 
 
-class RedisStreamHandler:
-    """Per-call streaming fan-out: chat text / reasoning / tool args → SSE events.
+class StreamObserver:
+    """Per-call streaming observer: chat text / reasoning / tool args → timing facts.
 
-    Caller invokes `process_chunk(chunk)` per `AIMessageChunk` arriving from
-    `astream`, then `finish()` once after the stream completes (success or
-    cancel-with-partial). State (started flags, args buf, per-block published
-    counts) is per-instance — reuse across LLM calls is unsupported.
-
-    `msg_idx` is the position of this LLM call's produced AIMessage in
-    state.messages (= `len(state.messages)` at llm_node entry). The streaming
-    event `item_id = f"{msg_idx}.{block_idx}"` matches the id computed by the
-    gateway timeline endpoint for the blocks inside the same AIMessage, so the
-    frontend merge uses a stable key for direct matching.
-
-    Events go to `AgentEventSink.emit` (non-blocking enqueue), so the
-    methods are plain synchronous calls — no Redis await on the stream path.
+    Caller invokes `process_chunk(chunk, now)` per `AIMessageChunk` arriving from
+    `astream`, then `finish()` once after the stream completes. State is
+    per-instance — reuse across LLM calls is unsupported.
     """
 
     def __init__(
         self,
-        event_publisher: AgentEventSink,
         agent_id: int,
-        msg_idx: int,
         turn_progress: TurnProgress,
         *,
-        non_human_wake: bool = False,
-        explicit_visibility: bool = False,
-        delivery_mode: str | None = None,
-        source_message_id: str | None = None,
         now_utc: Callable[[], datetime] | None = None,
     ) -> None:
-        self._publisher = event_publisher
         self._agent_id = agent_id
         self._turn_progress = turn_progress
-        self._msg_idx = msg_idx
-        self._non_human_wake = non_human_wake
-        self._explicit_visibility = explicit_visibility
-        self.delivery_mode = UserDeliveryMode(delivery_mode) if delivery_mode is not None else None
-        self.source_message_id = source_message_id
         self._now_utc: Callable[[], datetime] | None = now_utc
         self._active_block_idx: int | None = None
         self._block_ended_at: dict[int, datetime] = {}
-        # *_started flags: per content_block_index, only emit *Start on the first
-        # real delta, avoiding empty blocks (signature_delta only / boundary
-        # chunks etc.) creating empty chat/reasoning items.
-        self._chat_started: set[int] = set()
-        self._reasoning_started: set[int] = set()
-        self._code_started: set[int] = set()
         # Per reasoning block (keyed by content block_idx): monotonic ts of the
         # first and last thinking token seen for that block. Each block's
         # (last - first) delta is its own "thought for X seconds", persisted
@@ -131,13 +84,8 @@ class RedisStreamHandler:
         # folded into a thinking duration. Empty until a block streams a token.
         self._reasoning_first_ts: dict[int, float] = {}
         self._reasoning_last_ts: dict[int, float] = {}
-        # Total characters of thinking content streamed this call — nonzero
-        # only when the model produced reasoning. Used as a reasoning-token
-        # fallback when the provider's usage_metadata does not break out
-        # output_token_details (e.g. DeepSeek via anthropic-compat endpoint).
-        self._total_reasoning_chars = 0
         # Distinct content-block indices seen for text/thinking blocks. Its
-        # size is the offset where tool-call code items begin, matching the
+        # size is the offset where tool-call code blocks begin, matching the
         # committed snapshot rule in base/agents/history/timeline.py: a tool call always
         # follows all narration/reasoning (it terminates the turn), so by the
         # time a tool_call_chunk arrives this set is final.
@@ -150,48 +98,32 @@ class RedisStreamHandler:
         self._tool_block_idx: dict[object, int] = {}
         # tool_call args JSON fragment accumulator — bucketed by the resolved
         # code block_idx, so multiple tool calls don't cross-pollute. Each buf
-        # carries the already-published char count to compute the delta since
-        # last publish.
+        # carries the already-seen code length, so only a code increment marks
+        # the block active.
         self._args_bufs: dict[int, str] = {}
-        self._code_published: dict[int, int] = {}
-        # Delta coalescer: LLM streaming emits one delta per token fragment
-        # (50-100/s); buffered per item and flushed ONE event per item per
-        # SSE event window (40ms), so the producer rate matches the frontend
-        # render window. Start / Done events bypass it (the frontend needs
-        # them immediately). finish() flushes the remainder; flush_deltas()
-        # is the explicit drain for callers / tests.
-        self._coalescer = DeltaCoalescer(self._emit_delta)
+        self._code_seen: dict[int, int] = {}
         # Whole-call wall-clock (ms) from request start to stream completion,
         # stamped by `agent.graph.llm._stream.stream_llm` after the
         # call succeeds (retries included). Consumed by
         # `_finalize_turn_observability` → `log_llm_usage(latency_ms=...)` so
-        # the llm_usage agent_event carries per-call latency for the ops
-        # monitor panel. None until a call completes; reset() deliberately
-        # does NOT clear it (a stale-cache retry is one logical call).
+        # the llm_usage event carries per-call latency for the ops
+        # monitor panel. None until a call completes.
         self.llm_latency_ms: float | None = None
         # Decode-stage wall-clock: last-chunk arrival minus first-chunk arrival
-        # (monotonic, measured in `_llm._consume_stream_with_stall_timeout`),
+        # (monotonic, measured in `consume_stream_with_stall_timeout`),
         # i.e. pure generation time excluding network / queue / prefill — the
         # denominator of the ops panel "spawn-stage output TPS". None until a
         # call completes; stays None for empty streams
         # (no honest window → NULL in the payload, never a fake
-        # number). Stamped after the LAST successful attempt; reset()
-        # deliberately does NOT clear it (same one-logical-call rule as
-        # llm_latency_ms — the stale-cache retry re-stamps it fresh).
+        # number). Stamped after the last successful attempt.
         self.llm_decode_ms: float | None = None
-
-    def _block_id(self, block_idx: int) -> str:
-        """`f"{msg_idx}.{block_idx}"` — same rule the gateway uses when computing
-        the commit version; the snapshot and the streaming item share the same id
-        for merge matching."""
-        return f"{self._msg_idx}.{block_idx}"
 
     # meiva:note
     # `now` is the monotonic arrival time of the chunk. Every first/last-token stamp of this
     # chunk is taken from it, so the per-block "thought for X seconds" is a function of the
-    # arrival times the caller measured, not of when the fan-out ran.
+    # arrival times the caller measured, not of when the observer ran.
     def process_chunk(self, chunk: AIMessageChunk, now: float) -> None:
-        """Dispatch one streaming chunk to the SSE fan-out.
+        """Observe one streaming chunk.
 
         text / reasoning / code judged independently along three paths: when
         the same chunk carries reasoning + tool_use simultaneously (content
@@ -220,18 +152,18 @@ class RedisStreamHandler:
             if not args_frag:
                 continue
             self._args_bufs[block_idx] = self._args_bufs.get(block_idx, "") + args_frag
-            self._publish_code_increment(block_idx)
+            self._observe_code_increment(block_idx)
 
     def _process_additional_reasoning(
         self, additional_kwargs: Mapping[str, object], now: float
     ) -> None:
-        """Extract reasoning from `additional_kwargs["reasoning_content"]`.
+        """Observe reasoning from `additional_kwargs["reasoning_content"]`.
 
         The community ChatMoonshot package carries reasoning in
         `additional_kwargs` rather than canonical content blocks. Each chunk
-        carries the raw delta fragment (not accumulated), so the fragment is
-        published directly as a reasoning delta at block_idx=0 — the same
-        block_idx used by the timeline for additional_kwargs reasoning.
+        carries the raw delta fragment (not accumulated), observed at
+        block_idx=0 — the same block_idx used by the timeline for
+        additional_kwargs reasoning.
 
         Empty / missing / non-string values are no-ops.
         """
@@ -239,7 +171,7 @@ class RedisStreamHandler:
         if not reasoning or not isinstance(reasoning, str):
             return
         self._content_block_indices.add(0)
-        self._publish_reasoning_delta(0, reasoning, now)
+        self._observe_reasoning(0, now)
 
     def _tool_block_idx_for(self, tcc: ToolCallChunk) -> int:
         """Resolve the code block_idx for one tool_call_chunk, grouping the
@@ -257,85 +189,17 @@ class RedisStreamHandler:
             self._tool_block_idx[key] = len(self._content_block_indices) + len(self._tool_block_idx)
         return self._tool_block_idx[key]
 
-    # meiva:note
-    # `now` is the monotonic time the stream shell flushes at. The code remainder finish() publishes
-    # is stamped with it, as that code reaches the frontend at the flush and not at the last chunk.
     def finish(self) -> None:
-        """Flush remaining code increment + publish LLMDone (frontend reload trigger).
+        """Observe the last code increments and close the active block's end time.
 
-        Rare case where partial JSON is only valid at the last fragment of the
-        stream — flush guarantees the frontend's real-time view gets the full
-        code. LLMDone makes the frontend re-fetch timeline to pull LangGraph
-        state.messages' committed version, overwriting any items marked partial.
+        Partial JSON is sometimes valid only at the last fragment of the stream,
+        so the remaining code increments are read once more here.
         """
         for block_idx in list(self._args_bufs.keys()):
-            self._publish_code_increment(block_idx)
-        self._coalescer.flush()
+            self._observe_code_increment(block_idx)
         if self._active_block_idx is not None and self._now_utc is not None:
             self._block_ended_at[self._active_block_idx] = self._now_utc()
             self._active_block_idx = None
-        self._publisher.emit(LLMDone(agent_id=self._agent_id).model_dump_json())
-
-    def reset(self) -> None:
-        """Drop all per-stream state so the handler can re-stream the same
-        message from scratch (the stale-cache retry path in
-        `_llm._stream_llm`).
-
-        Reuse without reset duplicates streamed content: `*_started` sets
-        suppress the Start events while deltas re-append (doubled partial
-        text), `_args_bufs` concatenates the second attempt's fragments onto
-        the first's (parse_partial_json then fails → code delta stalls), and
-        the timing/token accumulators double-count. Only the publisher /
-        agent_id / msg_idx (the message's absolute position — unchanged by a
-        retry) survive."""
-        self._chat_started.clear()
-        self._reasoning_started.clear()
-        self._code_started.clear()
-        self._reasoning_first_ts.clear()
-        self._reasoning_last_ts.clear()
-        self._total_reasoning_chars = 0
-        self._content_block_indices.clear()
-        self._tool_block_idx.clear()
-        self._args_bufs.clear()
-        self._code_published.clear()
-        self._active_block_idx = None
-        self._block_ended_at.clear()
-        self._coalescer.flush()
-
-    def flush_deltas(self) -> None:
-        """Drain buffered deltas to the publisher now (one event per item,
-        concatenated). Called by finish(); exposed for tests and for callers
-        that need the live view caught up without ending the stream."""
-        self._coalescer.flush()
-
-    def _emit_delta(self, key: str, content: str) -> None:
-        """Coalescer flush callback: reconstruct the typed delta event from
-        the buffered key (kind|item_id) and hand it to the publisher."""
-        kind, item_id = key.split("|", 1)
-        if kind == "chat":
-            self._publisher.emit(
-                ChatDelta(
-                    agent_id=self._agent_id,
-                    item_id=item_id,
-                    content=content,
-                    non_human_wake=self._non_human_wake,
-                    explicit_visibility=self._explicit_visibility,
-                    delivery_mode=self.delivery_mode,
-                    source_message_id=self.source_message_id,
-                ).model_dump_json()
-            )
-        elif kind == "reasoning":
-            self._publisher.emit(
-                ReasoningDelta(
-                    agent_id=self._agent_id, item_id=item_id, content=content
-                ).model_dump_json()
-            )
-        else:
-            self._publisher.emit(
-                CodeDelta(
-                    agent_id=self._agent_id, item_id=item_id, content=content
-                ).model_dump_json()
-            )
 
     def _process_content(self, content: str | Sequence[object], now: float) -> None:
         """Process chunk.content: string (legacy / test mock, block_idx=0) or
@@ -350,7 +214,7 @@ class RedisStreamHandler:
         if isinstance(content, str):
             if content:
                 self._content_block_indices.add(0)
-                self._publish_chat_delta(0, content)
+                self._touch_block(0)
             return
         for block in content:
             if not _is_str_object_dict(block):
@@ -362,18 +226,17 @@ class RedisStreamHandler:
                 self._content_block_indices.add(block_idx)
                 text = block.get("text")
                 if isinstance(text, str) and text:
-                    self._publish_chat_delta(block_idx, text)
+                    self._touch_block(block_idx)
             elif btype == "thinking":
                 # signature_delta also produces type=thinking but only carries
                 # the "signature" field, no "thinking" — signature is an opaque
-                # verifier issued by the server, client transparently echoes,
-                # not user-visible text, skip publishing. Still counts toward the
-                # content-block offset (it shares its thinking block's index, so
-                # the set dedupes).
+                # verifier issued by the server, not user-visible text, skip it.
+                # Still counts toward the content-block offset (it shares its
+                # thinking block's index, so the set dedupes).
                 self._content_block_indices.add(block_idx)
                 thinking = block.get("thinking")
                 if isinstance(thinking, str) and thinking:
-                    self._publish_reasoning_delta(block_idx, thinking, now)
+                    self._observe_reasoning(block_idx, now)
 
     def _touch_block(self, block_idx: int) -> None:
         if (
@@ -387,27 +250,6 @@ class RedisStreamHandler:
     @property
     def block_ended_at(self) -> dict[int, datetime]:
         return dict(self._block_ended_at)
-
-    def _publish_chat_delta(self, block_idx: int, frag: str) -> None:
-        self._touch_block(block_idx)
-        item_id = self._block_id(block_idx)
-        if block_idx not in self._chat_started:
-            self._publisher.emit(
-                ChatStart(
-                    agent_id=self._agent_id,
-                    item_id=item_id,
-                    non_human_wake=self._non_human_wake,
-                    explicit_visibility=self._explicit_visibility,
-                    delivery_mode=self.delivery_mode,
-                    source_message_id=self.source_message_id,
-                ).model_dump_json()
-            )
-            self._chat_started.add(block_idx)
-        self._coalescer.append(f"chat|{item_id}", frag)
-
-    @property
-    def non_human_wake(self) -> bool:
-        return self._non_human_wake
 
     @property
     def reasoning_ms_by_block(self) -> dict[int, int]:
@@ -427,37 +269,19 @@ class RedisStreamHandler:
             for block_idx, first in self._reasoning_first_ts.items()
         }
 
-    @property
-    def total_reasoning_chars(self) -> int:
-        """Total characters of thinking content streamed this LLM call.
-
-        Accumulated from every ReasoningDelta fragment. Zero when the model
-        produced no reasoning. Used as a fallback to estimate reasoning
-        tokens when usage_metadata.output_token_details is absent.
-        """
-        return self._total_reasoning_chars
-
-    def _publish_reasoning_delta(self, block_idx: int, frag: str, now: float) -> None:
+    def _observe_reasoning(self, block_idx: int, now: float) -> None:
         self._touch_block(block_idx)
         if block_idx not in self._reasoning_first_ts:
             self._reasoning_first_ts[block_idx] = now
         self._reasoning_last_ts[block_idx] = now
-        self._total_reasoning_chars += len(frag)
-        item_id = self._block_id(block_idx)
-        if block_idx not in self._reasoning_started:
-            self._publisher.emit(
-                ReasoningStart(agent_id=self._agent_id, item_id=item_id).model_dump_json()
-            )
-            self._reasoning_started.add(block_idx)
-        self._coalescer.append(f"reasoning|{item_id}", frag)
 
-    def _publish_code_increment(self, block_idx: int) -> None:
-        """Extract the current value of the "code" field from the specified
-        block's accumulated args buf, publish the delta since the last publish.
+    def _observe_code_increment(self, block_idx: int) -> None:
+        """Read the current value of the "code" field from the block's
+        accumulated args buf; a grown value marks the code block active.
 
         parse_partial_json failure / haven't reached "code" key yet / value not
-        a string all no-op — try again on the next fragment. Zero-length
-        increment (value unchanged) also no-op.
+        a string all no-op — try again on the next fragment. An unchanged value
+        is also a no-op.
         """
         buf = self._args_bufs.get(block_idx, "")
         if not buf:
@@ -471,16 +295,7 @@ class RedisStreamHandler:
         code_so_far = partial.get("code")
         if not isinstance(code_so_far, str):
             return
-        published = self._code_published.get(block_idx, 0)
-        delta = code_so_far[published:]
-        if not delta:
+        if len(code_so_far) <= self._code_seen.get(block_idx, 0):
             return
         self._touch_block(block_idx)
-        item_id = self._block_id(block_idx)
-        if block_idx not in self._code_started:
-            self._publisher.emit(
-                CodeStart(agent_id=self._agent_id, item_id=item_id).model_dump_json()
-            )
-            self._code_started.add(block_idx)
-        self._coalescer.append(f"code|{item_id}", delta)
-        self._code_published[block_idx] = len(code_so_far)
+        self._code_seen[block_idx] = len(code_so_far)

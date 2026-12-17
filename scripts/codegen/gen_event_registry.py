@@ -1,12 +1,11 @@
 """Generate base/telemetry/events/registry.md from the event contract registry (R2-C).
 
 Single source of truth: ``base/telemetry/events/contract.EVENTS`` (name x category x
-payload TypedDict x destination) plus the SSE roles in
-``base/events/live/projection.py``. The generated doc carries the registry data as
-tables and preserves the governance prose (§6-§8) verbatim; producer /
+payload TypedDict x destination). The generated doc carries the registry data as
+tables and preserves the governance prose (§5-§6) verbatim; producer /
 consumer provenance now lives at the emit sites in code, not in this doc.
 
-Run manually after changing EVENTS / live_events roles, or let pre-commit's
+Run manually after changing EVENTS, or let pre-commit's
 `events-registry-fresh` hook fail-loud on drift:
     .venv/bin/python scripts/codegen/gen_event_registry.py
 """
@@ -18,7 +17,7 @@ from pathlib import Path
 
 # Put project root on sys.path so `from base... import ...` finds this
 # checkout's modules (without it, an editable install of another checkout
-# shadows them — same pattern as dump_event_fixtures.py / dump_openapi.py).
+# shadows them — same pattern as dump_openapi.py).
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from base.host.env.boot_actions import enter_scratch_home
 
@@ -26,7 +25,6 @@ if __name__ == "__main__":
     enter_scratch_home()
 
 
-from base.events.live.projection import GLOBAL_ROLES, SYSTEM_ROLES
 from base.telemetry.events.contract import EVENTS, payload_keys
 
 _OUT = Path("base/telemetry/events/registry.md")
@@ -37,13 +35,12 @@ _HEADER = """# Meiva event name registry
 > the `EVENTS` registry in `base/telemetry/events/contract.py`, merged from the domain modules of
 > `base/telemetry/events/declarations/` (since 2026-08-08, R2-C).
 > Hand edits are flagged as drift by the pre-commit `events-registry-fresh` hook.
-> Inventory method and history: see §8.
+> Inventory method: see §6.
 
 > **Terminology (aligned to the OTel 2026 model on 2026-08-06, an earlier task)**: `kind` is
 > the old name — in the unified event model every event is a named LogRecord, and the
 > name field is OTel `event.name` (code and the DB column are unified as
-> `event_name`). Each entry in this document = one `event_name` value; the SSE-side
-> discriminator is called `role` (§5, live projection, not persisted).
+> `event_name`). Each entry in this document = one `event_name` value.
 
 **The registry is the single source of truth for event_name** (the `EVENTS` in
 `base/telemetry/events/contract.py`). A new event = one `EventSpec` in its domain module under
@@ -61,14 +58,12 @@ generated from it and never hand-synced. event_names that violate the naming rul
 | telemetry (category=telemetry) | `events` | event stream |
 | log (category=log) | `events` | event stream |
 | file-only (destination=file) | file log | file only (not the stream) |
-| SSE live | Redis → frontend (not persisted) | live projection |
 
 All persistent events land in the unified event stream (`category` distinguishes
-audit / telemetry / log). The four legacy mechanisms under the unified event model
+audit / telemetry / log). The mechanisms under the unified event model
 (in one sentence): **audit = the category=audit part of the event river;
-telemetry + log = the category=telemetry + log parts; SSE = a live projection of the
-latest drops of the event river; OTel trace = the call-chain view of the event
-river** (trace_id ties them together). Full treatment in
+telemetry + log = the category=telemetry + log parts; OTel trace = the call-chain
+view of the event river** (trace_id ties them together). Full treatment in
 [event-system design decision](../../../docs/decisions/observability/events/2026-08-04-event-system-design.md).
 
 ---
@@ -84,8 +79,7 @@ monitoring alerts (design doc §5):
 | `telemetry` | runtime observations: token, turn, exec, node, health, delivery | `events` |
 | `log` | bare log lines (logger calls without event=) | `events` |
 
-SSE roles are not persisted and have no retention concept — live projection; OTel
-spans go through the trace channel (30d).
+OTel spans go through the trace channel (30d).
 
 ---
 """
@@ -126,29 +120,16 @@ _LOG_INTRO = """
 |------|------|------|-----------------|------|
 """
 
-_SSE_INTRO = """
-## 5. SSE roles (live channel, not persisted)
-
-Typed Pydantic discriminators in `base/events/live/projection.py` (role is a Literal);
-`EVENT_ADAPTER` / `SYSTEM_ROLES` / `GLOBAL_ROLES` derive from the single
-`_ROLE_CLASSES` registry (R2-C). SSE is a **live projection** of the "latest drops"
-of the event river — not persisted, unlike persistent events; role naming shares the
-same origin as persistent events but uses an independent schema.
-
-| role | global broadcast (/api/system) |
-|------|------|
-"""
-
 _GOVERNANCE = """
 ---
 
-## 6. Naming rules (mandatory for new event_names)
+## 5. Naming rules (mandatory for new event_names)
 
 Under the unified model `event_name` is a globally unique event name (OTel
 `event.name`). Rules:
 
 1. **Format: `<domain>_<action>`, lowercase snake_case**. Domain = the subject domain
-   (`llm`, `exec`, `db`, `agent`, `task`, `sse`, `label`, `launch`, `respawn`,
+   (`llm`, `exec`, `db`, `agent`, `task`, `label`, `launch`, `respawn`,
    `checkpoint`, `stream`, `service`, `boot`, `process`, `heartbeat`...), action =
    past tense or noun (`usage`, `end`, `enter`, `exit`, `failed`, `paused`,
    `dropped`...).
@@ -172,17 +153,17 @@ Under the unified model `event_name` is a globally unique event name (OTel
 
 ---
 
-## 7. Inventory method and coverage (reproducible)
+## 6. Inventory method and coverage (reproducible)
 
 1. **Registry**: the `EVENTS` in `base/telemetry/events/contract.py`, merged from
    `base/telemetry/events/declarations/`, is the single source of truth; this document is generated by `scripts/codegen/gen_event_registry.py` (the
    pre-commit `events-registry-fresh` hook verifies no drift).
 2. **Code-literal cross-check**: `python base/telemetry/events/scan_kinds.py` — scans
    production Python code (excluding tests/worktrees/node_modules) for `event=`,
-   `event_type=`, SSE roles, emits three inventories, and cross-checks them
+   `event_type=`, emits two inventories, and cross-checks them
    bidirectionally against the registry (`tests/contracts/test_lint_event_kinds.py`).
 3. **Coverage statement**: this document covers every registered event_name (audit +
-   telemetry + log + destination=file + SSE role). Not covered: test-fixture
+   telemetry + log + destination=file). Not covered: test-fixture
    self-made names like `evt`/`my_event`/`some_warning` (non-production events).
 
 **CI wiring**: `tests/contracts/test_lint_event_kinds.py` is a three-way guard — every static
@@ -192,7 +173,7 @@ the generator output (drift = red). Emit-side fail-fast additionally raises
 `ValueError` for unregistered names.
 
 **When to regenerate**: run the generator before any PR that adds/renames an
-event_name or SSE role; the pre-commit hook blocks drift.
+event_name; the pre-commit hook blocks drift.
 """
 
 
@@ -230,11 +211,6 @@ def render() -> str:
     out += _LOG_INTRO
     for name in log:
         out += _row(name) + "\n"
-
-    out += _SSE_INTRO
-    for role in sorted(SYSTEM_ROLES):
-        flag = "✓" if role in GLOBAL_ROLES else "—"
-        out += f"| `{role}` | {flag} |\n"
 
     out += _GOVERNANCE
     return out

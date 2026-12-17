@@ -12,16 +12,12 @@ from agent.graph.claim.tests.claim_support import (
 )
 from agent.graph.hooks.compact import compose_summary_message
 from agent.state import AgentState, CompactState
-from agent.tests.claim.claim_status_support import (
-    compact_tail,
-    pair_compact_cycles,
-)
+from agent.tests.claim.claim_status_support import compact_tail
 from agent.tests.scripted_model import ScriptedChatModel
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.tests.langgraph_views import command_update
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
-from base.events.live.tests.live_capture import LiveEvents
 
 _TID = 7
 
@@ -120,48 +116,10 @@ async def test_claim_compact_request_calls_backend_llm():
     )  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_claim_compact_request_emits_live_run_pair_with_durable_anchor(
-    live_events: LiveEvents,
-):
-    """an earlier Task: the claim-path compact run (UI Compact / auto-resurrect)
-    emits compact_started before the Compaction LLM call and
-    compact_finished(success) when the summary is applied — same compact_id —
-    and the summary message carries the durable anchor meiva_compact_id."""
-    tid = _TID
-    rows: list[ClaimedInbound] = []
-    queue_inbound(rows, tid, "", "compact_request")
-    state = AgentState(
-        messages=[
-            SystemMessage(content="<sys>"),
-            *(HumanMessage(content=f"history-{i}") for i in range(8)),
-        ]
-    )
-
-    cmd = await claim_node(
-        state,
-        make_runtime(
-            inbox=rows,
-            llm=scripted_llm("LLM-generated summary"),
-            event_publisher=live_events.publisher,
-        ),
-        thread_config(tid),
-    )
-
-    [(started, finished)] = await pair_compact_cycles(live_events)
-    assert started["mode"] == "request"
-    assert finished["status"] == "success"
-    assert cmd.goto == "init_context"
-    tail = compact_tail(cmd)
-    assert tail[0].additional_kwargs["meiva_compact_id"] == started["compact_id"]  # pyright: ignore[reportUnknownMemberType]
-
-
-async def test_claim_two_compact_requests_second_replaces_first(
-    live_events: LiveEvents,
-):
+async def test_claim_two_compact_requests_second_replaces_first():
     """Two compact_requests claimed in one batch (double-triggered Compact):
-    the later summary wins the payload slot; the earlier run's generated
-    summary can never be applied, so its live block closes as `replaced`
- and the applied summary is the second one."""
+    the later summary wins the payload slot and the applied summary is the
+    second one."""
     tid = _TID
     rows: list[ClaimedInbound] = []
     queue_inbound(rows, tid, "", "compact_request")
@@ -181,29 +139,22 @@ async def test_claim_two_compact_requests_second_replaces_first(
         make_runtime(
             inbox=rows,
             llm=llm,
-            event_publisher=live_events.publisher,
             timestamps_enabled=False,
         ),
         thread_config(tid),
     )
 
-    pairs = await pair_compact_cycles(live_events)
-    assert [p[1]["status"] for p in pairs] == ["replaced", "success"]
     assert len(llm.requests) == 2
     tail = compact_tail(cmd)
     assert tail[0].content == compose_summary_message(
         "second summary", inputs=TimestampPolicy.off()
     )  # pyright: ignore[reportUnknownMemberType]
-    assert tail[0].additional_kwargs["meiva_compact_id"] == pairs[1][0]["compact_id"]  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_claim_compact_summary_supersedes_pending_request_and_closes_it_replaced(
-    live_events: LiveEvents,
-):
+async def test_claim_compact_summary_supersedes_pending_request():
     """A batch whose compact_request is followed by an agent compact_summary:
     the request's LLM run produced a summary, but the summary overwrites the
-    payload slot, so the run's live block closes as `replaced`
-    and the applied summary is the agent-authored one (no live-run anchor).
+    payload slot, so the applied summary is the agent-authored one (no run anchor).
     """
     tid = _TID
     rows: list[ClaimedInbound] = []
@@ -222,29 +173,22 @@ async def test_claim_compact_summary_supersedes_pending_request_and_closes_it_re
         make_runtime(
             inbox=rows,
             llm=llm,
-            event_publisher=live_events.publisher,
             timestamps_enabled=False,
         ),
         thread_config(tid),
     )
 
-    [(started, finished)] = await pair_compact_cycles(live_events)
-    assert started["mode"] == "request"
-    assert finished["status"] == "replaced"
     assert len(llm.requests) == 1
     tail = compact_tail(cmd)
     assert tail[0].content == compose_summary_message(
         "agent-authored summary", inputs=TimestampPolicy.off()
     )  # pyright: ignore[reportUnknownMemberType]
-    assert "meiva_compact_id" not in tail[0].additional_kwargs  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_claim_cancel_beats_pending_compact_and_closes_it_replaced(
-    live_events: LiveEvents,
-):
+async def test_claim_cancel_beats_pending_compact():
     """cancel co-batched with an already-run compact_request: the cancel path
-    drops the compact payload instead of applying it — the run's live block
-    must still close (replaced), and no summary enters the new context."""
+    drops the compact payload instead of applying it, and no summary enters
+    the new context."""
     tid = _TID
     rows: list[ClaimedInbound] = []
     queue_inbound(rows, tid, "", "compact_request")
@@ -261,14 +205,10 @@ async def test_claim_cancel_beats_pending_compact_and_closes_it_replaced(
         make_runtime(
             inbox=rows,
             llm=scripted_llm("never applied"),
-            event_publisher=live_events.publisher,
         ),
         thread_config(tid),
     )
 
-    [(started, finished)] = await pair_compact_cycles(live_events)
-    assert started["mode"] == "request"
-    assert finished["status"] == "replaced"
     assert cmd.goto == "claim"
     update = command_update(cmd)
     assert update["halted"] is True

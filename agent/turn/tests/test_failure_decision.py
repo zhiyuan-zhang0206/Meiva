@@ -11,12 +11,7 @@ from agent.state_channels import (
     CIRCUIT_REASON_SCHEMA,
     CircuitState,
 )
-from agent.turn.failure_decision import (
-    abort_message,
-    breaker_already_open,
-    circuit_reason,
-    provider_recovery,
-)
+from agent.turn.failure_decision import breaker_already_open, circuit_reason
 
 
 @pytest.mark.parametrize(
@@ -40,30 +35,6 @@ def test_a_permanent_rejection_maps_its_status_to_the_required_user_action(
 
 def test_a_context_overflow_wins_over_the_status() -> None:
     assert circuit_reason(status=400, context_overflow=True) == CIRCUIT_REASON_CONTEXT_OVERFLOW
-
-
-@pytest.mark.parametrize(
-    ("reason", "fragment"),
-    [
-        (CIRCUIT_REASON_CONTEXT_OVERFLOW, "Compact the conversation"),
-        (CIRCUIT_REASON_AUTH, "credentials or billing"),
-        (CIRCUIT_REASON_BILLING, "credentials or billing"),
-        (CIRCUIT_REASON_FORBIDDEN, "credentials or billing"),
-        (CIRCUIT_REASON_MODEL_NOT_FOUND, "different model overlay, then send"),
-        (CIRCUIT_REASON_SCHEMA, "Correct the request"),
-        (CIRCUIT_REASON_BAD_REQUEST, "provider policy rejection"),
-        (CIRCUIT_REASON_PERMANENT, "provider policy rejection"),
-    ],
-)
-def test_every_reason_names_what_the_user_does_next(reason: str, fragment: str) -> None:
-    assert fragment in provider_recovery(reason)
-
-
-def test_an_abort_explains_next_action_for_blocked_and_retryable_turns() -> None:
-    assert abort_message("FatalProviderError: x", blocked=True).startswith(
-        "FatalProviderError: x The agent is blocked. Resolve the cause, then send a new message."
-    )
-    assert "retries on the next message or wake-up" in abort_message("E: y", blocked=False)
 
 
 @pytest.mark.parametrize(

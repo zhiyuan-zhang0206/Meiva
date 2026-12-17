@@ -35,10 +35,6 @@ def hook_node(
         config: RunnableConfig,
     ) -> Command[NodeName]:
         require_native_harness(runtime.context.harness)
-        event_publisher = runtime.context.event_publisher
-        assert event_publisher is not None, (  # noqa: S101
-            f"hook runner ({hook_name}) requires ctx.event_publisher"
-        )
         async with node_lifecycle(
             hook_name,
             messages=state.messages,

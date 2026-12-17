@@ -13,12 +13,10 @@ import pytest
 
 from agent.graph.exec import _subprocess
 from agent.graph.exec._result import ExecCrashed, ExecDone
-from agent.graph.exec._stream import ExecOutputChunkPublisher
 from agent.graph.exec.process import SubprocessExecProcess
 from agent.graph.exec.tests.process_inputs import real_parent
 from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.tests.live_capture import idle_publisher
 from base.native_process.exec_domain import ExecProcessDomain
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
@@ -129,7 +127,6 @@ async def test_a_run_keeps_its_files_under_the_contexts_home(tmp_path: Path) -> 
         "print('ran')",
         context,
         asyncio.Event(),
-        ExecOutputChunkPublisher(idle_publisher(), _AGENT_ID, "1.0"),
         state={},
         config_overlay={},
     )

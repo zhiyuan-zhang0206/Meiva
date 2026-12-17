@@ -19,7 +19,6 @@ import pytest
 from agent.graph.exec.node import dispatch_exec_result
 from agent.graph.exec.output import OutputLimits, format_elapsed, wrap_code_output
 from base.agents.messages.inbound import InterruptReason
-from base.events.live.tests.live_capture import idle_publisher
 from base.log.tests.log_records import LogRecords
 
 _TIMESTAMP = "[2026-05-06 14:32:05]"
@@ -364,7 +363,6 @@ def _dispatch(
 ) -> tuple[bool, str]:
     plan, envelope = dispatch_exec_result(
         result,  # type: ignore[arg-type]
-        idle_publisher(),
         agent_id,
         elapsed_seconds=1.0,
         timestamp=None,
@@ -550,7 +548,6 @@ def test_dispatch_reports_status_and_body_start(
     }
     plan, envelope = dispatch_exec_result(
         results[kind],  # type: ignore[arg-type]
-        idle_publisher(),
         7,
         elapsed_seconds=113.0,
         timestamp=None,

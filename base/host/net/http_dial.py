@@ -13,9 +13,7 @@ stdlib `asyncio`'s `BaseEventLoop._ensure_resolved`) both already check
 counting `socket.getaddrinfo` calls under a literal target: 0 for both. Only
 httpcore's `SyncBackend` (a thin wrapper over stdlib
 `socket.create_connection`, which calls `getaddrinfo` unconditionally) and
-redis-py's sync `Connection._connect` lack that check; redis-py's fix lives
-in `base/events/live/redis_client.py` (a custom `Connection` subclass, mirroring the
-same idea).
+redis-py's sync `Connection._connect` lack that check.
 
 httpx.HTTPTransport doesn't expose httpcore.ConnectionPool's `network_backend`
 parameter — the one hook this needs — so `PinnedIPv4Transport` swaps

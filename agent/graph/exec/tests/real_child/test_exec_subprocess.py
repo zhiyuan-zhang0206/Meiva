@@ -24,7 +24,6 @@ from agent.graph.exec.node import (
     ExecChildError,
     ExecCrashed,
     ExecDone,
-    ExecOutputChunkPublisher,
     ExecTimedOut,
 )
 from agent.graph.exec.tests.process_inputs import real_parent
@@ -71,7 +70,6 @@ async def run_exec_child(
     timeout: float = 30.0,
     cancel_after: float | None = None,
     state: Mapping[str, object] | None = None,
-    chunk_publisher: ExecOutputChunkPublisher | None = None,
     parent: ParentFacts | None = None,
     timers: Timers | None = None,
 ):
@@ -94,7 +92,6 @@ async def run_exec_child(
             context,
             cancel_event,
             timeout,
-            chunk_publisher,
             state=state,
             exec_dir=tmp_path / "exec",
             parent=parent or real_parent(),

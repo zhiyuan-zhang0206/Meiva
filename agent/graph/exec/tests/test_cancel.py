@@ -19,7 +19,6 @@ from langgraph.types import Command
 
 from agent.execution.protocol import ResultPayload
 from agent.graph.exec._result import ExecLifecycleKind
-from agent.graph.exec._stream import ExecOutputChunkPublisher
 from agent.graph.exec.node import (
     ExecCancelled,
     ExecCrashed,
@@ -36,7 +35,6 @@ from agent.graph.exec.tests.process_inputs import ProcessCall, ScriptedExecProce
 from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.state import AgentState
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.tests.live_capture import LiveEvents
 from base.log.tests.log_records import LogRecords
 from base.native_process.runtime_incarnation import StopKind
 from base.native_process.turn_identity import HostedTurnResources
@@ -98,10 +96,10 @@ def _tool_content(command: Command[ExecGoto]) -> str:
     return str(update["messages"][0].content)
 
 
-async def test_exec_node_cancel_event_returns_cancelled_command(live_events: LiveEvents) -> None:
+async def test_exec_node_cancel_event_returns_cancelled_command() -> None:
     process = ScriptedExecProcess([(ExecCancelled(output="partial work\n"), None)])
     state = AgentState(messages=[ai_with_code('print("x")')], halted=False)
-    runtime = exec_runtime(event_publisher=live_events.publisher)
+    runtime = exec_runtime()
 
     result = await exec_node(state, runtime, _CONFIG, process=process)
 
@@ -111,12 +109,6 @@ async def test_exec_node_cancel_event_returns_cancelled_command(live_events: Liv
     assert "[cancelled by user]" in content
     assert "partial work" in content
     assert cast(dict[str, object], result.update)["halted"] is True
-    roles = await live_events.roles()
-    assert [role for role in roles if role in {"exec_start", "cancelled", "exec_output"}] == [
-        "exec_start",
-        "cancelled",
-        "exec_output",
-    ]
 
 
 async def test_exec_node_completes_normally_when_nothing_cancels() -> None:
@@ -179,50 +171,18 @@ def test_streaming_textio_concurrent_writes() -> None:
     assert all(c == "x" for c in full)
 
 
-def test_streaming_textio_take_pending_increments() -> None:
-    from agent.graph.exec._stream import StreamingTextIO
-
-    stream = StreamingTextIO(max_chars=1_000_000)
-    stream.write("aaa")
-    assert stream.take_pending() == "aaa"
-    assert stream.take_pending() == ""
-    stream.write("bbb")
-    stream.write("ccc")
-    assert stream.take_pending() == "bbbccc"
-    assert stream.getvalue() == "aaabbbccc"
-
-
-async def test_chunk_publisher_uses_correct_item_id(live_events: LiveEvents) -> None:
-    pub = ExecOutputChunkPublisher(live_events.publisher, agent_id=42, item_id="7.0")
-
-    pub.publish("hello")
-    pub.keepalive()
-    pub.publish(" world")
-
-    events = await live_events.events()
-    assert [(event["content"], event["keepalive"]) for event in events] == [
-        ("hello", False),
-        ("", True),
-        (" world", False),
-    ]
-    assert all(event["agent_id"] == 42 and event["item_id"] == "7.0" for event in events)
-
-
-async def test_exec_node_compaction_writes_nothing_back(live_events: LiveEvents) -> None:
+async def test_exec_node_compaction_writes_nothing_back() -> None:
     process = ScriptedExecProcess(
         [(ExecLifecycle(output="user prep work\n", kind=ExecLifecycleKind.SYSTEM_HALT), None)]
     )
     state = AgentState(messages=[ai_with_code('meiva.self.compact("s")')], halted=False)
-    runtime = exec_runtime(event_publisher=live_events.publisher)
+    runtime = exec_runtime()
 
     result = await exec_node(state, runtime, _CONFIG, process=process)
 
     update = cast(dict[str, object], result.update)
     assert update["halted"] is True
     assert update["messages"] == []
-    roles = await live_events.roles()
-    assert "exec_start" in roles
-    assert "exec_output" not in roles
 
 
 async def test_exec_node_terminate_and_restart_halt_without_a_marker() -> None:

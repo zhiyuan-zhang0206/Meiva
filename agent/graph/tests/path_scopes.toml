@@ -2,12 +2,6 @@
 # directory itself, otherwise the test files named here (tests/fixtures/path_scopes.py).
 "base.paths.tests.homes" = ["."]
 "base.cluster.machine.tests.identity" = ["."]
-"base.events.live.tests.live_capture" = [
-    "test_callbacks.py",
-    "test_compact_interrupt.py",
-    "test_graph_stream.py",
-    "test_llm_helpers.py",
-]
 "base.packages.tests.model_catalog" = [
     "test_claim_attach_drain.py",
     "test_compact_interrupt.py",

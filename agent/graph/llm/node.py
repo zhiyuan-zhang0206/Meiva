@@ -20,7 +20,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command
 
 from agent import state as _state
-from agent.graph._callbacks import RedisStreamHandler
+from agent.graph._callbacks import StreamObserver
 from agent.graph._shared import require_native_harness
 from agent.graph.hooks.compact import auto_compact_for_llm
 from agent.graph.llm_stream.chunk import assemble_final_message
@@ -42,9 +42,8 @@ from base.agents.messages.kwargs import NoteTag, read_meiva_kwargs
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
 from base.agents.observation.ended_with import BUDGET
 from base.api_contracts.runtime_event import format_utc_ms
+from base.api_contracts.user_delivery import UserDeliveryMode
 from base.clock.ids import new_uuid
-from base.events.live.projection import TokenUsage
-from base.events.live.publisher import AgentEventSink
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.lm.catalog import ModelCatalog
@@ -87,22 +86,23 @@ def _native_usage_scope(ctx: MeivaContext) -> tuple[str, int] | None:
 
 
 async def _finalize_turn_observability(
-    publisher: AgentEventSink,
     agent_id: int,
     final_msg: AIMessage,
-    handler: RedisStreamHandler,
+    handler: StreamObserver,
     model: str,
     *,
+    delivery_mode: str | None,
+    non_human_wake: bool,
     catalog: ModelCatalog,
     now: datetime,
     usage_scope: tuple[str, int] | None,
 ) -> None:
     kw = read_meiva_kwargs(final_msg)
     kw["meiva_created_at"] = now.isoformat()
-    kw["meiva_explicit_visibility"] = handler.delivery_mode == "prefix"
-    if handler.delivery_mode is not None:
-        kw["meiva_user_delivery_mode"] = handler.delivery_mode.value
-    if handler.non_human_wake:
+    kw["meiva_explicit_visibility"] = delivery_mode == "prefix"
+    if delivery_mode is not None:
+        kw["meiva_user_delivery_mode"] = UserDeliveryMode(delivery_mode).value
+    if non_human_wake:
         kw["meiva_non_human_wake"] = True
     reasoning_ms_by_block = handler.reasoning_ms_by_block
     if reasoning_ms_by_block:
@@ -124,21 +124,6 @@ async def _finalize_turn_observability(
         latency_ms=handler.llm_latency_ms,
         decode_ms=handler.llm_decode_ms,
         usage_scope=usage_scope,
-    )
-    usage = final_msg.usage_metadata or {}
-    from base.lm.reasoning import extract_reasoning_tokens
-
-    reasoning_tokens = extract_reasoning_tokens(
-        final_msg.usage_metadata,
-        total_reasoning_chars=handler.total_reasoning_chars,
-    )
-    publisher.emit(
-        TokenUsage(
-            agent_id=agent_id,
-            input_tokens=int(usage.get("input_tokens", 0)),
-            output_tokens=int(usage.get("output_tokens", 0)),
-            reasoning_tokens=reasoning_tokens,
-        ).model_dump_json()
     )
 
 
@@ -241,9 +226,6 @@ async def llm_attempt(
 ) -> Command[LlmGoto]:
     turn_start = time.monotonic()
     agent_id = agent_id_from_config(config)
-    event_publisher = runtime.context.event_publisher
-    if event_publisher is None:
-        raise RuntimeError("llm_node requires ctx.event_publisher")
     policy = retry_policy(
         runtime.context.require_agent(), runtime.context.require_catalog(), agent_id
     )
@@ -344,11 +326,8 @@ async def _llm_node_impl(
     config: RunnableConfig,
 ) -> Command[LlmGoto]:
     ctx = runtime.context
-    if ctx.event_publisher is None:
-        raise RuntimeError("_llm_node_impl requires ctx.event_publisher")
     if ctx.llm is None:
         raise RuntimeError("_llm_node_impl requires ctx.llm")
-    publisher = ctx.event_publisher
     llm = ctx.llm
     agent_id = agent_id_from_config(config)
 
@@ -364,15 +343,9 @@ async def _llm_node_impl(
         return Command[LlmGoto](update=compacted, goto=goto)
 
     message_id = str(new_uuid(ctx.require_rng()))
-    handler = RedisStreamHandler(
-        publisher,
+    handler = StreamObserver(
         agent_id,
-        msg_idx=len(state.messages),
         turn_progress=ctx.turn_progress,
-        non_human_wake=state.non_human_wake,
-        explicit_visibility=ctx.require_agent().prompt.user_delivery_mode == "prefix",
-        delivery_mode=ctx.require_agent().prompt.user_delivery_mode,
-        source_message_id=message_id,
         now_utc=ctx.require_clock().now,
     )
 
@@ -415,11 +388,12 @@ async def _llm_node_impl(
         logger.info("[text] {body}", event="text", body=text)
     ctx.turn_progress.mark(agent_id)
     await _finalize_turn_observability(
-        publisher,
         agent_id,
         final_msg,
         handler,
         ctx.require_agent().brain.llm_model,
+        delivery_mode=ctx.require_agent().prompt.user_delivery_mode,
+        non_human_wake=state.non_human_wake,
         catalog=ctx.require_catalog(),
         now=ctx.require_clock().now(),
         usage_scope=_native_usage_scope(ctx),

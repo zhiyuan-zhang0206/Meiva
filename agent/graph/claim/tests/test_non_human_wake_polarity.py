@@ -117,7 +117,7 @@ def test_mid_run_continuations_and_secondary_arrivals_preserve_polarity(
 # meiva:link agent/docs/state.md
 def test_deferred_human_chat_during_compaction_does_not_flip_polarity_early() -> None:
     bg_state = AgentState(halted=True, turn_active=True, non_human_wake=True)
-    st = BatchState(compact_payload=("summary", "compact_summary", None))
+    st = BatchState(compact_payload=("summary", "compact_summary"))
     batch = [
         _inbound(1, kind="compact_summary", source="system"),
         _inbound(2, kind="chat", source="user"),

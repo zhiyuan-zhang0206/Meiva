@@ -30,13 +30,8 @@ from base.agents.context import MeivaContext
 from base.agents.context.extensions import ExtensionRegistry, FeatureContributions
 from base.agents.context.identity import AgentIdentity
 from base.agents.messages.kwargs import read_meiva_kwargs
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
-from base.events.live.publisher import AgentEventPublisher
-from base.events.live.tests.live_capture import LiveEvents, idle_publisher
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_slices import AgentSlices
@@ -223,9 +218,7 @@ def _runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
             meiva_home=resolve_meiva_home(),
-            event_publisher=idle_publisher(),
             agent=agent or fixture_slices(default_reader=defaults()),
-            bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
             clients=snapshot_clients(),
             identity=AgentIdentity(agent_id=7, owns_loop=True),
             catalog=build_model_catalog(home=meiva_home()),
@@ -234,13 +227,10 @@ def _runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
     )
 
 
-def _node_runtime(
-    agent: AgentSlices | None = None, publisher: AgentEventPublisher | None = None
-) -> Runtime[MeivaContext]:
+def _node_runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
             meiva_home=resolve_meiva_home(),
-            event_publisher=publisher or idle_publisher(),
             agent=agent or fixture_slices(default_reader=defaults()),
             identity=AgentIdentity(agent_id=7, owns_loop=True),
             catalog=build_model_catalog(home=meiva_home()),
@@ -302,9 +292,7 @@ async def test_plugin_reducers_commit_between_calls() -> None:
     assert result.values["total"] == 12
 
 
-async def test_notes_and_media_follow_all_results_and_stream_ids_match(
-    tmp_path: Path, live_events: LiveEvents
-) -> None:
+async def test_notes_and_media_follow_all_results(tmp_path: Path) -> None:
     note = HumanMessage(content="context note")
     chart = tmp_path / "chart.png"
     chart.write_bytes(b"\x89PNG\r\n\x1a\n")
@@ -328,8 +316,7 @@ async def test_notes_and_media_follow_all_results_and_stream_ids_match(
     result = await _run_calls(
         _messages_state("first()", "second()"),
         _node_runtime(
-            fixture_slices(pins={"llm_model": "claude-sonnet-5"}, default_reader=defaults()),
-            live_events.publisher,
+            fixture_slices(pins={"llm_model": "claude-sonnet-5"}, default_reader=defaults())
         ),
         {"configurable": {"thread_id": "7"}},
         process=process,
@@ -345,8 +332,6 @@ async def test_notes_and_media_follow_all_results_and_stream_ids_match(
     assert isinstance(media, HumanMessage) and len(messages) == 4
     assert read_meiva_kwargs(media).get("meiva_msg_type") == "attach"
     assert "the chart" in json.dumps(media.content)
-    events = await live_events.events()
-    assert [event["item_id"] for event in events] == ["1.0", "1.0", "2.0", "2.0"]
 
 
 @pytest.mark.parametrize("outcome", ["cancel", "restart", "compact", "timeout"])

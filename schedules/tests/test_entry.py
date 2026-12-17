@@ -27,7 +27,6 @@ from base.cluster.machine import MachineIdentityReader
 from base.config import ConfigBoot
 from base.config.tests.configuration import data_plane_environment
 from base.daemon.schedules.inputs import ScheduleInputs
-from base.events.live.bus import EventBus
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
@@ -97,21 +96,6 @@ def test_fresh_entry_reaches_the_host_through_its_schedule_socket(tmp_path: Path
             assert page.next_cursor is None
             assert _writer_threads() == before
         assert host.requests == [ReadAgentDirectory(query="schedule-probe", limit=1)]
-
-
-def test_a_fresh_entry_binds_a_context_whose_event_bus_is_built_on_first_read(
-    tmp_path: Path,
-) -> None:
-    image = _repo_with_commits(tmp_path, 1)
-
-    with fresh_schedule_entry(
-        image=image, home=tmp_path / "home", environment=data_plane_environment()
-    ):
-        context = meiva.context
-        assert context.bus is None
-        bus = context.require_bus()
-        assert isinstance(bus, EventBus)
-        assert context.require_bus() is bus
 
 
 def test_a_declarative_payload_entry_binds_schedule_provenance(tmp_path: Path) -> None:

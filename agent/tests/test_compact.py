@@ -2,7 +2,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -31,13 +31,8 @@ from base.agents.context import AgentIdentity, MeivaContext
 from base.agents.context.extensions import EMPTY
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
-from base.events.live.publisher import AgentEventPublisher
-from base.events.live.tests.live_capture import LiveEvents
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
@@ -114,15 +109,12 @@ def runtime_with_llm(
     llm: BaseChatModel,
     *,
     slices: AgentSlices,
-    event_publisher: AgentEventPublisher | None = None,
 ) -> Runtime[MeivaContext]:
     ctx = MeivaContext(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
         llm=llm,
-        event_publisher=event_publisher if event_publisher is not None else MagicMock(),
         agent=slices,
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
     )
@@ -278,27 +270,15 @@ async def test_auto_compact_hook_raises_when_summary_empty_every_attempt():
     assert len(llm.requests) == COMPACT_MAX_ATTEMPTS
 
 
-async def test_auto_compact_hook_raises_when_summary_short_every_attempt(live_events: LiveEvents):
+async def test_auto_compact_hook_raises_when_summary_short_every_attempt():
     slices = compact_slices(auto_compact_tokens=1)
     llm = make_fake_llm("too short")
     state = _over_threshold_state()
 
     with pytest.raises(CompactionFailedError, match="no usable summary across"):
-        await auto_compact_for_llm(
-            state,
-            runtime_with_llm(
-                llm,
-                slices=slices,
-                event_publisher=live_events.publisher,
-            ),
-            fake_config(),
-        )
+        await auto_compact_for_llm(state, runtime_with_llm(llm, slices=slices), fake_config())
 
     assert len(llm.requests) == COMPACT_MAX_ATTEMPTS
-    events = await live_events.events()
-    assert [e["role"] for e in events] == ["compact_started", "compact_finished"]
-    assert events[1]["status"] == "failure"
-    assert events[0]["compact_id"] == events[1]["compact_id"]
 
 
 async def test_auto_compact_hook_retries_short_then_accepts_long():
@@ -313,33 +293,6 @@ async def test_auto_compact_hook_retries_short_then_accepts_long():
     assert context_reset_of(result).tail[0].content == compose_summary_message(
         LONG_SUMMARY, inputs=TimestampPolicy.off()
     )
-
-
-async def test_auto_compact_hook_emits_compact_done_on_success(live_events: LiveEvents):
-    slices = compact_slices(auto_compact_tokens=1)
-    llm = make_fake_llm(LONG_SUMMARY)
-    state = _over_threshold_state()
-
-    result = await auto_compact_for_llm(
-        state,
-        runtime_with_llm(llm, slices=slices, event_publisher=live_events.publisher),
-        fake_config(),
-    )
-
-    assert result is not None
-    events = await live_events.events()
-    assert [e["role"] for e in events] == [
-        "compact_started",
-        "compact_done",
-        "compact_finished",
-    ]
-    started, finished = events[0], events[2]
-    assert started["mode"] == "auto"
-    assert finished["status"] == "success"
-    assert started["compact_id"] == finished["compact_id"]
-    assert started["started_at"] and finished["finished_at"]
-    tail = context_reset_of(result).tail
-    assert tail[0].additional_kwargs["meiva_compact_id"] == started["compact_id"]
 
 
 @pytest.fixture
@@ -477,9 +430,7 @@ def make_runtime(
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
         llm=llm,
-        event_publisher=MagicMock(),
         agent=pinned_slices(timestamps_enabled=timestamps_enabled),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
     )

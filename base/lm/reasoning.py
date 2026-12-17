@@ -91,7 +91,6 @@ def extract_reasoning_tokens(
     usage_metadata: UsageMetadata | None,
     *,
     content: str | Sequence[object] | None = None,
-    total_reasoning_chars: int = 0,
 ) -> int:
     if usage_metadata:
         details: Mapping[str, object] = usage_metadata.get("output_token_details") or {}
@@ -103,9 +102,7 @@ def extract_reasoning_tokens(
         if from_details:
             return int(from_details)
 
-        reasoning_chars = total_reasoning_chars
-        if reasoning_chars == 0 and content is not None:
-            reasoning_chars = count_thinking_chars(content)
+        reasoning_chars = count_thinking_chars(content) if content is not None else 0
         if reasoning_chars > 0:
             return max(1, reasoning_chars // 3)
     return 0

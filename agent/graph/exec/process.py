@@ -12,7 +12,6 @@ from base.paths import exec_run_dir
 
 from ._child_boundary import ParentFacts, result_from_payload
 from ._result import ExecCrashed, ExecDone, ExecResult
-from ._stream import ExecOutputChunkPublisher
 from ._subprocess import run_in_subprocess
 
 __all__ = [
@@ -33,7 +32,6 @@ class ExecProcess(Protocol):
         code: str,
         context: MeivaContext,
         cancel_event: asyncio.Event,
-        chunks: ExecOutputChunkPublisher,
         *,
         state: Mapping[str, object],
         config_overlay: dict[str, object],
@@ -59,7 +57,6 @@ class SubprocessExecProcess:
         code: str,
         context: MeivaContext,
         cancel_event: asyncio.Event,
-        chunks: ExecOutputChunkPublisher,
         *,
         state: Mapping[str, object],
         config_overlay: dict[str, object],
@@ -70,7 +67,6 @@ class SubprocessExecProcess:
             context,
             cancel_event,
             context.require_agent().sandbox.exec_timeout_seconds,
-            chunks,
             accumulation_max_chars=context.require_agent().read(
                 "sandbox", "exec_output_accumulation_max_chars"
             ),

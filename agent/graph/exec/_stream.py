@@ -1,15 +1,10 @@
-"""Streaming output plumbing for the exec node: capture the exec child's
-stdout/stderr and publish it incrementally for live frontend display.
+"""Output capture for the exec node: the bounded sink the exec child's
+stdout/stderr is pumped into.
 
-`StreamingTextIO` is the sink `contextlib.redirect_stdout/stderr` writes into —
-bounded by `exec_output_accumulation_max_chars`, so a runaway print loop is
-truncated head+tail as it streams instead of growing the agent host process until
-it is OOM-killed; `ExecOutputChunkPublisher` ships the accumulated increments to
-the turn's event publisher (a non-blocking enqueue). Both are polled by the exec node's
-main task on a fixed interval — they hold no exec control-flow state, so they
-live apart from the node's thread/cancel/dispatch logic. Emitting (rather than
-awaiting Redis) is what keeps the poll loop free to watch cancel/deadline even
-when the central Redis is slow.
+`StreamingTextIO` is bounded by `exec_output_accumulation_max_chars`, so a
+runaway print loop is truncated head+tail as it streams instead of growing the
+agent host process until it is OOM-killed. It holds no exec control-flow state,
+so it lives apart from the node's thread/cancel/dispatch logic.
 """
 
 from __future__ import annotations
@@ -17,9 +12,6 @@ from __future__ import annotations
 import io
 import threading
 from collections import deque
-
-from base.events.live.projection import ExecOutputChunk
-from base.events.live.publisher import AgentEventSink
 
 from ._result import StreamCap
 
@@ -34,23 +26,13 @@ _DROP_MARKER = (
     "The dropped middle was never stored anywhere ...]\n\n"
 )
 
-# Pushed once to the live stream when the budget is breached. Past that point
-# the retained text is a rolling window rather than an append-only buffer, so
-# there is no further increment to stream; the frontend picks up the head+tail
-# envelope when ExecOutput upserts on completion.
-_LIVE_CAP_NOTICE = (
-    "\n[... output budget reached — the rest is truncated during execution; "
-    "the completed result shows the head + tail ...]\n"
-)
-
 
 class StreamingTextIO(io.TextIOBase):
     """Receiver for exec-code `print(...)` / sys.stderr.write.
 
     Accumulates writes under a fixed character budget (thread-safe
     lock-protected — agents rarely write from multiple threads but some stdlib
-    logging / threading paths do); the main asyncio task polls every 50ms via
-    `take_pending()` to fetch the increment and publish to frontend.
+    logging / threading paths do).
 
     The budget uses the same head+tail discipline as the downstream envelope:
     the first half is pinned (an overview / a `help()` listing) and the last
@@ -60,8 +42,8 @@ class StreamingTextIO(io.TextIOBase):
     explicit marker and can self-correct.
 
     Differences from stdlib `io.StringIO`: writes are lock-protected and
-    bounded; exposes `take_pending` for the main task to fetch increments and
-    `cap()` for the envelope layer to learn the true produced length.
+    bounded; exposes `cap()` for the envelope layer to learn the true produced
+    length.
     """
 
     def __init__(self, max_chars: int) -> None:
@@ -74,8 +56,6 @@ class StreamingTextIO(io.TextIOBase):
         self._tail: deque[str] = deque()
         self._tail_chars = 0
         self._produced_chars = 0
-        self._published_chars = 0
-        self._notice_published = False
         self._lock = threading.Lock()
 
     def writable(self) -> bool:
@@ -116,28 +96,6 @@ class StreamingTextIO(io.TextIOBase):
         """Caller holds the lock."""
         return self._produced_chars > self._budget
 
-    def take_pending(self) -> str:
-        """Main task fetches the incremental text since last take.
-
-        Streaming is append-only by construction, so it stops at the budget:
-        once the tail starts rolling, the retained text is no longer an
-        extension of what the frontend already has and there is no honest
-        increment to push. A single notice goes out instead, and the final
-        ExecOutput upsert replaces the item with the head+tail envelope.
-        """
-        with self._lock:
-            if self._breached():
-                if self._notice_published:
-                    return ""
-                self._notice_published = True
-                return _LIVE_CAP_NOTICE
-            if self._published_chars >= self._head_chars + self._tail_chars:
-                return ""
-            full = self._head.getvalue() + "".join(self._tail)
-            new = full[self._published_chars :]
-            self._published_chars = len(full)
-            return new
-
     def getvalue(self) -> str:
         """The retained text — the full output, or head + drop marker + tail
         once the accumulation budget was breached."""
@@ -157,44 +115,3 @@ class StreamingTextIO(io.TextIOBase):
             if not self._breached():
                 return None
             return StreamCap(produced_chars=self._produced_chars, budget_chars=self._budget)
-
-
-class ExecOutputChunkPublisher:
-    """Emits ExecOutputChunk SSE events as the stream accumulates, so the
-    frontend can stream display — the exec node's main task polls every 50ms and
-    calls `publish(chunk_text)` to push the newly accumulated text from the last
-    round through the turn's event publisher (a non-blocking enqueue).
-
-    `item_id` is shared with the final ExecOutput (`f"{exec_msg_idx}.0"`); the
-    frontend appends deltas to the same code_output item by id; on completion,
-    ExecOutput upserts with the same id, replacing with the envelope-header version.
-    """
-
-    def __init__(
-        self,
-        event_publisher: AgentEventSink,
-        agent_id: int,
-        item_id: str,
-    ) -> None:
-        self._publisher = event_publisher
-        self._agent_id = agent_id
-        self._item_id = item_id
-
-    def publish(self, text: str) -> None:
-        self._publisher.emit(
-            ExecOutputChunk(
-                agent_id=self._agent_id,
-                item_id=self._item_id,
-                content=text,
-            ).model_dump_json()
-        )
-
-    def keepalive(self) -> None:
-        self._publisher.emit(
-            ExecOutputChunk(
-                agent_id=self._agent_id,
-                item_id=self._item_id,
-                content="",
-                keepalive=True,
-            ).model_dump_json()
-        )

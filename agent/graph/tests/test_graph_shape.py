@@ -25,7 +25,7 @@ from agent.graph.exec.process import SubprocessExecProcess
 from agent.graph.exec.tests.process_inputs import live_parent_facts
 from agent.graph.hooks.node import hook_node
 from agent.graph.llm.node import llm_node
-from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk, sink_publisher
+from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk
 from agent.state import AgentState
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
@@ -69,7 +69,6 @@ def make_context(harness: Harness = Harness.MEIVA) -> MeivaContext:
         harness=harness,
         llm=ScriptedModel(scripts=[[end_turn_chunk()]]),
         rng=_rng(),
-        event_publisher=sink_publisher(),
         agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,

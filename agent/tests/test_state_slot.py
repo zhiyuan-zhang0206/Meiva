@@ -74,12 +74,9 @@ from base.agents.context import MeivaContext
 from base.agents.context.extensions import ExtensionRegistry, FeatureContributions
 from base.agents.context.identity import AgentIdentity
 from base.agents.tests.langgraph_views import command_update
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping
 from base.lm.providers.registry import build_model_catalog
@@ -493,9 +490,7 @@ def make_runtime_and_config(
         meiva_home=resolve_meiva_home(),
         hosted_resources=hosted_resources,
         llm=MagicMock(),
-        event_publisher=MagicMock(),
         agent=fixture_slices(pins, default_reader=defaults()),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         clients=snapshot_clients(),
         identity=AgentIdentity(agent_id=agent_id, owns_loop=True),
         catalog=build_model_catalog(home=meiva_home()),

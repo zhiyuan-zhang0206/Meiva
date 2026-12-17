@@ -12,7 +12,7 @@ _SQL_OR_DYNAMIC_KINDS = frozenset(name for name, spec in EVENTS.items() if spec.
 
 
 def _code_kinds() -> tuple[set[str], set[str]]:
-    event_kinds, event_type_kinds, _sse_roles = scan_kinds.scan_code(_REPO)
+    event_kinds, event_type_kinds = scan_kinds.scan_code(_REPO)
     return set(event_kinds), set(event_type_kinds)
 
 

@@ -6,11 +6,8 @@ from langgraph.runtime import Runtime
 from agent.hooks import Hook
 from agent.state import AgentState
 from base.agents.context import MeivaContext
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
 
@@ -44,9 +41,7 @@ class _NamedHook(Hook):
 def _runtime() -> Runtime[MeivaContext]:
     ctx = MeivaContext(
         llm=MagicMock(),
-        event_publisher=MagicMock(),
         agent=fixture_slices(default_reader=defaults()),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
     )

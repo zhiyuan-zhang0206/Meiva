@@ -7,13 +7,6 @@ from typing import Literal, NotRequired, TypedDict
 from base.telemetry.events.vocabulary import EventSpec, telemetry_event
 
 
-class SseDrop(TypedDict):
-    """`sse_drop` payload — kind is live data (the ops panel reads it)."""
-
-    kind: str  # publish_error | queue_full
-    n: int
-
-
 class FrontendInteraction(TypedDict):
     """`frontend_interaction` payload — gateway/routers/frontend_telemetry.py.
 
@@ -199,7 +192,6 @@ EVENTS: dict[str, EventSpec] = {
         tier="noise",
         site='gateway/routers/frontend_telemetry.py telemetry.emit("telemetry", ...)',
     ),
-    "sse_drop": telemetry_event("sse_drop", "SSE event dropped", payload=SseDrop, tier="anomaly"),
     # gateway endpoint latency metering: 60s aggregates emitted
     # by gateway/http/middleware/latency.py — one event per (route, bucket), never per request
     "gateway_latency": telemetry_event(

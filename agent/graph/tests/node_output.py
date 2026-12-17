@@ -5,8 +5,6 @@ from langgraph.types import Command
 from pydantic import TypeAdapter
 
 from base.agents.tests.langgraph_views import command_update
-from base.events.live.projection import EVENT_ADAPTER, Event
-from base.events.live.tests.live_capture import LiveEvents
 
 _MESSAGES = TypeAdapter(list[AnyMessage])
 
@@ -15,10 +13,3 @@ _MESSAGES = TypeAdapter(list[AnyMessage])
 # The `messages` of a node's update, validated as the messages the graph state holds.
 def messages_of[N](command: Command[N]) -> list[AnyMessage]:
     return _MESSAGES.validate_python(command_update(command)["messages"])
-
-
-# meiva:note
-# The events published since the previous read, as the live-view event union: `LiveEvents.typed`
-# answers `Any`, the adapter it validates with answers `Event`.
-async def typed_events(live_events: LiveEvents) -> list[Event]:
-    return [EVENT_ADAPTER.validate_json(payload) for payload in await live_events.payloads()]

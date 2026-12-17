@@ -359,7 +359,12 @@ def test_emit_best_effort_for_registered_names() -> None:
     """Emit is best-effort for registered events: exotic attributes, null
     agent, anything — no raise (the pipeline may be absent; that path is
     suppressed, never raised)."""
-    telemetry.emit("telemetry", "sse_drop", agent_id=None, attributes={"ts": datetime.now(UTC)})
+    telemetry.emit(
+        "telemetry",
+        "dangling_tool_pairing_repaired",
+        agent_id=None,
+        attributes={"ts": datetime.now(UTC)},
+    )
     telemetry.emit("audit", "spawn", agent_id=None, source="system")
     telemetry.flush()
     assert True

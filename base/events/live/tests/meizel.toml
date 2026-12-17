@@ -1,4 +1,0 @@
-exports = [ "live_capture.py"]
-
-[uses]
-"live_capture.py" = []

@@ -19,7 +19,6 @@ from agent.graph.hooks.compact import (
     COMPACT_MAX_ATTEMPTS,
     conversation_messages,
 )
-from agent.hooks.compact_events import emit_compact_finished, emit_compact_started
 from agent.messages import NoteTag, system_note_message
 from agent.nodes import BEFORE_TURN, CLAIM, END
 from agent.preparation.inbound import (
@@ -52,7 +51,6 @@ from base.agents.messages.lifecycle_text import (
     fast_acknowledgement_note,
     restart_accepted_text,
 )
-from base.events.live.projection import CompactionMode, CompactionStatus
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
 
@@ -73,10 +71,8 @@ class BatchState:
 
     new_msgs: list[BaseMessage] = field(default_factory=list[BaseMessage])
     next_goto: ClaimGoto = BEFORE_TURN
-    compact_payload: tuple[str, str, str | None] | None = None
-    """(summary_text, compact_kind, compact_run_id) — the run id pairs the
-    live CompactStarted/CompactFinished events; None for the agent-authored
-    compact_summary path (not a forced run, emits no ticking block)."""
+    compact_payload: tuple[str, str] | None = None
+    """(summary_text, compact_kind)."""
     interrupted: bool = False
     restart_preserves_idle: bool = False
     restart_requested: bool = False
@@ -110,44 +106,20 @@ async def _handle_system_note(
         st.quiet_notes += 1
 
 
-def _close_superseded_compact(ctx: MeivaContext, agent_id: int, st: BatchState) -> None:
-    """Close the tracked compact run sitting in the payload slot.
-
-    A later compact outcome in this dispatch pass supersedes it: the slot
-    holds one (summary, kind, run id) and the earlier run's result can never
-    be applied once a newer one wins the batch. Its live block therefore gets
-    its terminal `replaced` signal here — every started run must reach
-    exactly one terminal state (success / failure / replaced).
-    """
-    prior = st.compact_payload
-    if prior is not None and prior[2] is not None:
-        emit_compact_finished(
-            ctx.event_publisher,
-            agent_id,
-            prior[2],
-            finished_at=ctx.require_clock().now(),
-            status=CompactionStatus.REPLACED,
-        )
-
-
 async def _handle_compact_summary(
-    ctx: MeivaContext,
-    agent_id: int,
     item: ClaimedInbound,
     st: BatchState,
 ) -> None:
     """COMPACT_SUMMARY: agent-authored summary — used directly, no LLM run."""
-    _close_superseded_compact(ctx, agent_id, st)
-    st.compact_payload = (item.content, MeivaMsgType.COMPACT_SUMMARY.value, None)
+    st.compact_payload = (item.content, MeivaMsgType.COMPACT_SUMMARY.value)
 
 
 # meiva:note
-# COMPACT_REQUEST: run the compaction LLM to generate the summary. A request that cannot be satisfied ends in a failure note, not an exception (see `_record_compact_request_failure`). Dropped under an exit winner (the guard is in dispatch_batch via Routing.is_winner). An empty conversation is a normal state for a user-issued /compact (fresh agent), not a fault: consumed as a logged no-op. Past the no-op check the handler ends by overwriting the payload slot or recording a failure. A run already sitting in the slot can never be applied once a newer summary wins the batch, so its live block closes as `replaced` only after the new summary exists; a failed request supersedes nothing, and the earlier run is still applied. The compaction call can fail (provider error, empty output, a stalled or truncated stream); an exception that is none of those is a programming error and propagates after the live run is closed as a failure. Only what the auto path retries (an empty summary, a transient provider error) is asked again, since a stall or protocol failure repeats on the same request. When the request cannot be satisfied the batch carries on: the history stays as it is, a system note says why, and the chats claimed beside the request are still delivered. The request row is already consumed ('done'), so the requester asks again after reading the note.
+# COMPACT_REQUEST: run the compaction LLM to generate the summary. A request that cannot be satisfied ends in a failure note, not an exception (see `_record_compact_request_failure`). Dropped under an exit winner (the guard is in dispatch_batch via Routing.is_winner). An empty conversation is a normal state for a user-issued /compact (fresh agent), not a fault: consumed as a logged no-op. Past the no-op check the handler ends by overwriting the payload slot or recording a failure. A newer summary overwrites the slot; a failed request supersedes nothing, and the earlier run is still applied. The compaction call can fail (provider error, empty output, a stalled or truncated stream); an exception that is none of those is a programming error and propagates. Only what the auto path retries (an empty summary, a transient provider error) is asked again, since a stall or protocol failure repeats on the same request. When the request cannot be satisfied the batch carries on: the history stays as it is, a system note says why, and the chats claimed beside the request are still delivered. The request row is already consumed ('done'), so the requester asks again after reading the note.
 async def _handle_compact_request(
     ctx: MeivaContext,
     agent_id: int,
     state: _state.AgentState,
-    item: ClaimedInbound,
     st: BatchState,
 ) -> None:
     assert ctx.llm is not None, "_handle_compact_request requires ctx.llm"  # noqa: S101
@@ -159,13 +131,6 @@ async def _handle_compact_request(
             event="compact_request",
         )
         return
-    compact_run_id = emit_compact_started(
-        ctx.event_publisher,
-        agent_id,
-        compact_id=f"request-{item.id}",
-        started_at=ctx.require_clock().now(),
-        mode=CompactionMode.REQUEST,
-    )
     failure: Exception | None = None
     summary = ""
     for attempt in range(1, COMPACT_MAX_ATTEMPTS + 1):
@@ -181,7 +146,6 @@ async def _handle_compact_request(
             )
         except Exception as e:
             if not compact.compaction_failure(e):
-                _close_failed_compact_run(ctx, agent_id, compact_run_id)
                 raise
             failure = e
             if not compact.compaction_retryable(e):
@@ -196,7 +160,7 @@ async def _handle_compact_request(
         failure = None
         break
     if failure is not None:
-        _record_compact_request_failure(ctx, agent_id, compact_run_id, failure, st)
+        _record_compact_request_failure(ctx, failure, st)
         return
     logger.info(
         "[{label}] {body}",
@@ -204,18 +168,7 @@ async def _handle_compact_request(
         body=f"request summary {len(summary)} chars",
         event="compact_request",
     )
-    _close_superseded_compact(ctx, agent_id, st)
-    st.compact_payload = (summary, MeivaMsgType.COMPACT_REQUEST.value, compact_run_id)
-
-
-def _close_failed_compact_run(ctx: MeivaContext, agent_id: int, compact_run_id: str | None) -> None:
-    emit_compact_finished(
-        ctx.event_publisher,
-        agent_id,
-        compact_run_id,
-        finished_at=ctx.require_clock().now(),
-        status=CompactionStatus.FAILURE,
-    )
+    st.compact_payload = (summary, MeivaMsgType.COMPACT_REQUEST.value)
 
 
 # meiva:note
@@ -224,12 +177,9 @@ def _close_failed_compact_run(ctx: MeivaContext, agent_id: int, compact_run_id: 
 # chats claimed beside the request are delivered, and a batch with nothing else to answer idles.
 def _record_compact_request_failure(
     ctx: MeivaContext,
-    agent_id: int,
-    compact_run_id: str | None,
     failure: Exception,
     st: BatchState,
 ) -> None:
-    _close_failed_compact_run(ctx, agent_id, compact_run_id)
     reason = compact.describe_failure(failure)
     logger.warning(
         "[{label}] {body}",
@@ -383,9 +333,9 @@ async def _dispatch_item(
     elif kind == InboundKind.SYSTEM_NOTE:
         await _handle_system_note(ctx, item, st)
     elif kind == InboundKind.COMPACT_SUMMARY:
-        await _handle_compact_summary(ctx, agent_id, item, st)
+        await _handle_compact_summary(item, st)
     elif kind == InboundKind.COMPACT_REQUEST:
-        await _handle_compact_request(ctx, agent_id, state, item, st)
+        await _handle_compact_request(ctx, agent_id, state, st)
     elif kind == InboundKind.INTERRUPT:
         await _handle_interrupt(st)
     elif kind == InboundKind.HEARTBEAT:

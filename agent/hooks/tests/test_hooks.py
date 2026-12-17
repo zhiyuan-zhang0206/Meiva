@@ -21,11 +21,8 @@ from base.agents.context import MeivaContext
 from base.agents.context.extensions import ExtensionRegistry, FeatureContributions
 from base.agents.context.extensions.activation import PLUGIN_ACTIVATION_EVENT
 from base.agents.tests.langgraph_views import command_update, update_messages
-from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
-from base.events.live.bus import EventBus
 from base.host.boundary.json_values import is_object_dict
 from base.lm.providers.registry import build_model_catalog
 from base.log.tests.log_records import LogRecords
@@ -82,9 +79,7 @@ def _empty_runtime() -> Runtime[MeivaContext]:
     """Test runtime — MeivaContext fields are all mocks, hook doesn't touch them is fine."""
     ctx = MeivaContext(
         llm=MagicMock(),
-        event_publisher=MagicMock(),
         agent=fixture_slices(default_reader=defaults()),
-        bus=EventBus.from_settings(rng=seeded_rng(), timers=SYSTEM_TIMERS),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,
     )
