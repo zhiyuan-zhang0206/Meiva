@@ -29,7 +29,9 @@ falls back to `launchctl kickstart -k`.
 writes one `restart` per running turn, lets each turn reach it (a model call or code
 run in flight is interrupted after the restart has waited its 10-second grace), and
 exits; the same transaction that applies a restart queues the note that continues an
-unfinished turn. A turn still running when the host's
+unfinished turn. A note turn that a later restart interrupts is unfinished too and gets the
+next note, up to three notes in a row for one interrupted input
+(`MAX_RESTART_NOTES_IN_A_ROW` in `invocation/settlement/recovery.py`). A turn still running when the host's
 budget (30 seconds) is spent is named at ERROR, cancelled, and not resumed: the step
 it was in is lost, as after a crash. The next host takes every restart and
 continuation note the exit left, through its pending scan.

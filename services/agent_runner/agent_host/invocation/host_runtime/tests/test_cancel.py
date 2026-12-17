@@ -41,6 +41,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 
+from ...settlement.recovery import MAX_RESTART_NOTES_IN_A_ROW
 from ..interactions.timeline_turn import render_timeline_entry
 from ..peer.live_chat import LiveChatWatch
 from ..peer.queue_workers import QueueWake, run_inbox
@@ -567,3 +568,43 @@ async def test_quiesce_fences_new_claims_and_shutdown_settles_the_running_turn(
         notes = read_inbound_facts(conn, AGENT, after_id=queued, limit=8)
     assert [(note.receipt.principal.value, note.kind) for note in notes] == [("system", "chat")]
     assert f"inbox #{first}" in notes[0].content and "will not be replayed" in notes[0].content
+
+
+async def _shut_down_during_next_turn(writes: HostLocalWrites) -> int:
+    """One host process: run the next turn, stop the host while it runs, return its inbox id."""
+    launched = Event()
+
+    async def execute(_turn: HostTurnInput) -> HostTurnResult:
+        launched.set()
+        _ = await Event().wait()
+        raise AssertionError("test provider unexpectedly completed")
+
+    gate = QuiesceGate(fixed_now)
+    turns = HostTurnExecutor(writes, execute, fixed_now, block_new_claims=gate.is_quiescing)
+    processing = create_task(turns.run_next(AGENT))
+    _ = await launched.wait()
+    gate.shutdown(turns.cancel_for_shutdown)
+    settled = await processing
+    assert settled is not None and settled.failure_reason is HostTurnFailure.INTERRUPTED
+    return settled.inbox_id
+
+
+async def test_a_restart_that_interrupts_a_restart_note_queues_a_fresh_one_up_to_a_bound(
+    tmp_path: Path,
+) -> None:
+    writes = fixture_host(tmp_path)
+    work = submit_chat(writes, "long work")
+    interrupted = [await _shut_down_during_next_turn(writes)]
+    while len(interrupted) <= MAX_RESTART_NOTES_IN_A_ROW:
+        interrupted.append(await _shut_down_during_next_turn(writes))
+    assert interrupted[0] == work
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        facts = read_inbound_facts(conn, AGENT, after_id=work, limit=16)
+    notes = [fact for fact in facts if fact.receipt.principal.value == "system"]
+    assert [note.receipt.inbox_id for note in notes] == interrupted[1:], (
+        "every interrupted note turn got the next note, and the last one got none"
+    )
+    for note, before in zip(notes, interrupted, strict=False):
+        assert f"inbox #{before}" in note.content
+    assert "itself the note of an earlier restart" not in notes[0].content
+    assert all("itself the note of an earlier restart" in note.content for note in notes[1:])
