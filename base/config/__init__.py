@@ -262,9 +262,6 @@ if TYPE_CHECKING:
     from base.config.admin.metadata import (
         get_config_metadata as get_config_metadata,
     )
-    from base.config.agent_pins import (
-        resolve_agent_config_pins as resolve_agent_config_pins,
-    )
     from base.config.profiles import (
         FieldInfoLike as FieldInfoLike,
     )

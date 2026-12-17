@@ -133,8 +133,7 @@ class TestRouting:
         assert pins == {"alpha": {"marker": "m"}, "beta": {"beta_marker": "b"}}
 
     def test_framework_keys_are_not_plugin_pins(self, two_plugins: dict[str, BaseModel]) -> None:
-        # llm_model is a framework Settings field — base/config/agent_pins.py
-        # owns it; it must not be routed to a plugin.
+        # llm_model is a framework Settings field; it must not be routed to a plugin.
         assert resolve_agent_plugin_pins({"llm_model": "x"}, two_plugins) == {}
 
     def test_unknown_key_is_dropped_not_raised(self, two_plugins: dict[str, BaseModel]) -> None:
