@@ -309,7 +309,9 @@ def test_failed_healthz_rolls_back_entrypoints_plists_and_services(tmp_path: Pat
     _ = (stage / "plists" / "io.meiva.web.mini.plist").write_bytes(plan.web_rendered)
     installs.append("io.meiva.web.mini.plist")
     fake, log = _fake_tools(tmp_path)
-    script = _cutover_script(target, plan, installs, str(agents), "a" * 40, "rel-new")
+    script = _cutover_script(
+        target, plan, installs, str(agents), "a" * 40, "rel-new", str(tmp_path)
+    )
     env = {**os.environ, "PATH": f"{fake}:/usr/bin:/bin"}
     done = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
     assert done.returncode != 0
@@ -333,7 +335,9 @@ def _staged_cutover(tmp_path: Path, *, install_web: bool) -> tuple[FleetHostTarg
     installs = ["io.meiva.web.mini.plist"] if install_web and plan.web_rendered else []
     for name in installs:
         _ = (stage / "plists" / name).write_bytes(plan.web_rendered or b"")
-    script = _cutover_script(target, plan, installs, str(agents), "a" * 40, "rel-new")
+    script = _cutover_script(
+        target, plan, installs, str(agents), "a" * 40, "rel-new", str(tmp_path)
+    )
     return target, script, agents
 
 
@@ -354,6 +358,7 @@ def test_healthy_cutover_succeeds_and_failed_one_reloads_unchanged_services(
     ok = subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=False)  # noqa: S603
     assert ok.returncode == 0, ok.stderr
     assert (home / "current").readlink() == Path("releases/rel-new")
+    assert (tmp_path / ".local" / "bin" / "meiva").readlink() == home / "current" / "bin" / "meiva"
     log.unlink()
     (home / "current").unlink()
     (home / "current").symlink_to("releases/rel-old")
