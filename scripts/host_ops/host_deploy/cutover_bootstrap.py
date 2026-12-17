@@ -74,12 +74,23 @@ finish() {{ printf '{{"ok":%s,"release_id":"%s","detail":"%s"}}\\n' "$1" "$R" "$
 [ "$1" = true ]; exit $?; }}
 reload() {{ launchctl bootout "gui/$U/$1" >/dev/null 2>&1 || true
   launchctl bootstrap "gui/$U" "$A/$1.plist" && launchctl kickstart -k "gui/$U/$1"; }}
+BB="$H/state/backups/cutover-$R/bin"; mkdir -p "$BB"
 for f in {backup_files}; do [ -f "$A/$f" ] && cp -p "$A/$f" "$B/$f"; done
+for e in node_entry.py web_entry.py; do [ -f "$H/bin/$e" ] && cp -p "$H/bin/$e" "$BB/$e"; done
+NEWF=""; for f in {install_files}; do [ -f "$A/$f" ] || NEWF="$NEWF $f"; done
 [ -d "$H/current" ] && [ ! -L "$H/current" ] && finish false "current is a real directory"
-OLD=$(readlink "$H/current" 2>/dev/null || true)
+OLD=$(readlink "$H/current" 2>/dev/null || true); OLD_PREV=$(readlink "$H/previous" 2>/dev/null || true)
+flip() {{ ln -sfn "$2" "$H/$1.new" && mv -f -h "$H/$1.new" "$H/$1"; }}
+rollback() {{
+  [ -n "$OLD" ] && flip current "$OLD"; [ -n "$OLD_PREV" ] && flip previous "$OLD_PREV"
+  for e in node_entry.py web_entry.py; do [ -f "$BB/$e" ] && cp -p "$BB/$e" "$H/bin/$e"; done
+  for f in $NEWF; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; rm -f "$A/$f"; done
+  for f in {backup_files}; do [ -f "$B/$f" ] && cp -p "$B/$f" "$A/$f" && reload "${{f%.plist}}"; done
+  launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
+}}
 install -m 755 "$S/node_entry.py" "$S/web_entry.py" "$H/bin/"
-[ -n "$OLD" ] && ln -sfn "$OLD" "$H/previous"
-ln -sfn "releases/$R" "$H/current.new" && mv -f -h "$H/current.new" "$H/current"
+[ -n "$OLD" ] && flip previous "$OLD"
+flip current "releases/$R"
 for f in {retired_files}; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; \
 rm -f "$A/$f"; done
 for f in {install_files}; do cp "$S/plists/$f" "$A/$f"; done
@@ -93,9 +104,8 @@ for _ in $(seq 1 {tries}); do
   sleep 2
 done
 if [ "$ok" != true ]; then
-  [ -n "$OLD" ] && ln -sfn "$OLD" "$H/current.new" && mv -f -h "$H/current.new" "$H/current"
-  launchctl kickstart -k "gui/$U/{host_label}" >/dev/null 2>&1 || true
-  finish false "healthz failed; reverted current"
+  rollback
+  finish false "healthz failed; rolled back current, entrypoints and plists"
 fi
 rm -rf "$H/web/current" "$H/web/previous" "$H/web/releases"
 finish true ok
@@ -340,7 +350,13 @@ def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> N
     gateway = f"MEIVA_NODE_GATEWAY_URL=http://127.0.0.1:{target.browser_port}"
     preflight = "import base.config, services.agent_runner.agent_host.invocation.host_runtime"
     venv = f"{release}/.venv"
+    bare = f'env -i HOME="$HOME" PATH=/usr/bin:/bin {py} -I'
     steps = (
+        (
+            "entrypoint preflight",
+            f"{bare} {q(stage)}/node_entry.py --help >/dev/null && "
+            f"{bare} {q(stage)}/web_entry.py --help >/dev/null",
+        ),
         (
             "venv",
             f"{env} UV_PROJECT_ENVIRONMENT={q(venv)} {q(target.uv_bin)} sync --frozen "

@@ -1,3 +1,5 @@
+# INVARIANT: launchd starts this file with the bare toolchain Python (no venv, no PYTHONPATH), so it
+# must stay 100% stdlib: never import a third-party package or any module from this repository.
 from __future__ import annotations
 
 import argparse
@@ -6,7 +8,11 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from services.agent_runner.host_deploy.contracts import resolve_host_config_path
+
+def resolve_host_config_path(home: Path) -> Path:
+    host_json = home / "host.json"
+    return host_json if host_json.exists() else (home / "node.json")
+
 
 HOST_RUNTIME_MODULE = "services.agent_runner.agent_host.invocation.host_runtime"
 
