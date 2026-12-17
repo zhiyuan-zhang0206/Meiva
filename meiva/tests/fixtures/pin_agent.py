@@ -10,7 +10,6 @@ from random import SystemRandom
 import pytest
 
 import meiva
-from agent.execution.protocol import ExecLaunch
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.context.identity import AgentIdentity, ExternalLease
@@ -106,11 +105,3 @@ def exec_context(
         user_home=Path.home(),
         environ=os.environ,
     )
-
-
-# meiva:note
-# The launch block of a test exec request: a named node, no collector, and the agent's settings.
-def exec_launch(
-    settings: dict[str, object] | None = None, *, otlp_endpoint: str | None = None
-) -> ExecLaunch:
-    return ExecLaunch(machine="test-node", otlp_endpoint=otlp_endpoint, settings=settings or {})
