@@ -594,11 +594,7 @@ def test_static_contracts_job_has_no_native_toolchain() -> None:
 
 def test_native_validation_remains_in_its_own_job() -> None:
     native_steps = {step.get("name") for step in _workflow_jobs()["backend-static"]["steps"]}
-    assert {
-        "Validate native Grafana alert provisioning and Trace navigation (no Docker)",
-        "Run pyright",
-        "Run ruff check",
-    } <= native_steps
+    assert {"Run pyright", "Run ruff check"} <= native_steps
 
 
 def test_static_contracts_run_once_outside_the_native_data_plane() -> None:

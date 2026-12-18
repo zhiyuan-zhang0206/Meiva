@@ -18,7 +18,7 @@ def _top_choices() -> set[str]:
 
 
 def test_core_verbs_exist() -> None:
-    assert {"pty", "agents", "firewall", "observability", "schedules"} <= _top_choices()
+    assert {"pty", "agents", "firewall", "logs", "schedules"} <= _top_choices()
 
 
 def test_retired_lifecycle_verbs_are_not_commands() -> None:

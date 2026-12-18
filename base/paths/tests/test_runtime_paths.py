@@ -23,9 +23,6 @@ def test_runtime_path_uses_the_explicit_home_without_creating_it(
         (paths.mcp_daemon_shared_socket(short_home), "run/mcp_daemon.sock"),
         (paths.chrome_mcp_socket(short_home, 9222), "run/chrome-mcp.9222.sock"),
         (paths.permissions_helper_socket(short_home, 8765), "run/permissions-helper.8765.sock"),
-        (paths.otel_collector_dir(short_home), "otel-collector"),
-        (paths.otel_collector_binary(short_home), "otel-collector/otelcol-contrib"),
-        (paths.otel_collector_config(short_home), "otel-collector/config.yaml"),
     ]
 
     for actual, relative in derived:

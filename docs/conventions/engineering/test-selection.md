@@ -128,7 +128,7 @@ under tests/fixtures/, db/, migrations/, deploy/ and commands/. This list and
 the plugin set are the single "global path" concept in the selector. Two cases that
 looked global are not, because their impact is computable rather than unknown:
 
-- Markdown under one of those prefixes (for example `deploy/lgtm/README.md`) is prose,
+- Markdown under one of those prefixes (for example a `README.md` under `deploy/`) is prose,
   not an input a run loads. It is TREE_SCAN_ONLY: the tree-scan tests plus the tests that
   read that file by a recognized path run, the way a documentation change selects its
   readers. Every other file under the prefixes, including `db/schema.sql`, stays global.

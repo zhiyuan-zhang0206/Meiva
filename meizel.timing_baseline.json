@@ -57,21 +57,6 @@
       "comparison": "waited >= N"
     },
     {
-      "path": "cli/commands/observability/tests/lgtm/test_lgtm_download.py",
-      "function": "test_a_wait_never_runs_past_the_deadline",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "cli/commands/observability/tests/lgtm/test_lgtm_download.py",
-      "function": "test_one_attempt_is_one_request_and_no_wait",
-      "comparison": "time.monotonic() - started < N"
-    },
-    {
-      "path": "cli/commands/observability/tests/lgtm/test_lgtm_download.py",
-      "function": "test_the_backoff_is_a_real_wait_that_grows_by_one_step_per_attempt",
-      "comparison": "time.monotonic() - started >= N + N"
-    },
-    {
       "path": "meiva/tests/namespaces/web/test_web.py",
       "function": "test_fetch_batch_runs_concurrently",
       "comparison": "time.monotonic() - started < N"

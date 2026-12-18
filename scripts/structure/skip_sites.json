@@ -59,8 +59,5 @@
   ],
   "tests/harness/test_ci_rerun_workflow.py": [
     "skipif(BASH is None and sys.platform == 'darwin')"
-  ],
-  "tests/integration/test_grafana_native_runtime.py": [
-    "skip('set MEIVA_TEST_GRAFANA_BIN and MEIVA_TEST_GRAFANA_HOME to run the native Grafana contract')"
   ]
 }

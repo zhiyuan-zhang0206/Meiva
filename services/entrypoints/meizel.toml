@@ -1,5 +1,4 @@
-exports = ["binary_exec.py"]
+exports = []
 
 [roots]
-"binary_exec.py" = { kinds = ["argv"], why = "Process entry that replaces itself with an installed native binary named by its command line; it reads argv once and execs." }
 "mcp_daemon.py" = { kinds = ["clock", "home", "platform"], why = "MCP daemon process entry boots settings and composes Chrome routing with its own home and clock." }

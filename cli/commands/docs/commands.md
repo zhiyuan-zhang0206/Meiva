@@ -25,8 +25,7 @@ subpackages hold the domains, each an independent package door:
   decisions in `agents/relay/`.
 - `management/` — schedules
 - `extensions/` — skills, MCP servers, memory
-- `observability/` — native LGTM desired state, the OTel collector, trace
-  shipping, logs; owns `lgtm_native.py` and `otel_collector.py`
+- `observability/` — local log rotation and retention (`logs.py`)
 - `converge/` — the step contract (`spec.py`), the rendered-file guard
   (`rendered_file.py`) and the firewall wiring behind `meiva firewall status` /
   `meiva firewall sync` (`firewall.py`, `firewall_command.py`, `plans/firewall_report.py`).

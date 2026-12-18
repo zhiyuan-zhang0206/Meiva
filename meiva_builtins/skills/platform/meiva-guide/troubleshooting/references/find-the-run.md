@@ -1,6 +1,6 @@
 # Find the run — conversation content
 
-Loki answers "what happened"; the agent's own record answers "what was actually said".
+The host log answers "what happened"; the agent's own record answers "what was actually said".
 Come here when you need the messages themselves, or an agent's own history.
 
 ## Read the timeline
@@ -20,8 +20,7 @@ Each agent's state is in its own SQLite database on the host that runs it:
 node configuration is `~/.meiva/host/host.json`. Go through `meiva agents` rather than reading
 these files by hand; the schema is code, not documentation.
 
-## Pair it with a trace
+## Pair it with the host log
 
-Spans are metadata-only ([spans](spans.md)). Take the `trace_id` and time window from Loki
-([event-stream](event-stream.md)), then match them against the timeline page for the same
-window.
+Take the `trace_id` and time window from the host log (`<host home>/logs/host.jsonl`), then
+match them against the timeline page for the same window.

@@ -108,7 +108,7 @@ OTHER_SENSES: dict[str, tuple[str, ...]] = {
     "node_name": ("agent/",),
     "node_id": ("scripts/audit/", "scripts/ci/", "scripts/lint/", "services/desktop/computer/"),
     "unknown_node": ("scripts/ci/",),
-    "call_node": ("base/telemetry/events/", "scripts/audit/", "scripts/rules/"),
+    "call_node": ("scripts/audit/", "scripts/rules/"),
     "source_node": ("scripts/model_registry/",),
     "native_turn": ("base/lm/harness/",),
 }

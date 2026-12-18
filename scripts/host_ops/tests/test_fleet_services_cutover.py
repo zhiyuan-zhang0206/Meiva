@@ -9,10 +9,7 @@ from pydantic import TypeAdapter
 
 from scripts.host_ops.host_deploy.cutover_bootstrap import (
     Ops,
-    SidecarPlan,
-    apply_target,
     plan_target,
-    unit_args,
 )
 from scripts.host_ops.host_deploy.fleet_config import FleetHostTarget
 from scripts.host_ops.host_deploy.fleet_services import (
@@ -21,15 +18,11 @@ from scripts.host_ops.host_deploy.fleet_services import (
     parse_services,
     wanted_kinds,
 )
-from scripts.host_ops.host_deploy.sidecar_units import desktop_launch_args, lgtm_refusal
-from services.agent_runner.host_deploy.plist import BINARY_KINDS, render_sidecar_plist
-from services.entrypoints.binary_exec import resolve_binary
+from scripts.host_ops.host_deploy.sidecar_units import desktop_launch_args
 
 _REV = "a" * 64
-_OBJ = TypeAdapter(dict[str, object])
 _HOSTS = {"air", "mini", "studio"}
 _RAW: dict[str, object] = {
-    "lgtm_host": "air",
     "memory": {
         "search_host": "air",
         "indexer_host": "air",
@@ -70,7 +63,7 @@ def _target(tmp_path: Path, name: str = "air") -> FleetHostTarget:
     return FleetHostTarget(**base)  # pyright: ignore[reportArgumentType]
 
 
-def _ops(target: FleetHostTarget, home: Path, *, present: bool = True) -> Ops:
+def _ops(target: FleetHostTarget, home: Path) -> Ops:
     def runner(script: str, _stdin: bytes) -> tuple[int, bytes]:
         if "getpwuid" in script:
             return 0, str(home).encode()
@@ -81,8 +74,6 @@ def _ops(target: FleetHostTarget, home: Path, *, present: bool = True) -> Ops:
         if words[:1] == ["cat"] and len(words) == 2:
             p = Path(words[1])
             return (0, p.read_bytes()) if p.is_file() else (1, b"")
-        if words[:2] == ["test", "-e"]:
-            return (0 if present else 1), b""
         if words[:2] == ["launchctl", "print"]:
             return 1, b""
         raise AssertionError(f"unexpected shell call: {script}")
@@ -90,23 +81,21 @@ def _ops(target: FleetHostTarget, home: Path, *, present: bool = True) -> Ops:
     return Ops(target, runner=runner)
 
 
-def _legacy(agents: Path, kind: str, argv: list[str], cwd: str | None = None) -> None:
+def _legacy(agents: Path, kind: str, argv: list[str]) -> None:
     agents.mkdir(parents=True, exist_ok=True)
     payload: dict[str, object] = {
         "Label": f"io.meiva.metaharness.sidecar.{kind}",
         "ProgramArguments": argv,
-        "EnvironmentVariables": {"GF_PATHS_DATA": "/data/grafana", "KEEP": "1"},
+        "EnvironmentVariables": {"KEEP": "1"},
     }
-    if cwd:
-        payload["WorkingDirectory"] = cwd
     _ = (agents / f"io.meiva.metaharness.sidecar.{kind}.plist").write_bytes(plistlib.dumps(payload))
 
 
 def test_parse_services_is_optional_and_closed() -> None:
     assert parse_services(None, _HOSTS) == FleetServices()
     for bad in (
-        {"lgtm_host": "nowhere"},
-        {"lgtm_host": "air", "extra": 1},
+        {"lgtm_host": "air"},
+        {"memory": _memory(), "extra": 1},
         {"memory": {**_memory(), "search_host": "ghost"}},
     ):
         with pytest.raises(ValueError, match=r"fleet host|Unknown keys"):
@@ -121,17 +110,9 @@ def test_remote_indexer_requires_search_address() -> None:
 
 def test_wanted_kinds_follow_placement() -> None:
     services = _services()
-    assert wanted_kinds(services, "air") == (
-        "otel-collector",
-        "lgtm-loki",
-        "lgtm-tempo",
-        "lgtm-prometheus",
-        "lgtm-grafana",
-        "memory-search",
-        "memory-indexer",
-    )
-    assert wanted_kinds(services, "mini") == ("otel-collector", "embeddinggemma")
-    assert wanted_kinds(services, "studio") == ("otel-collector",)
+    assert wanted_kinds(services, "air") == ("memory-search", "memory-indexer")
+    assert wanted_kinds(services, "mini") == ("embeddinggemma",)
+    assert wanted_kinds(services, "studio") == ()
 
 
 def test_memory_args_point_indexer_at_remote_embedder() -> None:
@@ -147,77 +128,13 @@ def test_memory_args_point_indexer_at_remote_embedder() -> None:
         _ = memory_args("browser", Path("/h"), memory)
 
 
-def test_lgtm_refusal_names_the_second_station() -> None:
-    kinds = {"lgtm-grafana", "browser"}
-    assert lgtm_refusal(_services(), "air", kinds) is None
-    assert "services.lgtm_host is 'air'" in (lgtm_refusal(_services(), "mini", kinds) or "")
-    assert "no services.lgtm_host" in (lgtm_refusal(FleetServices(), "mini", kinds) or "")
-    assert lgtm_refusal(_services(), "mini", {"browser"}) is None
-
-
-def test_unit_args_keep_binary_argv_without_wrapper() -> None:
-    assert unit_args("lgtm-loki", ["/bin/loki", "-config.file=/c.yml"]) == [
-        "/bin/loki",
-        "-config.file=/c.yml",
-    ]
-    assert unit_args("browser", ["/py", "-m", "mod", "--a", "1"]) == ["--a", "1"]
-
-
-def test_legacy_lgtm_is_retired_keeping_data_env_and_cwd(tmp_path: Path) -> None:
-    agents = tmp_path / "Library" / "LaunchAgents"
-    _legacy(agents, "lgtm-grafana", ["/opt/grafana", "server", "--homepath=/g"], "/g")
-    target = _target(tmp_path)
-    plan = plan_target(_ops(target, tmp_path), target, _services())
-    grafana = next(c for c in plan.sidecars if c.kind == "lgtm-grafana")
-    assert grafana.retire == ("io.meiva.metaharness.sidecar.lgtm-grafana.plist",)
-    assert grafana.new_label == "io.meiva.host.air.sidecar.lgtm-grafana"
-    assert list(grafana.daemon_args) == ["/opt/grafana", "server", "--homepath=/g"]
-    new = _OBJ.validate_python(plistlib.loads(grafana.rendered))
-    assert new["WorkingDirectory"] == "/g"
-    env = TypeAdapter(dict[str, str]).validate_python(new["EnvironmentVariables"])
-    assert env["GF_PATHS_DATA"] == "/data/grafana"
-    assert env["KEEP"] == "1"
-    assert grafana.blocked is None
-
-
-def test_second_lgtm_station_blocks_apply_without_changes(tmp_path: Path) -> None:
-    agents = tmp_path / "Library" / "LaunchAgents"
-    _legacy(agents, "lgtm-loki", ["/opt/loki"])
+def test_a_wanted_memory_unit_is_added_and_is_idempotent(tmp_path: Path) -> None:
     target = _target(tmp_path, "mini")
-    plan = plan_target(_ops(target, tmp_path), target, _services())
-    loki = next(c for c in plan.sidecars if c.kind == "lgtm-loki")
-    assert loki.blocked is not None
-    assert plan.report()["sidecars"] != []
-    ops = _ops(target, tmp_path)
-    with pytest.raises(RuntimeError, match="nothing was changed"):
-        apply_target(
-            ops,
-            target,
-            plan,
-            sha="a" * 40,
-            rid="rel-x",
-            bundle=Path("/nonexistent.bundle"),
-            detached_local=False,
-        )
-
-
-def test_missing_binaries_block_new_units(tmp_path: Path) -> None:
-    target = _target(tmp_path, "studio")
-    plan = plan_target(_ops(target, tmp_path, present=False), target, _services())
-    collector = next(c for c in plan.sidecars if c.kind == "otel-collector")
-    assert isinstance(collector, SidecarPlan)
-    assert collector.blocked is not None
-    assert collector.blocked.startswith("missing on the host")
-    assert collector.new_label == "io.meiva.host.studio.sidecar.otel-collector"
-
-
-def test_collector_is_added_on_every_host_and_is_idempotent(tmp_path: Path) -> None:
-    target = _target(tmp_path, "studio")
     first = plan_target(_ops(target, tmp_path), target, _services())
-    assert [c.kind for c in first.sidecars] == ["otel-collector"]
+    assert [c.kind for c in first.sidecars] == ["embeddinggemma"]
     agents = tmp_path / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
-    _ = (agents / "io.meiva.host.studio.sidecar.otel-collector.plist").write_bytes(
+    _ = (agents / "io.meiva.host.mini.sidecar.embeddinggemma.plist").write_bytes(
         first.sidecars[0].rendered
     )
     second = plan_target(_ops(target, tmp_path), target, _services())
@@ -225,43 +142,9 @@ def test_collector_is_added_on_every_host_and_is_idempotent(tmp_path: Path) -> N
     assert second.sidecars[0].rendered == first.sidecars[0].rendered
 
 
-def test_binary_unit_plist_runs_through_binary_exec(tmp_path: Path) -> None:
-    raw = render_sidecar_plist(
-        host_home=tmp_path,
-        user_home=tmp_path,
-        entry_script=tmp_path / "bin" / "node_entry.py",
-        python_bin=Path("/py"),
-        node_name="air",
-        kind="lgtm-loki",
-        daemon_args=["/opt/loki"],
-        extra_path="/usr/bin",
-        extra_env={},
-        working_directory=Path("/data/loki"),
-    )
-    plist = _OBJ.validate_python(plistlib.loads(raw))
-    assert plist["WorkingDirectory"] == "/data/loki"
-    argv = TypeAdapter(list[str]).validate_python(plist["ProgramArguments"])
-    assert "services.entrypoints.binary_exec" in argv
-    assert argv[-2:] == ["--", "/opt/loki"]
-    assert "lgtm-loki" in BINARY_KINDS
-
-
-def test_resolve_binary_requires_an_executable_absolute_path(tmp_path: Path) -> None:
-    exe = tmp_path / "bin"
-    _ = exe.write_text("#!/bin/sh\n", encoding="utf-8")
-    exe.chmod(0o755)
-    assert resolve_binary([str(exe), "-x"]) == (str(exe), [str(exe), "-x"])
-    plain = tmp_path / "plain"
-    _ = plain.write_text("x", encoding="utf-8")
-    plain.chmod(0o644)
-    for bad in ([], ["relative/bin"], [str(tmp_path / "missing")], [str(plain)]):
-        with pytest.raises(SystemExit):
-            _ = resolve_binary(bad)
-
-
-def test_without_a_services_block_the_plan_ignores_lgtm_and_collector(tmp_path: Path) -> None:
+def test_the_plan_leaves_unmanaged_lgtm_and_collector_units_alone(tmp_path: Path) -> None:
     agents = tmp_path / "Library" / "LaunchAgents"
-    _legacy(agents, "lgtm-grafana", ["/opt/grafana", "server"], "/g")
+    _legacy(agents, "lgtm-grafana", ["/opt/grafana", "server"])
     _legacy(agents, "otel-collector", ["/opt/otelcol"])
     _legacy(agents, "browser", ["/py", "-m", "mod", "--a", "1"])
     before = {p.name: p.read_bytes() for p in agents.iterdir()}
@@ -271,17 +154,10 @@ def test_without_a_services_block_the_plan_ignores_lgtm_and_collector(tmp_path: 
     explicit = plan_target(_ops(target, tmp_path), target, FleetServices())
     assert [c.kind for c in default.sidecars] == ["browser"]
     assert default.report() == explicit.report()
-    assert all(
-        "blocked" not in row
-        for row in TypeAdapter(list[dict[str, object]]).validate_python(
-            default.report()["sidecars"]
-        )
-    )
-    assert all(c.blocked is None for c in default.sidecars)
     assert before == {p.name: p.read_bytes() for p in agents.iterdir()}
 
 
-def test_a_services_block_enables_the_binary_units() -> None:
+def test_a_services_block_enables_the_memory_units() -> None:
     assert _services().enabled
 
 

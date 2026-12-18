@@ -6,13 +6,12 @@ default cautions below ([operations](../SKILL.md)).
 
 ## Observe first
 
-Before the per-symptom checks below, establish what the cluster recorded for the affected
-agent, machine or service in the window, from any machine and without ssh: the Loki window
-by `agent_id` and `machine`, then the trace for any `trace_id` it shows
-([troubleshooting](../../troubleshooting/SKILL.md)). Only then read `lsof`, `ps`,
-`~/.meiva/host/logs/host.jsonl` (the host's log) and `agent-host.err.log` (its crash output)
-on the host; a check that finds nothing in one store (events carry nothing below INFO; DEBUG
-lives in the host's log files) does not show the thing did not happen.
+Before the per-symptom checks below, establish what the host recorded for the affected
+agent or service in the window: the agent's timeline, then `~/.meiva/host/logs/host.jsonl`
+(the host's log) on the host that runs it, filtered by `agent` or `trace_id`
+([troubleshooting](../../troubleshooting/SKILL.md)). Only then read `lsof`, `ps` and
+`agent-host.err.log` (its crash output); a check that finds nothing in one file does not show
+the thing did not happen.
 
 Host surfaces to probe (`agent_host`, `invocation.host_runtime`): `:8280` `/api/*` browser
 HTTP, `:18281/healthz`, `:18282/host-local/deploy-status` (signed peer deploy), `:8290/login`

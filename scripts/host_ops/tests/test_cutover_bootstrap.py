@@ -165,12 +165,9 @@ def test_match_sidecar_is_exact() -> None:
         "io.meiva.metaharness.sidecar.unknown-kind.plist",
         "io.meiva.bridge.antigravity.18.plist",
         "io.meiva.host.other.sidecar.browser.plist",
+        "io.meiva.metaharness.sidecar.otel-collector.plist",
     ):
         assert match_sidecar(name, "mini") is None
-    assert match_sidecar("io.meiva.metaharness.sidecar.otel-collector.plist", "mini") == (
-        "otel-collector",
-        True,
-    )
 
 
 def test_legacy_sidecar_is_migrated_with_env_preserved(tmp_path: Path) -> None:

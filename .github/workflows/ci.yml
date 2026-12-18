@@ -6,8 +6,7 @@
 #   `host-marks`) apply to the PR diff.
 # - `backend-static` runs incremental `ruff`, `clock_lattice_cli --only`, and `basedpyright`
 #   over `meizel impacted` closure (skipping native Postgres/Redis bootstrap unless
-#   `migrations/` or `db/schema.sql` changed, and reserving Grafana native smoke for full
-#   runs).
+#   `migrations/` or `db/schema.sql` changed).
 # - `backend-structure` runs incremental `pre-commit` structural gates and `meizel check
 #   --changed` (widening to full `meizel check` and debt diff when manifests, policy, or
 #   deletions appear).
@@ -665,33 +664,6 @@ jobs:
 
       - name: Verify uv.lock is fresh
         run: uv lock --check
-
-      - name: Cache native Grafana 13.2.3
-        if: ${{ github.event_name != 'pull_request' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/grafana_13.2.3_36482603486_linux_amd64.tar.gz
-          key: grafana-native-13.2.3-36482603486-linux-amd64
-
-      - name: Validate native Grafana alert provisioning and Trace navigation (no Docker)
-        if: ${{ github.event_name != 'pull_request' }}
-        shell: bash
-        run: |
-          archive="$RUNNER_TEMP/grafana_13.2.3_36482603486_linux_amd64.tar.gz"
-          if [[ ! -f "$archive" ]]; then
-            curl --fail --location --retry 5 --retry-all-errors \
-              --output "$archive" \
-              https://dl.grafana.com/grafana/release/13.2.3/grafana_13.2.3_36482603486_linux_amd64.tar.gz
-          fi
-          echo "6107ad27016296aac38e0d7ffa8753ab540b5541ad27e94790f771289d733235  $archive" \
-            | sha256sum --check --strict
-          install_dir="$RUNNER_TEMP/grafana-native-13.2.3"
-          rm -rf "$install_dir"
-          mkdir -p "$install_dir"
-          tar -xzf "$archive" -C "$install_dir" --strip-components=1
-          MEIVA_TEST_GRAFANA_BIN="$install_dir/bin/grafana" \
-          MEIVA_TEST_GRAFANA_HOME="$install_dir" \
-            uv run pytest tests/integration/test_grafana_native_runtime.py -q
 
       - name: Run ruff check
         if: ${{ github.event_name != 'pull_request' }}

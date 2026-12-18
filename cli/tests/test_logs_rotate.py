@@ -112,38 +112,35 @@ def test_prior_utc_day_keeps_an_empty_file(
     assert f"rotate_state\tpath={log}\tbytes=0\taction=kept" in capsys.readouterr().out
 
 
-def test_native_scope_excludes_grafana_archives_symlinks_and_nested_files(
+def test_rotation_skips_archives_symlinks_and_nested_files(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from cli.commands.observability.logs import cmd_logs_rotate
 
     logs_path = tmp_path / "logs"
-    native = tmp_path / "lgtm" / "native" / "logs"
     logs_path.mkdir()
-    native.mkdir(parents=True)
-    loki = _dated_file(native / "loki.log", b"loki", _NOW - timedelta(days=1))
-    grafana = _dated_file(native / "grafana.log", b"grafana", _NOW - timedelta(days=1))
+    live = _dated_file(logs_path / "meiva-ops.out.log", b"ops", _NOW - timedelta(days=1))
     prior_archive = _dated_file(
-        native / "prometheus.log.2026-09-06", b"prior", _NOW - timedelta(days=1)
+        logs_path / "meiva-ops.out.log.2026-09-06", b"prior", _NOW - timedelta(days=1)
     )
-    nested = _dated_file(native / "nested" / "dbg-stdout.log", b"nested", _NOW - timedelta(days=1))
-    outside = _dated_file(tmp_path / "outside.log", b"outside", _NOW - timedelta(days=1))
-    symlink = native / "prometheus.log"
+    nested = _dated_file(
+        logs_path / "nested" / "meiva-web.out.log", b"nested", _NOW - timedelta(days=1)
+    )
+    outside = _dated_file(tmp_path / "outside.out.log", b"outside", _NOW - timedelta(days=1))
+    symlink = logs_path / "meiva-gateway.out.log"
     symlink.symlink_to(outside)
 
     rc = cmd_logs_rotate(dry_run=False, size_mib=64, logs_path=logs_path, now=_NOW)
 
     assert rc == 0
-    assert loki.read_bytes() == b""
-    assert _archive(loki).read_bytes() == b"loki"
-    assert grafana.read_bytes() == b"grafana"
+    assert live.read_bytes() == b""
+    assert _archive(live).read_bytes() == b"ops"
     assert prior_archive.read_bytes() == b"prior"
     assert nested.read_bytes() == b"nested"
     assert symlink.is_symlink()
     assert outside.read_bytes() == b"outside"
     out = capsys.readouterr().out
-    assert str(loki) in out
-    assert str(grafana) not in out
+    assert str(live) in out
     assert str(prior_archive) not in out
     assert str(nested) not in out
     assert str(symlink) not in out
