@@ -358,16 +358,17 @@ async def _running() -> AttachedRunStatus:
     return "running"
 
 
-@pytest.mark.parametrize("failure", ["outer-json", "inner-json", "read-timeout"])
+@pytest.mark.parametrize("failure", ["outer-json", "inner-json", "read-timeout", "read-bug"])
 async def test_advisory_status_failure_does_not_cancel_inbox_send(
-    tmp_path: Path, failure: str
+    tmp_path: Path, failure: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     home = _ClientHome()
     home.lose_ack = False
     sending = asyncio.Event()
+    private_response = "Sensitive app response fixture"
 
     def wire(request: httpx.Request) -> httpx.Response:
-        if b'"report_runtime_state"' not in request.content or failure == "read-timeout":
+        if b'"report_runtime_state"' not in request.content or failure.startswith("read-"):
             return home.wire(request)
         home.status_reported.set()
         if failure == "inner-json":
@@ -385,6 +386,8 @@ async def test_advisory_status_failure_does_not_cancel_inbox_send(
         if failure == "read-timeout":
             async with asyncio.timeout(0):
                 await asyncio.sleep(0)
+        if failure == "read-bug":
+            raise LookupError(private_response)
         return "running"
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
@@ -407,8 +410,11 @@ async def test_advisory_status_failure_does_not_cancel_inbox_send(
             _ = task.cancel()
     assert not slot.exists()
     assert home.ack_keys == list(home.accepted)
-    if failure == "read-timeout":
+    if failure.startswith("read-"):
         assert home.status == "unavailable"
+    if failure == "read-bug":
+        assert "LookupError" in caplog.text
+        assert private_response not in caplog.text
 
 
 async def test_connection_refusal_exhausts_same_key_after_one_retry(tmp_path: Path) -> None:

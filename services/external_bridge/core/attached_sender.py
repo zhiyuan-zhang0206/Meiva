@@ -169,11 +169,18 @@ class AttachedSender:
 
     async def _report_status(self, read_status: ReadStatus) -> None:
         while True:
+            status: AttachedRunStatus = "unavailable"
             try:
                 status = await read_status()
-            except Exception as error:
+            except _APP_ERRORS as error:
                 _log.debug("Attached status read failed (%s)", type(error).__name__)
-                status = "unavailable"
+            except Exception as error:
+                # Keep the stack for diagnosis without logging provider response text.
+                diagnostic = RuntimeError(type(error).__name__)
+                _log.warning(
+                    "Unexpected attached status read failure",
+                    exc_info=(type(diagnostic), diagnostic, error.__traceback__),
+                )
             try:
                 await self.mcp.report_runtime_state(status)
             except (McpRpcError, OSError, httpx.HTTPError) as error:
