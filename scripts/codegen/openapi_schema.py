@@ -11,13 +11,6 @@ from base.agents.history.context_breakdown import (
 )
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.messages.quote import QuoteV2
-from base.agents.observation.roster import (
-    AgentCard,
-    AgentDirectoryPage,
-    AgentLineage,
-    AgentRoster,
-    MeivaWorker,
-)
 from base.agents.observation.snapshot import OpenQuestion
 from base.agents.to_user.models import (
     ToUserDocument,
@@ -91,7 +84,6 @@ from base.host.resource.reading import ResourceSample
 from ops.cluster_status import ClusterStatus
 from scripts.codegen.web_schemas.agents import (
     AgentMessageEnqueued,
-    AgentRow,
     AgentVisibilityResult,
     AttentionCounts,
     PendingInbound,
@@ -108,7 +100,6 @@ from scripts.codegen.web_schemas.cluster import (
     SystemStatus,
 )
 from scripts.codegen.web_schemas.inspector import (
-    AgentInspectLive,
     AgentInspectStatistics,
     BackgroundTask,
     BackgroundTaskUnavailable,
@@ -125,16 +116,10 @@ from scripts.codegen.web_schemas.uploads import UploadSendRequest
 _RESPONSE_MODELS: tuple[type[object], ...] = (
     Acceptance,
     ActiveSchedule,
-    AgentCard,
     AgentCost,
-    AgentDirectoryPage,
-    AgentInspectLive,
     AgentInspectStatistics,
-    AgentLineage,
     AgentMachineRow,
     AgentMessageEnqueued,
-    AgentRoster,
-    AgentRow,
     AgentStatus,
     AgentVisibilityResult,
     AnswerQuestions,
@@ -171,7 +156,6 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     LiveSubagent,
     LiveSubscriptionBalances,
     MachineStatus,
-    MeivaWorker,
     MemoryNoteResponse,
     ModelsResponse,
     NodeStatusObservation,

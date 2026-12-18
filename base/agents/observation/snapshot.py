@@ -1,8 +1,5 @@
 # meiva:note
 # Full lifecycle detail for one selected agent.
-#
-# Directory cards and the live tree have their own bounded read contract in
-# ``base.agents.observation.roster``; detailed question bodies never cross that boundary.
 
 
 from __future__ import annotations

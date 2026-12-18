@@ -618,7 +618,7 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "base/api_contracts/agent_contract.py",
         "base/api_contracts/config.py",
         "base/agents/history/timeline.py",
-        "base/agents/observation/roster.py",
+        "scripts/codegen/web_schemas/inspector.py",
         "base/agents/observation/evidence.py",
         "base/agents/history/timeline_item.py",
         "ops/cluster_status/model.py",
@@ -686,7 +686,7 @@ def test_diff_and_shallow_history_failures_run_freshness() -> None:
 
 
 def test_selector_config_and_runtime_failures_run_freshness() -> None:
-    paths = ("base/agents/observation/roster.py",)
+    paths = ("scripts/codegen/web_schemas/inspector.py",)
     for output, log, _ in (
         select("pull_request", paths, read_error=PermissionError("config unreadable")),
         select("pull_request", paths, yaml_error=yaml.YAMLError("invalid YAML")),
@@ -702,7 +702,7 @@ def test_selector_config_and_runtime_failures_run_freshness() -> None:
 def test_missing_hook_defaults_to_run() -> None:
     output, log, _ = select(
         "pull_request",
-        ("base/agents/observation/roster.py",),
+        ("scripts/codegen/web_schemas/inspector.py",),
         yaml_config={"repos": []},
     )
     assert output == "run=true\n"
@@ -721,7 +721,7 @@ def test_failure_after_skip_output_is_written_still_runs_freshness() -> None:
 def test_selector_import_failure_defaults_to_run() -> None:
     output, log, _ = select(
         "pull_request",
-        ("base/agents/observation/roster.py",),
+        ("scripts/codegen/web_schemas/inspector.py",),
         yaml_missing=True,
     )
     assert output == "run=true\n"

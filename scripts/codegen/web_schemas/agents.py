@@ -7,27 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from base.agents.messages.envelope import InboundSender
 from base.agents.messages.inbound_images import TimelineUploadFile
 from base.agents.messages.quote import Quote
-from base.agents.observation.snapshot import AgentSnapshot
 from base.api_contracts.agent_contract import AgentStatus
 from base.api_contracts.question import QuestionAnswer, QuestionSpec
 
 
 def _omit_none(value: object) -> bool:
     return value is None
-
-
-class AgentRow(AgentSnapshot):
-    model_config = ConfigDict(
-        json_schema_extra={
-            "description": (
-                "GET /api/agents/{id} detail, including response-required notice bodies.\n"
-                "\n"
-                "The directory and live roster use bounded cards from base.agents.observation.roster.\n"
-                "last_active_at is the real-activity clock; last_inbound_at is the latest\n"
-                "inbound message clock."
-            )
-        }
-    )
 
 
 class AgentVisibilityResult(BaseModel):
