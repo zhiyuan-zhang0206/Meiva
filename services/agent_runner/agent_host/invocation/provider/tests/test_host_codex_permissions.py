@@ -120,8 +120,8 @@ assert meiva.self.AGENT_ID == 42
 assert str(meiva.self.AGENT_UUID) == '0190a000-0000-7000-8000-000000000001'
 assert meiva.files.workspace() == Path.cwd()
 assert not meiva.agents.list_agents(limit=20).agents
-assert meiva.agents.get_status(43) == 'idling'
-assert meiva.agents.get_last_message(43) == 'last'
+assert meiva.agents.get_status(43).status == 'idling'
+assert meiva.agents.get_last_message(43).text == 'last'
 for _ in range(2):
     meiva.agents.send_message(43, 'hello', operation_key='send')
     assert meiva.agents.spawn('task', config_overlay={'llm_model': 'approved'},
@@ -144,8 +144,16 @@ async def test_codeact_sdk_without_settings_or_postgres(tmp_path: Path) -> None:
             "workspace": str(work),
         },
         "read_agents": {"result": "agent_directory", "agents": [], "next_cursor": None},
-        "agent_status": {"result": "agent_status", "status": "idling"},
-        "agent_last_message": {"result": "agent_last_message", "text": "last"},
+        "agent_status": {
+            "result": "agent_status",
+            "status": "idling",
+            "agent": {"uuid": "0190a000-0000-7000-8000-000000000043", "alias": 43, "label": "Peer"},
+        },
+        "agent_last_message": {
+            "result": "agent_last_message",
+            "text": "last",
+            "agent": {"uuid": "0190a000-0000-7000-8000-000000000043", "alias": 43, "label": "Peer"},
+        },
         "send": {"result": "accepted"},
         "spawn": {"result": "spawned", "alias": 44},
         "agent_interrupt": {"result": "agent_interrupt", "interrupted": True},

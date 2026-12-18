@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -413,11 +412,9 @@ def test_two_hosts_claim_alias_one_and_sync_bidirectional_coexistence(
     store = ExternalAgentStore()
 
     with host_db_connection(db_a) as conn_a:
-        agent_a = store.claim_identity(
+        agent_a = store.register_agent(
             conn_a,
-            client_name="claude-host-a",
             label="Claude A",
-            harness="claude",
             connected_host="host-a",
             now="2026-12-15T12:00:00Z",
             allocate_uuid=lambda: "uuid-host-a-1",
@@ -426,11 +423,9 @@ def test_two_hosts_claim_alias_one_and_sync_bidirectional_coexistence(
         events_a, _ = read_outbox_since(conn_a, since_seq=0)
 
     with host_db_connection(db_b) as conn_b:
-        agent_b = store.claim_identity(
+        agent_b = store.register_agent(
             conn_b,
-            client_name="codex-host-b",
             label="Codex B",
-            harness="codex",
             connected_host="host-b",
             now="2026-12-15T12:00:00Z",
             allocate_uuid=lambda: "uuid-host-b-1",
@@ -466,18 +461,16 @@ def test_two_hosts_claim_alias_one_and_sync_bidirectional_coexistence(
 
     db_c = ensure_host_db(tmp_path / "host_c" / "state")
     with host_db_connection(db_c) as conn_c:
-        _ = store.claim_identity(
+        _ = store.register_agent(
             conn_c,
-            client_name="claude-host-a",
             label="Colliding Client",
-            harness="claude",
             connected_host="host-c",
             now="2026-12-15T12:02:00Z",
             allocate_uuid=lambda: "uuid-colliding-client",
         )
         conflict_events, _ = read_outbox_since(conn_c, since_seq=0)
 
-    with caplog.at_level(logging.WARNING), host_db_connection(db_a) as conn_a:
+    with host_db_connection(db_a) as conn_a:
         applied_conflict = apply_peer_sync_batch(
             conn_a,
             peer_host="host-c",
@@ -486,10 +479,8 @@ def test_two_hosts_claim_alias_one_and_sync_bidirectional_coexistence(
             observed_at="2026-12-15T12:03:00Z",
         )
         assert applied_conflict == len(conflict_events)
-        assert store.get_by_uuid(conn_a, "uuid-colliding-client") is None
-        owner = store.get_by_client_name(conn_a, "claude-host-a")
-        assert owner is not None and owner.uuid == "uuid-host-a-1"
-        assert "already owned by" in caplog.text
+        assert store.get_by_uuid(conn_a, "uuid-colliding-client") is not None
+        assert store.get_by_uuid(conn_a, "uuid-host-a-1") is not None
 
 
 async def test_host_sync_client_emits_on_external_inbox_only_for_new_unread_rows(
@@ -502,11 +493,9 @@ async def test_host_sync_client_emits_on_external_inbox_only_for_new_unread_rows
     now = datetime(2026, 12, 15, 2, 0, tzinfo=UTC)
 
     with host_db_connection(db_a) as conn_a:
-        agent = store.claim_identity(
+        agent = store.register_agent(
             conn_a,
-            client_name="ext-agent-b",
             label="Ext B",
-            harness="external_mcp",
             connected_host="host-b",
             now="2026-12-15T02:00:00Z",
             allocate_uuid=lambda: "uuid-ext-b",
@@ -521,11 +510,9 @@ async def test_host_sync_client_emits_on_external_inbox_only_for_new_unread_rows
             now="2026-12-15T02:00:01Z",
         )
     with host_db_connection(db_b) as conn_b:
-        _ = store.claim_identity(
+        _ = store.register_agent(
             conn_b,
-            client_name="ext-agent-b",
             label="Ext B",
-            harness="external_mcp",
             connected_host="host-b",
             now="2026-12-15T02:00:00Z",
             allocate_uuid=lambda: "uuid-ext-b",

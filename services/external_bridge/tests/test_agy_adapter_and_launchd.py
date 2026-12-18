@@ -439,7 +439,7 @@ async def test_build_provider_adapter_discovers_daemon_hub_under_home_dir(tmp_pa
     assert seen_methods == ["GetWorkspaceInfos", "GetCascadeTrajectory"]
 
 
-def test_launchd_cli_preserves_client_name_label_from_end_and_env(
+def test_launchd_cli_preserves_agent_uuid_label_from_end_and_env(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     host_home = _deployed_host(tmp_path)
@@ -462,10 +462,8 @@ def test_launchd_cli_preserves_client_name_label_from_end_and_env(
             "https://meiva.example/mcp",
             "--token-file",
             str(token_file),
-            "--agent-alias",
-            "18",
-            "--client-name",
-            "agy-18",
+            "--agent-uuid",
+            "0190a000-0000-7000-8000-000000000018",
             "--label",
             "AGY #18",
             "--session-id",
@@ -481,7 +479,7 @@ def test_launchd_cli_preserves_client_name_label_from_end_and_env(
     )
     assert code == 0
     out = capsys.readouterr().out
-    expected_label = plist_label("antigravity", 18)
+    expected_label = plist_label("antigravity", "0190a000-0000-7000-8000-000000000018")
     plist_file = launch_dir / f"{expected_label}.plist"
     assert f"launchctl bootout gui/501/{expected_label}" in out
     assert f"launchctl bootstrap gui/501 {plist_file}" in out
@@ -489,8 +487,10 @@ def test_launchd_cli_preserves_client_name_label_from_end_and_env(
 
     loaded = _OBJ.validate_python(object_of(plistlib.loads, plist_file.read_bytes()))
     program_args = _STRS.validate_python(loaded["ProgramArguments"])
-    assert program_args[program_args.index("--agent-alias") + 1] == "18"
-    assert program_args[program_args.index("--client-name") + 1] == "agy-18"
+    assert (
+        program_args[program_args.index("--agent-uuid") + 1]
+        == "0190a000-0000-7000-8000-000000000018"
+    )
     assert program_args[program_args.index("--label") + 1] == "AGY #18"
     assert "--from-end" in program_args
     assert loaded["WorkingDirectory"] == str(host_home)
@@ -515,8 +515,6 @@ def test_launchd_cli_refuses_a_machine_without_a_deployed_host(tmp_path: Path) -
                 "https://meiva.example/mcp",
                 "--token-file",
                 str(token_file),
-                "--client-name",
-                "agy-custom",
                 "--session-id",
                 "conv-custom",
                 "--state-dir",
@@ -562,8 +560,6 @@ def test_launchd_cli_load_flag_bootouts_bootstraps_and_kickstarts(
         str(token_file),
         "--agent-alias",
         "18",
-        "--client-name",
-        "agy-18",
         "--session-id",
         "conv-18",
         "--state-dir",

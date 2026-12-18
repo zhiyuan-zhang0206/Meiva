@@ -755,7 +755,7 @@ def test_self_agents_and_shell_help_surfaces() -> None:
 
     agents_out = _render(meiva.agents)
     assert (
-        "def interrupt(agent_id: int, message: str, *, operation_key: str | None = None) -> bool:"
+        "def interrupt(agent_id: int | UUID | str, message: str, *, operation_key: str | None = None) -> bool:"
         in agents_out
     )
 

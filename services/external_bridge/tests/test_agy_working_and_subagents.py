@@ -354,7 +354,7 @@ async def test_service_sync_runtime_state_working_mid_turn_resync_and_subagents(
             config=ExternalBridgeConfig(
                 mcp_url="https://meiva.example/mcp",
                 agent_alias=18,
-                client_name="agy-18",
+                agent_uuid=None,
                 label="Agy 18",
                 session_id="conv-18",
                 transcript_path=transcript_path,
@@ -370,7 +370,11 @@ async def test_service_sync_runtime_state_working_mid_turn_resync_and_subagents(
 
         # Before any transcript row is written, GetCascadeTrajectory running -> status="running".
         assert await service.sync_runtime_state() is True
-        assert backend.reported_runtime_states[-1] == {"status": "running", "subagents": []}
+        assert backend.reported_runtime_states[-1] == {
+            "caller": "agent-uuid-18",
+            "status": "running",
+            "subagents": [],
+        }
 
         # Deduplicated when state has not changed.
         assert await service.sync_runtime_state() is False
@@ -402,6 +406,7 @@ async def test_service_sync_runtime_state_working_mid_turn_resync_and_subagents(
         ]
         assert await service.sync_runtime_state(force_resync=True) is True
         assert backend.reported_runtime_states[-1] == {
+            "caller": "agent-uuid-18",
             "status": "running",
             "subagents": [
                 {
@@ -430,4 +435,8 @@ async def test_service_sync_runtime_state_working_mid_turn_resync_and_subagents(
                 "activity_pending": False,
             }
         ]
-        assert backend.reported_runtime_states[-1] == {"status": "online", "subagents": []}
+        assert backend.reported_runtime_states[-1] == {
+            "caller": "agent-uuid-18",
+            "status": "online",
+            "subagents": [],
+        }

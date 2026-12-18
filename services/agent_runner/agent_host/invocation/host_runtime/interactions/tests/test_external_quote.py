@@ -77,11 +77,9 @@ def _seed_external_agent(tmp_path: Path) -> tuple[_FakeBridge, UUID]:
     bridge = _FakeBridge(db_path=db_path)
     agent_uuid = UUID("0190a000-0000-7000-8000-000000000017")
     with bridge.open_db() as conn:
-        _ = bridge.store.claim_identity(
+        _ = bridge.store.register_agent(
             conn,
-            client_name="duet-quote",
             label="Duet",
-            harness="claude_duet",
             connected_host="mini",
             now="2026-12-16T00:00:00Z",
             allocate_uuid=lambda: str(agent_uuid),

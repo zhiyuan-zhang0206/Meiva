@@ -139,7 +139,7 @@ def _make_service(
         config=ExternalBridgeConfig(
             mcp_url="https://meiva.example/mcp",
             agent_alias=12,
-            client_name="agy-bridge",
+            agent_uuid=None,
             label=None,
             session_id=session_id,
             transcript_path=transcript_path,
@@ -482,7 +482,7 @@ async def test_service_lifecycle_logging_milestones(
 
     messages = "\n".join(rec.getMessage() for rec in caplog.records)
     assert "bound #12 (agent-uuid-12)" in messages
-    assert "client_name=agy-bridge" in messages
+    assert "agent_uuid=agent-uuid-12" in messages
     assert "mcp_session_id=sess-live" in messages
     assert "Wake delivered inbox_id=101" in messages
     assert "reconnecting" in messages

@@ -12,6 +12,7 @@ import pytest
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.incarnation.host_sdk import (
+    AgentDirectoryRow,
     AgentStatusRead,
     CallerIdentity,
     HostSDKRefusal,
@@ -31,6 +32,7 @@ _SNIPPET_PATH = "meiva_builtins/skills/coordination/meiva-goal/scripts/watch_idl
 type Answer = HostSDKResult | HostSDKRefusal
 
 _LAUNCHER = UUID("0190a5b8-0000-7000-8000-000000000007")
+_TARGET = AgentDirectoryRow(uuid="0190a000-0000-7000-8000-00000000f001", alias=42, label="Worker")
 
 
 def _load_snippet() -> ModuleType:
@@ -83,7 +85,7 @@ def bound_watcher() -> Iterator[Callable[[list[Answer]], HostSDKStub]]:
 def test_an_already_idle_target_wakes_on_the_first_read(
     bound_watcher: Callable[[list[Answer]], HostSDKStub],
 ) -> None:
-    host = bound_watcher([AgentStatusRead(status="idling")])
+    host = bound_watcher([AgentStatusRead(status="idling", agent=_TARGET)])
     vars(_load_snippet())["watch"](42, interval_s=0)
     [read, _identity, wake] = host.requests
     assert read == ReadAgentStatus(target=42)
@@ -97,8 +99,8 @@ def test_watch_reads_status_until_idle_through_a_host_refusal(
     host = bound_watcher(
         [
             HostSDKRefusal(reason="unavailable"),
-            AgentStatusRead(status="running"),
-            AgentStatusRead(status="idling"),
+            AgentStatusRead(status="running", agent=_TARGET),
+            AgentStatusRead(status="idling", agent=_TARGET),
         ]
     )
     vars(_load_snippet())["watch"](42, interval_s=0)

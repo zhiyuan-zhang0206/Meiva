@@ -71,7 +71,7 @@ class _FakeMcpBackend:
         default_factory=list[dict[str, object]]
     )
     displayed_replies: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
-    seen_client_names: list[str | None] = field(default_factory=list[str | None])
+    seen_agent_uuids: list[str | None] = field(default_factory=list[str | None])
     seen_tool_calls: list[tuple[str, dict[str, object]]] = field(
         default_factory=list[tuple[str, dict[str, object]]]
     )
@@ -105,8 +105,8 @@ class _FakeMcpBackend:
         raise AssertionError(f"unexpected MCP tool call {tool}")
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        raw_client = object_of(request.headers.get, "x-meiva-client-name")
-        self.seen_client_names.append(raw_client if isinstance(raw_client, str) else None)
+        raw_client = object_of(request.headers.get, "x-meiva-agent-uuid")
+        self.seen_agent_uuids.append(raw_client if isinstance(raw_client, str) else None)
         if request.method == "GET":
             return httpx.Response(
                 200,
@@ -223,8 +223,8 @@ def _assert_service_outputs(port: FakeAgyConversationPort, backend: _FakeMcpBack
     assert len(backend.displayed_replies) == 1
     assert backend.displayed_replies[0]["content"] == "Everything looks green."
     assert backend.displayed_replies[0]["inbox_id"] == 101
-    assert backend.seen_client_names
-    assert all(name == "agy-bridge" for name in backend.seen_client_names)
+    assert backend.seen_agent_uuids
+    assert "agent-uuid-12" in backend.seen_agent_uuids
     assert all(tool != "subscribe_events" for tool, _ in backend.seen_tool_calls)
 
 
@@ -246,7 +246,7 @@ async def test_external_bridge_service_wake_ack_work_steps_and_display(tmp_path:
             config=ExternalBridgeConfig(
                 mcp_url="https://meiva.example/mcp",
                 agent_alias=12,
-                client_name="agy-bridge",
+                agent_uuid=None,
                 label=None,
                 session_id="conv-live",
                 transcript_path=transcript_path,
@@ -348,7 +348,7 @@ def _make_bridge_service(
         config=ExternalBridgeConfig(
             mcp_url="https://meiva.example/mcp",
             agent_alias=12,
-            client_name="agy-bridge",
+            agent_uuid=None,
             label=None,
             session_id="conv-eof",
             transcript_path=transcript_path,

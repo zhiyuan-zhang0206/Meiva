@@ -100,7 +100,6 @@ def update_external_runtime_state(
         payload={
             "alias": updated.alias,
             "uuid": updated.uuid,
-            "client_name": updated.client_name,
             "label": updated.label,
             "harness": updated.harness,
             "connected_host": updated.connected_host,
@@ -260,7 +259,6 @@ def build_external_roster_rows(
             "alias": str(ext.alias) if live else ext.alias,
             "kind": "external",
             "status": status,
-            "client_name": ext.client_name,
             "last_seen_at": ext.last_seen_at,
             "chat_view": chat_view.model_dump(mode="json"),
             "label": trimmed_label if trimmed_label else None,

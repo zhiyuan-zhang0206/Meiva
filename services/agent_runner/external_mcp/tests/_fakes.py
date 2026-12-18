@@ -139,8 +139,6 @@ class MemoryBackend:
         self.subs: list[dict[str, object]] = []
         self.spawned: list[tuple[dict[str, object], str]] = []
         self.agents_by_uuid: dict[str, dict[str, object]] = {}
-        self.client_names: dict[str, str] = {}
-        self.principals: dict[str, str] = {}
         self.labels: dict[str, str] = {}
         self.questions: dict[int, dict[str, object]] = {}
         self.next_question_id = 1
@@ -157,45 +155,19 @@ class MemoryBackend:
             raise LookupError(f"Unknown agent UUID {agent_uuid}")
         return rec
 
-    async def claim_identity(
-        self,
-        client_name: str,
-        label: str,
-        harness: str,
-        *,
-        principal: str | None = None,
-    ) -> dict[str, object]:
-        existing_uuid = self.client_names.get(client_name)
-        if existing_uuid is not None:
-            rec = self.agents_by_uuid[existing_uuid]
-            rec["label"] = label
-            rec["harness"] = harness
-        else:
-            taken = {405, *(int(str(a["alias"])) for a in self.agents_by_uuid.values())}
-            alias = 1
-            while alias in taken:
-                alias += 1
-            uid = f"u-{alias}"
-            rec: dict[str, object] = {
-                "alias": alias,
-                "uuid": uid,
-                "client_name": client_name,
-                "label": label,
-                "harness": harness,
-            }
-            self.agents_by_uuid[uid] = rec
-            self.client_names[client_name] = uid
-        uid = str(rec["uuid"])
+    async def register_agent(self, label: str) -> dict[str, object]:
+        alias = len(self.agents_by_uuid) + 1
+        uid = f"u-{alias}"
+        row: dict[str, object] = {"alias": alias, "uuid": uid, "label": label}
+        self.agents_by_uuid[uid] = row
         self.labels[uid] = label
-        if principal and principal.startswith("oauth:"):
-            self.principals[principal] = uid
-        return dict(rec)
+        return dict(row)
 
-    async def resolve_principal_identity(self, principal: str) -> str | None:
-        return self.principals.get(principal)
+    async def caller_exists(self, agent_uuid: str) -> bool:
+        return agent_uuid == "u-405" or agent_uuid in self.agents_by_uuid
 
-    async def resolve_client_name_identity(self, client_name: str) -> str | None:
-        return self.client_names.get(client_name)
+    async def has_mcp_inbox(self, agent_uuid: str) -> bool:
+        return agent_uuid in self.agents_by_uuid
 
     async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
         rec = self._require_agent(agent_uuid)
@@ -405,63 +377,45 @@ class MemoryBackend:
         *,
         display_to_user: bool | None = None,
         query: str | None = None,
-        kind: str | None = None,
-        host: str | None = None,
-        harness: str | None = None,
-        status: str | None = None,
         before_alias: int | None = None,
         limit: int = 100,
     ) -> dict[str, object]:
-        rows: list[dict[str, object]] = [
-            {
-                "alias": 405,
-                "kind": "cluster",
-                "host": "mac-mini",
-                "harness": "meiva",
-                "status": "idling",
-                "label": "Lead",
-                "display_to_user": True,
-            },
-            *[
-                {
-                    "alias": a["alias"],
-                    "uuid": a["uuid"],
-                    "kind": "external",
-                    "host": "mac-mini",
-                    "harness": a["harness"],
-                    "status": "idling",
-                    "label": self.labels.get(str(a["uuid"]), ""),
-                    "display_to_user": False,
-                }
-                for a in self.agents_by_uuid.values()
-            ],
+        rows = [
+            {"alias": 405, "uuid": "u-405", "label": "Lead", "display_to_user": True},
+            *[{**row, "display_to_user": False} for row in self.agents_by_uuid.values()],
         ]
-        exact: dict[str, object | None] = {
-            "display_to_user": display_to_user,
-            "kind": kind,
-            "host": host,
-            "harness": harness,
-            "status": status,
-        }
         filtered = [
-            r
-            for r in rows
-            if _matches_agent_filters(r, exact=exact, before_alias=before_alias, query=query)
+            {key: value for key, value in row.items() if key != "display_to_user"}
+            for row in rows
+            if _matches_agent_filters(
+                row,
+                exact={"display_to_user": display_to_user},
+                before_alias=before_alias,
+                query=query,
+            )
         ]
         return {"agents": filtered[:limit], "next_cursor": None, "total": len(filtered)}
 
+    def _find_peer(self, target: int | str) -> dict[str, object]:
+        if target in (405, "u-405"):
+            return {"alias": 405, "uuid": "u-405", "label": "Lead"}
+        for row in self.agents_by_uuid.values():
+            if target in (row["uuid"], row["alias"]):
+                return row
+        raise LookupError(f"Unknown agent {target}")
+
     async def get_status(self, target: int | str) -> dict[str, object]:
-        return {"agent": target, "status": "idling"}
+        return {**self._find_peer(target), "status": "idling"}
 
     async def get_last_message(self, target: int | str) -> dict[str, object]:
-        return {"agent": target, "text": "ok"}
+        return {**self._find_peer(target), "text": "ok"}
 
     async def send_message(
         self,
         to: int | str,
         content: str,
         *,
-        from_agent_uuid: str | None = None,
+        from_agent_uuid: str,
         operation_key: str | None = None,
     ) -> dict[str, object]:
         return {

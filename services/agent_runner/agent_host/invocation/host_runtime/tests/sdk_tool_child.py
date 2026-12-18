@@ -30,11 +30,11 @@ def _agent_call(client: HostSDKClient, action: str) -> str:
 
     match action:
         case "list":
-            return str([row.agent_id for row in agents.list_agents(limit=1).agents])
+            return str([row.alias for row in agents.list_agents(limit=1).agents])
         case "status":
-            return agents.get_status(42)
+            return agents.get_status(42).status
         case "last":
-            return str(agents.get_last_message(42))
+            return str(agents.get_last_message(42).text)
         case "spawn-without-model":
             return str(agents.spawn(config_overlay={"harness": "codex"}))
         case "spawn-cross-fork":

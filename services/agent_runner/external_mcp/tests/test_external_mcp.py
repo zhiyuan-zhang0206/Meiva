@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
+from pydantic import TypeAdapter
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -17,6 +18,7 @@ from services.agent_runner.external_mcp import sign_webhook_payload, validate_we
 from ._fakes import OBJ, ROWS, TEST_TOKEN, call_tool, init_session, make_unit_app, resolve_public
 
 _TEST_WHSEC = "whsec_" + base64.b64encode(b"0123456789abcdef0123456789abcdef").decode("ascii")
+_REQUIRED_NAMES = TypeAdapter(list[str])
 
 
 async def _init_session(client: httpx.AsyncClient, hdrs: dict[str, str]) -> dict[str, str]:
@@ -33,7 +35,7 @@ async def test_mcp_rpc_options_unauth_and_session_lifecycle_unit() -> None:
         assert preflight.status_code == 204
         assert preflight.headers["allow"] == "POST, GET, DELETE, OPTIONS"
         assert "Mcp-Session-Id" in preflight.headers["access-control-expose-headers"]
-        assert "X-Meiva-Client-Name" in preflight.headers["access-control-allow-headers"]
+        assert "X-Meiva-Agent-UUID" in preflight.headers["access-control-allow-headers"]
 
         unauth = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"})
         assert unauth.status_code == 401
@@ -54,7 +56,7 @@ async def test_mcp_rpc_options_unauth_and_session_lifecycle_unit() -> None:
         assert closed.headers["mcp-session-id"] == session_id
 
 
-async def test_claim_identity_label_validation_unit() -> None:
+async def test_register_agent_label_validation_unit() -> None:
     app, _now, _backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
@@ -64,24 +66,24 @@ async def test_claim_identity_label_validation_unit() -> None:
         missing_label = await call_tool(
             client,
             100,
-            "claim_identity",
-            {"client_name": "no-label", "harness": "external_mcp"},
+            "register_agent",
+            {},
             session_hdrs,
         )
         assert missing_label["isError"] is True
         blank_label = await call_tool(
             client,
             101,
-            "claim_identity",
-            {"client_name": "blank-label", "label": "   "},
+            "register_agent",
+            {"label": "   "},
             session_hdrs,
         )
         assert blank_label["isError"] is True
         claimed = await call_tool(
             client,
             102,
-            "claim_identity",
-            {"client_name": "labeled", "label": "PR Reviewer"},
+            "register_agent",
+            {"label": "PR Reviewer"},
             session_hdrs,
         )
         assert claimed["isError"] is False
@@ -95,7 +97,7 @@ async def _assert_tools_catalog_and_removed_tools(
     by_name: dict[str, dict[str, object]],
 ) -> None:
     expected_tools = {
-        "claim_identity",
+        "register_agent",
         "set_label",
         "get_inbox",
         "ack_inbox",
@@ -130,6 +132,32 @@ async def _assert_tools_catalog_and_removed_tools(
         assert unknown["isError"] is True
 
 
+def _assert_caller_name_schema(tools: dict[str, dict[str, object]]) -> None:
+    identity_tools = {
+        "set_label",
+        "get_inbox",
+        "ack_inbox",
+        "display_to_user",
+        "ask",
+        "close_question",
+        "list_open_questions",
+        "set_steps",
+        "report_work_steps",
+        "report_runtime_state",
+        "send_message",
+        "spawn_agent",
+    }
+    for name, tool in tools.items():
+        schema = OBJ.validate_python(tool["inputSchema"])
+        assert ("caller" in _REQUIRED_NAMES.validate_python(schema.get("required", []))) == (
+            name in identity_tools
+        )
+    caller = OBJ.validate_python(
+        OBJ.validate_python(tools["send_message"]["inputSchema"])["properties"]
+    )
+    assert "register_agent" in str(caller["caller"])
+
+
 async def test_mcp_tools_list_and_spawn_unit() -> None:
     app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
@@ -149,44 +177,31 @@ async def test_mcp_tools_list_and_spawn_unit() -> None:
         }
         assert "post_reply" not in by_name
         await _assert_tools_catalog_and_removed_tools(client, session_hdrs, by_name)
-        for self_tool in (
-            "set_label",
-            "get_inbox",
-            "ack_inbox",
-            "display_to_user",
-            "ask",
-            "close_question",
-            "list_open_questions",
-            "set_steps",
-            "report_work_steps",
-            "report_runtime_state",
-        ):
-            props = OBJ.validate_python(
-                OBJ.validate_python(by_name[self_tool]["inputSchema"])["properties"]
-            )
-            assert "agent_alias" not in props
-        send_props = OBJ.validate_python(
-            OBJ.validate_python(by_name["send_message"]["inputSchema"])["properties"]
-        )
-        assert "from_alias" not in send_props
+        _assert_caller_name_schema(by_name)
 
         removed = await call_tool(client, 3, "post_reply", {"content": "nope"}, session_hdrs)
         assert removed["isError"] is True
         spawn_args = {"model": "gemini-4-hydrogen", "fork_from": 405}
         unbound = await call_tool(client, 4, "spawn_agent", spawn_args, session_hdrs)
         assert unbound["isError"] is True
-        assert "claim_identity" in str(unbound)
+        assert "register_agent" in str(unbound)
         assert backend.spawned == []
         claimed = await call_tool(
             client,
             5,
-            "claim_identity",
-            {"client_name": "spawning-agent", "label": "Spawning Agent"},
+            "register_agent",
+            {"label": "Spawning Agent"},
             session_hdrs,
         )
         assert claimed["isError"] is False
         caller_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
-        spawned = await call_tool(client, 6, "spawn_agent", spawn_args, session_hdrs)
+        spawned = await call_tool(
+            client,
+            6,
+            "spawn_agent",
+            {**spawn_args, "caller": "u-1"},
+            session_hdrs,
+        )
         assert spawned["isError"] is False
         assert backend.spawned == [(spawn_args, caller_uuid)]
 
@@ -211,8 +226,8 @@ async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
         claimed = await call_tool(
             client,
             4,
-            "claim_identity",
-            {"client_name": "webhook-agent", "label": "Webhook Agent"},
+            "register_agent",
+            {"label": "Webhook Agent"},
             session_hdrs,
         )
         assert claimed["isError"] is False
@@ -226,6 +241,7 @@ async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
                 "method": "events/subscribe",
                 "params": {
                     "name": "inbox.message_received",
+                    "arguments": {"agent_uuid": agent_uuid},
                     "delivery": {
                         "mode": "webhook",
                         "url": "https://hooks.example.com/cb",
@@ -250,7 +266,7 @@ async def test_mcp_webhook_subscription_delivery_and_sse_unit() -> None:
             body,
         )
 
-        sse = await client.get("/mcp?once=1", headers=session_hdrs)
+        sse = await client.get(f"/mcp?once=1&agent_uuid={agent_uuid}", headers=session_hdrs)
         assert sse.status_code == 200
         assert sse.headers["mcp-session-id"] == session_id
         assert "event: message" in sse.text
@@ -267,24 +283,38 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
         claimed = await call_tool(
             client,
             1,
-            "claim_identity",
-            {"client_name": "Claude Duet", "label": "Architect"},
+            "register_agent",
+            {"label": "Architect"},
             session_hdrs,
         )
         claimed_data = OBJ.validate_python(claimed["structuredContent"])
         assert claimed_data["alias"] == 1
         claimed_uuid = str(claimed_data["uuid"])
-        relabeled = await call_tool(client, 2, "set_label", {"label": "MCP Steward"}, session_hdrs)
+        relabeled = await call_tool(
+            client,
+            2,
+            "set_label",
+            {"caller": "u-1", "label": "MCP Steward"},
+            session_hdrs,
+        )
         assert OBJ.validate_python(relabeled["structuredContent"])["label"] == "MCP Steward"
-        cleared = await call_tool(client, 3, "set_label", {"label": ""}, session_hdrs)
+        cleared = await call_tool(
+            client, 3, "set_label", {"caller": "u-1", "label": ""}, session_hdrs
+        )
         assert OBJ.validate_python(cleared["structuredContent"])["label"] == ""
 
-        inbox = await call_tool(client, 4, "get_inbox", {}, session_hdrs)
+        inbox = await call_tool(client, 4, "get_inbox", {"caller": "u-1"}, session_hdrs)
         assert (
             len(ROWS.validate_python(OBJ.validate_python(inbox["structuredContent"])["messages"]))
             == 1
         )
-        acked = await call_tool(client, 5, "ack_inbox", {"inbox_ids": [1]}, session_hdrs)
+        acked = await call_tool(
+            client,
+            5,
+            "ack_inbox",
+            {"caller": "u-1", "inbox_ids": [1]},
+            session_hdrs,
+        )
         assert OBJ.validate_python(acked["structuredContent"])["acked"] == 1
 
         reported = await call_tool(
@@ -292,6 +322,7 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
             6,
             "report_work_steps",
             {
+                "caller": "u-1",
                 "inbox_id": 1,
                 "steps": [
                     {
@@ -320,8 +351,8 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
             client,
             66,
             "set_label",
-            {"label": "Header Rebound"},
-            {**hdrs, "X-Meiva-Client-Name": "Claude Duet"},
+            {"caller": "u-1", "label": "Header Rebound"},
+            {**hdrs, "X-Meiva-Agent-UUID": "u-1"},
         )
         assert by_header["isError"] is False
         assert OBJ.validate_python(by_header["structuredContent"])["agent_uuid"] == claimed_uuid
@@ -331,6 +362,7 @@ async def test_mcp_identity_and_inbox_tools_unit() -> None:
             7,
             "report_work_steps",
             {
+                "caller": "u-1",
                 "turn_key": "t1",
                 "steps": [{"item_id": "s1", "kind": "invalid_kind", "payload": "x"}],
             },
@@ -349,8 +381,8 @@ async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
         _ = await call_tool(
             client,
             1,
-            "claim_identity",
-            {"client_name": "ask-client", "label": "Questioner"},
+            "register_agent",
+            {"label": "Questioner"},
             session_hdrs,
         )
         asked = await call_tool(
@@ -358,6 +390,7 @@ async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
             6,
             "ask",
             {
+                "caller": "u-1",
                 "questions": [
                     {
                         "title": "Select rollout mode",
@@ -381,20 +414,29 @@ async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
             7,
             "ask",
             {
+                "caller": "u-1",
                 "questions": [{"title": "Bad", "options": [{"id": "a", "label": "A"}]}],
             },
             session_hdrs,
         )
         assert bad_ask["isError"] is True
 
-        open_q = await call_tool(client, 8, "list_open_questions", {}, session_hdrs)
+        open_q = await call_tool(client, 8, "list_open_questions", {"caller": "u-1"}, session_hdrs)
         assert (
             len(ROWS.validate_python(OBJ.validate_python(open_q["structuredContent"])["questions"]))
             == 2
         )
-        closed_q = await call_tool(client, 9, "close_question", {"question_id": 1}, session_hdrs)
+        closed_q = await call_tool(
+            client,
+            9,
+            "close_question",
+            {"caller": "u-1", "question_id": 1},
+            session_hdrs,
+        )
         assert OBJ.validate_python(closed_q["structuredContent"])["closed"] is True
-        open_q2 = await call_tool(client, 10, "list_open_questions", {}, session_hdrs)
+        open_q2 = await call_tool(
+            client, 10, "list_open_questions", {"caller": "u-1"}, session_hdrs
+        )
         assert (
             len(
                 ROWS.validate_python(OBJ.validate_python(open_q2["structuredContent"])["questions"])
@@ -413,8 +455,8 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
         claimed = await call_tool(
             client,
             10,
-            "claim_identity",
-            {"client_name": "sender-client", "label": "Sender"},
+            "register_agent",
+            {"label": "Sender"},
             session_hdrs,
         )
         claimed_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
@@ -425,10 +467,6 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             {
                 "display_to_user": True,
                 "query": "Lead",
-                "kind": "cluster",
-                "host": "mac-mini",
-                "harness": "meiva",
-                "status": "idling",
                 "before_alias": 500,
                 "limit": 10,
             },
@@ -446,7 +484,12 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             client,
             14,
             "send_message",
-            {"to": 405, "content": "ping", "operation_key": "msg-1"},
+            {
+                "caller": "u-1",
+                "to": 405,
+                "content": "ping",
+                "operation_key": "msg-1",
+            },
             session_hdrs,
         )
         sent_data = OBJ.validate_python(sent_res["structuredContent"])
@@ -476,8 +519,8 @@ async def test_mcp_machines_schedules_memory_and_events_tools_unit() -> None:
         _ = await call_tool(
             client,
             15,
-            "claim_identity",
-            {"client_name": "sched-agent", "label": "Scheduler"},
+            "register_agent",
+            {"label": "Scheduler"},
             session_hdrs,
         )
         machines = await call_tool(client, 16, "list_machines", {}, session_hdrs)
@@ -740,39 +783,3 @@ def test_webhook_ssrf_validation() -> None:
                 allow_fake_ip=True,
                 resolve_host=lambda _h, ip=blocked_resolved: (ip,),
             )
-
-
-async def test_send_message_requires_bound_caller_identity() -> None:
-    app, _now, _backend = make_unit_app()
-    hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
-    async with httpx.AsyncClient(
-        base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
-    ) as client:
-        session_hdrs = await _init_session(client, hdrs)
-        unbound = await call_tool(
-            client,
-            201,
-            "send_message",
-            {"to": 405, "content": "hello without claim"},
-            session_hdrs,
-        )
-        assert unbound["isError"] is True
-        assert "claim_identity" in str(unbound)
-
-        claimed = await call_tool(
-            client,
-            202,
-            "claim_identity",
-            {"client_name": "bound-sender", "label": "Bound Sender", "harness": "claude_duet"},
-            session_hdrs,
-        )
-        assert claimed.get("isError") is not True
-
-        sent = await call_tool(
-            client,
-            203,
-            "send_message",
-            {"to": 405, "content": "hello after claim"},
-            session_hdrs,
-        )
-        assert sent.get("isError") is not True

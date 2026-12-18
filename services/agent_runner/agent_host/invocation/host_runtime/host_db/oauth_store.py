@@ -199,34 +199,3 @@ def revoke_token(conn: sqlite3.Connection, *, token_hash: str) -> None:
         "UPDATE mcp_oauth_tokens SET revoked = 1 WHERE token_hash = ?",
         (token_hash,),
     )
-
-
-def bind_principal_identity(
-    conn: sqlite3.Connection, *, principal: str, agent_uuid: str, now: str
-) -> None:
-    _ = conn.execute(
-        """
-        INSERT INTO mcp_principal_identities (principal, agent_uuid, updated_at)
-        VALUES (?, ?, ?)
-        ON CONFLICT(principal) DO UPDATE SET
-            agent_uuid = excluded.agent_uuid,
-            updated_at = excluded.updated_at
-        """,
-        (principal, agent_uuid, now),
-    )
-
-
-def get_principal_identity(conn: sqlite3.Connection, principal: str) -> str | None:
-    raw = object_of(
-        conn.execute(
-            "SELECT agent_uuid FROM mcp_principal_identities WHERE principal = ?",
-            (principal,),
-        ).fetchone
-    )
-    if raw is None:
-        return None
-    match raw:
-        case (str() as agent_uuid,):
-            return agent_uuid
-        case _:
-            raise TypeError("expected principal identity row tuple")

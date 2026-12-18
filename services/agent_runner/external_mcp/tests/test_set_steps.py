@@ -17,8 +17,8 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
         claimed = await call_tool(
             client,
             1,
-            "claim_identity",
-            {"client_name": "steps-agent", "label": "Steps Agent"},
+            "register_agent",
+            {"label": "Steps Agent"},
             session_hdrs,
         )
         claimed_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
@@ -28,10 +28,11 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
             2,
             "set_steps",
             {
+                "caller": "u-1",
                 "steps": [
                     {"title": "Inspect schema", "status": "in_progress"},
                     {"title": "Write tests", "status": "pending"},
-                ]
+                ],
             },
             session_hdrs,
         )
@@ -49,6 +50,7 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
             3,
             "set_steps",
             {
+                "caller": "u-1",
                 "steps": [
                     {"title": "Inspect schema", "status": "done"},
                     {"title": "Write tests", "status": "pending"},
@@ -57,7 +59,7 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
                         "status": "blocked",
                         "blocked_reason": "Operator sign-off",
                     },
-                ]
+                ],
             },
             session_hdrs,
         )
@@ -69,7 +71,9 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
         assert second_steps[1]["status_changed_at"] == t0_iso
         assert second_steps[2]["blocked_reason"] == "Operator sign-off"
 
-        cleared = await call_tool(client, 4, "set_steps", {"steps": []}, session_hdrs)
+        cleared = await call_tool(
+            client, 4, "set_steps", {"caller": "u-1", "steps": []}, session_hdrs
+        )
         assert cleared["isError"] is False
         assert OBJ.validate_python(cleared["structuredContent"])["steps"] == []
 
@@ -84,5 +88,11 @@ async def test_mcp_set_steps_validation_and_timestamps_unit() -> None:
             (17, {"steps": [{"title": f"s{i}", "status": "pending"} for i in range(31)]}),
         )
         for rpc_id, bad_args in bad_cases:
-            bad = await call_tool(client, rpc_id, "set_steps", bad_args, session_hdrs)
+            bad = await call_tool(
+                client,
+                rpc_id,
+                "set_steps",
+                {**bad_args, "caller": "u-1"},
+                session_hdrs,
+            )
             assert bad["isError"] is True

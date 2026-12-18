@@ -226,23 +226,23 @@ class ReadAgentDirectory(_Wire):
     action: Literal["read_agents"] = "read_agents"
     display_to_user: bool | None = None
     query: Annotated[str, Field(max_length=200)] = ""
-    before_id: LegacyAgentAlias | None = None
+    before_alias: LegacyAgentAlias | None = None
     limit: Annotated[int, Field(ge=1, le=200)] = 100
 
 
 class ReadAgentStatus(_Wire):
     action: Literal["agent_status"] = "agent_status"
-    target: LegacyAgentAlias
+    target: UUID7 | LegacyAgentAlias
 
 
 class ReadAgentLastMessage(_Wire):
     action: Literal["agent_last_message"] = "agent_last_message"
-    target: LegacyAgentAlias
+    target: UUID7 | LegacyAgentAlias
 
 
 class InterruptAgent(_Wire):
     action: Literal["agent_interrupt"] = "agent_interrupt"
-    target: LegacyAgentAlias
+    target: UUID7 | LegacyAgentAlias
     message: Annotated[str, Field(min_length=1, pattern=r"\S")]
     operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
 
@@ -250,14 +250,36 @@ class InterruptAgent(_Wire):
 type HostAgentCall = ReadAgentStatus | ReadAgentLastMessage | InterruptAgent
 
 
+class AgentDirectoryRow(_Wire):
+    """The UUID, numeric alias, and label by which peers know an agent."""
+
+    uuid: str
+    alias: LegacyAgentAlias | None
+    label: str | None
+
+
+class AgentStatusRow(AgentDirectoryRow):
+    status: Literal["running", "idling"]
+
+
+class AgentMessageRow(AgentDirectoryRow):
+    text: str | None
+
+
+def _missing(value: object) -> bool:
+    return value is None
+
+
 class AgentStatusRead(_Wire):
     result: Literal["agent_status"] = "agent_status"
     status: Literal["running", "idling"]
+    agent: AgentDirectoryRow | None = Field(default=None, exclude_if=_missing)
 
 
 class AgentLastMessageRead(_Wire):
     result: Literal["agent_last_message"] = "agent_last_message"
     text: str | None
+    agent: AgentDirectoryRow | None = Field(default=None, exclude_if=_missing)
 
 
 class AgentInterruptResult(_Wire):
@@ -280,17 +302,6 @@ class ReadScheduleDetails(_Wire):
 type HostSDKRead = ReadAgentDirectory | ReadScheduleDirectory | ReadScheduleDetails
 
 
-class AgentDirectoryRow(_Wire):
-    agent_id: LegacyAgentAlias
-    label: str | None
-    status: Literal["running", "idling"]
-    spawner: str
-    machine: str
-    last_active_at: AwareDatetime
-    display_to_user: bool
-    original_machine: Annotated[str, Field(min_length=1)] | None = None
-
-
 def _complete_scope(value: object) -> bool:
     return value == "complete"
 
@@ -303,6 +314,7 @@ class AgentDirectoryRead(_Wire):
     result: Literal["agent_directory"] = "agent_directory"
     agents: tuple[AgentDirectoryRow, ...]
     next_cursor: LegacyAgentAlias | None
+    total: int | None = Field(default=None, exclude_if=_missing)
     scope: Literal["complete", "configured"] = Field(default="complete", exclude_if=_complete_scope)
     uncovered_legacy_count: int = Field(default=0, ge=0, exclude_if=_no_uncovered_legacy)
 
@@ -452,19 +464,31 @@ class HostSDKClient:
             raise HostSDKError("Node host SDK returned another response")
         return response
 
-    def agent_status(self, target: int) -> Literal["running", "idling"]:
+    def agent_status(self, target: UUID | int) -> AgentStatusRow:
         response = self._request(ReadAgentStatus(target=target))
-        if not isinstance(response, AgentStatusRead):
-            raise HostSDKError("Node host SDK returned another response")
-        return response.status
+        if not isinstance(response, AgentStatusRead) or response.agent is None:
+            raise HostSDKError("Node host SDK returned no agent status")
+        return AgentStatusRow(
+            uuid=response.agent.uuid,
+            alias=response.agent.alias,
+            label=response.agent.label,
+            status=response.status,
+        )
 
-    def agent_last_message(self, target: int) -> str | None:
+    def agent_last_message(self, target: UUID | int) -> AgentMessageRow:
         response = self._request(ReadAgentLastMessage(target=target))
-        if not isinstance(response, AgentLastMessageRead):
-            raise HostSDKError("Node host SDK returned another response")
-        return response.text
+        if not isinstance(response, AgentLastMessageRead) or response.agent is None:
+            raise HostSDKError("Node host SDK returned no agent message")
+        return AgentMessageRow(
+            uuid=response.agent.uuid,
+            alias=response.agent.alias,
+            label=response.agent.label,
+            text=response.text,
+        )
 
-    def interrupt(self, target: int, message: str, *, operation_key: str | None = None) -> bool:
+    def interrupt(
+        self, target: UUID | int, message: str, *, operation_key: str | None = None
+    ) -> bool:
         response = self._request(
             InterruptAgent(target=target, message=message, operation_key=operation_key)
         )

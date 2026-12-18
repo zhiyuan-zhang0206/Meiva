@@ -501,7 +501,7 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
                 status="running",
             ),
         )
-    claimed = await bridge.claim_identity("antigravity-local", "Local AGY", "antigravity")
+    claimed = await bridge.register_agent("Local AGY")
     ext_alias = claimed["alias"]
     ext_uuid = str(claimed["uuid"])
     assert isinstance(ext_alias, int)
@@ -512,12 +512,10 @@ async def test_bridge_cross_host_direct_host_deliver_and_external_lookup(tmp_pat
     )
     assert result == {
         "delivered": True,
-        "queued": False,
-        "kind": "cluster",
-        "host": "air",
-        "agent_alias": None,
-        "agent_uuid": str(remote_uuid),
         "inbox_id": 77,
+        "uuid": str(remote_uuid),
+        "alias": 499,
+        "label": "RemoteWorker",
     }
     assert len(delivered_calls) == 1
     call = delivered_calls[0]
@@ -576,26 +574,15 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
         configured_agents=(cfg,),
     )
     with pytest.raises(ValueError, match="non-empty label"):
-        _ = await mini_bridge.claim_identity("bad-client", "   ", "antigravity")
+        _ = await mini_bridge.register_agent("   ")
 
-    _ = await mini_bridge.claim_identity("agy-mini", "Mini AGY", "antigravity")
+    _ = await mini_bridge.register_agent("Mini AGY")
     with host_db_connection(mini_bridge.host_db_path, darwin=False) as conn:
         _ = conn.execute("DELETE FROM host_sync_outbox")
 
-    mini_page = await mini_bridge.list_agents(kind="cluster", display_to_user=False)
+    mini_page = await mini_bridge.list_agents(display_to_user=False)
     assert mini_page["total"] == 1
-    assert mini_page["agents"] == [
-        {
-            "kind": "cluster",
-            "alias": 405,
-            "uuid": str(AGENT),
-            "label": "Meiva Lead",
-            "harness": "antigravity",
-            "host": "mini",
-            "status": "idling",
-            "display_to_user": False,
-        }
-    ]
+    assert mini_page["agents"] == [{"alias": 405, "uuid": str(AGENT), "label": "Meiva Lead"}]
 
     mini_bridge.seed_sync_state()
     mini_route = mini_bridge.sync_route()
@@ -637,10 +624,8 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
     assert air_page["total"] == 2
     by_alias = {row["alias"]: row for row in _ROWS.validate_python(air_page["agents"])}
     assert by_alias[405]["label"] == "Meiva Lead"
-    assert by_alias[405]["display_to_user"] is False
-    assert by_alias[405]["harness"] == "antigravity"
     assert by_alias[1]["label"] == "Mini AGY"
-    assert by_alias[1]["host"] == "mini"
+    assert all(set(row) == {"uuid", "alias", "label"} for row in by_alias.values())
     machines = await air_bridge.list_machines()
     mini_machine = next(m for m in machines if m["name"] == "mini")
     assert mini_machine["harnesses"] == ["antigravity"]
@@ -658,7 +643,7 @@ async def _relabel_reaches_both_hosts(
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = write_label(conn, "Renamed")
     mini.seed_sync_state((AGENT,))
-    mini_rows = (await mini.list_agents(kind="cluster", display_to_user=False))["agents"]
+    mini_rows = (await mini.list_agents(display_to_user=False))["agents"]
     assert _ROWS.validate_python(mini_rows)[0]["label"] == "Renamed"
     assert await sync_air() == {"mini": 1}
     air_rows = _ROWS.validate_python((await air.list_agents())["agents"])
@@ -689,13 +674,10 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         aliases=LegacyAgentAliases("a" * 64, {405: AGENT}, {AGENT: 405}),
         turns=HostTurnExecutor(writes, execute, lambda: now),
     )
-    local_claimed = await bridge.claim_identity(
-        "mini-agy", "Mini AGY", "antigravity", principal="oauth:client-mini"
-    )
+    local_claimed = await bridge.register_agent("Mini AGY")
     assert local_claimed["alias"] == 1
-    assert await bridge.resolve_principal_identity("oauth:client-mini") == str(
-        local_claimed["uuid"]
-    )
+    caller_uuid = str(local_claimed["uuid"])
+    assert await bridge.caller_exists(caller_uuid)
 
     peer_ext_uuid = "0190a000-0000-7000-8000-000000009099"
     with host_db_connection(bridge.host_db_path, darwin=False) as conn:
@@ -717,11 +699,11 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
         with pytest.raises(ValueError, match="UUID"):
             _ = await bridge.get_status(bad_target)
         with pytest.raises(ValueError, match="UUID"):
-            _ = await bridge.send_message(bad_target, "hello", from_agent_uuid=None)
+            _ = await bridge.send_message(bad_target, "hello", from_agent_uuid=caller_uuid)
 
     assert (await bridge.get_status(peer_ext_uuid))["uuid"] == peer_ext_uuid
     sent_ext = await bridge.send_message(
-        peer_ext_uuid, "Disambiguated ext", from_agent_uuid=None, operation_key="op-uuid-ext"
+        peer_ext_uuid, "Disambiguated ext", from_agent_uuid=caller_uuid, operation_key="op-uuid-ext"
     )
-    assert sent_ext["agent_uuid"] == peer_ext_uuid
+    assert sent_ext["uuid"] == peer_ext_uuid
     assert (await bridge.get_status(str(AGENT)))["uuid"] == str(AGENT)

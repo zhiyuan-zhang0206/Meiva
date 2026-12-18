@@ -62,7 +62,7 @@ def _format_wake_prompt(item: Mapping[str, object]) -> str:
 class ExternalBridgeConfig:
     mcp_url: str
     agent_alias: int | None
-    client_name: str
+    agent_uuid: str | None
     label: str | None
     session_id: str
     transcript_path: Path
@@ -100,29 +100,19 @@ class ExternalBridgeService:
         return self._projector
 
     async def _resolve_identity(self, state: BridgeState) -> tuple[int, str]:
-        alias = self.config.agent_alias or state.agent_alias
-        agent_uuid = state.agent_uuid
-        if alias is not None and not agent_uuid:
-            try:
-                status = await self.mcp.get_status(alias)
-                raw_uuid = status.get("uuid")
-                if isinstance(raw_uuid, str) and raw_uuid:
-                    return alias, raw_uuid
-            except McpRpcError:
-                alias = None
-        if alias is not None and agent_uuid:
-            return alias, agent_uuid
-        claimed = await self.mcp.claim_identity(
-            self.config.client_name,
-            label=(self.config.label.strip() if self.config.label else "")
-            or self.config.client_name,
-            harness=self.adapter.provider,
-        )
-        claimed_alias = _as_int(claimed.get("alias"))
-        claimed_uuid = claimed.get("uuid")
-        if claimed_alias is None or not isinstance(claimed_uuid, str) or not claimed_uuid:
-            raise RuntimeError("claim_identity did not return valid alias and uuid")
-        return claimed_alias, claimed_uuid
+        target = self.config.agent_uuid or self.config.agent_alias or state.agent_uuid
+        if target is not None:
+            identity = await self.mcp.get_status(target)
+        else:
+            label = self.config.label
+            if label is None or not label.strip():
+                raise ValueError("A new bridge needs a label to register its Meiva agent")
+            identity = await self.mcp.register_agent(label)
+        alias = _as_int(identity.get("alias"))
+        agent_uuid = identity.get("uuid")
+        if alias is None or not isinstance(agent_uuid, str) or not agent_uuid:
+            raise RuntimeError("Meiva did not return the bridge agent's alias and UUID")
+        return alias, agent_uuid
 
     def _resolve_transcript_cursor(self, state: BridgeState) -> tuple[int, int | None]:
         configured_path = str(self.config.transcript_path)
@@ -148,10 +138,9 @@ class ExternalBridgeService:
 
     async def bootstrap(self) -> BridgeState:
         state = self.state_store.load()
-        if not self.mcp.client_name and self.config.client_name.strip():
-            self.mcp.client_name = self.config.client_name.strip()
         _ = await self.mcp.initialize()
         alias, agent_uuid = await self._resolve_identity(state)
+        self.mcp.agent_uuid = agent_uuid
         _ = await self.adapter.bind(self.config.session_id)
         transcript_offset, transcript_inode = self._resolve_transcript_cursor(state)
         self._pending_prompts.update(dict(state.pending_inbox_prompts))
@@ -167,10 +156,9 @@ class ExternalBridgeService:
         )
         self.state_store.save(self._state)
         _log.info(
-            "Bridge bootstrap bound #%s (%s) client_name=%s mcp_session_id=%s session_id=%s offset=%d",
+            "Bridge bootstrap bound #%s (%s) mcp_session_id=%s session_id=%s offset=%d",
             alias,
             agent_uuid,
-            self.mcp.client_name or self.config.client_name,
             self.mcp.session_id or "-",
             self.config.session_id,
             transcript_offset,
@@ -377,10 +365,9 @@ class ExternalBridgeService:
             try:
                 _ = await self.drain_inbox_once()
                 _log.info(
-                    "SSE wake stream connecting agent_uuid=%s last_event_id=%d client_name=%s mcp_session_id=%s",
+                    "SSE wake stream connecting agent_uuid=%s last_event_id=%d mcp_session_id=%s",
                     agent_uuid,
                     self._state.last_sse_event_id,
-                    self.mcp.client_name or self.config.client_name,
                     self.mcp.session_id or "-",
                 )
                 async for event in self.mcp.iter_sse_events(

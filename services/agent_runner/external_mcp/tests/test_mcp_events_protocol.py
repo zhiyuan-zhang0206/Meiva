@@ -53,8 +53,11 @@ async def test_mcp_events_discovery_and_list_unit() -> None:
         assert "experimental" not in caps
 
         discover_resp = await _rpc(client, 2, "server/discover", {}, hdrs)
+        instructions = str(init_result["instructions"])
+        assert "caller" in instructions and "register_agent" in instructions
         assert discover_resp["result"] == {
             "resultType": "complete",
+            "instructions": instructions,
             "supportedVersions": ["2026-07-28"],
             "capabilities": {"tools": {}, "events": {}},
         }
@@ -67,7 +70,7 @@ async def test_mcp_events_discovery_and_list_unit() -> None:
         assert ev["delivery"] == ["webhook"]
         input_schema = OBJ.validate_python(ev["inputSchema"])
         assert input_schema["additionalProperties"] is False
-        assert "agent_uuid" in OBJ.validate_python(input_schema["properties"])
+        assert input_schema["required"] == ["agent_uuid"]
         payload_schema = OBJ.validate_python(ev["payloadSchema"])
         assert payload_schema["additionalProperties"] is False
         assert set(_STRS.validate_python(payload_schema["required"])) == {
@@ -86,9 +89,8 @@ async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await init_session(client, hdrs)
-        _ = await call_tool(
-            client, 10, "claim_identity", {"client_name": "a1", "label": "Agent 1"}, session_hdrs
-        )
+        claimed = await call_tool(client, 10, "register_agent", {"label": "Agent 1"}, session_hdrs)
+        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
         for bad_secret in (
             "not-whsec",
             "whsec_***",
@@ -103,6 +105,7 @@ async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:
                 "events/subscribe",
                 {
                     "name": "inbox.message_received",
+                    "arguments": {"agent_uuid": agent_uuid},
                     "delivery": {
                         "mode": "webhook",
                         "url": "https://hooks.example.com/cb",
@@ -119,6 +122,7 @@ async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:
                 "events/subscribe",
                 {
                     "name": "inbox.message_received",
+                    "arguments": {"agent_uuid": agent_uuid},
                     "delivery": {
                         "mode": "webhook",
                         "url": "https://hooks.example.com/cb",
@@ -142,7 +146,7 @@ async def test_mcp_events_rejects_invalid_secret_ttl_and_agent_unit() -> None:
                     "secret": _whsec(24),
                 },
             },
-            session_hdrs,
+            {**session_hdrs, "X-Meiva-Agent-UUID": "u-1"},
         )
         assert OBJ.validate_python(wrong_agent["error"])["code"] == -32602
 
@@ -161,9 +165,7 @@ async def test_mcp_events_ttl_cache_and_unsubscribe_unit() -> None:
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(
-            client, 10, "claim_identity", {"client_name": "a1", "label": "Agent 1"}, session_hdrs
-        )
+        claimed = await call_tool(client, 10, "register_agent", {"label": "Agent 1"}, session_hdrs)
         u1 = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
 
         min_ttl_resp = await _rpc(
@@ -172,6 +174,7 @@ async def test_mcp_events_ttl_cache_and_unsubscribe_unit() -> None:
             "events/subscribe",
             {
                 "name": "inbox.message_received",
+                "arguments": {"agent_uuid": u1},
                 "delivery": {
                     "mode": "webhook",
                     "url": "https://hooks.example.com/cb",
@@ -214,6 +217,7 @@ async def test_mcp_events_ttl_cache_and_unsubscribe_unit() -> None:
             "events/subscribe",
             {
                 "name": "inbox.message_received",
+                "arguments": {"agent_uuid": u1},
                 "delivery": {
                     "mode": "webhook",
                     "url": "https://hooks.example.com/cb",
@@ -231,6 +235,7 @@ async def test_mcp_events_ttl_cache_and_unsubscribe_unit() -> None:
             "events/unsubscribe",
             {
                 "name": "inbox.message_received",
+                "arguments": {"agent_uuid": u1},
                 "delivery": {"mode": "webhook", "url": "https://hooks.example.com/cb"},
             },
             session_hdrs,
@@ -243,6 +248,7 @@ async def test_mcp_events_ttl_cache_and_unsubscribe_unit() -> None:
             "events/unsubscribe",
             {
                 "name": "inbox.message_received",
+                "arguments": {"agent_uuid": u1},
                 "delivery": {"mode": "webhook", "url": "https://hooks.example.com/cb"},
             },
             session_hdrs,
@@ -267,9 +273,8 @@ async def test_mcp_events_verification_failure_codes_unit() -> None:
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await init_session(client, hdrs)
-        _ = await call_tool(
-            client, 1, "claim_identity", {"client_name": "ver-fail", "label": "Fail"}, session_hdrs
-        )
+        claimed = await call_tool(client, 1, "register_agent", {"label": "Fail"}, session_hdrs)
+        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
         for next_mode, expected_reason in (
             ("mismatch", "challenge_failed"),
             ("http_error", "http_error"),
@@ -282,6 +287,7 @@ async def test_mcp_events_verification_failure_codes_unit() -> None:
                 "events/subscribe",
                 {
                     "name": "inbox.message_received",
+                    "arguments": {"agent_uuid": agent_uuid},
                     "delivery": {
                         "mode": "webhook",
                         "url": f"https://hooks.example.com/{next_mode}",
@@ -316,9 +322,7 @@ async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
     ) as client:
         session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(
-            client, 1, "claim_identity", {"client_name": "rot", "label": "Rot"}, session_hdrs
-        )
+        claimed = await call_tool(client, 1, "register_agent", {"label": "Rot"}, session_hdrs)
         agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
 
         _ = await _rpc(
@@ -327,6 +331,7 @@ async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
             "events/subscribe",
             {
                 "name": "inbox.message_received",
+                "arguments": {"agent_uuid": agent_uuid},
                 "delivery": {
                     "mode": "webhook",
                     "url": "https://hooks.example.com/rot",
@@ -342,6 +347,7 @@ async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
             "events/subscribe",
             {
                 "name": "inbox.message_received",
+                "arguments": {"agent_uuid": agent_uuid},
                 "delivery": {
                     "mode": "webhook",
                     "url": "https://hooks.example.com/rot",
@@ -393,6 +399,7 @@ async def test_mcp_events_rotation_truncation_expiry_and_retry_unit() -> None:
             "events/subscribe",
             {
                 "name": "inbox.message_received",
+                "arguments": {"agent_uuid": agent_uuid},
                 "delivery": {
                     "mode": "webhook",
                     "url": "https://hooks.example.com/exp",
@@ -427,15 +434,15 @@ async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app_default)
     ) as client:
         session_hdrs = await init_session(client, hdrs)
-        _ = await call_tool(
-            client, 1, "claim_identity", {"client_name": "dot", "label": "Dot"}, session_hdrs
-        )
+        claimed = await call_tool(client, 1, "register_agent", {"label": "Dot"}, session_hdrs)
+        agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
         rejected = await _rpc(
             client,
             2,
             "events/subscribe",
             {
                 "name": "inbox.message_received",
+                "arguments": {"agent_uuid": agent_uuid},
                 "delivery": {
                     "mode": "webhook",
                     "url": "https://chatgpt.com/secret-path?tok=secret-q",
@@ -457,9 +464,7 @@ async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app_optin)
     ) as client:
         session_hdrs = await init_session(client, hdrs)
-        claimed = await call_tool(
-            client, 1, "claim_identity", {"client_name": "dot2", "label": "Dot2"}, session_hdrs
-        )
+        claimed = await call_tool(client, 1, "register_agent", {"label": "Dot2"}, session_hdrs)
         agent_uuid = str(OBJ.validate_python(claimed["structuredContent"])["uuid"])
         sub = await _rpc(
             client,
@@ -467,7 +472,7 @@ async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(
             "events/subscribe",
             {
                 "name": "inbox.message_received",
-                "arguments": {"agent_uuid": "   "},
+                "arguments": {"agent_uuid": agent_uuid},
                 "delivery": {
                     "mode": "webhook",
                     "url": "https://chatgpt.com/secret-path?tok=secret-q",
@@ -485,6 +490,7 @@ async def test_mcp_events_fake_ip_ergonomics_and_sanitized_logs_unit(
             "events/subscribe",
             {
                 "name": "inbox.message_received",
+                "arguments": {"agent_uuid": agent_uuid},
                 "delivery": {
                     "mode": "webhook",
                     "url": "https://198.18.0.48/cb",

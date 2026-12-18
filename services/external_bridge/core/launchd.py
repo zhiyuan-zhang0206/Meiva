@@ -38,10 +38,9 @@ class LaunchdOptions:
     provider: str
     mcp_url: str
     token_file: Path
-    agent_id: int | str
+    agent_id: int | str | None
     session_id: str
     state_dir: Path
-    client_name: str | None = None
     label: str | None = None
     transcript_path: Path | None = None
     endpoint: str | None = None
@@ -68,13 +67,10 @@ def _build_program_args(options: LaunchdOptions) -> list[str]:
         "--state-dir",
         str(options.state_dir),
     ]
-    is_alias = isinstance(options.agent_id, int) or str(options.agent_id).isdigit()
-    if is_alias:
+    if isinstance(options.agent_id, int):
         args.extend(["--agent-alias", str(options.agent_id)])
-    explicit_client = options.client_name.strip() if options.client_name else ""
-    client_name_arg = explicit_client or ("" if is_alias else str(options.agent_id))
-    if client_name_arg:
-        args.extend(["--client-name", client_name_arg])
+    elif options.agent_id is not None:
+        args.extend(["--agent-uuid", options.agent_id])
     if options.label is not None and options.label.strip():
         args.extend(["--label", options.label.strip()])
     if options.transcript_path is not None:
@@ -125,7 +121,7 @@ def load_launchd_plist(
 
 
 def render_launchd_plist(options: LaunchdOptions) -> bytes:
-    label = plist_label(options.provider, options.agent_id)
+    label = plist_label(options.provider, options.agent_id or options.state_dir.name)
     log_dir = options.state_dir / "logs"
     # The bridge unit has always been written with sorted keys; keeping them keeps its bytes.
     return render_unit_plist(
@@ -143,7 +139,10 @@ def render_launchd_plist(options: LaunchdOptions) -> bytes:
 def install_launchd_plist(options: LaunchdOptions, *, launch_agents_dir: Path) -> Path:
     launch_agents_dir.mkdir(parents=True, exist_ok=True)
     (options.state_dir / "logs").mkdir(parents=True, exist_ok=True)
-    target = launch_agents_dir / f"{plist_label(options.provider, options.agent_id)}.plist"
+    target = (
+        launch_agents_dir
+        / f"{plist_label(options.provider, options.agent_id or options.state_dir.name)}.plist"
+    )
     tmp_path = target.with_name(f".{target.name}.tmp")
     _ = tmp_path.write_bytes(render_launchd_plist(options))
     tmp_path.chmod(0o644)

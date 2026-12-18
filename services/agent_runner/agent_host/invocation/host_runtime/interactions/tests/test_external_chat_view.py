@@ -81,11 +81,9 @@ async def test_external_http_chat_view_actions_and_conflicts(tmp_path: Path) -> 
     bridge = _StubBridge(db_path)
     ext_uuid = UUID("0190a000-0000-7000-8000-000000009017")
     with host_db_connection(db_path) as conn:
-        _ = bridge.store.claim_identity(
+        _ = bridge.store.register_agent(
             conn,
-            client_name="duet-17",
             label="Duet 17",
-            harness="claude_duet",
             connected_host="mini",
             now="2026-12-15T12:00:00Z",
             allocate_uuid=lambda: str(ext_uuid),
@@ -168,11 +166,9 @@ async def test_external_timeline_hides_non_user_displays_and_clears_unread(
     bridge = _StubBridge(db_path)
     ext_uuid = UUID("0190a000-0000-7000-8000-000000009098")
     with host_db_connection(db_path) as conn:
-        _ = bridge.store.claim_identity(
+        _ = bridge.store.register_agent(
             conn,
-            client_name="agy-98",
             label="Antigravity 98",
-            harness="antigravity",
             connected_host="mini",
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: str(ext_uuid),
@@ -237,14 +233,15 @@ def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path
     ext_uuid = UUID("0190a000-0000-7000-8000-000000009099")
     now_dt = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
     with host_db_connection(db_path) as conn:
-        _ = bridge.store.claim_identity(
+        _ = bridge.store.register_agent(
             conn,
-            client_name="agy-99",
             label="Antigravity 99",
-            harness="antigravity",
             connected_host="mini",
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: str(ext_uuid),
+        )
+        _ = conn.execute(
+            "UPDATE external_agents SET harness = 'antigravity' WHERE uuid = ?", (str(ext_uuid),)
         )
         trigger = ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=3600)
         active_id = insert_schedule(
@@ -299,20 +296,19 @@ def test_external_roster_projects_running_status_and_subagents(tmp_path: Path) -
     ext_uuid = UUID("0190a000-0000-7000-8000-000000009098")
     duet_uuid = UUID("0190a000-0000-7000-8000-000000009097")
     with host_db_connection(db_path) as conn:
-        _ = bridge.store.claim_identity(
+        _ = bridge.store.register_agent(
             conn,
-            client_name="agy-18",
             label="Antigravity 18",
-            harness="antigravity",
             connected_host="laptop-air",
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: str(ext_uuid),
         )
-        _ = bridge.store.claim_identity(
+        _ = conn.execute(
+            "UPDATE external_agents SET harness = 'antigravity' WHERE uuid = ?", (str(ext_uuid),)
+        )
+        _ = bridge.store.register_agent(
             conn,
-            client_name="claude-duet",
             label="Claude Duet",
-            harness="claude_duet",
             connected_host="laptop-air",
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: str(duet_uuid),
@@ -355,11 +351,9 @@ async def test_operator_label_of_an_external_agent_is_stored_and_cleared(tmp_pat
     bridge = _StubBridge(db_path)
     ext_uuid = UUID("0190a000-0000-7000-8000-000000009018")
     with host_db_connection(db_path) as conn:
-        _ = bridge.store.claim_identity(
+        _ = bridge.store.register_agent(
             conn,
-            client_name="codex-18",
             label="Codex 18",
-            harness="codex",
             connected_host="mini",
             now="2026-12-15T12:00:00Z",
             allocate_uuid=lambda: str(ext_uuid),

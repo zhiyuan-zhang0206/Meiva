@@ -7,13 +7,17 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
-from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter
 
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
-from base.agents.incarnation.host_sdk import AgentDirectoryRow
+from base.agents.incarnation.host_sdk import (
+    AgentDirectoryRead,
+    AgentDirectoryRow,
+    AgentMessageRow,
+    AgentStatusRow,
+)
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import parse_ask_items
 from base.api_contracts.user_delivery import parse_steps_items
@@ -40,6 +44,7 @@ from ..host_db import (
     build_external_roster_rows,
     ensure_host_db,
     host_db_connection,
+    read_cluster_agent_summaries,
 )
 from ..host_db.external_work_steps import next_status_for_work_steps, resolve_work_step_turn_key
 from ..peer.agent_calls import AgentPeerCalls
@@ -50,8 +55,8 @@ from .external_host_state import (
     HostSyncMixin,
     cluster_host_node,
     configured_agent_maps,
-    external_directory_rows,
-    external_sender_context,
+    external_sender_payload,
+    inbox_sender_principal,
     read_cluster_running_inbox,
     resolve_agent_target,
 )
@@ -72,7 +77,7 @@ from .mcp_ops.external_mcp_ops import (
     memory_read_safe,
     spawn_op_key,
 )
-from .mcp_ops.external_oauth import HostOAuthMixin, assert_oauth_principal_claim
+from .mcp_ops.external_oauth import HostOAuthMixin
 from .quote_admission import format_external_inbox_content
 
 
@@ -208,7 +213,7 @@ class HostExternalMcpBridge(
                 {
                     "inbox_id": item.id,
                     "agent_alias": ext.alias,
-                    "from_principal": from_principal,
+                    "from_principal": inbox_sender_principal(from_principal),
                     "from_alias": from_alias,
                     "content": content,
                     "operation_key": operation_key,
@@ -226,10 +231,10 @@ class HostExternalMcpBridge(
         operation_key: OperationKey,
     ) -> int | None:
         """A message for an external agent, by id or number: its inbox id, or None for none."""
-        if (
-            ext := self.resolve_external(target if isinstance(target, int) else str(target))
-        ) is None:
+        resolved = self.resolve_target(target if isinstance(target, int) else str(target))
+        if not isinstance(resolved, ExternalAgentRecord):
             return None
+        ext = resolved
         sender = principal.value.removeprefix("agent:")
         alias = None if sender == principal.value else self._cluster_alias_for(UUID(sender))
         return self._deliver_external_record(
@@ -240,21 +245,13 @@ class HostExternalMcpBridge(
             operation_key=operation_key.value,
         )
 
-    def read_external_status(self, target_alias: int) -> Literal["running", "idling"] | None:
-        ext = self.resolve_external(target_alias)
-        return None if ext is None else ("running" if ext.status == "running" else "idling")
-
-    def read_external_last_message(self, target_alias: int) -> tuple[bool, str | None]:
-        ext = self.resolve_external(target_alias)
+    def read_external_last_message(self, target: int | str) -> tuple[bool, str | None]:
+        ext = self.resolve_external(target)
         if ext is None:
             return False, None
         with self.open_db(read_only=True) as conn:
             reply = self.store.read_latest_reply(conn, ext.uuid)
         return True, None if reply is None else reply.content
-
-    def list_external_directory_rows(self) -> tuple[AgentDirectoryRow, ...]:
-        with self.open_db(read_only=True) as conn:
-            return external_directory_rows(self.store.list_agents(conn), self.clock())
 
     def list_node_roster(self, *, live: bool) -> list[dict[str, object]]:
         with self.open_db(read_only=True) as conn:
@@ -270,47 +267,29 @@ class HostExternalMcpBridge(
             agents.update(self.aliases.by_agent)
         return {alias for uid in agents if (alias := self._cluster_alias_for(uid)) is not None}
 
-    async def claim_identity(
-        self, client_name: str, label: str, harness: str, *, principal: str | None = None
-    ) -> dict[str, object]:
-        cleaned_label = label.strip()
-        if not cleaned_label:
-            raise ValueError("claim_identity requires a non-empty label")
+    async def register_agent(self, label: str) -> dict[str, object]:
         used_aliases = self._active_used_aliases()
 
         def run() -> ExternalAgentRecord:
             now = self.now_iso()
             with self.open_db() as conn:
-                assert_oauth_principal_claim(
-                    self.store, conn, principal=principal, client_name=client_name
-                )
-                rec = self.store.claim_identity(
+                return self.store.register_agent(
                     conn,
-                    client_name=client_name,
-                    label=cleaned_label,
-                    harness=harness,
+                    label=label,
                     connected_host=self.local_node,
                     now=now,
                     allocate_uuid=lambda: str(self.allocate_uuid()),
                     used_aliases=used_aliases,
                 )
-                if principal and principal.startswith("oauth:"):
-                    self.store.bind_principal_identity(
-                        conn, principal=principal, agent_uuid=rec.uuid, now=now
-                    )
-                return rec
 
         rec = await asyncio.to_thread(run)
-        return {
-            "alias": rec.alias,
-            "uuid": rec.uuid,
-            "client_name": rec.client_name,
-            "label": rec.label,
-            "harness": rec.harness,
-            "connected_host": rec.connected_host,
-            "status": rec.status,
-            "last_seen_at": rec.last_seen_at,
-        }
+        return {"uuid": rec.uuid, "alias": rec.alias, "label": rec.label}
+
+    async def caller_exists(self, agent_uuid: str) -> bool:
+        return await asyncio.to_thread(self.resolve_target, agent_uuid) is not None
+
+    async def has_mcp_inbox(self, agent_uuid: str) -> bool:
+        return await asyncio.to_thread(self.resolve_external, agent_uuid) is not None
 
     async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]:
         updated = await self.capabilities.set_label(agent_uuid, label)
@@ -328,7 +307,7 @@ class HostExternalMcpBridge(
             return [
                 {
                     "id": i.id,
-                    "from_principal": i.from_principal,
+                    "from_principal": inbox_sender_principal(i.from_principal),
                     "from_alias": i.from_alias,
                     "content": format_external_inbox_content(i.content, i.quote_json),
                     "operation_key": i.operation_key,
@@ -512,18 +491,14 @@ class HostExternalMcpBridge(
             "display_id": display_id,
         }
 
-    async def list_agents(
+    async def read_agent_directory(
         self,
         *,
         display_to_user: bool | None = None,
         query: str | None = None,
-        kind: str | None = None,
-        host: str | None = None,
-        harness: str | None = None,
-        status: str | None = None,
         before_alias: int | None = None,
         limit: int = 100,
-    ) -> dict[str, object]:
+    ) -> AgentDirectoryRead:
         cfg_display, _ = configured_agent_maps(self.configured_agents)
         return await asyncio.to_thread(
             collect_agents_page,
@@ -531,94 +506,108 @@ class HostExternalMcpBridge(
             store=self.store,
             provider_roster=self.provider_roster,
             managed_births=self.managed_births,
-            local_node=self.local_node,
             cluster_alias_for=self._cluster_alias_for,
-            is_cluster_running=lambda uid: self._read_cluster_running_inbox(uid) is not None,
             labels=self.labels.read,
             configured_display=cfg_display,
             display_to_user=display_to_user,
             query=query,
-            kind=kind,
-            host=host,
-            harness=harness,
-            status=status,
             before_alias=before_alias,
             limit=limit,
         )
 
-    async def get_status(self, target: int | str) -> dict[str, object]:
-        resolved = await asyncio.to_thread(self.resolve_target, target)
-        if isinstance(resolved, ExternalAgentRecord):
-            return {
-                "kind": "external",
-                "alias": resolved.alias,
-                "uuid": resolved.uuid,
-                "label": resolved.label,
-                "harness": resolved.harness,
-                "host": resolved.connected_host,
-                "status": resolved.status,
-                "last_seen_at": resolved.last_seen_at,
-            }
-        if resolved is None:
-            raise LookupError(f"Unknown target agent: {target}")
-        host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
-        return await cluster_get_status(
-            cluster_uuid=resolved,
-            host_node=host_node,
-            local_node=self.local_node,
-            alias=self._cluster_alias_for(resolved),
-            read_running=self._read_cluster_running_inbox,
-            agent_calls=self.agent_calls,
-            open_db=lambda: self.open_db(read_only=True),
+    async def list_agents(
+        self,
+        *,
+        display_to_user: bool | None = None,
+        query: str | None = None,
+        before_alias: int | None = None,
+        limit: int = 100,
+    ) -> dict[str, object]:
+        page = await self.read_agent_directory(
+            display_to_user=display_to_user, query=query, before_alias=before_alias, limit=limit
         )
+        return page.model_dump(mode="json", exclude={"result"})
+
+    def _peer_row(self, target: ExternalAgentRecord | UUID) -> AgentDirectoryRow:
+        if isinstance(target, ExternalAgentRecord):
+            return AgentDirectoryRow(uuid=target.uuid, alias=target.alias, label=target.label)
+        uuid = str(target)
+        alias = self._cluster_alias_for(target)
+        if target in self.provider_roster:
+            return AgentDirectoryRow(
+                uuid=uuid, alias=alias, label=self.labels.read((target,))[target]
+            )
+        with self.open_db(read_only=True) as conn:
+            for summary in read_cluster_agent_summaries(conn):
+                if summary.agent_uuid == uuid:
+                    return AgentDirectoryRow(
+                        uuid=uuid, alias=alias or summary.agent_id, label=summary.name
+                    )
+        return AgentDirectoryRow(uuid=uuid, alias=alias, label=None)
+
+    async def read_peer_status(self, target: int | str) -> AgentStatusRow:
+        resolved = await asyncio.to_thread(self.resolve_target, target)
+        if resolved is None:
+            raise LookupError(f"Unknown agent: {target}")
+        row = await asyncio.to_thread(self._peer_row, resolved)
+        if isinstance(resolved, ExternalAgentRecord):
+            status = "running" if resolved.status == "running" else "idling"
+        else:
+            host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
+            status = await cluster_get_status(
+                cluster_uuid=resolved,
+                host_node=host_node,
+                local_node=self.local_node,
+                read_running=self._read_cluster_running_inbox,
+                agent_calls=self.agent_calls,
+                open_db=lambda: self.open_db(read_only=True),
+            )
+        return AgentStatusRow(uuid=row.uuid, alias=row.alias, label=row.label, status=status)
+
+    async def get_status(self, target: int | str) -> dict[str, object]:
+        return (await self.read_peer_status(target)).model_dump(mode="json")
+
+    async def read_peer_message(self, target: int | str) -> AgentMessageRow:
+        resolved = await asyncio.to_thread(self.resolve_target, target)
+        if resolved is None:
+            raise LookupError(f"Unknown agent: {target}")
+        row = await asyncio.to_thread(self._peer_row, resolved)
+        if isinstance(resolved, ExternalAgentRecord):
+            _, message = await asyncio.to_thread(self.read_external_last_message, resolved.uuid)
+        else:
+            host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
+            message = await cluster_get_last_message(
+                cluster_uuid=resolved,
+                host_node=host_node,
+                local_node=self.local_node,
+                turns=self.turns,
+                agent_calls=self.agent_calls,
+            )
+        return AgentMessageRow(uuid=row.uuid, alias=row.alias, label=row.label, text=message)
 
     async def get_last_message(self, target: int | str) -> dict[str, object]:
-        resolved = await asyncio.to_thread(self.resolve_target, target)
-        if isinstance(resolved, ExternalAgentRecord):
-
-            def read_ext() -> str | None:
-                with self.open_db(read_only=True) as conn:
-                    rep = self.store.read_latest_reply(conn, resolved.uuid)
-                    return None if rep is None else rep.content
-
-            return {
-                "kind": "external",
-                "alias": resolved.alias,
-                "uuid": resolved.uuid,
-                "text": await asyncio.to_thread(read_ext),
-            }
-        if resolved is None:
-            raise LookupError(f"Unknown target agent: {target}")
-        host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
-        return await cluster_get_last_message(
-            cluster_uuid=resolved,
-            host_node=host_node,
-            local_node=self.local_node,
-            alias=self._cluster_alias_for(resolved),
-            turns=self.turns,
-            agent_calls=self.agent_calls,
-        )
+        return (await self.read_peer_message(target)).model_dump(mode="json")
 
     async def send_message(
         self,
         to: int | str,
         content: str,
         *,
-        from_agent_uuid: str | None = None,
+        from_agent_uuid: str,
         operation_key: str | None = None,
     ) -> dict[str, object]:
         op_key = operation_key or spawn_op_key(self.allocate_uuid, "ext-mcp")
-        sender_ext = (
-            await asyncio.to_thread(self.resolve_external, from_agent_uuid)
-            if from_agent_uuid is not None
-            else None
+        sender_ext = await asyncio.to_thread(self.resolve_external, from_agent_uuid)
+        from_alias = (
+            self._cluster_alias_for(UUID(from_agent_uuid))
+            if sender_ext is None
+            else sender_ext.alias
         )
-        from_alias: int | None = None if sender_ext is None else sender_ext.alias
-        if from_alias is None and from_agent_uuid is not None:
-            with suppress(ValueError):
-                from_alias = self._cluster_alias_for(UUID(from_agent_uuid))
-        principal, payload_json = external_sender_context(sender_ext, from_alias)
+        principal = f"external:{from_agent_uuid}"
         resolved = await asyncio.to_thread(self.resolve_target, to)
+        if resolved is None:
+            raise LookupError(f"Unknown agent: {to}")
+        row = await asyncio.to_thread(self._peer_row, resolved)
         if isinstance(resolved, ExternalAgentRecord):
             inbox_id = await asyncio.to_thread(
                 self._deliver_external_record,
@@ -628,29 +617,20 @@ class HostExternalMcpBridge(
                 content=content,
                 operation_key=op_key,
             )
-            return {
-                "delivered": True,
-                "kind": "external",
-                "host": resolved.connected_host,
-                "agent_alias": resolved.alias,
-                "agent_uuid": resolved.uuid,
-                "inbox_id": inbox_id,
-            }
-        if resolved is None:
-            raise LookupError(f"Unknown target agent: {to}")
-        host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
-        return await cluster_send_message(
-            writes=self.writes,
-            host_deliver=self.host_deliver,
-            local_node=self.local_node,
-            cluster_uuid=resolved,
-            host_node=host_node,
-            alias=self._cluster_alias_for(resolved),
-            principal=principal,
-            op_key=op_key,
-            content=content,
-            payload_json=payload_json,
-        )
+        else:
+            host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
+            inbox_id = await cluster_send_message(
+                writes=self.writes,
+                host_deliver=self.host_deliver,
+                local_node=self.local_node,
+                cluster_uuid=resolved,
+                host_node=host_node,
+                principal=principal,
+                op_key=op_key,
+                content=content,
+                payload_json=external_sender_payload(sender_ext, from_alias),
+            )
+        return {**row.model_dump(mode="json"), "delivered": True, "inbox_id": inbox_id}
 
     def _resolve_fork_parent(self, fork_from: int | str) -> UUID:
         resolved = self.resolve_target(fork_from)
@@ -658,15 +638,19 @@ class HostExternalMcpBridge(
             raise LookupError(f"Unknown fork_from agent: {fork_from}")
         if isinstance(resolved, UUID):
             return resolved
-        raise ValueError("Cannot fork from an external MCP agent")
+        raise ValueError(
+            "This agent does not support forking. Choose another agent or spawn without fork_from."
+        )
 
     async def spawn_agent(self, params: Mapping[str, object], *, spawner: str) -> dict[str, object]:
         if self.birth_service is None:
             raise RuntimeError("Agent spawning is not configured on this host")
+        if not await self.caller_exists(spawner):
+            raise LookupError(f"Unknown caller UUID: {spawner}")
         return await cluster_spawn_agent(
             births=self.birth_service,
             params=params,
-            spawner=await asyncio.to_thread(self.resolve_external, spawner),
+            spawner_uuid=UUID(spawner),
             local_node=self.local_node,
             provider_roster=self.provider_roster,
             agent_calls=self.agent_calls,
@@ -677,22 +661,40 @@ class HostExternalMcpBridge(
         self, target: int | str, *, message: str | None = None, operation_key: str | None = None
     ) -> dict[str, object]:
         resolved = await asyncio.to_thread(self.resolve_target, target)
-        if isinstance(resolved, UUID):
-            host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
-            return await cluster_interrupt_agent(
-                writes=self.writes,
-                turns=self.turns,
-                cluster_uuid=resolved,
-                host_node=host_node,
-                local_node=self.local_node,
-                alias=self._cluster_alias_for(resolved),
-                read_running=self._read_cluster_running_inbox,
-                allocate_op_key=lambda: spawn_op_key(self.allocate_uuid, "ext-int"),
-                agent_calls=self.agent_calls,
-                message=message,
-                operation_key=operation_key,
+        if resolved is None:
+            raise LookupError(f"Unknown agent: {target}")
+        row = await asyncio.to_thread(self._peer_row, resolved)
+        if isinstance(resolved, ExternalAgentRecord):
+            if not message or not message.strip():
+                raise ValueError("Provide an interruption message for this agent.")
+            inbox_id = await asyncio.to_thread(
+                self._deliver_external_record,
+                resolved,
+                from_principal="system",
+                from_alias=None,
+                content=message,
+                operation_key=operation_key or spawn_op_key(self.allocate_uuid, "ext-int"),
             )
-        raise LookupError(f"Unknown cluster agent: {target}")
+            return {**row.model_dump(mode="json"), "interrupted": False, "inbox_id": inbox_id}
+        host_node = await asyncio.to_thread(self._cluster_host_node, resolved)
+        result = await cluster_interrupt_agent(
+            writes=self.writes,
+            turns=self.turns,
+            cluster_uuid=resolved,
+            host_node=host_node,
+            local_node=self.local_node,
+            alias=self._cluster_alias_for(resolved),
+            read_running=self._read_cluster_running_inbox,
+            allocate_op_key=lambda: spawn_op_key(self.allocate_uuid, "ext-int"),
+            agent_calls=self.agent_calls,
+            message=message,
+            operation_key=operation_key,
+        )
+        return {
+            **row.model_dump(mode="json"),
+            "interrupted": result["interrupted"],
+            "inbox_id": result.get("inbox_id"),
+        }
 
     async def list_machines(self) -> list[dict[str, object]]:
         return await list_machines_snapshot(

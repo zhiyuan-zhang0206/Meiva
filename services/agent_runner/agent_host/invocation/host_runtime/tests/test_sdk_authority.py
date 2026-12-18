@@ -319,17 +319,7 @@ class _AgentDirectory:
     async def read_collaborators(self, request: ReadAgentDirectory) -> AgentDirectoryRead:
         assert request.limit == 1
         return AgentDirectoryRead(
-            agents=(
-                AgentDirectoryRow(
-                    agent_id=42,
-                    label="Fixture",
-                    status="running",
-                    spawner="user",
-                    machine="mini",
-                    last_active_at=datetime(2026, 12, 13, tzinfo=UTC),
-                    display_to_user=True,
-                ),
-            ),
+            agents=(AgentDirectoryRow(uuid=str(AGENT), alias=42, label="Fixture"),),
             next_cursor=None,
         )
 

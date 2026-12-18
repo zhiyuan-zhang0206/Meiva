@@ -13,9 +13,6 @@ from base.api_contracts.user_delivery import SetStepsRequest
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 MCP_INBOX_EVENT_NAME: Final[str] = "inbox.message_received"
-EXTERNAL_HARNESSES: Final[frozenset[str]] = frozenset(
-    {"antigravity", "chatgpt", "claude_code", "claude_duet", "codex", "external_mcp"}
-)
 DEFAULT_SUBSCRIPTION_TTL_MS: Final[int] = 24 * 60 * 60 * 1000
 MIN_SUBSCRIPTION_TTL_MS: Final[int] = 60_000
 MAX_SUBSCRIPTION_TTL_MS: Final[int] = 30 * 24 * 60 * 60 * 1000
@@ -50,17 +47,6 @@ _WORK_STEP_ALLOWED_KEYS: Final[frozenset[str]] = frozenset(
 
 
 class McpArgs:
-    @staticmethod
-    def external_harness(raw: str | None) -> str:
-        if raw is None:
-            return "external_mcp"
-        cleaned = raw.strip().lower()
-        if cleaned not in EXTERNAL_HARNESSES:
-            raise ValueError(
-                f"Unsupported external harness {raw!r}; expected one of {sorted(EXTERNAL_HARNESSES)}"
-            )
-        return cleaned
-
     @staticmethod
     def req_str(args: Mapping[str, object], key: str) -> str:
         value = args.get(key)

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from contextlib import AbstractContextManager
 from sqlite3 import Connection
 
@@ -104,32 +103,3 @@ class HostOAuthMixin:
     def revoke_token(self, *, token_hash: str) -> None:
         with self.open_db() as conn:
             self.store.revoke_token(conn, token_hash=token_hash)
-
-    def _resolve_principal_sync(self, principal: str) -> str | None:
-        with self.open_db(read_only=True) as conn:
-            uid = self.store.get_principal_identity(conn, principal)
-            return None if uid is None or self.store.get_by_uuid(conn, uid) is None else uid
-
-    def _resolve_client_name_sync(self, client_name: str) -> str | None:
-        with self.open_db(read_only=True) as conn:
-            rec = self.store.get_by_client_name(conn, client_name)
-            return None if rec is None else rec.uuid
-
-    async def resolve_principal_identity(self, principal: str) -> str | None:
-        return await asyncio.to_thread(self._resolve_principal_sync, principal)
-
-    async def resolve_client_name_identity(self, client_name: str) -> str | None:
-        return await asyncio.to_thread(self._resolve_client_name_sync, client_name)
-
-
-def assert_oauth_principal_claim(
-    store: ExternalAgentStore, conn: Connection, *, principal: str | None, client_name: str
-) -> None:
-    if not principal or not principal.startswith("oauth:"):
-        return
-    bound_uuid = store.get_principal_identity(conn, principal)
-    if bound_uuid is None:
-        return
-    existing_target = store.get_by_client_name(conn, client_name)
-    if existing_target is None or existing_target.uuid != bound_uuid:
-        raise ValueError("OAuth principal is already bound to a different external agent identity")
