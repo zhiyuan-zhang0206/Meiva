@@ -32,6 +32,16 @@ sender asks the peer directory (`AgentLocator`), which asks every peer which
 Agents it hosts and remembers the answers. No node keeps a signed placement for
 another node's Agent, and no request carries one.
 
+A target no host reports may be an external agent (an external MCP identity in
+`host.db`'s `external_agents`): the message goes to its `external_agent_inbox`
+through the external MCP bridge (`ExternalInboxRoute`, bound once the bridge
+exists), and the outbox row settles with that inbox id. The SDK sends to an
+external agent's number through the bridge directly. A target that is neither is
+dead-lettered once every peer answered the directory and none hosts it: the row
+moves to `agent_message_dead_letter` with its reason, is never retried, and stays
+listed as an issue until an operator deletes the row. While a peer does not
+answer, the outbox keeps retrying, since that peer may host the target.
+
 A peer request is an unsigned `AgentMessagePacket` naming the sending node, the
 addressed node, the source Agent, the action and the body. The peer listener
 requires the cluster token; `agent_message_peer_route` refuses with `403` a

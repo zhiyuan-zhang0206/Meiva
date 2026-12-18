@@ -1,6 +1,7 @@
 # meiva:link services/agent_runner/agent_host/invocation/docs/agent-message-delivery.md
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -41,11 +42,20 @@ from .agent_message_wire import (
 )
 from .host_local import HostLocalWrites
 
+_log = logging.getLogger(__name__)
+
 # The outbox of the node itself, in `host.db`: what a node schedule sends. Its messages carry the
 # principal `machine-schedule:<node>`, which a receiving host derives from the member that sent
 # the packet, never from the packet.
 NODE_OUTBOX = None
 type OutboxSource = UUID | None
+# What an outbox has not delivered, by target: the count and, once dead-lettered, the reason
+# (None while the outbox still retries).
+type UndeliveredTarget = tuple[UUID, int, str | None]
+# Hands one message to the inbox of the external agent with the target's UUID: the inbox id, or
+# None when no external agent has that UUID.
+type ExternalInbox = Callable[[UUID, OriginPrincipal, str, OperationKey], int | None]
+_NOWHERE = "no host in the cluster hosts this agent and no external agent has its id"
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +120,19 @@ def install_outbox(conn: Connection) -> None:
         CREATE INDEX IF NOT EXISTS agent_message_outbox_pending
         ON agent_message_outbox (last_attempt, queue_id) WHERE inbox_id IS NULL
     """)
+    # A message no host or external agent can take: moved here with its reason, never retried.
+    # It stays listed until an operator deletes the row.
+    _ = conn.execute("""
+        CREATE TABLE IF NOT EXISTS agent_message_dead_letter (
+            operation_key TEXT PRIMARY KEY,
+            target TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            content TEXT NOT NULL,
+            payload_json TEXT,
+            digest TEXT NOT NULL,
+            reason TEXT NOT NULL
+        ) STRICT
+    """)
 
 
 def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessage:
@@ -154,13 +177,13 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
     return QueuedAgentMessage(message.source, message.target, message.operation_key, receipt)
 
 
+def _has_table(conn: Connection, name: str) -> bool:
+    query = "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?"
+    return object_of(conn.execute(query, (name,)).fetchone) is not None
+
+
 def has_pending_messages(conn: Connection) -> bool:
-    if (
-        conn.execute("""
-        SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'agent_message_outbox'
-    """).fetchone()
-        is None
-    ):
+    if not _has_table(conn, "agent_message_outbox"):
         return False
     return (
         conn.execute("""
@@ -170,21 +193,27 @@ def has_pending_messages(conn: Connection) -> bool:
     )
 
 
-def pending_targets(conn: Connection) -> tuple[tuple[UUID, int], ...]:
-    """Each target the outbox still holds undelivered messages for, with their count."""
-    if not has_pending_messages(conn):
-        return ()
-    rows = conn.execute(
-        "SELECT target, count(*) FROM agent_message_outbox WHERE inbox_id IS NULL "
-        "GROUP BY target ORDER BY target"
-    ).fetchall()
-    found: list[tuple[UUID, int]] = []
-    for row in object_sequence(rows):
-        match row:
-            case (str() as target, int() as count):
-                found.append((parse_agent_uuid(target), count))
-            case _:
-                raise ValueError("invalid agent outbox target count")
+def pending_targets(conn: Connection) -> tuple[UndeliveredTarget, ...]:
+    """Each target the outbox has not delivered to: still retried, then dead-lettered."""
+    queries: list[str] = []
+    if has_pending_messages(conn):
+        queries.append(
+            "SELECT target, count(*), NULL FROM agent_message_outbox WHERE inbox_id IS NULL "
+            "GROUP BY target ORDER BY target"
+        )
+    if _has_table(conn, "agent_message_dead_letter"):
+        queries.append(
+            "SELECT target, count(*), reason FROM agent_message_dead_letter "
+            "GROUP BY target, reason ORDER BY target, reason"
+        )
+    found: list[UndeliveredTarget] = []
+    for query in queries:
+        for row in object_sequence(conn.execute(query).fetchall()):
+            match row:
+                case (str() as target, int() as count, (str() | None) as reason):
+                    found.append((parse_agent_uuid(target), count, reason))
+                case _:
+                    raise ValueError("invalid agent outbox target count")
     return tuple(found)
 
 
@@ -231,6 +260,25 @@ def settle_message(
         ),
     )
     return result.rowcount == 1
+
+
+def dead_letter(conn: Connection, message: AgentMessage, reason: str) -> bool:
+    """Move an undelivered message out of the outbox, with the reason it can never arrive."""
+    key = message.operation_key.value
+    _ = conn.execute(
+        """
+        INSERT INTO agent_message_dead_letter
+            (operation_key, target, kind, content, payload_json, digest, reason)
+        SELECT operation_key, target, kind, content, payload_json, digest, ?
+        FROM agent_message_outbox WHERE operation_key = ? AND inbox_id IS NULL
+        ON CONFLICT(operation_key) DO UPDATE SET reason = excluded.reason
+        """,
+        (reason, key),
+    )
+    removed = conn.execute(
+        "DELETE FROM agent_message_outbox WHERE operation_key = ? AND inbox_id IS NULL", (key,)
+    )
+    return removed.rowcount == 1
 
 
 def _pending_message(source: OutboxSource, principal: OriginPrincipal, row: object) -> AgentMessage:
@@ -294,7 +342,25 @@ class AgentLocator(Protocol):
 @dataclass(frozen=True, slots=True)
 class AgentMessageBatch:
     attempted: int
-    settled: int
+    settled: int  # delivered, or dead-lettered: nothing left to retry
+
+
+@dataclass(slots=True)
+class ExternalInboxRoute:
+    """The external agents' inbox, bound once the host's external MCP bridge exists.
+
+    Delivery is built before the bridge; until it binds, a message for an Agent no host reports
+    keeps waiting in its outbox.
+    """
+
+    deliver: ExternalInbox | None = None
+
+
+@dataclass(slots=True)
+class _Sweep:
+    """One batch asks the peers at most once whether any of them hosts an unlocated target."""
+
+    answered: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,6 +368,7 @@ class AgentMessageDelivery:
     writes: HostLocalWrites
     wake_outbox: Callable[[OutboxSource], None] | None = None
     locator: AgentLocator | None = None
+    external: ExternalInboxRoute | None = None
 
     def enqueue(
         self,
@@ -341,8 +408,8 @@ class AgentMessageDelivery:
         )
         return self._enqueue(message, None)
 
-    def pending(self, source: OutboxSource) -> tuple[tuple[UUID, int], ...]:
-        """What an outbox (the node's, or an agent's) has not delivered yet, by target."""
+    def pending(self, source: OutboxSource) -> tuple[UndeliveredTarget, ...]:
+        """What an outbox (the node's, or an agent's) has not delivered, by target."""
         with self._source_transaction(source, write=False) as (conn, _):
             return pending_targets(conn)
 
@@ -382,11 +449,13 @@ class AgentMessageDelivery:
         except (AgentFrozenError, NotCurrentHostError):
             return AgentMessageBatch(0, 0)
         settled = 0
+        sweep = _Sweep()
         for message in messages:
             home: AgentHome | None = None
             try:
                 home = await self.home_of(message.target)
                 if home is None:
+                    settled += await self._without_home(message, sweep)
                     continue
                 attempt = await asyncio.to_thread(self._prepare, message, home)
                 if attempt.audience == self.writes.node.local_node:
@@ -399,6 +468,52 @@ class AgentMessageDelivery:
                     self.forget_home(message.target)
                 continue
         return AgentMessageBatch(len(messages), settled)
+
+    async def _without_home(self, message: AgentMessage, sweep: _Sweep) -> int:
+        """An external agent's inbox takes the message; one no host or peer knows dead-letters it."""
+        if await asyncio.to_thread(self._to_external, message):
+            return 1
+        if not await self._hosted_nowhere(message.target, sweep):
+            return 0
+        _log.warning("Dead-lettering agent message to %s: %s", message.target, _NOWHERE)
+        return int(await asyncio.to_thread(self._dead_letter, message, _NOWHERE))
+
+    def _dead_letter(self, message: AgentMessage, reason: str) -> bool:
+        with self._source_transaction(message.source) as (conn, _):
+            return dead_letter(conn, message, reason)
+
+    def _to_external(self, message: AgentMessage) -> bool:
+        if self.external is None:
+            return False
+        deliver = self.external.deliver
+        if deliver is None:
+            raise ConnectionError("the external agent inbox is not bound yet")
+        inbox_id = deliver(
+            message.target, message.principal, message.content, message.operation_key
+        )
+        if inbox_id is None:
+            return False
+        request = message.request()
+        digest = request_digest(request)
+        receipt = DeliveryReceipt(
+            message.target,
+            PLACEMENT_GENERATION,
+            request.principal,
+            request.operation_key,
+            digest,
+            inbox_id,
+        )
+        with self._source_transaction(message.source) as (conn, _):
+            return settle_message(conn, message, receipt, ack_digest=digest)
+
+    async def _hosted_nowhere(self, agent: UUID, sweep: _Sweep) -> bool:
+        """True only when every peer answered and none, nor this node, hosts the Agent."""
+        if self.locator is not None:
+            if sweep.answered is None:
+                sweep.answered = not await self.locator.refresh()
+            if not sweep.answered or await self.locator.locate(agent) is not None:
+                return False
+        return await asyncio.to_thread(self.local_home, agent) is None
 
     async def home_of(self, agent: UUID) -> AgentHome | None:
         """This node when it hosts the Agent, else the host the cluster directory reports."""

@@ -352,7 +352,7 @@ async def _wait_any(stop: asyncio.Event, changed: asyncio.Event, *, timeout: flo
 # meiva:note
 # The CLI and web routes of the schedule engine, and the peer route another member's request
 # arrives on.
-def _nothing_undelivered(_source: UUID | None) -> tuple[tuple[UUID, int], ...]:
+def _nothing_undelivered(_source: UUID | None) -> tuple[tuple[UUID, int, str | None], ...]:
     return ()
 
 
