@@ -18,6 +18,9 @@ _PID_RE: Final[re.Pattern[str]] = re.compile(r"^\s*pid\s*=\s*(\d+)\b", re.MULTIL
 _NOT_RUNNING_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*state\s*=\s*not running(?:\s|$)", re.MULTILINE
 )
+_ARGUMENTS_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\targuments = \{\n(.*?)^\t\}$", re.MULTILINE | re.DOTALL
+)
 
 LAUNCHD_SIGTERM_RESTART_SH: Final[str] = """\
 _launchctl_pid() {
@@ -63,6 +66,18 @@ graceful_restart_service() {
     sleep 0.25
   done
 }"""
+
+
+def parse_launchctl_arguments(output: str) -> tuple[str, ...] | None:
+    """The arguments launchd loaded for a job, read from `launchctl print`; None without them.
+
+    launchd keeps these from the moment it loaded the job, so they differ from its plist file when
+    the file changed without a `bootout` and `bootstrap`.
+    """
+    match = _ARGUMENTS_RE.search(output)
+    if match is None:
+        return None
+    return tuple(line.removeprefix("\t\t") for line in match.group(1).splitlines())
 
 
 def parse_launchctl_pid(output: str) -> int | None:

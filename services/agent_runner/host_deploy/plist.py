@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import os
 import plistlib
 import re
@@ -219,6 +220,75 @@ def render_host_plist(
     rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
     validate_clean_plist(rendered)
     return rendered
+
+
+@dataclass(frozen=True, slots=True)
+class DerivedHostPlist:
+    """An installed host plist rendered again by this release; `dropped` are the carried
+    arguments this release's host command line does not accept."""
+
+    rendered: bytes
+    dropped: tuple[str, ...]
+
+
+def derive_host_plist(
+    program_arguments: Sequence[str],
+    *,
+    parser: argparse.ArgumentParser,
+    environment: Mapping[str, str],
+    host_home: Path,
+    user_home: Path,
+    python_bin: Path,
+    label: str,
+    extra_path: str = DEFAULT_EXTRA_PATH,
+) -> DerivedHostPlist:
+    """Render an installed host plist again with this release's renderer and host `parser`.
+
+    The installed arguments must have the `render_host_plist` form
+    `<python> <dir>/node_entry.py --home <host_home> --config <config> <flag>...`. The config path,
+    `environment` and the flags `parser` accepts are kept; the flags it does not know are dropped.
+    `parser` must be built with `exit_on_error=False`. Raises ValueError for any other form or a
+    value `parser` rejects.
+    """
+    args = list(program_arguments)
+    entry = Path(args[1]).name if len(args) >= 6 else None
+    if entry != "node_entry.py" or args[2:5:2] != ["--home", "--config"]:
+        raise ValueError(f"host plist arguments are not a node_entry form: {args[:6]}")
+    if Path(args[3]) != host_home:
+        raise ValueError(f"host plist --home {args[3]} is not the host home {host_home}")
+    prefix, carried = args[2:6], args[6:]
+    try:
+        known, unknown = parser.parse_known_args([*prefix, *carried])
+        kept = _without(carried, unknown)
+        again, rest = parser.parse_known_args([*prefix, *kept])
+    except argparse.ArgumentError as error:
+        raise ValueError(f"the host command line rejects an installed argument: {error}") from None
+    if rest or again != known:
+        raise ValueError(f"cannot separate the host arguments {unknown} from the accepted ones")
+    rendered = render_host_plist(
+        host_home=host_home,
+        config_path=Path(args[5]),
+        user_home=user_home,
+        entry_script=host_home / "bin" / "node_entry.py",
+        python_bin=python_bin,
+        label=label,
+        extra_path=extra_path,
+        extra_env=environment,
+        extra_args=kept,
+    )
+    return DerivedHostPlist(rendered, tuple(unknown))
+
+
+def _without(tokens: Sequence[str], removed: Sequence[str]) -> list[str]:
+    """`tokens` less `removed`, an in-order subsequence of them."""
+    pending = list(removed)
+    kept: list[str] = []
+    for token in tokens:
+        if pending and token == pending[0]:
+            _ = pending.pop(0)
+        else:
+            kept.append(token)
+    return kept
 
 
 def render_web_plist(
