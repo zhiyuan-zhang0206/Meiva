@@ -15,7 +15,7 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.api_contracts.agent_roster import RosterAgent
+from base.api_contracts.agent_roster import RosterAgent, read_roster_rows
 from base.api_contracts.live_chat import AgentRosterPage
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import (
@@ -373,13 +373,18 @@ class OperatorRelay:
             try:
                 async with asyncio.timeout(self.roster_deadline):
                     raw = await self._post(node, OPERATOR_AGENTS_PATH, request)
-                reply = PeerAgentsReply.model_validate_json(raw)
+                reply = PeerAgentsReply[object].model_validate_json(raw)
             except (OSError, ValueError, TimeoutError) as error:
                 _RELAY_LOG.warning("Peer %s did not list its agents: %r", node, error)
                 failed.add(node)
                 return
             if reply.node == node:
-                rows[node] = reply.agents
+                rows[node] = tuple(
+                    row
+                    for _, row in read_roster_rows(
+                        reply.agents, lambda issue: _RELAY_LOG.warning("Peer %s %s", node, issue)
+                    )
+                )
             else:
                 _RELAY_LOG.warning("Peer %s listed its agents as %s", node, reply.node)
                 failed.add(node)
@@ -397,7 +402,7 @@ class OperatorRelay:
             rows = await self.agent_rows()
         except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
             return _agents_failed(f"agent rows unavailable: {error}")
-        reply = PeerAgentsReply(node=self.writes.node.local_node, agents=rows).wire()
+        reply = PeerAgentsReply[RosterAgent](node=self.writes.node.local_node, agents=rows).wire()
         if len(reply) > MAX_OPERATOR_REPLY:
             return _agents_failed(f"{len(rows)} agent rows exceed the reply limit")
         return 200, reply, _JSON_CONTENT

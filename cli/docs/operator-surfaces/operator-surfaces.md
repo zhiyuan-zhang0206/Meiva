@@ -7,6 +7,7 @@
   `alias / uuid / node / harness / visible / label` columns (`-` for no label), filtered by a
   case-insensitive substring of those columns. The host it asks adds each peer's own rows; a peer
   that does not answer within the roster deadline is named on stderr as `incomplete: <node>`.
+  Malformed rows are reported on stderr and the valid rows still appear.
   It prints every match unless `--limit N` is given; a truncated listing says on stderr how many
   agents it left out. `timeline ID [--limit N] [--after-id ID]` reads
   the agent's recent conversation as JSON; `--after-id` is the exclusive inbox cursor from a prior
