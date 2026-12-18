@@ -36,13 +36,10 @@ CREATE TABLE IF NOT EXISTS host_inbox_received (
     received_at TEXT NOT NULL
 ) STRICT
 """
-# `generation` is the retired placement generation: always written 0 and never read. Dropping
-# the column is left to a table rebuild in the contract release.
 _RECEIPT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_inbox_receipts (
     principal TEXT NOT NULL,
     operation_key TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK (generation >= 0),
     digest TEXT NOT NULL,
     inbox_id INTEGER NOT NULL UNIQUE CHECK (inbox_id > 0),
     inbox_operation_id TEXT NOT NULL UNIQUE,
@@ -131,8 +128,8 @@ def insert_inbound(conn: Connection, request: InboundRequest, *, digest: str) ->
     _ = conn.execute(
         """
         INSERT INTO host_inbox_receipts
-            (principal, operation_key, generation, digest, inbox_id, inbox_operation_id)
-        VALUES (?, ?, 0, ?, ?, ?)
+            (principal, operation_key, digest, inbox_id, inbox_operation_id)
+        VALUES (?, ?, ?, ?, ?)
         """,
         (
             request.principal.value,

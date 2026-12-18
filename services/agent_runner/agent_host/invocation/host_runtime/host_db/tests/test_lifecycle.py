@@ -18,9 +18,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.migrate im
     ensure_host_db,
     host_db_connection,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_db.schema import (
-    HOST_SCHEMA_VERSION,
-)
 from services.agent_runner.agent_host.lifecycle.host_lifecycle import (
     LifecycleRow,
     StopReason,
@@ -190,24 +187,3 @@ def test_the_first_row_ever_is_a_restart_with_no_known_downtime() -> None:
 def test_a_row_pairs_its_stop_and_reason() -> None:
     with pytest.raises(ValueError, match="pair"):
         _ = _row("a", 0, 1, stopped_min=2)
-
-
-def test_schema_upgrade_from_v15_is_idempotent(tmp_path: Path) -> None:
-    state = tmp_path / "state"
-    host_db = ensure_host_db(state, applied_at="2026-12-01T00:00:00Z")
-    with host_db_connection(host_db) as conn:
-        _ = conn.execute("DROP TABLE host_lifecycle")
-        _ = conn.execute("DELETE FROM schema_migrations WHERE version = 16")
-        _ = conn.execute(
-            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (15, ?)",
-            ("2026-12-01T00:00:00Z",),
-        )
-
-    _ = ensure_host_db(state, applied_at="2026-12-18T00:00:00Z")
-    _ = ensure_host_db(state, applied_at="2026-12-18T00:05:00Z")
-
-    with host_db_connection(host_db, read_only=True) as conn:
-        assert conn.execute("SELECT count(*) FROM host_lifecycle").fetchone() == (0,)
-        versions = conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
-    assert HOST_SCHEMA_VERSION == 16
-    assert versions[-2:] == [(15,), (16,)]

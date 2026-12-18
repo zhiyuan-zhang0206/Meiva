@@ -58,8 +58,8 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         install_prior_chat_schema(conn)
         _ = conn.execute(
             "INSERT INTO host_prior_chat_messages "
-            "(agent, generation, position, id, role, content, created_at) "
-            "VALUES (?, 0, 1, ?, 'user', 'original archive', ?)",
+            "(agent, position, id, role, content, created_at) "
+            "VALUES (?, 1, ?, 'user', 'original archive', ?)",
             (str(AGENT), "1" * 64, fixed_now().isoformat()),
         )
     routes = LocalRoutes(

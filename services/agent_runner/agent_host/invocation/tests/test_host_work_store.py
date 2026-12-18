@@ -61,8 +61,8 @@ def test_host_work_steps_are_ordered_and_durable(tmp_path: Path) -> None:
         assert read_work_steps(conn, [21]) == {}
 
 
-def test_host_work_steps_sort_by_ordinal_and_migrate_legacy_table(tmp_path: Path) -> None:
-    database = tmp_path / "legacy.db"
+def test_host_work_steps_sort_by_ordinal(tmp_path: Path) -> None:
+    database = tmp_path / "agent.db"
     thought = TimelineItem(item_id="thought", kind="agent_reasoning", payload="Plan")
     tool = TimelineItem(item_id="tool", kind="agent_code", payload="ls", activity_pending=True)
     tool_done = tool.model_copy(update={"activity_pending": None})
@@ -70,19 +70,7 @@ def test_host_work_steps_sort_by_ordinal_and_migrate_legacy_table(tmp_path: Path
         with conn:
             _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY)")
             _ = conn.execute("INSERT INTO host_turns (inbox_id) VALUES (1)")
-            _ = conn.execute("""
-                CREATE TABLE host_turn_work_items (
-                    inbox_id INTEGER NOT NULL REFERENCES host_turns(inbox_id),
-                    generation INTEGER NOT NULL,
-                    item_id TEXT NOT NULL,
-                    item_json TEXT NOT NULL,
-                    UNIQUE (generation, inbox_id, item_id)
-                ) STRICT
-            """)
-            _ = conn.execute(
-                "INSERT INTO host_turn_work_items VALUES (1, 0, ?, ?)",
-                (tool.item_id, tool.model_dump_json(exclude_none=True)),
-            )
+            assert write_work_step(conn, 1, tool, now=_NOW)
         assert read_work_steps(conn, [1]) == {1: (tool,)}
         with conn:
             _ = conn.execute("BEGIN")
@@ -169,24 +157,13 @@ def test_timeline_entries_link_steered_cohorts_and_preserve_interrupted_work(
         assert tail_by_id[id77].work_steps == ()
 
 
-def test_a_timing_table_from_before_output_times_gains_them_and_old_rows_read_unknown(
-    tmp_path: Path,
-) -> None:
+def test_turn_timing_tracks_first_and_last_changed_output(tmp_path: Path) -> None:
     later = _NOW.replace(minute=5)
     with closing(sqlite3.connect(tmp_path / "agent.db")) as conn:
         with conn:
             _ = conn.execute("CREATE TABLE host_turns (inbox_id INTEGER PRIMARY KEY)")
             _ = conn.execute("INSERT INTO host_turns (inbox_id) VALUES (1), (2)")
-            _ = conn.execute("""
-                CREATE TABLE host_turn_timing (
-                    inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),
-                    started_at TEXT NOT NULL,
-                    ended_at TEXT
-                ) STRICT
-            """)
-            _ = conn.execute(
-                "INSERT INTO host_turn_timing VALUES (1, '2026-12-17T00:00:00+00:00', NULL)"
-            )
+            start_turn_timing(conn, 1, _NOW)
             start_turn_timing(conn, 2, _NOW)
             step = TimelineItem(item_id="s", kind="agent_code", payload="ls")
             assert write_work_step(conn, 2, step, now=_NOW)

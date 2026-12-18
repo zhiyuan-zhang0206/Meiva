@@ -35,7 +35,6 @@ from base.agents.runtime_events.provider_binding_model import (
 )
 from base.agents.runtime_events.provider_binding_schema import (
     binding_savepoint,
-    has_binding_table,
 )
 from base.agents.runtime_events.provider_binding_schema import (
     ensure_binding_schema as ensure_binding_schema,
@@ -186,15 +185,6 @@ def iter_record_binding_batches(
 
 
 def _read_parts(conn: sqlite3.Connection, scope: RecordBindingRange) -> Iterator[RecordBindingPart]:
-    if not has_binding_table(conn, "provider_record_parts"):
-        yield RecordBindingPart(
-            floor=scope.floor,
-            sealed_end=scope.sealed_end,
-            start_anchor=scope.start_anchor,
-            seal_anchor=scope.seal_anchor,
-            locators=_part_locators(conn, str(scope.binding_id)),
-        )
-        return
     yield from _checked_parts(scope, _persisted_parts(conn, str(scope.binding_id)))
 
 
@@ -219,14 +209,11 @@ def _persisted_parts(conn: sqlite3.Connection, binding_id: str) -> Iterator[Reco
 
 
 def _part_locators(
-    conn: sqlite3.Connection, binding_id: str, index: int | None = None
+    conn: sqlite3.Connection, binding_id: str, index: int
 ) -> tuple[RecordBodyLocator, ...]:
-    if index is None:
-        rows = conn.execute(f"{_SELECT_LOCATORS} ORDER BY start, seq", (binding_id,))
-    else:
-        rows = conn.execute(
-            f"{_SELECT_LOCATORS} AND part_index = ? ORDER BY start, seq", (binding_id, index)
-        )
+    rows = conn.execute(
+        f"{_SELECT_LOCATORS} AND part_index = ? ORDER BY start, seq", (binding_id, index)
+    )
     return tuple(_locator(row) for row in object_sequence(rows.fetchmany(MAX_BODY_BATCH + 1)))
 
 

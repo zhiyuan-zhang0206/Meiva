@@ -6,7 +6,6 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.cluster.authority.hosting import backfill_host_nodes
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import (
@@ -106,14 +105,6 @@ def provision(
             prepare_agent=prepare_agent,
         ):
             active.add(placement.agent)
-    node = writes.node
-    _ = backfill_host_nodes(
-        node.node_database,
-        node.agent_state_dir,
-        node.local_node,
-        darwin=node.darwin,
-        timeout_s=node.timeout_s,
-    )
     return ProvisionedNode(trust, frozenset(active), aliases)
 
 

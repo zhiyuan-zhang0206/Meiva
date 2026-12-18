@@ -410,9 +410,8 @@ The Node gateway uses this token on its internal requests.
 | `/host-local/label` | `agent`, `label` (`""` clears it) | The label the Agent now shows, stored by the host that runs it |
 
 The roster is a best-effort discovery view. Agents without a readable local
-placement are omitted. A roster read never migrates an `agent.db` (the host migrates every one
-at start) and keeps each Agent's row until that database or its WAL changes on disk
-(`RosterCache` in `host_local.py`), so a host with thousands of finished workers answers `ls`
+placement are omitted. A roster read keeps each Agent's row until that database or its WAL
+changes on disk (`RosterCache` in `host_local.py`), so a host with thousands of finished workers answers `ls`
 and the live roster from file stats rather than opening every database per request. The host
 fills these caches in the background right after it starts. Each returned placement reflects the committed state of
 that Agent when read, and operator commands resolve current custody independently.
@@ -726,6 +725,9 @@ niced `compileall` of the source tree) while the old release still serves, so th
 first start does not compile every module it imports. Before the restart the transient updater
 quiesces the running host through `/host-local/quiesce` on its local port.
 
+For a [manual schema change](../../../../../docs/conventions/data/schema-transitions.md),
+the operator backs up the host and agent databases during downtime.
+
 The host LaunchAgent's `ProgramArguments` are derived state, never carried from an older release.
 The target release re-renders the installed host plist with its `render_host_plist` and its host
 command line (`build_arg_parser` in `host_runtime/__main__.py`). It keeps the config path, the
@@ -1007,9 +1009,8 @@ recheck the old process and writer scope while exclusive custody is held.
 The internal `interrupt_unknown_agy_turn` function requires the writable Agent,
 the exact inbox operation and receipt, writer reservation, and previously
 confirmed Antigravity session. Unconfirmed background work blocks this action.
-The function upgrades a legacy turn journal in the selected Agent database as
-needed, verifies SQLite integrity, and records `failed / interrupted` while
-releasing that writer in the same transaction. The interruption describes the
+The function records `failed / interrupted` and releases that writer in the
+same transaction. The interruption describes the
 host-side execution and preserves the provider record and original inbox
 receipt. The next input uses the usual previous completed session and inbox
 cursor. Reusing the original operation key still returns its original receipt.

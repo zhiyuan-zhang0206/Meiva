@@ -4,13 +4,10 @@ from uuid import UUID
 from base.host.boundary.untyped import object_of
 
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
-# `generation` is the retired placement generation: always 0, never read. The contract release
-# drops it.
 _CREATE = """
 CREATE TABLE IF NOT EXISTS host_provider_writer (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    writer TEXT NOT NULL CHECK (length(writer) = 36),
-    generation INTEGER NOT NULL CHECK (generation >= 0)
+    writer TEXT NOT NULL CHECK (length(writer) = 36)
 ) STRICT
 """
 
@@ -23,8 +20,8 @@ def acquire_provider_writer(conn: Connection, *, writer: UUID) -> None:
         raise ValueError("provider writer reservation requires a transaction")
     _ = conn.execute(_CREATE)
     attempt = conn.execute(
-        "INSERT INTO host_provider_writer (singleton, writer, generation) "
-        "VALUES (1, ?, 0) ON CONFLICT(singleton) DO NOTHING",
+        "INSERT INTO host_provider_writer (singleton, writer) "
+        "VALUES (1, ?) ON CONFLICT(singleton) DO NOTHING",
         (str(writer),),
     )
     if attempt.rowcount != 1:

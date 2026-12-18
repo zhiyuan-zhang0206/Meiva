@@ -76,8 +76,8 @@ async def _seed_prior_and_live(tmp_path: Path) -> tuple[HostLocalWrites, Path, i
         _ = conn.execute(
             """
             INSERT INTO host_prior_chat_messages (
-                agent, generation, position, id, role, content, created_at
-            ) VALUES (?, 0, 1, ?, 'assistant', 'prior reply text', '2026-12-15T00:00:00Z')
+                agent, position, id, role, content, created_at
+            ) VALUES (?, 1, ?, 'assistant', 'prior reply text', '2026-12-15T00:00:00Z')
             """,
             (str(AGENT), _PRIOR_DIGEST),
         )

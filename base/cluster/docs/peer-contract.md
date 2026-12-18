@@ -23,20 +23,13 @@ answers HTTP 421 with `{"code":"not_home","host_node":...}`, and the operator
 relay answers a wrapped 404 with `"code":"not_home"`. The caller refreshes the
 peer directory once and retries; a second refusal reaches the caller.
 
-The column is nullable: it was added by the expand release of
-[the target process topology](../../../docs/decisions/runtime/2026-12-18-target-process-topology.md)
-(section 8), and a host that rolls back inserts rows without it. Every boot
-fills the rows that lack it: a configured or managed agent gets this node, a
-route row gets the host of its route database's head link. Before that, the
-boot refuses to start when any agent database records a placement generation
-other than 0, or a route database has no placement link; the error names the
-agent and the file.
+The registry records the host when it writes an agent or a route. A fresh
+database creates `host_node` as part of the registry table.
 
-The placement chain described below is legacy evidence; no routing or write
-decision reads it. The peer wire carries no placement generation: a request or
-reply that still names one (a peer of an older release) is refused as invalid,
-and the sender's outbox retries it once that peer runs this release. A later
-release stops writing and then drops the chain.
+The placement chain described below remains available as signed evidence.
+Routing uses the registry. The peer wire carries no placement generation:
+a request or reply that still names one is refused as invalid, and the sender's
+outbox retries it once that peer runs the current release.
 
 ## Membership and placement
 

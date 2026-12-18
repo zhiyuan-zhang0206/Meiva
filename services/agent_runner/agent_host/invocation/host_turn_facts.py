@@ -26,11 +26,6 @@ CREATE TABLE IF NOT EXISTS host_turn_timing (
     last_output_at TEXT
 ) STRICT
 """
-# meiva:note
-# Columns a timing table created before they existed gains in place. A row that predates them
-# keeps NULL there, which reads as "unknown", never as a guessed time; an older release ignores
-# the columns, so a rollback needs no migration.
-_TIMING_ADDED_COLUMNS = ("first_output_at", "last_output_at")
 
 
 def _table_exists(conn: Connection, name: str) -> bool:
@@ -38,20 +33,8 @@ def _table_exists(conn: Connection, name: str) -> bool:
     return conn.execute(query, (name,)).fetchone() is not None
 
 
-def _has_column(conn: Connection, table: str, column: str) -> bool:
-    query = "SELECT 1 FROM pragma_table_info(?) WHERE name = ?"
-    return conn.execute(query, (table, column)).fetchone() is not None
-
-
-def _ensure_timing_schema(conn: Connection) -> None:
-    _ = conn.execute(_TIMING_SCHEMA)
-    for column in _TIMING_ADDED_COLUMNS:
-        if not _has_column(conn, "host_turn_timing", column):
-            _ = conn.execute(f"ALTER TABLE host_turn_timing ADD COLUMN {column} TEXT")
-
-
 def start_turn_timing(conn: Connection, inbox_id: int, now: datetime) -> None:
-    _ensure_timing_schema(conn)
+    _ = conn.execute(_TIMING_SCHEMA)
     _ = conn.execute(
         "INSERT INTO host_turn_timing (inbox_id, started_at) VALUES (?, ?)",
         (inbox_id, now.astimezone(UTC).isoformat()),
@@ -77,7 +60,6 @@ def record_turn_output(conn: Connection, inbox_id: int, now: datetime) -> None:
         raise ValueError("turn output time requires the turn transaction and an aware clock")
     if not _table_exists(conn, "host_turn_timing"):
         return
-    _ensure_timing_schema(conn)
     _ = conn.execute(
         "UPDATE host_turn_timing SET first_output_at = COALESCE(first_output_at, ?), "
         "last_output_at = ? WHERE inbox_id = ?",

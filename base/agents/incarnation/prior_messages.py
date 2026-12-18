@@ -19,19 +19,16 @@ _CURSOR = re.compile(
 )
 _UTC_TEXT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)")
 
-# `generation` is the retired placement generation: every row holds 0 and no read names it. It is
-# in the key, so dropping it needs a table rebuild, which the contract release does.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_prior_chat_messages (
     agent TEXT NOT NULL,
-    generation INTEGER NOT NULL CHECK (generation >= 0),
     position INTEGER NOT NULL CHECK (position > 0),
     id TEXT NOT NULL CHECK (length(id) = 64 AND id NOT GLOB '*[^0-9a-f]*'),
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content TEXT NOT NULL CHECK (length(CAST(content AS BLOB)) > 0),
     created_at TEXT NOT NULL,
-    PRIMARY KEY (agent, generation, position),
-    UNIQUE (agent, generation, id)
+    PRIMARY KEY (agent, position),
+    UNIQUE (agent, id)
 ) STRICT, WITHOUT ROWID
 """
 
