@@ -3,7 +3,6 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.live_chat import (
     ActiveSchedule,
     ChatViewAction,
@@ -141,9 +140,9 @@ class PeerDirectoryReply(_Wire):
 # Agent it runs, hidden workers and External MCP Agents included. The live roster
 # (`PeerRosterReply`) cannot carry these: it lists only Agents shown in Chat and computes full
 # activity for each, while `ls` needs every Agent's identity and no activity.
-class PeerAgentsReply(_Wire):
+class PeerAgentsReply[Row](_Wire):
     node: NodeID
-    agents: tuple[RosterAgent, ...]
+    agents: tuple[Row, ...]
 
 
 class PeerRosterReply(_Wire):

@@ -17,7 +17,7 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.agent_roster import AgentRoster
+from base.api_contracts.agent_roster import AgentRosterEnvelope, read_roster_rows
 from base.host.boundary.options import options
 from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from base.host.net.auth import bearer_header
@@ -181,7 +181,7 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
         raise ValueError("Node agent list --limit must be at least 1")
     response = client.get(_AGENTS).raise_for_status()
     print("alias\tuuid\tnode\tharness\tvisible\tlabel")
-    roster = AgentRoster.model_validate_json(response.content)
+    roster = AgentRosterEnvelope[object].model_validate_json(response.content)
     rows = [
         (
             "-" if row.alias is None else str(row.alias),
@@ -191,7 +191,7 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
             "yes" if row.display_to_user else "no",
             row.label or "-",
         )
-        for row in roster.agents
+        for _, row in read_roster_rows(roster.agents, lambda issue: print(issue, file=sys.stderr))
     ]
     query = opts.query.casefold()
     selected = [row for row in rows if query in "\t".join(map(str, row)).casefold()]

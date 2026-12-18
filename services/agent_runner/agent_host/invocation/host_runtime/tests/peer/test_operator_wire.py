@@ -17,6 +17,7 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import RosterAgent
 from base.api_contracts.ask import AskBatch, AskQuestion
 from base.api_contracts.question import QuestionType, TextQuestion
 from base.api_contracts.user_delivery import AgentStepsSnapshot, StepItemIn
@@ -42,9 +43,6 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_routing.cluster_roster import (
-    local_agent_rows,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
 )
@@ -210,7 +208,7 @@ def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay
         lambda: _NOW,
         activity_b.read,
         activity_b.children,
-        agent_rows=local_agent_rows(routes_b.read_roster),
+        agent_rows=routes_b.read_agent_rows,
     )
 
 
@@ -445,20 +443,48 @@ async def test_a_peer_that_cannot_list_its_agents_logs_and_returns_the_reason(
 ) -> None:
     _, relay_b = _build_remote_host_relay(tmp_path)
 
-    async def bad_roster(_body: bytes) -> tuple[int, bytes, str]:
-        row = {"agent": str(_RELAY_AGENT), "harness": "claude_code"}
-        return (
-            200,
-            canonical_json({"agents": [{**row, "node": "mini", "display_to_user": "no"}]}),
-            "",
-        )
+    async def bad_roster() -> tuple[RosterAgent, ...]:
+        raise ValueError("roster snapshot failed")
 
-    broken = replace(relay_b, agent_rows=local_agent_rows(bad_roster))
+    broken = replace(relay_b, agent_rows=bad_roster)
     request = PeerDirectoryRequest(ingress="air").wire()
     status, body, _ = await broken.receive_agents(request)
     assert status == 500
-    assert f"roster row of agent {_RELAY_AGENT} does not fit" in body.decode()
-    assert f"roster row of agent {_RELAY_AGENT} does not fit" in caplog.text
+    assert "roster snapshot failed" in body.decode()
+    assert "roster snapshot failed" in caplog.text
+
+
+async def test_peer_inventory_skips_only_the_bad_row_from_a_responding_host(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, relay = _build_remote_host_relay(tmp_path)
+    node = "air"
+    first = {
+        "agent": str(_RELAY_AGENT),
+        "node": node,
+        "harness": "codex",
+        "display_to_user": False,
+        "alias": None,
+        "label": None,
+    }
+    second = {**first, "agent": "0190a000-0000-7000-8000-000000000306", "alias": 306}
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == OPERATOR_AGENTS_PATH
+        reply = canonical_json(
+            {"node": node, "agents": [first, {**first, "display_to_user": "no"}, second]}
+        )
+        return httpx.Response(200, stream=httpx.ByteStream(reply))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond), trust_env=False) as client:
+        exchange = AgentMessagePeerExchange(client, lambda target: httpx.URL(f"http://{target}"))
+        peers, failed = await replace(
+            relay, peer_nodes=frozenset({node}), exchange=exchange
+        ).peer_agent_rows()
+    assert [str(row.agent) for row in peers[node]] == [first["agent"], second["agent"]]
+    assert not failed
+    assert "Peer air skipped roster row 2" in caplog.text
+    assert "display_to_user" in caplog.text
 
 
 async def test_local_questions_are_served_at_the_current_placement(tmp_path: Path) -> None:

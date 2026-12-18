@@ -54,7 +54,6 @@ from ..interactions.external_mcp_bridge import HostExternalMcpBridge, build_exte
 from ..interactions.host_shells import HostShells
 from ..interactions.mcp_ops.external_mcp_ops import HostDeliverFn
 from ..interactions.operator_contracts import RUNTIME_CONFIGURE_PATH
-from ..interactions.operator_routing.cluster_roster import local_agent_rows
 from ..interactions.operator_routing.label_route import OperatorLabels
 from ..interactions.questions import HostQuestions
 from ..interactions.runtime_overrides import (
@@ -102,7 +101,7 @@ async def _warm_rosters(routes: LocalRoutes, relay: OperatorRelay) -> None:
     """Read every local roster row once in the background, so the first roster after a start
     answers from the cache instead of opening thousands of agent databases in the request."""
     try:
-        _ = await routes.read_roster(b"{}")
+        _ = await routes.read_roster()
         await relay.warm()
     except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
         _log.warning("Roster warm-up stopped: %s", type(error).__name__)
@@ -627,7 +626,7 @@ async def _run_live_services(
             directory=None if peer is None else peer.directory,
             now=process.clock.now,
             external_rows=partial(mcp_bridge.list_node_roster, live=True),
-            agent_rows=local_agent_rows(local_routes.read_roster),
+            agent_rows=local_routes.read_agent_rows,
         )
 
         async def read_usage(raw: bytes) -> tuple[int, bytes, str]:
