@@ -2,14 +2,12 @@ exports = ["check_worktree_remove.py", "host_deploy", "metaharness_observability
 
 [uses]
 "host_deploy" = ["metaharness_observability.py"]
-"tests" = ["admission_run.py", "guard_editable_venv.py", "host_deploy", "host_memory_sample.py", "metaharness_observability.py", "run_with_token.py"]
+"tests" = ["guard_editable_venv.py", "host_deploy", "metaharness_observability.py", "run_with_token.py"]
 
 [external]
 
 [roots]
 "metaharness_observability.py" = { kinds = ["argv", "home", "pid"], why = "MetaHarness observability CLI reads command-line flags, resolves the operator account home for default legacy ~/.meiva and ~/Library/LaunchAgents paths, and reads effective UID for launchctl gui/<uid>." }
-"admission_run.py" = { kinds = ["argv", "home"], why = "host admission wrapper CLI passthrough runner reads its command line (argv) once and resolves admission home, as the process entry" }
 "check_worktree_remove.py" = { kinds = ["home", "pid", "argv"], why = "Entry point of the pre-removal guard: it names itself by its pid and process group for the process scan and resolves the home whose pty-sessions socket it asks; it also reads its command line (argv) in `main()` (the argument count and the worktree path), as the process entry" }
 "guard_editable_venv.py" = { kinds = ["cwd", "environ", "home", "argv"], why = "Dependency-free pre-uv preflight entry: main() reads the inherited VIRTUAL_ENV, defaults to the current checkout directory before Settings can import, and expands the `~` the operator names in the checkout and VIRTUAL_ENV exactly once, then hands both values down; it also reads its command line (argv): the `__main__` guard reads argv[1:] once and hands it to main" }
-"host_memory_sample.py" = { kinds = ["clock", "home", "pid", "argv"], why = "host memory sampler CLI reads the current user slice by UID, timestamps the sample, and appends to ~/.meiva/logs/host-memory.jsonl; the __main__ guard reads argv[1:] once and hands it to main" }
 "run_with_token.py" = { kinds = ["environ", "home", "argv"], why = "Run-with-token CLI entry: it reads its own process environment to build the child's and resolves the home whose installed capability supplies the bearer, then execs the caller's command with that token in the child environment only; it also reads its command line (argv): the `__main__` guard reads argv[1:] once and hands it to main" }
