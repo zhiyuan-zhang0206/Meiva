@@ -1,26 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol
 
-
-@dataclass(frozen=True, slots=True)
-class AgySubagentInfo:
-    external_id: str
-    running: bool
-    label: str | None = None
-    started_at: str | None = None
-    last_active_at: str | None = None
-    active_workers_count: int = 0
-
-
-@dataclass(frozen=True, slots=True)
-class AgyConversationState:
-    session_id: str
-    running: bool
-    summary: str | None = None
-    step_count: int | None = None
-    subagents: tuple[AgySubagentInfo, ...] = ()
+from base.lm.harness.antigravity.app_state import AgyConversationState, AgySubagentInfo
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,18 +10,6 @@ class RecordedAgyMessage:
     session_id: str
     text: str
     client_message_id: str
-
-
-class AgyConversationPort(Protocol):
-    async def get_conversation(self, session_id: str) -> AgyConversationState: ...
-
-    async def list_subagents(self, session_id: str) -> tuple[AgySubagentInfo, ...]: ...
-
-    async def send_user_message(
-        self, session_id: str, text: str, *, client_message_id: str
-    ) -> None: ...
-
-    async def interrupt_conversation(self, session_id: str) -> bool | None: ...
 
 
 @dataclass(slots=True)
@@ -67,7 +37,7 @@ class FakeAgyConversationPort:
 
     async def send_user_message(
         self, session_id: str, text: str, *, client_message_id: str
-    ) -> None:
+    ) -> dict[str, object]:
         self.sent_messages.append(
             RecordedAgyMessage(
                 session_id=session_id,
@@ -75,6 +45,8 @@ class FakeAgyConversationPort:
                 client_message_id=client_message_id,
             )
         )
+
+        return {}
 
     async def interrupt_conversation(self, session_id: str) -> bool | None:
         self.interrupted_sessions.append(session_id)

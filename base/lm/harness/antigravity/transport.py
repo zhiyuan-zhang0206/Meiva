@@ -36,6 +36,7 @@ from base.lm.harness.antigravity.trajectory import (
     direct_child_descendants,
     is_unkilled_descendant,
 )
+from base.lm.harness.antigravity.transcript import cli_record_root
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
 from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
@@ -331,9 +332,10 @@ class AgyTransport:
 
     def _timing_record(self, conversation_id: str | None = None) -> Path | None:
         target = conversation_id or self.conversation_id
-        if not target or not self._environ.get("HOME"):
+        home = self._environ.get("HOME")
+        if not target or not home:
             return None
-        return session_file(self._environ, target)
+        return session_file(cli_record_root(Path(home)), target)
 
     def has_timing_record(self, *, conversation_id: str | None = None) -> bool:
         try:

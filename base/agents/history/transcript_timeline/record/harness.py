@@ -84,7 +84,12 @@ def input_wire_ids(harness: str, rows: Sequence[FileRow]) -> dict[str, InputRow]
 # turn has no file yet). `workspace` is the session's working directory, which Claude files its record under and Codex
 # does not need.
 def session_file(
-    harness: str, environ: Mapping[str, str], workspace: Path, session_id: str
+    harness: str,
+    environ: Mapping[str, str],
+    workspace: Path,
+    session_id: str,
+    *,
+    agy_record_root: Path | None = None,
 ) -> Path | None:
     match Harness(harness):
         case Harness.CLAUDE_CODE:
@@ -92,23 +97,35 @@ def session_file(
         case Harness.CODEX:
             return codex.session_file(environ, session_id)
         case Harness.ANTIGRAVITY:
-            return antigravity.session_file(environ, session_id)
+            return antigravity.session_file(_agy_root(agy_record_root), session_id)
         case other:
             raise ValueError(f"the timeline of harness {other.value!r} is not read from its record")
 
 
 # meiva:note
 # Where the file was looked for, for a message.
-def record_location(harness: str, environ: Mapping[str, str], workspace: Path) -> str:
+def record_location(
+    harness: str,
+    environ: Mapping[str, str],
+    workspace: Path,
+    *,
+    agy_record_root: Path | None = None,
+) -> str:
     match Harness(harness):
         case Harness.CLAUDE_CODE:
             return claude.record_location(environ, workspace)
         case Harness.CODEX:
             return codex.record_location(environ)
         case Harness.ANTIGRAVITY:
-            return antigravity.record_location(environ)
+            return str(_agy_root(agy_record_root))
         case other:
             raise ValueError(f"the timeline of harness {other.value!r} is not read from its record")
+
+
+def _agy_root(root: Path | None) -> Path:
+    if root is None:
+        raise ValueError("Antigravity record lookup requires a record root")
+    return root
 
 
 # meiva:note

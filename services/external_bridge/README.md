@@ -28,11 +28,12 @@ machine running the external runtime.
   [`AttachedRuntimeAdapter`](../../base/lm/harness/session/attached.py)
   - [`providers/antigravity/`](providers/antigravity/adapter.py): Delivers
     wakes via Antigravity local Connect RPC (`SendUserCascadeMessage`) and
-    parses `transcript_full.jsonl` through
-    `base.lm.harness.antigravity.transcript.parse_row`. A closed Antigravity
-    app is a normal state: the bridge logs once, looks for the app's
-    language_server again every 30 seconds, and delivers the waiting inbox
-    messages once it appears.
+    parses `transcript_full.jsonl` using the same Antigravity parser as the
+    managed record reader. The Antigravity provider owns desktop endpoint
+    discovery, status reads, and the Connect send payload. When the app is
+    closed, discovery checks again every 30 seconds. A send can retry on a
+    rediscovered endpoint only when the original connection could not be
+    established.
 
 ## Usage
 
