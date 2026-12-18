@@ -9,14 +9,14 @@ import type { AgentUuid, LiveWorkspaceDocumentKind } from "../contracts/types";
 import { ApiError } from "../transport/api";
 import type { LiveContinuationView } from "../transport/transport-context";
 
-export function liveWorkspaceQueryKey(agent: AgentUuid | undefined, node: string | undefined, generation: number | undefined) {
-  return ["live-chat", "workspace-document", agent, node, generation] as const;
+export function liveWorkspaceQueryKey(agent: AgentUuid | undefined, node: string | undefined) {
+  return ["live-chat", "workspace-document", agent, node] as const;
 }
 
-export function useLiveWorkspaceDocument(conversation: Pick<LiveContinuationView, "agent" | "generation" | "readDocument">, node: string, kind: LiveWorkspaceDocumentKind, shown: boolean) {
+export function useLiveWorkspaceDocument(conversation: Pick<LiveContinuationView, "agent" | "readDocument">, node: string, kind: LiveWorkspaceDocumentKind, shown: boolean) {
   const read = conversation.readDocument;
   return useQuery({
-    queryKey: [...liveWorkspaceQueryKey(conversation.agent, node, conversation.generation), kind],
+    queryKey: [...liveWorkspaceQueryKey(conversation.agent, node), kind],
     queryFn: shown && read ? ({ signal }) => read(kind, signal) : skipToken,
     retry: false,
     refetchOnMount: "always",

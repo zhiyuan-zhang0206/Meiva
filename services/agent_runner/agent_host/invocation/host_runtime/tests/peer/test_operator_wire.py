@@ -92,7 +92,7 @@ class _NoWake:
         _ = agent
 
 
-def _no_schedules(_agent: UUID, _generation: int) -> tuple[()]:
+def _no_schedules(_agent: UUID) -> tuple[()]:
     return ()
 
 
@@ -226,7 +226,6 @@ def _asked(writes: HostLocalWrites) -> HostQuestions:
 def test_host_model_is_optional_and_preserves_explicit_default_effort() -> None:
     row: dict[str, object] = {
         "agent": str(AGENT),
-        "generation": 0,
         "harness": "codex",
         "node": "mini",
         "capabilities": {"submit": True, "stop": True},
@@ -327,7 +326,7 @@ async def _relay_http(
 
 async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
     async with _relay_http(tmp_path) as http:
-        r_1h = await http.get(f"/api/agents/{_RELAY_AGENT}/activity?hours=1&generation=0")
+        r_1h = await http.get(f"/api/agents/{_RELAY_AGENT}/activity?hours=1")
         assert r_1h.status_code == 200
         data_1h = _JSON_OBJ.validate_json(r_1h.content)
         cost_1h = data_1h["cost"]
@@ -337,7 +336,7 @@ async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
         assert isinstance(cost_1h["cost_usd_subscription"], float)
         assert cost_1h["cost_usd_subscription"] > 0
 
-        r_all = await http.get(f"/api/agents/{_RELAY_AGENT}/activity?generation=0")
+        r_all = await http.get(f"/api/agents/{_RELAY_AGENT}/activity")
         assert r_all.status_code == 200
         data_all = _JSON_OBJ.validate_json(r_all.content)
         cost_all = data_all["cost"]
@@ -352,30 +351,27 @@ async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
 
 async def test_cross_node_browser_http_steps_relay(tmp_path: Path) -> None:
     async with _relay_http(tmp_path) as http:
-        r_steps = await http.get(f"/api/agents/{_RELAY_AGENT}/steps?generation=0")
+        r_steps = await http.get(f"/api/agents/{_RELAY_AGENT}/steps")
         assert r_steps.status_code == 200
         snap = AgentStepsSnapshot.model_validate_json(r_steps.content)
         assert [step.title for step in snap.steps] == ["Collect metrics", "Await deploy"]
         assert snap.steps[1].blocked_reason == "Operator approval"
         assert snap.updated_at == _NOW
 
-        r_stale = await http.get(f"/api/agents/{_RELAY_AGENT}/steps?generation=99")
-        assert r_stale.status_code == 409
-
-        r_unscoped = await http.get(f"/api/agents/{_RELAY_AGENT}/steps")
-        assert r_unscoped.status_code == 200
-        assert AgentStepsSnapshot.model_validate_json(r_unscoped.content) == snap
+        # A browser tab from before the placement generation was removed still names one.
+        r_old_tab = await http.get(f"/api/agents/{_RELAY_AGENT}/steps?generation=0")
+        assert r_old_tab.status_code == 200
+        assert AgentStepsSnapshot.model_validate_json(r_old_tab.content) == snap
 
 
 # meiva:note
-# The operator names only the agent: the ingress host finds the owning node and its generation in
-# the peer directory, so questions are read and answered without `?generation=` (the CLI's
-# `meiva agents questions` and `answer`). A directory row whose generation went stale is refreshed
-# and retried instead of surfacing a placement conflict the caller cannot resolve.
+# The operator names only the agent: the ingress host finds the owning node in the peer directory,
+# whether it asks the peers first or already holds the route (the CLI's `meiva agents questions`
+# and `answer`).
 @pytest.mark.parametrize(
-    "stale_home", [None, AgentHome("mini", 7)], ids=["fresh-directory", "stale-generation"]
+    "stale_home", [None, AgentHome("mini")], ids=["fresh-directory", "cached-directory"]
 )
-async def test_cross_node_questions_need_no_generation(
+async def test_cross_node_questions_are_relayed_to_the_owning_node(
     tmp_path: Path, stale_home: AgentHome | None
 ) -> None:
     async with _relay_http(tmp_path, stale_home=stale_home) as http:
@@ -390,7 +386,6 @@ async def test_cross_node_questions_need_no_generation(
         }
         settled = await http.post(f"/api/agents/{_RELAY_AGENT}/questions/answers", json=submission)
         assert settled.status_code == 200, settled.content
-        assert _JSON_OBJ.validate_json(settled.content)["generation"] == 0
         after = await http.get(f"/api/agents/{_RELAY_AGENT}/questions")
         assert _JSON_OBJ.validate_json(after.content)["open"] == []
 
@@ -427,7 +422,6 @@ async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path:
     assert roster["agents"] == [
         {
             "agent": str(_RELAY_AGENT),
-            "generation": 0,
             "harness": "claude_code",
             "node": "mini",
             "display_to_user": True,
@@ -444,7 +438,7 @@ async def test_a_peer_that_cannot_list_its_agents_logs_and_returns_the_reason(
     _, relay_b = _build_remote_host_relay(tmp_path)
 
     async def bad_roster(_body: bytes) -> tuple[int, bytes, str]:
-        row = {"agent": str(_RELAY_AGENT), "generation": 0, "harness": "claude_code"}
+        row = {"agent": str(_RELAY_AGENT), "harness": "claude_code"}
         return (
             200,
             canonical_json({"agents": [{**row, "node": "mini", "display_to_user": "no"}]}),
@@ -477,7 +471,6 @@ async def test_local_questions_are_served_at_the_current_placement(tmp_path: Pat
     )
     status, raw, _ = await handlers["POST", "/host-local/answer_questions"](submission)
     assert status == 200, raw
-    assert _JSON_OBJ.validate_json(raw)["generation"] == 0
     unknown = canonical_json({"agent": "0190a000-0000-7000-8000-0000000004ff"})
     status, _, _ = await handlers["POST", "/host-local/questions"](unknown)
     assert status == 404
@@ -608,7 +601,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
             str(r["name"]) for r in rows.validate_json(unscoped.content)
         }
 
-        relayed = await http.get(f"/api/agents/{_RELAY_AGENT}/commands?generation=0")
+        relayed = await http.get(f"/api/agents/{_RELAY_AGENT}/commands")
         assert relayed.status_code == 200
         relayed_names = {str(r["name"]) for r in rows.validate_json(relayed.content)}
         assert "remote-only" in relayed_names
@@ -616,7 +609,7 @@ async def test_cross_node_browser_http_commands_relay_and_fallback(tmp_path: Pat
         assert "compact" not in relayed_names
 
         reachable[0] = False
-        fallback = await http.get(f"/api/agents/{_RELAY_AGENT}/commands?generation=0")
+        fallback = await http.get(f"/api/agents/{_RELAY_AGENT}/commands")
         assert fallback.status_code == 200
         fallback_names = {str(r["name"]) for r in rows.validate_json(fallback.content)}
         assert "local-only" in fallback_names

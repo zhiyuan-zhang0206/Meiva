@@ -15,9 +15,6 @@ from base.api_contracts.live_chat import (
     WorkerObservation,
 )
 from base.api_contracts.live_chat import (
-    LiveGeneration as Generation,
-)
-from base.api_contracts.live_chat import (
     LiveNodeID as NodeID,
 )
 from base.api_contracts.runtime_event import ConfirmedSeq
@@ -60,7 +57,6 @@ __all__ = [
     "OPERATOR_ROSTER_PATH",
     "ActiveSchedule",
     "Digest",
-    "Generation",
     "LiveHostModel",
     "LiveOperations",
     "LiveOperatorAgent",
@@ -98,7 +94,6 @@ class PeerOperatorRequest(_Wire):
 
     ingress: NodeID
     agent: UUID7
-    generation: Generation
     action: OperatorAction
     values: dict[str, JsonValue]
 
@@ -135,7 +130,6 @@ class PeerDirectoryRequest(_Wire):
 
 class PeerHostedAgent(_Wire):
     agent: UUID7
-    generation: Generation
 
 
 class PeerDirectoryReply(_Wire):
@@ -160,7 +154,6 @@ class PeerRosterReply(_Wire):
 class ScopedOperatorCall(_Wire):
     action: OperatorAction
     agent: UUID7
-    generation: Generation
     values: dict[str, JsonValue]
 
 

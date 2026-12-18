@@ -88,8 +88,6 @@ class HostNativeTurn:
         attempt = ClaimAttempt(row_id=request.inbound.receipt.inbox_id, claimed_at=executor.now())
         binding = cls(executor, request, incarnation, attempt, turn=1, serde=serde)
         with executor.writes.local_turn_transaction(binding._agent, write=True) as (conn, state):
-            if state.placement.generation != request.generation:
-                raise NotCurrentHostError("Native admission belongs to a superseded generation")
             if not state.writable:
                 raise AgentFrozenError("Native admission is frozen for transfer")
             _ = require_running_claim(conn, request)
@@ -219,11 +217,7 @@ class HostNativeTurn:
     def _recorded_turn(self, conn: Connection) -> HostTurnRecord:
         self._journal.require(conn)
         record = read_turn(conn, self.attempt.row_id)
-        if (
-            record is None
-            or record.generation != self.request.generation
-            or not record.matches(self.request.inbound.receipt)
-        ):
+        if record is None or not record.matches(self.request.inbound.receipt):
             raise NotCurrentHostError("Native stop does not match the original host claim")
         return record
 
@@ -281,9 +275,7 @@ class HostNativeTurn:
 
     @contextmanager
     def _transaction(self, *, write: bool) -> Generator[Connection]:
-        with self.executor.writes.local_turn_transaction(self._agent, write=write) as (conn, state):
-            if state.placement.generation != self.request.generation:
-                raise NotCurrentHostError("Native checkpoint belongs to a superseded generation")
+        with self.executor.writes.local_turn_transaction(self._agent, write=write) as (conn, _):
             yield conn
 
     def _settle(self, conn: Connection, checkpoint_id: str, seal: CheckpointSeal) -> None:
@@ -347,7 +339,7 @@ def read_native_host_reply(
     if result.harness != "meiva" or result.reply_ref != result.evidence_ref:
         raise ValueError("Native reply requires its committed checkpoint reference")
     ref = _CheckpointReference.model_validate_json(result.evidence_ref)
-    with writes.local_turn_transaction(agent, write=False) as (conn, authority):
+    with writes.local_turn_transaction(agent, write=False) as (conn, _):
         record = read_turn(conn, ref.inbox_id) if has_turn_schema(conn) else None
         fact = read_inbound_fact(conn, agent, ref.inbox_id) if record is not None else None
         if (
@@ -355,7 +347,6 @@ def read_native_host_reply(
             or fact is None
             or not record.matches(fact.receipt)
             or record.status is not HostTurnStatus.COMPLETED
-            or record.generation > authority.placement.generation
             or record.result != result
         ):
             raise ValueError("Native reply does not belong to this committed host turn")

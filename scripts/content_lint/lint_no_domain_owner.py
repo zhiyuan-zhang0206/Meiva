@@ -137,10 +137,7 @@ _FROZEN_EXACT_PATHS = frozenset({"deploy/lgtm/config/grafana/retired-alert-rules
 # persisted formats whose bytes already spell the old word. A marker anywhere else exempts nothing.
 _MARKER_PATHS = frozenset(
     {
-        "base/db/sqlite/agent_migration.py",
-        "base/db/sqlite/tests/test_agent_migration.py",
         "services/agent_runner/agent_host/invocation/host_runtime/host_db/tests/test_migration.py",
-        "services/agent_runner/agent_host/invocation/tests/test_host_turn_interruption.py",
         # Signed meiva.placement.v1 links are stored; their signatures cover the "owner" key.
         "base/cluster/authority/peer_contract/placement.py",
         "base/cluster/authority/peer_contract/wire.py",

@@ -109,9 +109,7 @@ class ExternalWatch:
         box.events.append((box.revision, TimelineHead()))
         box.notify()
 
-    async def wait(self, agent: UUID, generation: int, cursor: str | None) -> LiveWatchPage:
-        if generation != 0:
-            raise ValueError("external agent generation is fixed at 0")
+    async def wait(self, agent: UUID, cursor: str | None) -> LiveWatchPage:
         box = self._agents.setdefault(agent, _Mailbox())
         prefix, _, raw_revision = (cursor or "").partition(":")
         if prefix != self._incarnation:
@@ -292,7 +290,6 @@ def _build_inbox_timeline_entry(
     entry: dict[str, object] = {
         "inbox_id": seq_id,
         "inbox_id_decimal": str(seq_id),
-        "generation": 0,
         "status": status,
         "input": record.content,
         "input_created_at": record.created_at,
@@ -321,7 +318,6 @@ def _build_reply_timeline_entry(
     reply_entry: dict[str, object] = {
         "inbox_id": seq_id,
         "inbox_id_decimal": str(seq_id),
-        "generation": 0,
         "status": "completed",
         "input": "",
         "input_source": "other",
@@ -342,7 +338,6 @@ def _build_unlinked_timeline_entry(record: _UnlinkedWorkTurn, seq_id: int) -> di
     entry: dict[str, object] = {
         "inbox_id": seq_id,
         "inbox_id_decimal": str(seq_id),
-        "generation": 0,
         "status": "running" if is_running else "completed",
         "input": "",
         "input_source": "other",
@@ -513,7 +508,7 @@ async def _handle_timeline(
         if watch_req.agent != agent_uuid:
             raise ValueError("operator watch targets a different Agent")
         try:
-            page = await bridge.external_watch.wait(agent_uuid, 0, watch_req.watch.cursor)
+            page = await bridge.external_watch.wait(agent_uuid, watch_req.watch.cursor)
         except ConnectionError:
             return operator_json(503, {"error": "live Chat watch is unavailable"})
         return 200, page.model_dump_json().encode(), "application/json"
@@ -521,8 +516,6 @@ async def _handle_timeline(
     query = OperatorTimelinePage.model_validate_json(raw)
     if query.agent != agent_uuid:
         raise ValueError("operator timeline targets a different Agent")
-    if query.scope_generation is not None and query.scope_generation != 0:
-        return operator_json(409, {"error": "external agent timeline scope changed"})
     if query.before_prior_id is not None and query.before_prior_id != "latest":
         return operator_json(200, {"entries": [], "next_before_id": None})
     descending = query.order == "desc"
@@ -603,7 +596,6 @@ async def _handle_question_action(
         200,
         {
             "agent": ext.uuid,
-            "generation": 0,
             "operation_key": ans_req.operation_key,
             "inbox_id": seq_id,
         },
@@ -633,7 +625,6 @@ async def _handle_chat_view(
         200,
         {
             "agent": ext.uuid,
-            "generation": 0,
             "operation_key": submission.command.operation_key,
             "chat_view": view_payload,
         },
@@ -693,7 +684,6 @@ async def _handle_send(
         200,
         {
             "agent": ext.uuid,
-            "generation": 0,
             "operation_key": op_key,
             "inbox_id": seq_id,
             "inserted": inserted,
@@ -706,16 +696,12 @@ async def handle_external_http_action(
     action: str,
     agent_uuid: UUID,
     raw: bytes,
-    *,
-    expected_generation: int | None = None,
 ) -> JSONAnswer | None:
     if bridge is None:
         return None
     ext = await asyncio.to_thread(bridge.resolve_external, str(agent_uuid))
     if ext is None:
         return None
-    if expected_generation is not None and expected_generation != 0:
-        return operator_json(409, {"error": "external agent placement generation changed"})
 
     if action == "timeline":
         return await _handle_timeline(bridge, ext, agent_uuid, raw)
@@ -789,7 +775,6 @@ def wrap_scoped_handler(
             call.action,
             call.agent,
             canonical_json(dict[str, object](call.values)),
-            expected_generation=call.generation,
         )
         return await fallback(body) if ext is None else ext
 

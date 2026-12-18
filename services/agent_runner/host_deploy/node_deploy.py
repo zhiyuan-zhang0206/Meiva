@@ -404,10 +404,6 @@ class CoreNodeDeployer:
         if self.config_path.is_file():
             _ = shutil.copy2(self.config_path, backup_dir / self.config_path.name)
         state_dir = self.home / "state"
-        managed_births = state_dir / "managed-chat-births.json"
-        if managed_births.is_file():
-            (backup_dir / "managed-chat-births.json").parent.mkdir(parents=True, exist_ok=True)
-            _ = shutil.copy2(managed_births, backup_dir / "managed-chat-births.json")
         if self.backup_host_db:
             for name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
                 db = state_dir / name
@@ -764,32 +760,16 @@ def read_local_token(config_path: Path, token_file: str | None) -> str | None:
 
 def create_activation_backups(
     home: Path, config_path: Path, release_id: str, *, backup_host_db: bool, darwin: bool
-) -> tuple[Path, int]:
-    """Back up config and host-level DBs; agent DBs only when they still need host migration."""
-    from base.db.sqlite.agent_migration import agent_db_needs_host_migration
-    from base.db.sqlite.write import read_transaction
-
+) -> Path:
+    """Back up config and host-level DBs before activation."""
     state_dir = home / "state"
     backup_dir = state_dir / "backups" / release_id
     backup_dir.mkdir(parents=True, exist_ok=True)
     if config_path.is_file():
         _ = shutil.copy2(config_path, backup_dir / config_path.name)
-    births = state_dir / "managed-chat-births.json"
-    if births.is_file():
-        _ = shutil.copy2(births, backup_dir / births.name)
-    backed_up_agent_dbs = 0
     if backup_host_db:
         for name in ("host.db", "node.db", "runtime-overrides.sqlite3"):
             db = state_dir / name
             if db.is_file():
                 sqlite_backup(db, backup_dir / name, darwin=darwin)
-        for agent_db in active_agent_dbs(home, config_path):
-            try:
-                with read_transaction(agent_db, timeout_s=2.0) as conn:
-                    needs = agent_db_needs_host_migration(conn)
-            except (OSError, SQLiteError):
-                needs = False
-            if needs:
-                sqlite_backup(agent_db, backup_dir / agent_db.relative_to(state_dir), darwin=darwin)
-                backed_up_agent_dbs += 1
-    return backup_dir, backed_up_agent_dbs
+    return backup_dir

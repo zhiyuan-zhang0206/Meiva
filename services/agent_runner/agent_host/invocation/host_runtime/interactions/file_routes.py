@@ -51,7 +51,6 @@ class OperatorFiles:
     writes: HostLocalWrites
     principal: OriginPrincipal
     agent: UUID
-    generation: int
     workspace: Path | None
     authorize: HostScopeCheck
     policy: LinkedFilePolicy | None = None
@@ -106,9 +105,7 @@ class OperatorFiles:
     ) -> JSONAnswer:
         if query.mode == "list" or self.policy is None:
             return operator_json(400, {"code": "file_outside_scope"})
-        reply = LinkedReply(
-            self.writes, self.agent, self.generation, self.authorize, self.read_reply
-        )
+        reply = LinkedReply(self.writes, self.agent, self.authorize, self.read_reply)
         try:
             markdown = await reply.text(source, workspace)
             if markdown is None:
@@ -128,11 +125,7 @@ class OperatorFiles:
         markdown: str,
         policy: LinkedFilePolicy,
     ) -> JSONAnswer:
-        with self.writes.local_turn_transaction(
-            self.agent, write=False, authorize=self.authorize
-        ) as (_, state):
-            if state.placement.generation != self.generation:
-                return operator_json(409, {"code": "file_generation_changed"})
+        with self.writes.local_turn_transaction(self.agent, write=False, authorize=self.authorize):
             document = None
             for href in query.via:
                 document = verify_link_target(
@@ -159,11 +152,7 @@ class OperatorFiles:
         return 200, result.model_dump_json().encode(), "application/json"
 
     def _read_workspace(self, workspace: Path, query: HostWorkspaceRead) -> JSONAnswer:
-        with self.writes.local_turn_transaction(
-            self.agent, write=False, authorize=self.authorize
-        ) as (_, state):
-            if state.placement.generation != self.generation:
-                return operator_json(409, {"code": "file_generation_changed"})
+        with self.writes.local_turn_transaction(self.agent, write=False, authorize=self.authorize):
             try:
                 result = read_host_workspace(workspace, query, policy=self.policy)
             except (OSError, ValueError) as error:
@@ -172,14 +161,13 @@ class OperatorFiles:
 
     async def _attachment(self, raw: bytes) -> JSONAnswer:
         context = OperatorAttachments(
-            self.writes, self.principal, self.agent, self.generation, self.workspace, self.authorize
+            self.writes, self.principal, self.agent, self.workspace, self.authorize
         )
         check_quote = partial(
             valid_host_quote,
             self.writes,
             self.principal,
             self.agent,
-            self.generation,
             authorize=self.authorize,
         )
         try:

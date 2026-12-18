@@ -59,7 +59,6 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
     StepsUpdatedResult,
 )
-from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
@@ -135,7 +134,7 @@ class HostSDKServer:
         aliases: LegacyAgentAliases | None = None,
         directory: ScheduleClusterDirectory | None = None,
         questions: HostQuestions | None = None,
-        question_changed: Callable[[UUID, int], None] | None = None,
+        question_changed: Callable[[UUID], None] | None = None,
         shells: HostShells | None = None,
         steps: HostSteps | None = None,
         node_send: NodeSend | None = None,
@@ -705,5 +704,5 @@ class HostSDKServer:
             and isinstance(launch, LaunchSession)
             and self._question_changed is not None
         ):
-            self._question_changed(launch.agent, PLACEMENT_GENERATION)
+            self._question_changed(launch.agent)
         return result

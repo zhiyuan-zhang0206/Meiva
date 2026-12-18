@@ -31,7 +31,6 @@ def _timeline(response: httpx.Response) -> list[dict[str, JsonValue]]:
 async def _scoped_send(client: httpx.AsyncClient, key: str, content: str) -> httpx.Response:
     return await client.post(
         f"{_AGENT_ROUTE}/inbox",
-        params={"generation": 0},
         json={"operation_key": key, "content": content},
     )
 
@@ -41,7 +40,6 @@ async def _write_chat_view(
 ) -> dict[str, JsonValue]:
     result = await client.post(
         f"{_AGENT_ROUTE}/view",
-        params={"generation": 0},
         json={"action": action, "operation_key": operator_key(key), **fields},
     )
     assert result.status_code == 200, result.text
@@ -74,7 +72,7 @@ async def _exercise_chat_view(
     ).status_code == 200
     timeline = await get_when(
         local,
-        f"{_AGENT_ROUTE}/timeline?generation=0",
+        f"{_AGENT_ROUTE}/timeline",
         lambda response: any(row["status"] == "completed" for row in _timeline(response)),
     )
     (latest,) = _timeline(timeline)

@@ -1,10 +1,11 @@
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
+# `generation` is the retired placement generation: always 0, never read. The contract release
+# drops it.
 _CREATE = """
 CREATE TABLE IF NOT EXISTS host_provider_writer (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -17,30 +18,27 @@ CREATE TABLE IF NOT EXISTS host_provider_writer (
 class ProviderWriterOccupiedError(RuntimeError): ...
 
 
-def acquire_provider_writer(conn: Connection, *, writer: UUID, generation: int) -> None:
+def acquire_provider_writer(conn: Connection, *, writer: UUID) -> None:
     if not conn.in_transaction:
         raise ValueError("provider writer reservation requires a transaction")
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_CREATE)
     attempt = conn.execute(
         "INSERT INTO host_provider_writer (singleton, writer, generation) "
-        "VALUES (1, ?, ?) ON CONFLICT(singleton) DO NOTHING",
-        (str(writer), generation),
+        "VALUES (1, ?, 0) ON CONFLICT(singleton) DO NOTHING",
+        (str(writer),),
     )
     if attempt.rowcount != 1:
         raise ProviderWriterOccupiedError("Agent has an unretired provider writer")
 
 
-def holds_provider_writer(conn: Connection, *, writer: UUID, generation: int) -> bool:
+def holds_provider_writer(conn: Connection, *, writer: UUID) -> bool:
     return provider_writer_pending(conn) and object_of(
-        conn.execute("SELECT writer, generation FROM host_provider_writer").fetchone
-    ) == (str(writer), generation)
+        conn.execute("SELECT writer FROM host_provider_writer").fetchone
+    ) == (str(writer),)
 
 
-def release_provider_writer(conn: Connection, *, writer: UUID, generation: int) -> None:
-    if not conn.in_transaction or not holds_provider_writer(
-        conn, writer=writer, generation=generation
-    ):
+def release_provider_writer(conn: Connection, *, writer: UUID) -> None:
+    if not conn.in_transaction or not holds_provider_writer(conn, writer=writer):
         raise ProviderWriterOccupiedError("Provider writer reservation no longer matches")
     _ = conn.execute("DELETE FROM host_provider_writer WHERE singleton = 1")
 

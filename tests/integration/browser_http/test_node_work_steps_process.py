@@ -25,7 +25,7 @@ from tests.integration.browser_http.node_operator_fixture import configure_opera
 _OBJECT = TypeAdapter(dict[str, JsonValue])
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
 _AGENT = f"/api/agents/{AGENT}"
-_TIMELINE = f"{_AGENT}/timeline?generation=0"
+_TIMELINE = f"{_AGENT}/timeline"
 
 
 def _rows(response: httpx.Response) -> list[dict[str, JsonValue]]:
@@ -60,7 +60,7 @@ async def _head(lines: AsyncIterator[str]) -> None:
 
 async def _send(client: httpx.AsyncClient, ingress: str, prompt: str) -> None:
     response = await client.post(
-        f"{ingress}{_AGENT}/inbox?generation=0",
+        f"{ingress}{_AGENT}/inbox",
         json={"operation_key": operator_key(prompt), "content": prompt},
     )
     assert response.status_code == 200, response.text
@@ -70,14 +70,14 @@ async def _live_transition(
     client: httpx.AsyncClient, ingress: str, target: Path, *, long_work: bool
 ) -> None:
     count = 129 if long_work else 1
-    async with client.stream("GET", f"{ingress}{_AGENT}/stream?generation=0") as stream:
+    async with client.stream("GET", f"{ingress}{_AGENT}/stream") as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
         assert await anext(lines) == "event: reset"
         await _send(client, ingress, "fixture long work" if long_work else "fixture work step")
         while True:
             await _head(lines)
-            response = await client.get(f"{ingress}{_TIMELINE}&order=desc&before_prior_id=latest")
+            response = await client.get(f"{ingress}{_TIMELINE}?order=desc&before_prior_id=latest")
             row = _rows(response)[0]
             if _running(row) and len(_outputs(row)) == count:
                 _assert_live_work(response, row)
@@ -175,7 +175,7 @@ def _completed_outputs(row: dict[str, JsonValue], count: int) -> bool:
 async def _agy_transition(
     client: httpx.AsyncClient, ingress: str, home: Path, *, record_delayed: bool
 ) -> None:
-    async with client.stream("GET", f"{ingress}{_AGENT}/stream?generation=0") as stream:
+    async with client.stream("GET", f"{ingress}{_AGENT}/stream") as stream:
         assert stream.status_code == 200
         lines = stream.aiter_lines()
         assert await anext(lines) == "event: reset"
@@ -282,7 +282,6 @@ async def test_work_steps_use_scoped_sse_and_survive_host_restart(
         async with serve_fixture(target, "reopened.log", receiver):
             assert _rows(await get_when(client, f"{local}{_TIMELINE}", settled)) == before
             assert _rows(await get_when(client, f"{ingress}{_TIMELINE}", settled)) == before
-            assert (await client.get(f"{ingress}{_AGENT}/timeline?generation=1")).status_code == 409
             assert (
-                await client.get(f"{ingress}/api/agents/{OTHER_AGENT}/timeline?generation=0")
+                await client.get(f"{ingress}/api/agents/{OTHER_AGENT}/timeline")
             ).status_code == 404

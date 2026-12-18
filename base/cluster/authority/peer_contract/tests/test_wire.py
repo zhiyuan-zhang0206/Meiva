@@ -210,7 +210,7 @@ def test_committed_placement_evidence_is_consistent_with_the_bound_store(
         store.observe(conn, trust=trust, chain=(first, handoff))
     with write_transaction(database, darwin=False, timeout_s=0) as conn:
         state, chain = store.read_placement_evidence(conn)
-        assert state.placement.host_node == "air" and state.placement.generation == 1
+        assert state.placement.host_node == "air" and len(state.placement.digests) == 2
         assert state.placement.digests == (first.digest(), handoff.digest())
         assert chain == (first, handoff)
         assert verify_placement_chain(trust, held=EMPTY, chain=chain) == state.placement

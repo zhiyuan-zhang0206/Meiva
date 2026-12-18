@@ -255,7 +255,6 @@ def build_external_roster_rows(
         has_subagents, ext_subagents = project_external_subagents(ext)
         row: dict[str, object] = {
             "agent": ext.uuid,
-            "generation": 0,
             "harness": ext.harness,
             "node": ext.connected_host,
             "alias": str(ext.alias) if live else ext.alias,
