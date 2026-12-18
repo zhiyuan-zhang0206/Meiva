@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import (
     UUID7,
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -15,6 +16,7 @@ from pydantic import (
     ValidationError,
 )
 
+from base.agents.history.live_timeline import LiveTimelinePage, PriorCursor
 from base.agents.incarnation.host_capability_wire import (
     BornAncestor,
     BornChainRead,
@@ -32,11 +34,14 @@ from base.agents.incarnation.host_capability_wire import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.ask import AskBatch
-from base.api_contracts.runtime_event import LegacyAgentAlias
+from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
 from base.api_contracts.user_delivery import MAX_AGENT_STEPS, AgentStepsSnapshot, StepItemIn
 from base.host.env.agent_env import host_sdk_socket_from
 
-HOST_SDK_FRAME_LIMIT = 64 * 1024
+MAX_RESTART_LETTER_BYTES = 64 * 1024
+# JSON can escape each UTF-8 byte of a letter as six bytes, plus the request fields.
+RESTART_REQUEST_LIMIT = 512 * 1024
+HOST_SDK_FRAME_LIMIT = RESTART_REQUEST_LIMIT
 HOST_SDK_READ_LIMIT = 4 * 1024 * 1024
 
 
@@ -60,14 +65,35 @@ class SelfRestartOverlay(_Wire):
     reasoning_effort: str | None = None
 
 
+def _restart_letter(value: str) -> str:
+    if len(value.encode("utf-8")) > MAX_RESTART_LETTER_BYTES:
+        raise ValueError("A restart letter is at most 64 KiB of UTF-8")
+    return value
+
+
+type RestartLetter = Annotated[str, AfterValidator(_restart_letter)]
+
+
 class RestartSelf(_Wire):
     action: Literal["self_restart"] = "self_restart"
-    message: Annotated[str, Field(pattern=r"\S", max_length=48_000)]
+    message: RestartLetter
     config_overlay: SelfRestartOverlay
 
 
 class RestartQueued(_Wire):
     result: Literal["restart_queued"] = "restart_queued"
+
+
+class ReadSelfTimeline(_Wire):
+    action: Literal["self_timeline"] = "self_timeline"
+    before_id: Annotated[int, Field(gt=0, le=MAX_SEQ)] | None = None
+    before_prior_id: PriorCursor | None = None
+    limit: Annotated[int, Field(ge=1, le=32)] = 16
+
+
+class SelfTimelineRead(_Wire):
+    result: Literal["self_timeline_read"] = "self_timeline_read"
+    page: LiveTimelinePage
 
 
 class SpawnAgent(_Wire):
@@ -382,6 +408,7 @@ type HostSDKRequest = (
     | HostSDKRead
     | SpawnAgent
     | RestartSelf
+    | ReadSelfTimeline
     | HostAgentCall
     | AskUser
     | CloseUserQuestion
@@ -397,6 +424,7 @@ type HostSDKResult = (
     | ScheduleDirectoryRead
     | SpawnAccepted
     | RestartQueued
+    | SelfTimelineRead
     | HostAgentResult
     | QuestionsAsked
     | QuestionClosed
@@ -428,6 +456,12 @@ class HostSDKClient:
         if not isinstance(reply, SpawnAccepted):
             raise HostSDKError("Node host SDK returned another response")
         return reply.alias
+
+    def self_timeline(self, request: ReadSelfTimeline) -> LiveTimelinePage:
+        reply = self._request(request)
+        if not isinstance(reply, SelfTimelineRead):
+            raise HostSDKError("Agent Host SDK returned another response")
+        return reply.page
 
     def send(self, target: UUID | int, content: str, *, operation_key: str) -> None:
         reply = self._request(
@@ -637,6 +671,7 @@ class HostSDKClient:
                 ListShellSessions,
                 SearchMemory,
                 ReadBornChain,
+                ReadSelfTimeline,
             ),
         )
         slow = (InterruptAgent, SpawnAgent, ManageSchedule)

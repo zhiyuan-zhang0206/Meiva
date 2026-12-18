@@ -5,7 +5,7 @@ Seven days of cluster `audit` telemetry (`253` `skill_invoked` events across
 `meiva-workflow:define-goal`, even though real user-input sampling (`143`
 messages across `39` episodes) showed over half of engineering, product, and
 research episodes belonged to multi-step verifiable deliveries. Three
-precision-oriented filters in `agent/graph/recall/skill_recall.py` and
+precision-oriented filters in `meiva/input_composer/recall/skill_recall.py` and
 `base/config/domains/agent/skill_recall.py` compounded to suppress workflow and
 verification playbooks:
 

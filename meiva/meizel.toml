@@ -1,10 +1,11 @@
-exports = ["agents", "boot.py", "files.py", "mcps", "memory.py", "schedules", "sdk_surface", "self", "shell", "skills", "tests", "ui.py", "understand"]
+exports = ["agents", "boot.py", "files.py", "input_composer", "mcps", "memory.py", "schedules", "sdk_surface", "self", "shell", "skills", "tests", "ui.py", "understand"]
 
 [uses]
 "__init__.py" = ["agents", "boot.py", "files.py", "mcps", "memory.py", "schedules", "sdk_surface", "self", "shell", "skills", "ui.py", "understand", "web"]
 "agents" = ["sdk_surface"]
 "boot.py" = ["mcps", "sdk_surface"]
 "files.py" = ["sdk_surface", "skills"]
+"input_composer" = ["__init__.py", "sdk_surface", "self", "skills"]
 "mcps" = ["sdk_surface"]
 "memory.py" = ["sdk_surface"]
 "schedules" = ["sdk_surface"]

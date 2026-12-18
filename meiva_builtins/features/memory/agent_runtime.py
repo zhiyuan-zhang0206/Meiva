@@ -15,12 +15,6 @@ from agent.graph.hooks.compact import auto_compact_will_fire
 from agent.graph.recall.memory_recall import PassiveRecall, passive_memory_recall
 from agent.hooks import Hook
 from agent.messages import tail_has_recallable_inbound
-from agent.preparation.prompt.context_notes import (
-    RANK_CLUSTER_MEMORY,
-    RANK_INHERITED_MEMORY,
-    RANK_PER_AGENT_MEMORY,
-)
-from agent.preparation.prompt.system_prompt import RANK_MEMORY_DISCIPLINE
 from agent.state import AgentState, MemoryState
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import ContextNote, FeatureContributions, PromptSection
@@ -28,6 +22,12 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.log import logger
 from base.paths import memory_dir
+from meiva.input_composer.prompt.context_notes import (
+    RANK_CLUSTER_MEMORY,
+    RANK_INHERITED_MEMORY,
+    RANK_PER_AGENT_MEMORY,
+)
+from meiva.input_composer.prompt.system_prompt import RANK_MEMORY_DISCIPLINE
 
 from .inheritance.inherit import inherited_memory_note
 from .notes import memory_index_note, per_agent_memory_note

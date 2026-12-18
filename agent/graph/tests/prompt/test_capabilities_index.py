@@ -8,16 +8,16 @@ from typing import cast
 import pytest
 
 from agent.graph.tests.prompt.skill_support import skill_view, write_skill
-from agent.preparation.prompt.capabilities import McpServer, capabilities_section
-from agent.preparation.prompt.live import LiveSdk, SectionInputs
-from agent.preparation.prompt.sdk_scope import disabled_by_sdk_config
-from agent.preparation.prompt.skill_selection import indexed_skill_identifiers
-from agent.preparation.prompt.system_prompt import build_system_prompt, delegation_check_section
 from base.agents.context.extensions import EMPTY
 from base.config import FIELD_INFOS
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home, skills_dir
+from meiva.input_composer.prompt.capabilities import McpServer, capabilities_section
+from meiva.input_composer.prompt.live import LiveSdk, SectionInputs
+from meiva.input_composer.prompt.sdk_scope import disabled_by_sdk_config
+from meiva.input_composer.prompt.skill_selection import indexed_skill_identifiers
+from meiva.input_composer.prompt.system_prompt import build_system_prompt, delegation_check_section
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
 ENVIRON = dict(os.environ)

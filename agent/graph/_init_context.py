@@ -10,15 +10,16 @@ from langgraph.types import Command
 from agent import state as _state
 from agent.messages import NoteTag, system_note_message
 from agent.nodes import INIT_CONTEXT, NodeName
-from agent.preparation.prompt.context_notes import context_notes
-from agent.preparation.prompt.live import skill_view
-from agent.preparation.prompt.skill_selection import indexed_skill_identifiers
-from agent.preparation.prompt.system_prompt import build_system_prompt
 from agent.preparation.question_context import read_agent_open_questions
 from agent.state import CapabilitiesState, ContextReset
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.questions.render import reinjection_text
 from base.log import logger
+from meiva.input_composer.prompt.context_notes import context_notes
+from meiva.input_composer.prompt.live import skill_view
+from meiva.input_composer.prompt.skill_selection import indexed_skill_identifiers
+from meiva.input_composer.prompt.system_prompt import build_system_prompt
+from meiva.input_composer.startup import project_skills_note
 
 from ._shared import require_native_harness
 from .hooks.cwd import ValidateCwdAfterInitHook
@@ -91,6 +92,15 @@ async def init_context_node(
         # An eval has no admitted inbox or standing context. A host-local
         # inbox still establishes the ordinary native head with its host facts.
         notes = context_notes(ctx.feature_registry(), ctx) if standing else []
+        if standing and ctx.native_host_prompt is not None:
+            project = project_skills_note(
+                ctx.native_host_prompt.workspace,
+                ctx.harness,
+                now=ctx.require_clock().now(),
+                inputs=ctx.timestamp_policy(),
+            )
+            if project is not None:
+                notes.append(project)
         logger.info(
             "[init-context] establishing: {} note(s) + {} tail message(s), resume={}",
             len(notes),

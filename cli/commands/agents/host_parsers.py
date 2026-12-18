@@ -48,8 +48,16 @@ def add_host_parsers(
     act = configure.add_mutually_exclusive_group(required=True)
     act.add_argument("--model", help="explicit provider model")
     act.add_argument("--clear", action="store_true", help="restore the birth configuration")
-    configure.add_argument("--harness", choices=["codex", "claude_code", "antigravity"])
+    configure.add_argument("--harness", choices=["codex", "claude_code", "antigravity", "meiva"])
     configure.add_argument("--reasoning-effort")
+    configure.add_argument(
+        "--message",
+        help=(
+            "letter for the successor on a harness switch, up to 64 KiB UTF-8. "
+            "Write it like a compact summary: goal, current state, decisions and why, "
+            "done and next, and relevant files and IDs"
+        ),
+    )
     configure.add_argument(
         "--quota-fallback",
         help="ordered JSON array of harness, model and optional reasoning_effort entries",

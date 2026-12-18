@@ -228,6 +228,15 @@ def latest_turn_with_reply(conn: Connection) -> HostTurnRecord | None:
     return _read(conn, "WHERE publication_id IS NOT NULL ORDER BY publication_id DESC LIMIT 1")
 
 
+def latest_completed_for_harness(conn: Connection, harness: str) -> HostTurnRecord | None:
+    return _read(
+        conn,
+        "WHERE status = 'completed' AND json_extract(result_json, '$.harness') = ? "
+        "ORDER BY inbox_id DESC LIMIT 1",
+        (harness,),
+    )
+
+
 def latest_completed(conn: Connection) -> HostTurnRecord | None:
     latest = _read(
         conn, "WHERE status = ? ORDER BY inbox_id DESC LIMIT 1", (HostTurnStatus.COMPLETED,)

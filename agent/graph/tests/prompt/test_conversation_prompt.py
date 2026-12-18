@@ -2,10 +2,6 @@ import os
 
 import pytest
 
-from agent.preparation.prompt.conversation import user_reply_section
-from agent.preparation.prompt.live import LiveSdk, SectionInputs
-from agent.preparation.prompt.skill_selection import SkillView
-from agent.preparation.prompt.system_prompt import build_system_prompt
 from base.agents.context.extensions import EMPTY
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER, REPLY_VISIBILITY_RULE
 from base.api_contracts.agent_contract import Harness
@@ -13,6 +9,10 @@ from base.config.tests.configuration import defaults, fixture_slices
 from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.paths import meiva_home
+from meiva.input_composer.prompt.conversation import user_reply_section
+from meiva.input_composer.prompt.live import LiveSdk, SectionInputs
+from meiva.input_composer.prompt.skill_selection import SkillView
+from meiva.input_composer.prompt.system_prompt import build_system_prompt
 
 ENVIRON = dict(os.environ)
 

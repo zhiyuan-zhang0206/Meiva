@@ -44,49 +44,41 @@ source's for a fork, the stored one for a restart) and the remaining config fiel
 value, a non-string or a null raises `InvalidConfigOverlay`. `SpawnAgentRequest` does this at
 validation (HTTP 422), so its `config` holds config fields only and `harness` is a derived value;
 the config-field validators reject a `harness` key that was not taken out first as an unknown key.
-## Birth settlement and restart switching
+## Switching and the first input
 
-Harness is a property of the agent initialized at birth and switchable on restart:
+An agent can run on whichever harness fits the task or has available subscription
+quota. Its UUID and workspace persist across switches, and only one harness runs it
+at a time. Use `meiva.self.restart(letter, config_overlay=...)` inside a running turn,
+naming the target harness and model. MMH records the request, waits for the turn to
+settle, and applies it before taking the next queued input. Operators use
+`meiva agents configure` with `--harness`, `--model`, and an optional `--message`
+for an idle agent.
 
-- The SDK and the request schema reject an unknown name at the boundary
-  (`meiva.agents.spawn` raises `InvalidConfigOverlay` before any request;
-  `SpawnAgentRequest` refuses it while validating `config`, so HTTP answers 422).
-  No path falls back to the default.
-- The birth transaction settles the initial value
-  (`base/agents/birth/transaction.py` calls `resolve_birth_harness` before it
-  writes the row).
-- An operator restart that keeps the same harness can interrupt a running turn.
-  The agent wakes automatically with a continuation note. An idling agent may switch harness via
-  `POST /api/agents/{id}/restart` with `config_overlay={"harness": "..."}` and a
-  mandatory `message`. The update trigger that once made the column immutable was retired to
-  enable controlled operator and agent transitions. A running agent switches itself at turn end: the
-  same validation, then a pending command the host applies when the turn ends
-  ([decision](../../../../docs/decisions/agents/graph/2026-11-11-self-restart-at-turn-end.md)).
+**A switch shares no conversation.** The target starts with its own history and prompt.
+Returning to a harness resumes its own saved session when one exists. The switch
+does not replay an earlier transcript or call a model to summarize it. The first
+input carries these MMH system notes in order:
 
-## Epochs and what a switch shares
+1. The caller's letter, when present, verbatim up to 64 KiB of UTF-8. Write it like
+   a compact summary, with the goal, current state, decisions and their reasons,
+   completed work, next steps, and relevant files and IDs.
+2. The mechanical handoff. It states the previous harness and why its stretch
+   ended, current progress steps, open questions, up to three recent exchanges
+   visible to the human (600 characters per excerpt), the unprocessed inbox count,
+   and how to page the full timeline through `meiva.self.timeline()`.
 
-`agents_meta.harness` is the harness the agent runs on now. `agent_harness_epochs`
-([columns, writes and backfill](../../epochs/docs/epochs.md)) keeps the
-history of it: one row per stretch of the agent's life on one harness (seq from 0, the harness and
-model, the CLI session id once bound, `started_at` / `ended_at` with NULL for the current epoch,
-the byte range of the CLI record that belongs to the epoch when there is one, who switched, and the
-restart message truncated). It holds facts about when and where, never what was said. The birth
-transaction writes epoch 0; a switch closes the current epoch, opens the next and updates
-`agents_meta.harness` in one transaction; a restart that keeps the harness opens nothing. The
-timeline page composes its earlier pages from these rows
-([timeline](../../history/docs/timeline/timeline.md#timeline-across-a-harness-switch);
-[decision](../../../../docs/decisions/agents/timeline/2026-11-25-continuous-timeline-across-harness-switch.md)).
+The Host keeps the queued restart and active profile in its runtime overrides.
+If a switch has no queued input, MMH puts a wake in the inbox so the successor
+still receives the handoff. The letter and handoff are additional context for the
+successor's first input, including when a saved session is resumed.
+See [the switch decision and its addendum](../../../../docs/decisions/agents/graph/2026-11-12-harness-switch-keeps-session-records.md).
 
-**A switch shares no conversation.** The new harness starts with its own history and its own system
-prompt and cannot see anything said or done before the switch. Meiva does not replay or summarize the
-old conversation and appends no note about it to the built-in checkpoint. The restart message is the
-only handoff: the caller (an operator through the SDK, CLI or REST API, or the agent itself through
-a CLI turn-end self restart; the web UI's Restart never switches) writes the handoff there and, when it is long, writes it to a file and points to the path.
-The switch note the new harness receives says so in one sentence, and the SDK docstrings, the
-`meiva-guide` agents skill and the CLI help carry the same rule. Switching back to a harness resumes
-that harness's own session record (see
-[the decision](../../../../docs/decisions/agents/graph/2026-11-12-harness-switch-keeps-session-records.md)),
-which holds none of what happened on other harnesses in between.
+## MMH input composition
+
+[`meiva/input_composer`](../../../../meiva/input_composer/README.md) owns inbox
+framing and MMH standing and per-turn notes for the built-in and provider harnesses.
+Both free human chat and system notes enter the model in the user role. The built-in
+loop keeps its own compaction summary.
 
 ## The fork rule
 
@@ -146,8 +138,9 @@ current harness if it appears in the list. When the current harness is absent
 from the list, selection starts at its beginning. The Host checks the target's
 launch and model catalogue and skips exhausted accounts, unsupported models or
 efforts, and harnesses without a usable launch configuration. The API-billed
-`meiva` harness may appear last. It requires a `native_fallback` launch profile
-for that Agent with a prefix thread and its own model API key file.
+`meiva` harness may appear last. An agent configured for an external harness uses
+its `native_fallback` launch profile with a prefix thread and its own model API
+key file. An agent configured for Meiva uses its native launch profile.
 
 An Agent with an ordered fallback pauses when its subscription is exhausted
 and no configured destination is available. An Agent without a list continues

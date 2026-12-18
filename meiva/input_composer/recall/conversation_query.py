@@ -12,17 +12,17 @@ from typing import TypeGuard
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
-from agent.preparation.recall.query import (
-    QUERY_CHAR_CAP as QUERY_CHAR_CAP,
-)
-from agent.preparation.recall.query import (
-    QUERY_MESSAGES as QUERY_MESSAGES,
-)
-from agent.preparation.recall.query import (
-    recall_query,
-)
 from base.agents.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 from base.lm.reasoning import content_blocks
+from meiva.input_composer.recall.query import (
+    QUERY_CHAR_CAP as QUERY_CHAR_CAP,
+)
+from meiva.input_composer.recall.query import (
+    QUERY_MESSAGES as QUERY_MESSAGES,
+)
+from meiva.input_composer.recall.query import (
+    recall_query,
+)
 
 
 def _is_object_list(value: object) -> TypeGuard[list[object]]:

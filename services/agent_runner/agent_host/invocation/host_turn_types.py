@@ -14,6 +14,7 @@ from sqlite3 import Error as SQLiteError
 from typing import Annotated, Literal
 from uuid import UUID
 
+from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.history.runtime_locators import RecordHarness
@@ -29,9 +30,10 @@ from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
 from base.log import logger
 
+HARNESS_HANDOFF_KIND = "harness_handoff"
 QUOTA_RETRY_KIND = "quota_retry"
 QUOTA_RETRY_PREFIX = "quota-retry:"
-CHAT_INBOUND_KINDS = frozenset({"chat", QUOTA_RETRY_KIND})
+CHAT_INBOUND_KINDS = frozenset({"chat", QUOTA_RETRY_KIND, HARNESS_HANDOFF_KIND})
 
 
 type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
@@ -94,6 +96,7 @@ class HostTurnResult(BaseModel):
     reply_mode: Literal["prefix"] | None = Field(default=None, exclude_if=_omit_unset_mode)
     provider_status: HostProviderStatus | None = None
     input_keys: tuple[str, ...] = Field(default=(), exclude_if=not_)
+    invalid_visibility: bool = Field(default=False, exclude_if=not_)
 
 
 class ExternalHarnessHandoff(BaseModel):
@@ -134,6 +137,8 @@ class HostTurnInput:
     previous: HostTurnResult | None
     steering: HostChatSteering | None = None
     sender_lookup: SenderLookup | None = None
+    opening_notes: tuple[HumanMessage, ...] = ()
+    handoff: HostInboundFact | None = None
 
 
 def _operator_source(payload_json: str | None) -> str:
@@ -152,6 +157,10 @@ def _source(fact: HostInboundFact) -> str:
     if principal.startswith("operator:"):
         return _operator_source(fact.payload_json)
     key = fact.receipt.operation_key.value
+    if principal == "system" and fact.kind == HARNESS_HANDOFF_KIND:
+        return "system:harness_switch"
+    if principal == "system" and key.startswith("reply-visibility:"):
+        return "system:reply_visibility"
     if principal == "system" and key.startswith("shell-bg-complete:"):
         return f"shell:{key.removeprefix('shell-bg-complete:')}"
     if principal == "external:mcp":

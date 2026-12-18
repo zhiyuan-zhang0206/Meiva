@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import NamedTuple, NoReturn
 from uuid import UUID
 
-from base.agents.incarnation.host_sdk import RestartSelf
+from base.agents.history.live_timeline import LiveTimelinePage
+from base.agents.incarnation.host_sdk import ReadSelfTimeline, RestartSelf
 from base.agents.incarnation.lifecycle_signals import SystemHalt
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
+from meiva.sdk_surface.attachment_transport import node_host_client as host_client
 from meiva.sdk_surface.pure.render.hidden import (
     HARNESS_HIDDEN_SELF_MEMBERS as HARNESS_HIDDEN_SELF_MEMBERS,
 )
@@ -21,6 +23,7 @@ HARNESS_SELF_MEMBERS: tuple[str, ...] = (
     "MACHINE_SPEC",
     "MachineSpec",
     "restart",
+    "timeline",
 )
 
 __all_for_meiva__ = [
@@ -31,6 +34,7 @@ __all_for_meiva__ = [
     "attach",
     "compact",
     "restart",
+    "timeline",
 ]
 
 # AGENT_ID is the agent-facing read of this process's identity. The canonical
@@ -65,7 +69,7 @@ MACHINE_SPEC: MachineSpec
 
 def __getattr__(name: str) -> object:
     if name in {"AGENT_ID", "AGENT_UUID"}:
-        host = attachment_transport.node_host_client()
+        host = host_client()
         if name == "AGENT_UUID":
             return None if host is None else host.identity().agent
         if host is not None:
@@ -104,12 +108,13 @@ def _assert_native_self_action(action: str) -> None:
 def restart(message: str, *, config_overlay: Mapping[str, object]) -> str:
     """Queue a harness switch for the end of your current turn.
 
-    Write a catch-up letter in `message` and pass `harness`, `llm_model` and
-    optionally `reasoning_effort` in `config_overlay`. This machine verifies that
-    the target can run the model and queues your request. End the turn to apply
-    the switch with your letter.
+    Pass `harness`, `llm_model` and optionally `reasoning_effort` in
+    `config_overlay`. Write `message` like a compact summary for your successor:
+    goal, current state, decisions and why, completed work and next steps,
+    and relevant files and IDs. End the turn to apply the switch. MMH delivers
+    the letter verbatim up to 64 KiB of UTF-8, followed by its system note.
     """
-    host = attachment_transport.node_host_client()
+    host = host_client()
     if host is None:
         raise RuntimeError("Harness restart requires a local Agent Host SDK")
     request = RestartSelf.model_validate_json(
@@ -172,3 +177,20 @@ def compact(summary: str) -> NoReturn:
         attributes=caller_payload("self", dict(notice.audit_payload)),
     )
     raise SystemHalt
+
+
+def timeline(
+    *, before_id: int | None = None, before_prior_id: str | None = None, limit: int = 16
+) -> LiveTimelinePage:
+    """Read your timeline newest first, including earlier harnesses and imported history.
+
+    Pass `next_before_id` as `before_id` for the next live page. When the page
+    returns `next_before_prior_id`, pass that cursor as `before_prior_id` to
+    continue into the imported timeline.
+    """
+    host = host_client()
+    if host is None:
+        raise RuntimeError("Timeline access requires an Agent Host SDK session")
+    return host.self_timeline(
+        ReadSelfTimeline(before_id=before_id, before_prior_id=before_prior_id, limit=limit)
+    )

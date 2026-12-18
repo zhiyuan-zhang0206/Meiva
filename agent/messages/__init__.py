@@ -28,7 +28,6 @@ channel reducers enforce). This door does not import it.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from datetime import datetime
 from typing import TypedDict, Unpack
 
@@ -53,8 +52,7 @@ from base.agents.messages.kwargs import (
     NoteTag,
     read_meiva_kwargs,
 )
-from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.lm.system_note import wrap_system_note
+from meiva.input_composer.message import InboundTimes, inbound_message, system_note_message
 
 __all__ = [
     "COMPACT_SUMMARY_HEADER",
@@ -91,96 +89,6 @@ def _stamp_created_at(kwargs: dict[str, object], created_at: datetime | None) ->
     if created_at is not None:
         kwargs["meiva_created_at"] = created_at.isoformat()
     return kwargs
-
-
-# meiva:note
-# The two times an inbound message carries: when its row arrived (`meiva_created_at`, omitted
-# when unknown) and when the claim puts it into the context (`meiva_picked_up_at`).
-@dataclass(frozen=True)
-class InboundTimes:
-    arrived_at: datetime | None
-    picked_up_at: datetime
-
-
-def inbound_message(
-    *,
-    content: str | Sequence[Mapping[str, object]],
-    source: str,
-    inbound_id: int | None,
-    body_start: int,
-    times: InboundTimes,
-    image_urls: list[str] | None = None,
-) -> HumanMessage:
-    # meiva:link agent/messages/docs/message-format.md
-    kwargs: dict[str, object] = {
-        "meiva_msg_type": MeivaMsgType.INBOUND.value,
-        "meiva_source": source,
-        "meiva_inbound_body_start": body_start,
-    }
-    if inbound_id is not None:
-        kwargs["meiva_inbound_id"] = inbound_id
-    if image_urls:
-        kwargs["meiva_image_urls"] = image_urls
-    # langchain types content as str | list[str | dict]; our block list is a
-    # subset it accepts at runtime (a leading text block + native image blocks).
-    normalized_content: str | list[str | dict[str, object]] = (
-        content if isinstance(content, str) else [dict(item) for item in content]
-    )
-    return HumanMessage(
-        content=normalized_content,
-        additional_kwargs=_stamp_created_at(
-            _stamp_picked_up(kwargs, times.picked_up_at), times.arrived_at
-        ),
-    )
-
-
-def system_note_message(
-    *,
-    content: str,
-    inputs: TimestampPolicy,
-    tag: NoteTag,
-    picked_up_at: datetime,
-    created_at: datetime | None = None,
-    heading: str | None = None,
-) -> HumanMessage:
-    """A framework-injected, system-styled note added to the conversation.
-    Covers one-time guidance notes (SDK-primitive hints, the agent-reply
-    pointer, the compact reminder, memory recall) and process-lifecycle
-    transitions (terminate / restart-complete / resurrect / fork identity).
-    The tag identifies the note unless the caller supplies a more specific
-    heading, such as the path of a project instruction file.
-
-    Distinguished from inbound_message by `meiva_msg_type='system_note'`; the
-    timeline read side renders it as a system_marker keyed on `tag`. Carries no
-    inbound id. `tag` is a NoteTag —
-    pyright statically catches a wrong/typo'd value.
-
-    additional_kwargs:
-        meiva_msg_type: "system_note"
-        meiva_note_tag: the NoteTag value (drives the timeline chip)
-        meiva_created_at: ISO-8601 wall-clock the note was produced. Omitted when
-            not supplied.
-        meiva_picked_up_at: ISO-8601 wall-clock the note was put into the LLM
-            context.
-    """
-    kwargs: dict[str, object] = {
-        "meiva_msg_type": MeivaMsgType.SYSTEM_NOTE.value,
-        "meiva_note_tag": tag.value,
-    }
-    stamp = inputs.prefix(created_at or picked_up_at)
-    if heading is None:
-        topic = (
-            "Reply visibility correction"
-            if tag is NoteTag.REPLY_VISIBILITY
-            else tag.value.replace("_", " ").capitalize()
-        )
-        heading = f"{topic} from MMH {stamp}".rstrip()
-    else:
-        heading = f"{stamp}{heading}"
-    return HumanMessage(
-        content=wrap_system_note(f"{heading}:\n\n{content}"),
-        additional_kwargs=_stamp_created_at(_stamp_picked_up(kwargs, picked_up_at), created_at),
-    )
 
 
 # meiva:note

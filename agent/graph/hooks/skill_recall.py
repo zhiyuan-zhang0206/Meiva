@@ -9,16 +9,16 @@ from langgraph.types import Overwrite
 
 from agent import state as _state
 from agent.graph.hooks.compact import auto_compact_will_fire
-from agent.graph.recall.skill_recall import SkillRecall, peer_gate_passes, recall_skills
 from agent.hooks import Hook
 from agent.messages import last_agent_inbound_text, tail_has_skill_recall_inbound
-from agent.preparation.prompt.capabilities import RecallCandidate, recall_candidates
-from agent.preparation.prompt.live import skill_view
-from agent.preparation.recall.skills import peer_gate_needed, retained_candidates
 from agent.state import SkillRecallState
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
+from meiva.input_composer.prompt.capabilities import RecallCandidate, recall_candidates
+from meiva.input_composer.prompt.live import skill_view
+from meiva.input_composer.recall.skill_recall import SkillRecall, peer_gate_passes, recall_skills
+from meiva.input_composer.recall.skills import peer_gate_needed, retained_candidates
 
 _LABEL = "skill-recall"
 

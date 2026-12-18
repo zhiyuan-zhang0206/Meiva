@@ -36,6 +36,8 @@ from base.agents.inbox.host_write import (
     request_digest,
 )
 from base.agents.inbox.host_write import decide_inbound as _decide_inbound
+from base.agents.messages.envelope import sender_class
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_CORRECTION
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.system_note import wrap_system_note
 from base.log import logger
@@ -54,6 +56,7 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     CHAT_INBOUND_KINDS,
+    HARNESS_HANDOFF_KIND,
     QUOTA_RETRY_KIND,
     QUOTA_RETRY_PREFIX,
     HostTurnFailure,
@@ -61,6 +64,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
+    inbound_source,
 )
 
 RESTART_NOTE_PRINCIPAL = OriginPrincipal("system")
@@ -156,6 +160,31 @@ def stop_note_text(*, interrupted: int | None, resuming: bool, lost: tuple[str, 
     return wrap_system_note(" ".join(parts))
 
 
+def stage_reply_correction(
+    conn: Connection, writes: HostLocalWrites, agent: UUID, settled: HostTurnRecord
+) -> None:
+    inbound = sqlite_store.read_inbound_fact(conn, agent, settled.inbox_id)
+    if inbound is None or sender_class(inbound_source(inbound)) != "user":
+        return
+    result = settled.result
+    if result is None:
+        return
+    delivery_key = result.input_keys[-1] if result.input_keys else settled.inbox_operation_id
+    if settled.inbox_operation_id != delivery_key:
+        return
+    _ = writes.stage_inbound(
+        conn,
+        InboundRequest(
+            agent=agent,
+            principal=RESTART_NOTE_PRINCIPAL,
+            operation_key=OperationKey(f"reply-visibility:{delivery_key}"),
+            kind="chat",
+            content=REPLY_VISIBILITY_CORRECTION,
+        ),
+        target=agent,
+    )
+
+
 # meiva:note
 # The one notice mechanism of a host stop (decision 2026-12-18, rule 5): a stop that interrupted a
 # turn, ended background work, or both, queues one System Note. A note about an interrupted input
@@ -207,7 +236,7 @@ def stage_quota_retry(conn: Connection, agent: UUID, root: HostTurnRecord) -> No
         fact = sqlite_store.read_inbound_fact(conn, agent, turn.inbox_id)
         if fact is None:
             raise ValueError("Quota replay requires the accepted inbox receipt")
-        if fact.kind not in CHAT_INBOUND_KINDS:
+        if fact.kind not in CHAT_INBOUND_KINDS or fact.kind == HARNESS_HANDOFF_KIND:
             continue
         original = (
             fact.receipt.operation_key.value.removeprefix(QUOTA_RETRY_PREFIX).split(":")[0]

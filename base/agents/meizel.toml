@@ -5,6 +5,7 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lif
 "epochs" = ["history"]
 "context" = ["history", "messages", "observation", "questions", "sdk"]
 "history" = ["messages", "sdk", "upload_delivery"]
+"incarnation" = ["history"]
 "inbox" = ["incarnation"]
 "lifecycle.py" = ["incarnation"]
 "runtime_events" = ["history", "incarnation"]

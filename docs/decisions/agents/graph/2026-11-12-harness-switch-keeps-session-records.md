@@ -48,3 +48,18 @@ file named `<digits>.json`.
   does not remove records either. Both are left for a separate decision.
 
 Narrowed for transfers by [a transfer carries an earlier harness's history, not its resume state](../timeline/2026-12-10-transfer-carries-earlier-harness-history-only.md).
+
+## 2026-12-18 addendum — the predecessor's letter and the MMH handoff
+
+The same agent moves between harnesses to use vendor subscriptions, work around
+quota limits, and select the model and tool environment suited to its work. The
+first input on the successor carries the predecessor's verbatim letter when one
+was left, followed by a mechanical MMH handoff from the Host's records.
+A provider fault can initiate a switch with the mechanical note alone. MMH reads
+the steps, questions, recent human-visible exchanges, and inbox count without a
+model call. The successor uses its own harness session and can page the unified
+timeline on demand.
+
+The earlier rule that the restart message was the sole handoff is superseded.
+The [current harness contract](../../../../base/agents/docs/harness/harness.md#switching-and-the-first-input)
+describes the SDK, operator command, and delivery limits.

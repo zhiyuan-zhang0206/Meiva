@@ -12,9 +12,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from agent.graph.recall.skill_recall import peer_gate_passes, recall_skills
 from agent.messages import InboundTimes, inbound_message
-from agent.preparation.prompt.capabilities import RecallCandidate
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
@@ -27,6 +25,8 @@ from base.lm.provider_api import (
 )
 from base.log.tests.log_records import LogRecords
 from base.packages.tests.model_catalog import inert_keys
+from meiva.input_composer.prompt.capabilities import RecallCandidate
+from meiva.input_composer.recall.skill_recall import peer_gate_passes, recall_skills
 
 _MODEL = "gemini-decision-2"
 _AT = datetime(2026, 11, 18, tzinfo=UTC)

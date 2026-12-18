@@ -17,7 +17,6 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import HumanMessage
 
-from agent.preparation.chat_inbound import build_chat_inbound
 from base.agents.history.timeline import build_timeline_items
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import read_meiva_kwargs
@@ -28,6 +27,7 @@ from base.host.boundary.fields import str_field
 from base.host.boundary.json_values import is_object_dict
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home
+from meiva.input_composer.chat_inbound import build_chat_inbound
 
 _PICKED_UP_AT = datetime(2026, 1, 1, tzinfo=UTC)
 
