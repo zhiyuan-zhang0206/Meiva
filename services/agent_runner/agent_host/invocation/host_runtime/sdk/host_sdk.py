@@ -15,6 +15,7 @@ from base.agents.inbox.host_write import (
     NotCurrentHostError,
     OperationKey,
     OperationKeyConflictError,
+    OriginPrincipal,
     PrincipalNotAuthorizedError,
 )
 from base.agents.incarnation.host_capability_wire import HostCapabilityCall
@@ -306,17 +307,23 @@ class HostSDKServer:
             raise NotCurrentHostError("This host has no agent delivery configured")
         target = request.target
         if isinstance(target, int):
+            # An external agent's number may also be in the imported alias map; its messages go
+            # to its external inbox, never to an agent outbox no host can deliver.
+            bridge = self._external_bridge
+            if (
+                bridge is not None
+                and bridge.deliver_to_external(
+                    target,
+                    OriginPrincipal(f"agent:{agent}"),
+                    request.content,
+                    OperationKey(request.operation_key),
+                )
+                is not None
+            ):
+                self._require_active(launch)
+                return SendAccepted()
             resolved = self._resolve_agent_number(target)
             if resolved is None:
-                if self._external_bridge is not None and self._external_bridge.send_from_internal(
-                    from_agent=agent,
-                    from_alias=self._agent_number(agent),
-                    target_alias=target,
-                    content=request.content,
-                    operation_key=request.operation_key,
-                ):
-                    self._require_active(launch)
-                    return SendAccepted()
                 self._require_active(launch)
                 return HostSDKRefusal(reason="unknown_alias")
             target = resolved

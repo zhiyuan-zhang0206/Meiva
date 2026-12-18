@@ -20,7 +20,7 @@ from services.agent_runner.browser_http.server import (
 )
 from services.agent_runner.tailscale_keeper.keeper import health_extra
 
-from ...agent_message_delivery import AgentMessageDelivery
+from ...agent_message_delivery import AgentMessageDelivery, ExternalInboxRoute
 from ...external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
 from ...external.host_residents import CliTurnObserver
 from ...host_boot import HostLocalBoot
@@ -285,6 +285,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         prepare_home=skills.prepare,
     )
     async with AsyncExitStack() as serving:
+        external = ExternalInboxRoute()
         peer = await start_peer_worker(
             serving,
             config.peer,
@@ -293,6 +294,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             home,
             owner_uid=process.euid,
             wake_outbox=outbox.wake,
+            external=external,
             timeout_s=_PEER_TIMEOUT_S,
             nonce=process.read_nonce,
             clock=process.clock.now,
@@ -302,7 +304,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             if peer is not None
             else None
             if managed is None
-            else AgentMessageDelivery(writes, outbox.wake)
+            else AgentMessageDelivery(writes, outbox.wake, external=external)
         )
         nonce = process.read_nonce
         watch = LiveChatWatch(active, nonce()[:32]) if nonce is not None else None
@@ -380,6 +382,14 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             shells,
             usage,
         )
+
+
+def _bind_external_inbox(
+    delivery: AgentMessageDelivery | None, bridge: HostExternalMcpBridge
+) -> None:
+    """Outboxes hand messages for external agents to the bridge, built after delivery."""
+    if delivery is not None and delivery.external is not None:
+        delivery.external.deliver = bridge.deliver_to_external
 
 
 def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
@@ -504,6 +514,7 @@ async def _run_live_services(
             memory_semantic=semantic_memory(process.environ, config.memory_search_uri),
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
+        _bind_external_inbox(delivery, mcp_bridge)
         sdk.register_external_bridge(mcp_bridge)
         sender_lookup = timeline_sender_lookup(
             mcp_bridge.labels,

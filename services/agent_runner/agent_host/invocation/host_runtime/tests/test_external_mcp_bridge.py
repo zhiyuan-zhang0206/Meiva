@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI, Response
 from pydantic import TypeAdapter
 
-from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
+from base.agents.inbox.host_write import OperationKey, OriginPrincipal, machine_schedule_principal
 from base.agents.incarnation.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
@@ -486,12 +486,14 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
     async with _mcp_client(app) as client:
         await _init_session(client)
         alias = await _claim_alias(client, "antigravity-local", "antigravity")
-        assert bridge.send_from_internal(
-            from_agent=AGENT,
-            from_alias=405,
-            target_alias=alias,
-            content="Check mini logs",
-            operation_key="i2e-1",
+        assert (
+            bridge.deliver_to_external(
+                alias,
+                OriginPrincipal(f"agent:{AGENT}"),
+                "Check mini logs",
+                OperationKey("i2e-1"),
+            )
+            is not None
         )
         msgs = await _call_rows(client, "get_inbox", {}, "messages")
         assert len(msgs) == 1 and msgs[0]["content"] == "Check mini logs"
