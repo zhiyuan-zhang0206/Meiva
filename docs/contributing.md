@@ -55,15 +55,11 @@ only rewrites a local commit that never lands.
 Merge directly once the pull request's own checks are green. There is no merge queue
 to join: the pre-merge Trunk queue was retired on 2026-11-01
 ([decision](decisions/engineering/tooling/2026-11-01-release-train-and-channels.md)),
-because running the full matrix in a serialized queue *and* again on the release train
-doubled runner spend without adding coverage. What replaced it: `ci.yml` runs
-impact-selected checks on the pull request, `release-gate.yml` requires full release verification on
-`main` every six hours and mints the release certificate (see the [verification policy](conventions/engineering/host-versioning.md#release-eligibility-timestamped-calver-tags-carry-meiva-releasev1-certificates)), and
-`scripts/host_ops/release/bisect_train.py` localizes a cross-PR break to its first bad
-commit. `main`'s branch protection requires twelve status checks and no approving
-review (measured 2026-11-03; the contract is `scripts/audit/analysis/protection.py` and
-the weekly `Audit Branch Protection` workflow reports drift from the live setting), so
-the checks are the gate rather than a convention and a merge waits for them. The evidence
+because running the full matrix in a serialized queue and again after merge
+duplicated execution. [PR test selection](conventions/engineering/test-selection.md)
+describes the pre-merge gate. GitHub requires `PR CI result` and GitGuardian on
+`main`. Full CI runs after merge and failures are fixed forward.
+The evidence
 in the description is still the record of *why* the change is right; passing checks do not
 replace it.
 
@@ -75,7 +71,7 @@ pull request" rather than as "pushed directly": `gh pr view <n> --json mergeComm
 or `gh api repos/<org>/<repo>/commits/<sha>/pulls`, answers it.
 
 To land a pull request without watching it, ask GitHub to merge it when its required
-checks pass: `gh pr merge <n> --auto --squash`. Auto-merge waits for the same twelve
+checks pass: `gh pr merge <n> --auto --squash`. Auto-merge waits for the same required
 checks and bypasses none of them (the repository allows it since 2026-11-03). Do not add
 `--subject` here either, for the reason above.
 
@@ -97,8 +93,8 @@ Four layers check a change, each in one place, and none repeats another:
    `FAILED`/`ERROR` lines above it name the tests) or `NOT RUN` (the selector cannot bound the
    change, or the selection is too large; CI runs it). `--dry-run` prints the selection. Run
    explicit files or node IDs instead when you already know the scope.
-4. **CI** is the gate: the full test matrix, whole-tree BasedPyright and every required check run
-   there, and a merge waits for them.
+4. **CI** runs the required PR checks and the selected tests. The full matrix and whole-tree
+   BasedPyright run after merge.
 
 **The pre-merge structure gate.** The default pre-commit stage does not run
 `lint-code-structure` (file and function line caps, directory entry caps, complexity

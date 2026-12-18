@@ -198,13 +198,13 @@ imports, types and generated-artifact freshness. The branch-diff re-run executes
 in a throwaway checkout of HEAD, so a fixing hook never rewrites your working
 tree and only failures that survive against HEAD's own text count (see
 [the decision](../decisions/engineering/tooling/2026-10-17-branch-diff-scratch-checkout.md)).
-CI independently runs the
-corresponding checks, including migration smoke and full test coverage. The
-frontend pre-push selector checks the branch contribution, using changed
-tests, related source paths and known filesystem consumers. It reports global
-and deletion closure as CI-only; a passing subset does not certify omitted
-consumers. Full suites remain CI-only. Fix genuine hook failures and report any checks that could not run. Do not use `--no-verify` to
-bypass unrelated checks.
+Pull requests run the [one-hop test gate](engineering/test-selection.md) on changed
+tests, direct importers, and neighboring test directories. The explicit shared
+schema and fixtures, gateway and history ownership, host lifecycle, and release
+wiring paths retain broader pre-merge checks. Documentation-only changes run
+diff and content checks. The required `PR CI result` and GitGuardian checks decide
+admission. The full matrix runs on the merged revision of `main` and a red
+result is fixed forward. Full suites remain CI-only on shared development hosts.
 
 The generated HTTP OpenAPI schema and TypeScript declarations have no runtime
 Vitest imports. Their changes retain project typechecking, codegen freshness and

@@ -179,7 +179,7 @@ A public signature is the semantic contract of its locality unit:
   or `base/` port fake instead of re-testing collaborator internals. When a `strict`,
   debt-free module changes only its internal implementation and keeps its public AST
   interface unchanged, PR test selection cuts off transitive cross-package consumer
-  and e2e propagation at that boundary ([backend test selection](engineering/test-selection.md#interface-early-cutoff-for-strict-modules)).
+  and e2e propagation at that boundary ([backend test selection](engineering/test-selection.md#broader-pre-merge-checks)).
 
 ## Ambient state: inject what is read to decide
 
