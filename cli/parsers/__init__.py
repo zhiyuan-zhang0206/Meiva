@@ -30,6 +30,7 @@ from cli.commands.extensions.parsers.skill import add_skill_parser
 from cli.parsers.computer import add_computer_parser
 from cli.parsers.firewall import add_firewall_parser
 from cli.parsers.harness import add_harness_parser
+from cli.parsers.host import add_host_lifecycle_parsers
 from cli.parsers.logs import add_logs_parser
 from cli.parsers.management import add_schedules_parser
 from cli.parsers.permissions import add_permissions_parser
@@ -48,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    add_host_lifecycle_parsers(sub)
     add_pty_parser(sub)
     add_harness_parser(sub)
     add_firewall_parser(sub)

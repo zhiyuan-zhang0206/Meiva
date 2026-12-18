@@ -22,7 +22,7 @@ from base.host.system.hostport import Host
 from base.paths import repo_root
 from base.paths.scratch import SYSTEM_SCRATCH, ScratchSpace
 from base.sessions.helperproc import helper_for
-from cli.database.host_node import HostNodeSource
+from cli.database.host_node import HostNodeSource, host_home
 
 __all__ = [
     "BootedEnvironment",
@@ -176,6 +176,11 @@ class CommandRuntime:
     # environment the process started with, so a decision an `.env` entry can change asks this host.
     def host_after_config(self) -> Host:
         return replace(self.host, environ=self.environment())
+
+    @property
+    def host_home(self) -> Path:
+        """The local Agent Host home used by the machine identity reader."""
+        return host_home(self.host.environ, user_home=self.session.user_home)
 
     # meiva:note
     # A fresh identifier for one gateway request's idempotency key: the 32 lowercase hexadecimal

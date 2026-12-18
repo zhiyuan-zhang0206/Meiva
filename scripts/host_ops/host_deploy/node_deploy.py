@@ -13,7 +13,7 @@ from pathlib import Path
 from services.agent_runner.host_deploy import (
     DEFAULT_HOST_LABEL,
     Clock,
-    CoreNodeDeployer,
+    CoreHostDeployer,
     DetachedSpawner,
     HealthProbe,
     Monotonic,
@@ -29,7 +29,7 @@ from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 
 
 @dataclass(slots=True)
-class NodeDeployer(CoreNodeDeployer):
+class NodeDeployer(CoreHostDeployer):
     uid: int = os.geteuid()  # type: ignore[assignment]
     clock: Clock = lambda: datetime.now(UTC)
     monotonic: Monotonic = time.monotonic

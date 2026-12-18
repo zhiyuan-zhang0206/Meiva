@@ -1,4 +1,4 @@
-exports = ["agents", "extensions", "firewall", "harness.py", "host_render", "management", "observability", "permissions.py", "tests"]
+exports = ["agents", "extensions", "firewall", "harness.py", "host_lifecycle.py", "host_render", "management", "observability", "permissions.py", "tests"]
 
 [uses]
 "firewall" = ["host_render"]

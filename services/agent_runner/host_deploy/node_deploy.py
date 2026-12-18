@@ -42,7 +42,7 @@ from .fs_ops import (
     write_bytes_atomic,
     write_deploy_status,
 )
-from .launchd import graceful_restart_launchd_service
+from .launchd import graceful_restart_launchd_service, stop_launchd_agent
 from .plist import render_host_plist
 
 _log = logging.getLogger(__name__)
@@ -244,7 +244,7 @@ def run_host_preflight(
 
 
 @dataclass(slots=True)
-class CoreNodeDeployer:
+class CoreHostDeployer:
     home: Path
     config_path: Path
     user_home: Path
@@ -377,8 +377,15 @@ class CoreNodeDeployer:
         self._write_status(result)
         return result
 
-    def _restart_service(self) -> None:
+    def _restart_service(
+        self, release: Path | None = None, *, restart_running: bool = True
+    ) -> None:
         target = f"gui/{self.uid}/{self.label}"
+        plist = self.user_home / "Library" / "LaunchAgents" / f"{self.label}.plist"
+        if release is not None:
+            prepared = host_plist_path(HostLayout(self.home), release.name)
+            if prepared.is_file():
+                plist = prepared
         graceful_restart_launchd_service(
             target,
             run_subprocess=self.run_subprocess,
@@ -386,6 +393,24 @@ class CoreNodeDeployer:
             monotonic=self.monotonic,
             graceful_timeout_s=self.graceful_timeout_s,
             phase=self._stage,
+            unloaded_plist=plist,
+            restart_running=restart_running,
+        )
+
+    def start(self, *, health_timeout_s: float = 30.0) -> None:
+        """Start the installed host job and wait for its listeners."""
+        self._restart_service(restart_running=False)
+        if not self._wait_healthy(health_timeout_s):
+            raise RuntimeError(f"Health probe failed for {self.label}")
+
+    def stop(self) -> None:
+        """Unload the installed host job and wait for its process to exit."""
+        stop_launchd_agent(
+            f"gui/{self.uid}/{self.label}",
+            run_subprocess=self.run_subprocess,
+            sleep=self.sleep,
+            monotonic=self.monotonic,
+            timeout_s=self.graceful_timeout_s,
         )
 
     def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
@@ -503,7 +528,7 @@ class CoreNodeDeployer:
             if prior_previous is not None and prior_previous != prior_target:
                 atomic_symlink(self.previous_link, prior_previous)
             try:
-                self._restart_service()
+                self._restart_service(prior_target)
                 _ = self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=None)
             except Exception:
                 _log.warning(
@@ -562,7 +587,7 @@ class CoreNodeDeployer:
         atomic_symlink(self.current_link, release_dir)
 
         try:
-            self._restart_service()
+            self._restart_service(release_dir)
             with self._stage("healthz") as healthz_meta:
                 healthy = self._wait_healthy(
                     health_timeout_s, poll_s=poll_s, expected_sha=expected_sha
@@ -606,7 +631,7 @@ class CoreNodeDeployer:
         atomic_symlink(self.current_link, previous_target)
         if prior_current is not None and prior_current != previous_target:
             atomic_symlink(self.previous_link, prior_current)
-        self._restart_service()
+        self._restart_service(previous_target)
         if not self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=None):
             raise RuntimeError(f"Health probe failed after rolling back to {previous_target.name}")
         result = DeployResult(
