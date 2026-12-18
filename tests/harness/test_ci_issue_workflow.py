@@ -245,8 +245,8 @@ def test_failed_issue_write_remains_visible_to_the_runner(github: Path) -> None:
 @pytest.mark.parametrize(
     ("attempt", "conclusion", "retry", "expected"),
     [
-        ("1", "failure", "success", ""),
-        ("1", "failure", "failure", "result=failure\ndetail=The first attempt failed"),
+        ("1", "failure", "true", ""),
+        ("1", "failure", "", "result=failure\ndetail=GitHub conclusion: failure."),
         ("2", "failure", "skipped", "result=failure\ndetail=GitHub conclusion: failure."),
         ("2", "success", "skipped", "result=success\ndetail="),
     ],
@@ -284,7 +284,7 @@ def test_push_result_before_and_after_retry(
         SOURCE_PATH=".github/workflows/release-gate.yml",
         SOURCE_WORKFLOW="291274",
         CONCLUSION=conclusion,
-        RERUN_JOB=retry,
+        RERAN=retry,
     )
     assert observed.returncode == 0, observed.stderr
     output = (github / "output").read_text()

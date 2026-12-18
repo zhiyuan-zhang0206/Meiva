@@ -91,10 +91,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "tests the requires_host plugin, tests/fixtures/host_platform.py",
     ),
-    "tests/ci/test_leak_guard.py": (
-        "contract",
-        "tests the root leak guard plugin, tests/fixtures/leak_guard.py",
-    ),
     "tests/ci/test_leak_guard_cost.py": (
         "contract",
         "tests the cost of the root leak guard plugin, tests/fixtures/leak_guard.py",

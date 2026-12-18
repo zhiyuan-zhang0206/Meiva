@@ -18,6 +18,7 @@ import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 EXEMPTIONS = {
+    ("ci.yml", "push"): "Run full verification of every merged main revision after admission.",
     (
         "release-gate.yml",
         "push",
@@ -146,8 +147,8 @@ def test_new_unfiltered_workflow_fails_in_copy(tmp_path: Path, event: str, exten
 def test_exemptions_are_event_specific(tmp_path: Path) -> None:
     workflows = tmp_path / ".github/workflows"
     shutil.copytree(WORKFLOWS, workflows)
-    (workflows / "ci.yml").write_text("on: [pull_request, push]\n")
-    with pytest.raises(AssertionError, match=r"ci.yml.*push"):
+    (workflows / "release-app.yml").write_text("on: [push, pull_request]\n")
+    with pytest.raises(AssertionError, match=r"release-app.yml.*pull_request"):
         assert_workflow_paths(workflows)
 
 

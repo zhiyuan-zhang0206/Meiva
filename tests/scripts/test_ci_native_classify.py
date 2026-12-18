@@ -19,9 +19,9 @@ def _classify_step() -> dict[str, Any]:
     assert isinstance(document, dict)
     jobs = cast("dict[str, Any]", cast("dict[str, Any]", document)["jobs"])
     matches = [
-        step for step in jobs["classify"]["steps"] if step.get("name") == "Classify changed paths"
+        step for step in jobs["classify"]["steps"] if step.get("name") == "Classify the change"
     ]
-    assert len(matches) == 1, "expected exactly one 'Classify changed paths' step"
+    assert len(matches) == 1, "expected exactly one 'Classify the change' step"
     return matches[0]
 
 
@@ -59,44 +59,46 @@ def _changed_repo(repo: Path, paths: tuple[str, ...]) -> str:
 
 def test_native_classify_step_preserves_document_and_dispatch_routing(tmp_path: Path) -> None:
     step = _classify_step()
-    assert step["env"]["HEAD_REF"] == "${{ github.head_ref }}"
     doc = "scripts/lint/docs/lint.md"
     cases = [
-        ("pull_request", "codex/docs", (doc,), ("false", "false")),
-        ("pull_request", "codex/mixed", (doc, "scripts/tests/test_x.py"), ("false", "true")),
+        ("pull_request", "codex/docs", (doc,), ("false", "false", "false")),
+        (
+            "pull_request",
+            "codex/mixed",
+            (doc, "scripts/tests/test_x.py"),
+            ("false", "false", "true"),
+        ),
         (
             "pull_request",
             "codex/frontend-docs",
             ("ui/web/src/docs/page.md",),
-            ("false", "false"),
+            ("false", "false", "false"),
         ),
         (
             "pull_request",
             "codex/test-data",
             ("ui/web/tests/docs/data.md",),
-            ("true", "false"),
+            ("true", "false", "false"),
         ),
-        ("workflow_dispatch", "", (doc,), ("true", "true")),
-        ("schedule", "", (doc,), ("true", "true")),
+        ("workflow_dispatch", "", (doc,), ("true", "true", None)),
+        ("schedule", "", (doc,), ("true", "true", None)),
     ]
-    for index, (event, head_ref, paths, expected) in enumerate(cases):
+    for index, (event, _head_ref, paths, expected) in enumerate(cases):
         repo = tmp_path / f"repo-{index}"
-        base = _changed_repo(repo, paths)
+        _changed_repo(repo, paths)
         output = tmp_path / f"outputs-{index}"
-        _run_classify(
-            step["run"], repo, base, output, event=event, head_ref=head_ref
-        ).check_returncode()
+        _run_classify(step["run"], repo, output, event=event).check_returncode()
         values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-        assert (values["frontend"], values["backend"]) == expected, (event, head_ref, paths)
+        assert (values["frontend"], values["backend"], values.get("fast_python")) == expected
 
 
 def _run_classify(
-    script: str, repo: Path, base: str, output: Path, *, event: str, head_ref: str
+    script: str, repo: Path, output: Path, *, event: str
 ) -> subprocess.CompletedProcess[str]:
     environment = os.environ | {
         "EVENT": event,
-        "HEAD_REF": head_ref,
-        "BASE_SHA": base,
+        "RUNNER_TEMP": str(repo),
+        "GITHUB_ENV": str(output.with_suffix(".env")),
         "GITHUB_OUTPUT": str(output),
         "PYTHONPATH": str(_REPO_ROOT),
         "TMPDIR": str(output.parent),
@@ -114,7 +116,7 @@ def _run_classify(
     return result
 
 
-def test_native_classify_routes_document_resources_and_propagates_analysis_errors(
+def test_docs_diff_does_not_parse_unrelated_test_modules(
     tmp_path: Path,
 ) -> None:
     step = _classify_step()
@@ -135,15 +137,11 @@ def test_native_classify_routes_document_resources_and_propagates_analysis_error
         _git(repo, "commit", "-qam", "document input")
         assert _git(repo, "diff", "--name-only", base, "HEAD") == "docs/runtime.md"
         output = tmp_path / f"outputs-{index}"
-        result = _run_classify(
-            step["run"], repo, base, output, event="pull_request", head_ref="codex/docs"
-        )
-        if index == 0:
-            result.check_returncode()
-            assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
-                "frontend": "false",
-                "backend": "true",
-            }
-        else:
-            assert result.returncode != 0
-            assert "SyntaxError" in result.stderr
+        _run_classify(step["run"], repo, output, event="pull_request").check_returncode()
+        assert dict(line.split("=", 1) for line in output.read_text().splitlines()) == {
+            "frontend": "false",
+            "backend": "false",
+            "fast_python": "false",
+            "broad": "false",
+            "skills": "false",
+        }

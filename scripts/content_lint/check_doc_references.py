@@ -604,4 +604,4 @@ def main(
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(docs=[Path(arg) for arg in sys.argv[1:]] or None))

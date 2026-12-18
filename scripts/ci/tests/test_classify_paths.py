@@ -1,62 +1,38 @@
-import subprocess
 from pathlib import Path
 
-import pytest
-
-from scripts.ci.pull_requests.classify_paths import main
+from scripts.ci.pull_requests.classify_paths import classify, one_hop_python
 
 
-def _make_repo(root: Path) -> Path:
-    repo = root / "repo"
-    (repo / "tests").mkdir(parents=True)
-    (repo / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
-    (repo / "tests" / "test_sample.py").write_text("def test_ok() -> None:\n    assert True\n")
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "init",
-        ],
-        cwd=repo,
-        check=True,
-    )
-    return repo
+def test_python_selection_stops_at_direct_imports_and_immediate_directories(tmp_path: Path) -> None:
+    tests = {
+        "pkg/tests/test_adjacent.py": "",
+        "pkg/tests/deep/test_distant.py": "",
+        "other/tests/test_direct.py": "from pkg import edited\n",
+        "pkg/tests/deep/test_relative.py": "from ...edited import value\n",
+        "far/tests/test_transitive.py": "import pkg.facade\n",
+        "other/tests/test_edited.py": "",
+        "pkg/side/tests/test_deleted.py": "",
+    }
+    for path, source in tests.items():
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source)
+    (tmp_path / "pkg/side/tests/test_deleted.py").unlink()
+    changed = ["pkg/edited.py", "other/tests/test_edited.py", "pkg/side/removed.py"]
+    selected = one_hop_python(tmp_path, changed, list(tests))
+    assert selected == [
+        "other/tests/test_direct.py",
+        "other/tests/test_edited.py",
+        "pkg/tests/deep/test_relative.py",
+        "pkg/tests/test_adjacent.py",
+    ]
 
 
-def lanes(
-    scratch: Path, paths: list[str], head_ref: str, capsys: pytest.CaptureFixture[str]
-) -> dict[str, str]:
-    repo = _make_repo(scratch)
-    (scratch / "changed.txt").write_text("\n".join(paths) + "\n")
-    (scratch / "base.txt").write_text("HEAD\n")
-    main(scratch, head_ref, repo_root=repo)
-    return dict(line.split("=") for line in capsys.readouterr().out.splitlines())
-
-
-def test_a_backend_change_needs_the_backend_lane(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert lanes(tmp_path, ["agent/graph/exec/node.py"], "feature", capsys)["backend"] == "true"
-
-
-def test_a_documentation_only_change_skips_both_lanes(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    found = lanes(tmp_path, ["README.md"], "trunk-merge/pr-1/abc", capsys)
-    assert found == {"frontend": "false", "backend": "false"}
-
-
-def test_the_output_is_two_lines_for_github_output(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    found = lanes(tmp_path, ["agent/graph/exec/node.py"], "feature", capsys)
-    assert set(found) == {"frontend", "backend"}
-    assert set(found.values()) <= {"true", "false"}
+def test_scope_keeps_ordinary_code_and_docs_off_the_broad_gate() -> None:
+    assert classify(["docs/conventions/testing.md"]) == (False, False, False)
+    assert classify(["base/host/docs/runtime_interpreter.md"]) == (False, False, False)
+    assert classify(["ui/web/src/timeline.ts"]) == (True, False, False)
+    assert classify(["meiva/shell/background.py"]) == (False, True, False)
+    assert classify(["db/schema.sql"]) == (False, True, True)
+    assert classify(["ui/web/src/lib/transport/host/live.ts"]) == (True, True, True)
+    assert classify([".github/workflows/ci.yml"]) == (False, True, True)

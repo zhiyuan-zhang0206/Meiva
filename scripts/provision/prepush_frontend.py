@@ -280,13 +280,15 @@ def _touches_rsc_or_build(web: list[str], existing: list[str]) -> bool:
 # load guard or local lockfile, and widens to full ESLint, Vitest and Next.js build checks whenever
 # global configuration, local ESLint rules, RSC boundaries or file deletions appear in the diff.
 # meiva:link scripts/provision/docs/prepush-selection.md
-def run_ci_incremental(base: str) -> int:
+def run_ci_incremental(base: str, *, one_hop: bool = False) -> int:
     paths = _query("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")[:-1]
     web = [p for p in paths if p.startswith(_WEB)]
     disk = sorted(
         {test for prefix, test in _DISK_CONSUMERS if any(p.startswith(prefix) for p in paths)}
     )
     existing = [p for p in web if Path(p).is_file()]
+    if one_hop:
+        return _first_failure((*_lint_commands(web, existing, full=False), *_one_hop_commands(web)))
     full = any(p in _GLOBAL or not Path(p).is_file() for p in web)
     return _first_failure(
         (
@@ -320,6 +322,27 @@ def _build_commands(web: list[str], existing: list[str]) -> list[tuple[str, ...]
     if not _touches_rsc_or_build(web, existing):
         return []
     return [("run", "build"), ("run", "check:bundle-integrity")]
+
+
+def _one_hop_commands(web: list[str]) -> list[tuple[str, ...]]:
+    selected = subprocess.run(
+        ["node", "scripts/one-hop-tests.ts"],
+        cwd="ui/web",
+        input="".join(f"{p.removeprefix(_WEB)}\0" for p in web),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\0")[:-1]
+    regular = [p for p in selected if not p.startswith("src/") or "/flaky/" not in p]
+    flaky = [p for p in selected if p not in regular]
+    return [
+        ("exec", "vitest", "run", "--config", config, "--passWithNoTests=false", *paths)
+        for config, paths in (
+            ("tests/vitest.config.mts", regular),
+            ("tests/vitest.flaky.config.mts", flaky),
+        )
+        if paths
+    ]
 
 
 def _test_commands(existing: list[str], disk: list[str], *, full: bool) -> list[tuple[str, ...]]:
@@ -362,14 +385,16 @@ def _test_commands(existing: list[str], disk: list[str], *, full: bool) -> list[
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--base" and sys.argv[2]:
+    if len(sys.argv) == 3 and sys.argv[1] in {"--base", "--one-hop"} and sys.argv[2]:
         try:
-            raise SystemExit(run_ci_incremental(sys.argv[2]))
+            raise SystemExit(run_ci_incremental(sys.argv[2], one_hop=sys.argv[1] == "--one-hop"))
         except subprocess.CalledProcessError as error:
             print(stderr_text(error) or str(error), file=sys.stderr)
             raise SystemExit(error.returncode) from None
     if len(sys.argv) != 2 or sys.argv[1] not in {"tsc", "eslint", "vitest"}:
-        raise SystemExit("usage: prepush_frontend.py (tsc|eslint|vitest | --base <sha>)")
+        raise SystemExit(
+            "usage: prepush_frontend.py (tsc|eslint|vitest | --base <sha> | --one-hop <sha>)"
+        )
     try:
         raise SystemExit(main(sys.argv[1]))
     except subprocess.CalledProcessError as error:

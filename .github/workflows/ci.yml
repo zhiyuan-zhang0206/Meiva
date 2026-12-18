@@ -1,46 +1,14 @@
-# CI — dual-mode gate on GitHub-hosted runners.
-#
-# Pull requests run fast incremental checks:
-# - `classify` determines whether `frontend`, `backend`, `e2e`, and optional full-only
-#   backend lanes (`backend-serial`, `helper-signing-smoke`,
-#   `host-marks`) apply to the PR diff.
-# - `backend-static` runs incremental `ruff`, `clock_lattice_cli --only`, and `basedpyright`
-#   over `meizel impacted` closure (skipping native Postgres/Redis bootstrap unless
-#   `migrations/` or `db/schema.sql` changed).
-# - `backend-structure` runs incremental `pre-commit` structural gates and `meizel check
-#   --changed` (widening to full `meizel check` and debt diff when manifests, policy, or
-#   deletions appear).
-# - `backend-selected` runs the runtime-impact pytest subset inside the pre-baked GHCR
-#   runner container (`ghcr.io/zhiyuan-zhang0206/meiva-ci-runner`).
-# - `frontend` runs `next typegen`, `tsc --noEmit`, and `prepush_frontend.py --base`
-#   (incremental ESLint, conditional Next.js production build, and targeted Vitest).
-#
-# Every non-pull-request run executes the full repository-wide suite across all shards and
-# smoke lanes: a manual `workflow_dispatch`, the nightly `schedule` below, and `release-gate.yml`
-# before channel certification. `classify` branches on the event once — anything that is not a
-# pull request is full — so a new trigger inherits the full suite instead of adding a mode.
-# That is the boundary of the shortcut: a trigger that should NOT run everything (a
-# `merge_group` queue would run the matrix once per queued pull request) has to decide its own
-# scope before it is added, because this branch will otherwise treat it as full.
-#
-# The nightly schedule exists because `ci.yml` runs on no other main-branch event: without it,
-# a merge starts no test and a red can sit on `main` until a pull request happens to select the
-# affected paths. The completion listener records red nightly runs in a GitHub issue.
-#
-# MEIVA_DB_URL / MEIVA_REDIS_URL are pointed at unreachable sentinel ports on
-# purpose. The suite must provision its own throwaway cluster; a sentinel turns
-# "a test quietly reached a real data plane" into a connection error rather than
-# a silent pass.
-#
-# `uses:` is pinned to a commit SHA with the version in a trailing comment.
-# Every `upload-artifact` step continues on error so transient artifact-service
-# faults cannot fail a job whose tests passed.
+# PRs run diff checks and one-hop tests. The explicit high-risk paths retain the
+# broader selector and structural gates. Full runs here are scheduled or manual;
+# pushes to main run the full suite outside the PR admission gate.
 
 name: CI
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
   workflow_dispatch:
   schedule:
     # 02:00 +08 (18:00 UTC) — the nightly full run of `main`. Offset from the 04:00 consolidation
@@ -52,13 +20,7 @@ permissions:
   contents: read
 
 env:
-  # Test-selection mode for PR CI — the single revert switch for the
-  # enforcement decision (2026-09-11). enforce (default): a PR whose selector
-  # decision is SELECTED runs its selected backend subset as the backend pytest
-  # gate, and the 8-shard fan-out is skipped; every other decision keeps the
-  # full suite. shadow: no PR gates on the subset — the full fan-out gates and
-  # the subset plus its comparison report run informational beside it.
-  # See docs/conventions/engineering/test-selection.md.
+  # The broader pre-merge gate enforces the selected backend subset.
   TEST_SELECTION_MODE: "enforce"
   # uv reads UV_FROZEN=1 as --frozen: CI never rewrites uv.lock; a stale lock fails the run.
   UV_FROZEN: "1"
@@ -68,9 +30,6 @@ concurrency:
   # other event (manual dispatch) keeps the SHA in the group and never cancels:
   # a group holds one pending run and a newer one replaces it, so dispatches of
   # different commits must not share one.
-  # Residual race (a stale ci-rerun admitted just after a push cancels the new
-  # head): the cancelled run is retried by ci-rerun.yml. See
-  # docs/conventions/engineering/ci-rerun-safety.md.
   group: ${{ github.event_name == 'pull_request' && format('ci-{0}', github.ref) || format('ci-{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -78,12 +37,13 @@ jobs:
   classify:
     name: classify change
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
       contents: read
       actions: read
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
     outputs:
+      broad: ${{ steps.decide.outputs.broad }}
       frontend: ${{ steps.decide.outputs.frontend }}
       backend: ${{ steps.decide.outputs.backend }}
       durations_key: ${{ steps.durations.outputs.key }}
@@ -106,331 +66,159 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
 
-      - name: Resolve the test durations
-        id: durations
-        uses: ./.github/actions/resolve-test-durations
-
-      - name: Restore the test durations
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ steps.durations.outputs.key }}
-
-      - name: Make meizel importable
-        uses: ./.github/actions/meizel
-
-      - name: Classify changed paths
+      - name: Classify the change
         id: decide
         env:
           EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.head_ref }}
         run: |
-          if [ "$EVENT" != "pull_request" ]; then
-            echo "frontend=true" >> "$GITHUB_OUTPUT"
-            echo "backend=true"  >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT" != pull_request ]]; then
+            printf 'frontend=true\nbackend=true\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          CLASSIFY_TMP="$(mktemp -d "${TMPDIR:-/tmp}/meiva-classify.XXXXXX")"
-          export CLASSIFY_TMP
-          trap 'rm -rf "$CLASSIFY_TMP"' EXIT
-          git merge-base "$BASE_SHA" HEAD > "$CLASSIFY_TMP/base.txt"
-          git diff --name-only "$(cat "$CLASSIFY_TMP/base.txt")"...HEAD > "$CLASSIFY_TMP/changed.txt"
-          python3 -m scripts.ci.pull_requests.classify_paths "$CLASSIFY_TMP" "$HEAD_REF" >> "$GITHUB_OUTPUT"
-          cat "$GITHUB_OUTPUT"
+          base="$(git rev-parse --verify 'HEAD^1')"
+          git diff --check "$base" HEAD
+          echo "PR_BASE=$base" >> "$GITHUB_ENV"
+          git diff --name-only --no-renames -z "$base" HEAD > "$RUNNER_TEMP/changed.z"
+          python3 -m scripts.ci.pull_requests.classify_paths "$RUNNER_TEMP/changed.z" >> "$GITHUB_OUTPUT"
 
-      - name: Select runtime-impact test subset
-        id: selector
-        if: ${{ github.event_name == 'pull_request' && steps.decide.outputs.backend == 'true' }}
-        continue-on-error: true
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_REF: ${{ github.head_ref }}
-          EVENT: ${{ github.event_name }}
-        run: |
-          echo "test-selection mode=$TEST_SELECTION_MODE"
-          # Publish routing metadata first; a failure retains the full-suite net
-          # and is separately required by the backend aggregator.
-          echo "mode=$TEST_SELECTION_MODE" >> "$GITHUB_OUTPUT"
-          SELECTION_TMP="$(mktemp -d "${TMPDIR:-/tmp}/meiva-selection.XXXXXX")"
-          trap 'rm -rf "$SELECTION_TMP"' EXIT
-          git merge-base "$BASE_SHA" HEAD > "$SELECTION_TMP/base.txt"
-          git diff --name-only "$(cat "$SELECTION_TMP/base.txt")"...HEAD > "$SELECTION_TMP/changed.txt"
-          python3 scripts/ci/test_selector.py \
-            --changed-files "$SELECTION_TMP/changed.txt" \
-            --base-ref "$(cat "$SELECTION_TMP/base.txt")" \
-            --head-ref "$HEAD_REF" \
-            --event "$EVENT" \
-            --batch-body "$GITHUB_EVENT_PATH" \
-            --json | tee "$SELECTION_TMP/selector-output.json"
-          SELECTION_JSON="$SELECTION_TMP/selector-output.json" python3 - <<'PY'
-          from scripts.ci.node_gateway_scope import PATTERNS, runs_node_gateway
+      - name: Fetch broad comparison history
+        if: github.event_name == 'pull_request' && steps.decide.outputs.broad == 'true'
+        run: git fetch --no-tags --unshallow origin "$PR_BASE"
 
-          import hashlib
-          import json
-          import os
-          from pathlib import Path
-
-          selection = json.loads(Path(os.environ["SELECTION_JSON"]).read_text())
-          if selection["decision"] == "SELECTED" and runs_node_gateway(
-              backend=True, mode="enforce", decision="SELECTED", selected=selection["tests"]
-          ):
-              node_tests = {str(path) for pattern in PATTERNS for path in Path().glob(pattern)}
-              selection["tests"] = sorted(set(selection["tests"]) | node_tests)
-              selection["count"] = len(selection["tests"])
-          # meiva:note
-          # One visible line per run: a subset job that times out cannot be diagnosed
-          # without knowing what was selected and how large it was, and these values only
-          # travelled in step outputs.
-          # meiva:link scripts/ci/docs/duration-refresh.md
-          digest = hashlib.sha256(" ".join(selection["tests"]).encode()).hexdigest()[:12]
-          print(
-              f"test-selection: decision={selection['decision']} reason={selection['reason']} "
-              f"count={selection['count']} est={selection['est_seconds']:.1f} "
-              f"full={selection['full_est_seconds']:.1f} tests_sha256={digest}"
-          )
-          lines = [
-              f"decision={selection['decision']}",
-              f"count={selection['count']}",
-              f"est_seconds={selection['est_seconds']}",
-              f"full_est_seconds={selection['full_est_seconds']}",
-              f"reason={selection['reason']}",
-          ]
-          if selection["decision"] == "SELECTED":
-              # The list travels as an artifact: a job output or an env value that holds
-              # the whole suite sits at Linux's 128 KB limit for one environment string.
-              shards = selection["shards"]
-              lines.append(f"shards={shards}")
-              lines.append(f"groups={json.dumps(list(range(1, shards + 1)))}")
-              listing = Path(os.environ["RUNNER_TEMP"]) / "selected-tests" / "tests.txt"
-              listing.parent.mkdir(parents=True, exist_ok=True)
-              listing.write_text("".join(f"{test}\n" for test in selection["tests"]))
-          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-              output.write("\n".join(lines) + "\n")
-          PY
-
-      - name: Plan static shards
-        id: static_plan
-        if: ${{ steps.decide.outputs.backend == 'true' }}
-        env:
-          IS_PR_SELECTED: ${{ steps.selector.outputs.mode == 'enforce' && steps.selector.outputs.decision == 'SELECTED' }}
-        run: |
-          printf "classify_attempt=%s\nrun_id=%s\n" "$GITHUB_RUN_ATTEMPT" "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
-          if [[ "$IS_PR_SELECTED" == "true" ]]; then
-            python3 -m scripts.ci.pull_requests.test_cache plan-static \
-              --in "$RUNNER_TEMP/selected-tests/tests.txt" --github-output "$GITHUB_OUTPUT"
-          else
-            echo 'matrix={"group":[1,2,3,4,5,6,7,8]}' >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish the selected test list
-        id: selected-list
-        if: ${{ steps.selector.outputs.decision == 'SELECTED' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: selected-tests
-          path: ${{ runner.temp }}/selected-tests/
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Retry the selected test list upload
-        if: ${{ steps.selected-list.outcome == 'failure' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: selected-tests
-          path: ${{ runner.temp }}/selected-tests/
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Select optional backend lanes
-        id: lanes
-        env:
-          EVENT: ${{ github.event_name }}
-          BACKEND: ${{ steps.decide.outputs.backend }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          MODE: ${{ steps.selector.outputs.mode }}
-          DECISION: ${{ steps.selector.outputs.decision }}
-        run: |
-          if [ "$EVENT" != "pull_request" ]; then
-            {
-              echo "run_serial=true"
-              echo "run_helper_smoke=true"
-              echo "run_host_marks=true"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$BACKEND" != "true" ]; then
-            {
-              echo "run_serial=false"
-              echo "run_helper_smoke=false"
-              echo "run_host_marks=false"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          python3 - <<'PY'
-          import os
-          import subprocess
-          from pathlib import Path
-
-          out = Path(os.environ["GITHUB_OUTPUT"])
-          try:
-              base_merge = subprocess.check_output(
-                  ["git", "merge-base", os.environ["BASE_SHA"], "HEAD"], text=True
-              ).strip()
-              changed = [
-                  line
-                  for line in subprocess.check_output(
-                      ["git", "diff", "--name-only", f"{base_merge}...HEAD"], text=True
-                  ).splitlines()
-                  if line
-              ]
-              mode = os.environ.get("MODE", "")
-              decision = os.environ.get("DECISION", "")
-
-              def file_mentions(paths: list[str], needle: str) -> bool:
-                  for rel in paths:
-                      if not rel.endswith(".py"):
-                          continue
-                      candidate = Path(rel)
-                      if candidate.is_file() and needle in candidate.read_text(encoding="utf-8", errors="ignore"):
-                          return True
-                  return False
-
-              full_fanout = mode != "enforce" or decision != "SELECTED"
-              run_serial = (
-                  full_fanout
-                  or any(
-                      p in {"pyproject.toml", "conftest.py", ".github/workflows/ci.yml"}
-                      or p.startswith(".github/ci-image/")
-                      for p in changed
-                  )
-                  or file_mentions(changed, "flaky")
-              )
-              run_helper_smoke = any(
-                  p.startswith(
-                      (
-                          "services/desktop/permissions_helper/",
-                          "scripts/ci/helper_smoke/",
-                      )
-                  )
-                  or p == ".github/workflows/ci.yml"
-                  for p in changed
-              )
-              run_host_marks = (
-                  any(
-                      p.startswith("scripts/structure/platform_lane")
-                      or p
-                      in {
-                          "tests/fixtures/host_platform.py",
-                          "scripts/ci/host_marks_census.py",
-                          "scripts/lint/host_platform_marks.py",
-                          ".github/workflows/ci.yml",
-                      }
-                      for p in changed
-                  )
-                  or file_mentions(changed, "requires_host")
-              )
-          except Exception as exc:
-              print(f"::warning::Optional backend lane selector failed ({type(exc).__name__}); running all lanes")
-              run_serial = True
-              run_helper_smoke = True
-              run_host_marks = True
-
-          lines = [
-              f"run_serial={'true' if run_serial else 'false'}",
-              f"run_helper_smoke={'true' if run_helper_smoke else 'false'}",
-              f"run_host_marks={'true' if run_host_marks else 'false'}",
-          ]
-          for line in lines:
-              print(f"optional-lane: {line}")
-          with out.open("a", encoding="utf-8") as handle:
-              handle.write("\n".join(lines) + "\n")
-          PY
-
-      - name: Decide whether the Node gateway tests run
-        id: node_gateway
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          BACKEND: ${{ steps.decide.outputs.backend }}
-          MODE: ${{ steps.selector.outputs.mode }}
-          DECISION: ${{ steps.selector.outputs.decision }}
-        run: |
-          python3 scripts/ci/node_gateway_scope.py \
-            --backend "$BACKEND" \
-            --mode "$MODE" \
-            --decision "$DECISION" \
-            --tests-file "$RUNNER_TEMP/selected-tests/tests.txt" | tee -a "$GITHUB_OUTPUT"
-
-
-  repo-language:
-    name: repo language (no raw CJK)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Make meizel importable
+      - name: Install the lightweight content checker
+        if: github.event_name == 'pull_request' && steps.decide.outputs.broad != 'true' && steps.decide.outputs.fast_python != 'true' && steps.decide.outputs.skills != 'true'
         uses: ./.github/actions/meizel
 
-      - name: Scan for raw CJK (locale copy trees exempt)
-        run: python3 scripts/content_lint/lint_no_cjk.py
-
-      - name: Scan for tailnet IP literals (CIDR range notation exempt)
-        run: python3 scripts/content_lint/lint_no_tailnet.py
-
-      - name: Scan for MetaHarness domain owner identifiers
-        run: python3 scripts/content_lint/lint_no_domain_owner.py
-
-      - name: Judge environment variables by their value, not their presence
-        run: python3 -m scripts.rules.state.env_presence_cli
-
-      - name: Check canonical Python lock sources (stdlib only)
-        run: python3 scripts/lint/locks/python_lock.py
-
-      - name: Check canonical pnpm lock sources (stdlib only)
-        run: python3 scripts/lint/locks/package_lock.py
-
-  doc-lints:
-    name: doc lints (pre-commit family)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install uv
+      - name: Install uv for content checks
+        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true' || steps.decide.outputs.fast_python == 'true' || steps.decide.outputs.skills == 'true'
         uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
-          version: 0.13.1
+          version: '0.13.1'
           enable-cache: true
 
-      - name: Install Python deps
+      - name: Install the check environment
+        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true' || steps.decide.outputs.fast_python == 'true' || steps.decide.outputs.skills == 'true'
         uses: ./.github/actions/uv-sync
 
-      - name: Run the doc-lint family (--all-files)
+      - name: Check changed content
+        if: github.event_name == 'pull_request'
         run: |
-          status=0
-          for hook in check-doc-references lint-skill-descriptions; do
-            uv run pre-commit run --hook-stage manual --all-files "$hook" || status=1
+          mapfile -d '' -t paths < "$RUNNER_TEMP/changed.z"
+          python=python3
+          [[ -x .venv/bin/python ]] && python=.venv/bin/python
+          present=()
+          docs=()
+          skills=false
+          for path in "${paths[@]}"; do
+            [[ -f "$path" ]] || continue
+            present+=("./$path")
+            [[ "$path" == *.md ]] && docs+=("./$path")
+            [[ "$path" == */SKILL.md ]] && skills=true
           done
-          exit $status
+          if (( ${#present[@]} )); then
+            "$python" scripts/content_lint/lint_no_cjk.py "${present[@]}"
+            "$python" scripts/content_lint/lint_no_tailnet.py "${present[@]}"
+            "$python" scripts/content_lint/lint_no_domain_owner.py "${present[@]}"
+            "$python" -m scripts.rules.state.env_presence_cli "${present[@]}"
+          fi
+          if (( ${#docs[@]} )); then
+            "$python" scripts/content_lint/check_doc_references.py "${docs[@]}"
+          fi
+          if [[ "$skills" == true ]]; then
+            "$python" -m scripts.content_lint.lint_skill_descriptions
+          fi
+          if [[ "$LINT_CODE" == true ]]; then
+            LINT_STRUCTURE_BASELINE_BASE="$PR_BASE" "$python" scripts/lint/ratchets/vocabulary.py
+          fi
+        env:
+          LINT_CODE: ${{ steps.decide.outputs.fast_python == 'true' || steps.decide.outputs.broad == 'true' }}
 
-  secret-scan:
-    name: secret scan (Gitleaks)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run changed-file Python and structure checks
+        if: steps.decide.outputs.fast_python == 'true'
+        env:
+          LINT_STRUCTURE_BASELINE_BASE: ${{ env.PR_BASE }}
+        run: |
+          mapfile -d '' -t paths < "$RUNNER_TEMP/changed.z"
+          present=()
+          locality=()
+          python=()
+          for path in "${paths[@]}"; do
+            [[ -f "$path" ]] || continue
+            present+=("./$path")
+            case "$path" in
+              *.py|*.pyi) python+=("$path");;
+            esac
+            case "$path" in
+              *.py|*.sh|*.toml|*.yaml|*.yml) locality+=("./$path");;
+            esac
+          done
+          if (( ${#present[@]} )); then
+            uv run --no-sync python scripts/lint/code_structure.py --only "${present[@]}"
+          fi
+          if (( ${#locality[@]} )); then
+            uv run --no-sync python -m meizel check --changed "${locality[@]}"
+          fi
+          if (( ${#python[@]} )); then
+            uv run --no-sync ruff check -- "${python[@]}"
+            uv run --no-sync ruff format --check -- "${python[@]}"
+            uv run --no-sync python -m scripts.rules.owners.clock_lattice_cli --only "${python[@]}"
+            printf '%s\n' "${python[@]}" > "$RUNNER_TEMP/changed-python.txt"
+            uv run --no-sync python scripts/ci/pull_requests/pyright_scope.py "$RUNNER_TEMP/changed-python.txt" > "$RUNNER_TEMP/pyright.txt"
+            mapfile -t targets < "$RUNNER_TEMP/pyright.txt"
+            if (( ${#targets[@]} )); then
+              uv run --no-sync basedpyright --threads 2 "${targets[@]/#/./}"
+            fi
+          fi
+
+      - name: Run one-hop Python tests
+        if: steps.decide.outputs.fast_python == 'true'
+        env:
+          MEIVA_PG_THROWAWAY_BASE: ${{ runner.temp }}/meiva-selected-pg
+        run: |
+          git ls-files -z > "$RUNNER_TEMP/tracked.z"
+          uv run --no-sync python -m scripts.ci.pull_requests.classify_paths \
+            "$RUNNER_TEMP/changed.z" "$RUNNER_TEMP/tracked.z" "$RUNNER_TEMP"
+          if [[ ! -s "$RUNNER_TEMP/static.z" && ! -s "$RUNNER_TEMP/native.z" ]]; then
+            echo "No one-hop Python tests selected."
+            exit 0
+          fi
+          mkdir -p "$MEIVA_PG_THROWAWAY_BASE"
+          for lane in static native; do
+            listing="$RUNNER_TEMP/$lane.z"
+            [[ -s "$listing" ]] || continue
+            mapfile -d '' -t targets < "$listing"
+            printf 'Selected %s %s Python test files\n' "${#targets[@]}" "$lane"
+            uv run --no-sync pytest -q -n 4 --dist=loadfile --test-environment="$lane" \
+              --junit-xml="tmp/junit-pr-$lane.xml" -- "${targets[@]}"
+          done
+
+      - name: Upload one-hop Python test results
+        if: ${{ !cancelled() && steps.decide.outputs.fast_python == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-pr-python
+          path: tmp/junit-pr-*.xml
+          if-no-files-found: ignore
+
+      - name: Cache the pinned Gitleaks binary
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gitleaks-bin/v8.30.1/gitleaks
+          key: gitleaks-v8.30.1-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install Gitleaks
         run: |
-          export GOBIN="$RUNNER_TEMP/gitleaks-bin"
-          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          export GOBIN="$RUNNER_TEMP/gitleaks-bin/v8.30.1"
+          if [[ ! -x "$GOBIN/gitleaks" ]]; then
+            archive="$RUNNER_TEMP/gitleaks.tar.gz"
+            curl -fsSL --retry 2 -o "$archive" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+            printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" | sha256sum -c -
+            mkdir -p "$GOBIN"
+            tar -xzf "$archive" -C "$GOBIN" gitleaks
+          fi
           echo "$GOBIN" >> "$GITHUB_PATH"
 
       - name: Scan the commits this change adds
@@ -539,12 +327,11 @@ jobs:
               fi
               return 0
             }
-            if [ -n "$BASE_SHA" ]; then
-              git fetch --no-tags --depth=64 origin "$(git rev-parse HEAD)" "$BASE_SHA"
-            else
-              git fetch --no-tags --depth=64 origin "$(git rev-parse HEAD)"
-            fi
             base="$(resolve_pr_base)"
+            if ! range_is_complete "$base"; then
+              git fetch --no-tags --depth=64 origin "$(git rev-parse HEAD)" "$BASE_SHA"
+              base="$(resolve_pr_base)"
+            fi
             if ! range_is_complete "$base"; then
               if [ -n "$BASE_SHA" ] && [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
                 git fetch --no-tags --unshallow origin "$BASE_SHA"
@@ -588,12 +375,277 @@ jobs:
             echo "merge-base equals HEAD; scanning bounded recent window (-n 50)"
             run_gitleaks --config .gitleaks.toml --log-opts="-n 50"
           fi
+      - name: Resolve the test durations
+        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true'
+        id: durations
+        uses: ./.github/actions/resolve-test-durations
+
+      - name: Restore the test durations
+        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true'
+        uses: ./.github/actions/restore-test-durations
+        with:
+          key: ${{ steps.durations.outputs.key }}
+
+      - name: Scan for raw CJK (locale copy trees exempt)
+        if: github.event_name != 'pull_request'
+        run: uv run --no-sync python scripts/content_lint/lint_no_cjk.py
+
+      - name: Scan for tailnet IP literals (CIDR range notation exempt)
+        if: github.event_name != 'pull_request'
+        run: uv run --no-sync python scripts/content_lint/lint_no_tailnet.py
+
+      - name: Scan for MetaHarness domain owner identifiers
+        if: github.event_name != 'pull_request'
+        run: uv run --no-sync python scripts/content_lint/lint_no_domain_owner.py
+
+      - name: Judge environment variables by their value, not their presence
+        if: github.event_name != 'pull_request'
+        run: uv run --no-sync python -m scripts.rules.state.env_presence_cli
+
+      - name: Check canonical Python lock sources (stdlib only)
+        if: github.event_name != 'pull_request'
+        run: uv run --no-sync python scripts/lint/locks/python_lock.py
+
+      - name: Check canonical pnpm lock sources (stdlib only)
+        if: github.event_name != 'pull_request'
+        run: uv run --no-sync python scripts/lint/locks/package_lock.py
+      - name: Check the full documentation tree
+        if: github.event_name != 'pull_request'
+        run: |
+          uv run python scripts/content_lint/check_doc_references.py
+          uv run python -m scripts.content_lint.lint_skill_descriptions
+
+      - name: Select runtime-impact test subset
+        id: selector
+        if: ${{ github.event_name == 'pull_request' && steps.decide.outputs.backend == 'true' }}
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_REF: ${{ github.head_ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          echo "test-selection mode=$TEST_SELECTION_MODE"
+          # Publish routing metadata first; a failure retains the full-suite net
+          # and is separately required by the backend aggregator.
+          echo "mode=$TEST_SELECTION_MODE" >> "$GITHUB_OUTPUT"
+          SELECTION_TMP="$(mktemp -d "${TMPDIR:-/tmp}/meiva-selection.XXXXXX")"
+          trap 'rm -rf "$SELECTION_TMP"' EXIT
+          git merge-base "$BASE_SHA" HEAD > "$SELECTION_TMP/base.txt"
+          git diff --name-only --no-renames "$(cat "$SELECTION_TMP/base.txt")"...HEAD > "$SELECTION_TMP/changed.txt"
+          uv run --no-sync python scripts/ci/test_selector.py \
+            --changed-files "$SELECTION_TMP/changed.txt" \
+            --base-ref "$(cat "$SELECTION_TMP/base.txt")" \
+            --head-ref "$HEAD_REF" \
+            --event "$EVENT" \
+            --batch-body "$GITHUB_EVENT_PATH" \
+            --json | tee "$SELECTION_TMP/selector-output.json"
+          SELECTION_JSON="$SELECTION_TMP/selector-output.json" python3 - <<'PY'
+          from scripts.ci.node_gateway_scope import PATTERNS, runs_node_gateway
+
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          selection = json.loads(Path(os.environ["SELECTION_JSON"]).read_text())
+          if selection["decision"] == "SELECTED" and runs_node_gateway(
+              backend=True, mode="enforce", decision="SELECTED", selected=selection["tests"]
+          ):
+              node_tests = {str(path) for pattern in PATTERNS for path in Path().glob(pattern)}
+              selection["tests"] = sorted(set(selection["tests"]) | node_tests)
+              selection["count"] = len(selection["tests"])
+          # meiva:note
+          # One visible line per run: a subset job that times out cannot be diagnosed
+          # without knowing what was selected and how large it was, and these values only
+          # travelled in step outputs.
+          # meiva:link scripts/ci/docs/duration-refresh.md
+          digest = hashlib.sha256(" ".join(selection["tests"]).encode()).hexdigest()[:12]
+          print(
+              f"test-selection: decision={selection['decision']} reason={selection['reason']} "
+              f"count={selection['count']} est={selection['est_seconds']:.1f} "
+              f"full={selection['full_est_seconds']:.1f} tests_sha256={digest}"
+          )
+          lines = [
+              f"decision={selection['decision']}",
+              f"count={selection['count']}",
+              f"est_seconds={selection['est_seconds']}",
+              f"full_est_seconds={selection['full_est_seconds']}",
+              f"reason={selection['reason']}",
+          ]
+          if selection["decision"] == "SELECTED":
+              # The list travels as an artifact: a job output or an env value that holds
+              # the whole suite sits at Linux's 128 KB limit for one environment string.
+              shards = selection["shards"]
+              lines.append(f"shards={shards}")
+              lines.append(f"groups={json.dumps(list(range(1, shards + 1)))}")
+              listing = Path(os.environ["RUNNER_TEMP"]) / "selected-tests" / "tests.txt"
+              listing.parent.mkdir(parents=True, exist_ok=True)
+              listing.write_text("".join(f"{test}\n" for test in selection["tests"]))
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+              output.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Plan static shards
+        id: static_plan
+        if: ${{ steps.decide.outputs.backend == 'true' }}
+        env:
+          IS_PR_SELECTED: ${{ steps.selector.outputs.mode == 'enforce' && steps.selector.outputs.decision == 'SELECTED' }}
+        run: |
+          printf "classify_attempt=%s\nrun_id=%s\n" "$GITHUB_RUN_ATTEMPT" "$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+          if [[ "$IS_PR_SELECTED" == "true" ]]; then
+            uv run --no-sync python -m scripts.ci.pull_requests.test_cache plan-static \
+              --in "$RUNNER_TEMP/selected-tests/tests.txt" --github-output "$GITHUB_OUTPUT"
+          else
+            echo 'matrix={"group":[1,2,3,4,5,6,7,8]}' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish the selected test list
+        id: selected-list
+        if: ${{ steps.selector.outputs.decision == 'SELECTED' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selected-tests
+          path: ${{ runner.temp }}/selected-tests/
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Retry the selected test list upload
+        if: ${{ steps.selected-list.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selected-tests
+          path: ${{ runner.temp }}/selected-tests/
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Select optional backend lanes
+        id: lanes
+        if: github.event_name != 'pull_request' || steps.decide.outputs.broad == 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          BACKEND: ${{ steps.decide.outputs.backend }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MODE: ${{ steps.selector.outputs.mode }}
+          DECISION: ${{ steps.selector.outputs.decision }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then
+            {
+              echo "run_serial=true"
+              echo "run_helper_smoke=true"
+              echo "run_host_marks=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$BACKEND" != "true" ]; then
+            {
+              echo "run_serial=false"
+              echo "run_helper_smoke=false"
+              echo "run_host_marks=false"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          out = Path(os.environ["GITHUB_OUTPUT"])
+          try:
+              base_merge = subprocess.check_output(
+                  ["git", "merge-base", os.environ["BASE_SHA"], "HEAD"], text=True
+              ).strip()
+              changed = [
+                  line
+                  for line in subprocess.check_output(
+                      ["git", "diff", "--name-only", f"{base_merge}...HEAD"], text=True
+                  ).splitlines()
+                  if line
+              ]
+              mode = os.environ.get("MODE", "")
+              decision = os.environ.get("DECISION", "")
+
+              def file_mentions(paths: list[str], needle: str) -> bool:
+                  for rel in paths:
+                      if not rel.endswith(".py"):
+                          continue
+                      candidate = Path(rel)
+                      if candidate.is_file() and needle in candidate.read_text(encoding="utf-8", errors="ignore"):
+                          return True
+                  return False
+
+              full_fanout = mode != "enforce" or decision != "SELECTED"
+              run_serial = (
+                  full_fanout
+                  or any(
+                      p in {"pyproject.toml", "conftest.py", ".github/workflows/ci.yml"}
+                      or p.startswith(".github/ci-image/")
+                      for p in changed
+                  )
+                  or file_mentions(changed, "flaky")
+              )
+              run_helper_smoke = any(
+                  p.startswith(
+                      (
+                          "services/desktop/permissions_helper/",
+                          "scripts/ci/helper_smoke/",
+                      )
+                  )
+                  or p == ".github/workflows/ci.yml"
+                  for p in changed
+              )
+              run_host_marks = (
+                  any(
+                      p.startswith("scripts/structure/platform_lane")
+                      or p
+                      in {
+                          "tests/fixtures/host_platform.py",
+                          "scripts/ci/host_marks_census.py",
+                          "scripts/lint/host_platform_marks.py",
+                          ".github/workflows/ci.yml",
+                      }
+                      for p in changed
+                  )
+                  or file_mentions(changed, "requires_host")
+              )
+          except Exception as exc:
+              print(f"::warning::Optional backend lane selector failed ({type(exc).__name__}); running all lanes")
+              run_serial = True
+              run_helper_smoke = True
+              run_host_marks = True
+
+          lines = [
+              f"run_serial={'true' if run_serial else 'false'}",
+              f"run_helper_smoke={'true' if run_helper_smoke else 'false'}",
+              f"run_host_marks={'true' if run_host_marks else 'false'}",
+          ]
+          for line in lines:
+              print(f"optional-lane: {line}")
+          with out.open("a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
+
+      - name: Decide whether the Node gateway tests run
+        id: node_gateway
+        if: ${{ github.event_name == 'pull_request' && steps.decide.outputs.broad == 'true' }}
+        env:
+          BACKEND: ${{ steps.decide.outputs.backend }}
+          MODE: ${{ steps.selector.outputs.mode }}
+          DECISION: ${{ steps.selector.outputs.decision }}
+        run: |
+          python3 scripts/ci/node_gateway_scope.py \
+            --backend "$BACKEND" \
+            --mode "$MODE" \
+            --decision "$DECISION" \
+            --tests-file "$RUNNER_TEMP/selected-tests/tests.txt" | tee -a "$GITHUB_OUTPUT"
+
 
   dependency-audit:
     name: dependency audit (informational)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1118,7 +1170,7 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         env:
-          SKIP: ruff,ruff-format,pyright,meizel-check-changed,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-tests-location-full,check-committed-merge-conflict
+          SKIP: lint-vocabulary,check-doc-references,lint-skill-descriptions,ruff,ruff-format,pyright,meizel-check-changed,lint-clock-lattice,frontend-tsc,frontend-eslint,frontend-vitest,check-git-hooks-install,types-codegen-fresh,constants-codegen-fresh,config-lite-table-fresh,prepush-branch-checks,meizel-check-full,frontend-eslint-full,lint-prepush-branch-diff,lint-tests-location-full,check-committed-merge-conflict
         run: |
           path_file="$(mktemp)"
           trap 'rm -f "$path_file"' EXIT
@@ -1383,27 +1435,6 @@ jobs:
             -o faulthandler_timeout=300 \
             2>&1 | tee tmp/flake-attempt1-shard-${{ matrix.group }}.log
           status=$?
-          # Invalid configuration, collection and worker validation fail closed.
-          case "$status" in 2|3|4) exit "$status" ;; esac
-          if [ '${{ matrix.group }}' = 8 ]; then
-            exit "$status"
-          fi
-          if [ "$status" -ne 0 ]; then
-            echo "::warning title=backend shard ${{ matrix.group }} attempt-1 failure::pytest exit $status, retried once"
-            echo "FLAKE-RETRY group=${{ matrix.group }} attempt=1 exit=$status"
-            echo "retried=true" >> "$GITHUB_OUTPUT"
-            rm -f "$COVERAGE_FILE"
-            uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
-              -p scripts.ci.file_shard_shadow --file-shard-execute \
-              --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
-              --file-shard-report=tmp/file-shards/collection-a2.json \
-              --file-shard-runtime-report=tmp/file-shards/runtime-a2.json \
-              --cov=agent --cov=meiva --cov=cli --cov=base --cov=ui \
-              --cov=ops --cov=services --cov=meiva_builtins \
-              --junit-xml=tmp/junit-backend-shard-${{ matrix.group }}-a2.xml -o junit_family=xunit1 \
-              -o faulthandler_timeout=300
-            status=$?
-          fi
           exit "$status"
 
       - name: Report executed test counts
@@ -1441,15 +1472,6 @@ jobs:
             tmp/junit-backend-shard-${{ matrix.group }}-a*.xml
             tmp/file-shards/
           if-no-files-found: warn
-
-      - name: Upload flake telemetry (attempt-1 failure)
-        if: ${{ always() && (steps.pytest-shard.outputs.retried == 'true' || matrix.group == 8) }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: flake-attempt1-shard-${{ matrix.group }}
-          path: tmp/flake-attempt1-shard-${{ matrix.group }}.log
-          if-no-files-found: error
 
       - name: Upload coverage data
         id: coverage-upload
@@ -1778,7 +1800,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     needs: [classify]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_helper_smoke == 'true' }}
+    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_helper_smoke == 'true' }}
     env:
       MEIVA_DB_URL: ""
       MEIVA_REDIS_URL: ""
@@ -1816,7 +1838,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 25
     needs: [classify]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_host_marks == 'true' }}
+    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.run_host_marks == 'true' }}
     env:
       MEIVA_DB_URL: ""
       MEIVA_REDIS_URL: ""
@@ -1859,7 +1881,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: [classify, backend-static, backend-static-tests, backend-structure, backend-shard, backend-selected, backend-serial, helper-signing-smoke, host-marks]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.broad == 'true') }}
     env:
       COVERAGE_DATA_GROUPS: "1 2 3 4 5 6 7 8 serial static-1 static-2 static-3 static-4 static-5 static-6 static-7 static-8"
     steps:
@@ -1889,6 +1911,12 @@ jobs:
               exit 0
             fi
             check backend-static "${{ needs.backend-static.result }}"
+            check backend-structure "${{ needs.backend-structure.result }}"
+            check_lane helper-signing-smoke "${{ needs.helper-signing-smoke.result }}" "${{ needs.classify.outputs.run_helper_smoke }}"
+            check_lane host-marks "${{ needs.host-marks.result }}" "${{ needs.classify.outputs.run_host_marks }}"
+            case "${{ needs.classify.outputs.selector }}" in
+              failure|cancelled) fail "test selector: ${{ needs.classify.outputs.selector }}";;
+            esac
             if [ "$TEST_SELECTION_MODE" = "enforce" ] && [ "$DECISION" = "SELECTED" ]; then
               check backend-selected "${{ needs.backend-selected.result }}"
               check backend-static-tests "${{ needs.backend-static-tests.result }}"
@@ -2110,104 +2138,6 @@ jobs:
           path: test-count-baseline.json
           if-no-files-found: ignore
 
-  test-selection-shadow-report:
-    name: test selection shadow report
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    continue-on-error: true
-    needs: [classify, backend, backend-shard, backend-selected]
-    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && needs.classify.outputs.mode != 'enforce' }}
-    steps:
-      - name: Compare full and selected subset outcomes
-        continue-on-error: false
-        shell: bash
-        env:
-          FULL_BACKEND_RESULT: ${{ needs.backend.result }}
-          FULL_PYTEST_RESULT: ${{ needs.backend-shard.result }}
-          SUBSET_RESULT: ${{ needs.backend-selected.result }}
-          DECISION: ${{ needs.classify.outputs.decision }}
-          REASON: ${{ needs.classify.outputs.reason }}
-          EST_SECONDS: ${{ needs.classify.outputs.est_seconds }}
-          FULL_EST_SECONDS: ${{ needs.classify.outputs.full_est_seconds }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set +e
-          mkdir -p tmp
-          case "$SUBSET_RESULT" in
-            success) SUBSET_STATUS=0 ;;
-            failure) SUBSET_STATUS=1 ;;
-            *) SUBSET_STATUS="" ;;
-          esac
-          export SUBSET_STATUS
-          false_green=0
-          if [ "$DECISION" != "SELECTED" ]; then
-            echo "no comparison this run (decision=$DECISION)"
-          elif [ -z "$SUBSET_STATUS" ] || [ "$SUBSET_STATUS" = "5" ]; then
-            echo "no comparison this run (selected subset did not complete)"
-          elif [ "$FULL_PYTEST_RESULT" != "success" ] && [ "$FULL_PYTEST_RESULT" != "failure" ]; then
-            echo "no comparison this run (full non-flaky pytest=$FULL_PYTEST_RESULT)"
-          elif [ "$SUBSET_STATUS" = "0" ] && [ "$FULL_PYTEST_RESULT" = "success" ]; then
-            echo "consistent (green/green)"
-          elif [ "$SUBSET_STATUS" = "0" ] && [ "$FULL_PYTEST_RESULT" = "failure" ]; then
-            echo "::error::FALSE GREEN: selected subset passed but full non-flaky pytest failed."
-            false_green=1
-          elif [ "$FULL_PYTEST_RESULT" = "success" ]; then
-            echo "subset false-negative"
-          else
-            echo "both red (subset != full is indicative)"
-          fi
-          export FALSE_GREEN="$false_green"
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          def optional_float(name: str) -> float | None:
-              value = os.environ[name]
-              return float(value) if value else None
-
-          def optional_int(name: str) -> int | None:
-              value = os.environ[name]
-              return int(value) if value else None
-
-          report = {
-              "pr_number": optional_int("PR_NUMBER"),
-              "head_sha": os.environ["HEAD_SHA"],
-              "decision": os.environ["DECISION"],
-              "reason": os.environ["REASON"],
-              "est_seconds": optional_float("EST_SECONDS"),
-              "full_est_seconds": optional_float("FULL_EST_SECONDS"),
-              "subset_status": optional_int("SUBSET_STATUS"),
-              "full_backend_result": os.environ["FULL_BACKEND_RESULT"],
-              "full_pytest_result": os.environ["FULL_PYTEST_RESULT"],
-              "false_green": os.environ["FALSE_GREEN"] == "1",
-              "subset_log": "test-selection-subset-log-*",
-          }
-          Path("tmp/test-selection-shadow-report.json").write_text(
-              json.dumps(report, sort_keys=True) + "\n"
-          )
-          PY
-          echo "test-selection shadow: decision=$DECISION backend=$FULL_BACKEND_RESULT pytest=$FULL_PYTEST_RESULT subset=$SUBSET_STATUS false_green=$false_green"
-          exit 0
-
-      - name: Upload shadow comparison report
-        if: ${{ always() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-selection-shadow-report
-          path: tmp/test-selection-shadow-report.json
-          if-no-files-found: ignore
-
-  # Static test result cache with strict dual-prefix isolation:
-  # - `test-pass-main-*` is written ONLY by `refs/heads/main` (`cache-warm.yml` incremental seeding
-  #   and nightly/`workflow_dispatch` fresh baseline in `ci.yml`).
-  # - `test-pass-pr-<pr>-*` is written ONLY by pull requests, scoped by GitHub Actions to that PR's
-  #   ref, and carries forward only that PR's own passes (never `main`'s).
-  # The report computes and validates potential hits after the static jobs execute.
-  # Keeping closure computation there lets all static jobs start after classify.
-  # See docs/conventions/engineering/test-selection.md.
   test-cache-report:
     name: test cache report
     runs-on: ubuntu-24.04
@@ -2220,7 +2150,7 @@ jobs:
     timeout-minutes: 10
     continue-on-error: true
     needs: [classify, backend-static-tests]
-    if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' && (needs.backend-static-tests.result == 'success' || needs.backend-static-tests.result == 'failure') }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.classify.outputs.backend == 'true' && (needs.backend-static-tests.result == 'success' || needs.backend-static-tests.result == 'failure') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         continue-on-error: true
@@ -2479,7 +2409,12 @@ jobs:
 
       - name: Incremental frontend lint, conditional build, and targeted vitest
         if: ${{ github.event_name == 'pull_request' }}
-        run: python3 scripts/provision/prepush_frontend.py --base "$FRONTEND_BASE"
+        env:
+          BROAD: ${{ needs.classify.outputs.broad }}
+        run: |
+          scope=--one-hop
+          [[ "$BROAD" == true ]] && scope=--base
+          python3 scripts/provision/prepush_frontend.py "$scope" "$FRONTEND_BASE"
 
       - name: Production build
         if: ${{ github.event_name != 'pull_request' }}
@@ -2574,7 +2509,7 @@ jobs:
       - uses: ./.github/actions/uv-sync
       - name: Exercise the Node gateway with its host process fixtures
         id: pytest-node
-        run: .venv/bin/python -m pytest -q tests/integration/browser_http/test_node*.py services/agent_runner/browser_http/tests/test_node*.py -p no:tests.fixtures.clock_shift --junit-xml=tmp/junit-node-gateway.xml
+        run: .venv/bin/python -m pytest -q -n 4 --dist=loadfile tests/integration/browser_http/test_node*.py services/agent_runner/browser_http/tests/test_node*.py -p no:tests.fixtures.clock_shift --junit-xml=tmp/junit-node-gateway.xml
       - name: Verify Node gateway test execution
         if: ${{ !cancelled() }}
         uses: ./.github/actions/require-test-gate
@@ -2583,48 +2518,19 @@ jobs:
           junit-patterns: '["tmp/junit-node-gateway.xml"]'
       - name: Upload Node gateway test results
         if: ${{ !cancelled() }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results-node-gateway
           path: tmp/junit-node-gateway.xml
 
-# meiva:note
-# `frontend (eslint + tsc + vitest)` and `Node gateway and browser tests` are path-filtered: on a pull
-# request that touches neither side they report SKIPPED, and a required status check that a pull
-# request never reports on blocks it forever. These two gates are the always-reporting face of those
-# suites: on a draft pull request they skip alongside `classify` until `ready_for_review`; on every
-# non-draft pull request (and non-PR run) they run unconditionally, pass when the suite succeeded or
-# was skipped, and fail when it failed, classification failed, or the workflow was cancelled.
-# `frontend gate` and `e2e gate` are the names to require.
-# meiva:note
-# The `classify` clause is what keeps the gates fail-closed: if classification itself did not
-# succeed, every suite below is skipped and a gate that only looked at its own dependency would
-# report green while nothing ran.
-  frontend-gate:
-    name: frontend gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    needs: [classify, frontend]
-    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
-    steps:
-      - name: Report the frontend suite outcome
-        env:
-          CLASSIFY: ${{ needs.classify.result }}
-          SUITE: ${{ needs.frontend.result }}
-        run: |
-          echo "classify: $CLASSIFY; frontend: $SUITE"
-          [ "$CLASSIFY" = "success" ] || exit 1
-          case "$SUITE" in
-            success|skipped) exit 0 ;;
-            *) exit 1 ;;
-          esac
 
   e2e-gate:
     name: e2e gate
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     needs: [classify, e2e, backend-static-tests]
-    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
+    if: ${{ always() && (github.event_name != 'pull_request' || needs.classify.outputs.broad == 'true') }}
     permissions: {}
     steps:
       - name: Report the end-to-end suite outcome
@@ -2643,3 +2549,34 @@ jobs:
             success|skipped) exit 0 ;;
             *) exit 1 ;;
           esac
+
+
+  pr-result:
+    name: PR CI result
+    needs: [classify, backend, frontend, e2e-gate]
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every applicable check
+        env:
+          CLASSIFY: ${{ needs.classify.result }}
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          EXPECT_FRONTEND: ${{ needs.classify.outputs.frontend }}
+          E2E: ${{ needs.e2e-gate.result }}
+          BROAD: ${{ needs.classify.outputs.broad }}
+        run: |
+          echo "Linux checks: $CLASSIFY; backend: $BACKEND; frontend: $FRONTEND; e2e gate: $E2E"
+          [[ "$CLASSIFY" == success ]] || exit 1
+          if [[ "$EXPECT_FRONTEND" == true ]]; then
+            [[ "$FRONTEND" == success ]] || exit 1
+          else
+            [[ "$FRONTEND" == skipped ]] || exit 1
+          fi
+          if [[ "$BROAD" == true ]]; then
+            [[ "$BACKEND" == success && "$E2E" == success ]] || exit 1
+          else
+            [[ "$BACKEND" == skipped && "$E2E" == skipped ]] || exit 1
+          fi

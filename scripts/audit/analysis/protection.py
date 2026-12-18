@@ -21,33 +21,8 @@ __all__ = [
     "mapping",
 ]
 
-# meiva:note
-# The GitHub branch-protection admission gate on `main`: the backend suite aggregators, the
-# lint/scan family, the two content gates and the always-reporting frontend/e2e gates. These are
-# the checks that reported on all 40 merged pull requests measured and whose names
-# carry no matrix index; the live setting carries exactly this set. Post-merge full-suite
-# certification still runs asynchronously via `.github/workflows/release-gate.yml`.
-# meiva:note
-# `frontend (eslint + tsc + vitest)` and `e2e (Playwright happy path)` stay out on purpose, not by
-# omission: they reported SKIPPED on 37 and 31 of those 40 pull requests, and a required check
-# that never reports blocks every unrelated pull request. What is required instead is their
-# always-reporting face, `frontend gate` and `e2e gate`: each runs on every pull request, passes
-# when its suite passed or was skipped, and fails when it failed or classification did not
-# succeed. Measured on #8167, which touches neither suite: both SKIPPED, both gates SUCCESS.
-_ADMISSION_CHECKS = frozenset(
-    {
-        "GitGuardian Security Checks",
-        "backend (pytest + pyright)",
-        "backend static (ruff + pyright + migration smoke)",
-        "backend structure (pre-commit lint + codegen freshness)",
-        "classify change",
-        "doc lints (pre-commit family)",
-        "e2e gate",
-        "frontend gate",
-        "repo language (no raw CJK)",
-        "secret scan (Gitleaks)",
-    }
-)
+# The CI aggregate requires each applicable lane to succeed on the PR head.
+_ADMISSION_CHECKS = frozenset({"GitGuardian Security Checks", "PR CI result"})
 # meiva:note
 # Required checks whose verdict comes from a GitHub App rather than a job in `ci.yml`: the name never
 # appears among that workflow's jobs, so a contract test that maps every required check to a job would

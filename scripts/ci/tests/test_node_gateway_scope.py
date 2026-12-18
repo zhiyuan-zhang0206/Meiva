@@ -105,5 +105,6 @@ def test_the_job_runs_on_a_pull_request_exactly_when_classification_says_so() ->
     assert outputs["node_gateway"] == "${{ steps.node_gateway.outputs.run }}"
     steps = {step.get("id"): step for step in _WORKFLOW["jobs"]["classify"]["steps"]}
     decide = steps["node_gateway"]
-    assert decide["if"] == "${{ github.event_name == 'pull_request' }}"
+    assert "github.event_name == 'pull_request'" in decide["if"]
+    assert "steps.decide.outputs.broad == 'true'" in decide["if"]
     assert "scripts/ci/node_gateway_scope.py" in decide["run"]
