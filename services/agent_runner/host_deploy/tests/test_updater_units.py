@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import plistlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
+
+import pytest
 
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from services.agent_runner.host_deploy.contracts import (
@@ -10,7 +14,7 @@ from services.agent_runner.host_deploy.contracts import (
     HostLayout,
     deploy_decision_path,
 )
-from services.agent_runner.host_deploy.fs_ops import atomic_symlink
+from services.agent_runner.host_deploy.fs_ops import atomic_symlink, read_deploy_status
 from services.agent_runner.host_deploy.node_deploy import host_plist_path
 from services.agent_runner.host_deploy.plist import deploy_plist_label
 from services.agent_runner.host_deploy.updater import run_transient_update
@@ -18,6 +22,8 @@ from services.agent_runner.host_deploy.updater import run_transient_update
 _NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
 _OLD, _NEW = "1" * 40, "2" * 40
 _HOST = "io.meiva.host.mini"
+_BRIDGES = ("io.meiva.bridge.antigravity.18", "io.meiva.bridge.antigravity.27")
+_BridgeStartup = Literal["running", "old-release", "old-pid", "import-error", "app-exit"]
 _ENTRY_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
 
 
@@ -36,9 +42,17 @@ def _release(layout: HostLayout, release_id: str, commit: str) -> Path:
 class _Launchd:
     """A fake launchctl: one running pid per label; bootout stops it, bootstrap starts it."""
 
-    def __init__(self) -> None:
+    def __init__(self, layout: HostLayout, bridge_startup: _BridgeStartup | None) -> None:
+        self.layout = layout
+        self.bridge_startup = bridge_startup
         self.calls: list[list[str]] = []
         self.pids: dict[str, int | None] = {f"gui/501/{_HOST}": 100}
+        self.bridge_releases: dict[int, Path] = {}
+        self.initial_bridge_pids = {
+            f"gui/501/{label}": index for index, label in enumerate(_BRIDGES, start=101)
+        }
+        if bridge_startup is not None:
+            self.pids.update(self.initial_bridge_pids)
 
     def __call__(
         self, args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
@@ -50,10 +64,45 @@ class _Launchd:
         if args[:2] == ["launchctl", "bootout"]:
             self.pids[args[2]] = None
         elif args[:2] == ["launchctl", "bootstrap"]:
-            self.pids[f"gui/501/{Path(args[3]).stem}"] = 200
+            target = f"gui/501/{Path(args[3]).stem}"
+            if target in self.initial_bridge_pids:
+                self.start_bridge(target)
+            else:
+                self.pids[target] = 200
         elif args[0] == "kill":
             return 1, ""
+        elif args[0] == "/bin/ps":
+            release = self.bridge_releases[int(args[3])]
+            return (
+                0,
+                f"{release}/.venv/bin/python -m services.external_bridge --provider antigravity",
+            )
+        elif args[-1] == "import services.external_bridge.__main__":
+            return self.import_bridge(cwd)
         return 0, ""
+
+    def import_bridge(self, cwd: Path | None) -> tuple[int, str]:
+        if cwd != self.layout.releases_dir / "rel-new":
+            return 0, ""
+        if self.bridge_startup == "import-error":
+            return 1, "ImportError: bridge dependency is missing"
+        if self.bridge_startup == "app-exit":
+            for target in self.initial_bridge_pids:
+                pid = self.pids[target]
+                if pid is not None and self.bridge_releases.get(pid) == cwd:
+                    self.pids[target] = None
+        return 0, ""
+
+    def start_bridge(self, target: str) -> None:
+        release = self.layout.current_link.resolve()
+        pid = 200 + len(self.calls)
+        if release.name == "rel-new":
+            if self.bridge_startup == "old-release":
+                release = self.layout.releases_dir / "rel-old"
+            if self.bridge_startup == "old-pid":
+                pid = self.initial_bridge_pids[target]
+        self.pids[target] = pid
+        self.bridge_releases[pid] = release
 
 
 def _activate(
@@ -63,6 +112,7 @@ def _activate(
     commit_timeout_s: float | None = None,
     decision: str | None = None,
     pruned: list[str] | None = None,
+    bridge_startup: _BridgeStartup | None = None,
 ) -> tuple[HostLayout, Path, _Launchd, str]:
     home, user_home = tmp_path / "host", tmp_path / "user"
     agents = user_home / "Library" / "LaunchAgents"
@@ -103,9 +153,37 @@ def _activate(
         darwin=False,
         commit_timeout_s=commit_timeout_s,
     )
-    launchd, mono = _Launchd(), [0.0]
+    if bridge_startup is not None:
+        for bridge in _BRIDGES:
+            _ = (agents / f"{bridge}.plist").write_bytes(
+                plistlib.dumps(
+                    {
+                        "Label": bridge,
+                        "ProgramArguments": [
+                            "/toolchain/bin/interpreter",
+                            str(layout.node_entry_script),
+                            "--home",
+                            str(home),
+                            "--module",
+                            "services.external_bridge",
+                            "--",
+                            "--provider",
+                            "antigravity",
+                        ],
+                    }
+                )
+            )
+    launchd, mono = _Launchd(layout, bridge_startup), [0.0]
 
     def prune(spec: ActivateSpec, _layout: HostLayout) -> dict[str, list[str]]:
+        if bridge_startup is not None:
+            status = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
+            assert status is not None
+            assert status["status"] == "active"
+            assert status["restarted_services"] == ["host", *_BRIDGES]
+            assert sum(
+                cmd[-1] == "import services.external_bridge.__main__" for cmd in launchd.calls
+            ) == len(_BRIDGES)
         if pruned is not None:
             pruned.append(spec.release_id)
         return {}
@@ -177,3 +255,59 @@ def test_no_commit_within_the_timeout_flips_the_host_back_on_its_own(tmp_path: P
     layout, _, _, status = _activate(tmp_path, healthy=True, commit_timeout_s=5.0)
     assert status == "rolled_back"
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-old").resolve()
+
+
+@pytest.mark.parametrize("bridge_startup", ["running", "app-exit"])
+def test_bridge_startup_precedes_fleet_commit_and_prune(
+    tmp_path: Path, bridge_startup: _BridgeStartup
+) -> None:
+    pruned: list[str] = []
+    layout, _, launchd, status = _activate(
+        tmp_path,
+        healthy=True,
+        bridge_startup=bridge_startup,
+        pruned=pruned,
+        commit_timeout_s=60.0,
+        decision="commit",
+    )
+    assert status == "active" and pruned == ["rel-new"]
+    for label in _BRIDGES:
+        assert sum(Path(call[3]).stem == label for call in _bootstraps(launchd)) == 1
+    assert set(launchd.bridge_releases.values()) == {layout.releases_dir / "rel-new"}
+
+
+@pytest.mark.parametrize("bridge_startup", ["old-release", "old-pid", "import-error"])
+def test_bridge_startup_failure_rolls_back_all_bridge_jobs_without_pruning(
+    tmp_path: Path, bridge_startup: _BridgeStartup
+) -> None:
+    pruned: list[str] = []
+    layout, _, launchd, status = _activate(
+        tmp_path,
+        healthy=True,
+        bridge_startup=bridge_startup,
+        pruned=pruned,
+    )
+    assert status == "rolled_back" and pruned == []
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-old"
+    for label in _BRIDGES:
+        pid = launchd.pids[f"gui/501/{label}"]
+        assert pid is not None
+        assert launchd.bridge_releases[pid] == layout.releases_dir / "rel-old"
+
+
+def test_fleet_rollback_reloads_the_bridge_jobs_that_passed_on_the_target(tmp_path: Path) -> None:
+    pruned: list[str] = []
+    layout, _, launchd, status = _activate(
+        tmp_path,
+        healthy=True,
+        bridge_startup="running",
+        pruned=pruned,
+        commit_timeout_s=60.0,
+        decision="rollback",
+    )
+    assert status == "rolled_back" and pruned == []
+    for label in _BRIDGES:
+        assert sum(Path(call[3]).stem == label for call in _bootstraps(launchd)) == 2
+        pid = launchd.pids[f"gui/501/{label}"]
+        assert pid is not None
+        assert launchd.bridge_releases[pid] == layout.releases_dir / "rel-old"

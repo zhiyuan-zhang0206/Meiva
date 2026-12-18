@@ -1,5 +1,6 @@
 import json
 import os
+import plistlib
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 from base.native_process.loaded_commit import ReleaseRecord
 from services.agent_runner.host_deploy import git_store, shared_pools
 from services.agent_runner.host_deploy.plist import (
+    discover_bridge_labels,
     discover_installed_services,
     sidecar_plist_label,
 )
@@ -186,6 +188,39 @@ def test_installed_service_discovery(tmp_path: Path) -> None:
         agents, "n1", host_label="io.meiva.host.n1", web_label="io.meiva.web.n1"
     )
     assert found == {"host": "io.meiva.host.n1", "browser": label}
+
+
+def test_bridge_discovery_is_scoped_to_the_plist_launcher_and_home(tmp_path: Path) -> None:
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    home, other = tmp_path / "host", tmp_path / "other"
+    entry = home / "bin" / "node_entry.py"
+    assert discover_bridge_labels(agents, home, default_home=other) == ()
+
+    def install(label: str, launcher: Path, flags: list[str]) -> None:
+        _ = (agents / f"{label}.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "Label": label,
+                    "ProgramArguments": ["/toolchain/bin/interpreter", "-I", str(launcher), *flags],
+                }
+            )
+        )
+
+    here = "io.meiva.bridge.antigravity.18"
+    default = "io.meiva.bridge.antigravity.27"
+    install(here, entry, ["--module", "services.external_bridge", f"--home={home}"])
+    install(default, entry, ["--module", "services.external_bridge"])
+    install("io.meiva.bridge.antigravity.31", entry, ["--home", str(other)])
+    install("io.meiva.bridge.antigravity.32", other / "bin" / entry.name, ["--home", str(home)])
+    install("io.meiva.bridge.antigravity.33", entry, ["--", "--home", str(home)])
+    install("unrelated", entry, ["--home", str(home)])
+    assert discover_bridge_labels(agents, home, default_home=other) == (here,)
+    assert discover_bridge_labels(agents, home, default_home=home) == (
+        here,
+        default,
+        "io.meiva.bridge.antigravity.33",
+    )
 
 
 def test_node_modules_pool_installs_with_workspace_settings_and_patches(tmp_path: Path) -> None:

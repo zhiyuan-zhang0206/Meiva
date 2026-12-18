@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from services.agent_runner.host_deploy.plist import render_unit_plist
+from services.agent_runner.host_deploy.plist import BRIDGE_PLIST_PREFIX, render_unit_plist
 
 CommandRunner = Callable[[Sequence[str]], tuple[int, str, str]]
 
@@ -18,9 +18,7 @@ def sanitize_token_for_label(value: str | int) -> str:
 
 
 def plist_label(provider: str, agent_id: int | str) -> str:
-    return (
-        f"io.meiva.bridge.{sanitize_token_for_label(provider)}.{sanitize_token_for_label(agent_id)}"
-    )
+    return f"{BRIDGE_PLIST_PREFIX}{sanitize_token_for_label(provider)}.{sanitize_token_for_label(agent_id)}"
 
 
 # meiva:note
