@@ -33,6 +33,7 @@ from base.agents.inbox.host_write import (
     Insert,
     OperationKey,
     OriginPrincipal,
+    request_digest,
 )
 from base.agents.inbox.host_write import decide_inbound as _decide_inbound
 from base.host.boundary.untyped import object_of, object_sequence
@@ -52,6 +53,9 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     steered_turns,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    CHAT_INBOUND_KINDS,
+    QUOTA_RETRY_KIND,
+    QUOTA_RETRY_PREFIX,
     HostTurnFailure,
     HostTurnInput,
     HostTurnRecord,
@@ -193,6 +197,30 @@ def stage_stop_note(
     decision = _decide_inbound(receipt, request)
     if isinstance(decision, Insert):
         _ = sqlite_store.insert_inbound(conn, request, digest=decision.digest)
+
+
+def stage_quota_retry(conn: Connection, agent: UUID, root: HostTurnRecord) -> None:
+    """Give a failed input a new provider key and keep its original attempt on the timeline."""
+    for turn in (root, *steered_turns(conn, root.inbox_id)):
+        if turn.status is not HostTurnStatus.FAILED or turn.cancel_requested:
+            continue
+        fact = sqlite_store.read_inbound_fact(conn, agent, turn.inbox_id)
+        if fact is None or fact.kind not in CHAT_INBOUND_KINDS:
+            raise ValueError("Quota replay requires the accepted chat receipt")
+        original = (
+            fact.receipt.operation_key.value.removeprefix(QUOTA_RETRY_PREFIX).split(":")[0]
+            if fact.kind == QUOTA_RETRY_KIND
+            else str(turn.inbox_id)
+        )
+        request = InboundRequest(
+            agent,
+            fact.receipt.principal,
+            OperationKey(f"{QUOTA_RETRY_PREFIX}{original}:{turn.inbox_operation_id}"),
+            QUOTA_RETRY_KIND,
+            fact.content,
+            fact.payload_json,
+        )
+        _ = sqlite_store.insert_inbound(conn, request, digest=request_digest(request))
 
 
 def note_turn_stop(

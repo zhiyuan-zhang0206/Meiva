@@ -27,6 +27,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.lm.harness import HarnessQuotaExhaustedError
 from base.log import logger
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_writer_fence import WriterFence
@@ -294,3 +295,40 @@ def test_writer_fence_reports_a_survivor_and_keeps_its_record(tmp_path: Path) ->
     finally:
         survivor.kill()
         _ = survivor.wait()
+
+
+@pytest.mark.parametrize("replay", [True, False])
+async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_chat(
+    tmp_path: Path,
+    replay: bool,
+) -> None:
+    writes = _host(tmp_path.resolve())
+    original = _accept(writes, "original")
+    queued = _accept(writes, "already queued")
+    later = _accept(writes, "queued later")
+    calls: list[tuple[str, str | None, str]] = []
+
+    async def execute(request: HostTurnInput) -> HostTurnResult:
+        previous = None if request.previous is None else request.previous.provider_turn_id
+        key = request.inbound.receipt.inbox_operation_id
+        calls.append((request.inbound.content, previous, key))
+        if request.inbound.receipt.inbox_id == original:
+            raise HarnessQuotaExhaustedError("Account window exhausted")
+        return _result(request.inbound.content)
+
+    turns = HostTurnExecutor(writes, execute, _now, quota_retry=lambda _agent: replay)
+    faulted = await turns.run_next(AGENT)
+    assert faulted is not None and faulted.status is HostTurnStatus.FAILED
+    assert faulted.failure_detail == "Quota exhausted: Account window exhausted"
+    if replay:
+        repeated = await turns.run_next(AGENT)
+        assert repeated is not None and repeated.inbox_id > later
+        assert calls[0][0] == calls[1][0] and calls[0][2] != calls[1][2]
+        assert turns.read(AGENT, original) == faulted
+    second = await turns.run_next(AGENT)
+    assert second is not None and second.inbox_id == queued
+    assert calls[-1][:2] == ("already queued", "original" if replay else None)
+    third = await turns.run_next(AGENT)
+    assert third is not None and third.inbox_id == later
+    assert calls[-1][:2] == ("queued later", "already queued")
+    assert await turns.run_next(AGENT) is None

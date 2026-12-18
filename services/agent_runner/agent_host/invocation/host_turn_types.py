@@ -29,6 +29,11 @@ from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note
 from base.log import logger
 
+QUOTA_RETRY_KIND = "quota_retry"
+QUOTA_RETRY_PREFIX = "quota-retry:"
+CHAT_INBOUND_KINDS = frozenset({"chat", QUOTA_RETRY_KIND})
+
+
 type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
 
 _Reference = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"\S")]

@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from sqlite3 import Connection
+from typing import Protocol
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -19,7 +20,9 @@ from base.clock import Clock
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
 from base.host.private_storage import open_private_file
+from base.lm.harness import HarnessQuotaExhaustedError
 from base.lm.harness.session import BackgroundItem
+from base.log import logger
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_record import consumed_record_inputs
 from services.agent_runner.agent_host.invocation.external.host_residents import CliTurnObserver
@@ -43,17 +46,35 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
-from ..config import AgentConfig, NodeConfig
+from ..config import AgentConfig, NodeConfig, StrictJSON
 from ..peer.operator_activity import WorkerIdentity
 from ..peer.operator_wire import LiveHostModel
-from .operator_contracts import OperatorConfigure, RuntimePin
+from .operator_contracts import (
+    OperatorConfigure,
+    PendingHarnessRestart,
+    QuotaFallbackEntry,
+    QuotaTransition,
+    RuntimePin,
+    StoredRuntimePin,
+)
 from .operator_contracts import operator_json as json_response
 
 
 @dataclass(frozen=True, slots=True)
 class _Saved:
-    pin: RuntimePin | None
+    pin: StoredRuntimePin | None
     switched: bool
+    restart: PendingHarnessRestart | None = None
+
+
+class _QueuedRuntime(StrictJSON):
+    pin: StoredRuntimePin | None
+    restart: PendingHarnessRestart
+
+
+_STORED_PIN: TypeAdapter[StoredRuntimePin | _QueuedRuntime] = TypeAdapter(
+    StoredRuntimePin | _QueuedRuntime
+)
 
 
 class RuntimeConflictError(ValueError): ...
@@ -103,8 +124,11 @@ class RuntimeStore:
                 object_of(cursor.fetchall), strict=True
             )
         for agent, pin, switched in rows:
-            self.saved[UUID(agent)] = _Saved(
-                None if pin is None else RuntimePin.model_validate_json(pin), bool(switched)
+            stored = None if pin is None else _STORED_PIN.validate_json(pin)
+            self.saved[UUID(agent)] = (
+                _Saved(stored.pin, bool(switched), stored.restart)
+                if isinstance(stored, _QueuedRuntime)
+                else _Saved(stored, bool(switched))
             )
         return self.config.model_copy(
             update={
@@ -129,20 +153,33 @@ class RuntimeStore:
         handoff = entry.external_handoff
         if handoff is not None and handoff.matches_result(previous.result):
             return entry
-        return _entry(self.config, entry, Harness(previous.result.harness))
+        previous_harness = Harness(previous.result.harness)
+        return (
+            entry
+            if previous_harness is Harness.MEIVA
+            else _entry(self.config, entry, previous_harness)
+        )
 
-    def effective(self, agent: UUID, pin: RuntimePin | None) -> AgentConfig:
+    def effective(self, agent: UUID, pin: StoredRuntimePin | None) -> AgentConfig:
         base = self.entries[agent]
         if pin is None:
             return base
-        entry = _entry(self.config, base, pin.harness or base.harness)
-        return AgentConfig.model_validate(
-            {
-                **entry.model_dump(),
-                "model": pin.model,
-                "reasoning_effort": pin.reasoning_effort,
-            }
-        )
+        harness = pin.harness or base.harness
+        updates = {"model": pin.model, "reasoning_effort": pin.reasoning_effort}
+        if harness is Harness.MEIVA:
+            return AgentConfig.model_validate(
+                {
+                    **base.model_dump(),
+                    **updates,
+                    "harness": harness,
+                    "native": base.native_fallback,
+                    "native_fallback": None,
+                    "external_handoff": None,
+                    "codex_workspace_tools": False,
+                }
+            )
+        entry = _entry(self.config, base, harness)
+        return AgentConfig.model_validate({**entry.model_dump(), **updates})
 
     def _write(self) -> AbstractContextManager[Connection]:
         node = self.writes.node
@@ -161,12 +198,39 @@ class RuntimeStore:
             if check_writer and provider_writer_pending(conn):
                 raise RuntimeConflictError("Agent still has a retained provider writer")
 
-    def save(self, agent: UUID, pin: RuntimePin | None, *, switched: bool) -> None:
+    def pin(self, agent: UUID) -> StoredRuntimePin | None:
+        saved = self.saved.get(agent)
+        return None if saved is None else saved.pin
+
+    def pending(self, agent: UUID) -> PendingHarnessRestart | None:
+        saved = self.saved.get(agent)
+        return None if saved is None else saved.restart
+
+    def queue_restart(self, agent: UUID, restart: PendingHarnessRestart) -> None:
+        if self.pending(agent) is not None:
+            raise RuntimeConflictError("A harness restart is already queued")
+        self.save(agent, self.pin(agent), switched=False, restart=restart)
+
+    def save(
+        self,
+        agent: UUID,
+        pin: StoredRuntimePin | None,
+        *,
+        switched: bool,
+        restart: PendingHarnessRestart | None = None,
+    ) -> None:
         previous = self.saved.get(agent)
         switched = switched or (previous is not None and previous.switched)
+        payload = (
+            _QueuedRuntime(pin=pin, restart=restart).model_dump_json()
+            if restart is not None
+            else None
+            if pin is None
+            else pin.model_dump_json()
+        )
         with self.writes.node.commit_gate, self._write() as conn:
             _ensure_overrides_schema(conn)
-            if pin is None and not switched:
+            if pin is None and not switched and restart is None:
                 _ = conn.execute(
                     "DELETE FROM host_runtime_overrides WHERE agent = ?", (str(agent),)
                 )
@@ -176,9 +240,9 @@ class RuntimeStore:
                     INSERT INTO host_runtime_overrides (agent, pin, switched) VALUES (?, ?, ?)
                     ON CONFLICT(agent) DO UPDATE SET pin = excluded.pin, switched = excluded.switched
                 """,
-                    (str(agent), None if pin is None else pin.model_dump_json(), int(switched)),
+                    (str(agent), payload, int(switched)),
                 )
-        self.saved[agent] = _Saved(pin, switched)
+        self.saved[agent] = _Saved(pin, switched, restart)
 
 
 @dataclass(slots=True)
@@ -186,6 +250,16 @@ class _Revision:
     adapter: HostHarnessAdapter
     stop: asyncio.Event
     ready: asyncio.Event
+
+
+class RuntimeQuota(Protocol):
+    async def record_fault(
+        self, agent: UUID, harness: Harness, error: HarnessQuotaExhaustedError
+    ) -> None: ...
+
+    async def admit(self, agent: UUID, harness: Harness) -> bool: ...
+    def can_steer(self, agent: UUID, harness: Harness) -> bool: ...
+    def enabled(self, agent: UUID) -> bool: ...
 
 
 class RuntimeHarnesses:
@@ -202,6 +276,7 @@ class RuntimeHarnesses:
         self.make_settings, self.make_adapter = make_settings, make_adapter
         self.tasks = tasks
         self.sender_lookup: SenderLookup | None = None
+        self.quota: RuntimeQuota | None = None
         self.revisions: dict[UUID, _Revision] = {}
         # Told of each turn a CLI ran by itself once it is on the timeline (`HostResidents`).
         self.cli_turn_observers: list[CliTurnObserver] = []
@@ -211,6 +286,12 @@ class RuntimeHarnesses:
             for agent, profile in settings.items()
             if (model := _model(profile)) is not None
         }
+        for agent in settings:
+            pin = self.store.pin(agent)
+            if pin is not None and pin.harness is Harness.MEIVA:
+                self.models[agent] = LiveHostModel(
+                    model=pin.model, reasoning_effort=pin.reasoning_effort
+                )
 
     def register_birth(self, entry: AgentConfig, settings: HostHarnessConfig) -> None:
         agent = entry.agent
@@ -219,6 +300,13 @@ class RuntimeHarnesses:
         self.settings[agent] = settings
         if (model := _model(settings)) is not None:
             self.models[agent] = model
+
+    def active_harness(self, agent: UUID) -> Harness | None:
+        pin = self.store.pin(agent)
+        if pin is not None and pin.harness is not None:
+            return pin.harness
+        profile = self.settings.get(agent)
+        return None if profile is None else profile.harness
 
     def _adapter(self, agent: UUID) -> HostHarnessAdapter:
         revision = self.revisions.get(agent)
@@ -333,6 +421,7 @@ class RuntimeHarnesses:
         revision = self.revisions.get(agent)
         if revision is not None:
             _ = await revision.ready.wait()
+        adapter = self._adapter(agent)
         if (
             saved is not None
             and saved.switched
@@ -346,8 +435,12 @@ class RuntimeHarnesses:
             request = replace(request, previous=None)
             if profile.external_handoff is not None:
                 adapter = self.make_adapter({agent: replace(profile, external_handoff=None)})
-                return await adapter.run_turn(request, draft=draft, on_work_step=on_work_step)
-        return await self._adapter(agent).run_turn(request, draft=draft, on_work_step=on_work_step)
+        try:
+            return await adapter.run_turn(request, draft=draft, on_work_step=on_work_step)
+        except HarnessQuotaExhaustedError as error:
+            if self.quota is not None:
+                await self.quota.record_fault(agent, profile.harness, error)
+            raise
 
     async def run_inbox(
         self, turns: HostTurnExecutor, agent: UUID, wake: asyncio.Event, stop: asyncio.Event
@@ -360,10 +453,19 @@ class RuntimeHarnesses:
                 while not stop.is_set():
                     async with lock:
                         await self._adapter(agent).quiesce_frozen(agent)
+                        if turns.block_new_claims is not None and turns.block_new_claims():
+                            break
+                        active = self.active_harness(agent)
+                        if (
+                            self.quota is not None
+                            and active is not None
+                            and not await self.quota.admit(agent, active)
+                        ):
+                            break
                         if await turns.run_next(agent, wake=wake) is None:
                             break
 
-    async def _swap(self, agent: UUID, pin: RuntimePin | None) -> HostHarnessConfig:
+    async def _swap(self, agent: UUID, pin: StoredRuntimePin | None) -> HostHarnessConfig:
         old = self.settings[agent]
         pin = (
             pin.model_copy(update={"harness": old.harness})
@@ -371,11 +473,9 @@ class RuntimeHarnesses:
             else pin
         )
         profile = self.make_settings(self.store.effective(agent, pin))
-        self.store.check_idle(agent)
         new_adapter = self.make_adapter({agent: profile})
-        await self._adapter(agent).retire(agent)
-        self.store.check_idle(agent, check_writer=True)
-        self.store.save(agent, pin, switched=profile.harness != old.harness)
+        await self._retire_for_switch(agent)
+        self.store.save(agent, pin, switched=profile.harness != self.active_harness(agent))
         old_revision = self.revisions.pop(agent, None)
         if old_revision is not None:
             old_revision.stop.set()
@@ -390,6 +490,87 @@ class RuntimeHarnesses:
         _ = self.tasks.create_task(serve())
         self.settings[agent] = profile
         return profile
+
+    async def _retire_for_switch(self, agent: UUID) -> None:
+        self.store.check_idle(agent)
+        if not await self._adapter(agent).isolate_writer(agent):
+            raise RuntimeConflictError("The outgoing harness writer is still running")
+        self.store.check_idle(agent, check_writer=True)
+
+    def _operator_pin(self, agent: UUID, request: RuntimePin | None) -> StoredRuntimePin | None:
+        if request is None:
+            return None
+        previous = self.store.pin(agent)
+        if previous is not None and previous.harness is Harness.MEIVA and request.harness is None:
+            raise ValueError("Choose an external harness explicitly when switching from Meiva")
+        choices = request.quota_fallback
+        if choices is None and previous is not None:
+            choices = previous.quota_fallback
+        return StoredRuntimePin(
+            harness=request.harness,
+            model=request.model,
+            reasoning_effort=request.reasoning_effort,
+            quota_fallback=choices,
+        )
+
+    def _publish(
+        self,
+        agent: UUID,
+        profile: HostHarnessConfig,
+        roster: dict[UUID, Harness],
+        workers: dict[UUID, WorkerIdentity],
+    ) -> LiveHostModel | None:
+        roster[agent] = profile.harness
+        model = _model(profile)
+        if model is None:
+            _ = self.models.pop(agent, None)
+        else:
+            self.models[agent] = model
+        if (worker := workers.get(agent)) is not None:
+            workers[agent] = replace(worker, model=profile.model)
+        return model
+
+    async def quota_switch(
+        self,
+        agent: UUID,
+        target: QuotaFallbackEntry,
+        transition: QuotaTransition,
+        *,
+        roster: dict[UUID, Harness],
+        workers: dict[UUID, WorkerIdentity],
+    ) -> bool:
+        previous = self.store.pin(agent)
+        pin = StoredRuntimePin(
+            harness=target.harness,
+            model=target.model,
+            reasoning_effort=target.reasoning_effort,
+            quota_fallback=None if previous is None else previous.quota_fallback,
+            quota_transition=transition,
+        )
+        try:
+            if target.harness is Harness.MEIVA:
+                await self._retire_for_switch(agent)
+                self.store.save(agent, pin, switched=True)
+                roster[agent] = Harness.MEIVA
+                self.models[agent] = LiveHostModel(
+                    model=target.model, reasoning_effort=target.reasoning_effort
+                )
+                if (worker := workers.get(agent)) is not None:
+                    workers[agent] = replace(worker, model=target.model)
+                return True
+            profile = await self._swap(agent, pin)
+        except (OSError, ValueError) as error:
+            logger.warning("Agent {} quota fallback cannot switch: {}", agent, error)
+            return False
+        _ = self._publish(agent, profile, roster, workers)
+        return True
+
+    def quota_steering_allowed(self, agent: UUID) -> bool:
+        harness = self.active_harness(agent)
+        return self.quota is None or harness is None or self.quota.can_steer(agent, harness)
+
+    def quota_retry(self, agent: UUID) -> bool:
+        return self.quota is not None and self.quota.enabled(agent)
 
     async def close(self) -> None:
         for revision in self.revisions.values():
@@ -408,18 +589,11 @@ class RuntimeHarnesses:
                     400, {"error": "Runtime overrides require an external harness"}
                 )
             lock = self.locks.setdefault(agent, asyncio.Lock())
-            if lock.locked():
+            if lock.locked() or self.store.pending(agent) is not None:
                 return json_response(409, {"error": "Agent has a running turn or runtime update"})
             async with lock:
-                profile = await self._swap(agent, request.override)
-                roster[agent] = profile.harness
-                model = _model(profile)
-                if model is None:
-                    _ = self.models.pop(agent, None)
-                else:
-                    self.models[agent] = model
-                if (worker := workers.get(agent)) is not None:
-                    workers[agent] = replace(worker, model=profile.model)
+                profile = await self._swap(agent, self._operator_pin(agent, request.override))
+                model = self._publish(agent, profile, roster, workers)
             return json_response(
                 200,
                 {

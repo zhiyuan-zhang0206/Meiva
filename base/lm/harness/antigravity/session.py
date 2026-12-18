@@ -598,8 +598,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         turn = self._prompt_turn
         if turn is None or request not in turn.requests:
             return
-        latest = request == turn.latest
-        if latest:
+        if latest := request == turn.latest:
             self._invalidate_background_wait()
         key = turn.requests.pop(request)
         reason, error = turn.prompt_stop(request, response)
@@ -607,6 +606,9 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             self._ack_input(turn, key)
         transcript = self._transcript()
         self._observe_transcript_inputs(turn, transcript)
+        if quota := turn.quota_fault(error, transcript, self._clock.now()):
+            self._fail_prompt_turn(quota)
+            return
         if reason is None:
             self._apply(self._ledger.lost(key))
             if latest and turn.requests:
@@ -614,15 +616,14 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
             elif latest:
                 self._fail_prompt_turn(RuntimeError(f"agy ACP prompt failed: {error!r}"))
             return
-        if not latest:
-            return
-        projection = self._projection
-        if projection is None or not turn.needs_output_proof(projection, reason):
-            self._finish_turn(turn, reason, transcript)
-            return
-        turn.record_stop(reason, projection)
-        turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds
-        self._replay(turn, projection, transcript)
+        if latest:
+            projection = self._projection
+            if projection is None or not turn.needs_output_proof(projection, reason):
+                self._finish_turn(turn, reason, transcript)
+                return
+            turn.record_stop(reason, projection)
+            turn.stop_deadline = self._monotonic() + self.config.background_reply_seconds
+            self._replay(turn, projection, transcript)
 
     def _observe_transcript_inputs(self, turn: PromptTurn, transcript: TranscriptSnapshot) -> None:
         for key in observe_inputs(transcript.rows, transcript.fresh, (*turn.keys, *self._adopted)):

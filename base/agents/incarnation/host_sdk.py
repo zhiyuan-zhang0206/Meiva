@@ -54,6 +54,22 @@ class IdentifyCaller(_Wire):
     action: Literal["identity"] = "identity"
 
 
+class SelfRestartOverlay(_Wire):
+    harness: Harness
+    llm_model: Annotated[str, Field(pattern=r"\S", max_length=256)]
+    reasoning_effort: str | None = None
+
+
+class RestartSelf(_Wire):
+    action: Literal["self_restart"] = "self_restart"
+    message: Annotated[str, Field(pattern=r"\S", max_length=48_000)]
+    config_overlay: SelfRestartOverlay
+
+
+class RestartQueued(_Wire):
+    result: Literal["restart_queued"] = "restart_queued"
+
+
 class SpawnAgent(_Wire):
     action: Literal["spawn"] = "spawn"
     operation_key: Annotated[str, Field(min_length=1, max_length=256)] | None = None
@@ -365,6 +381,7 @@ type HostSDKRequest = (
     | SendFromSchedule
     | HostSDKRead
     | SpawnAgent
+    | RestartSelf
     | HostAgentCall
     | AskUser
     | CloseUserQuestion
@@ -379,6 +396,7 @@ type HostSDKResult = (
     | AgentDirectoryRead
     | ScheduleDirectoryRead
     | SpawnAccepted
+    | RestartQueued
     | HostAgentResult
     | QuestionsAsked
     | QuestionClosed
@@ -427,6 +445,10 @@ class HostSDKClient:
         if not isinstance(reply, QuestionsAsked):
             raise HostSDKError("Node host SDK returned another response")
         return reply.ids
+
+    def restart_self(self, request: RestartSelf) -> None:
+        if not isinstance(self._request(request), RestartQueued):
+            raise HostSDKError("Agent Host SDK returned another response")
 
     def close_question(self, question_id: int) -> None:
         reply = self._request(CloseUserQuestion(id=question_id))
@@ -619,6 +641,8 @@ class HostSDKClient:
         )
         slow = (InterruptAgent, SpawnAgent, ManageSchedule)
         timeout = 20 if read or isinstance(request, slow) else 6
+        if isinstance(request, RestartSelf):
+            timeout = 45
         if isinstance(request, SearchMemory) and request.deadline_seconds is not None:
             # The host stops at the deadline; the margin carries its answer back.
             timeout = request.deadline_seconds + 3

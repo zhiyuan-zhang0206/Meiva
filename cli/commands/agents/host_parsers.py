@@ -50,6 +50,10 @@ def add_host_parsers(
     act.add_argument("--clear", action="store_true", help="restore the birth configuration")
     configure.add_argument("--harness", choices=["codex", "claude_code", "antigravity"])
     configure.add_argument("--reasoning-effort")
+    configure.add_argument(
+        "--quota-fallback",
+        help="ordered JSON array of harness, model and optional reasoning_effort entries",
+    )
     configure.set_defaults(func=_h_agents_configure)
 
     reconcile = agents_sub.add_parser(

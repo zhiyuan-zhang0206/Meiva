@@ -122,3 +122,40 @@ filters its model column by it.
 
 The spawn form reads the last per-machine snapshot and checks a runner only when
 Refresh is pressed. See [Harness Availability](availability.md).
+
+## Subscription quota fallback
+
+An Agent Host can keep an ordered fallback list in an Agent's runtime override.
+The switch keeps the Agent UUID, alias, workspace, inbox and timeline. The Host
+ends and isolates the outgoing provider writer, commits the new runtime, and
+admits later inputs on the new harness. Failed chat inputs from a quota-ended
+turn get fresh delivery keys and are retried in their original order before new
+chat. Successful results and their records stay on the timeline.
+
+Set the current model and ordered fallback with the local Host CLI:
+
+```sh
+meiva agents configure 405 --model claude-sonnet-4-6 \
+  --quota-fallback '[{"harness":"codex","model":"gpt-6.3-astra","reasoning_effort":"high"},{"harness":"antigravity","model":"gemini-3.1-pro","reasoning_effort":"high"}]'
+```
+
+Omit `--quota-fallback` to preserve it or pass `[]` to remove it. The list
+can name each harness once. A running Agent only considers entries after its
+current harness if it appears in the list. When the current harness is absent
+from the list, selection starts at its beginning. The Host checks the target's
+launch and model catalogue and skips exhausted accounts, unsupported models or
+efforts, and harnesses without a usable launch configuration. The API-billed
+`meiva` harness may appear last. It requires a `native_fallback` launch profile
+for that Agent with a prefix thread and its own model API key file.
+
+An Agent with no available fallback pauses while its subscription is exhausted.
+Resetting a subscription does not move an Agent back to it. The Host records
+each switch and its reason as a lifecycle note in the Agent's existing timeline.
+While its current account still has quota, an Agent whose Host SDK is enabled
+can leave a catch-up letter and schedule its own switch with
+`meiva.self.restart(message=letter, config_overlay={"harness": "codex",
+"llm_model": "gpt-6.3-astra", "reasoning_effort": "high"})`. The Host validates
+the target, stores the request, and applies it when the outgoing turn is done.
+The letter remains separate from the lifecycle note text in the transition data.
+See [Host-local subscription balances](../../../../services/agent_runner/agent_host/invocation/docs/subscription-balances.md)
+for account binding, exhaustion and the warning window.

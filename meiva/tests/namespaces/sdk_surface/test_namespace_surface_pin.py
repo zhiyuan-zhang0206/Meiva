@@ -32,6 +32,7 @@ _SURFACE: dict[str, list[str]] = {
         "MachineSpec",
         "attach",
         "compact",
+        "restart",
     ],
     "schedules": [
         "Schedule",
@@ -96,7 +97,6 @@ def test_agent_relationship_queries_are_absent_from_sdk() -> None:
 
 
 def test_agent_resource_release_and_legacy_controls_are_absent_from_sdk() -> None:
-    assert not hasattr(meiva.self, "restart")
     assert not hasattr(meiva.agents, "restart")
     assert not hasattr(meiva.agents, "RestartResult")
     assert not hasattr(meiva.agents, "hide")

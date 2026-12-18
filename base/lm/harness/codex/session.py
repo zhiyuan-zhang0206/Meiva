@@ -63,6 +63,7 @@ from base.lm.harness.events import (
     AckSignal,
     AssistantText,
     HarnessCause,
+    HarnessQuotaExhaustedError,
     InterruptConfirmed,
     SessionFailed,
     SessionStarted,
@@ -615,7 +616,12 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         if local is None:
             self._unsolicited(UnsolicitedOutput(source="error", text=report.text))
             return
-        self._emit(TurnFaulted(turn_id=local, error=report.text))
+        quota = (
+            HarnessQuotaExhaustedError(report.text)
+            if report.code in {"usageLimitExceeded", "rateLimitExceeded"}
+            else None
+        )
+        self._emit(TurnFaulted(turn_id=local, error=report.text, quota=quota))
 
     # meiva:note
     # `turn/started` names the turn the server is about to run, and it can arrive

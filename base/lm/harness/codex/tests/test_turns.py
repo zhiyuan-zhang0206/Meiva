@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from base.lm.harness.codex.frames import JsonObject
 from base.lm.harness.codex.turns import (
     Bind,
@@ -272,3 +274,24 @@ def test_a_step_per_report_names_the_number_of_steps() -> None:
     )
     assert (settlement.completed.num_turns, settlement.completed.num_turns) == (2, 2)
     assert len(settlement.completed.steps) == 2
+
+
+@pytest.mark.parametrize("error_code", ["usageLimitExceeded", "rateLimitExceeded"])
+def test_quota_error_codes_survive_notification_and_turn_settlement(error_code: str) -> None:
+    # The app-server ErrorNotification and TurnError schemas use codexErrorInfo.
+    error = {
+        "message": "credits exhausted",
+        "codexErrorInfo": error_code,
+        "additionalDetails": None,
+    }
+    notice = {"threadId": "thread-a", "turnId": "turn-a", "willRetry": False, "error": error}
+    assert error_report(notice) == ErrorReport("credits exhausted", "turn-a", error_code)
+    assert error_report({**notice, "willRetry": True}) is None
+    settlement = settle(
+        turn_id="turn-a",
+        session_id="thread-a",
+        turn={"status": "failed", "error": error},
+        record=TurnRecord(),
+        totals=SessionTotals(),
+    )
+    assert settlement.completed.error_code == error_code

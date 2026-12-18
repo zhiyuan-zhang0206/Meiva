@@ -151,6 +151,7 @@ class AgentConfig(_ConfiguredRoute):
         Harness.CLAUDE_CODE
     )
     native: NativeConfig | None = None
+    native_fallback: NativeConfig | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
     external_handoff: ExternalHarnessHandoff | None = None
@@ -236,9 +237,13 @@ class AgentConfig(_ConfiguredRoute):
         if self.blocked_history_receipt_sha256 is not None:
             return self
         if self.harness is Harness.MEIVA:
+            if self.native_fallback is not None:
+                raise ValueError("A Meiva agent cannot configure Meiva as its fallback")
             self._require_native_launch_profile()
         elif self.native is not None:
             raise ValueError("Native launch configuration requires the Meiva harness")
+        elif self.native_fallback is not None and self.native_fallback.key_file is None:
+            raise ValueError("A Meiva fallback requires its own API credential file")
         return self
 
     def _require_native_launch_profile(self) -> None:
@@ -374,7 +379,12 @@ class NodeConfig(_HostBootstrap[AgentConfig]):
 
     @model_validator(mode="after")
     def validate_native_threads(self) -> Self:
-        native_threads = [entry.native.thread_id for entry in self.agents if entry.native]
+        native_threads = [
+            profile.thread_id
+            for agent in self.agents
+            for profile in (agent.native, agent.native_fallback)
+            if profile is not None
+        ]
         if len(set(native_threads)) != len(native_threads):
             raise ValueError("Native thread IDs on this node must be unique")
         return self
