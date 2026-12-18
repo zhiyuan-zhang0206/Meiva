@@ -14,7 +14,6 @@ from uuid import UUID
 from langchain_core.messages import AIMessage, BaseMessage
 
 from base.api_contracts.web.statistics import AgentCost, StatsWindowHours
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.content import message_addl_kwargs
@@ -40,47 +39,21 @@ from services.agent_runner.agent_host.invocation.provider.usage_record import (
     extract_provider_turn_usage,
     price_usage_row,
 )
+from services.agent_runner.agent_host.invocation.settlement.usage_rows import (
+    ensure_ledger_schema,
+    iso_utc,
+    upsert_usage_rows,
+)
 
 from .operator_contracts import JSONAnswer, OperatorActivityQuery, operator_json
 
 _log = logging.getLogger(__name__)
 _BACKFILL_BATCH_LIMIT = 256
 
-_LEDGER_SCHEMA = """
-CREATE TABLE IF NOT EXISTS host_llm_usage_ledger (
-    call_id TEXT PRIMARY KEY,
-    turn_inbox_id INTEGER NOT NULL,
-    occurred_at TEXT NOT NULL,
-    billing_mode TEXT NOT NULL CHECK (billing_mode IN ('subscription', 'api')),
-    model TEXT NOT NULL,
-    calls INTEGER NOT NULL CHECK (calls >= 1),
-    tokens_in INTEGER NOT NULL CHECK (tokens_in >= 0),
-    tokens_out INTEGER NOT NULL CHECK (tokens_out >= 0),
-    tokens_reasoning INTEGER NOT NULL CHECK (tokens_reasoning >= 0),
-    cache_read INTEGER,
-    cache_write_5m INTEGER NOT NULL DEFAULT 0 CHECK (cache_write_5m >= 0),
-    cache_write_1h INTEGER NOT NULL DEFAULT 0 CHECK (cache_write_1h >= 0),
-    cache_write_30m INTEGER NOT NULL DEFAULT 0 CHECK (cache_write_30m >= 0),
-    cost_usd REAL,
-    priced INTEGER NOT NULL CHECK (priced IN (0, 1))
-) STRICT
-"""
-_LEDGER_INDEX = """
-CREATE INDEX IF NOT EXISTS idx_host_llm_usage_ledger_occurred_at
-    ON host_llm_usage_ledger (occurred_at)
-"""
 _INDEXED_SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_llm_usage_indexed_turns (
     inbox_id INTEGER PRIMARY KEY
 ) STRICT
-"""
-_UPSERT_SQL = """
-INSERT INTO host_llm_usage_ledger (
-    call_id, turn_inbox_id, occurred_at, billing_mode, model, calls,
-    tokens_in, tokens_out, tokens_reasoning, cache_read,
-    cache_write_5m, cache_write_1h, cache_write_30m, cost_usd, priced
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (call_id) DO NOTHING
 """
 _ROLLUP_SELECT = """
 SELECT
@@ -108,44 +81,8 @@ def _table_exists(conn: Connection, name: str) -> bool:
 
 
 def ensure_usage_schema(conn: Connection) -> None:
-    _ = migrate_agent_db(conn)
-    _ = conn.execute(_LEDGER_SCHEMA)
-    _ = conn.execute(_LEDGER_INDEX)
+    ensure_ledger_schema(conn)
     _ = conn.execute(_INDEXED_SCHEMA)
-
-
-def _iso_utc(dt: datetime) -> str:
-    utc = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
-    return utc.isoformat(timespec="microseconds")
-
-
-def upsert_usage_rows(conn: Connection, rows: Sequence[HostUsageRow]) -> int:
-    ensure_usage_schema(conn)
-    inserted = 0
-    for row in rows:
-        cursor = conn.execute(
-            _UPSERT_SQL,
-            (
-                row.call_id,
-                row.turn_inbox_id,
-                _iso_utc(row.occurred_at),
-                row.billing_mode,
-                row.model,
-                row.calls,
-                row.tokens_in,
-                row.tokens_out,
-                row.tokens_reasoning,
-                row.cache_read,
-                row.cache_write_5m,
-                row.cache_write_1h,
-                row.cache_write_30m,
-                row.cost_usd,
-                1 if row.priced else 0,
-            ),
-        )
-        if cursor.rowcount == 1:
-            inserted += 1
-    return inserted
 
 
 def mark_turns_indexed(conn: Connection, inbox_ids: Sequence[int]) -> None:
@@ -259,12 +196,12 @@ def query_usage_window(
     if hours is None:
         raw = object_of(conn.execute(_ROLLUP_SELECT).fetchone)
     elif hours == StatsWindowHours.M5:
-        cutoff = _iso_utc(now_utc - timedelta(minutes=5))
+        cutoff = iso_utc(now_utc - timedelta(minutes=5))
         raw = object_of(
             conn.execute(f"{_ROLLUP_SELECT} WHERE occurred_at >= ?", (cutoff,)).fetchone
         )
     else:
-        cutoff = _iso_utc(now_utc - timedelta(hours=hours))
+        cutoff = iso_utc(now_utc - timedelta(hours=hours))
         raw = object_of(
             conn.execute(f"{_ROLLUP_SELECT} WHERE occurred_at >= ?", (cutoff,)).fetchone
         )
@@ -649,21 +586,6 @@ class HostUsageLedgerService:
             return False
         self._index_turns(agent, pending, authorize=authorize, notify_host=notify_host)
         return True
-
-    # meiva:note
-    # A turn a CLI ran by itself has no host turn: its usage is written when the turn is put on the
-    # timeline, under the inbox row it follows. Each model call is one row (`call_id`), so a repeat
-    # writes nothing.
-    def record_cli_turn(self, agent: UUID, result: HostTurnResult, after_inbox_id: int) -> None:
-        rows = self._extract_provider_rows(agent, result, after_inbox_id, self.now())
-        if not rows:
-            return
-        with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            if not state.writable:
-                return
-            inserted = upsert_usage_rows(conn, rows)
-        if inserted > 0 and self.on_rows_indexed is not None:
-            self.on_rows_indexed(agent, rows)
 
     def _extract_provider_rows(
         self, agent: UUID, result: HostTurnResult, inbox_id: int, fallback_time: datetime

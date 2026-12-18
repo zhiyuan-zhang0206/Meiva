@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from base.api_contracts.agent_contract import Harness
+from base.lm.pricing import PriceBook
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostProviderStatus,
@@ -34,6 +36,10 @@ from services.agent_runner.agent_host.invocation.provider.codex_record import (
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
+)
+from services.agent_runner.agent_host.invocation.provider.usage_record import (
+    HostUsageRow,
+    extract_provider_turn_usage,
 )
 
 from .reply import public_reply_blocks
@@ -152,6 +158,29 @@ def cli_turn_result(config: HostHarnessConfig, claude: ClaudeHostRecord) -> Host
         reply_ref=ref if body is not None else None,
         reply_mode="prefix",
     )
+
+
+def cli_turn_usage(
+    config: HostHarnessConfig, result: HostTurnResult, prices: PriceBook, *, now: datetime
+) -> tuple[HostUsageRow, ...]:
+    """The model calls of a turn the CLI ran by itself, read from its record proof.
+
+    Their `turn_inbox_id` is filled in when the turn is placed (`record_cli_turn`). Unreadable
+    usage is logged and yields no rows: it never keeps the turn off the timeline.
+    """
+    try:
+        return extract_provider_turn_usage(
+            home=config.provider_home,
+            workspace=config.workspace,
+            result=result,
+            inbox_id=0,
+            fallback_model=config.model,
+            fallback_time=now,
+            prices=prices,
+        )
+    except (OSError, RuntimeError, ValueError):
+        logger.opt(exception=True).warning("The usage of a CLI turn could not be read")
+        return ()
 
 
 def agy_turn_result(home: Path, own: AgyBackgroundRecord) -> HostTurnResult:

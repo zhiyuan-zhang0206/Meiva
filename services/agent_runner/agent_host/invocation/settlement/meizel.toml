@@ -1,4 +1,7 @@
-exports = ["cli_turns.py", "execution.py", "recovery.py", "replay.py"]
+exports = ["cli_turns.py", "execution.py", "recovery.py", "replay.py", "usage_rows.py"]
+
+[uses]
+"cli_turns.py" = ["usage_rows.py"]
 
 [purity]
 "__init__.py" = "strict"

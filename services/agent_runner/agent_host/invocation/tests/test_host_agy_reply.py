@@ -620,11 +620,12 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
     (home / "multi-step").unlink()
     (home / "background").touch()
     clock = system_clock()
-    observed: asyncio.Queue[tuple[HostTurnResult, int]] = asyncio.Queue()
+    observed: asyncio.Queue[int] = asyncio.Queue()
     loop = asyncio.get_running_loop()
 
-    def observe(_agent: UUID, _generation: int, result: HostTurnResult, after: int) -> None:
-        _ = loop.call_soon_threadsafe(observed.put_nowait, (result, after))
+    def observe(_agent: UUID, _generation: int, after: int, usage: tuple[object, ...]) -> None:
+        assert usage == (), "Antigravity's own turn names no planner rows to price"
+        _ = loop.call_soon_threadsafe(observed.put_nowait, after)
 
     adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock, observe_cli_turn=observe)
     executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
@@ -637,10 +638,10 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
         first = await executor.run_next(AGENT)
         assert first is not None and first.status is HostTurnStatus.COMPLETED
         (home / "release-background").touch()
-        result, after = await observed.get()
+        after = await observed.get()
     assert after == first.inbox_id
-    assert await adapter.read_reply(AGENT, result) == "detached fixture reply"
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         (turn,) = read_cli_turns(conn, low=0, high=MAX_SEQ)
-    assert (turn.after_inbox_id, turn.result) == (first.inbox_id, result)
+    assert turn.after_inbox_id == first.inbox_id
+    assert await adapter.read_reply(AGENT, turn.result) == "detached fixture reply"
     assert executor.read_page(AGENT, after_id=0, limit=5)[-1].turn == first, "no inbox row"

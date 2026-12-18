@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
@@ -13,6 +14,9 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     record_directory_activity,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
+from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
+
+from .usage_rows import upsert_usage_rows
 
 # meiva:note
 # A turn an external CLI ran by itself (over a finished background task or a fired timer) is no inbox
@@ -56,11 +60,18 @@ def _has_table(conn: Connection) -> bool:
 
 
 def record_cli_turn(
-    conn: Connection, business_key: str, result: HostTurnResult, *, now: datetime
+    conn: Connection,
+    business_key: str,
+    result: HostTurnResult,
+    *,
+    now: datetime,
+    usage: Sequence[HostUsageRow] = (),
 ) -> int | None:
     """Put a closed turn of the CLI's own on the timeline: the inbox id it follows, or None if known.
 
     A turn whose answer has no public part is recorded without a publication and shows nothing.
+    The turn's model calls (`usage`) go into the usage ledger in this same write, under the inbox
+    id the turn follows, so a recorded turn always has its usage.
     """
     source = sha256(business_key.encode()).digest()
     _ = conn.execute(_CREATE)
@@ -86,6 +97,7 @@ def record_cli_turn(
         "VALUES (?, ?, ?, ?)",
         (source, after, result.model_dump_json(), None if publication is None else publication.id),
     )
+    _ = upsert_usage_rows(conn, [replace(row, turn_inbox_id=after) for row in usage])
     record_directory_activity(conn, now)
     return after
 

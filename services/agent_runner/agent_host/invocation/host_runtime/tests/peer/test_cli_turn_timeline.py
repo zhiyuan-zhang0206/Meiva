@@ -2,11 +2,15 @@
 
 import json
 from pathlib import Path
+from sqlite3 import IntegrityError
 
+import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.to_user.delivery.sqlite_store import latest_publication_id
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.tests.signing import AGENT
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
@@ -14,7 +18,11 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
 )
-from services.agent_runner.agent_host.invocation.settlement.cli_turns import record_cli_turn
+from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
+from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
+    read_cli_turns,
+    record_cli_turn,
+)
 
 from ...peer.chat_view import read_chat_view
 from ...routes import LocalRoutes
@@ -109,3 +117,39 @@ async def test_a_cli_turn_is_unread_and_the_last_message(tmp_path: Path) -> None
     assert view.unread and view.seen_id == seen
     latest = await turns.read_latest_reply(AGENT, authorize=lambda _trust, _state: None)
     assert latest == "answer later"
+
+
+def _call(call_id: str, *, calls: int = 1) -> HostUsageRow:
+    return HostUsageRow(
+        call_id, 0, fixed_now(), "subscription", "m", calls, 10, 5, 0, None, 0, 0, 0, None, False
+    )
+
+
+def _ledger(writes: HostLocalWrites) -> list[tuple[object, ...]]:
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        return list(conn.execute("SELECT call_id, turn_inbox_id FROM host_llm_usage_ledger"))
+
+
+async def test_a_cli_turn_and_its_usage_are_one_write(tmp_path: Path) -> None:
+    writes, turns, _ = await _host(tmp_path)
+    first = submit_chat(writes, "one")
+    assert await turns.run_next(AGENT) is not None
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        published = latest_publication_id(conn)
+    with (
+        pytest.raises(IntegrityError),
+        writes.local_turn_transaction(AGENT, write=True) as (conn, _),
+    ):
+        _ = record_cli_turn(
+            conn, "cli:broken", fixed_reply("lost"), now=fixed_now(), usage=(_call("x", calls=0),)
+        )
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_cli_turns(conn, low=0, high=MAX_SEQ) == ()
+        assert latest_publication_id(conn) == published, "the failed write published nothing"
+
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        after = record_cli_turn(
+            conn, "cli:kept", fixed_reply("kept"), now=fixed_now(), usage=(_call("y"),)
+        )
+    assert after == first
+    assert _ledger(writes) == [("y", first)]

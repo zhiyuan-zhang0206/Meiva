@@ -48,7 +48,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.activ
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.usage_ledger import (
     HostUsageLedgerService,
     query_usage_window,
-    upsert_usage_rows,
 )
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     ensure_turn_schema,
@@ -68,6 +67,7 @@ from services.agent_runner.agent_host.invocation.provider.usage_record import (
     HostUsageRow,
     price_usage_row,
 )
+from services.agent_runner.agent_host.invocation.settlement.usage_rows import upsert_usage_rows
 
 _NOW = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
 _AGENT = UUID("0190a000-0000-7000-8000-000000000305")

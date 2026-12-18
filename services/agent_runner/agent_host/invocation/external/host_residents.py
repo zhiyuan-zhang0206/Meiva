@@ -17,6 +17,8 @@ from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.session import BackgroundItem
+from base.lm.pricing import PriceBook
+from base.lm.pricing.archive import load_archive
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
@@ -42,11 +44,12 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
     ProviderReplyDrafts,
     VisibleDraft,
 )
+from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import record_cli_turn
 from services.agent_runner.agent_host.invocation.settlement.recovery import stage_stop_note
 
-from .host_record import cli_turn_result
+from .host_record import cli_turn_result, cli_turn_usage
 from .resident_policy import ResidentPolicy, ResidentState, evictions
 
 # meiva:link base/lm/harness/docs/background-work.md
@@ -54,7 +57,9 @@ from .resident_policy import ResidentPolicy, ResidentState, evictions
 type Resident = HostClaudeResident | HostCodexResident
 # Told of each turn of a CLI's own once it is on the timeline: the agent, its placement generation,
 # the turn's result and the inbox id it follows (usage, the live timeline head).
-type CliTurnObserver = Callable[[UUID, int, HostTurnResult, int], None]
+# Told of each turn a CLI ran by itself once it is on the timeline: the agent, its generation, the
+# inbox id the turn follows and the model calls recorded with it.
+type CliTurnObserver = Callable[[UUID, int, int, tuple[HostUsageRow, ...]], None]
 # What a resident answers when it died before the input reached it: the turn retries once.
 _UNAVAILABLE = frozenset({RESIDENT_UNAVAILABLE, CODEX_RESIDENT_UNAVAILABLE})
 # How often the sweep records the memory of each resident CLI's process tree.
@@ -102,8 +107,11 @@ class HostResidents:
         monotonic: Callable[[], float] = time.monotonic,
         record_writer: Callable[[UUID, int | None], None] | None = None,
         open_codex: OpenCodexSession = open_host_codex_session,
+        prices: PriceBook | None = None,
     ) -> None:
         self._writes, self._clock = writes, clock
+        # Prices the model calls of a turn the CLI ran by itself.
+        self._prices = PriceBook(load_archive(), {}) if prices is None else prices
         self._open_codex = open_codex
         self._record_writer = record_writer
         self._policy = policy or ResidentPolicy()
@@ -309,25 +317,32 @@ class HostResidents:
         self._used[agent] = self._monotonic()
         try:
             result = await asyncio.to_thread(cli_turn_result, config, record)
-            after = await asyncio.to_thread(self._record_cli_turn, agent, record, result)
+            usage = await asyncio.to_thread(
+                cli_turn_usage, config, result, self._prices, now=self._clock.now()
+            )
+            after = await asyncio.to_thread(self._record_cli_turn, agent, record, result, usage)
         except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
             logger.opt(exception=True).warning("Claude turn of its own could not be recorded")
             return
         if after is None or self.on_cli_turn is None:
             return
         try:
-            await asyncio.to_thread(self.on_cli_turn, agent, generation, result, after)
+            await asyncio.to_thread(self.on_cli_turn, agent, generation, after, usage)
         except Exception:
             logger.opt(exception=True).warning("A CLI turn observer failed")
 
     def _record_cli_turn(
-        self, agent: UUID, record: ClaudeHostRecord, result: HostTurnResult
+        self,
+        agent: UUID,
+        record: ClaudeHostRecord,
+        result: HostTurnResult,
+        usage: tuple[HostUsageRow, ...],
     ) -> int | None:
         key = f"meiva.claude-cli-turn.v1:{record.session_id}:{record.turn_id}"
         with self._writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("A turn of the CLI's own needs the current host")
-            return record_cli_turn(conn, key, result, now=self._clock.now())
+            return record_cli_turn(conn, key, result, now=self._clock.now(), usage=usage)
 
     def _retire_soon(self, agent: UUID, resident: Resident, *, noted: bool = False) -> None:
         """Close a resident from a callback or a cancelled turn, which cannot await the close.
