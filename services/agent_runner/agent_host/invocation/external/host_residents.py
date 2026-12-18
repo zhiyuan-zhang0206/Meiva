@@ -16,6 +16,7 @@ from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
+from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_archive
@@ -156,6 +157,7 @@ class HostResidents:
         draft: VisibleDraft | None,
         work: ProviderWorkSteps,
         steering: ProviderChatSteering | None,
+        prepare_input: InputPreparation | None = None,
     ) -> HostHarnessOutcome:
         validate_directories(config)
         if resume is not None and str(UUID(resume)) != resume:
@@ -169,7 +171,9 @@ class HostResidents:
                     return opened
                 if self._record_writer is not None:
                     await asyncio.to_thread(self._record_writer, agent, opened.pid)
-                outcome = await self._turn(agent, opened, config, input, draft, work, steering)
+                outcome = await self._turn(
+                    agent, opened, config, input, draft, work, steering, prepare_input
+                )
                 if outcome.status in ("completed", "interrupted"):
                     return outcome
                 await self.retire(agent)
@@ -189,6 +193,7 @@ class HostResidents:
         draft: VisibleDraft | None,
         work: ProviderWorkSteps,
         steering: ProviderChatSteering | None,
+        prepare_input: InputPreparation | None,
     ) -> HostHarnessOutcome:
         try:
             return await resident.turn(
@@ -198,6 +203,7 @@ class HostResidents:
                 work=work,
                 steering=steering,
                 observe_claude_rate_limit=config.observe_claude_rate_limit,
+                prepare_input=prepare_input,
             )
         except asyncio.CancelledError:
             if resident.submitted:

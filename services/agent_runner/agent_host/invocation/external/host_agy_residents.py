@@ -12,6 +12,7 @@ from uuid import UUID, uuid5
 from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionClock
+from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -93,6 +94,7 @@ class HostAgyResidents:
         drafts: ProviderReplyDrafts | None,
         work: ProviderWorkSteps,
         steering: ProviderChatSteering | None,
+        prepare_input: InputPreparation | None = None,
     ) -> HostHarnessOutcome:
         agent = request.inbound.receipt.agent
         resident = self._live.get(agent) or await self._open(request, config, resume)
@@ -102,7 +104,12 @@ class HostAgyResidents:
             if not await asyncio.to_thread(self._writer.writable, agent, resident.writer):
                 raise HostTurnNotSubmittedError("Agent cannot submit to the resident provider")
             result = await resident.process.turn(
-                input, tools=config.tools, drafts=drafts, work=work, steering=steering
+                input,
+                tools=config.tools,
+                drafts=drafts,
+                work=work,
+                steering=steering,
+                prepare_input=prepare_input,
             )
         except asyncio.CancelledError:
             if resident.process.submitted:

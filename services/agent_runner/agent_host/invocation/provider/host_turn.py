@@ -27,6 +27,7 @@ from base.lm.harness.claude import OAUTH_TOKEN_ENV, AuthConfig, BridgeConfig
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
+from base.lm.harness.delivery import InputPreparation
 from base.lm.harness.session import BackgroundItem
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.lm.system_note import wrap_system_note
@@ -432,6 +433,7 @@ class HostAgyResident:
         drafts: ProviderReplyDrafts | None = None,
         work: ProviderWorkSteps | None = None,
         steering: ProviderChatSteering | None = None,
+        prepare_input: InputPreparation | None = None,
     ) -> HostHarnessOutcome:
         observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
         submitted = foreground_settled = False
@@ -441,7 +443,8 @@ class HostAgyResident:
             nonlocal submitted
             self._registration.follow(tools, self._session.cli_pid)
             submitted = self._submitted = True
-            return _agy_sdk_input(entry, tools, display_to_user=self._display_to_user)
+            ready = entry if prepare_input is None else prepare_input(entry)
+            return _agy_sdk_input(ready, tools, display_to_user=self._display_to_user)
 
         try:
             _ = await self.open()

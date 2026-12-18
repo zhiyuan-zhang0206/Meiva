@@ -8,13 +8,19 @@ from datetime import datetime, timedelta
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict
 
-from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import (
+    InboundRequest,
+    NotCurrentHostError,
+    OperationKey,
+    OriginPrincipal,
+)
 from base.agents.inbox.sqlite_store import read_receipt
 from base.agents.incarnation.host_sdk import RestartSelf
 from base.api_contracts.agent_contract import Harness
@@ -26,7 +32,14 @@ from base.log import logger
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
 
 from ...host_turn import HostTurnExecutor
-from ...host_turn_types import HARNESS_HANDOFF_KIND
+from ...host_turn_store import read_turn
+from ...host_turn_types import (
+    HARNESS_HANDOFF_KIND,
+    QUOTA_WARNING_KIND,
+    QUOTA_WARNING_PREFIX,
+    HostTurnStatus,
+    QuotaWarningNote,
+)
 from ..interactions.operator_contracts import (
     PendingHarnessRestart,
     QuotaFallbackEntry,
@@ -49,7 +62,6 @@ _PROVIDER: Mapping[Harness, Literal["claude", "codex", "antigravity"]] = {
     Harness.ANTIGRAVITY: "antigravity",
 }
 _SYSTEM = OriginPrincipal("system")
-_WARNING_KIND = "quota_warning"
 
 
 class QuotaFaultReceipt(BaseModel):
@@ -288,7 +300,7 @@ def warning_key(state: AccountQuota, window: SubscriptionWindow) -> str:
         f"{account.provider}:{account.account}:{window.group}:{window.name}:"
         f"{window.resets_at.isoformat()}"
     )
-    return f"quota-warning:{sha256(identity.encode()).hexdigest()}"
+    return f"{QUOTA_WARNING_PREFIX}{sha256(identity.encode()).hexdigest()}"
 
 
 def quota_warning(
@@ -321,25 +333,37 @@ def quota_warning(
     )
 
 
+def _warning_claim_active(conn: Connection, inbox_id: int) -> bool:
+    turn = read_turn(conn, inbox_id)
+    return turn is not None and turn.status is HostTurnStatus.RUNNING and not turn.cancel_requested
+
+
 def record_quota_note(
     writes: HostLocalWrites,
     agent: UUID,
     key: str,
     text: str,
+    clock: Callable[[], datetime],
     *,
-    transition: QuotaTransition | None = None,
-    deliver: bool = False,
-) -> bool:
-    kind = (
-        HARNESS_HANDOFF_KIND if transition is not None else ("chat" if deliver else _WARNING_KIND)
-    )
+    transition: QuotaTransition | None,
+    claim: tuple[int, datetime] | None,
+) -> bool | None:
+    kind = HARNESS_HANDOFF_KIND if transition is not None else QUOTA_WARNING_KIND
     payload = None if transition is None else transition.model_dump_json()
     request = InboundRequest(
         agent, _SYSTEM, OperationKey(key), kind, wrap_system_note(text), payload
     )
     with writes.local_turn_transaction(agent, write=True) as (conn, state):
-        if not state.writable or read_receipt(conn, agent, _SYSTEM, request.operation_key):
+        if not state.writable:
+            return None
+        if claim is not None:
+            inbox_id, reset = claim
+            if not _warning_claim_active(conn, inbox_id) or reset <= clock():
+                return None
+        if read_receipt(conn, agent, _SYSTEM, request.operation_key):
             return False
+        if claim is not None and claim[1] <= clock():
+            return None
         _ = writes.stage_inbound(conn, request, target=agent)
     return True
 
@@ -421,8 +445,8 @@ class QuotaFallback:
         text: str,
         *,
         transition: QuotaTransition | None = None,
-        deliver: bool = False,
-    ) -> bool:
+        claim: tuple[int, datetime] | None = None,
+    ) -> bool | None:
         try:
             inserted = await asyncio.to_thread(
                 record_quota_note,
@@ -430,17 +454,20 @@ class QuotaFallback:
                 agent,
                 key,
                 text,
+                self.accounts.clock,
                 transition=transition,
-                deliver=deliver,
+                claim=claim,
             )
+        except NotCurrentHostError:
+            return None
         except (OSError, SQLiteError):
             if not self._note_write_failed:
                 logger.warning("Could not persist a subscription quota note")
                 self._note_write_failed = True
-            return False
+            return None
         if inserted:
-            (self.notify if deliver else self.timeline)(agent)
-        return True
+            self.timeline(agent)
+        return inserted
 
     async def _transition_note(self, agent: UUID, harness: Harness) -> bool:
         pin = self.pin(agent)
@@ -454,44 +481,59 @@ class QuotaFallback:
         key = f"quota-switch:{sha256(identity.encode()).hexdigest()}"
         if self._announced.get(agent) == key:
             return True
-        if not await self._note(
+        recorded = await self._note(
             agent,
             key,
             f"Harness switched from {origin} to {harness.value} because {transition.reason}.",
             transition=transition,
-        ):
+        )
+        if recorded is None:
             return False
         self._announced[agent] = key
         return True
 
-    async def _warn(
-        self,
-        agent: UUID,
-        state: AccountQuota,
-        choices: tuple[QuotaFallbackEntry, ...],
-        harness: Harness,
-    ) -> None:
+    async def warn(
+        self, agent: UUID, harness: Harness, inbox_id: int
+    ) -> tuple[QuotaWarningNote, ...]:
+        state = await self.accounts.state(harness)
+        if state is None or not state.warnings:
+            return ()
         now = self.accounts.clock()
         warned = {key: reset for key, reset in self._warned.get(agent, {}).items() if reset > now}
-        pending = tuple(
-            (key, window)
-            for window in state.warnings
-            if (key := warning_key(state, window)) not in warned
-        )
-        if pending:
-            target = await next_fallback(harness, choices, partial(self._available, agent))
-            for key, window in pending:
-                if (
-                    await self._note(
-                        agent,
-                        key,
-                        quota_warning(state, window, target, self_restart=self.self_restart),
-                        deliver=bool(choices),
-                    )
-                    and window.resets_at is not None
-                ):
-                    warned[key] = window.resets_at
         self._warned[agent] = warned
+        pending = tuple(
+            (warning_key(state, window), window)
+            for window in state.warnings
+            if window.resets_at is not None and window.resets_at > now
+        )
+        if all(key in warned for key, _ in pending):
+            return ()
+        pin = self.pin(agent)
+        choices = () if pin is None else pin.quota_fallback or ()
+        target = await next_fallback(harness, choices, partial(self._available, agent))
+        return await self._write_warnings(agent, inbox_id, state, pending, warned, target)
+
+    async def _write_warnings(
+        self,
+        agent: UUID,
+        inbox_id: int,
+        state: AccountQuota,
+        pending: tuple[tuple[str, SubscriptionWindow], ...],
+        warned: dict[str, datetime],
+        target: QuotaFallbackEntry | None,
+    ) -> tuple[QuotaWarningNote, ...]:
+        notes: list[QuotaWarningNote] = []
+        for key, window in pending:
+            reset = window.resets_at
+            if key in warned or reset is None or reset <= self.accounts.clock():
+                continue
+            text = quota_warning(state, window, target, self_restart=self.self_restart)
+            inserted = await self._note(agent, key, text, claim=(inbox_id, reset))
+            if inserted is not None:
+                warned[key] = reset
+            if inserted:
+                notes.append(QuotaWarningNote(text, reset))
+        return tuple(notes)
 
     async def _apply(
         self,
@@ -517,14 +559,10 @@ class QuotaFallback:
             if applied or self.current(agent) != harness:
                 return applied
         state = await self.accounts.state(harness)
-        if state is None:
+        if state is None or state.exhausted is None:
             return True
         pin = self.pin(agent)
         choices = () if pin is None else pin.quota_fallback or ()
-        if state.exhausted is None:
-            if state.warnings:
-                await self._warn(agent, state, choices, harness)
-            return True
         if not choices:
             return True
         if self.pending(agent) is not None:
