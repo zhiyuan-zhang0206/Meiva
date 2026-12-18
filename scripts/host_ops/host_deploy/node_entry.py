@@ -145,8 +145,9 @@ def run_unit(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(description="Exec a unit of <home>/current/.meiva-units.")
     _ = parser.add_argument("--unit", required=True)
     _ = parser.add_argument("--instance", default=None)
-    # The launcher is `<home>/bin/node_entry.py`, so its home is the directory above `bin`.
-    _ = parser.add_argument("--home", type=Path, default=Path(__file__).absolute().parent.parent)
+    # The launcher is `<home>/bin/node_entry.py` (launchd passes its absolute path), so its home is
+    # the directory above `bin`.
+    _ = parser.add_argument("--home", type=Path, default=Path(__file__).parent.parent)
     args = parser.parse_args(list(argv), namespace=_UnitArgs())
     cmd, overlay, cwd = resolve_unit(args.home, args.unit, args.instance)
     os.chdir(cwd)

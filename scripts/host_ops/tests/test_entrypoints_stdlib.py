@@ -136,7 +136,7 @@ def _spec(unit: str, instance: str | None = None, **fields: object) -> dict[str,
     return {
         "unit": unit,
         "instance": instance,
-        "argv": [sys.executable, "-c", "pass", "{release}", "{units}/f.yml"],
+        "argv": ["/bin/echo", "probe", "{release}", "{units}/f.yml"],
         "env": {"PYTHONPATH": "{release}", "X": "1"},
         "cwd": "{release}",
         **fields,
@@ -147,7 +147,7 @@ def test_node_entry_unit_resolves_placeholders_from_one_release(tmp_path: Path) 
     home = _unit_home(tmp_path, [_spec("host"), _spec("bridge", "agy.18", cwd="/")])
     release = (home / "releases" / "r1").resolve()
     argv, env, cwd = node_entry.resolve_unit(home, "host", None)
-    assert argv[3:] == [str(release), f"{release}/.meiva-units.d/d1/f.yml"]
+    assert argv[2:] == [str(release), f"{release}/.meiva-units.d/d1/f.yml"]
     assert env == {"PYTHONPATH": str(release), "X": "1"} and cwd == release
     assert node_entry.resolve_unit(home, "bridge", "agy.18")[2] == Path("/")
 
@@ -167,7 +167,7 @@ def test_node_entry_unit_fails_fast_on_a_missing_unit(
 @pytest.mark.parametrize(
     "spec",
     [
-        _spec("host", argv=["python", "-c", "pass"]),
+        _spec("host", argv=["echo", "probe"]),
         _spec("host", argv=[]),
         _spec("host", env={"X": 1}),
         _spec("host", cwd=None),
@@ -189,8 +189,9 @@ def test_node_entry_unit_refuses_another_format_or_no_units(tmp_path: Path) -> N
 
 
 def test_node_entry_unit_execs_isolated(tmp_path: Path) -> None:
-    probe = "import json, os, sys; print(json.dumps([os.getcwd(), os.environ['X'], sys.argv[1:]]))"
-    spec = _spec("host", argv=[sys.executable, "-c", probe, "{release}"])
+    probe = tmp_path / "probe.sh"
+    _ = probe.write_text('pwd -P; printf "%s\\n%s\\n" "$X" "$1"\n')
+    spec = _spec("host", argv=["/bin/sh", str(probe), "{release}"])
     home = _unit_home(tmp_path, [spec])
     done = subprocess.run(  # noqa: S603
         [sys.executable, "-I", str(_NODE_ENTRY), "--unit", "host", "--home", str(home)],
@@ -202,4 +203,4 @@ def test_node_entry_unit_execs_isolated(tmp_path: Path) -> None:
     )
     assert done.returncode == 0, done.stderr
     release = str((home / "releases" / "r1").resolve())
-    assert json.loads(done.stdout) == [release, "1", [release]]
+    assert done.stdout.splitlines() == [release, "1", release]
