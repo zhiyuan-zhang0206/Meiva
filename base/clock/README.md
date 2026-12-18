@@ -88,15 +88,9 @@ its process root built. It reads no entropy of its own, so the root chooses the 
 `SystemRandom` where the id must be unguessable) and a test that hands in a seeded generator gets
 the same identifiers on every run. A component does not take an id callable; it takes the generator.
 
-## Debt boundary
+## Purity
 
-`meizel` records four debts against `base/clock/__init__.py`: the wall-clock read behind
-`Clock`'s `now` default, the two `_SystemTimers` reads, and the settings import that builds the
-clock configuration. They are the same fact from four sides — this module is where the tree
-takes the world's time, and it is also where the pure `Clock` lives, so no split removes the
-effect without moving a name that hundreds of importers use. Crossing that boundary is
-recorded, with the measured cost and the condition that revives each debt, as
-`boundary:system-clock-world-point` in
-the [tech-debt ledger](../../future/tech-debt/ledger.md).
+`base/clock/__init__.py` is `strict`: the system wall clock, which reads the local zone, is built
+in `system_zone.py`, the clock root a composition root asks for it.
 
 Parent: [base library](../docs/base.md).
