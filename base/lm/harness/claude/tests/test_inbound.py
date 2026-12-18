@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from claude_agent_sdk.types import RateLimitEvent, RateLimitInfo
+
 from base.lm.harness.claude.inbound import (
     BackgroundTasks,
     MessageKind,
@@ -12,8 +14,10 @@ from base.lm.harness.claude.inbound import (
     message_kind,
     started_identity,
 )
+from base.lm.harness.claude.mapping import map_message
 from base.lm.harness.events import (
     AssistantText,
+    RateLimitObserved,
     ReasoningText,
     SessionStarted,
     TextDelta,
@@ -98,3 +102,16 @@ def test_the_init_names_the_session_and_the_model_unless_it_reports_neither() ->
     assert started_identity(blank, session_id="sess-old", model="model-old") == SessionIdentity(
         session_id="sess-old", model="model-old"
     )
+
+
+def test_sdk_rate_limit_event_keeps_rejection_and_reset() -> None:
+    event = RateLimitEvent(
+        rate_limit_info=RateLimitInfo(
+            status="rejected", resets_at=1797613200, rate_limit_type="five_hour"
+        ),
+        uuid="fixture-rate-limit",
+        session_id="session",
+    )
+    assert map_message(event, turn_id="turn") == [
+        RateLimitObserved("rejected", None, 1797613200, "five_hour", "turn", "session")
+    ]

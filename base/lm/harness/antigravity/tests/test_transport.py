@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,7 +16,7 @@ from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.tests.fake_agy import declare_child
 from base.lm.harness.antigravity.tests.support import Harness, seed_replay_history, start
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
-from base.lm.harness.antigravity.transport import AgyTransport
+from base.lm.harness.antigravity.transport import AgyTransport, prompt_quota_error
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.events import (
     AssistantText,
@@ -775,3 +776,19 @@ async def test_equal_usage_leaves_both_replies_unassigned(tmp_path: Path, order:
         assert sink == [] and harness.session.cli_pid == pid
     finally:
         await harness.stop()
+
+
+def test_individual_acp_quota_error_preserves_the_reported_reset() -> None:
+    now = datetime(2026, 12, 18, tzinfo=UTC)
+    error = {
+        "code": -32603,
+        "message": (
+            "Individual quota reached. Please upgrade your subscription to increase your limits. "
+            "Resets in 1h24m27s."
+        ),
+    }
+    fault = prompt_quota_error(error, now)
+    assert fault is not None
+    assert fault.resets_at == now + timedelta(hours=1, minutes=24, seconds=27)
+    assert prompt_quota_error({"message": "model capacity exhausted"}, now) is None
+    assert prompt_quota_error({"message": "HTTP 429"}, now) is None

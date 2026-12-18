@@ -1,8 +1,9 @@
 import json
-from typing import Annotated, Literal
+from datetime import datetime
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from base.agents.inbox.host_write import DeliveryReceipt
 from base.agents.messages.quote import HostChatQuote
@@ -12,6 +13,7 @@ from base.api_contracts.ask import AnswerQuestions
 from base.api_contracts.live_chat import LiveWatch
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq, Seq
 from base.api_contracts.web.statistics import StatsWindowHours
+from base.lm.effort import EFFORT_VOCAB
 
 from ..config import InboxID, StrictJSON
 from ..peer.agent_label import LabelText
@@ -32,15 +34,62 @@ class OperatorLabel(OperatorAgentTarget):
     label: LabelText
 
 
-class RuntimePin(StrictJSON):
-    harness: Literal[Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] | None = None
+class QuotaFallbackEntry(StrictJSON):
+    harness: Harness
     model: Annotated[str, Field(pattern=r"\S", max_length=256)]
     reasoning_effort: str | None = None
+
+    @model_validator(mode="after")
+    def validate_effort(self) -> Self:
+        if self.reasoning_effort is not None and self.reasoning_effort not in EFFORT_VOCAB:
+            raise ValueError("Unknown fallback reasoning effort")
+        if self.reasoning_effort == "ultra" and self.harness is not Harness.CODEX:
+            raise ValueError("Ultra reasoning effort requires Codex")
+        return self
+
+
+class RuntimePin(StrictJSON):
+    harness: Harness | None = None
+    model: Annotated[str, Field(pattern=r"\S", max_length=256)]
+    reasoning_effort: str | None = None
+    quota_fallback: Annotated[tuple[QuotaFallbackEntry, ...], Field(max_length=4)] | None = None
+
+    @model_validator(mode="after")
+    def validate_fallback(self) -> Self:
+        harnesses = tuple(entry.harness for entry in self.quota_fallback or ())
+        if len(harnesses) != len(set(harnesses)):
+            raise ValueError("A fallback list can name each harness once")
+        if Harness.MEIVA in harnesses and harnesses[-1] is not Harness.MEIVA:
+            raise ValueError("The API-billed Meiva harness must be last")
+        return self
+
+
+class QuotaTransition(StrictJSON):
+    from_harness: Harness
+    to_harness: Harness
+    reason: str
+    decided_at: datetime
+    letter: str | None = None
+
+
+class PendingHarnessRestart(StrictJSON):
+    target: QuotaFallbackEntry
+    transition: QuotaTransition
+
+
+class StoredRuntimePin(RuntimePin):
+    quota_transition: QuotaTransition | None = None
 
 
 # `meiva agents configure`: a runtime pin for the Agent's later turns, or `None` to clear it.
 class OperatorConfigure(OperatorAgentTarget):
     override: RuntimePin | None
+
+    @model_validator(mode="after")
+    def validate_external_override(self) -> Self:
+        if self.override is not None and self.override.harness is Harness.MEIVA:
+            raise ValueError("Meiva requires a configured native fallback")
+        return self
 
 
 class OperatorActivityQuery(OperatorAgentTarget):

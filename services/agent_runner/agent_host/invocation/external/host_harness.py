@@ -28,7 +28,7 @@ from base.agents.upload_delivery.host_attachments import (
 )
 from base.api_contracts.agent_contract import Harness
 from base.lm.attach.files import image_dimensions_from_bytes
-from base.lm.harness import HarnessInput, ImageBlock
+from base.lm.harness import HarnessInput, HarnessQuotaExhaustedError, ImageBlock
 from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES
 from base.lm.harness.base_session import SessionClock
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
@@ -46,6 +46,7 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     write_work_step,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    CHAT_INBOUND_KINDS,
     ExternalHarnessHandoff,
     HostAgyStopWithoutProjectionError,
     HostTurnContractError,
@@ -114,6 +115,8 @@ from .resident_policy import ResidentPolicy
 
 def _require_completed(result: HostHarnessOutcome, resume: str | None) -> None:
     """Raise the typed host-turn failure for any provider outcome but a verifiable completion."""
+    if result.status == "quota_exhausted" and result.quota is not None:
+        raise result.quota
     if result.status == "auth_failed":
         logger.warning("Provider authentication failed; the turn failed as not submitted")
     if result.status in ("not_submitted", "auth_failed"):
@@ -237,6 +240,8 @@ class HostHarnessAdapter:
         _require_completed(result, resume)
         try:
             return await self._verified_turns(config, result, request)
+        except HarnessQuotaExhaustedError:
+            raise
         except (OSError, RuntimeError, ValueError) as error:
             detail = f"{type(error).__name__}: {error}"
             raise HostTurnContractError(f"Provider completion is unverifiable: {detail}") from error
@@ -248,6 +253,7 @@ class HostHarnessAdapter:
         verified = await asyncio.to_thread(verified_result, config, result, input_key)
         if steering := request.steering:
             for outcome in (result, *result.following):
+                _require_completed(outcome, None)
                 keys = outcome.input_keys or (input_key,)
                 proof = (
                     verified
@@ -278,10 +284,13 @@ class HostHarnessAdapter:
     ) -> HarnessInput:
         inbound = request.inbound
         raw_content = await _expand_slash(
-            inbound_content(inbound), inbound.kind, config, self._load_skills
+            inbound_content(inbound),
+            "chat" if inbound.kind in CHAT_INBOUND_KINDS else inbound.kind,
+            config,
+            self._load_skills,
         )
         files = inbound_attachments(inbound.payload_json)
-        if inbound.kind != "chat" or (not raw_content.strip() and not files):
+        if inbound.kind not in CHAT_INBOUND_KINDS or (not raw_content.strip() and not files):
             raise HostTurnNotSubmittedError("Host harness accepts text chat input")
         policy = TimestampPolicy.off() if self._timestamps is None else self._timestamps.policy()
         content = await asyncio.to_thread(

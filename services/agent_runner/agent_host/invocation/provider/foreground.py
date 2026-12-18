@@ -4,11 +4,13 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from typing import Literal
 
 from base.lm.harness import (
     BridgeEvent,
     HarnessInput,
+    HarnessQuotaExhaustedError,
     InputInContext,
     InputLost,
     InputRejected,
@@ -34,7 +36,13 @@ from .work_steps import ProviderWorkSteps
 
 type _Session = ClaudeSession | CodexSession | AgySession
 type HostHarnessStatus = Literal[
-    "completed", "unsealed_stop", "not_submitted", "auth_failed", "interrupted", "unknown"
+    "completed",
+    "unsealed_stop",
+    "not_submitted",
+    "auth_failed",
+    "interrupted",
+    "unknown",
+    "quota_exhausted",
 ]
 type ClaudeRateLimitObserver = Callable[[RateLimitObserved], Awaitable[None]]
 
@@ -53,6 +61,7 @@ class HostHarnessOutcome:
     following: tuple[HostHarnessOutcome, ...] = ()
     # The Claude CLI joined the input to a turn of its own; `record_floor` is that turn's floor.
     absorbed: bool = False
+    quota: HarnessQuotaExhaustedError | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +89,7 @@ class ObservedHostTurn:
     inputs: list[str] = field(default_factory=list[str])
     defer: bool = False
     batch_steering: bool = False
+    rejected_limit: RateLimitObserved | None = None
 
     async def _offer(self, session: _Session, target: tuple[str, int]) -> None:
         if (steering := self.steering) is None:
@@ -173,11 +183,22 @@ class ObservedHostTurn:
             async for event in stream:
                 if getattr(event, "generation", session.generation) != session.generation:
                     continue
+                if (
+                    isinstance(event, TurnFaulted)
+                    and event.turn_id == self.turn_id
+                    and event.quota is not None
+                ):
+                    return _with_completed(completed, _quota_outcome(expected_session, event.quota))
                 if isinstance(event, TurnCompleted) and event.turn_id == self.turn_id:
-                    _ = self._verify_completion(event, expected_session)
                     outcome = host_outcome(
-                        event, expected_session, self, agy=isinstance(session, AgySession)
+                        event,
+                        expected_session,
+                        self,
+                        agy=isinstance(session, AgySession),
                     )
+                    if outcome.status == "quota_exhausted" and event.session_id == expected_session:
+                        return _with_completed(completed, outcome)
+                    _ = self._verify_completion(event, expected_session)
                     self.inputs.insert(0, key)
                     completed.append(replace(outcome, input_keys=tuple(self.inputs)))
                     if (
@@ -190,6 +211,7 @@ class ObservedHostTurn:
                     self.turn_id = self.draft_origin = self.draft_input = None
                     self.in_context = False
                     self.inputs.clear()
+                    self.rejected_limit = None
                     self.defer = True
                     continue
                 await self._activity(event, key, expected_session, observe_claude_rate_limit)
@@ -209,12 +231,8 @@ class ObservedHostTurn:
             self.pending.pop(key, None)
         else:
             self._observe_steering(event)
-        if (
-            observe_claude_rate_limit is not None
-            and isinstance(event, RateLimitObserved)
-            and event.session_id == expected_session
-        ):
-            await observe_claude_rate_limit(event)
+        if isinstance(event, RateLimitObserved) and event.session_id == expected_session:
+            await self._observe_limit(event, observe_claude_rate_limit)
         if (origin := self.draft_origin) is None:
             return
         if self.drafts is not None and self.turn_id == origin[0]:
@@ -230,6 +248,14 @@ class ObservedHostTurn:
                 input_keys=accepted_keys,
                 reply_proven=self.drafts is not None and self.drafts.proves_reply(event),
             )
+
+    async def _observe_limit(
+        self, event: RateLimitObserved, reader: ClaudeRateLimitObserver | None
+    ) -> None:
+        if event.status == "rejected" and event.turn_id in (None, self.turn_id):
+            self.rejected_limit = event
+        if reader is not None:
+            await reader(event)
 
     def _observe(self, event: BridgeEvent, key: str, expected_session: str) -> None:
         if isinstance(event, SessionStarted) and event.session_id != expected_session:
@@ -266,6 +292,12 @@ def host_outcome(
         return HostHarnessOutcome(
             "completed", expected, agy_projection=terminal.record_projection, agy_stop_reason=reason
         )
+    if (
+        terminal.is_error
+        and not terminal.interrupted
+        and (quota := _terminal_quota(terminal, observed.rejected_limit))
+    ):
+        return _quota_outcome(expected, quota)
     # Refused before any model step ran: nothing executed, so the turn is safely retryable.
     if (
         terminal.is_error
@@ -277,6 +309,39 @@ def host_outcome(
     if terminal.is_error or terminal.interrupted:
         return HostHarnessOutcome("unknown", expected, "provider reported an unsuccessful turn")
     return HostHarnessOutcome("completed", expected, provider_turn_id=observed.provider_turn_id)
+
+
+def _with_completed(
+    completed: list[HostHarnessOutcome], quota: HostHarnessOutcome
+) -> HostHarnessOutcome:
+    if completed:
+        return replace(completed[0], following=(*completed[1:], quota))
+    return quota
+
+
+def _quota_outcome(expected: str, quota: HarnessQuotaExhaustedError) -> HostHarnessOutcome:
+    return HostHarnessOutcome("quota_exhausted", expected, str(quota), quota=quota)
+
+
+def _terminal_quota(
+    terminal: TurnCompleted, rejected: RateLimitObserved | None
+) -> HarnessQuotaExhaustedError | None:
+    if terminal.error_code in {"usageLimitExceeded", "rateLimitExceeded"}:
+        return HarnessQuotaExhaustedError(terminal.stop_reason or terminal.error_code)
+    if (
+        rejected is not None
+        or terminal.api_error_status == 429
+        or terminal.error_code in {"rate_limit", "rate_limit_error"}
+        or any(error.startswith("You've hit your limit") for error in terminal.errors)
+    ):
+        resets_at = None
+        if rejected is not None and rejected.resets_at is not None:
+            resets_at = datetime.fromtimestamp(rejected.resets_at, UTC)
+        return HarnessQuotaExhaustedError(
+            terminal.errors[0] if terminal.errors else "Claude Code usage limit reached",
+            resets_at=resets_at,
+        )
+    return None
 
 
 def _agy_stop_reason(terminal: TurnCompleted) -> AgyTerminalReason | None:

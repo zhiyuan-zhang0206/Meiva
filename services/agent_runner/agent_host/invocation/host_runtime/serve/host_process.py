@@ -13,11 +13,11 @@ from services.agent_runner.browser_http.server import BrowserListenerConfig
 from ...host_turn import HostTurnExecutor
 from ...host_turn_types import HostTurnInput, HostTurnResult
 from ..capabilities.schedule_engine import ScheduleLaunch
-from ..config import NodeConfig
+from ..config import AgentConfig, NodeConfig
 from ..sdk.host_sdk import HostSDKServer
 
 
-class NativeTurnGraph(Protocol):
+class MeivaHarnessTurn(Protocol):
     async def execute(
         self,
         executor: HostTurnExecutor,
@@ -27,6 +27,19 @@ class NativeTurnGraph(Protocol):
         clock: Clock,
         sdk: HostSDKServer | None,
     ) -> HostTurnResult: ...
+
+
+@dataclass(slots=True)
+class NativeFallbacks:
+    build: Callable[[AgentConfig], MeivaHarnessTurn | None]
+    graphs: dict[UUID, MeivaHarnessTurn] = field(default_factory=dict[UUID, MeivaHarnessTurn])
+
+    def prepare(self, entry: AgentConfig) -> bool:
+        graph = self.build(entry)
+        if graph is None:
+            return False
+        self.graphs[entry.agent] = graph
+        return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +53,7 @@ class HostProcess:
     schedules: ScheduleLaunch
     euid: int
     pid: int
-    native: Mapping[UUID, NativeTurnGraph]
+    native: Mapping[UUID, MeivaHarnessTurn]
     read_nonce: Callable[[], str] | None = None
     managed_claude_credentials: bool = False
     linked_files: LinkedFilePolicy | None = None
@@ -48,3 +61,4 @@ class HostProcess:
     user_home: Path = field(kw_only=True)
     config_path: Path | None = None
     system_timezone: str | tzinfo | None = None
+    native_fallbacks: NativeFallbacks | None = None

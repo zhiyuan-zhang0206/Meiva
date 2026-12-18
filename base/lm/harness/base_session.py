@@ -20,6 +20,7 @@ from base.lm.harness.delivery import (
 from base.lm.harness.events import (
     AckSignal,
     BridgeEvent,
+    HarnessQuotaExhaustedError,
     SessionBound,
     SessionClosed,
     SessionFailed,
@@ -666,7 +667,8 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
 
     def _fail_turn(self, turn: ActiveTurn, exc: BaseException) -> None:
         turn.interrupt_ready.set()
-        self._emit(TurnFaulted(turn_id=turn.turn_id, error=f"turn failed: {exc}"))
+        quota = exc if isinstance(exc, HarnessQuotaExhaustedError) else None
+        self._emit(TurnFaulted(turn_id=turn.turn_id, error=f"turn failed: {exc}", quota=quota))
         if self._active is turn:
             self._active = None
 

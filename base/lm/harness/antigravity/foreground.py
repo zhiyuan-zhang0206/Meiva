@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from functools import partial
 from itertools import combinations
 
@@ -27,19 +28,21 @@ from base.lm.harness.antigravity.mapping import (
 )
 from base.lm.harness.antigravity.transcript.input_store import (
     received_keys,
+    row_input_key,
 )
 from base.lm.harness.antigravity.transcript.snapshot import (
     TranscriptSnapshot,
     make_record_projection,
     projected_block_key,
 )
-from base.lm.harness.antigravity.transport import AgyTransport
+from base.lm.harness.antigravity.transport import AgyTransport, prompt_quota_error
 from base.lm.harness.base_session import ActiveTurn
 from base.lm.harness.delivery import DeliveryLedger, InputPhase
 from base.lm.harness.engine import ForegroundStallProof
 from base.lm.harness.events import (
     AssistantText,
     BridgeEvent,
+    HarnessQuotaExhaustedError,
     ProviderRecordProjection,
     ReasoningDelta,
     ReasoningText,
@@ -431,6 +434,27 @@ class PromptTurn:
                 yield frame
             else:
                 projection.pending.append(frame)
+
+    def quota_fault(
+        self, error: object, transcript: TranscriptSnapshot, now: datetime
+    ) -> HarnessQuotaExhaustedError | None:
+        fault = prompt_quota_error(error, now)
+        if fault is not None:
+            return fault
+        rows = transcript.rows[self.transcript_offset :]
+        if not rows or rows[-1].get("type") != "ERROR_MESSAGE":
+            return None
+        boundary = next(
+            (
+                row
+                for row in reversed(rows[:-1])
+                if row.get("type") in {"USER_INPUT", "SYSTEM_MESSAGE"}
+            ),
+            None,
+        )
+        if boundary is None or row_input_key(boundary, self.keys) is None:
+            return None
+        return prompt_quota_error({"message": rows[-1].get("error")}, now)
 
     def prompt_stop(self, request: int, response: dict[str, object]) -> tuple[str | None, object]:
         result = response.get("result")

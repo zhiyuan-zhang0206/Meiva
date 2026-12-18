@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
@@ -217,10 +218,17 @@ class SessionFaulted:
 # meiva:note
 # One turn failed, and this event names it, so only that turn can be ended by it.
 # meiva:link base/lm/harness/docs/attribution.md
+class HarnessQuotaExhaustedError(RuntimeError):
+    def __init__(self, detail: str, *, resets_at: datetime | None = None) -> None:
+        super().__init__(detail)
+        self.resets_at = resets_at
+
+
 @dataclass(frozen=True, slots=True)
 class TurnFaulted(SessionFaulted):
     turn_id: str
     error: str
+    quota: HarnessQuotaExhaustedError | None = None
 
 
 class StreamEndReason(StrEnum):

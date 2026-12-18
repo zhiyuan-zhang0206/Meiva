@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import re
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -37,7 +39,12 @@ from base.lm.harness.antigravity.trajectory import (
 from base.lm.harness.antigravity.transcript.window import session_file
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
 from base.lm.harness.delivery import HarnessInput, InputBlock, TextBlock
-from base.lm.harness.events import SessionFailed, StreamEnd, StreamEndReason
+from base.lm.harness.events import (
+    HarnessQuotaExhaustedError,
+    SessionFailed,
+    StreamEnd,
+    StreamEndReason,
+)
 from base.lm.harness.process import (
     ChildProbe,
     WaitClock,
@@ -625,3 +632,19 @@ class AgyTransport:
         if parked and end.stream_end.reason is StreamEndReason.CLEAN_EOF:
             return StreamEndError(StreamEnd(StreamEndReason.CLEAN_EOF, parked_turn_id), str(end))
         return end
+
+
+_QUOTA_RESET = re.compile(r" Resets in (?:(\d{1,3})h)?(?:(\d{1,2})m)?(?:(\d{1,2})s)?\.$")
+
+
+def prompt_quota_error(error: object, now: datetime) -> HarnessQuotaExhaustedError | None:
+    message = error.get("message") if is_object_dict(error) else None
+    if not isinstance(message, str) or not message.startswith("Individual quota reached."):
+        return None
+    reset = _QUOTA_RESET.search(message)
+    if reset is None or not any(reset.groups()):
+        return HarnessQuotaExhaustedError(message)
+    hours, minutes, seconds = (int(part or 0) for part in reset.groups())
+    return HarnessQuotaExhaustedError(
+        message, resets_at=now + timedelta(hours=hours, minutes=minutes, seconds=seconds)
+    )

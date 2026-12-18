@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Generator
+from collections.abc import Awaitable, Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
@@ -51,6 +51,8 @@ from base.agents.incarnation.host_sdk import (
     RenewShellSession,
     ReservedScheduleCall,
     ReserveScheduleCall,
+    RestartQueued,
+    RestartSelf,
     SendAccepted,
     SendFromSchedule,
     SendToAgent,
@@ -157,6 +159,9 @@ class HostSDKServer:
         self._births: ManagedBirthService | None = None
         self._peer_calls: AgentPeerCalls | None = None
         self._external_bridge: HostExternalMcpBridge | None = None
+        self.restart: Callable[[UUID, RestartSelf, Callable[[], None]], Awaitable[None]] | None = (
+            None
+        )
         self._launched: dict[int, LaunchSession | ScheduleProcess] = {}
 
     def register_external_bridge(self, bridge: HostExternalMcpBridge) -> None:
@@ -696,6 +701,26 @@ class HostSDKServer:
             return HostSDKRefusal(reason="unauthorized")
         return await asyncio.to_thread(self._shell_action, launch, peer, request)
 
+    async def _restart_self(
+        self, launch: LaunchSession | ScheduleProcess, peer: OwnedProcess, request: RestartSelf
+    ) -> RestartQueued | HostSDKRefusal:
+        restart = self.restart
+        if (
+            restart is None
+            or not isinstance(launch, LaunchSession)
+            or not sdk_allowed(launch.disabled, "self.restart")
+        ):
+            return HostSDKRefusal(reason="unauthorized")
+
+        def authorize() -> None:
+            if self._authenticate(peer) is not launch:
+                raise UnverifiedCallerError("Harness restart requires its live SDK caller")
+            self._require_active(launch)
+
+        authorize()
+        await restart(launch.agent, request, authorize)
+        return RestartQueued()
+
     async def _route_request(
         self, peer: OwnedProcess, line: bytes
     ) -> HostSDKResult | HostSDKRefusal:
@@ -703,6 +728,8 @@ class HostSDKServer:
         if isinstance(request, _SHELL_REQUESTS):
             return await self._handle_shell_request(peer, request)
         launch = self._authenticate(peer)
+        if isinstance(request, RestartSelf):
+            return await self._restart_self(launch, peer, request)
         if isinstance(request, SpawnAgent):
             return await self._spawn_child(launch, peer, request)
         if isinstance(request, ReadAgentDirectory):

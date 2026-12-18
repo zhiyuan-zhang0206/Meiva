@@ -1,14 +1,17 @@
+import asyncio
 import re
 from collections.abc import Callable, Mapping, Set
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Literal
 
+from base.agents.birth.harness_cli_login import cli_environment, cli_login
+from base.agents.birth.harness_model_probe import probe_cli_models
 from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from base.agents.incarnation.host_sdk import SpawnAgent
 from base.agents.to_user.host_links import LinkedFilePolicy
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
@@ -141,8 +144,9 @@ def linked_file_policy(
     for entry in config.agents:
         if entry.external_handoff is not None:
             provider_roots.append(entry.external_handoff.from_provider_home)
-        if entry.native is not None:
-            protected.append(entry.native.key_file)
+        for profile in (entry.native, entry.native_fallback):
+            if profile is not None:
+                protected.append(profile.key_file)
     account_home = user_home.resolve()
     shared_homes = (account_home, home.resolve(), account_home / ".codex", account_home / ".claude")
     private_provider_roots = tuple(
@@ -283,3 +287,51 @@ def _model_family_profiles(
     }.get(prefix)
     matched = enrolled or tuple(p for p in profiles if p.harness is family)
     return matched if (matched or family is not None) else profiles
+
+
+_FALLBACK_CATALOGUE_TTL = timedelta(minutes=1)
+
+
+class FallbackCatalogue:
+    def __init__(
+        self,
+        config: NodeConfig,
+        user_home: Path,
+        environ: Mapping[str, str],
+        clock: Callable[[], datetime],
+    ) -> None:
+        self.config, self.user_home, self.environ, self.clock = config, user_home, environ, clock
+        self._cache: dict[Harness, tuple[datetime, tuple[ProbedHarnessModel, ...]]] = {}
+        self._lock = asyncio.Lock()
+
+    def _read(self, harness: Harness) -> tuple[ProbedHarnessModel, ...]:
+        binary = self.config.executable_for(harness)
+        if binary is None:
+            return ()
+        try:
+            binary = require_executable(binary)
+            home = self.config.default_external_provider_home(harness.value, self.user_home)
+        except (OSError, ValueError):
+            return ()
+        env = cli_environment(harness, self.environ, home=home, path_env=self.environ.get("PATH"))
+        login = cli_login(harness, str(binary), environment=env, now=self.clock())
+        if login.signed_in is not True:
+            return ()
+        found = probe_cli_models(
+            harness, str(binary), home=home, environment=env, agy_stdout=login.cli_stdout
+        )
+        return () if found.signed_in is False else found.models
+
+    async def supports(self, harness: Harness, model: str, effort: str | None) -> bool:
+        async with self._lock:
+            now = self.clock()
+            cached = self._cache.get(harness)
+            if cached is None or now - cached[0] >= _FALLBACK_CATALOGUE_TTL:
+                models = await asyncio.to_thread(self._read, harness)
+                self._cache[harness] = (now, models)
+            else:
+                _, models = cached
+        return any(
+            entry.id == model and (effort is None or effort in entry.reasoning_effort_options)
+            for entry in models
+        )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.incarnation.host_capability_wire import BornAncestor, ReadBornChain
 from base.agents.incarnation.host_sdk import HostSDKRefusal
 from base.agents.messages.kwargs import read_meiva_kwargs
-from base.clock.tests.fakes import system_clock
+from base.clock.tests.fakes import clock_at, system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.config.tests.configuration import defaults
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
@@ -258,8 +259,6 @@ def test_direct_parent_inherit_md_is_injected_and_personal_notes_stay_private(
     assert note is not None
     assert _note_tag(note) == "inherited_memory"
     content = _note_text(note)
-    from datetime import datetime
-
     stamp = (
         ctx.timestamp_policy().format(
             datetime.fromisoformat(str(note.additional_kwargs["meiva_created_at"]))
@@ -371,7 +370,8 @@ def test_chain_is_read_at_each_establishment(
 def test_content_is_deterministic(host: HostReads, machine_identity: MachineIdentityReader) -> None:
     _write_inherit(600361, "stable block")
     _chain(host, _row(600361, machine_identity.name()))
-    ctx = _context(host, machine_identity)
+    clock = clock_at(datetime(2026, 4, 30, 12, 0, 0, tzinfo=UTC))
+    ctx = replace(_context(host, machine_identity), clock_factory=lambda: clock)
 
     first = inherit.inherited_memory_note(ctx)
     second = inherit.inherited_memory_note(ctx)

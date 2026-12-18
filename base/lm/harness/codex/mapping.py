@@ -127,14 +127,24 @@ class TurnFields:
     status: str
     error_message: str | None
     duration_ms: int
+    error_code: str | None = None
 
     @classmethod
     def parse(cls, turn: RequestParams) -> TurnFields:
+        error = _as_object(turn.get("error"))
         return cls(
             status=_as_text(turn.get("status")) or "unknown",
-            error_message=_as_text(_as_object(turn.get("error")).get("message")),
+            error_message=_as_text(error.get("message")),
             duration_ms=_as_int(turn.get("durationMs")) or 0,
+            error_code=codex_error_code(error),
         )
+
+
+def codex_error_code(error: RequestParams) -> str | None:
+    code = _as_text(error.get("codexErrorInfo"))
+    if code is None and error.get("message") == "usage limit reached":
+        return "usageLimitExceeded"
+    return code
 
 
 def approval_denial(method: str, params: RequestParams) -> str:

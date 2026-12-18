@@ -5,7 +5,7 @@ from enum import StrEnum
 
 from base.host.boundary.json_values import is_object_list
 from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
-from base.lm.harness.codex.mapping import TurnFields, assistant_text
+from base.lm.harness.codex.mapping import TurnFields, assistant_text, codex_error_code
 from base.lm.harness.events import TurnCompleted, Usage
 from base.lm.harness.session import SessionTotals
 
@@ -80,6 +80,7 @@ class Bind:
 class ErrorReport:
     text: str
     turn_id: str | None
+    code: str | None = None
 
 
 # meiva:note
@@ -203,8 +204,9 @@ def binding(container: RequestParams, *, previous: str | None, starting: bool) -
 def error_report(params: RequestParams) -> ErrorReport | None:
     if bool(params.get("willRetry", False)):
         return None
-    message = str(as_object(params.get("error")).get("message") or "app-server reported an error")
-    return ErrorReport(text=message, turn_id=as_text(params.get("turnId")))
+    error = as_object(params.get("error"))
+    message = as_text(error.get("message")) or "app-server reported an error"
+    return ErrorReport(message, as_text(params.get("turnId")), codex_error_code(error))
 
 
 # meiva:note
@@ -247,6 +249,7 @@ def settle(
         is_error=is_error,
         interrupted=interrupted,
         stop_reason=fields.error_message,
+        error_code=fields.error_code,
         num_turns=num_turns,
         duration_ms=fields.duration_ms,
         usage=usage,
