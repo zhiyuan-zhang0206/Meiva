@@ -105,3 +105,16 @@ def test_label_reports_the_host_refusal() -> None:
     refused = httpx.Response(400, json={"error": "a label holds no control characters"})
     with pytest.raises(ValueError, match="label refused: a label holds no control"):
         set_label(_label_client([], refused), LabelOptions(agent_id=7, text="a\tb"))
+
+
+def test_ls_names_a_host_that_did_not_answer(capsys: pytest.CaptureFixture[str]) -> None:
+    roster = {**_ROSTER, "incomplete_nodes": ["mini"]}
+
+    def handle(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=roster)
+
+    client = httpx.Client(base_url="http://127.0.0.1:1", transport=httpx.MockTransport(handle))
+    print_agents(client, ListOptions(query="", limit=None))
+    out, err = capsys.readouterr()
+    assert len(out.splitlines()) == 3
+    assert err == "incomplete: mini\n"

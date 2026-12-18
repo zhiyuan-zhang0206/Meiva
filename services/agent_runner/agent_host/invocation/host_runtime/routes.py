@@ -83,6 +83,7 @@ from .interactions.operator_contracts import (
     operator_receipt,
 )
 from .interactions.operator_routing.agent_ref import with_agent_refs
+from .interactions.operator_routing.cluster_roster import with_cluster_roster
 from .interactions.operator_routing.current_placement import CurrentPlacement
 from .interactions.operator_routing.label_route import write_operator_label
 from .interactions.operator_routing.settle_route import reconcile_route, settle_route
@@ -751,7 +752,7 @@ def local_operator_routes(
         else routes.build(delivery, operator=relay.forward, operator_roster=relay.live_roster)
     )
     scoped = {("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
-    return with_agent_refs({**built, **scoped}, routes.agent_by_alias)
+    return with_agent_refs({**with_cluster_roster(built, relay), **scoped}, routes.agent_by_alias)
 
 
 async def _no_runtime(_raw: bytes) -> JSONAnswer:

@@ -55,6 +55,7 @@ class _Agent(TypedDict):
 
 class _Roster(TypedDict):
     agents: list[_Agent]
+    incomplete_nodes: NotRequired[list[str]]
 
 
 class _Timeline(TypedDict):
@@ -210,6 +211,8 @@ def print_agents(client: httpx.Client, opts: ListOptions) -> None:
     shown = selected if opts.limit is None else selected[: opts.limit]
     for row in shown:
         print(*row, sep="\t")
+    for node in roster.get("incomplete_nodes", []):
+        print(f"incomplete: {node}", file=sys.stderr)
     if len(shown) < len(selected):
         print(
             f"{len(selected) - len(shown)} more agent(s); raise --limit or narrow --query",
