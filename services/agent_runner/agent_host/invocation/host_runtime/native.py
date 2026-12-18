@@ -55,6 +55,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 
 from .config import AgentConfig, NodeConfig, read_native_model_key, require_external_directory
 from .interactions.questions import HostQuestions
+from .peer.agent_label import shown_labels
 from .sdk.host_sdk import HostSDKServer
 
 _log = logging.getLogger(__name__)
@@ -140,12 +141,17 @@ class NativeGraph:
         async def open_questions() -> Sequence[OpenQuestion]:
             return await asyncio.to_thread(HostQuestions(executor.writes, clock.now).read, agent)
 
+        birth = self.prompt.label
+        shown = await asyncio.to_thread(shown_labels, executor.writes, (agent,), lambda _a: birth)
+
         ctx = MeivaContext(
             clock_factory=lambda: clock,
             hosted_resources=await resources.turn(),
             original_incarnation=binding.incarnation,
             claim_native_inbox=binding.claim_inbox,
-            native_host_prompt=replace(self.prompt, open_questions=open_questions),
+            native_host_prompt=replace(
+                self.prompt, label=shown[agent], open_questions=open_questions
+            ),
             agent=self.slices,
             extensions=EMPTY,
             commands=CommandCatalog.system(
@@ -355,7 +361,7 @@ def native_graphs(
             )
         graphs[entry.agent] = NativeGraph(
             native.thread_id,
-            NativeHostPrompt(workspace, native.label, _no_open_questions),
+            NativeHostPrompt(workspace, entry.birth_label(), _no_open_questions),
             ParentFacts(environment, workspace, executable, source_root, (), config.node),
             slices,
             catalog,

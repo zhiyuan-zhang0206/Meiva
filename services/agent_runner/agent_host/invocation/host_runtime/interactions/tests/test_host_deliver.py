@@ -61,6 +61,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.timel
     render_timeline_entry,
     timeline_sender_lookup,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.peer.agent_label import write_label
 from services.agent_runner.agent_host.invocation.host_runtime.peer.host_deliver import (
     HOST_DELIVER_PATH,
     HostDeliverClient,
@@ -414,7 +415,7 @@ async def test_timeline_renders_external_sender_metadata_and_fallback_lookup(
     assert len(page) == 2
 
     lookup = timeline_sender_lookup(
-        (),
+        lambda _agent: None,
         {},
         None,
         None,
@@ -607,15 +608,17 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
             status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
         )
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(sync_handler)) as http_client:
-        sync_client = HostSyncClient(
-            db_path=air_db,
-            local_host="air",
-            peers=(PeerSyncTarget("mini", httpx.URL("http://mini.ts.net:18282")),),
-            client=http_client,
-            clock=lambda: now,
-        )
-        assert await sync_client.sync_all_once() == {"mini": 2}
+    async def sync_air() -> dict[str, int]:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(sync_handler)) as http_client:
+            return await HostSyncClient(
+                db_path=air_db,
+                local_host="air",
+                peers=(PeerSyncTarget("mini", httpx.URL("http://mini.ts.net:18282")),),
+                client=http_client,
+                clock=lambda: now,
+            ).sync_all_once()
+
+    assert await sync_air() == {"mini": 2}
 
     air_bridge = HostExternalMcpBridge(
         host_db_path=air_db,
@@ -642,6 +645,25 @@ async def test_bridge_configured_labels_sync_and_required_claim_label(tmp_path: 
     machines = await air_bridge.list_machines()
     mini_machine = next(m for m in machines if m["name"] == "mini")
     assert mini_machine["harnesses"] == ["antigravity"]
+    await _relabel_reaches_both_hosts(writes, mini_bridge, air_bridge, sync_air)
+
+
+async def _relabel_reaches_both_hosts(
+    writes: HostLocalWrites,
+    mini: HostExternalMcpBridge,
+    air: HostExternalMcpBridge,
+    sync_air: Callable[[], Awaitable[dict[str, int]]],
+) -> None:
+    """The operator relabels the Agent on its own host; the summary is republished, so
+    `list_agents` on both hosts shows the new label, not the configured birth label."""
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = write_label(conn, "Renamed")
+    mini.seed_sync_state((AGENT,))
+    mini_rows = (await mini.list_agents(kind="cluster", display_to_user=False))["agents"]
+    assert _ROWS.validate_python(mini_rows)[0]["label"] == "Renamed"
+    assert await sync_air() == {"mini": 1}
+    air_rows = _ROWS.validate_python((await air.list_agents())["agents"])
+    assert {row["alias"]: row["label"] for row in air_rows}[405] == "Renamed"
 
 
 async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Path) -> None:

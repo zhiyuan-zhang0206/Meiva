@@ -2,11 +2,12 @@
 # An Agent's operator label lives in its own agent.db, so the host that runs the Agent is the only
 # writer and the label moves with the Agent's database. A stored row overrides the birth label;
 # a row holding NULL is an explicit clear (the Agent shows no label). No row means the birth label.
-# Every reader takes the label from `effective_label` on the owning host; peers see it through
-# the roster rows that host serves.
+# Every reader takes the label from `effective_label` on the owning host: the roster, and through
+# `shown_labels` the Agent's own ID note, `list_agents` and timeline sender names. Peers see it
+# through the roster rows and agent summaries that host serves.
 
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from sqlite3 import Connection
 from typing import Annotated
 from uuid import UUID
@@ -16,6 +17,7 @@ from pydantic import AfterValidator
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.host.boundary.untyped import object_of
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, RosterCache
 
 from ..config import AgentConfig, ManagedBirthFacts
 
@@ -90,6 +92,41 @@ def labelled_placement(
         return state.placement, effective_label(conn, birth_labels(agent))
 
     return project
+
+
+def shown_labels(
+    writes: HostLocalWrites,
+    agents: Sequence[UUID],
+    birth: Callable[[UUID], str | None],
+    *,
+    cache: RosterCache[LabelledPlacement] | None = None,
+) -> dict[UUID, str | None]:
+    """The label each Agent shows now, read from the store the roster reads. An Agent this host
+    does not hold (or cannot read) shows its birth label. A label is not a trust decision, so the
+    read skips the membership check; with `cache`, an unchanged agent.db is not reopened."""
+    shown = {
+        placement.agent: label
+        for placement, label in writes.read_roster_snapshots(
+            agents, labelled_placement(birth), membership_verified=True, cache=cache
+        )
+    }
+    return {agent: shown[agent] if agent in shown else birth(agent) for agent in agents}
+
+
+@dataclass(frozen=True, slots=True)
+class ShownLabels:
+    """`shown_labels` over one host's Agents with a shared cache: every surface that names a local
+    Agent (its ID note, `list_agents`, timeline senders, agent summaries) reads through it."""
+
+    writes: HostLocalWrites
+    birth: Callable[[UUID], str | None]
+    cache: RosterCache[LabelledPlacement] = field(default_factory=RosterCache)
+
+    def read(self, agents: Sequence[UUID]) -> dict[UUID, str | None]:
+        return shown_labels(self.writes, agents, self.birth, cache=self.cache)
+
+    def __call__(self, agent: UUID) -> str | None:
+        return self.read((agent,))[agent]
 
 
 def write_label(conn: Connection, text: LabelText) -> str | None:

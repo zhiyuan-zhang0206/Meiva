@@ -14,7 +14,8 @@
   takes) and wakes an idle agent. A new send needs `--new-operation`, which prints its retry key
   before submission; after a lost response, repeat the send with `--client-message-id KEY` to
   recover the original delivery instead of sending twice.
-- `meiva agents label ID TEXT` sets the label an agent shows in `ls` and the web roster; `""`
+- `meiva agents label ID TEXT` sets the label an agent shows everywhere: `ls`, the web roster,
+  timeline sender names, the agent-facing `list_agents` and the agent's own ID note; `""`
   clears it. The host that runs the agent is the only writer: the gateway routes the call there
   (this node, a peer through its operator relay, or the External MCP bridge), so another node's
   roster shows the new label from the next read. An external agent's own MCP `set_label` and

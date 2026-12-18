@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
@@ -133,7 +133,7 @@ def collect_agents_page(
     local_node: str,
     cluster_alias_for: Callable[[UUID], int | None],
     is_cluster_running: Callable[[UUID], bool],
-    configured_labels: Mapping[UUID, str | None] | None = None,
+    labels: Callable[[Sequence[UUID]], Mapping[UUID, str | None]],
     configured_display: Mapping[UUID, bool] | None = None,
     display_to_user: bool | None = None,
     query: str | None = None,
@@ -146,21 +146,20 @@ def collect_agents_page(
 ) -> dict[str, object]:
     rows: list[dict[str, object]] = []
     seen_uuids: set[str] = set()
+    shown = labels(tuple(provider_roster))
     for agent_uuid, agent_harness in provider_roster.items():
         alias = cluster_alias_for(agent_uuid)
         running = is_cluster_running(agent_uuid)
         uid_str = str(agent_uuid)
         seen_uuids.add(uid_str)
         birth = managed_births.get(agent_uuid)
-        cfg_label = None if configured_labels is None else configured_labels.get(agent_uuid)
-        label = birth.label if (birth is not None and birth.label) else cfg_label
         cfg_disp = True if configured_display is None else configured_display.get(agent_uuid, True)
         rows.append(
             {
                 "kind": "cluster",
                 "alias": alias,
                 "uuid": uid_str,
-                "label": label,
+                "label": shown[agent_uuid],
                 "harness": agent_harness.value,
                 "host": local_node,
                 "status": "running" if running else "idling",

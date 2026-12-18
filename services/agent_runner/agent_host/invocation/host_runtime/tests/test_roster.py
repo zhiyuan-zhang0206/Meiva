@@ -37,6 +37,9 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 
 from ..config import ManagedBirthFacts
 from ..interactions.operator_routing.agent_ref import with_agent_refs
+from ..interactions.operator_routing.label_route import OperatorLabels
+from ..interactions.timeline_turn import timeline_sender_lookup
+from ..peer.agent_label import ShownLabels
 from ..routes import LocalRoutes
 from .host_fixture import fixed_now, fixed_reply, fixture_host, submit_chat
 
@@ -226,8 +229,11 @@ async def test_a_hidden_codex_worker_number_reads_its_timeline(tmp_path: Path) -
 
 async def test_operator_label_overrides_the_birth_label_in_the_roster(tmp_path: Path) -> None:
     routes, _ = _hidden_codex_routes(tmp_path)
-    routes = replace(routes, birth_labels={AGENT: "Born"}.get)
+    published: list[UUID] = []
+    routes = replace(routes, labels=OperatorLabels({AGENT: "Born"}.get, published.append))
     route_map = with_agent_refs(routes.build(None), routes.agent_by_alias)
+    shown = ShownLabels(routes.writes, {AGENT: "Born"}.get)
+    sender = timeline_sender_lookup(shown, {}, None, None)
 
     async def roster_label() -> JsonValue:
         status, body = (await route_map["POST", "/host-local/roster"](b"{}"))[:2]
@@ -241,11 +247,15 @@ async def test_operator_label_overrides_the_birth_label_in_the_roster(tmp_path: 
         return status, _OBJECT.validate_json(raw)
 
     assert await roster_label() == "Born"
+    assert (shown(AGENT), sender(AGENT)[0]) == ("Born", "Born")
     assert await label(9759, "  Reviewer  ") == (200, {"agent": str(AGENT), "label": "Reviewer"})
     assert await roster_label() == "Reviewer"
+    assert (shown(AGENT), sender(AGENT)[0]) == ("Reviewer", "Reviewer")
+    assert published == [AGENT]
     assert await label(str(AGENT), "Second") == (200, {"agent": str(AGENT), "label": "Second"})
     assert await label(9759, "") == (200, {"agent": str(AGENT), "label": None})
     assert await roster_label() is None
+    assert shown.read((AGENT,)) == {AGENT: None}
     status, refused = await label(9759, "two\nlines")
     assert status == 400, refused
     assert await roster_label() is None

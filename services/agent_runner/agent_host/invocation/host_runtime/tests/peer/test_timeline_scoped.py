@@ -204,7 +204,10 @@ async def test_timeline_wire_resolves_queued_agent_sender(
     turns = HostTurnExecutor(writes, execute, fixed_now)
     (entry,) = turns.read_page(AGENT, limit=1)
     lookup = timeline_sender_lookup(
-        (), {AGENT: ManagedBirthFacts(receipt="a" * 64, label=label, alias=9934)}, None, None
+        {AGENT: label}.get,
+        {AGENT: ManagedBirthFacts(receipt="a" * 64, label=label, alias=9934)},
+        None,
+        None,
     )
     rendered = await render_timeline_entry(
         turns, AGENT, entry, OriginPrincipal("operator:fixture"), None, sender_lookup=lookup
