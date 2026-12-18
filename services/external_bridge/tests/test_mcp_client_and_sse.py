@@ -260,6 +260,7 @@ class _ClientHome:
         self.accepted: set[str] = set()
         self.status: object = None
         self.status_reported = asyncio.Event()
+        self.acked = asyncio.Event()
 
     def wire(self, req: httpx.Request) -> httpx.Response:
         assert req.headers["x-meiva-client-pairing"] == "test-pairing"
@@ -293,6 +294,7 @@ class _ClientHome:
             if self.lose_ack:
                 self.lose_ack = False
                 raise httpx.ReadError("ACK committed before the response was lost")
+            self.acked.set()
             result = {"acked": int(not already), "already_acked": already}
         return httpx.Response(200, json={"result": {"structuredContent": result}})
 
@@ -345,6 +347,52 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
 
 async def _running() -> AttachedRunStatus:
     return "running"
+
+
+@pytest.mark.parametrize("inner", [False, True])
+async def test_malformed_status_report_does_not_cancel_inbox_send(
+    tmp_path: Path, inner: bool
+) -> None:
+    home = _ClientHome()
+    home.lose_ack = False
+    sending = asyncio.Event()
+
+    def wire(request: httpx.Request) -> httpx.Response:
+        if b'"report_runtime_state"' not in request.content:
+            return home.wire(request)
+        home.status_reported.set()
+        if inner:
+            return httpx.Response(200, json={"result": {"content": [{"text": "{broken"}]}})
+        return httpx.Response(200, content=b"{broken")
+
+    async def send(_text: str, key: str) -> None:
+        sending.set()
+        _ = await home.status_reported.wait()
+        await asyncio.sleep(0)
+        home.accepted.add(key)
+
+    async def read_status() -> AttachedRunStatus:
+        _ = await sending.wait()
+        return "running"
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
+        mcp = McpStreamableClient(
+            "https://meiva.example/mcp",
+            lambda: _TEST_BEARER,
+            http,
+            agent_uuid="fixture-agent",
+            binding_id="a" * 32,
+            cascade_id="cascade",
+            client_pairing="test-pairing",
+        )
+        slot = tmp_path / "send-slot.json"
+        sender = AttachedSender(mcp, "scope", slot, tmp_path / "app.lock", send, home.witnessed)
+        async with asyncio.TaskGroup() as tasks:
+            task = tasks.create_task(sender.run(read_status=read_status))
+            _ = await asyncio.wait_for(home.acked.wait(), 5)
+            _ = task.cancel()
+    assert not slot.exists()
+    assert home.ack_keys == list(home.accepted)
 
 
 class _DelayedAdmission:

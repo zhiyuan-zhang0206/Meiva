@@ -39,6 +39,14 @@ def _as_dict(value: object, context: str) -> dict[str, object]:
     return dict(value)
 
 
+def _decode_object(data: bytes | str, context: str) -> dict[str, object]:
+    try:
+        decoded = object_of(json.loads, data)
+    except (ValueError, RecursionError) as error:
+        raise McpRpcError(f"{context}: malformed JSON") from error
+    return _as_dict(decoded, context)
+
+
 def _as_list(value: object, context: str) -> list[dict[str, object]]:
     if not is_object_list(value):
         raise McpRpcError(f"{context}: expected JSON array")
@@ -161,7 +169,7 @@ class McpStreamableClient:
         sid = object_of(resp.headers.get, "mcp-session-id")
         if isinstance(sid, str) and sid:
             self.session_id = sid
-        envelope = _as_dict(object_of(resp.json), f"MCP {method}")
+        envelope = _decode_object(resp.content, f"MCP {method}")
         if "error" in envelope:
             err = _as_dict(envelope["error"], f"MCP {method} error")
             raise McpRpcError(f"MCP {method} failed ({err.get('code')}): {err.get('message')}")
@@ -201,7 +209,7 @@ class McpStreamableClient:
             if is_object_dict(first):
                 raw_text = first.get("text")
                 if isinstance(raw_text, str):
-                    return _as_dict(object_of(json.loads, raw_text), f"tool {name}")
+                    return _decode_object(raw_text, f"tool {name}")
         return {}
 
     async def _call_as_self(self, name: str, arguments: Mapping[str, object]) -> dict[str, object]:

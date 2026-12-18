@@ -92,12 +92,13 @@ class AttachedInbox:
                 return agent
 
         agent = await asyncio.to_thread(verify)
-        previous = self.read_run_status(agent, scope.binding_id)
-        self._reported_status[agent, scope.binding_id] = (
-            status,
-            asyncio.get_running_loop().time() + _STATUS_TTL_S,
-        )
-        if previous != status and self.notify is not None:
+        key = (agent, scope.binding_id)
+        now = asyncio.get_running_loop().time()
+        previous, expires = self._reported_status.get(key, ("unavailable", now))
+        self._reported_status[key] = (status, now + _STATUS_TTL_S)
+        # An expired sample still owns its invalidation until a report or sweep replaces it.
+        changed = previous != status or (expires <= now and status != "unavailable")
+        if changed and self.notify is not None:
             self.notify(agent)
 
     def _expire_run_status(self) -> None:

@@ -124,20 +124,6 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         },
     },
     {
-        "name": "report_runtime_state",
-        "description": "Report the current RunStatus from the paired Antigravity bridge.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "caller": _CALLER_SCHEMA,
-                "binding_id": {"type": "string"},
-                "cascade_id": {"type": "string"},
-                "status": {"enum": ["running", "idle", "unavailable"]},
-            },
-            "required": ["caller", "binding_id", "cascade_id", "status"],
-        },
-    },
-    {
         "name": "display_to_user",
         "description": (
             "Durable presentation from the calling external agent to the human user inside the Meiva UI "

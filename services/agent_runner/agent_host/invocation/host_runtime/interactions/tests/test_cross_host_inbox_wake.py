@@ -537,6 +537,27 @@ async def _assert_scoped_run_status(mcp: httpx.AsyncClient) -> None:
     assert (await _client_call(mcp, "report_runtime_state", arguments))["isError"] is False
 
 
+@pytest.mark.parametrize("sweep_first", [False, True])
+async def test_expired_running_status_invalidates_once(tmp_path: Path, sweep_first: bool) -> None:
+    bridge, _ = _make_bridge(
+        tmp_path, node="mini", now=datetime(2026, 12, 19, tzinfo=UTC), attached=True
+    )
+    inbox = AttachedInbox(bridge.writes, {AGENT}, bridge.hub)
+    notifications: list[UUID] = []
+    inbox.notify = notifications.append
+    scope = ClientScope(str(AGENT), _BINDING, _PAIRING)
+    await inbox.report_runtime_state(scope, _CASCADE, "running")
+    assert notifications == [AGENT]
+
+    inbox._reported_status[AGENT, _BINDING] = ("running", asyncio.get_running_loop().time())
+    assert inbox.read_run_status(AGENT, _BINDING) == "unavailable"
+    if sweep_first:
+        inbox._expire_run_status()
+    await inbox.report_runtime_state(scope, _CASCADE, "unavailable")
+    inbox._expire_run_status()
+    assert notifications == [AGENT, AGENT]
+
+
 async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
     record = tmp_path / "transcript_full.jsonl"
     _ = record.write_bytes(
