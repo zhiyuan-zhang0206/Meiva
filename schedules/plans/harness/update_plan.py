@@ -17,16 +17,7 @@ class RoundDecision:
     failure_message: str | None
 
 
-def decide_round(
-    report: ConvergenceReport | None, *, skipped_non_production: bool = False
-) -> RoundDecision:
-    if skipped_non_production or report is None:
-        return RoundDecision(
-            telemetry_payload={"status": "skipped", "reason": "non_production"},
-            log_line="skipped: non-production identity",
-            failure_message=None,
-        )
-
+def decide_round(report: ConvergenceReport) -> RoundDecision:
     outcomes_payload = [
         {
             "cli": o.cli,

@@ -54,8 +54,11 @@ built-in it was not told to run.
   non-zero exit (`nonzero_exit`) or a timeout (`timeout`) is printed to the schedule log with the
   exit code and the last lines of stderr (credential-shaped text masked) and emitted as
   `claude_auth_keepalive_round` with `status="failed"`; the round does not retry, because every
-  retry would be another model call for a condition that does not change in minutes. A non-production
-  identity skips, as `harness-cli-update` does.
+  retry would be another model call for a condition that does not change in minutes.
+- Both work on the account's own home, which they read from the OS account database: the host
+  runs a schedule with `HOME` set to its own home, but the harness CLIs and their logins live in
+  the account's. Neither checks for a production identity; a built-in is created disabled, so only
+  a host an operator enabled it on runs it.
 
 The `runtime-invariant-watch` and `agent-watch` schedules were retired: every signal they judged
 lived in PostgreSQL tables (Runtime Protocol turn, effect and stream rows; `agents_meta`, shell

@@ -5,9 +5,6 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,13 +40,6 @@ def test_manifest_declares_harness_cli_update() -> None:
     assert (_REPO_ROOT / "schedules" / entry["script"]).is_file()
 
 
-def test_decide_round_skipped_non_production() -> None:
-    decision = decide_round(None, skipped_non_production=True)
-    assert decision.telemetry_payload == {"status": "skipped", "reason": "non_production"}
-    assert "skipped: non-production" in decision.log_line
-    assert decision.failure_message is None
-
-
 def test_decide_round_success() -> None:
     report = ConvergenceReport(
         outcomes=(
@@ -79,44 +69,6 @@ def test_decide_round_failure() -> None:
     assert decision.telemetry_payload["failed_count"] == 1
     assert decision.failure_message is not None
     assert "claude (npm install failed: EACCES)" in decision.failure_message
-
-
-def test_execute_round_skips_on_non_production(
-    machine_identity: MachineIdentityReader,
-    emitted_events: EmittedEvents,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    inputs = ScheduleInputs(
-        emitted_events.producer,
-        LoadedCommit(_REPO_ROOT, None),
-        machine=machine_identity,
-        home=tmp_path / "custom-home",
-    )
-
-    def _dummy_runner(
-        command: str,
-        *,
-        timeout: float,
-        env: Mapping[str, str],
-    ) -> CommandResult:
-        return CommandResult(exit_code=0, stdout="", stderr="")
-
-    execute_round(
-        _SLOT,
-        None,
-        inputs=inputs,
-        user_home=tmp_path / "user",
-        base_env={},
-        is_production=False,
-        run_shell=_dummy_runner,
-    )
-
-    out = capsys.readouterr().out
-    assert "harness-cli-update: skipped: non-production identity" in out
-    update_events = emitted_events.named("harness_cli_update_round")
-    assert len(update_events) == 1
-    assert update_events[0].attributes == {"status": "skipped", "reason": "non_production"}
 
 
 def test_execute_round_runs_and_emits_telemetry_on_production(
@@ -158,7 +110,6 @@ def test_execute_round_runs_and_emits_telemetry_on_production(
         inputs=inputs,
         user_home=user_home,
         base_env={"PATH": "/usr/bin:/bin"},
-        is_production=True,
         run_shell=_runner,
     )
 
@@ -207,30 +158,9 @@ def test_execute_round_raises_on_failure(
             inputs=inputs,
             user_home=user_home,
             base_env={"PATH": "/usr/bin:/bin"},
-            is_production=True,
             run_shell=_failing_runner,
         )
 
     update_events = emitted_events.named("harness_cli_update_round")
     assert len(update_events) == 1
     assert update_events[0].attributes["status"] == "failed"
-
-
-def test_harness_cli_update_schedule_once_flag(tmp_path: Path) -> None:
-    (tmp_path / ".env").write_text("MEIVA_MACHINE_NAME=runner-test\n")
-    script = _REPO_ROOT / "schedules" / "jobs" / "harness" / "harness-cli-update-schedule.py"
-    done = subprocess.run(
-        [sys.executable, str(script), "--once"],
-        cwd=_REPO_ROOT,
-        env={
-            **os.environ,
-            "MEIVA_HOME": str(tmp_path),
-            "MEIVA_MACHINE_NAME": "runner-test",
-        },
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
-    assert "harness-cli-update: skipped: non-production identity" in done.stdout

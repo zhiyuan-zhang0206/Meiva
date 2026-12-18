@@ -8,9 +8,8 @@ import os
 import sys
 from datetime import UTC, datetime
 from functools import partial
-from pathlib import Path
 
-from base.cluster.derive import production_identity
+from base.host.system.hostport import process_account
 from base.paths.home import resolve_meiva_home
 from schedules.jobs.entry import open_schedule_entry
 from schedules.jobs.harness.claude_auth_keepalive import (
@@ -26,18 +25,18 @@ CRON = "10 0,6,12,18 * * *"
 
 if __name__ == "__main__":
     home = resolve_meiva_home()
-    user_home = Path.home()
-    env = dict(os.environ)
+    # The host runs a schedule with HOME set to its own home; the harness CLIs and their logins
+    # live in the account's home, which the OS account database names.
+    user_home = process_account()[2]
+    env = {**os.environ, "HOME": str(user_home)}
     with open_schedule_entry(
         globals().get("MEIVA_SCHEDULE_INPUTS"), home=home, process=PROCESS_NAME
     ) as inputs:
-        is_prod = production_identity(inputs.machine, home=inputs.home)
         round_once = partial(
             execute_round,
             inputs=inputs,
             user_home=user_home,
             base_env=env,
-            is_production=is_prod,
             locate=locate_claude,
             run_command=default_command_runner,
         )
