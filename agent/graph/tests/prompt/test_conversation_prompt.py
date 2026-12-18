@@ -2,10 +2,7 @@ import os
 
 import pytest
 
-from agent.preparation.prompt.conversation import (
-    harness_user_reply_section,
-    user_reply_section,
-)
+from agent.preparation.prompt.conversation import user_reply_section
 from agent.preparation.prompt.live import LiveSdk, SectionInputs
 from agent.preparation.prompt.skill_selection import SkillView
 from agent.preparation.prompt.system_prompt import build_system_prompt
@@ -51,11 +48,10 @@ def test_user_attention_is_shared_across_harnesses(fast_ack: bool) -> None:
     canonical = _inputs(_slices(agent__fast_acknowledgement=fast_ack))
     _, attention = _blocks(user_reply_section(canonical))
 
-    for render in (user_reply_section, harness_user_reply_section):
-        rendered = render(inputs)
-        assert "## Language" not in rendered
-        _, policy = _blocks(rendered)
-        assert policy == attention
+    rendered = user_reply_section(inputs)
+    assert "## Language" not in rendered
+    _, policy = _blocks(rendered)
+    assert policy == attention
 
     assert ("one brief visible confirmation" in attention) is fast_ack
     assert ("Skip low-information opening acknowledgements" in attention) is not fast_ack
@@ -86,15 +82,6 @@ def test_prefix_syntax_explains_folding_and_correction() -> None:
     assert "resend it with a valid prefix" in syntax
     assert "reasoning need no prefix" in syntax
     assert DISPLAY_TO_USER not in attention and HIDE_FROM_USER not in attention
-
-
-def test_only_claude_handoff_has_terminal_summary_guidance() -> None:
-    slices = _slices()
-    claude = harness_user_reply_section(_inputs(slices, harness=Harness.CLAUDE_CODE))
-    ordinary = harness_user_reply_section(_inputs(slices, harness=Harness.CODEX))
-    assert "terminal-style final summary" in claude
-    assert "terminal-style final summary" not in ordinary
-    assert _blocks(claude)[1:] == _blocks(ordinary)[1:]
 
 
 def test_full_native_prompt_includes_delivery_policy_without_plugins() -> None:
