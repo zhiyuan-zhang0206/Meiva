@@ -35,6 +35,27 @@ describe("live Chat timeline pages from the host", () => {
       .toEqual(expect.arrayContaining(["answer before any input", "answer after one", "answer after three"]));
   });
 
+  it("reads a row from a peer agent that has a label and no number", () => {
+    const pages = readBoth();
+    const two = liveEntries(pages).find((entry) => entry.input === "two");
+    expect(two).toMatchObject({ input_sender_label: "Peer", input_source: "other" });
+    expect(two).not.toHaveProperty("input_sender_alias");
+    const items = currentTimelineItems(pages, liveEntries(pages), "unavailable", agent);
+    const sent = items.find((item) => item.kind === "inbound_chat" && item.payload === "two");
+    expect(sent?.source).toBe("agent:0190a000-0000-7484-873b-dc20576b7fed?label=Peer");
+  });
+
+  it("reads a row and a CLI turn that carry a field from a newer host", () => {
+    const [three, two] = newest.entries;
+    const newer = {
+      ...three, from_newer_host: 1, cli_turns: (three.cli_turns ?? []).map((cli) => ({ ...cli, from_newer_host: 1 })),
+    };
+    const report = vi.fn();
+    const page = readLiveTimeline({ ...newest, entries: [newer, two], from_newer_host: 1 }, null, report);
+    expect(report).not.toHaveBeenCalled();
+    expect(said([page])).toEqual(["two", "three", "answer after three"]);
+  });
+
   it("skips and reports a row it cannot read instead of failing the conversation", () => {
     const [three, two] = newest.entries;
     // The shape that blanked an agent: a CLI turn that borrowed the inbox id of the row it follows.

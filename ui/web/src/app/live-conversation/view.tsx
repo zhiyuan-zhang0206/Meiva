@@ -32,10 +32,8 @@ function needsOlderHeadPage(entries: readonly LiveTurn[], nextBeforeId: number |
   if (nextBeforeId === null || entries.length === 0) return false;
   if (entries.every(({ status }) => status === "received")) return true;
   const loadedIds = new Set(entries.map((entry) => entry.inbox_id));
-  if (entries.some((entry) =>
-    entry.foreground_inbox_id !== undefined &&
-    entry.foreground_inbox_id < nextBeforeId &&
-    !loadedIds.has(entry.foreground_inbox_id)
+  if (entries.some(({ foreground_inbox_id: root }) =>
+    root != null && root < nextBeforeId && !loadedIds.has(root)
   )) {
     return true;
   }

@@ -9,6 +9,7 @@ from base.agents.history.context_breakdown import (
     ContextCategory,
     ContextSection,
 )
+from base.agents.history.live_timeline import LiveTimelinePage
 from base.agents.messages.quote import QuoteV2
 from base.agents.observation.roster import (
     AgentCard,
@@ -166,6 +167,7 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     LiveHostUsage,
     LiveOperations,
     LiveOperatorAgent,
+    LiveTimelinePage,
     LiveShell,
     LiveSubagent,
     LiveSubscriptionBalances,

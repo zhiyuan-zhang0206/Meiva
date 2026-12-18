@@ -11,6 +11,9 @@ from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
 
+from pydantic import BaseModel, ValidationError
+
+from base.agents.history.live_timeline import LiveCliTurn, LiveTimelineEntry
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, OriginPrincipal
 from base.agents.messages.quote import host_chat_quote
@@ -148,6 +151,17 @@ def _cli_span(
     return ids[0] if cursor else 0, MAX_SEQ if beyond is None else beyond - 1
 
 
+def check_live_row(contract: type[BaseModel], row: Mapping[str, object]) -> None:
+    """Log a served row that breaks its contract; the web client leaves such a row out."""
+    try:
+        _ = contract.model_validate_json(json.dumps(row))
+    except ValidationError as error:
+        fields = sorted({".".join(map(str, issue["loc"])) for issue in error.errors()})
+        _log.error(
+            "Live timeline row %s breaks %s: %s", row.get("inbox_id"), contract.__name__, fields
+        )
+
+
 def timeline_cursor(rows: Sequence[TimelineRow], shown: int, *, more: bool) -> int | None:
     """The cursor after the `shown` rendered rows, or None at the end of the timeline."""
     if shown == len(rows) and not more:
@@ -204,6 +218,7 @@ async def render_timeline_entries(
                 await render_cli_turn(turns, agent, turn, placement.generation)
                 for turn in row.cli_turns
             ]
+        check_live_row(LiveTimelineEntry, entry)
         if bounded:
             size += len(json.dumps(entry).encode()) + 2
             if entries and size > _LIVE_PAGE_ENTRY_BYTES:
@@ -216,6 +231,8 @@ async def render_timeline_entries(
         await render_cli_turn(turns, agent, turn, placement.generation)
         for turn in (placement.leading if whole else ())
     ]
+    for turn in leading:
+        check_live_row(LiveCliTurn, turn)
     return RenderedTimeline(entries, leading)
 
 

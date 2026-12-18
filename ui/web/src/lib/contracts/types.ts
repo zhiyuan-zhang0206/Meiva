@@ -29,6 +29,12 @@ export interface AgentStepsSnapshot {
 }
 
 type Schemas = components["schemas"];
+// Each schema a generated host wire validator checks, as `<Schema>Wire`.
+export type LiveTimelinePageWire = Schemas["LiveTimelinePage"];
+export type LiveTimelineEntryWire = Schemas["LiveTimelineEntry"];
+export type LiveCliTurnWire = Schemas["LiveCliTurn"];
+export type LivePriorMessageWire = Schemas["LivePriorMessage"];
+export type LiveWorkItemWire = Schemas["LiveWorkItem"];
 
 // meiva:note
 // QuestionItem is the standalone feed element; QuestionSpec is what one question asks.

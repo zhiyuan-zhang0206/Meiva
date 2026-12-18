@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from sqlite3 import Connection
 from uuid import UUID
 
 from pydantic import TypeAdapter
 
+from base.agents.history.live_timeline import LiveTimelineEntry
 from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
     ExternalAgentStore,
@@ -18,6 +21,14 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.exter
 )
 
 _ROWS = TypeAdapter(list[dict[str, object]])
+_LIVE = TypeAdapter(list[LiveTimelineEntry])
+
+
+def _served(conn: Connection, agent: str) -> list[dict[str, object]]:
+    """The external timeline rows, each held to the live timeline contract the web reads."""
+    entries, _ = external_timeline_entries(conn, agent)
+    _ = _LIVE.validate_json(json.dumps(entries))
+    return entries
 
 
 def _register_external_agent(store: ExternalAgentStore, db_path: Path) -> str:
@@ -79,7 +90,7 @@ def test_external_timeline_merges_pending_finished_and_unlinked_work_steps(tmp_p
         )
         conn.commit()
 
-        entries_running, _id_map = external_timeline_entries(conn, ext_uuid)
+        entries_running = _served(conn, ext_uuid)
         assert len(entries_running) == 1
         assert entries_running[0]["status"] == "running"
         running_work = _ROWS.validate_python(entries_running[0]["work_items"])
@@ -147,7 +158,7 @@ def test_external_timeline_merges_pending_finished_and_unlinked_work_steps(tmp_p
         )
         conn.commit()
 
-        entries_done, _ = external_timeline_entries(conn, ext_uuid)
+        entries_done = _served(conn, ext_uuid)
         assert len(entries_done) == 3
         turn_entry, reply_entry, unlinked_entry = entries_done
         assert turn_entry["status"] == "completed"
@@ -192,7 +203,7 @@ def test_acked_inbox_stays_running_while_external_runtime_status_is_running(
         )
         conn.commit()
 
-        entries_running, _ = external_timeline_entries(conn, ext_uuid)
+        entries_running = _served(conn, ext_uuid)
         assert len(entries_running) == 1
         assert entries_running[0]["status"] == "running"
 
@@ -205,6 +216,6 @@ def test_acked_inbox_stays_running_while_external_runtime_status_is_running(
             now="2026-12-16T10:00:10Z",
         )
         conn.commit()
-        entries_done, _ = external_timeline_entries(conn, ext_uuid)
+        entries_done = _served(conn, ext_uuid)
         assert len(entries_done) == 1
         assert entries_done[0]["status"] == "completed"

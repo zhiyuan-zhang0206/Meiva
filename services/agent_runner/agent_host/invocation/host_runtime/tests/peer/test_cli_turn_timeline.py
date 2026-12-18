@@ -4,11 +4,13 @@ import json
 import os
 from pathlib import Path
 from sqlite3 import IntegrityError
+from uuid import UUID
 
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.history.live_timeline import LiveTimelinePage
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.to_user.delivery.sqlite_store import latest_publication_id
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -35,6 +37,14 @@ WEB_FIXTURE = (
     / "ui/web/src/app/live-conversation/fixtures/live-timeline-cli-turns.json"
 )
 _ROWS = TypeAdapter(list[dict[str, JsonValue]])
+# A peer agent with no legacy number: the roster row #10129 broke on, as a timeline sender.
+PEER = UUID("0190a000-0000-7484-873b-dc20576b7fed")
+
+
+def _peer_says(writes: HostLocalWrites, content: str) -> None:
+    origin = OriginPrincipal(f"agent:{PEER}")
+    key = OperationKey(f"node-send-v2:{UUID(int=len(content), version=4)}")
+    _ = writes.accept(InboundRequest(AGENT, 0, origin, key, "chat", content))
 
 
 def _cli_turn(writes: HostLocalWrites, name: str) -> None:
@@ -53,7 +63,15 @@ async def _host(tmp_path: Path) -> tuple[HostLocalWrites, HostTurnExecutor, Loca
 
     turns = HostTurnExecutor(writes, execute, fixed_now, resolve_reply=reply)
     routes = LocalRoutes(
-        writes, turns, {AGENT: Harness.CLAUDE_CODE}, OriginPrincipal("o:f"), {}, 0, {}, {}
+        writes,
+        turns,
+        {AGENT: Harness.CLAUDE_CODE},
+        OriginPrincipal("o:f"),
+        {},
+        0,
+        {},
+        {},
+        sender_lookup=lambda sender: ("Peer" if sender == PEER else None, None),
     )
     return writes, turns, routes
 
@@ -83,11 +101,17 @@ def _names(page: dict[str, JsonValue], *, descending: bool) -> list[str]:
 
 
 async def _timeline(tmp_path: Path) -> LocalRoutes:
-    """Real producer state: CLI turns before any input, after a row, and after the newest row."""
+    """Real producer state: CLI turns before any input, after a row, and after the newest row.
+
+    Row two comes from a peer agent that has a label and no number.
+    """
     writes, turns, routes = await _host(tmp_path)
     _cli_turn(writes, "before any input")
     for name in ("one", "two", "three"):
-        _ = submit_chat(writes, name)
+        if name == "two":
+            _peer_says(writes, name)
+        else:
+            _ = submit_chat(writes, name)
         assert await turns.run_next(AGENT) is not None
         if name != "two":
             _cli_turn(writes, f"after {name}")
@@ -141,10 +165,14 @@ def _without_wall_clock(page: dict[str, JsonValue]) -> dict[str, JsonValue]:
     return {**page, "entries": list[JsonValue](entries)}
 
 
-async def test_the_web_fixture_is_the_real_producer_output(tmp_path: Path) -> None:
+async def test_the_web_fixture_is_the_real_producer_output_and_keeps_its_contract(
+    tmp_path: Path,
+) -> None:
     routes = await _timeline(tmp_path)
     first = await _page(routes, order="desc")
     second = await _page(routes, order="desc", before_id=first["next_before_id"])
+    for page in (first, second):
+        _ = LiveTimelinePage.model_validate_json(json.dumps(page))
     pages = [_without_wall_clock(first), _without_wall_clock(second)]
     produced = json.dumps({"pages": pages}, indent=2, sort_keys=True) + "\n"
     if os.environ.get("MEIVA_WRITE_WEB_FIXTURES") == "1":
