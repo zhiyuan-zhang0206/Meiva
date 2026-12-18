@@ -18,7 +18,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import quote
 
 from base.paths import workspace_path
 from base.paths.private_dir import ensure_private_dir
@@ -54,10 +53,6 @@ def upload_url(agent_id: int, name: str) -> str:
     return f"/api/agents/{agent_id}/uploads/{name}"
 
 
-def delivered_upload_url(agent_id: int, batch_id: str, ordinal: int) -> str:
-    return f"/api/agents/{agent_id}/uploads/{batch_id}/{ordinal}"
-
-
 # meiva:note
 # Traversal-safe resolution of an upload name inside one directory: a name that escapes it
 # (`..`, an absolute path, a separator that survived) raises `ValueError`, so a crafted url or
@@ -81,46 +76,3 @@ def resolve_upload_path(directory: Path, name: str) -> Path:
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # per file — read-into-memory + disk cap
 MAX_AGENT_UPLOAD_BYTES = 500 * 1024 * 1024  # total per agent (quota)
 MAX_AGENT_UPLOAD_FILES = 1000  # file count per agent (inode-ish bound)
-STAGED_FILE_TTL_SECONDS = 24 * 60 * 60
-
-# Suffixes whose content executes in a browser when served inline (direct
-# navigation / iframe). Served with Content-Disposition: attachment +
-# X-Content-Type-Options: nosniff instead of refused, so a legitimate upload
-# (an HTML mockup an agent is asked to analyze) still works — the agent reads
-# files itself and is unaffected by how the browser would render them.
-_RENDERABLE_SUFFIXES = frozenset({".html", ".htm", ".svg", ".xhtml", ".xml", ".md"})
-
-
-def render_safe_headers(name: str) -> dict[str, str]:
-    """Extra response headers for serving an upload back. Renderable types get
-    attachment + nosniff so a stored payload cannot execute in a browser;
-    everything else gets nosniff alone (belt and suspenders — a content-type
-    mismatch is then inert)."""
-    headers = {"X-Content-Type-Options": "nosniff"}
-    if Path(name).suffix.lower() in _RENDERABLE_SUFFIXES:
-        headers["Content-Disposition"] = f'attachment; filename="{Path(name).name}"'
-    return headers
-
-
-_INLINE_RASTER_SUFFIXES: dict[str, tuple[str, ...]] = {
-    "image/png": (".png",),
-    "image/jpeg": (".jpg", ".jpeg"),
-    "image/gif": (".gif",),
-    "image/webp": (".webp",),
-    "image/avif": (".avif",),
-    "image/bmp": (".bmp",),
-}
-
-
-def delivered_upload_headers(name: str, content_type: str, sha256: str) -> dict[str, str]:
-    media = content_type.split(";", 1)[0].strip().lower()
-    suffix = Path(name).suffix.lower()
-    allowed_suffixes = _INLINE_RASTER_SUFFIXES.get(media, ())
-    disposition = "inline" if suffix in allowed_suffixes else "attachment"
-    return {
-        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(name, safe='')}",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "sandbox; default-src 'none'",
-        "Cache-Control": "private, max-age=31536000, immutable",
-        "ETag": f'"{sha256}"',
-    }

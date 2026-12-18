@@ -9,7 +9,6 @@ Its component nodes describe the current contracts and implementation.
 - [Agent harness identity](harness/harness.md) — Harness identity, birth and restart switching, and its local availability probe
   ([launchable set and the birth gate](harness/launchable-and-birth.md),
   [which models a harness runs](harness/harness-models.md)).
-- [Per-message true tokens](../history/docs/message-tokens.md) — Per-message true tokens.
 - [Agent inbox](../inbox/README.md) — Agent inbox.
 - [External Caller Profiles](../messages/docs/external_caller.md) — External Caller Profiles.
 - [Message Metadata Contract](../messages/docs/kwargs.md) — Message Metadata Contract.

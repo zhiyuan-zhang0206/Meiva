@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
@@ -27,26 +26,6 @@ class HookUpdate:
 
 
 @dataclass(frozen=True, slots=True)
-class PreparationHook:
-    name: str
-    schema_version: int
-    prepare: Callable[[HookPayload, int, HookPayload], HookUpdate]
-
-    plan: Callable[[HookAttempt, HookState, int, HookPayload], tuple[HookCallPlan, ...]] | None = (
-        None
-    )
-    settle: Callable[[HookState, int, tuple[HookCallPlan, ...], HookPayload], HookUpdate] | None = (
-        None
-    )
-
-    apply_effect: Callable[[Path, str], None] | None = None
-
-    def __post_init__(self) -> None:
-        if not self.name or self.schema_version < 1:
-            raise ValueError("preparation hooks require a name and a positive schema version")
-
-
-@dataclass(frozen=True, slots=True)
 class HookSettlement:
     attempt_id: str
     update: HookUpdate
@@ -60,13 +39,6 @@ class HookState:
     version: int
     payload: HookPayload
     settled: HookSettlement | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class HookDelta:
-    attempt_id: str
-    base: HookState
-    update: HookUpdate
 
 
 def _canonical_json(value: JsonValue) -> str:
@@ -177,12 +149,3 @@ class HookCallPlan:
             batch_id,
         )
         return cls(HookCallIntent.of(key, state, inputs), _canonical_json(inputs), fallback)
-
-
-@dataclass(frozen=True, slots=True)
-class HookCallReceipt:
-    intent: HookCallIntent
-    outcome: Literal["result", "fallback"]
-    result_ref: str | None
-    usage_ref: str | None
-    usage_unknown: bool = False

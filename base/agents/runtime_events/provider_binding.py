@@ -4,7 +4,7 @@ from itertools import zip_longest
 from typing import Final
 from uuid import UUID
 
-from base.agents.history.runtime_locators import MAX_BODY_BATCH, RecordBodyBatch, RecordBodyLocator
+from base.agents.history.runtime_locators import MAX_BODY_BATCH, RecordBodyLocator
 from base.agents.runtime_events.provider_binding_evidence import SpanReader as SpanReader
 from base.agents.runtime_events.provider_binding_evidence import (
     verify_record_binding as verify_record_binding,
@@ -72,24 +72,6 @@ _INSERT_LOCATOR: Final = (
     "INSERT INTO provider_record_locators (binding_id, part_index, seq, source_key, start, "
     '"end", block, anchor) VALUES (?,?,?,?,?,?,?,?)'
 )
-
-
-def import_record_binding(
-    conn: sqlite3.Connection, batch: RecordBodyBatch, *, start_anchor: str
-) -> bool:
-    if batch.harness != "claude_code":
-        raise UnsupportedHarnessError(f"The single-batch Claude import cannot take {batch.harness}")
-    scope = RecordBindingRange.model_validate(
-        batch.model_dump(exclude={"locators"}) | {"start_anchor": start_anchor}
-    )
-    part = RecordBindingPart(
-        floor=batch.floor,
-        sealed_end=batch.sealed_end,
-        start_anchor=start_anchor,
-        seal_anchor=batch.seal_anchor,
-        locators=batch.locators,
-    )
-    return import_record_bindings(conn, scope, (part,))
 
 
 def import_record_bindings(

@@ -462,7 +462,6 @@
     "base/agents/upload_delivery/paths.py": 4,
     "base/api_contracts/agent_contract.py": 34,
     "base/api_contracts/config.py": 11,
-    "base/api_contracts/contracts.py": 2,
     "base/api_contracts/status.py": 15,
     "base/api_contracts/usage.py": 2,
     "base/api_contracts/web/inventory.py": 2,

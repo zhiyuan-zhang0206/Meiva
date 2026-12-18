@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import base64
 import stat
 from io import BytesIO
 from pathlib import Path
@@ -31,7 +30,6 @@ from base.lm.catalog import ModelCatalog
 __all__ = [
     "image_dimensions",
     "image_dimensions_from_bytes",
-    "image_dimensions_from_data_uri",
     "pack_attachments",
 ]
 
@@ -128,19 +126,6 @@ def image_dimensions_from_bytes(
     except (Image.DecompressionBombError, OSError, UnidentifiedImageError, ValueError):
         return None
     return _oriented_size(width, height, orientation)
-
-
-def image_dimensions_from_data_uri(uri: str) -> tuple[int, int] | None:
-    if not uri.startswith("data:image/"):
-        return None
-    header, sep, body = uri.partition(",")
-    if not sep or ";base64" not in header.lower():
-        return None
-    try:
-        data = base64.b64decode(body, validate=False)
-    except (ValueError, TypeError):
-        return None
-    return image_dimensions_from_bytes(data)
 
 
 def _read(path: Path) -> ReadObserved:

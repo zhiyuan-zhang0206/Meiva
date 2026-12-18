@@ -2,9 +2,7 @@ exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.
 
 [uses]
 "checkpoint_serializer.py" = ["checkpoint_serde.py"]
-"context_breakdown.py" = ["message_tokens.py"]
 "live_timeline.py" = ["timeline_item.py"]
-"message_tokens.py" = ["closing_request.py"]
 "tests" = ["checkpoint_serde.py", "checkpoint_serializer.py", "runtime_locators.py", "timeline.py", "timeline_item.py"]
 "timeline.py" = ["native_source.py", "timeline_item.py"]
 "timeline_item.py" = ["runtime_locators.py"]
@@ -16,7 +14,6 @@ exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.
 "checkpoint_serializer.py" = "strict"
 "closing_request.py" = "strict"
 "context_breakdown.py" = "strict"
-"message_tokens.py" = "strict"
 "native_source.py" = "strict"
 "runtime_locators.py" = "strict"
 "timeline.py" = "strict"
