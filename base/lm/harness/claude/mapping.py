@@ -369,7 +369,8 @@ def _unified_rate_limit_windows(info: object, *, top: RateLimitObserved) -> list
             resets_at = top.resets_at if resets_at is None else resets_at
         events.append(
             RateLimitObserved(
-                status=_text(window.get("status")) or top.status,
+                status=_text(window.get("status"))
+                or (top.status if window_type == top.rate_limit_type else "unknown"),
                 utilization=utilization,
                 resets_at=resets_at,
                 rate_limit_type=window_type,

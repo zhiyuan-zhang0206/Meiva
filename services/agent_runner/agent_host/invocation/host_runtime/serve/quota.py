@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from typing import Literal
 from uuid import UUID
 
@@ -40,7 +41,7 @@ from ..sdk.host_sdk import HostSDKServer
 from .host_process import HostProcess
 
 _USED_WARNING_THRESHOLD = 90
-_BALANCE_READ_INTERVAL = timedelta(seconds=1)
+_BALANCE_READ_INTERVAL = timedelta(seconds=5)
 _PROVIDER: Mapping[Harness, Literal["claude", "codex", "antigravity"]] = {
     Harness.CLAUDE_CODE: "claude",
     Harness.CODEX: "codex",
@@ -48,6 +49,7 @@ _PROVIDER: Mapping[Harness, Literal["claude", "codex", "antigravity"]] = {
 }
 _SYSTEM = OriginPrincipal("system")
 _LIFECYCLE_KIND = "harness_lifecycle"
+_WARNING_KIND = "quota_warning"
 
 
 class QuotaFaultReceipt(BaseModel):
@@ -96,11 +98,16 @@ def _active_windows(balance: SubscriptionBalance, now: datetime) -> tuple[Subscr
 
 
 def _balance_fault(
+    balance: SubscriptionBalance,
     windows: tuple[SubscriptionWindow, ...],
     observed: datetime,
     fault: QuotaFaultReceipt | None,
 ) -> QuotaFaultReceipt | None:
     empty = tuple(window for window in windows if window.remaining_percent == 0)
+    if balance.provider == "antigravity" and not {"gemini", "claude_gpt"}.issubset(
+        window.group for window in empty
+    ):
+        return None
     if not empty:
         return None
     resets = [window.resets_at for window in empty if window.resets_at is not None]
@@ -126,11 +133,11 @@ def account_quota(
     active = fault if fault is not None and fault.active(now) else None
     if balance is None or balance.observed_at is None or balance.observed_at > now:
         return AccountQuota(account, active, ())
-    windows = _active_windows(balance, now)
-    exhausted = _balance_fault(windows, balance.observed_at, active)
+    fresh = balance.expires_at is not None and balance.expires_at > now
+    windows = _active_windows(balance, now) if fresh else ()
+    exhausted = _balance_fault(balance, windows, balance.observed_at, active)
     if exhausted is not None:
         return AccountQuota(account, exhausted, ())
-    fresh = balance.expires_at is not None and balance.expires_at > now
     if active is not None and _fault_still_applies(
         active, balance.observed_at, fresh=fresh, has_windows=bool(windows)
     ):
@@ -140,7 +147,7 @@ def account_quota(
         for w in windows
         if w.resets_at is not None and 0 < w.remaining_percent <= 100 - _USED_WARNING_THRESHOLD
     )
-    return AccountQuota(account, None, warnings if fresh else ())
+    return AccountQuota(account, None, warnings)
 
 
 async def next_fallback(
@@ -172,8 +179,8 @@ class AccountQuotas:
         self.home, self.clock, self.read = home, clock, read
         self._readings: dict[tuple[str, str], SubscriptionBalance] = {}
         self._faults: dict[SubscriptionAccount, QuotaFaultReceipt] = {}
-        self._unbound: dict[UUID, Harness] = {}
         self._read_at: datetime | None = None
+        self._read_failed = False
         self._lock = asyncio.Lock()
 
     def _path(self, account: SubscriptionAccount) -> Path:
@@ -197,22 +204,31 @@ class AccountQuotas:
         async with self._lock:
             now = self.clock()
             if self._read_at is None or now - self._read_at >= _BALANCE_READ_INTERVAL:
-                self._readings = {
-                    (row.provider, row.account): row for row in await asyncio.to_thread(self.read)
-                }
                 self._read_at = now
+                await self._refresh_readings()
             prior = self._faults.get(account)
             state = account_quota(
                 account, self._readings.get((account.provider, account.account)), prior, now
             )
-            await self._remember(account, prior, state.exhausted)
+            if state.exhausted is None:
+                await self._remember(account, prior, None)
             return state
 
-    async def fault(self, agent: UUID, harness: Harness, error: HarnessQuotaExhaustedError) -> None:
+    async def _refresh_readings(self) -> None:
+        try:
+            readings = await asyncio.to_thread(self.read)
+        except (OSError, SQLiteError, ValueError):
+            if not self._read_failed:
+                logger.warning("Could not read local subscription balances")
+            self._read_failed = True
+            self._readings.clear()
+        else:
+            self._read_failed = False
+            self._readings = {(row.provider, row.account): row for row in readings}
+
+    async def fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None:
         account = self.accounts.get(harness)
         if account is None:
-            self._unbound[agent] = harness
-            logger.warning("No unique subscription account for {} quota fault", harness.value)
             return
         async with self._lock:
             now = self.clock()
@@ -234,7 +250,7 @@ class AccountQuotas:
     ) -> None:
         if fault is None and prior is None:
             return
-        if prior is not None and fault is not None and prior.resets_at == fault.resets_at:
+        if prior == fault:
             return
         try:
             if fault is None:
@@ -248,15 +264,20 @@ class AccountQuotas:
         except OSError:
             logger.warning("Could not persist subscription quota state for {}", account.account)
 
-    def blocked(self, agent: UUID, harness: Harness) -> bool:
+    def blocked(self, harness: Harness) -> bool:
         account = self.accounts.get(harness)
         if account is None:
-            return self.unbound(agent, harness)
-        fault = self._faults.get(account)
-        return fault is not None and fault.active(self.clock())
-
-    def unbound(self, agent: UUID, harness: Harness) -> bool:
-        return self._unbound.get(agent) is harness
+            return False
+        now = self.clock()
+        return (
+            account_quota(
+                account,
+                self._readings.get((account.provider, account.account)),
+                self._faults.get(account),
+                now,
+            ).exhausted
+            is not None
+        )
 
 
 def warning_key(state: AccountQuota, window: SubscriptionWindow) -> str:
@@ -307,8 +328,9 @@ def record_quota_note(
     text: str,
     *,
     transition: QuotaTransition | None = None,
+    deliver: bool = False,
 ) -> bool:
-    kind = "chat" if transition is None else _LIFECYCLE_KIND
+    kind = _LIFECYCLE_KIND if transition is not None else ("chat" if deliver else _WARNING_KIND)
     payload = None if transition is None else transition.model_dump_json()
     request = InboundRequest(
         agent, _SYSTEM, OperationKey(key), kind, wrap_system_note(text), payload
@@ -330,6 +352,7 @@ class QuotaFallback:
         switch: Callable[[UUID, QuotaFallbackEntry, QuotaTransition], Awaitable[bool]],
         notify: Callable[[UUID], None],
         *,
+        timeline: Callable[[UUID], None],
         pending: Callable[[UUID], PendingHarnessRestart | None],
         queue_restart: Callable[[UUID, PendingHarnessRestart], None],
         current: Callable[[UUID], Harness | None],
@@ -339,20 +362,22 @@ class QuotaFallback:
         self.available, self.switch, self.notify = available, switch, notify
         self.pending, self.queue_restart, self.current = pending, queue_restart, current
         self.self_restart = self_restart
+        self.timeline = timeline
         self._warned: dict[UUID, dict[str, datetime]] = {}
         self._announced: dict[UUID, str] = {}
+        self._note_write_failed = False
 
-    async def record_fault(
-        self, agent: UUID, harness: Harness, error: HarnessQuotaExhaustedError
-    ) -> None:
-        await self.accounts.fault(agent, harness, error)
+    async def record_fault(self, harness: Harness, error: HarnessQuotaExhaustedError) -> None:
+        await self.accounts.fault(harness, error)
 
-    def enabled(self, agent: UUID) -> bool:
+    def can_retry(self, agent: UUID, harness: Harness) -> bool:
         pin = self.pin(agent)
-        return (pin is not None and bool(pin.quota_fallback)) or self.pending(agent) is not None
+        return pin is not None and bool(pin.quota_fallback) and self.accounts.blocked(harness)
 
     def can_steer(self, agent: UUID, harness: Harness) -> bool:
-        return self.pending(agent) is None and not self.accounts.blocked(agent, harness)
+        if self.pending(agent) is not None:
+            return False
+        return not self.can_retry(agent, harness)
 
     async def _available(self, agent: UUID, entry: QuotaFallbackEntry) -> bool:
         state = await self.accounts.state(entry.harness)
@@ -388,12 +413,32 @@ class QuotaFallback:
         self.notify(agent)
 
     async def _note(
-        self, agent: UUID, key: str, text: str, *, transition: QuotaTransition | None = None
-    ) -> None:
-        if await asyncio.to_thread(
-            record_quota_note, self.writes, agent, key, text, transition=transition
-        ):
-            self.notify(agent)
+        self,
+        agent: UUID,
+        key: str,
+        text: str,
+        *,
+        transition: QuotaTransition | None = None,
+        deliver: bool = False,
+    ) -> bool:
+        try:
+            inserted = await asyncio.to_thread(
+                record_quota_note,
+                self.writes,
+                agent,
+                key,
+                text,
+                transition=transition,
+                deliver=deliver,
+            )
+        except (OSError, SQLiteError):
+            if not self._note_write_failed:
+                logger.warning("Could not persist a subscription quota note")
+                self._note_write_failed = True
+            return False
+        if inserted:
+            (self.notify if deliver else self.timeline)(agent)
+        return True
 
     async def _transition_note(self, agent: UUID, harness: Harness) -> None:
         pin = self.pin(agent)
@@ -405,13 +450,12 @@ class QuotaFallback:
             f"{origin}:{harness.value}:{transition.decided_at.isoformat()}:{transition.reason}"
         )
         key = f"quota-switch:{sha256(identity.encode()).hexdigest()}"
-        if self._announced.get(agent) != key:
-            await self._note(
-                agent,
-                key,
-                f"Harness switched from {origin} to {harness.value} because {transition.reason}.",
-                transition=transition,
-            )
+        if self._announced.get(agent) != key and await self._note(
+            agent,
+            key,
+            f"Harness switched from {origin} to {harness.value} because {transition.reason}.",
+            transition=transition,
+        ):
             self._announced[agent] = key
 
     async def _warn(
@@ -431,36 +475,54 @@ class QuotaFallback:
         if pending:
             target = await next_fallback(harness, choices, partial(self._available, agent))
             for key, window in pending:
-                await self._note(
-                    agent, key, quota_warning(state, window, target, self_restart=self.self_restart)
-                )
-                if window.resets_at is not None:
+                if (
+                    await self._note(
+                        agent,
+                        key,
+                        quota_warning(state, window, target, self_restart=self.self_restart),
+                        deliver=bool(choices),
+                    )
+                    and window.resets_at is not None
+                ):
                     warned[key] = window.resets_at
         self._warned[agent] = warned
 
     async def _apply(
-        self, agent: UUID, target: QuotaFallbackEntry, transition: QuotaTransition
+        self,
+        agent: UUID,
+        target: QuotaFallbackEntry,
+        transition: QuotaTransition,
+        pending: PendingHarnessRestart | None,
     ) -> bool:
-        if not await self._available(agent, target) or not await self.switch(
-            agent, target, transition
-        ):
+        if not await self._available(agent, target):
+            return False
+        if pending != self.pending(agent) or self.current(agent) is not transition.from_harness:
+            return False
+        if not await self.switch(agent, target, transition):
             return False
         await self._transition_note(agent, target.harness)
         return True
 
     async def admit(self, agent: UUID, harness: Harness) -> bool:
         await self._transition_note(agent, harness)
-        if pending := self.pending(agent):
-            return await self._apply(agent, pending.target, pending.transition)
+        pending = self.pending(agent)
+        if pending is not None and await self._apply(
+            agent, pending.target, pending.transition, pending
+        ):
+            return True
         state = await self.accounts.state(harness)
         if state is None:
-            return not self.accounts.unbound(agent, harness)
+            return True
         pin = self.pin(agent)
         choices = () if pin is None else pin.quota_fallback or ()
         if state.exhausted is None:
             if state.warnings:
                 await self._warn(agent, state, choices, harness)
             return True
+        if not choices:
+            return True
+        if self.pending(agent) is not None:
+            return False
         target = await next_fallback(harness, choices, partial(self._available, agent))
         if target is None:
             return False
@@ -470,7 +532,7 @@ class QuotaFallback:
             reason=state.reason(),
             decided_at=self.accounts.clock(),
         )
-        return await self._apply(agent, target, transition)
+        return await self._apply(agent, target, transition, None)
 
 
 async def bind_quota_fallback(
@@ -522,6 +584,7 @@ async def bind_quota_fallback(
         available,
         partial(harnesses.quota_switch, roster=roster, workers=workers),
         notify,
+        timeline=turns.notify_timeline,
         pending=harnesses.store.pending,
         queue_restart=harnesses.store.queue_restart,
         current=harnesses.active_harness,
