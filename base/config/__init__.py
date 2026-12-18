@@ -172,9 +172,6 @@ from base.config.profiles import (
 )
 from base.host.boundary.untyped import object_mapping
 from base.host.env.bootstrap import (
-    LaunchFacts as LaunchFacts,
-)
-from base.host.env.bootstrap import (
     config_source_is_local as config_source_is_local,
 )
 from base.host.env.config_lite_table import (

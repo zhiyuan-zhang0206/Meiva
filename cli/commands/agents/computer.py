@@ -1,27 +1,23 @@
 # meiva:note
 # `meiva computer`: operator and agent discovery/control commands for computer-use targets.
 #
-# - `meiva computer list [--json]`: progressive discovery of `local`, registered cluster desktop
-#   machines (`meiva://<machine>`), and external SSH hosts from `$MEIVA_HOME/remote_hosts.toml`
-#   (`ssh://<alias>`), including lightweight health and lease-holder probing with zero secret
-#   disclosure.
+# - `meiva computer list [--json]`: discovery of `local` and external SSH hosts from
+#   `$MEIVA_HOME/remote_hosts.toml` (`ssh://<alias>`), including lightweight health and
+#   lease-holder probing with zero secret disclosure.
 # - `meiva computer release [--host <target>]`: operator force-release of the screen lease on
 #   local or a named remote host.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import socket
 import sys
-from collections.abc import Awaitable, Callable, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from pydantic import JsonValue
 
-from base.host.boundary.json_values import is_object_dict
 from base.host.remote_hosts import RemoteHostConfigError, load_remote_hosts
 from base.paths import computer_mcp_socket
 from cli.boundary.json_body import loads
@@ -133,78 +129,10 @@ def _collect_local_rows(
     return []
 
 
-def _browser_status(*, available: bool | str | None) -> str:
-    if isinstance(available, str):
-        return available
+def _browser_status(*, available: bool | None) -> str:
     if available is None:
         return "unknown"
     return "online" if available else "offline"
-
-
-def _probe_cluster_row(
-    machine_name: str,
-    desc: str | None,
-    probed: dict[str, object],
-    *,
-    browser_available: bool | str | None,
-) -> ComputerTargetRow | None:
-    note = (desc or "").strip()
-    if (
-        probed.get("ok") is True
-        and probed.get("available") is False
-        and browser_available is not True
-        and browser_available != "upgrade runner"
-    ):
-        return None
-    peer_os = str(probed.get("os") or "unknown")
-    online = probed.get("ok") is True and probed.get("available") is True
-    return ComputerTargetRow(
-        target=f"meiva://{machine_name}",
-        os=peer_os,
-        status="online" if online else "offline",
-        held_by=_format_holder(probed.get("holder")),
-        notes=note,
-        browser_status=_browser_status(available=browser_available),
-    )
-
-
-type StatusProbe[T] = Callable[[str], Awaitable[T]]
-
-
-async def collect_cluster_rows(
-    machines: Sequence[tuple[str, str | None, str | None]],
-    computer_probe: StatusProbe[dict[str, object]] | None,
-    browser_probe: StatusProbe[bool | str | None] | None,
-    *,
-    timeout_s: float = 3.0,
-) -> list[ComputerTargetRow]:
-    slots = asyncio.Semaphore(8)
-    results: dict[tuple[str, str], object] = {}
-
-    async def record(label: str, name: str, url: str, probe: StatusProbe[object]) -> None:
-        async with slots:
-            results[name, label] = await probe(url)
-
-    with suppress(TimeoutError):
-        async with asyncio.timeout(timeout_s), asyncio.TaskGroup() as tasks:
-            for name, url, _desc in machines:
-                if url and computer_probe is not None:
-                    _ = tasks.create_task(record("desktop", name, url, computer_probe))
-                if url and browser_probe is not None:
-                    _ = tasks.create_task(record("chrome", name, url, browser_probe))
-    rows: list[ComputerTargetRow] = []
-    for name, _url, desc in machines:
-        desktop = results.get((name, "desktop"))
-        chrome = results.get((name, "chrome"))
-        row = _probe_cluster_row(
-            name,
-            desc,
-            desktop if is_object_dict(desktop) else {},
-            browser_available=chrome if isinstance(chrome, bool | str) else None,
-        )
-        if row is not None:
-            rows.append(row)
-    return rows
 
 
 def _collect_ssh_rows(
@@ -241,9 +169,6 @@ def cmd_computer_list(
     platform_system: str,
     local_machine: str | None = None,
     local_description: str | None = None,
-    cluster_machines: Sequence[tuple[str, str | None, str | None]] = (),
-    cluster_status_probe: StatusProbe[dict[str, object]] | None = None,
-    browser_status_probe: StatusProbe[bool | str | None] | None = None,
     local_browser_available: bool | None = None,
     ssh_health_probe: Callable[[str], dict[str, object] | None] = probe_win_bridge_health,
     json_output: bool = False,
@@ -255,16 +180,6 @@ def cmd_computer_list(
         local_description,
         browser_available=local_browser_available,
     )
-    if cluster_machines:
-        rows.extend(
-            asyncio.run(
-                collect_cluster_rows(
-                    [machine for machine in cluster_machines if machine[0] != local_machine],
-                    cluster_status_probe,
-                    browser_status_probe,
-                )
-            )
-        )
     try:
         rows.extend(_collect_ssh_rows(home, ssh_health_probe))
     except RemoteHostConfigError as exc:

@@ -184,20 +184,6 @@ def memory_dir(*, home: Path) -> Path:
     return vault_dir(home=home) / "memory"
 
 
-def gateway_vault_dir(*, roles: frozenset[str], home: Path) -> Path:
-    # meiva:note
-    # Consolidated Vault checkout, separate from a combined unit's authoring branch.
-    if "agent-runner" in roles:
-        return _root(home) / "gateway" / "vault"
-    return vault_dir(home=home)
-
-
-def gateway_memory_dir(*, roles: frozenset[str], home: Path) -> Path:
-    # meiva:note
-    # Shared notes in the gateway's consolidated Vault checkout.
-    return gateway_vault_dir(roles=roles, home=home) / "memory"
-
-
 def skills_dir(home: Path) -> Path:
     """User-added skills (`<home>/skills`). Built-in skills load from the code tree
     (`base.packages.skills.builtin_skill_dirs`), never from here. Pure: a writer creates it."""

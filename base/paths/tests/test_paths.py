@@ -66,17 +66,11 @@ def test_is_prod_install_needs_the_default_home_and_a_non_worktree_checkout(tmp_
     assert not is_prod_install(repo=tmp_path / "Meiva", home=tmp_path / "scratch-home")
 
 
-_RUNNER = frozenset({"agent-runner"})
-_GATEWAY = frozenset({"gateway"})
-
 _DERIVED = [
     (paths.logs_dir, "logs"),
     (paths.permissions_helper_app_dir, "helper"),
     (paths.memory_dir, "vault/memory"),
     (paths.vault_dir, "vault"),
-    (partial(paths.gateway_memory_dir, roles=_RUNNER), "gateway/vault/memory"),
-    (partial(paths.gateway_memory_dir, roles=_GATEWAY), "vault/memory"),
-    (partial(paths.gateway_vault_dir, roles=_RUNNER), "gateway/vault"),
     (paths.workspaces_root, "workspaces"),
     (partial(paths.workspace_dir, 7), "workspaces/7"),
     (paths.harness_sessions_dir, "harness/sessions"),

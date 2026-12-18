@@ -78,5 +78,3 @@ def test_a_launcher_profile_outside_the_vocabulary_is_refused_before_a_credentia
 ) -> None:
     with pytest.raises(ValueError, match="not a known process profile"):
         bootstrap.launcher_context(env)
-    with pytest.raises(ValueError, match="not a known process profile"):
-        bootstrap.launch_facts(env, env_file={})
