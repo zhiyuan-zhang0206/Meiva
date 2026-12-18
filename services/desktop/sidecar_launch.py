@@ -7,32 +7,30 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from base.telemetry.host_telemetry import DEFAULT_OTEL_ENDPOINT
 
-# meiva:note
-# Expand step: a launchd unit rendered before these flags existed names the same facts in its
-# `EnvironmentVariables`. A flag wins; the variable is read only when the flag is absent. Both
-# readers go once every host's units carry the flags.
-_LEGACY_MACHINE_NAME_ENV = "MEIVA_MACHINE_NAME"
-_LEGACY_OTLP_ENDPOINT_ENV = "MEIVA_TELEMETRY_OTLP_ENDPOINT"
-
 
 @dataclass(frozen=True)
 class SidecarLaunch:
-    """What the launcher named. `machine_name` is "" when it named none (no machine identity);
-    `otlp_endpoint_explicit` is whether it named the collector rather than leaving the default."""
+    """What the launcher named. `otlp_endpoint_explicit` is whether it named the collector rather
+    than leaving the default."""
 
     machine_name: str
     otlp_endpoint: str
     otlp_endpoint_explicit: bool
 
 
-def add_launch_arguments(parser: argparse.ArgumentParser) -> None:
+# meiva:note
+# `required` is for a sidecar that serves a machine (`browser-mcp`, `computer-mcp`); the browser
+# unit only hands the flags on to its in-unit `browser-mcp` and takes them optionally.
+def add_launch_arguments(parser: argparse.ArgumentParser, *, required: bool) -> None:
     _ = parser.add_argument(
-        "--machine-name", default=None, help="The machine (host.json `node`) this unit serves"
+        "--machine-name",
+        required=required,
+        default=None,
+        help="The machine (host.json `node`) this unit serves",
     )
     _ = parser.add_argument(
         "--otlp-endpoint",
@@ -41,22 +39,18 @@ def add_launch_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def resolve_launch(
-    *, machine_name: str | None, otlp_endpoint: str | None, environ: Mapping[str, str]
-) -> SidecarLaunch:
-    """The launch facts from the flags, else from a pre-flag unit's environment.
+def resolve_launch(*, machine_name: str, otlp_endpoint: str | None) -> SidecarLaunch:
+    """The launch facts the flags name.
 
-    Raises ValueError for an endpoint that is not an http(s) URL."""
-    name = machine_name if machine_name is not None else environ.get(_LEGACY_MACHINE_NAME_ENV, "")
-    endpoint = (
-        otlp_endpoint if otlp_endpoint is not None else environ.get(_LEGACY_OTLP_ENDPOINT_ENV)
-    )
-    if endpoint is not None and not endpoint.strip().startswith(("http://", "https://")):
-        raise ValueError(f"--otlp-endpoint must be an http(s) URL, got {endpoint!r}")
+    Raises ValueError for a blank machine name or an endpoint that is not an http(s) URL."""
+    if not machine_name.strip():
+        raise ValueError("--machine-name must name the machine this unit serves")
+    if otlp_endpoint is not None and not otlp_endpoint.strip().startswith(("http://", "https://")):
+        raise ValueError(f"--otlp-endpoint must be an http(s) URL, got {otlp_endpoint!r}")
     return SidecarLaunch(
-        machine_name=name.strip(),
-        otlp_endpoint=DEFAULT_OTEL_ENDPOINT if endpoint is None else endpoint.strip(),
-        otlp_endpoint_explicit=endpoint is not None,
+        machine_name=machine_name.strip(),
+        otlp_endpoint=DEFAULT_OTEL_ENDPOINT if otlp_endpoint is None else otlp_endpoint.strip(),
+        otlp_endpoint_explicit=otlp_endpoint is not None,
     )
 
 

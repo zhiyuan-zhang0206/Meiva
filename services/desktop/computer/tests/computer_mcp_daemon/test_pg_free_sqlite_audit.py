@@ -53,7 +53,9 @@ def _config() -> ComputerUseConfig:
 def test_parse_args_accepts_home_and_socket(tmp_path: Path) -> None:
     home = tmp_path / "node-home"
     sock = tmp_path / "custom.sock"
-    args = mcp_daemon.parse_args(["--home", str(home), "--socket", str(sock)])
+    args = mcp_daemon.parse_args(
+        ["--home", str(home), "--socket", str(sock), "--machine-name", "desk"]
+    )
     assert args.home == home
     assert args.socket == sock
 
