@@ -210,11 +210,7 @@ def run_host_preflight(
     path_env: str,
     run_subprocess: SubprocessRunner,
 ) -> None:
-    """Run the staged release's own `host preflight` (scripts/host_ops/host_deploy/host_preflight.py).
-
-    It derives the host plist into `out` and refuses a host whose Claude Code has no login; its
-    message becomes the prepare failure.
-    """
+    """Derive the host plist into `out` using the staged release's own `host preflight`."""
     out.unlink(missing_ok=True)
     resolved_source = release_dir.resolve()
     env = {
