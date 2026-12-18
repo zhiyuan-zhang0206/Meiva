@@ -24,7 +24,7 @@ from meiva_exec.protocol import (
 _FRAMES: list[Frame] = [
     Run("u1", "/run/req.json", "/run/res.json", "/work", {"PATH": "/bin"}, 30.0),
     Cancel("u1"),
-    Output("u1", "hello 子\n"),
+    Output("u1", "hello \u00e9\n"),
     Exited("u1", 0, KilledBy.NONE),
     Exited("u1", None, KilledBy.EXEC_LOST),
     Exited(
