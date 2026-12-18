@@ -1,0 +1,7 @@
+exports = ["masks.py", "tests"]
+
+[uses]
+"tests" = ["masks.py"]
+
+[purity]
+"__init__.py" = "strict"

@@ -23,7 +23,9 @@ from services.external_bridge import (
     PLANNED_PROVIDERS,
     SUPPORTED_PROVIDERS,
     BridgeCliContext,
+    LaunchdOptions,
     ProviderBuildOptions,
+    build_launchd_plist,
     build_parser,
     build_provider_adapter,
     default_transcript_path,
@@ -611,3 +613,17 @@ def test_launchd_cli_load_flag_bootouts_bootstraps_and_kickstarts(
     )
     with pytest.raises(RuntimeError, match="--load requires uid and run_command"):
         _ = run_cli([*base_args, "--install-launchd", "--load"], ctx=ctx_no_runner)
+
+
+def test_the_bridge_plist_runs_its_unit_owner_only(tmp_path: Path) -> None:
+    options = LaunchdOptions(
+        python_executable="/usr/bin/python3",
+        host_home=tmp_path,
+        provider="antigravity",
+        mcp_url="https://meiva.example.com/mcp",
+        token_file=tmp_path / "token",
+        agent_id=12,
+        session_id="conv-xyz",
+        state_dir=tmp_path / "state",
+    )
+    assert build_launchd_plist(options)["Umask"] == 63

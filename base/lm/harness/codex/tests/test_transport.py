@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import http.server
+import stat
 import sys
 from pathlib import Path
 from threading import Event, Thread
@@ -28,6 +29,7 @@ from base.lm.harness.events import (
 )
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
+from base.native_process.umask.tests.unit_umask import under_unit_umask
 from base.telemetry.otlp.telemetry_otlp import OtlpBackend
 from base.telemetry.process_logging import add_event_sink, release_event_sink
 
@@ -394,3 +396,26 @@ async def test_thread_handshake_reports_buffer_overflow_before_dispatch(tmp_path
         await session.close()
     events = [event async for event in session.events()]
     assert not any(isinstance(event, SessionStarted | TurnStarted) for event in events)
+
+
+async def test_the_app_server_creates_files_with_the_usual_modes_under_a_unit_umask(
+    tmp_path: Path,
+) -> None:
+    made = tmp_path / "made"
+    program = f"import sys; open({str(made)!r}, 'w').close(); sys.stdin.read()"
+    server = StdioAppServer(
+        [sys.executable, "-c", program],
+        cwd=tmp_path,
+        environ={},
+        request_timeout=5.0,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    with under_unit_umask():
+        await server.start()
+    try:
+        async with asyncio.timeout(10):
+            while not made.exists():
+                await asyncio.sleep(0.02)
+    finally:
+        await server.close()
+    assert stat.S_IMODE(made.stat().st_mode) == 0o644

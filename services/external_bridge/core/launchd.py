@@ -7,6 +7,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from base.native_process.umask.masks import UNIT_UMASK
+
 CommandRunner = Callable[[Sequence[str]], tuple[int, str, str]]
 
 
@@ -92,6 +94,7 @@ def build_launchd_plist(options: LaunchdOptions) -> dict[str, object]:
         "Label": label,
         "ProgramArguments": _build_program_args(options),
         "RunAtLoad": True,
+        "Umask": UNIT_UMASK,
         "KeepAlive": True,
         "StandardOutPath": str(log_dir / f"{label}.stdout.log"),
         "StandardErrorPath": str(log_dir / f"{label}.stderr.log"),

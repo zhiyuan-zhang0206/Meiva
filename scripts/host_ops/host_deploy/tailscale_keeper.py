@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Protocol
 
+from base.native_process.umask.masks import UNIT_UMASK
 from services.agent_runner.host_deploy.contracts import validate_node_name
 from services.agent_runner.host_deploy.plist import validate_clean_plist
 
@@ -93,6 +94,7 @@ def render_keeper_plist(
         ],
         "StartInterval": START_INTERVAL_S,
         "RunAtLoad": True,
+        "Umask": UNIT_UMASK,
         "ProcessType": "Background",
         "WorkingDirectory": str(host_home),
         "StandardOutPath": str(host_home / "logs" / "tailscale-keeper.out.log"),

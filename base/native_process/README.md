@@ -74,6 +74,27 @@ order and sends none, refuses chosen targets, answers group and session reads fr
 forward to the system implementation for a test that signals a real child. Observing who is in a
 group stays with `ownership`.
 
+## File-creation masks
+
+`umask/masks.py` names the two masks of a host. A launchd unit runs under `UNIT_UMASK` (`0o077`, written to
+the plist as launchd's integer `Umask` key, 63), so the databases, logs and sockets a unit creates are
+owner-only. Agent and terminal work runs under `AGENT_CHILD_UMASK` (`0o022`), so a file it creates
+keeps the mode it had before the units were narrowed. Every spawn site that starts such work resets
+the mask in the child only, never in the spawning process:
+
+| Spawn site | How the child gets `AGENT_CHILD_UMASK` |
+|---|---|
+| `ExecProcessDomain.launch_posix` (every `execute_code` child) | `umask=` on `Popen`; the launch refuses a caller's own `umask` |
+| harness app-server and ACP transports (`codex`, `antigravity`) | `umask=` on the asyncio launch |
+| the Claude Code CLI, started by the SDK, whose launch takes no mask (`base/lm/harness/claude/options.py`) | `launcher_for` swaps in `umask/agent_umask_exec.sh`, which sets the mask and execs the CLI named by `MEIVA_AGENT_UMASK_TARGET`, removing the variable first |
+| host schedule script runs | `umask=` on `Popen` |
+| `base.native_process.reparent` (shell sessions) | `reset_agent_umask()` after the log files are opened, so the logs stay owner-only |
+| `pty_sessions.session.fork_shell` (terminal shells) | `reset_agent_umask()` in the forked child before the exec |
+
+Sidecar-internal helpers keep the unit's mask: the Chrome and SSH tunnel launches, the deployer's own
+subprocesses, harness login and model probes, and the subscription balance probes. The permissions
+helper's spawns are launched by that helper under its own job.
+
 ## Documented components
 
 - [Root control contract — protocol and Unix-socket client](root_control/docs/root_control.md) — Root control contract — protocol and Unix-socket client.

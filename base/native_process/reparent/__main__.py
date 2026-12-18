@@ -33,6 +33,7 @@ from base.native_process.reparent.plan import (
     parse_argv,
     redirect_plan,
 )
+from base.native_process.umask.masks import reset_agent_umask
 
 
 # meiva:note
@@ -50,6 +51,10 @@ def _exec_child(table: Redirects, command: tuple[str, ...]) -> None:
     os.dup2(null_fd, 0)
     os.dup2(out_fd, 1)
     os.dup2(err_fd, 2)
+    # meiva:note
+    # The logs above were created under the spawner's umask, owner-only when a unit spawned this
+    # helper; the program is shell or agent work, so it starts under the agent-child umask.
+    reset_agent_umask()
     # meiva:note
     # `command[0]` is the absolute interpreter path the spawner built from repository internals,
     # and the child inherits this process's environment on purpose: the spawner already filtered it.

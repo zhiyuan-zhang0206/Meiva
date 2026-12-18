@@ -81,6 +81,7 @@ def test_the_plist_runs_the_keeper_every_thirty_seconds_in_the_gui_session(tmp_p
     assert plan.label == _LABEL == payload["Label"]
     assert payload["StartInterval"] == 30 and payload["RunAtLoad"] is True
     assert "KeepAlive" not in payload
+    assert payload["Umask"] == 63
     assert payload["ProgramArguments"] == [
         f"{target.host_home}/current/.venv/bin/python",
         "-m",

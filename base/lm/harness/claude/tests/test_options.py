@@ -7,6 +7,7 @@ import pytest
 from base.lm.harness.claude.auth import AuthConfig, AuthMode
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.options import option_values
+from base.native_process.umask.masks import AGENT_UMASK_LAUNCHER, AGENT_UMASK_TARGET_ENV
 
 ENVIRON = {"OPENAI_API_KEY": "must-not-ride", "ANTHROPIC_API_KEY": "must-not-ride-either"}
 
@@ -49,7 +50,6 @@ def test_the_values_are_the_boundary_the_cli_runs_under(tmp_path: Path) -> None:
         resume="sess-9",
     )
 
-    assert values["cli_path"] == "/opt/claude/bin/claude"
     assert values["thinking"] == {"type": "adaptive", "display": "summarized"}
     assert values["model"] == "model-x"
     assert values["cwd"] == str(tmp_path)
@@ -62,6 +62,36 @@ def test_the_values_are_the_boundary_the_cli_runs_under(tmp_path: Path) -> None:
     assert values["resume"] == "sess-9"
     assert values["system_prompt"] == {"type": "preset", "preset": "claude_code"}
     assert "forward_subagent_text" not in values
+
+
+def test_the_resolved_cli_starts_through_the_launcher_that_resets_the_umask(tmp_path: Path) -> None:
+    values = option_values(
+        BridgeConfig(cwd=tmp_path),
+        environ={},
+        cli_path="/opt/claude/bin/claude",
+        option_fields=("extra_args", "system_prompt"),
+        resume=None,
+    )
+    assert values["cli_path"] == str(AGENT_UMASK_LAUNCHER)
+    env = values["env"]
+    assert isinstance(env, dict)
+    assert env[AGENT_UMASK_TARGET_ENV] == "/opt/claude/bin/claude"
+
+
+def test_an_unresolved_cli_leaves_the_sdk_to_find_it_and_carries_no_launcher_variable(
+    tmp_path: Path,
+) -> None:
+    values = option_values(
+        BridgeConfig(cwd=tmp_path),
+        environ={},
+        cli_path=None,
+        option_fields=("extra_args", "system_prompt"),
+        resume=None,
+    )
+    assert "cli_path" not in values
+    env = values["env"]
+    assert isinstance(env, dict)
+    assert AGENT_UMASK_TARGET_ENV not in env
 
 
 def test_the_child_environment_is_the_allowlist_built_from_what_the_caller_hands_in(

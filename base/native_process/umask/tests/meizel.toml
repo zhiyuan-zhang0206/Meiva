@@ -1,0 +1,4 @@
+exports = ["unit_umask.py"]
+
+[uses]
+"test_masks.py" = ["unit_umask.py"]

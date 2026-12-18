@@ -14,6 +14,8 @@ from sqlite3 import Connection
 from typing import Final, Protocol
 from uuid import UUID
 
+from base.native_process.umask.masks import AGENT_CHILD_UMASK
+
 from .builtins import BUILTIN_PREFIX
 from .plan import FireDecision, RunObservation, RunState, decide_fire, settle_run
 from .store import (
@@ -322,6 +324,7 @@ class HostScheduleEngine:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                umask=AGENT_CHILD_UMASK,
             )
         try:
             with self.databases.node_transaction(write=True) as conn:

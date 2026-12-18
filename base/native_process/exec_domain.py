@@ -13,6 +13,7 @@ from typing import Protocol, TypeGuard
 
 from base.native_process.os_platform import is_macos
 from base.native_process.process_control import ProcessControl
+from base.native_process.umask.masks import AGENT_CHILD_UMASK
 
 KILL_GRACE_S = 2.0
 
@@ -40,7 +41,8 @@ class ExecProcessDomain:
 
     @classmethod
     # meiva:note
-    # The caller's argv is its own admitted command; this launch only adds the new session.
+    # The caller's argv is its own admitted command; this launch only adds the new session and resets
+    # the child's umask to `AGENT_CHILD_UMASK`, the host's own staying `UNIT_UMASK`.
     def launch_posix(
         cls,
         argv: list[str],
@@ -53,10 +55,15 @@ class ExecProcessDomain:
         env: Mapping[str, str] | None = None,
         **options: object,
     ) -> tuple[subprocess.Popen[bytes], ExecProcessDomain]:
-        if {"process_group", "start_new_session", "text", "encoding", "universal_newlines"} & (
-            options.keys()
-        ):
-            raise ValueError("exec launch owns process grouping and byte streams")
+        if {
+            "process_group",
+            "start_new_session",
+            "text",
+            "encoding",
+            "universal_newlines",
+            "umask",
+        } & (options.keys()):
+            raise ValueError("exec launch owns process grouping, byte streams and the umask")
         if options:
             raise TypeError(f"unexpected launch_posix option(s): {sorted(options)}")
         proc = subprocess.Popen(  # noqa: S603
@@ -67,6 +74,7 @@ class ExecProcessDomain:
             stderr=stderr,
             env=env,
             start_new_session=True,
+            umask=AGENT_CHILD_UMASK,
         )
         return proc, cls(proc, process_control)
 

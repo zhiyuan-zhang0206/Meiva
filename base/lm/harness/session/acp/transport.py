@@ -25,6 +25,7 @@ from base.lm.harness.process import (
 )
 from base.lm.harness.session import SessionClosedError
 from base.lm.harness.session.acp.frames import validate_envelope
+from base.native_process.umask.masks import AGENT_CHILD_UMASK
 
 # meiva:link base/lm/harness/session/acp/README.md
 MAX_FRAME_BYTES = 256 * 1024 * 1024
@@ -216,6 +217,7 @@ class AcpTransport:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
+            umask=AGENT_CHILD_UMASK,
         )
         process = asyncio.subprocess.Process(io, protocol, loop)
         self._process = process

@@ -707,6 +707,12 @@ backed-up plist and reloads it the same way. The dry run reports `loaded_differs
 host, the web unit and every sidecar (from `launchctl print`). A web unit or sidecar whose loaded
 arguments differ from its plist is installed and reloaded even when its file did not change.
 
+Every unit plist the deployer renders carries launchd's `Umask` key as 63 (octal `077`), so the
+unit's databases, logs and sockets are owner-only. The host and the pty-sessions service restore
+the usual mask `022` for the agent and terminal work they spawn (the harness CLIs, `execute_code`
+children, schedule scripts, shell sessions and terminal shells), so that work creates files with the
+modes it had before. See [file-creation masks](../../../../../base/native_process/README.md#file-creation-masks).
+
 ## Imported legacy Agent numbers
 
 Run the [offline authority conversion](../../../../../docs/future/runner-local-authority.md)

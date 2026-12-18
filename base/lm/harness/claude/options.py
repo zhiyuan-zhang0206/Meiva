@@ -4,6 +4,7 @@ from collections.abc import Collection, Mapping
 
 from base.lm.harness.claude.auth import build_env
 from base.lm.harness.claude.config import BridgeConfig
+from base.native_process.umask.masks import launcher_for
 
 
 def telemetry_env(endpoint: str, agent_id: int, *, trace_enabled: bool) -> dict[str, str]:
@@ -67,7 +68,9 @@ def _tool_options(config: BridgeConfig, option_fields: Collection[str]) -> dict[
 # The keyword values one session hands the SDK's option class, and the two that ride only when
 # they are real. `cli_path` rides only when the CLI was resolved: a machine without the extra
 # has no path to pin, and an injected SDK is a test double that must not be asked to run the
-# binary. `thinking` rides only when the option class has the field at all — Python's own
+# binary. The SDK starts the CLI itself and takes no umask, so the CLI starts through the launcher
+# that resets it to the agent-child mask: the CLI and every command it runs create files as the
+# user's shell would, though the host's own unit is owner-only. `thinking` rides only when the option class has the field at all — Python's own
 # Claude Code SDK takes it, while a test double that models the older option set would reject
 # it. Everything else is the boundary this adapter promises the CLI: the model's full id, the
 # workspace as the CLI's cwd, the capability list, optional host-approved MCP tools,
@@ -89,8 +92,6 @@ def option_values(
     resume: str | None,
 ) -> dict[str, object]:
     values: dict[str, object] = {}
-    if cli_path is not None:
-        values["cli_path"] = cli_path
     if config.new_session_id is not None:
         if resume is not None or "session_id" not in option_fields:
             raise ValueError("the installed Claude SDK cannot reserve this fresh session")
@@ -113,6 +114,8 @@ def option_values(
         env.update(
             telemetry_env(config.otlp_endpoint, config.agent_id, trace_enabled=config.trace_enabled)
         )
+    if cli_path is not None:
+        values["cli_path"], env = launcher_for(cli_path, env)
     system_prompt = {"type": "preset", "preset": "claude_code"}
     if config.system_prompt_append is not None:
         system_prompt["append"] = config.system_prompt_append

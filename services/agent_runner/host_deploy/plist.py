@@ -11,6 +11,7 @@ from typing import Final
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.native_process.umask.masks import UNIT_UMASK
 
 from .config import DEFAULT_EXTRA_PATH
 from .contracts import validate_node_name, validate_release_id
@@ -210,6 +211,7 @@ def render_host_plist(
         ],
         "KeepAlive": True,
         "RunAtLoad": True,
+        "Umask": UNIT_UMASK,
         "ThrottleInterval": 5,
         "ExitTimeOut": 30,
         "WorkingDirectory": str(resolved_home),
@@ -341,6 +343,7 @@ def render_web_plist(
         "ProgramArguments": prog_args,
         "KeepAlive": True,
         "RunAtLoad": True,
+        "Umask": UNIT_UMASK,
         "ThrottleInterval": 5,
         "ExitTimeOut": 30,
         "WorkingDirectory": str(resolved_home),
@@ -383,6 +386,7 @@ def render_deploy_plist(
         ],
         "KeepAlive": False,
         "RunAtLoad": True,
+        "Umask": UNIT_UMASK,
         "WorkingDirectory": str(resolved_home),
         "StandardOutPath": str(logs_dir / f"deploy-{validate_release_id(release_id)}.out.log"),
         "StandardErrorPath": str(logs_dir / f"deploy-{validate_release_id(release_id)}.err.log"),
@@ -429,6 +433,7 @@ def render_sidecar_plist(
         ],
         "KeepAlive": True,
         "RunAtLoad": True,
+        "Umask": UNIT_UMASK,
         "ThrottleInterval": 5,
         "ExitTimeOut": 30,
         "WorkingDirectory": str(resolved_home if working_directory is None else working_directory),
@@ -581,6 +586,7 @@ def render_cloudflared_plist(
         ],
         "KeepAlive": True,
         "RunAtLoad": True,
+        "Umask": UNIT_UMASK,
         "ThrottleInterval": 5,
         "ExitTimeOut": 30,
         "WorkingDirectory": str(resolved_home),

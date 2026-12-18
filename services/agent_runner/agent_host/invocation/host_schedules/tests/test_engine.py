@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import stat
 import sys
 import time
 from collections.abc import Generator, Iterable
@@ -12,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from base.native_process.umask.tests.unit_umask import under_unit_umask
 from services.agent_runner.agent_host.invocation.host_schedules.engine import (
     LOG_FILE,
     HostScheduleEngine,
@@ -224,6 +226,17 @@ def test_a_script_runs_in_its_directory_and_settles_by_exit_status(rig: _Rig) ->
     with rig.databases.node_transaction(write=False) as conn:
         [run] = recent_runs(conn, bad.id, limit=1)
     assert run.error == "exit status 3"
+
+
+def test_a_script_under_a_unit_creates_files_with_the_usual_modes_and_the_host_keeps_its_log_private(
+    rig: _Rig,
+) -> None:
+    with under_unit_umask():
+        row = rig.engine.create(None, _script("open('made', 'w').close()"))
+        assert _settle(rig, row.id) is RunState.SUCCEEDED
+    workdir = rig.engine.launch.work_root / str(row.id)
+    assert stat.S_IMODE((workdir / "made").stat().st_mode) == 0o644
+    assert stat.S_IMODE((workdir / LOG_FILE).stat().st_mode) == 0o600
 
 
 def test_a_failed_run_shows_what_its_script_printed(rig: _Rig) -> None:

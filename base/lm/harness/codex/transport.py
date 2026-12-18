@@ -29,6 +29,7 @@ from base.lm.harness.codex.frames import (
 from base.lm.harness.events import StreamEndReason, eof_reason
 from base.lm.harness.process import PsutilChildProbe, apply_process_oom_score_adj, stderr_lines
 from base.log import logger
+from base.native_process.umask.masks import AGENT_CHILD_UMASK
 
 READ_CHUNK_BYTES = 65536
 
@@ -204,6 +205,7 @@ class StdioAppServer:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=self._stderr,
+            umask=AGENT_CHILD_UMASK,
         )
         self._io = io
         self._exited = protocol.exited

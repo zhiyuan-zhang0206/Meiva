@@ -51,7 +51,8 @@ optionally bootstrap/kickstart it immediately with `--load`. The unit starts lik
 the host and its sidecars: the interpreter behind the installing venv runs
 `~/.meiva/host/bin/node_entry.py --module services.external_bridge`, which
 resolves the host's `current` release at every start, so the bridge follows
-deploys and never runs the checkout that installed it. Installing refuses a
+deploys and never runs the checkout that installed it. The plist sets launchd's `Umask` to 63
+(octal `077`), so the bridge's logs and state files are owner-only. Installing refuses a
 machine without a deployed Meiva host. On a host, run the install through that
 entry too:
 
