@@ -1,13 +1,13 @@
 "use client";
 
 import type { InspectorActivitySection } from "@/lib/state/store";
+import type { ReactNode } from "react";
 
 import * as Popover from "@radix-ui/react-popover";
 import { Eye, EyeOff, Mail } from "lucide-react";
 import { useTranslations } from "next-intl";
-import { useMemo } from "react";
 
-import { AGENT_ROW_SELECTION_CLASS, AgentRowPill, AgentRowWorkingSlot, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
+import { AGENT_ROW_SELECTION_CLASS, AgentHoverDetails, AgentRowPill, AgentRowWorkingSlot, ATTENTION_BAR_CLASS, CurrentAgentHoverCard, useAgentRowHover } from "@/components/agents/agent-row";
 import { activeLiveSubagents, RowActivity } from "@/components/agents/row-activity";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
@@ -24,9 +24,7 @@ import { useStore } from "@/lib/state/store";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 
 interface LiveNode {
-  readonly key: AgentUuid;
-  readonly alias?: string | null;
-  readonly link?: LiveConversationLink;
+  readonly link: LiveConversationLink;
   readonly children: LiveNode[];
 }
 
@@ -36,53 +34,46 @@ export function compareLiveAliases(a: { alias?: string | null }, b: { alias?: st
   return b.alias.length - a.alias.length || (a.alias === b.alias ? 0 : a.alias > b.alias ? -1 : 1);
 }
 
-function visibleTree(agents: readonly LiveConversationLink[]): LiveNode[] {
+export function visibleAgentTree(agents: readonly LiveConversationLink[], showHidden: boolean) {
+  const byAgent = new Map(agents.map((link) => [link.agent, link]));
   const nodes = new Map<AgentUuid, LiveNode>();
-  for (const link of agents) {
-    nodes.set(link.agent, { key: link.agent, alias: link.alias, link, children: [] });
-  }
-  for (const { parent } of agents) {
-    if (parent && !nodes.has(parent.agent)) {
-      nodes.set(parent.agent, { key: parent.agent, alias: parent.alias, children: [] });
+  for (const link of agents.toSorted(compareLiveAliases)) {
+    if (showHidden || !link.chat_view?.hidden) {
+      nodes.set(link.agent, { link, children: [] });
     }
   }
+
   const roots: LiveNode[] = [];
-  for (const node of [...nodes.values()].sort(compareLiveAliases)) {
-    const parent = node.link?.parent;
-    const parentNode = parent && nodes.get(parent.agent);
+  for (const node of nodes.values()) {
+    let parent = node.link.parent?.agent;
+    const seen = new Set([node.link.agent]);
+    while (parent && !nodes.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      parent = byAgent.get(parent)?.parent?.agent;
+    }
+    const parentNode = parent && !seen.has(parent) ? nodes.get(parent) : undefined;
     (parentNode?.children ?? roots).push(node);
   }
-  return roots;
+  return { nodes, roots };
 }
 
 interface TreeActions {
   active: ConversationAddress | null;
-  onSelect: (address: ConversationAddress) => void;
+  onSelect: (address: ConversationAddress, agent: AgentUuid) => void;
   onInspectActivity?: (address: ConversationAddress, agent: AgentUuid, section: InspectorActivitySection) => void;
+  hoverDetails?: ReactNode;
 }
 
-function withoutHidden(rows: readonly LiveNode[]): LiveNode[] {
-  return rows.flatMap((row) => {
-    const children = withoutHidden(row.children);
-    return row.link?.chat_view?.hidden ? children : [{ ...row, children }];
-  }).sort(compareLiveAliases);
-}
-
-export function LiveAgentTree({ agents, showHidden, ...actions }: TreeActions & {
-  agents: readonly LiveConversationLink[];
-  showHidden: boolean;
+export function LiveAgentTree({ rows, ...actions }: TreeActions & {
+  rows: readonly LiveNode[];
 }) {
-  const tree = useMemo(() => {
-    const rows = visibleTree(agents);
-    return showHidden ? rows : withoutHidden(rows);
-  }, [agents, showHidden]);
   const render = (node: LiveNode, depth: number) => (
-    <LiveSidebarRow key={node.key} node={node} depth={depth} renderChild={render} {...actions} />
+    <LiveSidebarRow key={node.link.agent} node={node} depth={depth} renderChild={render} {...actions} />
   );
-  return tree.map((node) => render(node, 0));
+  return rows.map((node) => render(node, 0));
 }
 
-function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectActivity }: TreeActions & {
+function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectActivity, hoverDetails }: TreeActions & {
   node: LiveNode;
   depth: number;
   renderChild: (node: LiveNode, depth: number) => React.ReactNode;
@@ -91,18 +82,18 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
   const updateView = useLiveChatView()?.updateView;
   const showToast = useStore((s) => s.showToast);
   const link = node.link;
-  const address = link === undefined ? null : liveConversationAddress(link);
-  const selected = link !== undefined && (active === address || active === link.agent);
-  const label = liveConversationLabel(link ?? { agent: node.key, alias: node.alias });
-  const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(node.key, !link);
-  const view = link?.chat_view;
-  const working = link?.status === "running";
+  const address = liveConversationAddress(link);
+  const selected = active === address || active === link.agent;
+  const label = liveConversationLabel(link);
+  const { hoverOpen, onMouseEnter, onMouseLeave, dismissHover } = useAgentRowHover(link.agent, false);
+  const view = link.chat_view;
+  const working = link.status === "running";
   const mayHide = view && link.capabilities?.set_chat_visibility;
   const mayMark = view && link.capabilities?.mark_chat_unread;
   const hasUnread = view?.unread ?? false;
   const unreadLabel = view?.manual_unread_revision ? t("statusManualUnread") : t("statusUnread");
   async function change(change: LiveChatViewChange) {
-    if (!link || !updateView) return;
+    if (!updateView) return;
     try {
       await updateView(link.agent, change);
     } catch (error: unknown) {
@@ -114,35 +105,33 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
     }
   }
   return (
-    <li data-live-agent-alias={node.alias ?? undefined}>
+    <li data-live-agent-alias={link.alias ?? undefined}>
       <Popover.Root open={hoverOpen}>
         <ContextMenu>
           <Popover.Anchor asChild>
             <ContextMenuTrigger asChild disabled={!updateView || (!mayHide && !mayMark)}>
               <div className="agent-row-item group relative">
                 <AgentRowPill depth={depth} active={selected}>
-                  {address === null ? <span className={AGENT_ROW_SELECTION_CLASS}>{label}</span> : (
-                    <button
-                      type="button"
-                      aria-current={selected ? "true" : undefined}
-                      onClick={() => {
-                        dismissHover();
-                        onSelect(address);
-                        if (selected && view?.manual_unread_revision && link.capabilities?.clear_chat_unread) {
-                          void change({ action: "clear_chat_unread", observed_revision: view.manual_unread_revision });
-                        }
-                      }}
-                      onMouseEnter={onMouseEnter}
-                      onMouseLeave={onMouseLeave}
-                      className={cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1")}
-                    >
-                      <span className={cn("truncate", MIN_W_0, view?.hidden && "opacity-60")}>
-                        {label}
-                      </span>
-                      {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
-                    </button>
-                  )}
-                  {link && address !== null && onInspectActivity && (
+                  <button
+                    type="button"
+                    aria-current={selected ? "true" : undefined}
+                    onClick={() => {
+                      dismissHover();
+                      onSelect(address, link.agent);
+                      if (selected && view?.manual_unread_revision && link.capabilities?.clear_chat_unread) {
+                        void change({ action: "clear_chat_unread", observed_revision: view.manual_unread_revision });
+                      }
+                    }}
+                    onMouseEnter={onMouseEnter}
+                    onMouseLeave={onMouseLeave}
+                    className={cn(AGENT_ROW_SELECTION_CLASS, "relative before:absolute before:inset-x-0 before:-inset-y-1")}
+                  >
+                    <span className={cn("truncate", MIN_W_0, view?.hidden && "opacity-60")}>
+                      {label}
+                    </span>
+                    {working ? <span className="sr-only">{t("statusWorking")}</span> : null}
+                  </button>
+                  {onInspectActivity && (
                     <RowActivity agent={{
                       active_shells_count: link.active_shells_count ?? link.shells?.length,
                       active_schedules_count: link.active_schedules?.length,
@@ -179,7 +168,11 @@ function LiveSidebarRow({ node, depth, renderChild, active, onSelect, onInspectA
             )}
           </ContextMenuContent>
         </ContextMenu>
-        {hoverOpen && link && <CurrentAgentHoverCard agent={link} displayLabel={label} />}
+        {hoverOpen && (
+          <AgentHoverDetails value={hoverDetails}>
+            <CurrentAgentHoverCard agent={link} displayLabel={label} />
+          </AgentHoverDetails>
+        )}
       </Popover.Root>
       {node.children.length > 0 && <ul>{node.children.map((child) => renderChild(child, depth + 1))}</ul>}
     </li>

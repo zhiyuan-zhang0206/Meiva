@@ -36,8 +36,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_rela
     OperatorRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    OPERATOR_LINEAGE_PATH,
+    OPERATOR_ROSTER_PATH,
     LiveOperations,
     LiveOperatorAgent,
+    PeerLineageRequest,
     PeerRosterReply,
     WorkerObservation,
 )
@@ -608,3 +611,62 @@ def test_the_peer_roster_request_carries_a_focus_only_when_one_is_given() -> Non
     assert PeerDirectoryRequest.model_validate_json(focused.wire()) == focused
     with pytest.raises(ValueError, match="exactly one"):
         _ = RosterFocus()
+
+
+@pytest.mark.parametrize("peer_supports_lineage", [True, False])
+async def test_roster_skips_missing_ancestors_across_hosts(
+    tmp_path: Path, peer_supports_lineage: bool
+) -> None:
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    root, child = fleet.mini
+    archived, hidden = fleet.air[:2]
+    parent_links: list[tuple[UUID, ...]] = []
+    relay = _hidden_worker_relay(writes, root, child, [])
+
+    async def activity(
+        agent: UUID, capabilities: LiveOperations, *_args: object, **_kw: object
+    ) -> LiveOperatorAgent:
+        return LiveOperatorAgent(
+            agent=agent,
+            harness=Harness.MEIVA,
+            node="mini",
+            capabilities=capabilities,
+            alias="10" if agent == root else "40",
+            parent=LiveAgentParent(agent=archived) if agent == child else None,
+        )
+
+    # The old endpoint and its response stay readable throughout a rolling upgrade.
+    async def transport(request: httpx.Request) -> httpx.Response:
+        if request.url.path == OPERATOR_ROSTER_PATH:
+            return _peer_roster("air", ())
+        assert request.url.path == OPERATOR_LINEAGE_PATH
+        parent_links.append(PeerLineageRequest.model_validate_json(request.content).agents)
+        if not peer_supports_lineage:
+            return httpx.Response(404)
+        status, body, _ = await archive.receive_lineage(request.content)
+        return httpx.Response(status, stream=httpx.ByteStream(body))
+
+    archive = replace(
+        relay,
+        workers={},
+        unlisted_parents={archived: hidden, hidden: root},
+        writes=replace(writes, node=replace(writes.node, local_node="air")),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(transport), trust_env=False
+    ) as client:
+        relay = replace(
+            relay,
+            activity=activity,
+            workers={},
+            exchange=AgentMessagePeerExchange(client, lambda node: httpx.URL(f"http://{node}")),
+            peer_nodes=frozenset({"air"}),
+        )
+        status, body, _ = await relay.live_roster(b"{}")
+
+    assert status == 200 and parent_links == [(archived,)]
+    rows = {row.agent: row for row in AgentRoster.model_validate_json(body).agents}
+    assert set(rows) == {root, child}
+    assert rows[child].parent == (
+        LiveAgentParent(agent=root, alias="10") if peer_supports_lineage else None
+    )

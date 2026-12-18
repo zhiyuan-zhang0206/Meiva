@@ -10,7 +10,7 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict
 
-from base.api_contracts.live_chat import LiveSubagent
+from base.api_contracts.live_chat import LiveAgentParent, LiveSubagent
 from base.cluster.authority.peer_contract.trust import ClusterTrust, canonical_json
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
@@ -473,21 +473,71 @@ def _external_entry(
     return value
 
 
+def roster_parent_links(
+    entries: Mapping[UUID, LiveOperatorAgent],
+    observations: Sequence[WorkerObservation],
+) -> dict[UUID, UUID]:
+    parents = {
+        item.worker.agent: item.parent for item in observations if item.worker.agent is not None
+    }
+    parents.update(
+        (agent, row.parent.agent) for agent, row in entries.items() if row.parent is not None
+    )
+    return parents
+
+
+def lineage_end(agent: UUID, parents: Mapping[UUID, UUID], stop: set[UUID]) -> UUID | None:
+    """First ancestor in stop, or the first UUID whose own parent is unknown."""
+    seen = {agent}
+    current = parents.get(agent)
+    while current is not None and current not in seen:
+        if current in stop or current not in parents:
+            return current
+        seen.add(current)
+        current = parents[current]
+    return None
+
+
+def lineage_links(roots: Sequence[UUID], parents: Mapping[UUID, UUID]) -> dict[UUID, UUID]:
+    links: dict[UUID, UUID] = {}
+    for root in roots:
+        current = root
+        while current in parents and current not in links:
+            parent = parents[current]
+            links[current] = parent
+            current = parent
+    return links
+
+
 def visible_roster(
     entries: dict[UUID, LiveOperatorAgent],
     local_children: tuple[WorkerObservation, ...],
     *,
     external_agents: Sequence[Mapping[str, object]] = (),
     focus: RosterFocus | None = None,
+    parent_links: Mapping[UUID, UUID] | None = None,
 ) -> list[dict[str, object]]:
     children = _worker_children(entries, local_children)
     active = _active_children(children)
-    visible: list[dict[str, object]] = [
-        _visible_entry(agent, row, children, active)
+    listed = {
+        agent: row
         for agent, row in entries.items()
         if row.worker is None
         or row.worker.display_to_user
         or (focus is not None and focus.matches(agent, row.alias))
-    ]
+    }
+    visible_ids = set(listed) | set(external_roster_roots(external_agents))
+    parents = roster_parent_links(entries, local_children) if parent_links is None else parent_links
+    visible: list[dict[str, object]] = []
+    for agent, row in listed.items():
+        value = _visible_entry(agent, row, children, active)
+        nearest = lineage_end(agent, parents, visible_ids)
+        if nearest is None or nearest not in visible_ids:
+            _ = value.pop("parent", None)
+        elif row.parent is None or row.parent.agent != nearest:
+            parent_row = listed.get(nearest)
+            alias = None if parent_row is None else parent_row.alias
+            value["parent"] = LiveAgentParent(agent=nearest, alias=alias).model_dump(mode="json")
+        visible.append(value)
     visible.extend(_external_entry(ext_row, active) for ext_row in external_agents)
     return visible

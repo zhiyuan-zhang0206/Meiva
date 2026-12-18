@@ -1,7 +1,7 @@
 import asyncio
 import re
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -104,6 +104,25 @@ def managed_worker(facts: ManagedBirthFacts, model: str | None) -> WorkerIdentit
     if parent is None:
         return None
     return WorkerIdentity(parent, facts.alias, facts.label, facts.display_to_user, model)
+
+
+def inactive_parent_links(
+    entries: Sequence[AgentConfig], aliases: LegacyAgentAliases | None
+) -> dict[UUID, UUID]:
+    parents: dict[UUID, UUID] = {}
+    for entry in entries:
+        if entry.activate:
+            continue
+        if entry.managed_birth is not None:
+            parent = entry.managed_birth.lineage_parent()
+        elif entry.directory_facts is not None and aliases is not None:
+            worker = directory_worker(entry, entry.directory_facts, aliases)
+            parent = None if worker is None else worker.parent
+        else:
+            parent = None
+        if parent is not None:
+            parents[entry.agent] = parent
+    return parents
 
 
 @dataclass(frozen=True, slots=True)
