@@ -340,9 +340,9 @@ class AgentMessageDelivery:
         )
         return self._enqueue(message, None)
 
-    def node_pending(self) -> tuple[tuple[UUID, int], ...]:
-        """What the node outbox has not delivered yet, by target."""
-        with self._source_transaction(NODE_OUTBOX, write=False) as (conn, _, _):
+    def pending(self, source: OutboxSource) -> tuple[tuple[UUID, int], ...]:
+        """What an outbox (the node's, or an agent's) has not delivered yet, by target."""
+        with self._source_transaction(source, write=False) as (conn, _, _):
             return pending_targets(conn)
 
     def _enqueue(
