@@ -164,6 +164,15 @@ def _direct_desktop_source(
     )
 
 
+def direct_desktop_proxy(name: str, environ: Mapping[str, str]) -> _tools.ServerProxy | None:
+    sock = _direct_desktop_socket(name, environ)
+    if sock is None:
+        return None
+    return _tools.ServerProxy(
+        name, _direct_desktop_source(name, sock, environ=environ), _DIRECT_DESCRIPTIONS.get(name)
+    )
+
+
 def _direct_server_names() -> list[str]:
     return [name for name in ("chrome", "computer_use") if _direct_desktop_socket(name) is not None]
 

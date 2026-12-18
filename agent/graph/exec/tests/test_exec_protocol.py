@@ -183,7 +183,8 @@ def test_request_envelope_transfers_emit_size_and_serialize_time(
                 incarnation=None,
                 launch=exec_launch(),
             )
-            read_request_deferring_report(path)
+            _, report = read_request_deferring_report(path)
+            report()
     finally:
         logger.remove(sink_id)
 
