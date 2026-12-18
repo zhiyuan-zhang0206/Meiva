@@ -752,13 +752,17 @@ def test_selector_import_failure_defaults_to_run() -> None:
     assert "::warning::Codegen selector failed (ModuleNotFoundError)" in log
 
 
-def test_prepush_migration_moves_branch_hooks_to_the_manual_stage() -> None:
+def test_whole_tree_hooks_stay_in_the_manual_stage() -> None:
     assert {
         hook_id for hook_id, hook in HOOKS.items() if hook.get("stages") == ["pre-push"]
     } == set()
     assert HOOKS["refuse-prod-source"]["stages"] == ["pre-commit", "pre-push"]
-    manual_hooks = {hook_id for hook_id, hook in HOOKS.items() if hook.get("stages") == ["manual"]}
-    assert manual_hooks >= PREPUSH_MANUAL | PREPUSH_MANUAL_LOCAL_ONLY | PREPUSH_LOCAL_ONLY
+    manual_only = {hook_id for hook_id, hook in HOOKS.items() if hook.get("stages") == ["manual"]}
+    assert (
+        manual_only
+        >= (PREPUSH_MANUAL - {"pyright"}) | PREPUSH_MANUAL_LOCAL_ONLY | PREPUSH_LOCAL_ONLY
+    )
+    assert HOOKS["pyright"]["stages"] == ["pre-push", "manual"]
     for hook_id in PREPUSH_LOCAL_ONLY | PREPUSH_MANUAL_LOCAL_ONLY:
         assert HOOKS[hook_id]["always_run"] is True
 

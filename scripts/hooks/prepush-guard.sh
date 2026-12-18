@@ -13,7 +13,7 @@ skip() {
     exit 0
 }
 
-command -v python3 >/dev/null || skip "python3 is not installed (load/lock probe unavailable)"
+command -v python3 >/dev/null || skip "python3 is not installed (lock probe unavailable)"
 case "$tool" in
     pyright)
         [[ -x .venv/bin/basedpyright ]] || skip "missing .venv/bin/basedpyright; run env -u VIRTUAL_ENV uv sync"
@@ -39,27 +39,6 @@ esac
 wait_seconds="${MEIVA_PREPUSH_LOCK_WAIT_SECONDS:-120}"
 [[ "$wait_seconds" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "Invalid MEIVA_PREPUSH_LOCK_WAIT_SECONDS: $wait_seconds" >&2; exit 2; }
 
-check_load() {
-    local reason
-    # 1.5 runnable tasks/core tolerates short bursts but avoids adding work to
-    # a sustained CPU queue. Check again after waiting for a lock.
-    reason="$(python3 - "${MEIVA_PREPUSH_MAX_LOAD_PER_CORE:-1.5}" <<'PY'
-import math
-import os
-import sys
-
-threshold = float(sys.argv[1])
-if not math.isfinite(threshold) or threshold < 0:
-    raise SystemExit("MEIVA_PREPUSH_MAX_LOAD_PER_CORE must be finite and nonnegative")
-per_core = os.getloadavg()[0] / (os.cpu_count() or 1)
-if per_core > threshold:
-    print(f"1-minute load/core {per_core:.2f} exceeds threshold {threshold:g}")
-PY
-    )" || skip "load probe failed; check MEIVA_PREPUSH_MAX_LOAD_PER_CORE and host load support"
-    [[ -z "$reason" ]] || skip "$reason"
-}
-
-check_load
 # A fixed host path, independent of HOME, TMPDIR, git-dir, and checkout. Sticky
 # directory + non-truncating creation lets different users share the same locks.
 lock_dir="${MEIVA_PREPUSH_LOCK_DIR:-/tmp/meiva-prepush-locks}"
@@ -121,7 +100,6 @@ if [[ "$status" != 0 ]]; then
         skip "lock wait timed out after ${wait_seconds}s ($lock_file)"
     fi
 fi
-check_load
 echo "pre-push: running $tool"
 # Keep fd 9 inherited until the tool exits; preserve its real failure status.
 exec "$@"
