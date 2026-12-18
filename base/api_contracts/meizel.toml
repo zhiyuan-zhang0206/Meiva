@@ -23,7 +23,7 @@ exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py
 "web" = ["runtime_event.py", "user_delivery.py"]
 "tests" = ["agent_contract.py", "idempotency.py", "live_chat.py", "question.py", "web"]
 "ask.py" = ["question.py"]
-"agent_roster.py" = ["live_chat.py", "runtime_event.py"]
+"agent_roster.py" = ["runtime_event.py"]
 "live_chat.py" = ["agent_contract.py", "runtime_event.py"]
 
 [debt.wide-exports]

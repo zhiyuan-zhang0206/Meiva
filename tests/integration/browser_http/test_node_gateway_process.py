@@ -239,6 +239,7 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
             assert await _completed(web, shown["inbox_id"], "public fixture reply") == public
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
             assert timeline.status_code == 200
+            print("DEBUGTL", timeline.text)
             assert "private fixture reply" not in timeline.text
             assert "unmarked fixture reply" not in timeline.text
 
