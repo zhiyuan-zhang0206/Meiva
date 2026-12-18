@@ -467,6 +467,10 @@ export interface components {
             created_by_agent_id?: number | null;
             machine: string;
         };
+        LiveAgentParent: {
+            agent: string;
+            alias?: string | null;
+        };
         LiveCliTurn: {
             publication_id: number;
             publication_id_decimal: string;
@@ -535,8 +539,7 @@ export interface components {
             worker_observations?: components["schemas"]["WorkerObservation"][] | null;
             active_shells_count: number;
             active_workers_count?: number | null;
-            parent_alias?: string | null;
-            worker_parent?: string | null;
+            parent?: components["schemas"]["LiveAgentParent"] | null;
             worker?: components["schemas"]["LiveSubagent"] | null;
             kind?: ("cluster" | "external") | null;
             client_name?: string | null;

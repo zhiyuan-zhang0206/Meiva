@@ -204,6 +204,11 @@ type ChatViewWrite = Annotated[
 ]
 
 
+class LiveAgentParent(_Wire):
+    agent: UUID7
+    alias: ConfirmedSeq | None = None
+
+
 class LiveOperatorAgent(_Wire):
     agent: UUID7
     harness: Harness
@@ -222,9 +227,14 @@ class LiveOperatorAgent(_Wire):
     )
     active_shells_count: int = Field(default=0, ge=0, exclude_if=_zero)
     active_workers_count: int | None = Field(default=None, ge=0, exclude_if=_unset)
-    parent_alias: ConfirmedSeq | None = Field(default=None, exclude_if=_unset)
-    worker_parent: UUID7 | None = Field(default=None, exclude_if=_unset)
+    parent: LiveAgentParent | None = Field(default=None, exclude_if=_unset)
     worker: LiveSubagent | None = Field(default=None, exclude_if=_unset)
     kind: Literal["cluster", "external"] | None = Field(default=None, exclude_if=_unset)
     client_name: str | None = Field(default=None, exclude_if=_unset)
     last_seen_at: AwareDatetime | None = Field(default=None, exclude_if=_unset)
+
+    @model_validator(mode="after")
+    def validate_parent(self) -> Self:
+        if self.parent is not None and self.parent.agent == self.agent:
+            raise ValueError("live agent cannot be its own parent")
+        return self
