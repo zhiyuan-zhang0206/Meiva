@@ -240,6 +240,9 @@ def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: str(ext_uuid),
         )
+        _ = conn.execute(
+            "UPDATE external_agents SET harness = 'antigravity' WHERE uuid = ?", (str(ext_uuid),)
+        )
         trigger = ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=3600)
         active_id = insert_schedule(
             conn,
@@ -299,6 +302,9 @@ def test_external_roster_projects_running_status_and_subagents(tmp_path: Path) -
             connected_host="macbook-air",
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: str(ext_uuid),
+        )
+        _ = conn.execute(
+            "UPDATE external_agents SET harness = 'antigravity' WHERE uuid = ?", (str(ext_uuid),)
         )
         _ = bridge.store.register_agent(
             conn,

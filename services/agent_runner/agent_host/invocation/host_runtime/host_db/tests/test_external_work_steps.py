@@ -136,6 +136,9 @@ def test_runtime_state_and_subagents_peer_sync_convergence(tmp_path: Path) -> No
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: agent_uuid,
         )
+        _ = conn_a.execute(
+            "UPDATE external_agents SET harness = 'antigravity' WHERE uuid = ?", (agent_uuid,)
+        )
         updated = update_external_runtime_state(
             conn_a,
             store,
