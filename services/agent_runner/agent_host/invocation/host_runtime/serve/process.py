@@ -704,7 +704,6 @@ async def _start_sdk(
         writes,
         delivery,
         aliases,
-        None,
         HostQuestions(writes, process.clock.now),
         None if watch is None else lambda agent: watch.publish(agent, TimelineHead()),
         shells=shells,

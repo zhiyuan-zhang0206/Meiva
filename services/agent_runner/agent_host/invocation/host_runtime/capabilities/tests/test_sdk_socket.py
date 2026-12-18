@@ -1,5 +1,5 @@
 """The socket transport of the capability service: the SDK's client and `meiva.schedules` in a
-child process dial a real Unix socket whose handler is `sdk_routes.answer` over a real service."""
+child process dial a real Unix socket whose handler is `sdk_routes.dispatch` over a real service."""
 
 from __future__ import annotations
 
@@ -49,8 +49,8 @@ async def _serving(tmp_path: Path, *, disabled: tuple[str, ...] = ()) -> AsyncGe
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         request = HOST_SDK_REQUEST.validate_json(await reader.readline())
-        assert isinstance(request, sdk_routes.CAPABILITY_REQUESTS)
-        answer = await sdk_routes.answer(
+        assert sdk_routes.is_capability_request(request)
+        answer = await sdk_routes.dispatch(
             host.service, GRANDCHILD, request, lambda name: name not in disabled, lambda: None
         )
         writer.write(answer.model_dump_json().encode() + b"\n")

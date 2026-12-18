@@ -55,7 +55,7 @@ MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
     },
 )
 
-TOOLS: Final[tuple[dict[str, object], ...]] = (
+CALLER_TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "register_agent",
         "description": (
@@ -223,22 +223,9 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "required": ["caller"],
         },
     },
-    {
-        "name": "list_agents",
-        "description": (
-            "List agents by UUID, alias, and label with optional "
-            "filtering and cursor pagination. Returns {agents, next_cursor, total}."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "display_to_user": {"type": "boolean"},
-                "query": {"type": "string", "maxLength": 200},
-                "before_alias": {"type": "integer", "minimum": 1},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 100},
-            },
-        },
-    },
+)
+
+TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "get_status",
         "description": (

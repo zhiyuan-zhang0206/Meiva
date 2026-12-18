@@ -11,6 +11,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.agent_roster import AgentDirectoryQuery
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.external_mcp import sign_webhook_payload, validate_webhook_url
@@ -400,7 +401,7 @@ async def test_mcp_ask_and_question_lifecycle_tools_unit() -> None:
 
 
 async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
-    app, _now, _backend = make_unit_app()
+    app, _now, backend = make_unit_app()
     hdrs = {"Authorization": f"Bearer {TEST_TOKEN}"}
     async with httpx.AsyncClient(
         base_url="https://mini.ts.net", transport=httpx.ASGITransport(app=app)
@@ -427,8 +428,17 @@ async def test_mcp_agent_listing_messaging_and_interrupt_tools_unit() -> None:
             session_hdrs,
         )
         page_data = OBJ.validate_python(agents_page["structuredContent"])
-        assert page_data["total"] == 1
-        assert page_data["next_cursor"] is None
+        assert page_data == {
+            "agents": [{"uuid": "u-405", "alias": 405, "label": "Lead"}],
+            "total": 1,
+            "next_cursor": None,
+        }
+        assert backend.directory_reads == [
+            (
+                AgentDirectoryQuery(display_to_user=True, query="Lead", before_alias=500, limit=10),
+                "gateway_token",
+            )
+        ]
 
         status_res = await call_tool(client, 12, "get_status", {"agent": 405}, session_hdrs)
         assert OBJ.validate_python(status_res["structuredContent"])["status"] == "idling"

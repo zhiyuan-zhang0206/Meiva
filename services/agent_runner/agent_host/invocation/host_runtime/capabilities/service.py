@@ -22,6 +22,7 @@ from uuid import UUID
 import httpx
 
 from base.agents.incarnation.host_capability_wire import BornAncestor
+from base.api_contracts.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
 from base.api_contracts.memory_search import MemorySearchPurpose
 from services.agent_runner.agent_host.invocation.host_schedules import (
     HostScheduleEngine,
@@ -30,6 +31,7 @@ from services.agent_runner.agent_host.invocation.host_schedules import (
 
 from ..config import ManagedBirthFacts
 from .decisions import ScheduleSpec, schedule_target
+from .directory import DirectoryLabels, collect_agents_page
 from .memory import SemanticMemory, search_memory, semantic_search
 from .reads import ancestor_path, memory_fetch_count
 from .schedule_rows import new_message_schedule, schedule_wire
@@ -69,6 +71,7 @@ class HostCapabilityService:
         memory: MemoryAccess,
         births: Mapping[UUID, ManagedBirthFacts],
         local_agents: Collection[UUID],
+        directory_labels: DirectoryLabels,
     ) -> None:
         self._open_db = open_db
         self._clock = clock
@@ -80,6 +83,19 @@ class HostCapabilityService:
         self._memory = memory
         self._births = births
         self._local_agents = local_agents
+        self._directory_labels = directory_labels
+
+    async def list_agents(self, query: AgentDirectoryQuery) -> AgentDirectoryPage[int]:
+        return await asyncio.to_thread(
+            collect_agents_page,
+            open_db=lambda: self._open_db(read_only=True),
+            provider_roster=self._local_agents,
+            managed_births=self._births,
+            cluster_alias_for=self._routing.alias_for,
+            labels=self._directory_labels.read,
+            configured_display=self._directory_labels.configured_display(),
+            query=query,
+        )
 
     # meiva:note
     # An agent's schedule is stored in its own `agent.db` and delivers a message from the agent.

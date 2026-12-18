@@ -33,6 +33,13 @@ from base.agents.incarnation.host_capability_wire import (
     SearchMemory,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import (
+    DEFAULT_DIRECTORY_LIMIT,
+    AgentDirectoryPage,
+    AgentDirectoryRow,
+    DirectoryLimit,
+    DirectorySearch,
+)
 from base.api_contracts.ask import AskBatch
 from base.api_contracts.runtime_event import MAX_SEQ, LegacyAgentAlias
 from base.api_contracts.user_delivery import MAX_AGENT_STEPS, AgentStepsSnapshot, StepItemIn
@@ -267,9 +274,9 @@ class SendFromSchedule(_Wire):
 class ReadAgentDirectory(_Wire):
     action: Literal["read_agents"] = "read_agents"
     display_to_user: bool | None = None
-    query: Annotated[str, Field(max_length=200)] = ""
+    query: DirectorySearch = ""
     before_alias: LegacyAgentAlias | None = None
-    limit: Annotated[int, Field(ge=1, le=200)] = 100
+    limit: DirectoryLimit = DEFAULT_DIRECTORY_LIMIT
 
 
 class ReadAgentStatus(_Wire):
@@ -290,14 +297,6 @@ class InterruptAgent(_Wire):
 
 
 type HostAgentCall = ReadAgentStatus | ReadAgentLastMessage | InterruptAgent
-
-
-class AgentDirectoryRow(_Wire):
-    """The UUID, numeric alias, and label by which peers know an agent."""
-
-    uuid: str
-    alias: LegacyAgentAlias | None
-    label: str | None
 
 
 class AgentStatusRow(AgentDirectoryRow):
@@ -344,21 +343,9 @@ class ReadScheduleDetails(_Wire):
 type HostSDKRead = ReadAgentDirectory | ReadScheduleDirectory | ReadScheduleDetails
 
 
-def _complete_scope(value: object) -> bool:
-    return value == "complete"
-
-
-def _no_uncovered_legacy(value: object) -> bool:
-    return value == 0
-
-
-class AgentDirectoryRead(_Wire):
+class AgentDirectoryRead(AgentDirectoryPage[int | None]):
     result: Literal["agent_directory"] = "agent_directory"
-    agents: tuple[AgentDirectoryRow, ...]
-    next_cursor: LegacyAgentAlias | None
     total: int | None = Field(default=None, exclude_if=_missing)
-    scope: Literal["complete", "configured"] = Field(default="complete", exclude_if=_complete_scope)
-    uncovered_legacy_count: int = Field(default=0, ge=0, exclude_if=_no_uncovered_legacy)
 
 
 class ScheduleDirectoryRead(_Wire):

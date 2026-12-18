@@ -11,6 +11,9 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
+from services.agent_runner.agent_host.invocation.host_runtime.capabilities.directory import (
+    DirectoryLabels,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.service import (
     CapabilityRouting,
     HostCapabilityService,
@@ -123,5 +126,6 @@ def capability_host(tmp_path: Path, *, memory: MemoryAccess | None = None) -> Ca
             GRANDCHILD: ManagedBirthFacts(receipt="b" * 64, parent=CHILD, alias=407),
         },
         local_agents={ROOT, CHILD},
+        directory_labels=DirectoryLabels(dict.fromkeys, dict),
     )
     return CapabilityHost(service, agents, db, engine, sink)

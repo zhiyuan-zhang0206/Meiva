@@ -12,6 +12,11 @@ from fastapi import FastAPI
 from pydantic import TypeAdapter
 
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps, merge_step_timestamps
+from base.api_contracts.agent_roster import (
+    AgentDirectoryPage,
+    AgentDirectoryQuery,
+    AgentDirectoryRow,
+)
 from base.api_contracts.user_delivery import parse_steps_items
 from base.host.boundary.json_values import is_object_list
 from services.agent_runner.external_mcp import (
@@ -24,6 +29,7 @@ from services.agent_runner.external_mcp import (
     create_external_mcp_router,
 )
 from services.agent_runner.external_mcp.client_inbox import ClientScope
+from services.agent_runner.external_mcp.protocol import McpTool
 
 OBJ = TypeAdapter(dict[str, object])
 ROWS = TypeAdapter(list[dict[str, object]])
@@ -116,27 +122,10 @@ class MemoryOAuthStore:
             self.tokens[token_hash] = (kind, cid, scope, exp, True)
 
 
-def _matches_agent_filters(
-    row: Mapping[str, object],
-    *,
-    exact: Mapping[str, object | None],
-    before_alias: int | None,
-    query: str | None,
-) -> bool:
-    for field, expected in exact.items():
-        if expected is not None and row[field] != expected:
-            return False
-    if before_alias is not None and int(str(row["alias"])) >= before_alias:
-        return False
-    if query:
-        q = query.lower()
-        return q in str(row["label"]).lower() or query == str(row["alias"])
-    return True
-
-
 class MemoryBackend:
     def __init__(self, hub: EventHub) -> None:
         self.hub = hub
+        self.directory_reads: list[tuple[AgentDirectoryQuery, str | None]] = []
         self.subs: list[dict[str, object]] = []
         self.spawned: list[tuple[dict[str, object], str]] = []
         self.agents_by_uuid: dict[str, dict[str, object]] = {}
@@ -389,29 +378,15 @@ class MemoryBackend:
             "last_seen_at": self.hub.clock().astimezone(UTC).isoformat().replace("+00:00", "Z"),
         }
 
-    async def list_agents(
-        self,
-        *,
-        display_to_user: bool | None = None,
-        query: str | None = None,
-        before_alias: int | None = None,
-        limit: int = 100,
-    ) -> dict[str, object]:
-        rows = [
-            {"alias": 405, "uuid": "u-405", "label": "Lead", "display_to_user": True},
-            *[{**row, "display_to_user": False} for row in self.agents_by_uuid.values()],
-        ]
-        filtered = [
-            {key: value for key, value in row.items() if key != "display_to_user"}
-            for row in rows
-            if _matches_agent_filters(
-                row,
-                exact={"display_to_user": display_to_user},
-                before_alias=before_alias,
-                query=query,
-            )
-        ]
-        return {"agents": filtered[:limit], "next_cursor": None, "total": len(filtered)}
+    async def directory_reply(
+        self, query: AgentDirectoryQuery, principal: str | None
+    ) -> AgentDirectoryPage[int]:
+        self.directory_reads.append((query, principal))
+        return AgentDirectoryPage[int](
+            agents=(AgentDirectoryRow(uuid="u-405", alias=405, label="Lead"),),
+            next_cursor=None,
+            total=1,
+        )
 
     def _find_peer(self, target: int | str) -> dict[str, object]:
         if target in (405, "u-405"):
@@ -624,6 +599,15 @@ def make_unit_app(
             auth,
             McpService(
                 backend,
+                tools=(
+                    McpTool.bind(
+                        "list_agents",
+                        "Fixture directory",
+                        AgentDirectoryQuery,
+                        AgentDirectoryPage[int],
+                        backend.directory_reply,
+                    ),
+                ),
                 hub=hub,
                 allow_loopback_webhooks=True,
                 allow_fake_ip_webhooks=allow_fake_ip_webhooks,

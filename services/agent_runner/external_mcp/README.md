@@ -68,7 +68,10 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 
 ### Agent Discovery & Orchestration
 
-- `list_agents(display_to_user?, query?, before_alias?, limit?)` lists peers with `uuid`, `alias`, and `label`. Search by label substring, UUID, or alias. Use `next_cursor` as `before_alias` for the next page.
+- `list_agents(display_to_user?, query?, before_alias?, limit?)`
+  - Lists peers with `uuid`, `alias`, and `label`. Bearer authentication is sufficient for this read. Each field accepts null and a null limit uses 100.
+  - Search trims the query and matches an exact stored UUID or decimal alias or a case-insensitive label substring.
+  - Use `next_cursor` as `before_alias` for the next page. `total` counts eligible rows after applying the cursor and before applying the limit. A cursor excludes rows tied at its alias and rows with a null alias. A truncated page ending at a null alias has no continuation.
 - `get_status(agent)`
   - Returns the peer row and its status by numeric alias or UUID (fails with candidate UUIDs if a numeric alias is ambiguous).
 - `get_last_message(agent)`

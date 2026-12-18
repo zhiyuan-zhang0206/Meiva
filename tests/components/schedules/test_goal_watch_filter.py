@@ -12,7 +12,6 @@ import pytest
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
 from base.agents.incarnation.host_sdk import (
-    AgentDirectoryRow,
     AgentStatusRead,
     CallerIdentity,
     HostSDKRefusal,
@@ -24,6 +23,7 @@ from base.agents.incarnation.host_sdk import (
     SendToAgent,
 )
 from base.agents.incarnation.tests.host_sdk_stub import HostSDKStub, host_sdk_stub
+from base.api_contracts.agent_roster import AgentDirectoryRow
 from meiva.sdk_surface import process_context
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
