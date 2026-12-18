@@ -18,7 +18,6 @@ def data_plane_environment() -> dict[str, str]:
 
 
 def snapshot_process_config() -> ConfigBoot:
-    authority = settings.env_boot
     values = {name: get_field(name) for name in field_names()}
     explicit = {
         domain: set(getattr(settings, domain).model_fields_set)
@@ -27,8 +26,6 @@ def snapshot_process_config() -> ConfigBoot:
     owner = ConfigBoot(environment=dict(os.environ))
     model = owner.ensure_eager()
     owner.environment = None
-    owner.env_boot = authority
-    model.env_boot = authority
     for name, value in values.items():
         owner.set_field(name, value)
     for domain, names in explicit.items():

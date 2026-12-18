@@ -21,13 +21,8 @@ class Settings:
     probe: Path | None
     probe_ledger: Path
     hold: Path
-    manifests: Path
     ledger: Path
     never: Path
-    blind_state: Path
-    home_env: Path
-    owner: int
-    gateway: str
 
 
 class TreeRow(TypedDict, total=False):

@@ -16,7 +16,6 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from threading import RLock, get_ident
 
-from base.config.boot_delivery import captured_env_boot
 from base.config.config_registry import DOMAIN_ATTRS
 from base.config.domain_shape import SettingsDomains
 from base.config.lite_access import (
@@ -37,13 +36,13 @@ from base.host.env.config_lite_table import (
     LITE_FIELDS,
     REQUIRED_FIELDS,
 )
-from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL, EnvBootResult, load_meiva_env
+from base.host.env.dotenv_boot import PLACEHOLDER_DB_URL, load_meiva_env
 from base.host.env.process_profile import (
     MEIVA_PROCESS_PROFILE_ENV,
     ProcessProfile,
     parse_process_profile,
 )
-from base.paths.home import home_from_env, resolve_meiva_home, user_home
+from base.paths.home import resolve_meiva_home
 
 # `MEIVA_CONFIG_BOOT=eager` — the operator's instant rollback to the eager boot.
 BOOT_MODE_ENV = "MEIVA_CONFIG_BOOT"
@@ -262,7 +261,6 @@ def _log_upgrade(reason: str) -> None:
 class ConfigBoot:
     __slots__ = (
         "_lock",
-        "env_boot",
         "environment",
         "home",
         "mode",
@@ -286,7 +284,6 @@ class ConfigBoot:
     ) -> None:
         self._lock = RLock()
         self.view = _SettingsView(self)
-        self.env_boot: EnvBootResult | None = None
         self.environment: dict[str, str] | None = environment
         self.home: Path | None = None
         self.mode = _LITE
@@ -314,10 +311,6 @@ class ConfigBoot:
     def process_environment(self) -> MutableMapping[str, str]:
         return os.environ if self.environment is None else self.environment
 
-    # meiva:note
-    # An owner constructed with an explicit environment captures what it was handed: that mapping
-    # is a handoff, not this process's launch, so only an owner of the live environment captures
-    # the process boot's delivery.
     def read_process_environment(self) -> None:
         """Capture an existing startup delivery without delivering it again.
 
@@ -330,7 +323,6 @@ class ConfigBoot:
                 if self.environment is not None:
                     return
                 raise RuntimeError("configuration owner was already prepared")
-            live_environment = self.environment is None
             environment = dict(self.process_environment())
             profile = environment.get(MEIVA_PROCESS_PROFILE_ENV)
             parsed_profile = None if profile is None else parse_process_profile(profile)
@@ -340,20 +332,15 @@ class ConfigBoot:
                     parse_field(_name, row[1], row[2], row[5], raw)
             self.environment = environment
             self.profile = parsed_profile
-            self.env_boot = captured_env_boot(
-                environment,
-                home=home_from_env(environment, user_home=user_home()),
-                process=_state if live_environment else None,
-            )
             self.prepared = True
 
     def complete_read_model(self) -> EagerSettings:
         """Build the SDK's complete read surface from this same delivery."""
         from base.config._full import Settings, build
 
-        if self.environment is None or self.env_boot is None:
+        if self.environment is None or not self.prepared:
             return Settings(profile=None)
-        return build(env_boot=self.env_boot, environment=self.environment).settings
+        return build(environment=self.environment).settings
 
     def refresh_data_plane_settings(self) -> None:
         """Refresh only this owner's data-plane slice at the existing call point."""
@@ -472,7 +459,7 @@ class ConfigBoot:
                 else Path(self.environment["MEIVA_HOME"])
             )
             self.home = home
-            self.env_boot = load_meiva_env(target_env, home=home)
+            load_meiva_env(target_env, home=home)
             profile = target_env.get(MEIVA_PROCESS_PROFILE_ENV)
             self.profile = None if profile is None else parse_process_profile(profile)
             self._apply_source_decision(home, target_env)
@@ -526,15 +513,10 @@ class ConfigBoot:
             with self.in_flight_build():
                 from base.config._full import build
 
-                env_boot = self.env_boot
-                if env_boot is None:
-                    raise RuntimeError("config boot did not produce an environment delivery result")
                 bundle = (
-                    build(env_boot=env_boot)
+                    build()
                     if self.environment is None
-                    else build(
-                        env_boot=env_boot, environment=self.environment, profile=self.profile
-                    )
+                    else build(environment=self.environment, profile=self.profile)
                 )
                 self._install(bundle, reason)
                 installed = self._current_settings()

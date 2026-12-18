@@ -58,12 +58,7 @@ class Options:
     ws: str
     ledger: str | None
     never: str | None
-    blind_state: str | None
     hold: str
-    manifests: str
-    home_env: str
-    owner: int
-    gateway: str
 
 
 @dataclasses.dataclass
@@ -304,17 +299,10 @@ def settings_from(parsed: Options) -> Settings:
         probe=Path(parsed.probe).expanduser() if parsed.probe else None,
         probe_ledger=Path(parsed.probe_ledger).expanduser(),
         hold=Path(parsed.hold).expanduser(),
-        manifests=Path(parsed.manifests).expanduser(),
         ledger=Path(parsed.ledger).expanduser()
         if parsed.ledger
         else ws / "worktree-gc-ledger.jsonl",
         never=Path(parsed.never).expanduser() if parsed.never else ws / "worktree-gc-never.txt",
-        blind_state=Path(parsed.blind_state).expanduser()
-        if parsed.blind_state
-        else ws / "worktree-gc-blind-alert.json",
-        home_env=Path(parsed.home_env).expanduser(),
-        owner=parsed.owner,
-        gateway=parsed.gateway,
     )
 
 
@@ -380,7 +368,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get(
             "WORKTREE_GC_WS", str(Path("~/.meiva/workspaces/1818/ws").expanduser())
         ),
-        help="directory that holds the ledger, the never-list and the blind state",
+        help="directory that holds the ledger and the never-list",
     )
     parser.add_argument(
         "--ledger", default=None, help="decision ledger (default: <ws>/worktree-gc-ledger.jsonl)"
@@ -389,35 +377,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--never", default=None, help="off-limits list (default: <ws>/worktree-gc-never.txt)"
     )
     parser.add_argument(
-        "--blind-state",
-        default=None,
-        help="blind-alert state (default: <ws>/worktree-gc-blind-alert.json)",
-    )
-    parser.add_argument(
         "--hold",
         default=os.environ.get(
             "WORKTREE_GC_HOLD",
             str(Path("~/.meiva/workspaces/312/guards/worktree_hold.json").expanduser()),
         ),
         help="another agent's hold file; a held tree is never reclaimed",
-    )
-    parser.add_argument(
-        "--manifests",
-        default=os.environ.get(
-            "WORKTREE_GC_MANIFESTS",
-            str(Path("~/.meiva/run/meiva-root/manifests.json").expanduser()),
-        ),
-        help="root supervisor manifests, read for the bare-sender token",
-    )
-    parser.add_argument(
-        "--home-env",
-        default=os.environ.get("WORKTREE_GC_HOME_ENV", str(Path("~/.meiva/.env").expanduser())),
-        help="the home's .env, read for the gateway address when the flags do not name one",
-    )
-    parser.add_argument("--owner", type=int, default=1818, help="agent woken by the blind alert")
-    parser.add_argument(
-        "--gateway",
-        default=os.environ.get("WORKTREE_GC_GATEWAY", ""),
-        help="gateway base URL for alerts (default: the home's configured one)",
     )
     return parser

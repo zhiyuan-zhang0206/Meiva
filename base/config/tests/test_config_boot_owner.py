@@ -46,7 +46,6 @@ def test_constructor_and_deferred_boot_do_not_deliver_environment() -> None:
     owner.boot()
     assert not owner.boot_state()["prepared"]
     assert not owner.is_full()
-    assert owner.env_boot is None
 
 
 def test_read_only_owners_keep_delivered_values_through_parallel_eager_builds() -> None:

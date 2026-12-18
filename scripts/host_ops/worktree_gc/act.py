@@ -14,7 +14,6 @@ from pathlib import Path
 from base.host.boundary.untyped import object_of
 
 from . import evidence
-from .alerts import blind_alert
 from .contracts import ProbeUnavailableError, Settings, TreeRow
 from .decide import cooloff_block, on_never_list
 from .evidence import probe_rows
@@ -80,11 +79,9 @@ def judge_root(
             # exactly like a repo with nothing to judge, so emptiness is never trusted:
             # compare against the tree list, say so once, and let the deletion gate — which
             # needs no snapshot — tell what it would take (deletion needs a flag).
-            detail = f"probe listed {len(rows)} of {expected} trees"
-            alert = blind_alert(settings, root, expected, detail)
             print(
                 f"probe: 0 trees but {root} holds {expected} — snapshot judge is blind "
-                f"({detail}); {alert}"
+                f"(probe listed {len(rows)} of {expected} trees)"
             )
             return evidence.git_trees(root), False, line
         return rows, True, line

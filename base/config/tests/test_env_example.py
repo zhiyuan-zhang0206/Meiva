@@ -7,7 +7,6 @@ from pydantic import AliasChoices
 
 from base.config import FIELD_INFOS
 from base.config._full import build
-from base.host.env.dotenv_boot import EnvBootResult
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -60,4 +59,4 @@ def test_env_example_loads_as_settings() -> None:
         if name not in _env_example_values():
             clean_env.pop(name, None)
     clean_env.update(_env_example_values())
-    build(env_boot=EnvBootResult(), environment=clean_env)
+    build(environment=clean_env)

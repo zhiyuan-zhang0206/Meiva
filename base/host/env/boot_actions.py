@@ -26,7 +26,7 @@ def boot_process_environment(home: Path) -> dict[str, str]:
     # Imported here: `enter_scratch_home` is used by stdlib-only CI scripts that lack python-dotenv.
     from base.host.env.dotenv_boot import load_meiva_env
 
-    _ = load_meiva_env(os.environ, home=home)
+    load_meiva_env(os.environ, home=home)
     return {**os.environ, "MEIVA_HOME": str(home)}
 
 

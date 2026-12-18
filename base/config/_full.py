@@ -42,7 +42,6 @@ from base.config.profiles import (
     profile_domain_error,
 )
 from base.config.service_read import ConfigAuthority
-from base.host.env.dotenv_boot import EnvBootResult
 from base.host.env.process_profile import (
     ProcessProfile,
     parse_process_profile,
@@ -67,9 +66,6 @@ class Settings(BaseModel):
     # fail-fast in __getattr__ reads it as a normal attribute, and
     # model_dump()/validation never sees it (exclude=True).
     profile: str | None = Field(default=None, exclude=True)
-    # Runtime delivery facts belong to this config build, not to an env alias
-    # or the public config packet. DB handles copy them with their URL slice.
-    env_boot: EnvBootResult = Field(default_factory=EnvBootResult, exclude=True, repr=False)
 
     lm: LmSettings = Field(default_factory=LmSettings)
     alerts: AlertsSettings = Field(default_factory=AlertsSettings)
@@ -162,7 +158,6 @@ class FullBundle:
 
 def build(
     *,
-    env_boot: EnvBootResult,
     environment: dict[str, str] | None = None,
     profile: ProcessProfile | None = None,
 ) -> FullBundle:
@@ -172,9 +167,9 @@ def build(
     cluster clock — already ran in `_lite.prepare()`, in the same order the
     eager boot used; construction is the only step left here."""
     if environment is None:
-        settings = Settings(env_boot=env_boot)
+        settings = Settings()
     else:
-        settings = Settings(profile=profile, env_boot=env_boot, **_delivered_domains(environment))
+        settings = Settings(profile=profile, **_delivered_domains(environment))
     return FullBundle(settings=settings, exports=facade_exports())
 
 
@@ -269,7 +264,6 @@ def refresh_data_plane_settings(settings: Settings) -> None:
     from base.host.env.dotenv_boot import load_meiva_env
     from base.paths.home import resolve_meiva_home
 
-    result = load_meiva_env(os.environ, home=resolve_meiva_home())
+    load_meiva_env(os.environ, home=resolve_meiva_home())
     data_plane = DataPlaneSettings()  # pyright: ignore[reportCallIssue]
     settings.data_plane = data_plane
-    settings.env_boot = result

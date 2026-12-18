@@ -44,7 +44,6 @@ _SETTINGS_PINS = tuple(name for name in _PINMAP if name != "llm_model")
 _LITE_CONFIG_MODULES = {
     "base.config",
     "base.config._lite",
-    "base.config.boot_delivery",
     "base.config.domain_shape",
     "base.config.lite_access",
     "base.config.lite_parse",
