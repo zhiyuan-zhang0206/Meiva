@@ -1,11 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import sqlite3
-import threading
 from collections.abc import Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from typing import TypeGuard
 
@@ -13,48 +10,6 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 
 from .outbox import append_sync_event
-
-
-class RosterRevisionHub:
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._revision = 0
-        self._waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
-
-    @property
-    def revision(self) -> int:
-        with self._lock:
-            return self._revision
-
-    def publish(self) -> int:
-        with self._lock:
-            self._revision += 1
-            rev = self._revision
-            waiters = tuple(self._waiters)
-        for loop, event in waiters:
-            if not loop.is_closed():
-                with suppress(RuntimeError):
-                    _ = loop.call_soon_threadsafe(event.set)
-        return rev
-
-    async def wait_for_change(self, after_revision: int, *, timeout_s: float | None = None) -> int:
-        loop = asyncio.get_running_loop()
-        event = asyncio.Event()
-        entry = (loop, event)
-        with self._lock:
-            if self._revision > after_revision:
-                return self._revision
-            self._waiters.add(entry)
-        try:
-            if timeout_s is None:
-                _ = await event.wait()
-            else:
-                with suppress(TimeoutError):
-                    _ = await asyncio.wait_for(event.wait(), timeout=timeout_s)
-        finally:
-            with self._lock:
-                self._waiters.discard(entry)
-        return self.revision
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,7 +86,6 @@ def upsert_local_agent_summary(
     conn: sqlite3.Connection,
     summary: AgentSummaryInput,
     *,
-    hub: RosterRevisionHub | None = None,
     compact_outbox_entity: bool = False,
 ) -> int:
     def _write() -> int:
@@ -203,8 +157,6 @@ def upsert_local_agent_summary(
         with conn:
             seq = _write()
 
-    if hub is not None:
-        _ = hub.publish()
     return seq
 
 
@@ -345,12 +297,10 @@ def read_cluster_agent_summaries(
 def sync_local_agent_summaries(
     conn: sqlite3.Connection,
     summaries: Sequence[AgentSummaryInput],
-    *,
-    hub: RosterRevisionHub | None = None,
 ) -> int:
     last_seq = 0
     for item in summaries:
-        last_seq = upsert_local_agent_summary(conn, item, hub=hub, compact_outbox_entity=True)
+        last_seq = upsert_local_agent_summary(conn, item, compact_outbox_entity=True)
     return last_seq
 
 
