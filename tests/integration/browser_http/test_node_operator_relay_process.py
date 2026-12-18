@@ -518,7 +518,8 @@ async def _assert_workspace_read(client: httpx.AsyncClient, workspace: Path) -> 
         assert isinstance(instant, str) and datetime.fromisoformat(
             instant
         ).utcoffset() == timedelta(0)
-    assert (await client.get(to_user + "&file=unapproved")).status_code == 400
+    # A tab from an older release still names the retired placement generation.
+    assert (await client.get(to_user + "?generation=0")).status_code == 200
     assert (await client.get(f"{root}/ongoing")).status_code == 422
     assert (await client.get(f"{root}/other")).status_code == 422
     assert (

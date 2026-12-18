@@ -643,6 +643,7 @@ class LocalRoutes:
             descending=descending,
             limit=query.limit + 1,
             authorize=authorize,
+            replay_work=authorize is not None,
         )
         more, cursor = len(page) > query.limit, query.before_id if descending else query.after_id
         placement = await asyncio.to_thread(

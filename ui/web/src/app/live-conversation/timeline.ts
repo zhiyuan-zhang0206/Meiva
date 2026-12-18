@@ -1,6 +1,6 @@
 import type { AgentUuid, BackendTimelineItem, HostQuote, PendingChatMessage } from "@/lib/contracts/types";
 import { agentSource } from "@/lib/format/inbound-source";
-import type { LiveChatAgent, LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/host/live-wire";
+import type { LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/host/live-wire";
 
 // meiva:note
 // A turn the agent's CLI ran by itself shares the inbox id of the row it follows; its publication

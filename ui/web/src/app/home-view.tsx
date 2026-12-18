@@ -403,8 +403,8 @@ function HomeContent({
                 {resumed?.status}
                 {resumed?.answerQuestions && resumed.replaceQuestions && resumed.refreshQuestions && (
                   <QuestionPanel
-                    key={`${resumed.agent}`}
-                    agentId={`${resumed.agent}`}
+                    key={resumed.agent}
+                    agentId={resumed.agent}
                     questions={resumed.pendingQuestions ?? []} failed={resumed.questionsFailed === true}
                     maxWidthCss={contentColumnMaxWidth} answer={resumed.answerQuestions}
                     onSettled={resumed.refreshQuestions} onChanged={resumed.replaceQuestions}
@@ -412,7 +412,7 @@ function HomeContent({
                   />
                 )}
                 <Composer
-                  key={resumed ? `${resumed.agent}` : undefined}
+                  key={resumed?.agent}
                   draftAddress={resumed?.agent}
                   diagnostics={diagnostics}
                   quoteAddress={resumed?.agent}

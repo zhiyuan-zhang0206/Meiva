@@ -77,7 +77,7 @@ async def _live_transition(
         await _send(client, ingress, "fixture long work" if long_work else "fixture work step")
         while True:
             await _head(lines)
-            response = await client.get(f"{ingress}{_TIMELINE}&order=desc&before_prior_id=latest")
+            response = await client.get(f"{ingress}{_TIMELINE}?order=desc&before_prior_id=latest")
             row = _rows(response)[0]
             if _running(row) and len(_outputs(row)) == count:
                 _assert_live_work(response, row)
