@@ -5,7 +5,7 @@ import fcntl
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import aclosing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal
@@ -21,6 +21,8 @@ from .mcp_client import McpRpcError, McpStreamableClient
 
 _log = logging.getLogger(__name__)
 _PAGE_SIZE = 50
+_ADMISSION_WAIT_S = 55
+_ADMISSION_POLL_S = 1
 type ReadStatus = Callable[[], Awaitable[AttachedRunStatus]]
 
 
@@ -61,6 +63,7 @@ class AttachedSender:
     lock_path: Path
     send: Callable[[str, str], Awaitable[object]]
     witnessed: Callable[[str], Awaitable[bool]]
+    admission_wait_s: float = field(default=_ADMISSION_WAIT_S, kw_only=True)
 
     def _binding(self) -> str:
         binding = self.mcp.binding_id
@@ -71,12 +74,25 @@ class AttachedSender:
     def _save(self, slot: SendSlot) -> None:
         write_text_atomic(self.slot_path, slot.model_dump_json(), mode=0o600, sync_parent=True)
 
-    async def _settle(self, slot: SendSlot) -> None:
+    async def _wait_for_witness(self, native_key: str) -> bool:
+        deadline = asyncio.timeout(self.admission_wait_s)
+        try:
+            async with deadline:
+                while not await self.witnessed(native_key):
+                    await asyncio.sleep(_ADMISSION_POLL_S)
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            return False
+        return True
+
+    async def _settle(self, slot: SendSlot, *, wait_for_witness: bool = False) -> None:
         if slot.binding_id != self._binding() or slot.app_scope != self.app_scope:
             raise AdmissionUncertainError("The send slot belongs to a previous client binding")
         if slot.phase == "submitting":
             try:
-                witnessed = await self.witnessed(slot.native_key)
+                witness = self._wait_for_witness if wait_for_witness else self.witnessed
+                witnessed = await witness(slot.native_key)
             except (OSError, RuntimeError, ValueError, httpx.HTTPError) as error:
                 raise AdmissionUncertainError(
                     f"App admission evidence unavailable for inbox ID {slot.inbox_id}"
@@ -119,7 +135,7 @@ class AttachedSender:
             except AdmissionUncertainError as uncertain:
                 raise uncertain from error
         else:
-            await self._settle(slot)
+            await self._settle(slot, wait_for_witness=True)
 
     async def sweep(self) -> None:
         if self.slot_path.exists():

@@ -13,6 +13,7 @@ from pydantic import TypeAdapter
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.lm.harness.antigravity.rpc import HttpAgyConversationPort, read_trajectory
 from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
 from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
 
@@ -252,7 +253,9 @@ async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
 class _ClientHome:
     def __init__(self) -> None:
         self.pending = True
+        self.items = [{"id": 1, "operation_id": "c" * 64, "content": "input"}]
         self.lose_ack = True
+        self.ack_keys: list[object] = []
         self.sent: list[str] = []
         self.accepted: set[str] = set()
         self.status: object = None
@@ -275,11 +278,7 @@ class _ClientHome:
         result: dict[str, object]
         if params["name"] == "get_inbox":
             assert args["after_id"] == 0
-            result = {
-                "messages": [{"id": 1, "operation_id": "c" * 64, "content": "input"}]
-                if self.pending
-                else []
-            }
+            result = {"messages": self.items if self.pending else []}
         elif params["name"] == "report_runtime_state":
             assert args["caller"] == "fixture-agent"
             self.status = args["status"]
@@ -288,6 +287,7 @@ class _ClientHome:
         else:
             assert params["name"] == "ack_inbox"
             assert args["inbox_ids"] == [1]
+            self.ack_keys.append(args["native_key"])
             already = not self.pending
             self.pending = False
             if self.lose_ack:
@@ -345,3 +345,86 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
 
 async def _running() -> AttachedRunStatus:
     return "running"
+
+
+class _DelayedAdmission:
+    def __init__(self, *, reveal: bool) -> None:
+        self.reveal = reveal
+        self.sent: list[str] = []
+        self.samples = 0
+        self.visible_at = 0.0
+
+    def wire(self, request: httpx.Request) -> httpx.Response:
+        payload = _OBJ.validate_json(request.content)
+        assert payload["cascadeId"] == "cascade"
+        now = asyncio.get_running_loop().time()
+        if request.url.path.endswith("/SendUserCascadeMessage"):
+            key = payload["clientMessageId"]
+            assert isinstance(key, str)
+            self.sent.append(key)
+            self.visible_at = now + 0.1
+            return httpx.Response(200, json={})
+        assert request.url.path.endswith("/GetCascadeTrajectory")
+        self.samples += 1
+        visible = self.reveal and self.samples > 1 and now >= self.visible_at
+        steps = [{"userInput": {"clientMessageId": self.sent[0]}}] if visible else []
+        return httpx.Response(
+            200,
+            json={"status": "CASCADE_RUN_STATUS_RUNNING", "trajectory": {"steps": steps}},
+        )
+
+
+@pytest.mark.parametrize("reveal", [True, False], ids=["late-witness", "missing-witness"])
+async def test_attached_sender_waits_for_admission_after_app_success(
+    tmp_path: Path, reveal: bool
+) -> None:
+    home = _ClientHome()
+    home.lose_ack = False
+    if not reveal:
+        home.items.append({"id": 2, "operation_id": "d" * 64, "content": "next input"})
+    app = _DelayedAdmission(reveal=reveal)
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(home.wire)) as http,
+        httpx.AsyncClient(transport=httpx.MockTransport(app.wire)) as connect,
+    ):
+        mcp = McpStreamableClient(
+            mcp_url="https://meiva.example/mcp",
+            token_provider=lambda: _TEST_BEARER,
+            http_client=http,
+            agent_uuid="fixture-agent",
+            binding_id="a" * 32,
+            cascade_id="cascade",
+            client_pairing="test-pairing",
+        )
+        port = HttpAgyConversationPort.from_endpoint(
+            ls_address="127.0.0.1:8101", http_client=connect
+        )
+        server = port.server
+        assert server is not None
+
+        async def send(text: str, key: str) -> object:
+            return await port.send_user_message("cascade", text, client_message_id=key)
+
+        async def witnessed(key: str) -> bool:
+            trajectory = await read_trajectory(server, "cascade", client=connect)
+            return trajectory.client_message_ids().count(key) == 1
+
+        slot = tmp_path / "send-slot.json"
+        sender = AttachedSender(
+            mcp, "scope", slot, tmp_path / "app.lock", send, witnessed, admission_wait_s=2.5
+        )
+        if reveal:
+            await sender.sweep()
+            await sender.sweep()
+        else:
+            with pytest.RaisesGroup(pytest.RaisesExc(AdmissionUncertainError, match="unconfirmed")):
+                await asyncio.wait_for(sender.run(read_status=_running), timeout=5)
+    (key,) = app.sent
+    assert app.samples >= 2
+    if reveal:
+        assert home.ack_keys == [key]
+        assert not slot.exists()
+    else:
+        assert not home.ack_keys
+        saved = _OBJ.validate_json(slot.read_bytes())
+        assert (saved["phase"], saved["native_key"], saved["inbox_id"]) == ("submitting", key, 1)
