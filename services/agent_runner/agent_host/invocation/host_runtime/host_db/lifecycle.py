@@ -88,7 +88,7 @@ async def run_heartbeat(
         try:
             await asyncio.to_thread(store.heartbeat)
         except (sqlite3.Error, OSError):
-            logger.warning("host_lifecycle heartbeat failed", exc_info=True)
+            logger.opt(exception=True).warning("host_lifecycle heartbeat failed")
 
 
 def read_lifecycle(host_db: Path, *, since: datetime) -> tuple[LifecycleRow, ...]:
