@@ -256,6 +256,8 @@ async def serve_fixture(
             yield process
         except BaseException as exc:
             exc.add_note(log_path.read_text(encoding="utf-8", errors="replace")[-8000:])
+            if (host_log := home / "logs" / "host.jsonl").is_file():
+                exc.add_note(host_log.read_text(encoding="utf-8", errors="replace")[-8000:])
             raise
         finally:
             if process.returncode is None:

@@ -4,13 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import json
 import logging
 import sys
+import traceback
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 from typing import Protocol, TextIO
 
+import loguru
 from loguru import logger
 
 from base.log.diagnose import disable_frame_variable_rendering
@@ -133,6 +137,9 @@ class GenaiEmptyPartsWarningFilter(logging.Filter):
         return not (isinstance(record.msg, str) and _GENAI_EMPTY_PARTS_MARKER in record.msg)
 
 
+HTTP_CLIENT_LOGGER_NAMES = ("httpx", "httpcore")
+
+
 def install_stdlib_intercept() -> None:
     """Install the intercept handler on the root logger. Idempotent — the
     `init_*` functions can call it on every startup; we replace the
@@ -182,6 +189,12 @@ def install_stdlib_intercept() -> None:
     # lines AND the unhandled-ASGI-exception tracebacks this must
     # capture ("Exception in ASGI application ..." with the full stack).
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+
+    # httpx logs one INFO line per request and httpcore its connection chatter: 93% of a host's
+    # stderr file was `HTTP Request: POST .../host-local/host-sync` (office-air, 2026-12-18).
+    # Gate both to WARNING, like uvicorn.access.
+    for http_client_logger_name in HTTP_CLIENT_LOGGER_NAMES:
+        logging.getLogger(http_client_logger_name).setLevel(logging.WARNING)
 
 
 # Human-readable format — agent_id helps distinguish when
@@ -325,6 +338,16 @@ def add_file_sink(path: Path) -> int:
     predicate is anchored on the file's own ctime so both processes agree
     on when the day flips (see `rotate_by_size_or_day`).
     """
+    return _add_owner_only_file_sink(
+        path,
+        serialize=True,
+        level="DEBUG",
+        rotation=rotate_by_size_or_day,
+        retention="7 days",
+    )
+
+
+def _add_owner_only_file_sink(path: Path, **kwargs: object) -> int:
     # Audit round-2 up-security-trust P1-1: log files carry full agent exec
     # output (including anything an agent printed), so they are owner-only —
     # dir 0700 + file 0600. `logger.add` creates the file with umask-derived
@@ -334,13 +357,132 @@ def add_file_sink(path: Path) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):
         path.parent.chmod(0o700)
-    sink_id = add_sink(
-        path,
-        serialize=True,
-        level="DEBUG",
-        rotation=rotate_by_size_or_day,
-        retention="7 days",
-    )
+    sink_id = add_sink(path, **kwargs)
     with contextlib.suppress(OSError):
         path.chmod(0o600)
     return sink_id
+
+
+# meiva:note
+# The flat JSON-lines file: one object per line whose keys a reader greps and `jq`s without knowing
+# loguru's record layout. `serialize=True` nests the record under `record` with loguru's own
+# names; this format keeps only what a reader needs and names it once.
+FLAT_JSON_RECORD_KEYS = ("ts", "pid", "level", "logger", "msg")
+# meiva:note
+# Optional keys and the `extra` binding each one reads; a key is absent from a line whose record
+# has no such binding. The `-` agent sentinel (`logger.configure(extra={"agent_id": "-"})`) means
+# no agent.
+FLAT_JSON_OPTIONAL_KEYS: Mapping[str, str] = {
+    "agent": "agent_id",
+    "inbox_id": "inbox_id",
+    "trace_id": "trace_id",
+}
+_NO_AGENT = "-"
+
+
+@dataclass(frozen=True, slots=True)
+class RotationPolicy:
+    """Size rotation with two bounds on the rotated files: how many are kept and how old they get.
+
+    Both bounds are applied when the file rotates (loguru runs retention then), so a quiet file
+    keeps an old rotated sibling until its next rotation.
+    """
+
+    size_bytes: int
+    keep: int
+    max_age: datetime.timedelta
+
+
+def rotated_files_to_remove(mtimes: Mapping[str, float], *, policy: RotationPolicy) -> list[str]:
+    """The rotated files `policy` removes, given each one's modification time.
+
+    Ages count back from the newest file, the one just rotated, whose last write is the moment of
+    rotation: a file older than `max_age` goes; of the rest, only the `keep` newest stay.
+    """
+    if not mtimes:
+        return []
+    oldest = max(mtimes.values()) - policy.max_age.total_seconds()
+    expired = [path for path, mtime in mtimes.items() if mtime <= oldest]
+    fresh = sorted(
+        (path for path, mtime in mtimes.items() if mtime > oldest),
+        key=lambda path: (-mtimes[path], path),
+    )
+    return sorted(expired) + fresh[policy.keep :]
+
+
+def _retention(policy: RotationPolicy) -> Callable[[list[str]], None]:
+    def remove(files: list[str]) -> None:
+        mtimes: dict[str, float] = {}
+        for file in files:
+            with contextlib.suppress(FileNotFoundError):
+                mtimes[file] = Path(file).stat().st_mtime
+        for file in rotated_files_to_remove(mtimes, policy=policy):
+            with contextlib.suppress(FileNotFoundError):
+                Path(file).unlink()
+
+    return remove
+
+
+def _utc_timestamp(moment: datetime.datetime) -> str:
+    utc = moment.astimezone(datetime.UTC)
+    return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
+
+
+def flat_json_line(record: loguru.Record, fields: Mapping[str, str | None]) -> str:
+    """One loguru record as one flat JSON object (no trailing newline).
+
+    `fields` are the process's constant keys, placed after `pid`. `exc` carries the formatted
+    traceback when the record has an exception attached; stdlib's `traceback` formats it and never
+    renders frame variables, like `add_sink`'s `diagnose=False`.
+    """
+    line: dict[str, object] = {
+        "ts": _utc_timestamp(record["time"]),
+        "pid": record["process"].id,
+        **fields,
+        "level": record["level"].name,
+        "logger": record["name"],
+        "msg": record["message"],
+    }
+    extra = record["extra"]
+    for key, binding in FLAT_JSON_OPTIONAL_KEYS.items():
+        value: object = extra.get(binding)
+        if value is not None and not (key == "agent" and value == _NO_AGENT):
+            line[key] = str(value)
+    exception = record["exception"]
+    if exception is not None and exception.type is not None:
+        line["exc"] = "".join(
+            traceback.format_exception(exception.type, exception.value, exception.traceback)
+        )
+    return json.dumps(line, ensure_ascii=False)
+
+
+def _loguru_template(text: str) -> str:
+    # meiva:note
+    # loguru treats a callable format's return value as a template: it strips `<tag>` markup and
+    # then calls `format_map`. JSON keeps `<` only inside strings, where `\u003c` decodes to the
+    # same character, and doubled braces survive `format_map` as single ones, so the line written
+    # is exactly the JSON `flat_json_line` returned.
+    return text.replace("<", "\\u003c").replace("{", "{{").replace("}", "}}") + "\n"
+
+
+def add_flat_json_sink(
+    path: Path, *, fields: Mapping[str, str | None], rotation: RotationPolicy
+) -> int:
+    """Add a flat JSON-lines file sink (`flat_json_line`) at DEBUG, rotated by `rotation`.
+
+    Owner-only like `add_file_sink`, and registered through `add_sink`, so redaction and
+    `diagnose=False` apply. One process writes the file: its rotation is not coordinated with
+    another writer.
+    """
+    constant = dict(fields)
+
+    def template(record: loguru.Record) -> str:
+        return _loguru_template(flat_json_line(record, constant))
+
+    return _add_owner_only_file_sink(
+        path,
+        format=template,
+        level="DEBUG",
+        rotation=rotation.size_bytes,
+        retention=_retention(rotation),
+    )

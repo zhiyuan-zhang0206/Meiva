@@ -1,14 +1,16 @@
 import asyncio
 import os
 import shlex
+import sqlite3
 import stat
 import sys
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 
 import httpx
 import pytest
+from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.tests.hosting_fixture import record_local
@@ -19,6 +21,7 @@ from .birth_fixture import birth_fixture
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
 _RUNTIME = "/host-local/agents/runtime"
 _HOST = "services.agent_runner.agent_host.invocation.host_runtime"
+_HOST_LOG_LINE = TypeAdapter(dict[str, str | int | None])
 
 
 @asynccontextmanager
@@ -54,6 +57,8 @@ async def _host(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.Asy
                 yield client
         except BaseException as error:
             error.add_note((home / "host.log").read_text(errors="replace")[-8000:])
+            if (host_log := home / "logs" / "host.jsonl").is_file():
+                error.add_note(host_log.read_text(errors="replace")[-8000:])
             raise
         finally:
             if process.returncode is None:
@@ -142,6 +147,23 @@ async def test_host_runtime_changes_live_and_survives_restart(
         assert reply.status_code == 200, reply.text
         await _assert_roster(client, Harness.CLAUDE_CODE, "claude-fixture", None)
     assert request.config.read_text() == original
+    _assert_two_starts_logged_to_the_host_log(request.home)
+
+
+def _assert_two_starts_logged_to_the_host_log(home: Path) -> None:
+    lines = [
+        _HOST_LOG_LINE.validate_json(line)
+        for line in (home / "logs" / "host.jsonl").read_text().splitlines()
+    ]
+    starts = [line for line in lines if str(line["msg"]).startswith("Agent Host starting")]
+    assert len(starts) == 2
+    assert len({line["boot_id"] for line in starts}) == 2
+    assert {line["home"] for line in lines} == {str(home.resolve())}
+    assert len({line["boot_id"] for line in lines}) == 2
+    with closing(sqlite3.connect(f"file:{home / 'state' / 'host.db'}?mode=ro", uri=True)) as db:
+        rows = db.execute("SELECT boot_id, release FROM host_lifecycle").fetchall()
+    assert {(line["boot_id"], line["release"]) for line in starts} == set(rows)
+    assert "Agent Host starting" not in (home / "host.log").read_text(errors="replace")
 
 
 async def _wait_for_launch(marker: Path) -> str:
