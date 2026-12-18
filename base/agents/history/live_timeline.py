@@ -90,6 +90,7 @@ class LiveTimelineEntry(_Row):
     publication_id: InboxId | None = None
     publication_id_decimal: ConfirmedSeq | None = None
     failure_reason: str | None = None
+    failure_detail: str | None = None
     reply_created_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     reply_unavailable: Literal[True] | None = Field(default=None, exclude_if=_omitted)
     started_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)

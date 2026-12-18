@@ -4376,6 +4376,17 @@
             ],
             "title": "Failure Reason"
           },
+          "failure_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Detail"
+          },
           "reply_created_at": {
             "anyOf": [
               {

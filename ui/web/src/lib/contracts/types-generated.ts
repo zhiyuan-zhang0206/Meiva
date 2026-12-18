@@ -611,6 +611,7 @@ export interface components {
             publication_id?: number | null;
             publication_id_decimal?: string | null;
             failure_reason?: string | null;
+            failure_detail?: string | null;
             reply_created_at?: string | null;
             reply_unavailable?: true | null;
             started_at?: string | null;
