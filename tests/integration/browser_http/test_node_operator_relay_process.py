@@ -622,7 +622,7 @@ async def _assert_prior_custody(
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET content = content || 'x' "
-            "WHERE agent = ? AND generation = 0 AND position = 1",
+            "WHERE agent = ? AND position = 1",
             (str(AGENT),),
         )
     too_large = _VALUES.validate_json((await client.get(route)).content)
@@ -630,7 +630,7 @@ async def _assert_prior_custody(
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET agent = ?, content = substr(content, 1, 512) "
-            "WHERE agent = ? AND generation = 0",
+            "WHERE agent = ?",
             (str(OTHER_AGENT), str(AGENT)),
         )
     outside_scope = _VALUES.validate_json((await client.get(route)).content)
@@ -642,7 +642,7 @@ async def _assert_prior_custody(
     with write_transaction(database, darwin=False, timeout_s=5.0) as conn:
         _ = conn.execute(
             "UPDATE host_prior_chat_messages SET agent = ?, position = position + 4096 "
-            "WHERE agent = ? AND generation = 0",
+            "WHERE agent = ?",
             (str(AGENT), str(OTHER_AGENT)),
         )
     invalid = _VALUES.validate_json((await client.get(route)).content)
@@ -654,8 +654,8 @@ def seed_prior_chat(database: Path, messages: list[dict[str, str]]) -> None:
         install_prior_chat_schema(conn)
         _ = conn.executemany(
             "INSERT INTO host_prior_chat_messages "
-            "(agent, generation, position, id, role, content, created_at) "
-            "VALUES (?, 0, ?, ?, ?, ?, ?)",
+            "(agent, position, id, role, content, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
             [
                 (str(AGENT), pos, row["id"], row["role"], row["content"], row["created_at"])
                 for pos, row in enumerate(messages, start=1)
@@ -668,10 +668,10 @@ async def _assert_prior_pagination(client: httpx.AsyncClient, database: Path) ->
         _ = conn.execute("DELETE FROM host_prior_chat_messages WHERE agent = ?", (str(AGENT),))
         _ = conn.execute(
             "INSERT INTO host_prior_chat_messages "
-            "(agent, generation, position, id, role, content, created_at) "
+            "(agent, position, id, role, content, created_at) "
             "WITH RECURSIVE rows(position) AS (VALUES (1) UNION ALL "
             "SELECT position + 1 FROM rows WHERE position < 10050) "
-            "SELECT ?, 0, position, printf('%064x', position), 'user', "
+            "SELECT ?, position, printf('%064x', position), 'user', "
             "printf('%0512d', position), '2026-12-13T00:00:00Z' FROM rows",
             (str(AGENT),),
         )

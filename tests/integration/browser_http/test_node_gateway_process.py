@@ -97,7 +97,9 @@ def _seed_existing_operator_receipt(home: Path) -> None:
             (operation, principal.value, request.content),
         )
         _ = conn.execute(
-            "INSERT INTO host_inbox_receipts VALUES (?, ?, 0, ?, 1, ?)",
+            "INSERT INTO host_inbox_receipts "
+            "(principal, operation_key, digest, inbox_id, inbox_operation_id) "
+            "VALUES (?, ?, ?, 1, ?)",
             (principal.value, key.value, request_digest(request), operation),
         )
 
