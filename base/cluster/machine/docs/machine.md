@@ -68,7 +68,7 @@ identity check. Durable names and cluster role tokens remain unchanged.
 |---|---|---|
 | `gateway` | the HTTP gateway + this cluster's Postgres / Redis + the gateway-side daemons | its own local instances |
 | `agent-runner` | the agent host + the ops server | its own local instances when the host is also `gateway`; otherwise a gateway node's, via `MEIVA_DB_URL` / `MEIVA_REDIS_URL` in its `.env` |
-| `observability-station` | the native LGTM observability backends (Loki / Prometheus / Grafana) — the declarative form of the `$MEIVA_HOME/lgtm-host` marker | none of its own — native processes on this host; Grafana dials Loki / Prometheus / Postgres over the host loopback |
+| `observability-station` | legacy role accepted by the machine identity contract | none |
 
 A host runs the **union** of its capabilities' services — the per-service
 capability declaration is `ServiceSpec.capabilities` in `services/supervision/roster/spec.py`, and the

@@ -30,9 +30,7 @@ PROCESS_PROFILES: dict[ProcessProfile, frozenset[str]] = {
             "general",
             "services",
             "daemon",
-            "alerts",
             "lm",
-            "observability",
             "display",
         }
     ),
@@ -44,7 +42,6 @@ PROCESS_PROFILES: dict[ProcessProfile, frozenset[str]] = {
             "web",
             "data_plane",
             "general",
-            "observability",
             "gateway",
             "services",
             "daemon",
@@ -60,7 +57,6 @@ PROCESS_PROFILES: dict[ProcessProfile, frozenset[str]] = {
             "gateway",
             "lm",
             "sandbox",
-            "observability",
         }
     ),
 }

@@ -67,7 +67,7 @@ BUILD_WAIT_TIMEOUT_SECONDS = 30.0
 _LITE_REDIS_URL = "redis://config-lite@127.0.0.1:1/0"
 
 
-def _default_value(owner: ConfigBoot, name: str, default_kind: str, literal: object) -> object:
+def _default_value(name: str, default_kind: str, literal: object) -> object:
     """The field's default, per the named default kind recorded in the table."""
     if default_kind == "literal":
         return literal
@@ -75,10 +75,6 @@ def _default_value(owner: ConfigBoot, name: str, default_kind: str, literal: obj
         return None
     if default_kind == "factory_empty_list":
         return []
-    if default_kind == "otel_endpoint_from_port":
-        # Mirrors ObservabilitySettings._default_local_otlp_endpoint: when the
-        # endpoint itself is not explicitly set, it follows the port.
-        return f"http://127.0.0.1:{owner.resolve('telemetry_otlp_port')}"
     raise ValueError(
         f"unknown default kind {default_kind!r} for config field {name!r}"
     )  # pragma: no cover
@@ -329,7 +325,7 @@ class ConfigBoot:
             for _name, row in LITE_FIELDS.items():
                 raw = environment.get(row[1])
                 if raw is not None:
-                    parse_field(_name, row[1], row[2], row[5], raw)
+                    parse_field(_name, row[1], row[2], raw)
             self.environment = environment
             self.profile = parsed_profile
             self.prepared = True
@@ -358,11 +354,11 @@ class ConfigBoot:
         self.prepare()
         if name in self.pending:
             return self.pending[name]
-        _domain, alias, kind, default_kind, literal, check = LITE_FIELDS[name]
+        _domain, alias, kind, default_kind, literal = LITE_FIELDS[name]
         raw = (os.environ if self.environment is None else self.environment).get(alias)
         if raw is not None:
-            return parse_field(name, alias, kind, check, raw)
-        return _default_value(self, name, default_kind, literal)
+            return parse_field(name, alias, kind, raw)
+        return _default_value(name, default_kind, literal)
 
     def field_explicitly_set(self, name: str) -> bool:
         """Whether `name` was explicitly provided to this process rather than
@@ -466,7 +462,7 @@ class ConfigBoot:
             for name, row in LITE_FIELDS.items():
                 raw = target_env.get(row[1])
                 if raw is not None:
-                    parse_field(name, row[1], row[2], row[5], raw)
+                    parse_field(name, row[1], row[2], raw)
 
     def _apply_source_decision(
         self, home: Path, target_env: dict[str, str] | os._Environ[str]

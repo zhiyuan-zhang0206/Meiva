@@ -114,23 +114,17 @@ def mcp_oauth_sdk_is_unpatched() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _otlp_export_off(request: pytest.FixtureRequest) -> None:
-    """Keep the test session hermetic: `telemetry_otlp_enabled` (default ON) still turns on the
-    harness CLIs' own OTLP export, which would otherwise aim real OTLP/HTTP requests at
-    127.0.0.1:4318 from every test that launches a harness.
-    """
+def _pin_permissions_helper_port(request: pytest.FixtureRequest) -> None:
+    """Keep the session helper port across runtime config changes."""
     module = sys.modules.get("base.config")
     if module is not None and "Settings" in vars(module):
         from tests.fixtures.env_bootstrap import permissions_helper_port
 
-        previous_otlp = module.get_field("telemetry_otlp_enabled")
         previous_port = module.get_field("permissions_helper_port")
-        module.set_field("telemetry_otlp_enabled", False)
         module.set_field("permissions_helper_port", permissions_helper_port)
 
         def restore() -> None:
             if isinstance(getattr(module, "settings", None), module.Settings):
-                module.set_field("telemetry_otlp_enabled", previous_otlp)
                 module.set_field("permissions_helper_port", previous_port)
 
         request.addfinalizer(restore)

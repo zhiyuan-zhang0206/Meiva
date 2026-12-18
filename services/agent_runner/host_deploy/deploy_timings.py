@@ -3,8 +3,7 @@
 Each leg of a rollout owns a ``StageRecorder``. Recorded stages land in three places so a slow
 update can be diagnosed from any of them: the ``stages``/``timings`` keys of
 ``state/deploy-runs/<release_id>.json``, the append-only ``<release_id>.events.jsonl`` stream, and
-timestamped log lines. OpenTelemetry emission is fail-open: with no collector or no SDK it is a
-no-op and never raises.
+timestamped log lines.
 """
 
 from __future__ import annotations
@@ -29,10 +28,8 @@ _log = logging.getLogger(__name__)
 EVENTS_SUFFIX: Final[str] = ".events.jsonl"
 LOG_FORMAT: Final[str] = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 LOG_DATE_FORMAT: Final[str] = "%Y-%m-%dT%H:%M:%SZ"
-_TELEMETRY_SCOPE: Final[str] = "meiva.host_deploy"
 
 StageRecord = dict[str, object]
-TelemetrySink = Callable[[str, StageRecord], None]
 EchoSink = Callable[[str], None]
 
 
@@ -57,82 +54,8 @@ def configure_deploy_logging(*, level: int = logging.INFO) -> None:
     root.setLevel(level)
 
 
-def emit_stage_telemetry(release_id: str, record: StageRecord) -> None:
-    """Emit one span and one histogram point for a finished stage; never raises."""
-    try:
-        from opentelemetry import metrics, trace
-        from opentelemetry.trace import Status, StatusCode
-
-        leg = str(record["leg"])
-        name = str(record["name"])
-        attrs = {
-            "meiva.release_id": release_id,
-            "meiva.deploy.leg": leg,
-            "meiva.deploy.stage": name,
-            "meiva.deploy.status": str(record["status"]),
-        }
-        start_ns = _iso_to_ns(str(record["started_at"]))
-        end_ns = _iso_to_ns(str(record["ended_at"]))
-        span = trace.get_tracer(_TELEMETRY_SCOPE).start_span(
-            f"host_deploy.{leg}.{name}", start_time=start_ns, attributes=attrs
-        )
-        if record["status"] == "failed":
-            span.set_status(Status(StatusCode.ERROR))
-        span.end(end_time=end_ns)
-        duration = record["duration_s"]
-        if isinstance(duration, int | float):
-            metrics.get_meter(_TELEMETRY_SCOPE).create_histogram(
-                "meiva.host_deploy.stage.duration", unit="s"
-            ).record(float(duration), attrs)
-    except Exception:
-        _log.warning("deploy telemetry emission skipped", exc_info=True)
-
-
-def _iso_to_ns(value: str) -> int:
-    return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1_000_000_000)
-
-
-def install_otlp_exporter_if_configured(environ: Mapping[str, str]) -> Callable[[], None]:
-    """Install a bounded OTLP/HTTP span exporter when an endpoint is configured.
-
-    Returns a flush callable. Any failure (missing SDK, unreachable collector) degrades to a no-op.
-    """
-    endpoint = environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or environ.get(
-        "OTEL_EXPORTER_OTLP_ENDPOINT"
-    )
-    if not endpoint:
-        return _noop
-    try:
-        from opentelemetry import trace
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-        provider = TracerProvider(resource=Resource.create({"service.name": "meiva-host-deploy"}))
-        provider.add_span_processor(
-            BatchSpanProcessor(OTLPSpanExporter(timeout=2), export_timeout_millis=2000)
-        )
-        trace.set_tracer_provider(provider)
-    except Exception:
-        _log.warning("OTLP exporter unavailable; deploy spans stay local", exc_info=True)
-        return _noop
-
-    def flush() -> None:
-        try:
-            _ = provider.force_flush(timeout_millis=2000)
-        except Exception:
-            _log.warning("OTLP flush failed", exc_info=True)
-
-    return flush
-
-
-def _noop() -> None:
-    return None
-
-
 class StageRecorder:
-    """Thread-safe stage timer for one release; writes events, logs and telemetry."""
+    """Thread-safe stage timer for one release; writes local events and logs."""
 
     def __init__(
         self,
@@ -143,7 +66,6 @@ class StageRecorder:
         monotonic: Monotonic,
         status_path: Path | None = None,
         echo: EchoSink | None = None,
-        telemetry: TelemetrySink | None = None,
     ) -> None:
         self.release_id = release_id
         self.leg = leg
@@ -151,7 +73,6 @@ class StageRecorder:
         self._monotonic = monotonic
         self._status_path = status_path
         self._echo = echo
-        self._telemetry: TelemetrySink = emit_stage_telemetry if telemetry is None else telemetry
         self._lock = threading.Lock()
         self._stages: list[StageRecord] = []
 
@@ -240,7 +161,6 @@ class StageRecorder:
             self._stages.append(record)
         _log.info("stage %s/%s %s in %.3fs %s", leg, name, status, duration_s, meta or "")
         self._event({"event": "stage_end", **record})
-        self._telemetry(self.release_id, record)
 
     def _event(self, payload: Mapping[str, object]) -> None:
         line = json.dumps({"release_id": self.release_id, **payload}, sort_keys=True)

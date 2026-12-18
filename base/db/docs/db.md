@@ -26,9 +26,7 @@ A dial that needs a real backend asks for one, and is refused rather than silent
 `connections.require_direct`. The callers that must have one are the session advisory lock, a
 `pg_dump` (one snapshot across many statements), `VACUUM`/`REINDEX`, and provisioning DDL. An
 ordinary connection never asks the resolver at all, so an agent-runner that only reaches the
-pooler keeps dialing its access URL. A caller that renders the cluster's address instead of
-dialing it — the Grafana datasource host:port — takes `Database.direct_resolution().url` as the
-best answer available. A host that cannot classify a URL refuses exactly when the work truly
+pooler keeps dialing its access URL. A host that cannot classify a URL refuses exactly when the work truly
 needs the real backend; a read-only verification (the checkpoint schema check) dials the
 ordinary access URL.
 

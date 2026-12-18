@@ -36,8 +36,7 @@ Compaction retries typed transient failures and its empty/short-summary checks;
 an unknown programming error cannot trigger emergency trimming of history.
 
 `base/lm/errors.py:emit_provider_error()` emits `llm_provider_error` for both
-agent streams and synchronous SDK calls, so Grafana's provider-grouped HTTP 429
-alert covers batch traffic as well as turns.
+agent streams and synchronous SDK calls. The host log records provider errors from batch traffic and turns.
 
 - Key deps: [Language Model Provider Layer](lm/lm.md) (provider-layer overview)
 

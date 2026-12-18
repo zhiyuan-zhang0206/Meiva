@@ -104,7 +104,7 @@ def overlay_unknown_and_out_of_profile_keys_fail_fast() -> None:
     except KeyError:
         unknown = "KeyError"
     try:
-        c.set_field("grafana_admin_password", "unset")
+        c.set_field("timeline_default_limit", 20)
     except AttributeError as exc:
         excluded = "AttributeError" if "profile" in str(exc) else str(exc)
     emit("BADKEYS", unknown, excluded, c.boot_state()["upgrades"])

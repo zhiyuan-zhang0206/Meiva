@@ -89,8 +89,7 @@ that needs per-call detail excludes it), `calls` the day's `llm_calls`, and the 
 (`price_source` `legacy`; the hourly repricing pass skips `legacy_daily` rows, because a day's
 tokens summed together cannot be priced by a per-call tier). The dry run found no row mixing API and
 subscription calls and none partly priced. The day tables were archived and dropped afterwards.
-Reports have no retention expiry; the
-Loki `llm_usage` stream is the operational copy and keeps seven days.
+Reports have no retention expiry.
 
 ## Replayable usage receipts
 
@@ -156,7 +155,7 @@ other processes even if their producers exited without signalling.
   proceed. A transient or unknown failure keeps the row pending and advances
   the scan cursor so later rows receive an attempt. The consumer backs off
   for 30 seconds per failed batch to limit database reconnections.
-- `llm_usage_ledger_write_failed` counts failures in Loki. Spool errors state
+- `llm_usage_ledger_write_failed` records failures in the host log. Spool errors state
   the safe error type or errno. Backlog warnings show pending rows, oldest
   occurrence time and available slots. A receipt from a different cluster
   remains pending for its ledger owner.
@@ -219,8 +218,7 @@ reconcile against the provider bill and the usage events that survived.
 
 A call the catalog cannot price (no price for the model at that time, or no rate for a cache-write class it
 reported) is written to the ledger with its tokens and no cost, and emits one `llm_usage_unpriced` event per
-call (one per harness turn). The Grafana rule `meiva-ops-llm-usage-unpriced` alerts per model with the cause
-and the fix. After a release declares the rate, `services/upkeep/events_maintenance/ledger_repricing.py`
+call (one per harness turn). The host log records the model, cause and fix. After a release declares the rate, `services/upkeep/events_maintenance/ledger_repricing.py`
 prices the row at its own `occurred_at` on the next hourly pass: no operator command, no rewrite of a
 priced row (the select, the update and the table's `llm_usage_ledger_price_only` trigger each refuse
 it). See [Cache-write pricing](../pricing/docs/cache-writes.md).

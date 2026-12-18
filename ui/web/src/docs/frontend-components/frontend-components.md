@@ -24,9 +24,6 @@ rows, attachment presentation and keyboard handling stay in `composer-helpers.ts
 - **HeaderBar** / **PendingStrip** — current-agent title, the phone menu button that opens the sidebar and, on desktop with an agent, the PanelRight context toggle pinned to the bar's right edge; neither the composer nor Display settings carries a Details mode toggle (settled and live turns open their items the same way, only agent text output expanded; user rulings 2026-11-01 and 2026-11-20); the strip lists only user-originated queued messages and hides messages the timeline already shows. **CopyButton** (`copy-button.tsx` + `lib/clipboard.ts`)—corner copy for a code block whose surface offers it (the timeline's tool-call and tool-output blocks turn it off); `execCommand` fallback when Clipboard API fails.
 Model, effort and harness names: [Model presentation](model-presentation.md).
 
-Meiva keeps no alert state or alert view of its own: Grafana / Alertmanager own rules,
-grouping, silences, recovery and history.
-
 Plugin status cards use full-width rows: primary `value`, secondary `detail`,
 both wrap and preserve line breaks. No provider parsing. The sidebar popover
 fits the viewport and scrolls within available height; empty/error/stale states

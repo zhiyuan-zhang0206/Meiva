@@ -55,7 +55,7 @@ def _write_plist(agents: Path, label: str, args: list[str]) -> bytes:
     payload = {
         "Label": label,
         "ProgramArguments": args,
-        "EnvironmentVariables": {"MEIVA_CONFIG_FETCH": "skip", "MEIVA_OTEL_ENDPOINT": "http://o"},
+        "EnvironmentVariables": {"MEIVA_CONFIG_FETCH": "skip", "MEIVA_TEST_EXTRA": "http://o"},
     }
     raw = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
     _ = (agents / f"{label}.plist").write_bytes(raw)
@@ -156,7 +156,7 @@ def test_dry_run_reports_a_removed_host_flag_and_derives_args_the_target_accepts
         "HOME": str(tmp_path),
         "PATH": target.extra_path,
         "MEIVA_HOME": target.host_home,
-        "MEIVA_OTEL_ENDPOINT": "http://o",
+        "MEIVA_TEST_EXTRA": "http://o",
     }
 
 

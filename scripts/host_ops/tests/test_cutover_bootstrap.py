@@ -90,7 +90,16 @@ def _legacy_browser(directory: Path) -> None:
         "io.meiva.metaharness.sidecar.browser.plist",
         {
             "Label": "io.meiva.metaharness.sidecar.browser",
-            "ProgramArguments": ["/old/py", "-IB", "-c", _LEGACY_CODE, "/old/src", *_DAEMON_ARGS],
+            "ProgramArguments": [
+                "/old/py",
+                "-IB",
+                "-c",
+                _LEGACY_CODE,
+                "/old/src",
+                *_DAEMON_ARGS,
+                "--otlp-endpoint",
+                "http://127.0.0.1:4318",
+            ],
             "EnvironmentVariables": {
                 "HOME": "/Users/x",
                 "PATH": "/usr/bin",
@@ -98,6 +107,7 @@ def _legacy_browser(directory: Path) -> None:
                 "MEIVA_MACHINE_NAME": "mini",
                 "MEIVA_PERMISSIONS_HELPER_ENABLED": "1",
                 "MEIVA_CONFIG_FETCH": "skip",
+                "MEIVA_TELEMETRY_OTLP_ENDPOINT": "http://127.0.0.1:4318",
             },
         },
     )
@@ -187,6 +197,7 @@ def test_legacy_sidecar_is_migrated_with_env_preserved(tmp_path: Path) -> None:
     assert env["MEIVA_MACHINE_NAME"] == "mini"
     assert env["MEIVA_PERMISSIONS_HELPER_ENABLED"] == "1"
     assert "MEIVA_CONFIG_FETCH" not in env
+    assert "MEIVA_TELEMETRY_OTLP_ENDPOINT" not in env
     assert env["PATH"] == target.extra_path
     assert ".codex/staging" not in env["PYTHONPATH"]
     assert all((agents / name).is_file() for name in untouchable)
@@ -225,7 +236,7 @@ def test_web_working_directory_and_host_check(tmp_path: Path) -> None:
         {
             "Label": "io.meiva.host.mini",
             "ProgramArguments": [target.python_bin, *entry],
-            "EnvironmentVariables": {"CLAUDE_CODE_OAUTH_TOKEN": "t", "MEIVA_OTEL_ENDPOINT": "e"},
+            "EnvironmentVariables": {"CLAUDE_CODE_OAUTH_TOKEN": "t", "MEIVA_TEST_EXTRA": "e"},
         },
     )
     plan = plan_target(_fake_ops(target, tmp_path), target)
@@ -237,7 +248,7 @@ def test_web_working_directory_and_host_check(tmp_path: Path) -> None:
     assert plan.host.error is None and plan.host.rendered is not None
     host_env = _env(_OBJ.validate_python(plistlib.loads(plan.host.rendered)))
     # The host's Claude Code uses the user's default login: the token never carries forward.
-    assert host_env["MEIVA_OTEL_ENDPOINT"] == "e" and "CLAUDE_CODE_OAUTH_TOKEN" not in host_env
+    assert host_env["MEIVA_TEST_EXTRA"] == "e" and "CLAUDE_CODE_OAUTH_TOKEN" not in host_env
 
 
 def test_dry_run_reports_full_plan_without_mutation(tmp_path: Path) -> None:
@@ -532,7 +543,7 @@ def test_apply_stages_every_file_owner_only_in_owner_only_directories(tmp_path: 
     _legacy_browser(agents)
     home = Path(target.host_home)
     entry = [f"{home}/bin/node_entry.py", "--home", str(home), "--config", f"{home}/host.json"]
-    host_env = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "MEIVA_OTEL_ENDPOINT": "e"}
+    host_env = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "MEIVA_TEST_EXTRA": "e"}
     host: dict[str, object] = {
         "Label": target.host_label,
         "ProgramArguments": [target.python_bin, *entry],
@@ -590,7 +601,7 @@ def test_apply_stages_every_file_owner_only_in_owner_only_directories(tmp_path: 
     staged_host = _OBJ.validate_python(
         plistlib.loads((stage / "plists" / "io.meiva.host.mini.plist").read_bytes())
     )
-    assert _env(staged_host)["MEIVA_OTEL_ENDPOINT"] == host_env["MEIVA_OTEL_ENDPOINT"]
+    assert _env(staged_host)["MEIVA_TEST_EXTRA"] == host_env["MEIVA_TEST_EXTRA"]
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in _env(staged_host)
     assert stat.S_IMODE((home / TOKEN_FILE_NAME).stat().st_mode) == 0o600
 

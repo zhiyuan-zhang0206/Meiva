@@ -323,9 +323,10 @@ def _plan_sidecar(
     node, host_home = target.node_name or target.name, Path(target.host_home)
     old = variants.get("canonical") or variants["legacy"]
     env = {k: v for k, v in plist_environment(old).items() if k not in STRIPPED_ENV}
+    _ = env.pop("MEIVA_TELEMETRY_OTLP_ENDPOINT", None)
     env["PYTHONPATH"] = str(host_home / "current")
     prog = string_list(old.get("ProgramArguments"))
-    args = desktop_launch_args(kind, node, extract_daemon_args(prog), env)
+    args = desktop_launch_args(kind, node, extract_daemon_args(prog))
     rendered = render_sidecar_plist(
         host_home=host_home,
         user_home=home,

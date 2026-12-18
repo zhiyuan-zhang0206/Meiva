@@ -144,54 +144,22 @@ class LiteField(NamedTuple):
     """One manifest row: the field, its default source, its validity rule, and why."""
 
     name: str
-    default_kind: str  # literal | none | factory_empty_list | otel_endpoint_from_port
-    check: str | None  # None | iana | port — a named rule in _lite.py
+    default_kind: str  # literal | none | factory_empty_list
     why: str  # the read site that put this field on the boot path
 
 
-# The boot-path fields. Order = the table's order (curated). Every row's
-# `check` names a validity rule that must exist in `base/config/_lite.py`;
-# a field whose declaration carries a validator lists the matching rule (the
-# parity test locks behavior against the eager path, the drift test locks this
-# table against the live registry).
 LITE_MANIFEST: tuple[LiteField, ...] = (
-    LiteField("message_timestamp_weekday", "literal", None, "format_timestamp weekday rendering"),
-    LiteField("machine_name", "literal", None, "base/cluster/machine.py identity reads"),
-    LiteField("machine_serve_gateway", "none", None, "machine_role() capability detection"),
-    LiteField("machine_serve_agent_runner", "none", None, "machine_role() capability detection"),
-    LiteField(
-        "machine_serve_observability_station", "none", None, "machine_role() capability detection"
-    ),
-    LiteField("gateway_url", "literal", None, "sdk_call_policy / ClientSet gateway endpoint"),
-    LiteField(
-        "telemetry_otlp_enabled", "literal", None, "base/telemetry/otlp/telemetry_otlp boot read"
-    ),
-    LiteField(
-        "telemetry_otlp_endpoint",
-        "otel_endpoint_from_port",
-        None,
-        "telemetry_otlp export target (derived from the port when unset)",
-    ),
-    LiteField(
-        "telemetry_otlp_port",
-        "literal",
-        "port",
-        "support row: telemetry_otlp_endpoint's derived default input",
-    ),
-    LiteField("sdk_call_sampling_enabled", "literal", None, "sdk_call_policy"),
-    LiteField("sdk_call_sample_every", "literal", None, "sdk_call_policy"),
+    LiteField("message_timestamp_weekday", "literal", "format_timestamp weekday rendering"),
+    LiteField("machine_name", "literal", "base/cluster/machine.py identity reads"),
+    LiteField("machine_serve_gateway", "none", "machine_role() capability detection"),
+    LiteField("machine_serve_agent_runner", "none", "machine_role() capability detection"),
+    LiteField("machine_serve_observability_station", "none", "machine_role() capability detection"),
+    LiteField("gateway_url", "literal", "sdk_call_policy / ClientSet gateway endpoint"),
     LiteField(
         "sdk_disable",
         "factory_empty_list",
-        None,
         "exec child boot: apply_per_agent_sdk_disable reads it after the overlay",
     ),
-)
-
-# The named validity rules `_lite.py` implements for the `check` column.
-_ALLOWED_CHECKS = frozenset({"port"})
-_ALLOWED_DEFAULT_KINDS = frozenset(
-    {"literal", "none", "factory_empty_list", "otel_endpoint_from_port"}
 )
 
 
@@ -230,15 +198,11 @@ def _literal_default(row: LiteField, default: object) -> str | bool | int | floa
     return default
 
 
-def _default(
-    row: LiteField, info: FieldInfoLike, reg: Mapping[str, FieldRef]
-) -> tuple[str, object]:
+def _default(row: LiteField, info: FieldInfoLike) -> tuple[str, object]:
     """Resolve (default kind, literal default), asserting the manifest matches the field.
 
     `info` is the field's pydantic `FieldInfo` (the registry stores it behind a
     narrow Protocol so it stays pydantic-free; this script re-narrows it)."""
-    if row.default_kind not in _ALLOWED_DEFAULT_KINDS:
-        raise SystemExit(f"{row.name!r}: unknown default_kind {row.default_kind!r}")
     default: object = info.default
     if row.default_kind == "literal":
         return "literal", _literal_default(row, default)
@@ -255,24 +219,12 @@ def _default(
                 f"{info.default_factory!r}/{default!r}"
             )
         return "factory_empty_list", None
-    # otel_endpoint_from_port — the field default must really be the port-derived URL.
-    port_ref = reg.get("telemetry_otlp_port")
-    if port_ref is None or not any(f.name == "telemetry_otlp_port" for f in LITE_MANIFEST):
-        raise SystemExit(
-            "default_kind=otel_endpoint_from_port requires telemetry_otlp_port in the manifest"
-        )
-    port = port_ref.info.default
-    if default != f"http://127.0.0.1:{port}":
-        raise SystemExit(
-            f"{row.name!r}: default {default!r} is not f'http://127.0.0.1:{{port}}' of the live port "
-            f"default {port!r}"
-        )
-    return "otel_endpoint_from_port", None
+    raise SystemExit(f"{row.name!r}: unknown default_kind {row.default_kind!r}")
 
 
 # One `lite_fields` row: (domain, env alias, parse kind, default kind,
-# literal default | None, validity check | None).
-_LiteRow = tuple[str, str, str, str, object, str | None]
+# literal default | None).
+_LiteRow = tuple[str, str, str, str, object]
 
 
 def _is_raw_dict(value: object) -> TypeGuard[dict[object, object]]:
@@ -297,22 +249,17 @@ def _checked_info(name: str, ref: FieldRef) -> FieldInfoLike:
 
 def _lite_row(row: LiteField, reg: Mapping[str, FieldRef]) -> _LiteRow:
     """Validate one manifest row against its registry field; the table row it renders to."""
-    if row.check is not None and row.check not in _ALLOWED_CHECKS:
-        raise SystemExit(
-            f"{row.name!r}: unknown check {row.check!r}; allowed: {sorted(_ALLOWED_CHECKS)}"
-        )
     ref = reg.get(row.name)
     if ref is None:
         raise SystemExit(f"{row.name!r} is in LITE_MANIFEST but not in the live config registry")
     info = _checked_info(row.name, ref)
-    default_kind, value = _default(row, info, reg)
+    default_kind, value = _default(row, info)
     return (
         ref.domain,
         field_alias(row.name),
         _kind(info.annotation),
         default_kind,
         value,
-        row.check,
     )
 
 

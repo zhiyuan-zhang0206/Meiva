@@ -20,7 +20,7 @@
 
 # meiva:note
 # Layout: the sub-models live in `base/config/domains/` (grouped by owner:
-# `agent`, `daemon`, `services`, `channels`, `storage`, `observability`, plus the
+# `agent`, `daemon`, `services`, `channels`, `storage`, plus the
 # single-module domains) and the write path (edit policy, candidate validation, panel
 # metadata) in `base/config/admin/`. Grouping is by folder only: the registry stays
 # the flat `DOMAIN_MODELS` / `model_classes()` in `base/config/config_registry.py`, and a
@@ -198,9 +198,6 @@ if TYPE_CHECKING:
         AgentSettings as AgentSettings,
     )
     from base.config._full import (
-        AlertsSettings as AlertsSettings,
-    )
-    from base.config._full import (
         DaemonSettings as DaemonSettings,
     )
     from base.config._full import (
@@ -214,9 +211,6 @@ if TYPE_CHECKING:
     )
     from base.config._full import (
         LmSettings as LmSettings,
-    )
-    from base.config._full import (
-        ObservabilitySettings as ObservabilitySettings,
     )
     from base.config._full import (
         SandboxSettings as SandboxSettings,

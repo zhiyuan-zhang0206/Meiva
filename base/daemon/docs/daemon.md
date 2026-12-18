@@ -89,10 +89,7 @@ past the selected page even if its items failed, and wrap after the tail.
 Transient database failures defer the page. Pending state, claims and receipts
 continue to own retry and deduplication across restarts.
 
-The `retryable_scan` event exports a gauge for the age of the oldest
-eligible pending item and a counter for isolated failures. The worker reports
-at most once a minute to aggregate fast passes. Grafana warns when the oldest
-item reaches five minutes, which spans several rounds of the slowest scan.
+The `retryable_scan` log event includes the age of the oldest eligible pending item and the isolated failure count. The worker reports at most once a minute to aggregate fast passes.
 Refresh-intent timestamps begin at insertion, or at migration time for the
 intents already present when the timestamp column is introduced.
 A refresh announcement acknowledges the key and the observed PostgreSQL row

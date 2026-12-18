@@ -1,7 +1,7 @@
 # Process configuration profiles
 
 The constants module can be imported without constructing Settings. The gateway
-profile includes its messaging, memory and telemetry daemons; their domains
+profile includes its messaging and memory daemons; their domains
 cannot be derived from the configuration panel's capability labels. Agent hosts
 and execution children use the agent profile, while runner support daemons use
 the runner profile. The bidirectional consumption guard detects both missing
@@ -10,8 +10,7 @@ domains and domains left behind after their last consumer is removed.
 Gateway endpoints consume display defaults; the agent profile has none since the
 SDK's shell capture stopped reading its configured default. Agent lifecycle notification and delivery consume daemon settings.
 Runner browser MCP consumes sandbox connection timeouts, ops lifecycle consumes
-the model setting, and support-daemon event emission consumes observability
-settings. The To user read guards (`to_user`) belong to the agent profile alone:
+the model setting. The To user read guards (`to_user`) belong to the agent profile alone:
 the reading functions sit in the agent-face closure, and the ops listener and the
 standalone gateway wrapper that also enforced them are gone. These reads explain
 domains that span more than one process profile.

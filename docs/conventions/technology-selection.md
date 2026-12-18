@@ -30,7 +30,7 @@ standard-library store (for example `sqlite3`), not a custom file format.
 **2. Use what the stack already has** (SQLite, LangGraph, asyncio). Two checks: *coverage* —
 can the mechanism reach every call site, and outside its scope does it raise or silently pass? —
 and *storage semantics* — does the store's ordering, cursor, integrity and retention fit the
-consumer? An observability store (logs, Loki) is not a system of record.
+consumer? Operational logs are diagnostic data.
 
 **3. A mature, boring library.** Widely used, maintained, few dependencies, no framework lock-in,
 behind a thin adapter. Price our own code against the dependency: a library that forces us to

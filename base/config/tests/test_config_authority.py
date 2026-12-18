@@ -31,37 +31,41 @@ def _authority(path: Path, *, profile: str | None = None) -> ConfigAuthority:
 
 def test_two_authorities_read_their_own_files_and_boot_models(tmp_path: Path) -> None:
     one_path, two_path = tmp_path / "one.env", tmp_path / "two.env"
-    one_path.write_text("MEIVA_TRACE_ENABLED=false\n")
-    two_path.write_text("MEIVA_TRACE_ENABLED=true\n")
+    one_path.write_text("MEIVA_MESSAGE_TIMESTAMP_WEEKDAY=false\n")
+    two_path.write_text("MEIVA_MESSAGE_TIMESTAMP_WEEKDAY=true\n")
     one, two = _authority(one_path), _authority(two_path)
     two_runtime: Any = two.runtime
     two_runtime.sandbox.exec_timeout_seconds = 42
 
-    assert one.current_field_values()["trace_enabled"] is False
-    assert two.current_field_values()["trace_enabled"] is True
+    assert one.current_field_values()["message_timestamp_weekday"] is False
+    assert two.current_field_values()["message_timestamp_weekday"] is True
     assert one.current_field_values()["exec_timeout_seconds"] != 42
     assert two.current_field_values()["exec_timeout_seconds"] == 42
 
-    one_path.write_text("MEIVA_TRACE_ENABLED=true\n")
-    assert one.current_field_values()["trace_enabled"] is True
-    assert two.current_field_values()["trace_enabled"] is True
+    one_path.write_text("MEIVA_MESSAGE_TIMESTAMP_WEEKDAY=true\n")
+    assert one.current_field_values()["message_timestamp_weekday"] is True
+    assert two.current_field_values()["message_timestamp_weekday"] is True
 
 
 def test_fresh_reads_preserve_boot_snapshot_and_path(tmp_path: Path) -> None:
     path = tmp_path / ".env"
     other_home = tmp_path / "another-home"
     other_home.mkdir()
-    (other_home / ".env").write_text(f"{field_alias('trace_enabled')}=banana\n")
+    (other_home / ".env").write_text(f"{field_alias('message_timestamp_weekday')}=banana\n")
     authority = _authority(path)
-    initial = authority.flat_dump()["trace_enabled"]
-    path.write_text(f"{field_alias('trace_enabled')}={'false' if initial else 'true'}\n")
+    initial = authority.flat_dump()["message_timestamp_weekday"]
+    path.write_text(
+        f"{field_alias('message_timestamp_weekday')}={'false' if initial else 'true'}\n"
+    )
 
-    assert authority.current_field_values()["trace_enabled"] is not initial
-    assert authority.flat_dump()["trace_enabled"] is initial
-    assert authority.service_field_value("trace_enabled") is initial
+    assert authority.current_field_values()["message_timestamp_weekday"] is not initial
+    assert authority.flat_dump()["message_timestamp_weekday"] is initial
+    assert authority.service_field_value("message_timestamp_weekday") is initial
 
-    path.write_text(f"{field_alias('trace_enabled')}={'true' if initial else 'false'}\n")
-    assert authority.current_field_values()["trace_enabled"] is initial
+    path.write_text(
+        f"{field_alias('message_timestamp_weekday')}={'true' if initial else 'false'}\n"
+    )
+    assert authority.current_field_values()["message_timestamp_weekday"] is initial
 
 
 def test_service_reads_are_complete_and_runtime_profile_remains_restricted(tmp_path: Path) -> None:
@@ -87,7 +91,9 @@ def test_unexpected_domain_attribute_error_is_not_recovered(tmp_path: Path) -> N
         authority.service_field_value("exec_timeout_seconds")
 
 
-@pytest.mark.parametrize("line", ["MEIVA_TRACE_ENABLED=banana\n", "MEIVA_OPS_CONCURRENCY=banana\n"])
+@pytest.mark.parametrize(
+    "line", ["MEIVA_MESSAGE_TIMESTAMP_WEEKDAY=banana\n", "MEIVA_OPS_CONCURRENCY=banana\n"]
+)
 def test_invalid_file_values_fail_without_mutating_runtime(tmp_path: Path, line: str) -> None:
     path = tmp_path / ".env"
     authority = _authority(path)
@@ -149,10 +155,10 @@ def test_deferred_complete_model_builds_once_and_keeps_file_reads_fresh(tmp_path
         values = list(pool.map(read, range(8)))
     assert values == [complete.sandbox.exec_timeout_seconds] * 8
     assert builds == [complete]
-    path.write_text("MEIVA_TRACE_ENABLED=false\n")
-    assert authority.current_field_values()["trace_enabled"] is False
-    path.write_text("MEIVA_TRACE_ENABLED=true\n")
-    assert authority.current_field_values()["trace_enabled"] is True
+    path.write_text("MEIVA_MESSAGE_TIMESTAMP_WEEKDAY=false\n")
+    assert authority.current_field_values()["message_timestamp_weekday"] is False
+    path.write_text("MEIVA_MESSAGE_TIMESTAMP_WEEKDAY=true\n")
+    assert authority.current_field_values()["message_timestamp_weekday"] is True
     assert builds == [complete]
 
 

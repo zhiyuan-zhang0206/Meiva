@@ -227,73 +227,7 @@ os.environ["MEIVA_CLUSTER_SECRET"] = SENTINELS["MEIVA_CLUSTER_SECRET"]
 # records the suite's private-network posture.
 os.environ["MEIVA_TRANSPORT_ENCRYPTION"] = "overlay"
 
-# OTLP export OFF for the whole test session (MEIVA_TELEMETRY_OTLP_ENABLED,
-# default ON since the 2026-08-11 stack decision): the pytest-process
-# monkeypatch (`_otlp_export_off`) only covers the pytest process itself —
-# subprocess tests (spawned gateways / agents / restarters) inherit the
-# environment and were firing real OTLP/HTTP at 127.0.0.1:4318 (the production
-# collector on the CI runner's host), polluting prod Loki/Prometheus with CI
-# test agents (task #1201: distinct agents 1d 76 -> 131). Set in the
-# ENVIRONMENT (not only on the settings singleton) exactly because the leak
-# was in subprocesses.
-os.environ["MEIVA_TELEMETRY_OTLP_ENABLED"] = "false"
-os.environ["OTEL_PYTHON_SDK_INTERNAL_METRICS_ENABLED"] = "false"
-
-# ── Host-scope identity and telemetry URLs: loopback, like CI ──
-# meiva:note
-# The native LGTM installer renders Tempo targets from the host-scope
-# telemetry settings (`settings.observability.telemetry_tempo_query_url` /
-# `telemetry_tempo_endpoint`), and `self_machine_host()` prefers the
-# MEIVA_MACHINE_HOST env var. The login
-# shell exports the operator's real ~/.meiva/.env into every child process (the
-# 2026-08-04 shell-env leak class), and host-scope keys survive the
-# cluster-scope drop in `_enforce_cluster_env_authority` — so on a dev box a
-# private-network host override reached the suite and
-# `test_ensure_renders_configs_with_native_paths_and_loopback` rendered
-# `http://100.x.y.z:3200` instead of loopback while CI (no .env) stayed green.
-# Pinned unconditionally, like the gateway sentinels: local runs
-# resolve the same loopback host everywhere, and a test that needs a remote
-# Tempo URL or host address monkeypatches the settings explicitly
-# (base/cluster/tests/test_machine.py does for machine_host).
-os.environ["MEIVA_TELEMETRY_TEMPO_QUERY_URL"] = "http://127.0.0.1:3200"
-os.environ["MEIVA_TELEMETRY_TEMPO_ENDPOINT"] = "http://127.0.0.1:14318"
-# The OTLP ingress port is rendered into the collector config, the roster gate
-# and the healthcheck probe ports; an ambient MEIVA_TELEMETRY_OTLP_PORT from the
-# operator's .env would move every rendered endpoint off the pinned 4318 the
-# render tests assert. Pinned for the same leak class as the Tempo URLs.
-os.environ["MEIVA_TELEMETRY_OTLP_PORT"] = "4318"
-# meiva:note
-# The station ingress projection is a second, independent port: with MEIVA_OBSERVABILITY_URL
-# set and no pure station advertisement, the gateway collector's LGTM fan-out and the
-# station probe resolve the remote ingress as <base>:observability_otlp_port. A host .env
-# carries its own value there (4319 on a dev box, beside the 4318 local port above), which
-# rendered a station endpoint on 4319 where the render test asserts the CI default. Pinned
-# like the local port, not popped like the endpoint below: it is a plain value with no
-# explicit-set signal behind it.
-# meiva:link tests/docs/test-fixtures/test-fixtures.md
-os.environ["MEIVA_OBSERVABILITY_OTLP_PORT"] = "4318"
-# The collector endpoint is a value AND a signal: any env value marks the
-# field explicitly set (killing the port-derived default) and opens the OTLP
-# export gates for every identity (endpoint_override_is_explicit). So unlike
-# the pins around it, an ambient value cannot be neutralized by pinning a
-# loopback default — a box's .env (its host-port block on 4319) would still
-# move derived endpoints and flip gate outcomes, while CI (no such variable)
-# stayed green (test_exec_subprocess.py, test_otel_bootstrap_relay.py,
-# 2026-09-14). Popped, never set: absent is the state CI runs in — the
-# endpoint derives from the pinned port, and a test that needs an explicit
-# endpoint monkeypatches it. Host MEIVA_LGTM_* are popped in tests/_test_env_file.
-os.environ.pop("MEIVA_TELEMETRY_OTLP_ENDPOINT", None)
 os.environ["MEIVA_MACHINE_HOST"] = "localhost"
-
-# meiva:note
-# Grafana admin credential: the suite never carries a live one.
-#
-# Same leak class: the login shell exports the real GRAFANA_ADMIN_PASSWORD, and the native LGTM
-# render writes `settings.alerts.grafana_admin_password` into the rendered native dir, a
-# production credential flowing through test output. Pinned empty like the db/redis sentinels; a test
-# that needs a credential hands the renderer a value (`render_grafana_admin_password`, as
-# cli/commands/observability/tests/lgtm/test_converge_lgtm.py does).
-os.environ["GRAFANA_ADMIN_PASSWORD"] = ""
 
 # The gateway address every client-side caller resolves (`gateway_api_base()` ->
 # `_resolve_gateway_url()` -> `settings.gateway.gateway_url`, whose field default
@@ -376,16 +310,12 @@ for _provider_key_env in _TEST_PROVIDER_KEY_ENVS:
             # Host binary selections are file-owned. Preserve an explicit test
             # override through Settings refresh without importing a real home.
             *(f"{key}={os.environ[key]}" for key in ("MEIVA_PG_BIN_DIR",) if key in os.environ),
-            f"MEIVA_TELEMETRY_OTLP_ENABLED={os.environ['MEIVA_TELEMETRY_OTLP_ENABLED']}",
-            f"MEIVA_TELEMETRY_TEMPO_QUERY_URL={os.environ['MEIVA_TELEMETRY_TEMPO_QUERY_URL']}",
-            f"MEIVA_TELEMETRY_TEMPO_ENDPOINT={os.environ['MEIVA_TELEMETRY_TEMPO_ENDPOINT']}",
             f"MEIVA_MACHINE_HOST={os.environ['MEIVA_MACHINE_HOST']}",
             # The session unit's identity, as an initialized home records it: spawn_agent /
             # claim_agent_row read machine_name(), and a runner flag with a gateway URL is a
             # configured agent-runner. Subprocess tests that spawn the real CLI read it here.
             f"MEIVA_MACHINE_NAME=test-{_SESSION_SUFFIX}",
             "MEIVA_MACHINE_SERVE_AGENT_RUNNER=true",
-            f"GRAFANA_ADMIN_PASSWORD={os.environ['GRAFANA_ADMIN_PASSWORD']}",
             # Same force-branch reasoning: exec timeout is cluster-scoped; without a
             # declaration the drop deletes the pinned 60s and the D5 fallback reads the
             # field default (300s) — test_config bootstrap/panel tests assert equality.
@@ -473,14 +403,13 @@ def _pin_setting(field: str, value: object) -> None:
 _HEALTH_PORT_FIELDS = tuple(
     alias.removeprefix("MEIVA_").lower() for alias in health_port_env_aliases().values()
 )
-_ports = iter(_reserve_distinct_ports(len(_HEALTH_PORT_FIELDS) + 7 + len(FIXED_PORTS)))
+_ports = iter(_reserve_distinct_ports(len(_HEALTH_PORT_FIELDS) + 6 + len(FIXED_PORTS)))
 for _health_port_field in _HEALTH_PORT_FIELDS:
     _pin_setting(_health_port_field, next(_ports))
 _pin_setting("gateway_health_url", f"http://127.0.0.1:{next(_ports)}/api/health")
 _pin_setting("frontend_healthcheck_url", f"http://127.0.0.1:{next(_ports)}")
 _pin_setting("gateway_port", next(_ports))
 _pin_setting("browser_cdp_port", next(_ports))
-_pin_setting("grafana_port", next(_ports))
 _memory_search_port = next(_ports)
 _pin_setting("memory_search_port", _memory_search_port)
 _pin_setting("memory_search_uri", f"http://127.0.0.1:{_memory_search_port}")

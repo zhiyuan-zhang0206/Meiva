@@ -12,7 +12,6 @@ agent reaches for it.
 | `GEMINI_API_KEY` | any gemini-* model, including the one `meiva.understand` uses for PDF, audio and video | whenever a gemini-* model is configured for an agent, or an agent calls `meiva.understand` on media |
 | `BRAVE_API_KEY` | `meiva.web.search` | you want web search |
 | `JINA_API_KEY` | `meiva.web.fetch` (higher rate limit) | optional — empty = anonymous tier |
-| `MEIVA_TRACE_ENABLED` | record OTel spans and send them to the local collector sidecar | optional — on by default (network-free) |
 
 ### Host credentials
 

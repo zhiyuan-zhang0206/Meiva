@@ -126,7 +126,7 @@ def _lazy_provisioned_env() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _per_test_autouse(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Like `_clean_state` / `_otlp_export_off`: a function-scoped autouse fixture that patches.
+    # Like `_clean_state` / `_pin_permissions_helper_port`: a function-scoped autouse fixture that patches.
     monkeypatch.setenv("DEMO_PER_TEST", "1")
 '''
 

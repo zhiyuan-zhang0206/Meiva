@@ -157,16 +157,13 @@ need from their command line; none of them loads a home's `.env` or a
 - `computer-mcp`: `--home`, `--socket` and `--machine-name`.
 
 `--machine-name` is the host's `host.json` `node`
-([`services/desktop/sidecar_launch.py`](../../sidecar_launch.py)). The units
-still accept `--otlp-endpoint`, which the host deploy renders for a unit whose
-environment names a collector, and ignore its value.
+([`services/desktop/sidecar_launch.py`](../../sidecar_launch.py)). Existing plists can carry a retired collector flag, which the units silently ignore.
 `--machine-name` is required: a `browser-mcp` or `computer-mcp` unit without it
 does not start.
 
 The units are long-lived: a deploy flips `<host_home>/current` and restarts
 them with the arguments their plist already carries, and only
-`scripts.host_ops.host_deploy.cutover_bootstrap` re-renders a plist. It renders
-both flags into a desktop unit that names them only in its environment.
+`scripts.host_ops.host_deploy.cutover_bootstrap` re-renders a plist. It supplies the machine name and drops any retired collector endpoint.
 
 Every other tunable is a constant in the module that uses it: the CDP and
 permissions-helper ports (`base.host.env.port_table.FIXED_PORTS`), the MCP call

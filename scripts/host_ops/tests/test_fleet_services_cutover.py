@@ -161,32 +161,24 @@ def test_a_services_block_enables_the_memory_units() -> None:
     assert _services().enabled
 
 
-_UNIT_ENV = {
-    "MEIVA_HOME": "/h",
-    "MEIVA_MACHINE_NAME": "mini",
-    "MEIVA_TELEMETRY_OTLP_ENDPOINT": "http://127.0.0.1:4319",
-}
+def test_a_desktop_mcp_unit_gets_machine_name_and_drops_the_old_collector_target() -> None:
+    original = ["--home", "/h", "--otlp-endpoint", "http://127.0.0.1:4319"]
+    args = desktop_launch_args("computer-mcp", "mini", original)
+    assert args == ["--home", "/h", "--machine-name", "mini"]
+    assert desktop_launch_args("computer-mcp", "mini", args) == args
 
 
-def test_a_desktop_mcp_unit_gets_its_launch_facts_as_flags() -> None:
-    args = desktop_launch_args("computer-mcp", "mini", ["--home", "/h"], _UNIT_ENV)
-    assert args == [
-        "--home",
-        "/h",
+def test_a_browser_unit_takes_the_machine_name_only_for_its_in_unit_mcp() -> None:
+    plain = ["--cdp-port", "9222"]
+    assert desktop_launch_args("browser", "mini", plain) == plain
+    legacy = ["--mcp-socket", "/s", "--otlp-endpoint=http://127.0.0.1:4319"]
+    assert desktop_launch_args("browser", "mini", legacy) == [
+        "--mcp-socket",
+        "/s",
         "--machine-name",
         "mini",
-        "--otlp-endpoint",
-        "http://127.0.0.1:4319",
     ]
-    assert desktop_launch_args("computer-mcp", "mini", args, _UNIT_ENV) == args
-
-
-def test_a_browser_unit_takes_the_flags_only_for_its_in_unit_mcp() -> None:
-    plain = ["--cdp-port", "9222"]
-    assert desktop_launch_args("browser", "mini", plain, _UNIT_ENV) == plain
-    args = desktop_launch_args("browser", "mini", ["--mcp-socket", "/s"], _UNIT_ENV)
-    assert args[-4:] == ["--machine-name", "mini", "--otlp-endpoint", "http://127.0.0.1:4319"]
 
 
 def test_other_units_are_left_as_they_are() -> None:
-    assert desktop_launch_args("pty-sessions", "mini", ["--x"], _UNIT_ENV) == ["--x"]
+    assert desktop_launch_args("pty-sessions", "mini", ["--x"]) == ["--x"]

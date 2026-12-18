@@ -32,7 +32,6 @@ below:
   2-column grid (at most two cards per row) covering `Tokens`, `Cache hit`,
   `Cost (API)`, `Cost (subscription)`, `OpenAI API`, `Anthropic API`, and
   `Google API`.
-  Alerts live in Grafana; the popover carries no diagnostics (user ruling 2026-11-22).
   The two cost cards are the same disjoint split the Inspector shows, by the
   billing mode of the harness that ran each call: `Cost (API)` is the fee the
   account is billed (subscription harnesses excluded, so monthly API credit

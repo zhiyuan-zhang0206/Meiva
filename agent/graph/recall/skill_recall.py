@@ -320,7 +320,6 @@ async def peer_gate_passes(
 
 
 # meiva:note
-# Milliseconds between two readings of the caller's clock, as a float: a float payload field is
-# exported as an OTLP histogram (an int would be a counter), which is what a latency needs.
+# Milliseconds between two readings of the caller's clock, rounded to a tenth.
 def _elapsed_ms(started: datetime, ended: datetime) -> float:
     return round((ended - started).total_seconds() * 1000, 1)

@@ -4,12 +4,7 @@
 Every public ``meiva.*`` callable is wrapped, once, by a transparent recorder installed by
 the SDK installation (``meiva.sdk_surface.install``) over the final surface — after the plugin
 load, outermost of any plugin wrap layer. On each public entry the recorder (via ``run_metered``) writes one ``sdk_call``
-event into the unified ``events`` stream, carrying the dotted function name in ``attributes.fn``
-(``files.read``, ``shell.run``, ``self.compact``). the Grafana call-frequency ranking sums those events — replacing the old regex
-scrape of code-event *source text*, which counted any ``meiva.X(`` occurrence in comments,
-string literals, docstrings, and agent-written example code (so ``meiva._private(`` from a
-private call, ``meiva.bootDefaultActor(`` from a comment, and ``meiva.x.y(`` from a
-placeholder string all showed up as "SDK usage").
+event to the host log with the dotted function name in ``attributes.fn``.
 
 Transparency contract — the recorder MUST NOT perturb the SDK surface:
   - ``functools.wraps(original)`` copies name / qualname / module / doc / ``__dict__``
