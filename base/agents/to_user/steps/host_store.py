@@ -14,7 +14,6 @@ from base.api_contracts.user_delivery import (
     StepItem,
     StepItemIn,
 )
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 from .model import EMPTY_STEPS, AgentStep, AgentSteps, merge_step_timestamps
@@ -83,7 +82,6 @@ def write_agent_steps(
     if len(items) > MAX_AGENT_STEPS:
         raise ValueError(f"steps must contain at most {MAX_AGENT_STEPS} items")
     utc_now = now.astimezone(UTC)
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
     previous = read_agent_steps(conn)
     merged = merge_step_timestamps(previous.steps, items, now=utc_now)

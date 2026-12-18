@@ -197,7 +197,6 @@ class AgentConfig(RouteConfig):
             or self.harness is Harness.MEIVA
             or self.model is None
             or self.harness.value == handoff.from_harness
-            or self.chain()[-1].generation != handoff.generation
         ):
             raise ValueError(
                 "An external handoff requires two different harnesses on the active placement"

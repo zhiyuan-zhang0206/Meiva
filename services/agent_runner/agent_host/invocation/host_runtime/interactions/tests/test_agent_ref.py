@@ -31,7 +31,7 @@ async def test_agent_numbers_resolve_in_the_host() -> None:
         for ref in ("405", 405):
             status, body, _ = await routes["POST", path](json.dumps({"agent": ref}).encode())
             assert (status, json.loads(body)) == (200, {"agent": str(_AGENT)})
-    scoped = {"action": "timeline", "agent": "405", "generation": 3, "values": {"agent": "405"}}
+    scoped = {"action": "timeline", "agent": "405", "values": {"agent": "405"}}
     _, body, _ = await routes["POST", "/host-local/operator-scoped"](json.dumps(scoped).encode())
     assert json.loads(body) == {
         **scoped,

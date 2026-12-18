@@ -19,7 +19,6 @@ UtcInstant = Annotated[
     str, Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$")
 ]
 InboxId = Annotated[int, Field(ge=1, le=MAX_SEQ)]
-Generation = Annotated[int, Field(ge=0, le=MAX_SEQ)]
 BrowserSendId = Annotated[
     str,
     Field(
@@ -58,7 +57,6 @@ class LiveCliTurn(_Row):
 
     publication_id: InboxId
     publication_id_decimal: ConfirmedSeq
-    generation: Generation
     result: dict[str, object]
     reply: str | None
     reply_created_at: UtcInstant
@@ -70,7 +68,6 @@ class LiveTimelineEntry(_Row):
 
     inbox_id: InboxId
     inbox_id_decimal: ConfirmedSeq
-    generation: Generation
     status: Literal["received", "running", "completed", "failed", "reconciliation_required"]
     input: str
     reply: str | None

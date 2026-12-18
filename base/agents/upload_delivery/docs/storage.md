@@ -4,7 +4,7 @@
 acceptance, mutable delivery status (`message_text`, `files` with `staged_id`) and
 independently versioned native request/proof (`final_names`). Protocol 1 is required
 as an actual integer; omission, bool, float and unknown values fail before effects.
-Unit identity reuses `base.host.db_authority.unit.UnitIdentity`; native machine and
+Unit identity is `models.UnitIdentity` (machine name and home); native machine and
 resolved `MEIVA_HOME` identify the receiver, not the physical uploads quota owner.
 `naming` owns filename sanitation (`sanitize_upload_filename`), batch/workspace
 collision disambiguation (`disambiguate_filename`) and safe suffix extraction.
@@ -18,10 +18,7 @@ the same owner: `agent_upload_dir` is the gateway's staging directory for one ag
 which `source.accept` and `source.accept_from_staged` receive as `upload_root`;
 `delivered_upload_dir` is the copy the agent reads (`<that machine's MEIVA_HOME>/workspaces/<agent_id>/<configured
 name>`), which only a receiver builds and always from the home of the machine the
-batch targets. Staging is internal state and never a user-visible folder. Its image fetch
-dials the gateway with the same auth headers as every other agent -> gateway call
-(`base.cluster.machine.gateway_auth_headers`): the delivered machine API token
-when the process carries one, the cluster secret otherwise.
+batch targets. Staging is internal state and never a user-visible folder.
 `storage` uses the shared agent xact gate and counts flat files, legal nested final
 objects, staged files and receiving reservations for actual machine/resolved directory. Source
 and copy manifests sharing a physical root count each batch path once. Primitive dot-temps are

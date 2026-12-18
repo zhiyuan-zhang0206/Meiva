@@ -90,10 +90,7 @@ loopback relay workaround; an empty caller bearer stays loopback-only on either
 platform. Redis always authenticates with the separate admin and runtime
 passwords, whatever the bearer; the bearer decides only its reach. Settings
 never derives or re-applies a database credential: a local plane's `.env`
-`MEIVA_DB_URL` is a credential-free endpoint, and a process dials the write-
-generation login its launcher delivered (kept by the boot pass when it names
-this home's endpoint with `MEIVA_DB_GENERATION`) or, for an admitted operator
-process on the gateway home, the gateway login the boot pass consumed.
+`MEIVA_DB_URL` is a credential-free endpoint.
 
 The local OTLP producer endpoint and collector port are host-scoped. Bootstrap
 publishes the read-only `MEIVA_GATEWAY_OTLP_ENDPOINT` derived from the gateway's

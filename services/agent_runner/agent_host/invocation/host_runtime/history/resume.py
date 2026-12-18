@@ -173,7 +173,6 @@ def _verified_handoff_anchor(
         or fact is None
         or anchor.result is None
         or anchor.status is not HostTurnStatus.COMPLETED
-        or anchor.generation != handoff.generation
         or not anchor.matches(fact.receipt)
         or not handoff.matches_result(anchor.result)
     ):

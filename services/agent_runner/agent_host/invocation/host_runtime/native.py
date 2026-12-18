@@ -129,13 +129,15 @@ class NativeGraph:
         if isinstance(llm, NativeModelUnavailable):
             raise HostTurnNotSubmittedError(llm.reason)
         machine = executor.writes.node.local_node
-        generation = uuid5(agent, f"meiva:placement:{request.generation}")
+        # The incarnation id and lease epoch once derived from the retired placement generation,
+        # always 0. Native checkpoints persist both, so they keep that value.
+        generation = uuid5(agent, "meiva:placement:0")
         owner = uuid5(generation, f"meiva:owner:{machine}")
         lease = RuntimeWriteLease(
             new_uuid(self.rng),
             machine,
             "meiva",
-            request.generation,
+            0,
             None,
             HOSTED_WRITE_ACTIVATION_VERSION,
         )

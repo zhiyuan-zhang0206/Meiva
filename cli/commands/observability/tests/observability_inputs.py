@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any, cast
 
 from base.cluster import ClusterPorts
-from base.host.db_authority import unit
 from base.host.private_storage import write_private_bytes
+from base.telemetry.relay_token import unit_capability_path
 from cli.commands.observability.inputs import CollectorSettings, LgtmSettings
 from cli.commands.observability.plans.lgtm.download_retry import DownloadLimits
 from cli.commands.observability.plans.observability_config import (
@@ -133,18 +133,8 @@ def write_cluster_record(home: Path, *, postgres_port: int = 5433, redis_port: i
 
 
 # meiva:note
-# Give `home` a real installed capability whose OTLP relay token is `telemetry`, the file a pure
-# runner holds in place of the human secret.
+# Give `home` an installed `unit.json` whose OTLP relay token is `telemetry`, the file a pure
+# runner holds in place of the human secret. Only `api.telemetry` of that file is read.
 def install_unit_capability(home: Path, *, telemetry: str) -> None:
-    resolved = home.resolve()
-    capability = unit.UnitCapability(
-        version=1,
-        unit=unit.UnitIdentity(machine="runner-1", home=str(resolved)),
-        endpoint="postgresql://meiva@10.0.0.7:6433/meiva",
-        generation=unit.GenerationRef(number=1, credential_digest="a" * 64),
-        role="meiva_runner",
-        password="p" * 40,
-        bundle="0" * 32,
-        api=unit.UnitApi(token="t" * 40, gateway="b" * 64, telemetry=telemetry),
-    )
-    write_private_bytes(unit.unit_capability_path(resolved), capability.model_dump_json().encode())
+    record = {"api": {"telemetry": telemetry}}
+    write_private_bytes(unit_capability_path(home.resolve()), json.dumps(record).encode())

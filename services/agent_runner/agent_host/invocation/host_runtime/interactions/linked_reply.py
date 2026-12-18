@@ -17,6 +17,10 @@ _IMPORT_ID = re.compile(r"[0-9a-f]{64}")
 _DOC_PREFIX = "host-doc"
 _PRIOR_PREFIX = "host-prior"
 _LIVE_PREFIX = "host-live"
+# meiva:note
+# `host-doc:` and `host-live:` locators keep a fixed `0` where the retired placement generation
+# stood: quotes and links already stored in messages carry it, so the format does not change.
+_SCOPE = "0"
 type ReplyReader = Callable[[UUID, int], Awaitable[str | None]]
 
 
@@ -24,18 +28,13 @@ type ReplyReader = Callable[[UUID, int], Awaitable[str | None]]
 class LinkedReply:
     writes: HostLocalWrites
     agent: UUID
-    generation: int
     authorize: HostScopeCheck
     read_reply: ReplyReader | None
 
     async def text(self, source: str, workspace: Path) -> str | None:
         parts = source.split(":")
         agent = str(self.agent)
-        if (
-            len(parts) == 4
-            and parts[0] == _DOC_PREFIX
-            and parts[1:3] == [agent, str(self.generation)]
-        ):
+        if len(parts) == 4 and parts[0] == _DOC_PREFIX and parts[1:3] == [agent, _SCOPE]:
             kind = parts[3]
             if kind == "to-user":
                 return await asyncio.to_thread(self._document, workspace)
@@ -53,7 +52,7 @@ class LinkedReply:
         if (
             len(parts) != 5
             or parts[0] != _LIVE_PREFIX
-            or parts[1:3] != [str(self.agent), str(self.generation)]
+            or parts[1:3] != [str(self.agent), _SCOPE]
             or parts[4] != "1"
             or not parts[3].isascii()
             or not parts[3].isdecimal()
@@ -67,30 +66,19 @@ class LinkedReply:
         return await self.read_reply(self.agent, inbox_id) if self.read_reply else None
 
     def _document(self, workspace: Path) -> str | None:
-        with self.writes.local_turn_transaction(
-            self.agent, write=False, authorize=self.authorize
-        ) as (_, state):
-            if state.placement.generation == self.generation:
-                content, _ = read_workspace_document(workspace, "to-user", max_bytes=1 << 20)
-                return content
-        return None
+        with self.writes.local_turn_transaction(self.agent, write=False, authorize=self.authorize):
+            content, _ = read_workspace_document(workspace, "to-user", max_bytes=1 << 20)
+            return content
 
     def _prior(self, identity: str) -> str | None:
         with self.writes.local_turn_transaction(
             self.agent, write=False, authorize=self.authorize
-        ) as (conn, state):
-            if state.placement.generation == self.generation:
-                return read_prior_chat_reply(conn, self.agent, self.generation, identity)
-        return None
+        ) as (conn, _):
+            return read_prior_chat_reply(conn, self.agent, identity)
 
     def _published(self, inbox_id: int) -> bool:
         with self.writes.local_turn_transaction(
             self.agent, write=False, authorize=self.authorize
-        ) as (conn, state):
+        ) as (conn, _):
             fact = read_inbound_fact(conn, self.agent, inbox_id)
-            return (
-                state.placement.generation == self.generation
-                and fact is not None
-                and fact.receipt.generation == self.generation
-                and has_published_reply(conn, fact, self.generation)
-            )
+            return fact is not None and has_published_reply(conn, fact)

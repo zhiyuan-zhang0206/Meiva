@@ -201,15 +201,13 @@ registration ends with the turn. The input is never replayed automatically.
 
 Resolve a quarantined turn with `/host-local/reconcile` ("retry parse and adopt
 the reply") or `/host-local/settle` (`meiva agents settle`, "confirm interrupted
-and unlock"), which also covers Native and generation-0 turns. Like
+and unlock"), which also covers Native turns. Like
 `/host-local/agents/runtime` (`meiva agents configure`), both are operator actions any
 enrolled host accepts and serves where the Agent runs (`CurrentPlacement`). Both name the turn by
 Agent and inbox id only and act on the Agent's quarantined turn whatever placement
 claimed it, so a quarantined turn always has an exit (an Antigravity proof is the one
 exception, its interruption ledger being signed for the current placement; settle
-covers it). `cancel` takes no generation either and refuses (`409`, "turn belongs to
-a superseded placement") a turn that is not the current placement's; an open Chat
-view still pins the generation it shows.
+covers it). `cancel` also names the turn by Agent and inbox id only.
 
 ### Per-Agent runtime policy
 
@@ -402,7 +400,7 @@ The Node gateway uses this token on its internal requests.
 | `/host-local/roster` | Empty object | Every active Agent the host serves, whatever its harness and including hidden workers (`display_to_user` false), with its harness, owning node, number, visibility and label, plus any configured local archive UUIDs. Each row is a `RosterAgent` (`base/api_contracts/agent_roster.py`), the one row definition the peer route and `meiva agents ls` also read; an unset number or label is `null`. With peers, it adds each peer's own rows (`/host-local/operator-peer-agents`, bounded by the roster deadline) and lists peers that did not answer in `incomplete_nodes` |
 | `/host-local/inbox` | `agent`, `operation_key`, `content` | Inbox ID, operation identity, digest and insertion flag |
 | `/host-local/turns` | `agent`, `inbox_id` | Claimed turn status and reply when verified |
-| `/host-local/cancel` | `agent`, decimal string `inbox_id`, optional `generation` pin | The target turn's status and durable `cancel_requested` flag |
+| `/host-local/cancel` | `agent`, decimal string `inbox_id` | The target turn's status and durable `cancel_requested` flag |
 | `/host-local/reconcile` | `agent`, numeric `inbox_id`, `session_id`, `provider_turn_id` for Codex, explicit `dry_run` boolean | Proven completion and reply visibility. Applying commits the outcome without rerunning the input. |
 | `/host-local/settle` | `agent`, numeric `inbox_id`, explicit `dry_run` boolean | The turn settled `failed / interrupted`; queued input is released |
 | `/host-local/timeline` | `agent`, optional `order`, `after_id` or `before_id`, and `limit` | Received input, its operator or other source class, status and verified reply, with a next cursor |
@@ -452,16 +450,14 @@ body is unavailable retain their IDs. Opening history leaves the seen cursor
 and inbox untouched. A locally owned Agent configured with \`activate: false\`
 can serve history with its receipt and cannot accept new operator messages.
 
-The Node UI reads the claimed turn's `inbox_id_decimal` and `generation` from
-the timeline. The default ascending view uses `after_id` and
+The Node UI reads the claimed turn's `inbox_id_decimal` from the timeline. The default ascending view uses `after_id` and
 `next_after_id`. The original Chat opens the latest page using `order=desc`
 and continues with the exclusive `before_id` and `next_before_id` cursors.
 An input carries the operator source class only when its saved principal matches
 this cluster's operator authority. The operator can stop that one running turn. The host records the
-request before signaling the live execution and checks the current placement
-generation, Agent scope, and inbox receipt. A request for a queued or unknown
-turn returns 404. A mismatched generation returns 409. A transferred or frozen
-host refuses the request.
+request before signaling the live execution and checks the Agent scope and
+inbox receipt. A request for a queued or unknown turn returns 404. A transferred
+or frozen host refuses the request.
 
 A repeated stop request reports the same durable flag and the current status.
 A verified completed result wins a race with the stop. Otherwise the turn
@@ -570,13 +566,12 @@ and Codex. The turn prompt describes the enabled SDK capabilities.
 
 The socket derives the peer PID from the kernel. A request must come from the
 live provider process or one of its descendants and match the provider's
-registered native process birth. The Agent must be writable on this host at
-the generation the process was registered for. The registration follows the
+registered native process birth. The Agent must be writable on this host. The registration follows the
 provider process, not a host turn: it opens with the process's first input and
 closes when the host closes the process, and is discarded on host restart. A
 Claude Code CLI the host keeps open for background work therefore keeps the SDK
 for the turns it starts by itself, its background sub-agents and its background
-shells. A transfer or a new generation revokes authority for later requests;
+shells. A transfer revokes authority for later requests;
 stopping an Agent interrupts or closes its process instead of refusing its
 calls. A background shell that completes outside the provider's process tree
 reports through its per-shell completion token. A failed Node call reports the refusal without falling
@@ -629,7 +624,7 @@ reachable Agent with no verified reply returns `None`. The last-message read
 uses sealed host turn output, or the most recent imported assistant message
 if there has been no local reply. Provider drafts stay in the live Chat path.
 
-An interrupt pins the target turn and generation before sending. The target
+An interrupt pins the target turn before sending. The target
 commits the caller's reason and the stop request in one transaction. If the
 selected turn has ended or the target was idling, only the reason is queued,
 and the call returns false. Retrying the same operation key takes the original
@@ -672,14 +667,13 @@ refuses with a wrapped `404` carrying `"code": "not_home"` and the `host_node` i
 knows, so a moved Agent is looked up again.
 
 A caller that names only the Agent (the CLI, or `GET /api/agents/{uuid}/questions` and
-`/steps` without `?generation=`) leaves finding the Agent's host to the ingress
+`/steps`) leaves finding the Agent's host to the ingress
 (`interactions/operator_routing/current_placement.py`): an External MCP Agent answers from the bridge,
 an Agent another Node hosts is forwarded to the host the directory holds, and
 a local Agent is served locally. When a peer refuses a call with `not_home`, nothing
 was applied there, so the ingress refreshes the directory and asks once more instead of
 returning a refusal the caller cannot resolve; Agent calls between hosts follow the same
-rule on HTTP `421 not_home`. The placement generation is legacy and always 0; a
-`?generation=` pin from an open Chat view is still accepted and must be 0.
+rule on HTTP `421 not_home`.
 
 An operator label (`meiva agents label`, `POST /api/agents/{ref}/label`) follows the same
 routing: the host that runs the Agent is the only writer and stores it in the Agent's
@@ -709,7 +703,7 @@ failure returns an unconfirmed outcome. The ingress issues at most one attempt,
 without writing locally. An operator can retry the same operation key and content
 to retrieve an earlier committed receipt.
 
-Cancellation remains tied to the exact destination turn and generation. Timeline
+Cancellation remains tied to the exact destination turn. Timeline
 reads come from the current execution host. A frozen Chat or directory identity
 adds no operator relay or execution authority.
 
@@ -779,6 +773,15 @@ through `launchctl bootout`, a wait for the old process, and `bootstrap`; a roll
 backed-up plist and reloads it the same way. The dry run reports `loaded_differs_from_disk` for the
 host, the web unit and every sidecar (from `launchctl print`). A web unit or sidecar whose loaded
 arguments differ from its plist is installed and reloaded even when its file did not change.
+
+The peer fleet deploy (`python -m scripts.host_ops.host_deploy fleet`, see the
+[runbook](../../../../../docs/conventions/runbook.md#updating-a-networked-cluster)) derives the host
+plist the same way, inside prepare: the staged release runs its own `host preflight`, which writes
+`state/deploy-runs/<release>.host.plist` and keeps the installed interpreter and `PATH`. The
+transient updater installs that plist and the release's entrypoints after the flip and reloads the
+host through `bootout` and `bootstrap` whenever it restarts the host, and also when only the plist
+or launchd's loaded arguments differ. A rollback restores the replaced files and reloads the same
+way.
 
 ## Imported legacy Agent numbers
 
@@ -959,10 +962,9 @@ schedule.
   directory or the other schedules.
 - **Time zone.** Every row stores an IANA zone. A schedule created without one takes the host's
   system zone; creation fails when the system zone has no IANA name.
-- **First start after the switch.** The host imports the legacy schedule tables of `host.db` and
-  of each `agent.db` once, before any writer starts, keeping a copy beside each database
-  (`<database>.pre-schedule-import`) and moving the script directories to
-  `state/node-schedules/<id>/`. It then drops the retired keys (`machine_schedules`,
+- **First start after the switch.** Every host has imported its legacy schedule tables; the
+  import is gone and the empty legacy tables an `agent.db` may still hold are not read. The host
+  drops the retired keys (`machine_schedules`,
   `enable_schedules`, `schedule_script_digests`, `schedule_message_targets`) from `host.json`
   (copy: `host.json.pre-schedule-import`) and from the registry bodies. Loading a configuration
   that still carries them reads them as absent and writes nothing. Rolling back is manual: stop
@@ -994,7 +996,7 @@ Configure the target `harness`, explicit `model`, and applicable
 - `from_harness` and, for a custom source profile, its exact
   `from_provider_home`. Otherwise the host uses the existing Node default for
   the source harness.
-- `generation`, `inbox_id`, `session_id`, and `provider_turn_id` from the
+- `inbox_id`, `session_id`, and `provider_turn_id` from the
   committed source turn and its receipt.
 - `result_sha256`, the SHA-256 of that turn's `HostTurnResult.model_dump_json()`
   encoded as UTF-8.
@@ -1041,8 +1043,8 @@ Retain a verified backup of the Agent database and pin the operator decision
 and isolation evidence in the maintenance audit. Have the isolation verifier
 recheck the old process and writer scope while exclusive custody is held.
 
-The internal `interrupt_unknown_agy_turn` function requires the exact current
-Agent generation, inbox operation and receipt, writer reservation, and previously
+The internal `interrupt_unknown_agy_turn` function requires the writable Agent,
+the exact inbox operation and receipt, writer reservation, and previously
 confirmed Antigravity session. Unconfirmed background work blocks this action.
 The function upgrades a legacy turn journal in the selected Agent database as
 needed, verifies SQLite integrity, and records `failed / interrupted` while
@@ -1053,7 +1055,7 @@ cursor. Reusing the original operation key still returns its original receipt.
 
 ### Files linked in a Chat reply
 
-A Chat file request carries the current Agent generation, the original Markdown
+A Chat file request carries the original Markdown
 link destination, and its source item ID. The operator relay requires workspace
 file permission and permission to read the source. Sources include visible
 imported assistant replies, committed live publications, and the current

@@ -3,7 +3,6 @@ from __future__ import annotations
 import sqlite3
 from typing import Final, TypeGuard
 
-from base.db.sqlite.agent_migration import migrate_host_db_legacy_owner_schema
 from base.host.boundary.untyped import object_sequence
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     install_node_schedule_schema,
@@ -20,24 +19,6 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         applied_at TEXT NOT NULL
     ) STRICT
     """,
-    """
-    CREATE TABLE IF NOT EXISTS host_agents (
-        agent_id INTEGER PRIMARY KEY,
-        agent_uuid TEXT NOT NULL UNIQUE,
-        host TEXT NOT NULL,
-        name TEXT,
-        status TEXT NOT NULL DEFAULT 'idle',
-        model TEXT,
-        harness TEXT,
-        parent_agent_id INTEGER,
-        workspace_path TEXT,
-        config_json TEXT NOT NULL DEFAULT '{}',
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        archived INTEGER NOT NULL DEFAULT 0
-    ) STRICT
-    """,
-    "CREATE INDEX IF NOT EXISTS idx_host_agents_host_updated ON host_agents(host, updated_at)",
     """
     CREATE TABLE IF NOT EXISTS local_agent_summary (
         agent_id INTEGER PRIMARY KEY,
@@ -450,12 +431,13 @@ def ensure_host_schema(
 ) -> int:
     for statement in _SCHEMA_STATEMENTS:
         _ = conn.execute(statement)
+    # Fix forward: the never-written `host_agents` table predates the Agent registry.
+    _ = conn.execute("DROP TABLE IF EXISTS host_agents")
     ensure_registry_schema(conn)
     install_node_schedule_schema(conn)
     ext_pks = _table_pk_columns(conn, "external_agents")
     if ext_pks.get("alias") == 1 or ext_pks.get("uuid") == 0:
         _migrate_external_agents_v5_to_v6(conn)
-    _ = migrate_host_db_legacy_owner_schema(conn)
     inbox_cols = _table_columns(conn, "external_agent_inbox")
     if "quote_json" not in inbox_cols:
         _ = conn.execute("ALTER TABLE external_agent_inbox ADD COLUMN quote_json TEXT")

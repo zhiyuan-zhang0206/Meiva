@@ -111,7 +111,6 @@ async def test_external_http_chat_view_actions_and_conflicts(tmp_path: Path) -> 
             {
                 "action": command["action"],
                 "agent": str(ext_uuid),
-                "generation": 0,
                 "values": {"agent": str(ext_uuid), "command": command},
             }
         ).encode()
@@ -212,7 +211,6 @@ async def test_external_timeline_hides_non_user_displays_and_clears_unread(
         {
             "action": "advance_chat_seen",
             "agent": str(ext_uuid),
-            "generation": 0,
             "values": {
                 "agent": str(ext_uuid),
                 "command": {

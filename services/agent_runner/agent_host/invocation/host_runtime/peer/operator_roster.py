@@ -29,11 +29,10 @@ _JSON = "application/json"
 
 @dataclass(frozen=True, slots=True)
 class AgentRoute:
-    """Where one Agent is hosted: the node that answers for it and the generation it answers at."""
+    """Where one Agent is hosted: the node that answers for it."""
 
     agent: UUID
     audience: str
-    generation: int
 
 
 type ReadRosterActivity = Callable[[AgentRoute, ClusterTrust], Awaitable[LiveOperatorAgent | None]]

@@ -77,7 +77,7 @@ class PeerDirectory:
             for stale in [a for a, home in self.homes.items() if home.node == node]:
                 del self.homes[stale]
             for hosted in reply.agents:
-                self.homes[hosted.agent] = AgentHome(node, hosted.generation)
+                self.homes[hosted.agent] = AgentHome(node)
 
         async with asyncio.TaskGroup() as tasks:
             for node in sorted(self.peer_nodes - {self.local_node}):

@@ -28,7 +28,6 @@ def _row(
         json.dumps(
             {
                 "agent": agent,
-                "generation": 0,
                 "harness": harness,
                 "node": "air",
                 "display_to_user": visible,

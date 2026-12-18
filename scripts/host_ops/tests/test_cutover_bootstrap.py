@@ -228,7 +228,7 @@ def test_web_working_directory_and_host_check(tmp_path: Path) -> None:
         {
             "Label": "io.meiva.host.mini",
             "ProgramArguments": [target.python_bin, *entry],
-            "EnvironmentVariables": {"CLAUDE_CODE_OAUTH_TOKEN": "t"},
+            "EnvironmentVariables": {"CLAUDE_CODE_OAUTH_TOKEN": "t", "MEIVA_OTEL_ENDPOINT": "e"},
         },
     )
     plan = plan_target(_fake_ops(target, tmp_path), target)
@@ -238,7 +238,9 @@ def test_web_working_directory_and_host_check(tmp_path: Path) -> None:
     assert web["ProgramArguments"] == ["/py", "/e.py", "--flag"]
     assert web["EnvironmentVariables"] == {"KEEP": "1"}
     assert plan.host.error is None and plan.host.rendered is not None
-    assert _env(_OBJ.validate_python(plistlib.loads(plan.host.rendered)))["CLAUDE_CODE_OAUTH_TOKEN"]
+    host_env = _env(_OBJ.validate_python(plistlib.loads(plan.host.rendered)))
+    # The host's Claude Code uses the user's default login: the token never carries forward.
+    assert host_env["MEIVA_OTEL_ENDPOINT"] == "e" and "CLAUDE_CODE_OAUTH_TOKEN" not in host_env
 
 
 def test_dry_run_reports_full_plan_without_mutation(tmp_path: Path) -> None:
@@ -527,13 +529,13 @@ def test_apply_sends_the_token_only_on_stdin_to_the_configured_path(tmp_path: Pa
 
 
 def test_apply_stages_every_file_owner_only_in_owner_only_directories(tmp_path: Path) -> None:
-    """The staged plists carry the installed ones' environment, credentials included."""
+    """The staged plists carry the installed ones' environment, less `STRIPPED_ENV`."""
     target = _target(tmp_path)
     agents = tmp_path / "Library" / "LaunchAgents"
     _legacy_browser(agents)
     home = Path(target.host_home)
     entry = [f"{home}/bin/node_entry.py", "--home", str(home), "--config", f"{home}/host.json"]
-    host_env = {"CLAUDE_CODE_OAUTH_TOKEN": "t"}
+    host_env = {"CLAUDE_CODE_OAUTH_TOKEN": "t", "MEIVA_OTEL_ENDPOINT": "e"}
     host: dict[str, object] = {
         "Label": target.host_label,
         "ProgramArguments": [target.python_bin, *entry],
@@ -591,7 +593,8 @@ def test_apply_stages_every_file_owner_only_in_owner_only_directories(tmp_path: 
     staged_host = _OBJ.validate_python(
         plistlib.loads((stage / "plists" / "io.meiva.host.mini.plist").read_bytes())
     )
-    assert _env(staged_host)["CLAUDE_CODE_OAUTH_TOKEN"] == host_env["CLAUDE_CODE_OAUTH_TOKEN"]
+    assert _env(staged_host)["MEIVA_OTEL_ENDPOINT"] == host_env["MEIVA_OTEL_ENDPOINT"]
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in _env(staged_host)
     assert stat.S_IMODE((home / TOKEN_FILE_NAME).stat().st_mode) == 0o600
 
 

@@ -85,7 +85,6 @@ class _Codex:
         running = asyncio.create_task(
             self.residents.run(
                 AGENT,
-                0,
                 self.config,
                 HarnessInput.of(key, f"input {key}"),
                 resume,
@@ -262,6 +261,6 @@ async def test_an_interrupt_ends_the_codex_turn_in_band_and_keeps_its_background
         stopped = await host.turn("second", _THREAD, interrupt)
         assert stopped.status == "interrupted", stopped
         assert not host.server.closed, "the app-server stays"
-        assert host.residents.schedule_work(AGENT, 0), "its background work keeps running"
+        assert host.residents.schedule_work(AGENT), "its background work keeps running"
         await host.residents.close()
         host.residents.bind(None)

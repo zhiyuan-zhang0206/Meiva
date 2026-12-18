@@ -61,7 +61,7 @@ def _host(path: Path) -> HostLocalWrites:
 
 def _inbound(text: str) -> InboundRequest:
     return InboundRequest(
-        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
     )
 
 
@@ -79,13 +79,12 @@ async def _uncertain_turn(writes: HostLocalWrites) -> tuple[HostTurnExecutor, Ho
     return turns, stuck
 
 
-async def test_settle_unresolved_frees_a_generation_zero_agent(tmp_path: Path) -> None:
+async def test_settle_unresolved_frees_a_parked_turn(tmp_path: Path) -> None:
     writes = _host(tmp_path.resolve())
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     record_local(writes.node.node_database, writes.node.local_node, AGENT)
     turns, stuck = await _uncertain_turn(writes)
-    assert stuck.generation == 0
     queued = writes.accept(_inbound("queued behind the stuck turn")).receipt
 
     preview = settle_unresolved(turns, AGENT, stuck.inbox_id, dry_run=True)
@@ -124,7 +123,7 @@ async def test_settle_unresolved_rejects_an_unknown_turn(
 
 # meiva:note
 # A quarantined turn keeps its exit after the agent's placement moves on (here: away to air and
-# back): settle names the turn by inbox id alone and never compares placement generations.
+# back): settle names the turn by inbox id alone.
 async def test_settle_frees_a_turn_claimed_under_an_earlier_placement(tmp_path: Path) -> None:
     writes = _host(tmp_path.resolve())
     writes.append_membership(signed_membership())
@@ -135,8 +134,6 @@ async def test_settle_frees_a_turn_claimed_under_an_earlier_placement(tmp_path: 
     away = signed_handoff(origin, "air")
     writes.activate(AGENT, (origin, away, signed_handoff(away, "mini")))
     record_local(writes.node.node_database, writes.node.local_node, AGENT)
-    with writes.local_turn_transaction(AGENT, write=False) as (_, state):
-        assert (stuck.generation, state.placement.generation) == (0, 2)
     settled = settle_unresolved(turns, AGENT, stuck.inbox_id)
     assert (settled.status, settled.failure_reason) == (
         HostTurnStatus.FAILED,

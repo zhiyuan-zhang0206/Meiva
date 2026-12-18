@@ -69,7 +69,7 @@ async def _relay(
             headers={"Authorization": f"Bearer {GATEWAY_TOKEN}"},
         ) as client,
     ):
-        _ = await get_when(client, f"{_AGENT}/timeline?generation=0", lambda res: res.is_success)
+        _ = await get_when(client, f"{_AGENT}/timeline", lambda res: res.is_success)
         yield client, host
 
 
@@ -91,7 +91,6 @@ def _seed_sources(host: Path, report: Path, download: Path) -> None:
 async def _publish(client: httpx.AsyncClient, prompt: str) -> _Turn:
     submitted = await client.post(
         f"{_AGENT}/inbox",
-        params={"generation": 0},
         json={"operation_key": operator_key(prompt), "content": prompt},
     )
     assert submitted.is_success, submitted.text
@@ -102,7 +101,7 @@ async def _publish(client: httpx.AsyncClient, prompt: str) -> _Turn:
             for entry in _Timeline.model_validate_json(response.content).entries
         )
 
-    done = await get_when(client, f"{_AGENT}/timeline?generation=0&order=desc", settled)
+    done = await get_when(client, f"{_AGENT}/timeline?order=desc", settled)
     return next(
         row for row in _Timeline.model_validate_json(done.content).entries if row.input == prompt
     )
@@ -112,7 +111,7 @@ async def _assert_prior_source(
     client: httpx.AsyncClient, report: Path, download: Path, data: bytes
 ) -> None:
     source = f"host-prior:{AGENT}:{_PRIOR}"
-    params = {"generation": 0, "path": report.as_uri() + "#heading", "source_item_id": source}
+    params = {"path": report.as_uri() + "#heading", "source_item_id": source}
     page = await client.get(f"{_FILES}/content", params=params)
     assert page.is_success, page.text
     assert WorkspaceFileResponse.model_validate_json(page.content).content == _SHOWN
@@ -134,7 +133,7 @@ async def _assert_prior_source(
 
 async def _assert_refused_sources(client: httpx.AsyncClient, report: Path, unlinked: Path) -> None:
     href = report.as_uri() + "#heading"
-    params = {"generation": 0, "path": href}
+    params = {"path": href}
     prior = f"host-prior:{AGENT}:{_PRIOR}"
     assert (await client.get(f"{_FILES}/content", params=params)).status_code == 403
     for source in (
@@ -180,7 +179,6 @@ async def _assert_current_source(client: httpx.AsyncClient, report: Path) -> Non
         reply = await client.get(
             f"{_FILES}/content",
             params={
-                "generation": 0,
                 "path": report.as_uri() + "#heading",
                 "source_item_id": f"host-live:{AGENT}:0:{inbox_id}:{role}",
             },
@@ -249,13 +247,12 @@ async def test_host_documents_authorize_nested_links_and_images(
         source = f"host-doc:{AGENT}:0:to-user"
         opened = await client.get(
             f"{_FILES}/content",
-            params={"generation": 0, "path": report.as_uri(), "source_item_id": source},
+            params={"path": report.as_uri(), "source_item_id": source},
         )
         assert opened.status_code == 200, opened.text
         png = await client.get(
             f"{_FILES}/raw",
             params={
-                "generation": 0,
                 "path": "./plot.png",
                 "source_item_id": source,
                 "via": report.as_uri(),
@@ -266,7 +263,6 @@ async def test_host_documents_authorize_nested_links_and_images(
         deepest = await client.get(
             f"{_FILES}/content",
             params={
-                "generation": 0,
                 "path": ".detail/more.md",
                 "source_item_id": source,
                 "via": [report.as_uri(), nested.name.replace(" ", "%20")],
@@ -283,18 +279,17 @@ async def test_host_documents_authorize_nested_links_and_images(
             (f"./{forbidden_alias.name}", None, 403),
             (secrets.as_uri(), None, 403),
         ]:
-            params: dict[str, int | str] = {"generation": 0, "path": path, "source_item_id": source}
+            params: dict[str, int | str] = {"path": path, "source_item_id": source}
             if via is not None:
                 params["via"] = via
             result = await client.get(f"{_FILES}/content", params=params)
             assert result.status_code == status, result.text
-        for path, generation, status, code in [
-            (sibling.as_uri() + "#summary", 0, 200, None),
-            ("missing.md", 0, 404, "file_not_found"),
-            (".env", 0, 403, "file_outside_scope"),
-            ("missing.md", 1, 409, None),
+        for path, status, code in [
+            (sibling.as_uri() + "#summary", 200, None),
+            ("missing.md", 404, "file_not_found"),
+            (".env", 403, "file_outside_scope"),
         ]:
-            params = {"generation": generation, "path": path}
+            params = {"path": path}
             if status == 200:
                 params["source_item_id"] = source
             result = await client.get(f"{_FILES}/content", params=params)

@@ -470,7 +470,6 @@ export interface components {
         LiveCliTurn: {
             publication_id: number;
             publication_id_decimal: string;
-            generation: number;
             result: {
                 [key: string]: unknown;
             };
@@ -478,7 +477,6 @@ export interface components {
             reply_created_at: string;
             reply_unavailable?: true | null;
         };
-        LiveGeneration: number;
         LiveHostModel: {
             model: components["schemas"]["_DisplayText"];
             reasoning_effort: components["schemas"]["_DisplayText"] | null;
@@ -523,7 +521,6 @@ export interface components {
         };
         LiveOperatorAgent: {
             agent: string;
-            generation: components["schemas"]["LiveGeneration"];
             harness: components["schemas"]["Harness"];
             node: components["schemas"]["LiveNodeID"];
             capabilities: components["schemas"]["LiveOperations"];
@@ -589,7 +586,6 @@ export interface components {
         LiveTimelineEntry: {
             inbox_id: number;
             inbox_id_decimal: string;
-            generation: number;
             status: "received" | "running" | "completed" | "failed" | "reconciliation_required";
             input: string;
             reply: string | null;

@@ -14,17 +14,16 @@ they differ. The Agent registry lives in
 | Table | Holds |
 |---|---|
 | `host_agent_registry` | One row per Agent this host knows: `configured` local Agents, `managed` children born through the SDK, and remote `route` entries. `entry_json` is the validated entry; `status`, `parent_uuid`, `harness`, `model`, `reasoning_effort`, `workspace_path` and `display_to_user` are projections of it for SQL inspection. `position` keeps the roster order. `host_node` names the node that hosts the Agent: hosts route and write by it ([peer contract](../../../../../base/cluster/docs/peer-contract.md#the-agents-host-host_node)). It is nullable for rollback, and every boot fills the rows that lack it. |
-| `host_registry_documents` | The signed registry documents: `membership` and `legacy_aliases`, plus the `registry_import` digest of the legacy files last imported. |
+| `host_registry_documents` | The signed registry documents: `membership` and `legacy_aliases`, plus the `registry_import` digest of the `host.json` last imported. |
 | `host_birth_reservations` | The durable birth reservation of every offline and managed birth, keyed by the receipt digest of its operation key. |
 | `host_agent_numbers`, `host_remote_agent_numbers` | Agent numbers (aliases), unchanged; the registry does not copy them. |
 
-The older `host_agents` table is never written. It stays so a release that predates the
-registry can still open `host.db`.
+The older `host_agents` table was never written; `ensure_host_schema` drops it.
 
 The code lives in `invocation/host_runtime/`: [`registry_store.py`](../../invocation/host_runtime/registry_store.py)
 (tables and SQL), [`host_registry.py`](../../invocation/host_runtime/registry/host_registry.py) (typed
 rows and birth reservations), [`registry_import.py`](../../invocation/host_runtime/registry/registry_import.py)
-(the startup import, which writes only host.db).
+(the startup import of a full `host.json`, which writes only host.db).
 
 ## Reading and writing
 
@@ -40,25 +39,24 @@ legacy `host.json` only while the home has not imported. A home with neither fai
 instead of scanning every `agent.db`, which would include retired Agents.
 
 An SDK spawn and the offline `host_runtime.birth` command write one reservation and one registry
-row in host.db. Neither rewrites `host.json`, `state/managed-chat-births.json` or
-`state/births/`. Every managed reservation still names
+row in host.db; neither rewrites `host.json`. Every managed reservation still names
 `<home>/state/managed-chat-births.json` as its scope, because existing receipts were signed
-over that path. The file itself is no longer written.
+over that path. No file exists at that path.
 
 ## Import at startup
 
 Every Agent Host start runs the import under the instance lock, before it reads the
 configuration it serves. The import:
 
-1. reads `host.json`, `state/managed-chat-births.json` and `state/births/*.json`. If their
-   digest equals the stored `registry_import` digest, it stops.
-2. upserts the configured Agents and routes of a full `host.json`, and the managed children of
-   the managed-births file. New rows are appended in order. A changed row is refreshed. A UUID
-   that changes kind is rejected. No row is deleted.
-3. replaces the signed documents, and merges the reservations. A completed reservation wins
-   over an uncompleted one. Two different completed reservations are rejected.
+1. reads `host.json`. If its digest equals the stored `registry_import` digest, it stops.
+2. upserts the configured Agents and routes of a full `host.json`. New rows are appended in
+   order. A changed row is refreshed. A UUID that changes kind is rejected. No row is deleted.
+3. replaces the signed documents.
 4. rebuilds the configuration from host.db in the same transaction. It commits only if every
-   legacy entry, document and reservation is reproduced.
+   entry and document of the file is reproduced.
+
+A fresh node is enrolled the same way: its first start imports the full `host.json` that
+[host-local](host-local.md) describes.
 
 The import rewrites no file, so a release that predates the registry still starts on the
 same home while `host.json` still carries the roster. Births made after the import exist only
@@ -112,8 +110,8 @@ other key outside the set, fails the boot with the place that data lives.
   carries the roster, it reads the legacy files, which hold every Agent from before the import.
   Births made since the import exist only in host.db, and no tool renders them back; a
   `host.json` without a roster cannot start such a release.
-- **Forward again:** start the new release. The import merges whatever the older release
-  wrote into the legacy files, because their digest changed.
+- **Forward again:** start the new release. The import merges a changed `host.json` roster;
+  the managed-births file and `state/births/` an older release wrote are no longer read.
 
 host.db is part of the deployer's pre-activation backup (`state/backups/<release_id>/host.db`).
 Restoring it also restores the registry.

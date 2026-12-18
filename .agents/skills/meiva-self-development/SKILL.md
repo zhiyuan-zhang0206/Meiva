@@ -46,58 +46,32 @@ protection; the old orchestrator controls the first rollout of a new safeguard.
    Contributors must not launch competing deployments or bulk lifecycle
    operations without that authorization.
 
-## Deployment gates
+## Deploying
 
-Deploy with `scripts.host_ops.host_deploy` (`python -m scripts.host_ops.host_deploy --help`;
-`inspect`, `host`, `web`, `fleet --transport peer`). Each host keeps `~/.meiva/host/`
+Deploy with one command, run on the controller (macmini) from a checkout containing the
+target SHA: `python -m scripts.host_ops.host_deploy fleet --ref <sha>`. It deploys all
+hosts in parallel through each host's peer API: every host prepares while serving (any
+prepare failure switches nothing), then activates, and the controller commits only when
+all hosts are healthy; otherwise every host rolls back. Each host keeps `~/.meiva/host/`
 with `host.json`, `state/host.db`, `state/agents/<uuid>/agent.db` and
-`state/deploy-runs/<release_id>.json`; the process is
-`services.agent_runner.agent_host`. Do not copy historical
-drain timeouts or assume old code understands a new flag. Record before rollout:
+`state/deploy-runs/<release_id>.json`; the process is `services.agent_runner.agent_host`.
+All hosts are equal. Do not substitute raw signals, source resets or hand-built per-host
+installation sequences for the command. launchd keeps a job's `ProgramArguments` from
+load time, so a changed plist takes effect only after `launchctl bootout` and `bootstrap`
+(`loaded_differs` in `scripts/host_ops/host_deploy/plist.py`).
 
-- Exact machine, user, unit home and ports. Local process listings cannot
-  establish remote machine state.
-- Fixed target SHA; current installed/running versions; host runtime,
-  schema compatibility.
-- No conflicting rollout, live lease or unauthorized lifecycle actor.
-- Validation evidence for the target revision and its compatibility boundaries.
-- Verified recovery point and supported rollback or fix-forward plan.
-- Safe bootstrapping under the old imported orchestrator.
+A rollout cannot deliver its own protection: the old orchestrator controls the first
+rollout of a new safeguard.
 
-Deploy only through `scripts.host_ops.host_deploy` (`host activate`, `fleet`, or the
-cutover bootstrap for a one-shot plist migration), by fixed SHA, canary host first. Start the
-canary while main's CI runs and promote the fleet only when both are green. All hosts are
-equal: a host is skipped only for a stated, current blocker, and still receives deploys it can
-take. Check `uptime` on each target first; a loaded host misses the health timeout and rolls
-back. launchd keeps a job's `ProgramArguments` from load time, so a changed plist takes effect
-only after `launchctl bootout` and `bootstrap`; a restart or `kickstart` keeps the old
-arguments (`loaded_differs` in `scripts/host_ops/host_deploy/plist.py`).
+## Reading the result and recovering
 
-Prepare downloads, builds and remote backup transfer while serving when the
-supported protocol permits. Never remove recovery gates to shorten maintenance.
-Report actual phase elapsed time and failed-host state. Docker is not a deployment prerequisite.
-
-## Verification and recovery
-
-Use the `host_deploy` commands for deployment; do not substitute raw signals,
-source resets, or hand-built per-host Git/package installation sequences.
-Direct database state changes are allowed only under the user authority above.
-
-Verify every participating unit's target, installed and running versions,
-service identities/start times, readiness, maintenance state and its release,
-and representative agent claim/exec progress. Disabled services and stopped
-schedules must remain so. Hosted agents need an actual host consumer, not a
-separate PID per agent.
-
-Do not declare success from a filtered roster, pointer, CLI exit, or stale
-health response. An offline host is an explicit incomplete result.
-
-If rollout fails, preserve evidence and read
-`python -m scripts.host_ops.host_deploy status` (the host home's current and previous
-releases) and `docs/conventions/operations/graceful-maintenance.md`. Confirm no stop or start is still running and
-schema compatibility before acting. Do not blindly retry
-updates or reset production source. If no supported safe path exists, report
-the precise blocker and request a scoped recovery decision.
+Read the per-host result (`ok`, `rolled back`, `failed`). A host that did not end `ok`:
+read its error, fix the cause and re-run the command, or point `current` back at
+`previous` with `python -m scripts.host_ops.host_deploy host rollback` on that host.
+`python -m scripts.host_ops.host_deploy status` shows a host's current and previous
+releases; `docs/conventions/operations/graceful-maintenance.md` covers what a restart
+does to running turns. Direct database state changes are allowed only under the user
+authority above. An offline host is an explicit incomplete result.
 
 ## Preview and CI
 

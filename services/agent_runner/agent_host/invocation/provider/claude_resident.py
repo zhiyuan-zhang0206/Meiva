@@ -77,14 +77,13 @@ class HostClaudeResident:
         *,
         session_id: str,
         fresh: bool,
-        generation: int,
         identity: object,
         provider_home: Path,
         workspace: Path,
         report: ReportCliTurn,
         ended: Callable[[HostClaudeResident], None],
     ) -> None:
-        self._session, self.session_id, self.generation = session, session_id, generation
+        self._session, self.session_id = session, session_id
         self.identity = identity
         self._fresh = fresh
         self._home, self._workspace = provider_home, workspace
@@ -347,7 +346,6 @@ def claude_resident(
     input_key: str,
     resume: str | None,
     *,
-    generation: int,
     identity: object,
     live_reply: bool,
     report: ReportCliTurn,
@@ -366,7 +364,6 @@ def claude_resident(
         session,
         session_id=expected,
         fresh=resume is None,
-        generation=generation,
         identity=identity,
         provider_home=config.provider_home,
         workspace=config.workspace,

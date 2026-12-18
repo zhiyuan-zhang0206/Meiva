@@ -132,8 +132,7 @@ _SESSION_DELIVERY_KEYS = frozenset(
 # redis passwords, none of which any schedule job reads.
 #
 # Rule: a credential is read from the file that holds it, never carried in a child's environment.
-# A job that needs one reads its home's `.env` or its installed capability; `consume_unit` already
-# supplies the machine token that way.
+# A job that needs one reads its home's `.env`.
 #
 # `MEIVA_DB_URL` and `MEIVA_REDIS_URL` are deliberately NOT here: they also carry a password, but
 # they are the operator's psql/redis-cli channel for a live session, and stripping them would
