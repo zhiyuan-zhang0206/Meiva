@@ -90,7 +90,6 @@ def activate_prepared_release(
     health_timeout_s: float,
     force: bool,
     detached_command: Sequence[str] | None,
-    manual_rollback: bool = False,
     port: int | None = None,
     update: Callable[[ActivateSpec], DeployResult] | None = None,
 ) -> DeployResult | None:
@@ -141,7 +140,6 @@ def activate_prepared_release(
         backup_host_db=cfg.backup_host_db,
         force=force,
         darwin=sys.platform == "darwin",
-        manual_rollback=manual_rollback,
     )
     if update is not None:
         return update(spec)

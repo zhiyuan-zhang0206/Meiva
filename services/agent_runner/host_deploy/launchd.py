@@ -148,9 +148,12 @@ def bridge_pid_matches(
         return None
     if code == 113:  # launchctl could not find the service.
         return False
-    if code != 0 or not output.strip():
+    if code != 0:
         return None
-    return parse_launchctl_pid(output) == expected_pid
+    if _NOT_RUNNING_RE.search(output):
+        return False
+    pid = parse_launchctl_pid(output)
+    return None if pid is None else pid == expected_pid
 
 
 def _run_kickstart(target: str, run_subprocess: SubprocessRunner, *, kill: bool) -> None:

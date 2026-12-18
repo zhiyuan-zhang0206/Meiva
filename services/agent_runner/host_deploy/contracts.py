@@ -183,7 +183,6 @@ class ActivateSpec:
     commit_timeout_s: float | None = None
     # A fleet recovery uses the failed rollout's release as its starting point.
     rollback_from: str | None = None
-    manual_rollback: bool = False
 
 
 def validate_node_name(node_name: str) -> str:
