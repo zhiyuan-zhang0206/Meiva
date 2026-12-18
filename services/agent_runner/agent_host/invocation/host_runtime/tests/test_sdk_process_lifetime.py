@@ -3,9 +3,7 @@ import os
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from dataclasses import replace
 from datetime import UTC, datetime
-from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
@@ -39,9 +37,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
     HostTurnResult,
     HostTurnStatus,
-)
-from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
-    PinnedWorkspaceRead,
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
@@ -206,37 +201,3 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
             assert state.writable and state.placement.generation == 2
         assert (await _request(cli, b"identity")).endswith("unavailable")
         registration.close()
-
-
-async def test_each_input_to_a_registered_process_gets_its_own_workspace_reads(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path.resolve()
-    writes = _host(home)
-    content = b"pinned primary text"
-    _ = (home / "primary.txt").write_bytes(content)
-    config = replace(
-        _config(home),
-        harness=Harness.ANTIGRAVITY,
-        antigravity_workspace_reads={
-            "primary": PinnedWorkspaceRead(Path("primary.txt"), sha256(content).digest())
-        },
-    )
-    read = f"workspace primary {AGENT}".encode()
-    async with AsyncExitStack() as lifetime:
-        path = host_sdk_socket_path(home, lifetime)
-        sdk = HostSDKServer(path, Path(sys.executable), os.getpid(), writes, None)
-        _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
-        cli = await lifetime.enter_async_context(_caller(path, nested=False))
-        opened: list[HostTurnInput] = []
-        registration = await _settled_turn(writes, sdk, cli.pid, config, opened)
-        (scope,) = sdk.tools(opened[0], config).workspace_mcp
-        assert scope.authorize(cli.pid, str(AGENT))
-        assert await _request(cli, read) == content.decode()
-        assert (await _request(cli, read)).endswith("unauthorized"), "one read per input"
-
-        registration.follow(sdk.tools(opened[0], config), cli.pid)
-        assert scope.authorize(cli.pid, str(AGENT))
-        assert await _request(cli, read) == content.decode()
-        registration.close()
-        assert not scope.authorize(cli.pid, str(AGENT))

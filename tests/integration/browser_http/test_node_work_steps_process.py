@@ -134,7 +134,7 @@ def _agy_fixture(config: dict[str, JsonValue], target: Path, *, record_delayed: 
     else:
         (target / "burst-agy-work").touch()
     (agent,) = _ROWS.validate_python(config["agents"])
-    agent.update(harness="antigravity", user_delivery_mode="prefix")
+    agent.update(harness="antigravity")
     config.update(agents=[agent], antigravity=str(executable))
     return target
 

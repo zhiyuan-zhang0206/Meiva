@@ -19,7 +19,7 @@ bucketing old history correctly.
 
 ## Assistant text visibility
 
-In `user_delivery_mode=prefix` (the compatibility default), the system prompt
+Every Agent replies in prefix mode: the system prompt
 instructs models to start each assistant text block with `MEIVA_DISPLAY_TO_USER`
 or `MEIVA_HIDE_FROM_USER` on its own first line. The parser accepts optional
 leading whitespace before either marker and treats any following separator —
@@ -53,10 +53,10 @@ The frontend generates the marker constants from
 ## Delivery modes and durable attention
 
 `UserDeliveryMode` in `base/api_contracts/user_delivery.py` owns `naive` and
-`prefix`. `MEIVA_USER_DELIVERY_MODE` configures the cluster default; the frozen
-per-agent `user_delivery_mode` overlay selects another mode. `naive` displays
-ordinary text; `prefix` requires an explicit display/Details prefix. Any other
-value, including the removed `sdk`, fails validation.
+`prefix`. Every new turn uses `prefix`, which requires an explicit display/Details
+prefix; there is no setting that selects another mode. `naive` remains only to
+read history recorded before prefix mode, where ordinary text was displayed. Any
+other value, including the removed `sdk`, fails validation.
 
 `meiva_user_delivery_mode` records the mode as a plain string on native messages,
 so checkpoint serialization needs no custom Enum type. `delivery_mode`

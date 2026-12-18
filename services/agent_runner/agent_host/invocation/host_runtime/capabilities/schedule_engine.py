@@ -254,8 +254,9 @@ def import_legacy_if_due(
 
 
 # meiva:note
-# The first start after the switch also drops the retired schedule keys (`registry_store.py`)
-# from `host.json` and the registry bodies, after the import above has read them. This file is
+# The first start after the switch also drops the retired schedule and Agent setting keys
+# (`registry_store.py`) from `host.json` and the registry bodies, after the import above has read
+# them. This file is
 # the one temporary writer of `host.json` besides `registry/host_json_ops.py`; the three functions
 # below are deleted once every host has started this release.
 def strip_host_json(path: Path) -> bool:
@@ -274,7 +275,7 @@ def strip_host_json(path: Path) -> bool:
 
 
 def strip_registry_entries(conn: sqlite3.Connection, *, recorded_at: str) -> int:
-    """Drop the retired approval keys from every stored Agent entry; the rows changed."""
+    """Drop the retired keys from every stored Agent entry; the rows changed."""
     rows = _ROWS.validate_python(
         object_of(conn.execute("SELECT agent_uuid, entry_json FROM host_agent_registry").fetchall),
         strict=True,
@@ -292,13 +293,13 @@ def strip_registry_entries(conn: sqlite3.Connection, *, recorded_at: str) -> int
     return changed
 
 
-def strip_retired_schedule_config(registry: HostRegistry, config_path: Path | None) -> None:
+def strip_retired_config(registry: HostRegistry, config_path: Path | None) -> None:
     host_json = False if config_path is None else strip_host_json(config_path)
     with registry.write() as conn:
         entries = strip_registry_entries(conn, recorded_at=registry.recorded_at())
     if host_json or entries:
         _log.info(
-            "Dropped the retired schedule keys: host.json=%s, registry entries=%d",
+            "Dropped the retired configuration keys: host.json=%s, registry entries=%d",
             host_json,
             entries,
         )

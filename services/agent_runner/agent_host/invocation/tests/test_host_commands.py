@@ -81,7 +81,7 @@ def _build_node(home: Path, agent: UUID) -> HostLocalWrites:
     return writes
 
 
-def test_list_host_commands_filters_compact_and_skills(tmp_path: Path) -> None:
+def test_list_host_commands_filters_compact(tmp_path: Path) -> None:
     skill = _fake_skill(tmp_path / "skills" / "demo-skill")
     loader = _skill_loader([skill])
     (tmp_path / "commands").mkdir(parents=True, exist_ok=True)
@@ -104,18 +104,6 @@ def test_list_host_commands_filters_compact_and_skills(tmp_path: Path) -> None:
     external_names = {item.name for item in external_items}
     assert "compact" not in external_names
     assert {"recap", "custom", "demo-skill"} <= external_names
-
-    no_skills_items = list_host_commands(
-        home=tmp_path,
-        environ={},
-        allow_compact=False,
-        sdk_disable=("skills",),
-        load_skills=loader,
-    )
-    no_skills_names = {item.name for item in no_skills_items}
-    assert "demo-skill" not in no_skills_names
-    assert "compact" not in no_skills_names
-    assert {"recap", "custom"} <= no_skills_names
 
 
 async def test_external_harness_prepare_input_expands_commands_and_skills(
@@ -181,17 +169,4 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
 
     compact_req = _turn_input("/compact")
     compact_prompt = await adapter._prepare_input(compact_req, config)
-    assert compact_prompt.text.strip() == "/compact"
-
-    no_skills_cfg = HostHarnessConfig(
-        harness=Harness.CODEX,
-        workspace=workspace,
-        environ={"HOME": str(tmp_path)},
-        executable=exe,
-        provider_home=provider_home,
-        meiva_home=tmp_path,
-        sdk_disable=("skills",),
-    )
-    no_skills_prompt = await adapter._prepare_input(skill_req, no_skills_cfg)
-    assert "Do the demo." not in no_skills_prompt.text
-    assert "/demo-skill check the diff" in no_skills_prompt.text
+    assert compact_prompt.text.endswith("\n\n/compact"), "an unknown command passes through"

@@ -35,6 +35,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry.host_json
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
     REGISTRY_FIELDS,
+    agent_entry_json,
     ensure_registry_schema,
     legacy_schedule_workspace,
 )
@@ -175,6 +176,20 @@ def test_stored_registry_entries_lose_only_the_retired_approval_keys(tmp_path: P
             "SELECT agent_uuid, entry_json, updated_at FROM host_agent_registry ORDER BY position"
         ).fetchall()
     assert rows == [("a", '{"agent":"a"}', "t1"), ("b", '{"agent":"b","workspace":"/w"}', "t0")]
+
+
+def test_retired_agent_settings_are_dropped_only_at_their_old_default() -> None:
+    stored = '{"agent":"a","eval_isolation":false,"sdk_disable":[],"user_delivery_mode":"prefix"}'
+    assert agent_entry_json(stored) == '{"agent":"a"}'
+    assert agent_entry_json('{"agent":"a","user_delivery_mode":null}') == '{"agent":"a"}'
+    for body, key in (
+        ('{"agent":"a","sdk_disable":["agents"]}', "sdk_disable"),
+        ('{"agent":"a","harness_skip_permissions":true}', "harness_skip_permissions"),
+        ('{"agent":"a","user_delivery_mode":"naive"}', "user_delivery_mode"),
+        ('{"agent":"a","eval_isolation":0}', "eval_isolation"),
+    ):
+        with pytest.raises(ValueError, match=key):
+            _ = agent_entry_json(body)
 
 
 def test_a_full_host_json_with_retired_keys_builds_the_node_config(tmp_path: Path) -> None:

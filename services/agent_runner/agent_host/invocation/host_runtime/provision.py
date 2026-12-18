@@ -6,7 +6,6 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.agents.runtime_events.host_provider_writer import provider_writer_pending
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import (
@@ -29,17 +28,13 @@ from base.cluster.authority.peer_contract.trust import (
 )
 from base.cluster.authority.peer_contract.wire import decode_membership_document
 from base.db.sqlite.agent_migration import (
-    agent_db_needs_host_migration,
     ensure_agent_db_migrated,
-    migrate_agent_db,
 )
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
-from services.agent_runner.agent_host.invocation.host_schedules.store import read_schedules
 
 from .config import AgentConfig, LegacyAliasConfig, NodeConfig
-from .history import read_verified_directory_facts
 from .history.resume import ResumeEvidenceError, verify_startup_session
 
 _log = logging.getLogger(__name__)
@@ -95,19 +90,8 @@ def provision(
     active: set[UUID] = set()
     entries = {entry.agent: entry for entry in config.agents}
     for placement in placements:
-        directory = ensure_placement_directory(writes, placement.agent)
-        entry = entries.get(placement.agent)
-        if entry is not None and entry.directory_only:
-            _seal_directory_only(
-                writes, trust, entry, aliases=aliases, directory=directory, euid=euid
-            )
-            continue
+        _ = ensure_placement_directory(writes, placement.agent)
         if not placement.activate:
-            _observe_if_changed(writes, trust, placement)
-            continue
-        blocked = entries[placement.agent].unavailable_policy()
-        if blocked is not None:
-            _log.warning("Agent %s stays inactive: %s", placement.agent, blocked)
             _observe_if_changed(writes, trust, placement)
             continue
         if _open_local_placement(
@@ -133,114 +117,6 @@ def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
     return directory
 
 
-def _seal_directory_only(
-    writes: HostLocalWrites,
-    trust: ClusterTrust,
-    entry: AgentConfig,
-    *,
-    aliases: LegacyAgentAliases | None,
-    directory: Path,
-    euid: int | None,
-) -> None:
-    database = directory / "agent.db"
-    if database.resolve() != database or not database.is_file():
-        raise PeerContractError("directory-only Agent lacks its staged authority database")
-    alias = None if aliases is None else aliases.by_agent.get(entry.agent)
-    receipt, source = entry.migration_receipt_sha256, entry.directory_source_sha256
-    if alias is None or receipt is None or source is None or euid is None:
-        raise PeerContractError("directory-only Agent requires verified alias, receipt, and source")
-    node = writes.node
-    authority = AgentAuthorityStore(trust.cluster_id, entry.agent, node.local_node)
-    with node.commit_gate:
-        with read_transaction(database, timeout_s=node.timeout_s) as snapshot:
-            if _already_sealed(snapshot, authority, entry, directory, alias, receipt, source, euid):
-                return
-        _seal_in_write_transaction(
-            writes, trust, entry, authority, directory, database, alias, receipt, source, euid
-        )
-
-
-def _already_sealed(
-    conn: Connection,
-    authority: AgentAuthorityStore,
-    entry: AgentConfig,
-    directory: Path,
-    alias: int,
-    receipt: str,
-    source: str,
-    euid: int,
-) -> bool:
-    """Read-only proof that a previous boot already sealed this directory-only Agent."""
-    if agent_db_needs_host_migration(conn):
-        return False
-    table = conn.execute(
-        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'host_authority'"
-    )
-    if table.fetchone() is None:
-        return False
-    try:
-        current, chain = authority.read_placement_evidence(conn)
-        if (
-            current.status is not AuthorityStatus.DIRECTORY_ONLY
-            or not chain
-            or current.placement.host_node != authority.local_node
-            or tuple(entry.chain()) != chain
-        ):
-            return False
-        _ = read_verified_directory_facts(
-            conn,
-            directory,
-            entry.agent,
-            chain,
-            receipt,
-            source,
-            alias=alias,
-            euid=euid,
-            directory_only=True,
-        )
-    except PeerContractError:
-        return False
-    return not _pending_directory_work(conn)
-
-
-def _seal_in_write_transaction(
-    writes: HostLocalWrites,
-    trust: ClusterTrust,
-    entry: AgentConfig,
-    authority: AgentAuthorityStore,
-    directory: Path,
-    database: Path,
-    alias: int,
-    receipt: str,
-    source: str,
-    euid: int,
-) -> None:
-    node = writes.node
-    with write_transaction(database, darwin=node.darwin, timeout_s=node.timeout_s) as conn:
-        _ = migrate_agent_db(conn)
-        current, chain = authority.read_placement_evidence(conn)
-        if (
-            not chain
-            or current.placement.host_node != node.local_node
-            or tuple(entry.chain()) != chain
-        ):
-            raise PeerContractError("directory-only Agent placement differs from staged custody")
-        _ = read_verified_directory_facts(
-            conn,
-            directory,
-            entry.agent,
-            chain,
-            receipt,
-            source,
-            alias=alias,
-            euid=euid,
-            directory_only=True,
-        )
-        if _pending_directory_work(conn):
-            raise PeerContractError("directory-only Agent has unresolved executable work")
-        authority.seal_directory_only(conn, trust=trust)
-
-
 def _has_tables(conn: Connection, *names: str) -> bool:
     return all(
         conn.execute(
@@ -249,29 +125,6 @@ def _has_tables(conn: Connection, *names: str) -> bool:
         is not None
         for name in names
     )
-
-
-def _pending_directory_work(conn: Connection) -> bool:
-    checks = (
-        ("host_inbox", "SELECT 1 FROM host_inbox LIMIT 1"),
-        (
-            "host_turns",
-            "SELECT 1 FROM host_turns WHERE status IN ('running', 'reconciliation_required') LIMIT 1",
-        ),
-        (
-            "agent_message_outbox",
-            "SELECT 1 FROM agent_message_outbox WHERE inbox_id IS NULL LIMIT 1",
-        ),
-    )
-    if provider_writer_pending(conn) or any(row.enabled for row in read_schedules(conn)):
-        return True
-    for table, statement in checks:
-        schema = conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (table,)
-        )
-        if schema.fetchone() is not None and conn.execute(statement).fetchone() is not None:
-            return True
-    return False
 
 
 def _install_legacy_aliases(
@@ -425,8 +278,6 @@ def _allows_start(
 ) -> bool:
     head = placement.chain[-1]
     if current is not None:
-        if current.status is AuthorityStatus.DIRECTORY_ONLY:
-            return False
         offered = verify_placement_chain(trust, held=current.placement, chain=placement.chain)
         if offered.generation < current.placement.generation:
             return False

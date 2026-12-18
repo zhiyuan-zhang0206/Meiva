@@ -189,20 +189,6 @@ async def test_coming_back_within_the_limit_rearms_the_reminder(hook: Any, agent
     assert result[_REMINDED] == set()
 
 
-async def test_eval_isolation_skips_the_check(hook: Any, agent: int) -> None:
-    _write_panel(_OVER)
-
-    result = await hook(
-        _state(),
-        _runtime({"to_user_soft_limit_words": 5, "eval_isolation": True}),
-        RunnableConfig(),
-    )
-
-    assert result is not None
-    assert "messages" not in result
-    assert result[_WRITTEN] is False
-
-
 async def test_an_unreadable_panel_logs_and_stays_silent(
     hook: Any, agent: int, tmp_path: Path, loguru_records: LogRecords
 ) -> None:

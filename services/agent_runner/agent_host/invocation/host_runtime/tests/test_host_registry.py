@@ -152,9 +152,7 @@ def test_offline_birth_writes_only_host_db(tmp_path: Path) -> None:
 
 def test_deployer_reads_the_active_agents_from_the_registry(tmp_path: Path) -> None:
     request, legacy = legacy_home(tmp_path, agents=4, routes=2, active=2)
-    expected = tuple(
-        str(entry.agent) for entry in legacy.agents if entry.activate and not entry.directory_only
-    )
+    expected = tuple(str(entry.agent) for entry in legacy.agents if entry.activate)
     assert len(expected) == 3
     assert read_active_agent_ids(request.home, request.config) == expected
     registry = fixture_registry(request.home)

@@ -70,3 +70,5 @@ Formal delivery, question state and drafting can evolve independently. Pending
 questions survive compaction and are discoverable alongside the editable overview.
 There is no deployment in this contribution. Internal legacy route/table names are
 retained to preserve stored history and compatibility while the SDK and UI use Ask.
+
+> Superseded in part by [Prefix visibility is the only reply delivery](2026-12-18-prefix-is-the-only-delivery.md): `user_delivery_mode` and its naive and sdk modes are removed.

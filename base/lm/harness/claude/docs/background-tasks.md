@@ -145,7 +145,7 @@ so the work above keeps running and its reports arrive in the same process:
   inbox and the stopped work (`HostResidents.stopped_work`); any other close writes it with the
   stopped work alone.
 - **SDK.** The resident holds one `ProcessSDKRegistration` (`provider/sdk_tools.py`) for its CLI: the
-  first input registers the CLI process for the agent and generation, later inputs renew their
-  grants, and every close path closes it, a dead CLI included. Background work and the CLI's own
-  turns therefore call `meiva.*` for as long as the CLI lives. A change of the CLI shape, `sdk_disable`
-  included, closes the resident and the next input opens a new one.
+  first input registers the CLI process for the agent and generation, later inputs keep that
+  registration, and every close path closes it, a dead CLI included. Background work and the CLI's
+  own turns therefore call `meiva.*` for as long as the CLI lives. A change of the CLI shape closes
+  the resident and the next input opens a new one.

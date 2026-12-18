@@ -316,7 +316,6 @@ def _new_agent(
             model=intent.model,
             reasoning_effort=intent.reasoning_effort or profile.reasoning_effort,
             codex_workspace_tools=profile.codex_workspace_tools,
-            sdk_disable=profile.sdk_disable,
             placement=[document],
             managed_birth=intent.managed,
         )
@@ -501,9 +500,7 @@ class ManagedBirthService:
         if (
             entry is None
             or not entry.activate
-            or entry.directory_only
             or (self._active is not None and parent not in self._active)
-            or any(item in ("agents", "agents.spawn") for item in entry.sdk_disable)
         ):
             return ()
         return self._active_profiles()

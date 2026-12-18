@@ -5,7 +5,6 @@ import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal
 from uuid import UUID
 
 from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
@@ -34,7 +33,6 @@ from base.log import logger
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 
 from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
-from .agy_mcp_workspace import PinnedWorkspaceRead
 from .agy_record import AgyHostRecordError
 from .desktop_mcps import desktop_mcp_environment, desktop_mcp_scopes
 from .foreground import (
@@ -92,14 +90,9 @@ class HostHarnessConfig:
     provider_home: Path
     model: str | None = None
     reasoning_effort: str | None = None
-    sdk_disable: tuple[str, ...] = ()
-    user_delivery_mode: Literal["naive", "prefix"] = "naive"
     tools: HostToolLaunch | None = None
     codex_workspace_tools: bool = False
     managed_claude_credentials: bool = False
-    antigravity_workspace_reads: Mapping[str, PinnedWorkspaceRead] = field(
-        default_factory=dict[str, PinnedWorkspaceRead]
-    )
     observe_claude_rate_limit: ClaudeRateLimitObserver | None = None
     harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
@@ -119,8 +112,6 @@ class HostHarnessConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.harness, Harness) or self.harness is Harness.MEIVA:
             raise ValueError("A host harness must be an external harness")
-        if self.antigravity_workspace_reads and self.harness is not Harness.ANTIGRAVITY:
-            raise ValueError("Workspace MCP reads require Antigravity")
         if self.codex_workspace_tools and self.harness is not Harness.CODEX:
             raise ValueError("Managed Codex workspace tools require Codex")
         if self.observe_claude_rate_limit is not None and self.harness is not Harness.CLAUDE_CODE:
@@ -333,11 +324,6 @@ def _agy(config: HostHarnessConfig, clock: SessionClock) -> AgySession:
         settings = replace(
             settings, model=resolve_antigravity_cli_model(config.model, config.reasoning_effort)
         )
-    workspace_scopes = (
-        config.tools.workspace_mcp
-        if config.tools is not None and config.antigravity_workspace_reads
-        else ()
-    )
     desktop_scopes = desktop_mcp_scopes(
         python=None if config.tools is None else config.tools.python,
         socket_path=None if config.tools is None else config.tools.socket_path,
@@ -348,7 +334,7 @@ def _agy(config: HostHarnessConfig, clock: SessionClock) -> AgySession:
         environ=environ,
         binding=SessionBinding(),
         clock=clock,
-        mcp_scopes=(*workspace_scopes, *desktop_scopes),
+        mcp_scopes=desktop_scopes,
     )
 
 

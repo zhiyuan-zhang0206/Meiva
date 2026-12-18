@@ -46,7 +46,6 @@ def _slice_values(slices: AgentSlices) -> dict[str, object]:
         "overrides": slices.overrides,
         "sandbox": slices.sandbox,
         "kernel": slices.kernel,
-        "harness_cli": slices.harness_cli,
     }
     assert set(groups) == {group.name for group in fields(slices)} - _NOT_SLICES
     return {name: value for group in groups.values() for name, value in asdict(group).items()}
@@ -227,20 +226,20 @@ def test_child_settings_deliver_the_pin_else_the_default_for_every_setting_the_c
     None
 ):
     slices = AgentSlices.resolve(
-        {"llm_model": "pinned-model", "eval_isolation": True}, default_reader=_read_default
+        {"llm_model": "pinned-model", "sdk_disable": ["web"]}, default_reader=_read_default
     )
 
     delivered = child_settings(slices)
 
     assert set(delivered) == {"llm_model", *CHILD_SETTING_NAMES}
     assert delivered["llm_model"] == "pinned-model"
-    assert delivered["eval_isolation"] is True
+    assert delivered["sdk_disable"] == ["web"]
     assert delivered["exec_output_max_chars"] == _default("exec_output_max_chars")
 
 
 def test_launched_fields_refuse_a_setting_the_launch_did_not_deliver() -> None:
-    fields_ = LaunchedFields({"eval_isolation": False})
+    fields_ = LaunchedFields({"sdk_disable": []})
 
-    assert fields_.service_field_value("eval_isolation") is False
+    assert fields_.service_field_value("sdk_disable") == []
     with pytest.raises(KeyError, match="message_timestamps"):
         fields_.service_field_value("message_timestamps")

@@ -34,20 +34,6 @@ from ..config import DirectoryFacts, HexKey
 from .references import HistoryReferences, ReferenceManifest
 
 _MAX_RECEIPT_BYTES = 1024 * 1024
-_DIRECTORY_ONLY_BLOCKERS = frozenset(
-    {
-        "blocked:legacy_harness_unsupported",
-        "blocked:legacy_provider_resume_requires_runtime_binding",
-        "blocked:legacy_runtime_config_requires_owner_consumer",
-        "blocked:legacy_runtime_event_stream_not_installed",
-        "blocked:missing_original_workspace_inventory",
-        "blocked:provider_binding_has_no_verified_copy",
-        "blocked:provider_binding_missing_record_seal",
-        "blocked:provider_binding_missing_session",
-        "blocked:provider_locator_imported_timeline_stream_not_installed",
-        "blocked:publication_reference_timeline_readback_unavailable",
-    }
-)
 
 
 class HistoryEvidenceUnavailableError(RuntimeError): ...
@@ -149,7 +135,6 @@ def read_verified_directory_facts(
     *,
     alias: int,
     euid: int,
-    directory_only: bool,
 ) -> DirectoryFacts:
     receipt = _verified_scope(
         conn,
@@ -160,7 +145,7 @@ def read_verified_directory_facts(
         euid=euid,
         decode=_DirectoryReceipt,
     )
-    _require_directory_mode(receipt, alias, directory_only=directory_only)
+    _require_directory_mode(receipt, alias)
     raw, source_hash = _directory_source(conn, alias, "agents")
     metadata, metadata_hash = _directory_source(conn, alias, "agents_meta")
     if (
@@ -172,30 +157,19 @@ def read_verified_directory_facts(
     meta = _SourceAgentMeta.model_validate_json(metadata)
     if original.id != alias or meta.id != alias:
         raise ValueError("directory source contains another Agent number")
-    if directory_only and not meta.machine:
-        raise ValueError("directory-only metadata lacks the original machine")
     return DirectoryFacts(
         label=original.label,
         spawner=meta.spawner,
         display_to_user=meta.display_to_user,
         last_active_at=meta.last_active_at or meta.spawned_at,
-        original_machine=meta.machine if directory_only else None,
     )
 
 
-def _require_directory_mode(
-    receipt: _DirectoryReceipt, alias: int, *, directory_only: bool
-) -> None:
+def _require_directory_mode(receipt: _DirectoryReceipt, alias: int) -> None:
     if receipt.alias != alias:
         raise ValueError("imported directory facts do not match the signed Agent number")
-    if not directory_only and (
-        receipt.read_only_archive or receipt.status != "inactive_reconciled"
-    ):
-        raise ValueError("this frozen Agent metadata requires directory-only custody")
-    if directory_only and (
-        receipt.inbox_count or not set(receipt.blockers) <= _DIRECTORY_ONLY_BLOCKERS
-    ):
-        raise ValueError("directory-only migration has unproven or unresolved work")
+    if receipt.read_only_archive or receipt.status != "inactive_reconciled":
+        raise ValueError("this frozen Agent metadata is not an inactive reconciled import")
 
 
 def _directory_source(

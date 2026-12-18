@@ -139,31 +139,32 @@ view still pins the generation it shows.
 
 ### Per-Agent runtime policy
 
-An Agent can set `sdk_disable` to a list of SDK paths. A namespace restriction
-also covers its descendants. The host enforces the restriction on the live
-process binding before identity, message sending, managed birth, or a configured
-workspace read can make use of the SDK socket. Other Agents retain their own
-policy. An SDK restriction covers Meiva SDK capabilities. Native provider
-tools continue to use their provider permissions.
+The host.db registry entry (`AgentConfig`) is an Agent's only settings source:
+its harness, model, reasoning effort, activation and managed tool profile. A
+native Agent's execution child receives the SDK paths this node does not serve
+(`sdk_disable` in its launch settings, computed from `enable_sdk`); the host
+enforces the same restriction on the live process binding before identity,
+message sending or managed birth can use the SDK socket. An SDK restriction
+covers Meiva SDK capabilities. Native provider tools continue to use their
+provider permissions.
 
-Native evaluation isolation follows `eval_isolation` and the optional
-`eval_network_allowlist` for the `web` and `understand` SDK namespaces. The
-execution child applies the same evaluation rules as the ordinary child
-runtime. A network allowlist does not provide an unconfigured service.
+Every Agent replies with explicit display markers (`MEIVA_DISPLAY_TO_USER` /
+`MEIVA_HIDE_FROM_USER`). Replies that ask to be hidden, or lack a valid display
+marker, remain in the provider record and have no public reply. This also
+applies to Antigravity background replies. A committed display choice survives a
+host restart, and a turn recorded before the markers keeps its original
+projection.
 
-Set `user_delivery_mode` to `prefix` for explicit display markers or `naive`
-for ordinary final replies. Existing profiles retain their established behavior
-when the field is absent. Prefix replies that ask to be hidden, or lack a valid
-display marker, remain in the provider record and have no public reply. This
-also applies to Antigravity background replies. A committed display choice
-survives a host restart.
+`harness_skip_permissions` is an optional boolean on the host node config,
+defaulting to `false`. Setting it activates the corresponding provider
+permission profile for normal starts, resumes, and resident sessions of every
+external Agent on the node. Established host SDK grants, placement, and
+publication rules still apply. Native execution keeps its own policy.
 
-`harness_skip_permissions` is an optional boolean on the host node config
-and on each Agent entry, defaulting to `false`. Setting it at either level
-activates the corresponding provider permission profile for normal starts,
-resumes, and resident sessions. Managed births inherit the Node setting.
-Established host SDK grants, placement, and publication rules still apply.
-Native execution keeps its own policy.
+Per-Agent settings an older release stored (`sdk_disable`, `eval_isolation`,
+`eval_network_allowlist`, `user_delivery_mode`, `harness_skip_permissions`) are
+dropped on load while they hold their old default and rewritten away on the
+first start; any other value stops the load (`registry_store.py`).
 
 Claude Code normally uses `bypassPermissions` for this profile. With
 [offline managed provider credentials](#offline-managed-provider-credentials),
@@ -564,7 +565,7 @@ Use an explicit `operation_key` for retryable calls from external Python or MCP.
 The reason is delivered as ordinary Agent chat. Background work retains its
 existing independent lifecycle.
 
-### Cluster directory and directory-only identities
+### Cluster directory
 
 A schedule is not part of any cluster read: it belongs to one host or Agent and is listed through
 that owner (`meiva schedules ls`; `meiva.schedules.list()` answers the calling Agent's own).
@@ -575,21 +576,8 @@ is the SHA-256 of the canonical JSON object with `agents` and `agents_meta` keys
 respective row digests as values. The current host reads activity from the committed turn
 journal.
 
-Use `directory_only: true` for an approved, already staged legacy directory
-identity. It requires the pinned migration receipt, both frozen directory
-rows, and an already committed, operator-signed local origin in the derived
-Agent database. Provisioning requires the inactive state and rejects live or
-unresolved work. It seals the existing authority as directory-only in the
-same transaction. Later starts can reopen the same evidence for reads.
-Ordinary activation, messages, schedules, history bodies, and handoff are
-unavailable for that authority. Removing the flag from the configuration
-does not restore execution authority.
-
 Peer signatures identify the custodian. The SDK retains the original machine
-name in the existing `AgentRow` for directory-only identities. The current
-placement signature formats have no dedicated read-only origin. A missing
-signed origin remains a coverage failure. Issuing a regular executable
-origin for a previously unassigned archived identity is outside this path.
+name in the existing `AgentRow` when the directory facts record one.
 
 `meiva.agents.list_agents()` retains the legacy filters and numeric cursor.
 

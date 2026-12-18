@@ -83,7 +83,6 @@ def configure_node(
     sdk_peer_port: int | None = None,
     legacy_aliases: bool = False,
     birth: bool = False,
-    user_delivery_mode: str | None = None,
 ) -> Path:
     workspace = home / "workspace"
     provider_home = home / ".claude"
@@ -129,7 +128,6 @@ def configure_node(
                         ],
                         "workspace": str(workspace),
                         "activate": history_receipt is None,
-                        "user_delivery_mode": user_delivery_mode,
                         "migration_receipt_sha256": history_receipt,
                         "migration_references_sha256": reference_receipt,
                         "blocked_history_receipt_sha256": blocked_history_receipt,

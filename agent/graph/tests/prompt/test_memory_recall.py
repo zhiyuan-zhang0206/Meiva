@@ -446,16 +446,6 @@ async def test_returns_none_when_disabled(
     assert search.asked == []
 
 
-async def test_returns_none_when_eval_isolated(
-    memory_root: Path, context: MeivaContext, search: _MemoryHost
-) -> None:
-    """Eval isolation must stop the direct index call that passive recall bypasses."""
-    asked = _set_search(search, [])
-
-    assert await _recall(context, memory_root, agent__eval_isolation=True) is None
-    assert asked == []
-
-
 async def test_returns_none_when_no_query(
     memory_root: Path, context: MeivaContext, search: _MemoryHost
 ) -> None:

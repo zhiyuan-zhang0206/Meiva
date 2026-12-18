@@ -80,7 +80,7 @@ def agent_row(entry: AgentConfig, kind: AgentKind) -> RegistryRow:
     return RegistryRow(
         agent=str(entry.agent),
         kind=kind,
-        status="directory" if entry.directory_only else "active" if entry.activate else "inactive",
+        status="active" if entry.activate else "inactive",
         entry_json=entry.model_dump_json(exclude_unset=True),
         parent=None if facts is None or facts.parent is None else str(facts.parent),
         harness=entry.harness.value,

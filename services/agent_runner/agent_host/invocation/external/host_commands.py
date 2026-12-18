@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Literal, Protocol
@@ -55,19 +55,14 @@ def _launch_reader(environ: Mapping[str, str]) -> Callable[[str, str], object]:
     return environment_field_reader(environ)
 
 
-def skills_disabled(sdk_disable: Sequence[str]) -> bool:
-    return any(entry == "skills" for entry in sdk_disable)
-
-
 def list_host_commands(
     *,
     home: Path,
     environ: Mapping[str, str],
     allow_compact: bool = True,
-    sdk_disable: Sequence[str] = (),
     load_skills: SkillLoader = _default_load_skills,
 ) -> list[CommandItem]:
-    skills_fn = tuple if skills_disabled(sdk_disable) else partial(load_skills, home, environ)
+    skills_fn = partial(load_skills, home, environ)
     catalog = CommandCatalog.system(skills=skills_fn, home=home, read_field=_launch_reader(environ))
     items: list[CommandItem] = []
     for cmd in catalog.discover():
@@ -87,51 +82,25 @@ def list_host_commands(
 class HostCommands:
     home: Path
     environ: Mapping[str, str]
-    sdk_disable: Mapping[UUID, tuple[str, ...]] = field(default_factory=dict[UUID, tuple[str, ...]])
     load_skills: SkillLoader = _default_load_skills
 
-    @classmethod
-    def from_entries(
-        cls,
-        home: Path,
-        environ: Mapping[str, str],
-        entries: Sequence[_SdkDisableEntry],
-    ) -> HostCommands:
-        return cls(
-            home=home, environ=environ, sdk_disable={e.agent: e.sdk_disable for e in entries}
-        )
-
-    def list_items(
-        self,
-        *,
-        allow_compact: bool = True,
-        sdk_disable: Sequence[str] = (),
-    ) -> list[CommandItem]:
+    def list_items(self, *, allow_compact: bool = True) -> list[CommandItem]:
         return list_host_commands(
             home=self.home,
             environ=self.environ,
             allow_compact=allow_compact,
-            sdk_disable=sdk_disable,
             load_skills=self.load_skills,
         )
 
-    def for_agent(self, agent: UUID, *, harness: Harness | None) -> list[CommandItem]:
-        return self.list_items(
-            allow_compact=harness is Harness.MEIVA,
-            sdk_disable=self.sdk_disable.get(agent, ()),
-        )
+    def for_agent(self, *, harness: Harness | None) -> list[CommandItem]:
+        return self.list_items(allow_compact=harness is Harness.MEIVA)
 
-    def response(
-        self,
-        *,
-        allow_compact: bool = True,
-        sdk_disable: Sequence[str] = (),
-    ) -> JSONAnswer:
-        items = self.list_items(allow_compact=allow_compact, sdk_disable=sdk_disable)
+    def response(self, *, allow_compact: bool = True) -> JSONAnswer:
+        items = self.list_items(allow_compact=allow_compact)
         return _json(200, {"commands": [item.model_dump(mode="json") for item in items]})
 
-    def agent_response(self, agent: UUID, *, harness: Harness | None) -> JSONAnswer:
-        items = self.for_agent(agent, harness=harness)
+    def agent_response(self, *, harness: Harness | None) -> JSONAnswer:
+        items = self.for_agent(harness=harness)
         return _json(200, {"commands": [item.model_dump(mode="json") for item in items]})
 
 
@@ -160,14 +129,12 @@ async def read_host_commands(
         result = await operator("commands", agent, body)
         if result is not None:
             if result[0] == 503 and commands is not None:
-                return await asyncio.to_thread(
-                    commands.agent_response, agent, harness=agents.get(agent)
-                )
+                return await asyncio.to_thread(commands.agent_response, harness=agents.get(agent))
             return result
     _ = require_agent(agent)
     if commands is None:
         return _json(200, {"commands": []})
-    return await asyncio.to_thread(commands.agent_response, agent, harness=agents[agent])
+    return await asyncio.to_thread(commands.agent_response, harness=agents[agent])
 
 
 async def apply_operator_commands(
@@ -184,7 +151,7 @@ async def apply_operator_commands(
     _ = require_agent(agent)
     if commands is None:
         return _json(200, {"commands": []})
-    return await asyncio.to_thread(commands.agent_response, agent, harness=agents[agent])
+    return await asyncio.to_thread(commands.agent_response, harness=agents[agent])
 
 
 def wrap_scoped_commands(
@@ -211,20 +178,10 @@ def wrap_scoped_commands(
             return await _local_response(commands, allow_compact=False)
         result = await base(body)
         if result[0] == 503 and commands is not None:
-            return await asyncio.to_thread(
-                commands.agent_response, call.agent, harness=agents.get(call.agent)
-            )
+            return await asyncio.to_thread(commands.agent_response, harness=agents.get(call.agent))
         return result
 
     return handle
-
-
-class _SdkDisableEntry(Protocol):
-    @property
-    def agent(self) -> UUID: ...
-
-    @property
-    def sdk_disable(self) -> tuple[str, ...]: ...
 
 
 class _ExternalSlashConfig(Protocol):
@@ -232,8 +189,6 @@ class _ExternalSlashConfig(Protocol):
     def meiva_home(self) -> Path | None: ...
     @property
     def environ(self) -> Mapping[str, str]: ...
-    @property
-    def sdk_disable(self) -> tuple[str, ...]: ...
 
 
 async def expand_external_slash_input(
@@ -246,12 +201,9 @@ async def expand_external_slash_input(
     if kind != "chat" or meiva_home is None or not content.startswith("/"):
         return content
     loader = _default_load_skills if load_skills is None else load_skills
-    skills_fn = (
-        tuple
-        if skills_disabled(config.sdk_disable)
-        else partial(loader, meiva_home, config.environ)
-    )
     catalog = CommandCatalog.system(
-        skills=skills_fn, home=meiva_home, read_field=_launch_reader(config.environ)
+        skills=partial(loader, meiva_home, config.environ),
+        home=meiva_home,
+        read_field=_launch_reader(config.environ),
     )
     return await asyncio.to_thread(catalog.expand_for_external, content)
