@@ -356,7 +356,9 @@ async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_ch
     assert await turns.run_next(AGENT) is None
 
 
-@pytest.mark.parametrize("path", ["normal", "live_recovery", "native_checkpoint", "interrupted"])
+@pytest.mark.parametrize(
+    "path", ["normal", "live_recovery", "native_checkpoint", "interrupted", "unverifiable"]
+)
 async def test_handoff_delivery_is_recorded_during_live_settlement(
     tmp_path: Path, path: str
 ) -> None:
@@ -374,6 +376,8 @@ async def test_handoff_delivery_is_recorded_during_live_settlement(
             return _result("next")
         if path == "interrupted":
             raise HostTurnInterruptedError("Provider stopped after submitting the first input")
+        if path == "unverifiable":
+            raise HostTurnContractError("Provider completed but the local result is unverifiable")
         if path == "live_recovery":
             raise HostTurnOutcomeUnknownError("Provider wrote the result before disconnecting")
         if path == "native_checkpoint":
@@ -390,7 +394,9 @@ async def test_handoff_delivery_is_recorded_during_live_settlement(
     )
     settled = await turns.run_next(AGENT)
     assert settled is not None and settled.inbox_id == first
-    _assert_handoff_settlement(settled, handoff, interrupted=path == "interrupted")
+    _assert_handoff_settlement(
+        settled, handoff, interrupted=path in ("interrupted", "unverifiable")
+    )
     assert await turns.run_next(AGENT) is not None
     assert prompts == ["Letter for the successor", None]
     assert (

@@ -255,7 +255,7 @@ class HostTurnExecutor:
             return await self._recover_unknown(agent, running, turn_input)
         except HostTurnContractError as error:
             # The provider ended the turn and only our reading of it failed: its writer is done.
-            return _Terminal(unreadable(agent, running, str(error)))
+            return _Terminal(unreadable(agent, running, str(error)), submitted=True)
         except Exception as error:
             logger.opt(exception=True).warning("Turn {} failed", running.inbox_operation_id)
             if not await self._isolate(agent):
