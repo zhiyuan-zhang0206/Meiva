@@ -45,7 +45,6 @@ def _repo_env(repo: Path, **overrides: str) -> dict[str, str]:
         **base,
         "PATH": f"{probe}{os.pathsep}{base['PATH']}",
         "CALLS": str(repo / "calls.jsonl"),
-        "MEIVA_PREPUSH_MAX_LOAD_PER_CORE": "1000000",
         "MEIVA_PREPUSH_LOCK_DIR": str(locks),
         **overrides,
     }
