@@ -3,6 +3,8 @@ exports = ["proxy.ts"]
 [uses]
 "app" = ["components", "lib", "test-support"]
 "components" = ["i18n", "lib", "test-support"]
+"instrumentation-client.ts" = ["next-asset-recovery.ts"]
+"next-asset-recovery.test.ts" = ["next-asset-recovery.ts"]
 "proxy.ts" = ["lib"]
 "test-support" = ["lib"]
 

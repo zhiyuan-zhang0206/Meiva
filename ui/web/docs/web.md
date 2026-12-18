@@ -20,6 +20,14 @@ session-backed controls and log source.
 
 **Role assignment**: gateway side (pure agent-runner does not run it)—Next.js server is a `frontend` session from `build_services` (not in `_AGENT_RUNNER_ONLY_SESSIONS`).
 
+## Recovery after a web cutover
+
+A tab can request a script or stylesheet from its previous Next.js build after
+a cutover. Client instrumentation listens for these load failures and reloads
+the current page. A marker in session storage limits recovery to one reload
+per tab in 60 seconds, including across navigation. The page skips automatic
+recovery when it cannot persist the marker. API failures leave the page in place.
+
 ## Browser security boundary
 
 `src/proxy.ts` makes application rendering request-bound and emits one
