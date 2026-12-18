@@ -51,7 +51,6 @@ def main(mode: str) -> None:
         _raise_with_the_sentinel_on_the_frame()
     except RuntimeError:
         logger.opt(exception=True).error("caught")
-    logger.warning(f"env MEIVA_API_TOKEN={SENTINEL}")
 
 
 if __name__ == "__main__":

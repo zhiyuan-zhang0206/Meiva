@@ -15,9 +15,9 @@
 # selector pins those into every candidate set, so this runs on a pull request that changes nothing
 # under `tests/` -- which is exactly the pull request that adds a fixture.
 #
-# It complements the redaction rule: `base/log/redaction.py` masks a URL password, a secret-named
-# key and a `*_TOKEN=` assignment on the way to disk, and this keeps a test fixture from being
-# mistaken for one of those before it ever reaches a log.
+# It complements the redaction rule: `base/log/redaction.py` masks a value logged under a
+# secret-named field on the way to disk, and this keeps a test fixture from being mistaken for a
+# credential before it ever reaches a log.
 #
 # Pre-existing fixtures are in `fixture_secret_baseline.json`, each with the value's `sha256`
 # prefix and one of three reasons. The table is a snapshot, not a permission: change the value and

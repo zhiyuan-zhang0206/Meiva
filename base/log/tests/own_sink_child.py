@@ -11,11 +11,15 @@ from pathlib import Path
 from base.log import logger
 from base.log.sinks import add_sink
 
+# meiva:note
+# A constant rather than a literal at the call site: the bandit rule reads a literal handed to a
+# `token=` argument as a real credential.
+_FAKE_TOKEN = "fixture-value-sink"  # noqa: S105
+
 
 def main(target: str) -> None:
-    add_sink(Path(target), format="{message}", level="INFO")
-    logger.info("export MEIVA_API_TOKEN=fixture-value-sink")
-    logger.info("dial postgresql://runner:fixture-value-sink@10.1.2.3:6433/db")
+    add_sink(Path(target), format="{message} {extra}", level="INFO")
+    logger.info("dial", token=_FAKE_TOKEN, token_count=3)
 
 
 if __name__ == "__main__":

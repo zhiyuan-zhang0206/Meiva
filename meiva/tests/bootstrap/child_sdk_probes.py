@@ -258,13 +258,11 @@ def unreadable_external_profile() -> None:
 
 # meiva:note
 # A bare tool subprocess importing `meiva` without `prepare_process_logging` or `add_sink`:
-# background `sdk-call-policy` refresh and a direct loguru warning both write to default stderr
-# handler 0 with frame variables disabled and redaction active.
+# background `sdk-call-policy` refresh writes to default stderr handler 0 with frame variables
+# disabled.
 def bare_import_meiva_refresh_outage() -> None:
     import random
     from dataclasses import replace
-
-    from loguru import logger
 
     import meiva
     from base.agents.sdk.call_policy import process_sampling_owner
@@ -278,7 +276,6 @@ def bare_import_meiva_refresh_outage() -> None:
     owner.next_refresh = 0.0
     _ = owner.read()
     assert owner.close()
-    logger.warning("env check MEIVA_API_TOKEN=" + os.environ["MEIVA_API_TOKEN"])
     print("diagnosing:", diagnosing_handler_ids())
 
 

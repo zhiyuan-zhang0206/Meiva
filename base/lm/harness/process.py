@@ -10,7 +10,7 @@ from typing import Protocol
 import psutil
 
 from base.log import logger
-from base.log.secret_text import REDACTED, redact_text
+from base.log.redaction import REDACTED
 from base.native_process.ownership import MacOSPipePeers, process_argv, process_environment
 
 SIGTERM = 15
@@ -115,7 +115,6 @@ async def stderr_lines(
         )
         for secret in secret_values:
             text = text.replace(secret, REDACTED)
-        text = redact_text(text)
         if len(text) > _STDERR_LOG_CHARS:
             text = text[:_STDERR_LOG_CHARS] + " [stderr line truncated]"
         if text:

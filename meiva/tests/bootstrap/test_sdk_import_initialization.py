@@ -56,8 +56,8 @@ def test_bare_import_meiva_subprocess_outage_never_exposes_bearer_token(tmp_path
     plain_stderr = _ANSI.sub("", result.stderr)
     motive = (
         "a bare subprocess importing `meiva` without prepare_process_logging or add_sink must "
-        "guard default stderr handler 0 (`_diagnose=False` + redaction patcher) before any SDK "
-        "refresh or warning runs: on 2026-11-09 a failure during "
+        "guard default stderr handler 0 (`_diagnose=False`) before any SDK refresh runs: "
+        "on 2026-11-09 a failure during "
         "sdk-call-policy refresh dumped stack-frame `Authorization: Bearer <token>` locals into "
         f"tool output; see meiva/boot.py, base/agents/sdk/call_policy.py, and base/log/sinks.py. stderr={plain_stderr!r}"
     )
@@ -66,5 +66,3 @@ def test_bare_import_meiva_subprocess_outage_never_exposes_bearer_token(tmp_path
     assert canary not in result.stdout and canary not in result.stderr, motive
     forbidden = [t for t in ("Authorization", "Bearer", "└ ") if t in plain_stderr]
     assert forbidden == [], motive
-    required = ("MEIVA_API_TOKEN=***",)
-    assert [t for t in required if t not in plain_stderr] == [], motive

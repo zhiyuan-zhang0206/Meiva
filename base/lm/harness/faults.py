@@ -23,7 +23,6 @@ import re
 
 from base.lm.harness.engine import HarnessTurn
 from base.lm.harness.events import TurnCompleted
-from base.log.secret_text import redact_text
 
 __all__ = [
     "ERROR_SUMMARY_LIMIT",
@@ -118,14 +117,12 @@ def _declared_error(turn: HarnessTurn, kind: str) -> str:
 # sees the shape the CLI gave: `agy` puts its result status here, and it is where some CLIs put a
 # non-API failure such as "usage limit reached".
 # meiva:note
-# Redact credentials/tokens from an error summary and cap its length so persisted
-# diagnostics remain safe and bounded. The masking is `redact_text`, the one rule for text on its
-# way to disk; the cap comes after it, so a cut cannot split a credential the rule would have seen.
+# Trim an error summary and cap its length so persisted diagnostics stay bounded.
 def sanitize_error_text(value: str, *, limit: int = ERROR_SUMMARY_LIMIT) -> str:
-    redacted = redact_text(value).strip()
-    if limit > 3 and len(redacted) > limit:
-        return redacted[: limit - 3].rstrip() + "..."
-    return redacted[:limit]
+    text = value.strip()
+    if limit > 3 and len(text) > limit:
+        return text[: limit - 3].rstrip() + "..."
+    return text[:limit]
 
 
 # meiva:note
