@@ -534,6 +534,12 @@ async def test_peer_inventory_skips_only_the_bad_row_from_a_responding_host(
 
 async def test_local_questions_are_served_at_the_current_placement(tmp_path: Path) -> None:
     routes_b, relay_b = _build_remote_host_relay(tmp_path)
+    hints: list[UUID] = []
+    assert routes_b.questions is not None
+    writes = replace(routes_b.writes, hint_client=hints.append)
+    routes_b = replace(
+        routes_b, writes=writes, questions=replace(routes_b.questions, writes=writes)
+    )
     handlers = local_operator_routes(routes_b, None, relay_b)
     body = canonical_json({"agent": str(_RELAY_AGENT)})
     status, raw, _ = await handlers["POST", "/host-local/questions"](body)
@@ -550,6 +556,9 @@ async def test_local_questions_are_served_at_the_current_placement(tmp_path: Pat
     )
     status, raw, _ = await handlers["POST", "/host-local/answer_questions"](submission)
     assert status == 200, raw
+    status, replay, _ = await handlers["POST", "/host-local/answer_questions"](submission)
+    assert status == 200, replay
+    assert hints == [_RELAY_AGENT]
     unknown = canonical_json({"agent": "0190a000-0000-7000-8000-0000000004ff"})
     status, _, _ = await handlers["POST", "/host-local/questions"](unknown)
     assert status == 404

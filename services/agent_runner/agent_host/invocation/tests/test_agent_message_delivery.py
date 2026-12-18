@@ -14,6 +14,7 @@ from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import (
     AgentFrozenError,
+    InboundRequest,
     NotHomeError,
     OperationKey,
     OperationKeyConflictError,
@@ -216,6 +217,13 @@ async def test_http_restart_partition_and_lost_ack_replay_from_durable_outbox(
     tmp_path: Path,
 ) -> None:
     source, target, _ = _pair(tmp_path)
+    hints: list[UUID] = []
+
+    def hint(agent: UUID) -> None:
+        assert _facts(target)[0].content == "hello"
+        hints.append(agent)
+
+    target = replace(target, writes=replace(target.writes, hint_client=hint))
     async with _serve(target) as listener:
         port = _port(listener)
     assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello").receipt is None
@@ -245,6 +253,24 @@ async def test_http_restart_partition_and_lost_ack_replay_from_durable_outbox(
             assert source.enqueue(OTHER_AGENT, AGENT, _KEY, "hello").receipt == committed.receipt
             assert await source.dispatch_pending(OTHER_AGENT, exchange) == 0
             assert _facts(target) == [committed]
+            assert hints == [AGENT]
+
+
+def test_ordinary_commit_hints_once_and_managed_wake_still_handles_replay(tmp_path: Path) -> None:
+    _, target, _ = _pair(tmp_path)
+    hints: list[UUID] = []
+    wakes: list[UUID] = []
+
+    class Wake:
+        def wake(self, agent: UUID) -> None:
+            wakes.append(agent)
+
+    writes = replace(target.writes, waker=Wake(), hint_client=hints.append)
+    request = InboundRequest(AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), _KEY, "chat", "hello")
+    assert writes.accept(request).inserted
+    assert not writes.accept(request).inserted
+    assert hints == [AGENT]
+    assert wakes == [AGENT, AGENT]
 
 
 async def test_route_refuses_a_non_member_sender_and_a_packet_for_another_node(
