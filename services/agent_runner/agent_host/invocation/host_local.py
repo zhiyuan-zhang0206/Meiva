@@ -368,7 +368,7 @@ class HostLocalWrites:
                 raise NotHomeError(agent, host_node)
             self.ensure_agent_migrated(database)
             with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
-                state, chain = self._authority(agent).read_placement_evidence(conn)
+                _, chain = self._authority(agent).read_placement_evidence(conn)
                 if not chain:
                     raise NotCurrentHostError(f"agent {agent} has no placement evidence")
                 yield conn, database.parent, chain
