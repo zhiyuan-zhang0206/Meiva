@@ -81,6 +81,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostScopeCheck,
     HostTurnContractError,
     HostTurnFailure,
+    HostTurnFailureCause,
     HostTurnInput,
     HostTurnInterruptedError,
     HostTurnNotSubmittedError,
@@ -130,7 +131,7 @@ def _startup_terminal(
         return quarantine(agent, current, "old provider writer survived the restart")
     if proven is not None:
         return replace(current, status=HostTurnStatus.COMPLETED, result=proven, failure_reason=None)
-    return interrupted(current)
+    return interrupted(current, HostTurnFailureCause.HOST_STOP)
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,7 +200,9 @@ class HostTurnExecutor:
                     raise
                 if not (execution.shutdown_cancelling or execution.cancelling):
                     raise
-                terminal, isolated = await self._stopped(agent, running)
+                terminal, isolated = await self._stopped(
+                    agent, running, shutdown=execution.shutdown_cancelling
+                )
             finally:
                 del self._executions[agent]
                 if self.on_turn_finished is not None:
@@ -241,7 +244,7 @@ class HostTurnExecutor:
             return interrupted(running), False
         except HostTurnOutcomeUnknownError as error:
             logger.warning("Turn {} outcome is unknown: {}", running.inbox_operation_id, error)
-            return await self._recover_unknown(agent, running, turn_input)
+            return await self._recover_unknown(agent, running, turn_input, error.cause)
         except HostTurnContractError as error:
             # The provider ended the turn and only our reading of it failed: its writer is done.
             return unreadable(agent, running, str(error)), False
@@ -261,9 +264,10 @@ class HostTurnExecutor:
             logger.opt(exception=True).warning("Agent {} writer isolation failed", agent)
             return False
 
-    async def _stopped(self, agent: UUID, running: HostTurnRecord) -> _Terminal:
+    async def _stopped(self, agent: UUID, running: HostTurnRecord, *, shutdown: bool) -> _Terminal:
+        """A cancelled turn: a host stop when the host is shutting down, else an operator stop."""
         if await self._isolate(agent):
-            return interrupted(running), True
+            return interrupted(running, HostTurnFailureCause.HOST_STOP if shutdown else None), True
         return quarantine(agent, running, "provider writer isolation unconfirmed"), False
 
     def _prove(
@@ -276,14 +280,18 @@ class HostTurnExecutor:
             return None
 
     async def _recover_unknown(
-        self, agent: UUID, running: HostTurnRecord, turn_input: HostTurnInput
+        self,
+        agent: UUID,
+        running: HostTurnRecord,
+        turn_input: HostTurnInput,
+        cause: HostTurnFailureCause | None,
     ) -> _Terminal:
         if not await self._isolate(agent):
             return quarantine(agent, running, "provider writer isolation unconfirmed"), False
         key, prove = running.inbox_operation_id, self.prove_completion
         proven = await asyncio.to_thread(self._prove, agent, turn_input.previous, key, prove)
         if proven is None:
-            return interrupted(running), True
+            return interrupted(running, cause), True
         if turn_input.steering is not None and proven.input_keys:
             turn_input.steering.results.update(reconciled_outcomes(proven, proven.input_keys))
         return replace(running, status=HostTurnStatus.COMPLETED, result=proven), True

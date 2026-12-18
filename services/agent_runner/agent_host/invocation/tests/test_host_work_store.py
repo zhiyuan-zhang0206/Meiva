@@ -24,6 +24,8 @@ from services.agent_runner.agent_host.invocation.host_turn_facts import (
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     accept_steered_turn,
     ensure_turn_schema,
+    finish_steered_group,
+    read_turn,
     read_work_steps,
     reserve_steered_turn,
     set_running,
@@ -33,8 +35,10 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
+    HostTurnFailureCause,
     HostTurnStatus,
 )
+from services.agent_runner.agent_host.invocation.settlement.recovery import interrupted
 
 _NOW = datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
 
@@ -200,3 +204,23 @@ def test_a_timing_table_from_before_output_times_gains_them_and_old_rows_read_un
             "SELECT inbox_id, first_output_at, last_output_at FROM host_turn_timing ORDER BY 1"
         ).fetchall()
     assert rows == [(1, None, None), (2, _NOW.isoformat(), later.isoformat())]
+
+
+def test_a_steered_input_interrupted_with_its_foreground_keeps_the_same_cause(
+    tmp_path: Path,
+) -> None:
+    agent = UUID("0190a000-0000-7000-8000-000000000002")
+    operator = OriginPrincipal("agent:0190a000-0000-7000-8000-000000000001")
+    with closing(sqlite3.connect(tmp_path / "steered.db")) as conn:
+        with conn:
+            _, id75, id76, id77 = _seed_steered_and_interrupted_turns(conn, agent, operator)
+            root = read_turn(conn, id75)
+            assert root is not None
+            settled = finish_steered_group(
+                conn, root, interrupted(root, HostTurnFailureCause.HOST_STOP), settle_turn
+            )
+        causes = [read_turn(conn, inbox) for inbox in (id75, id76, id77)]
+    assert settled.failure_cause is HostTurnFailureCause.HOST_STOP
+    assert [(turn.failure_reason, turn.failure_cause) for turn in causes if turn] == [
+        (HostTurnFailure.INTERRUPTED, HostTurnFailureCause.HOST_STOP)
+    ] * 3

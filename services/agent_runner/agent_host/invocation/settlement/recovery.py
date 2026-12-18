@@ -53,7 +53,9 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
+    HostTurnFailureCause,
     HostTurnInput,
+    HostTurnNotSubmittedError,
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
@@ -70,7 +72,7 @@ MAX_RESTART_NOTES_IN_A_ROW = 3
 _METADATA = TypeAdapter(dict[str, object])
 
 
-def not_submitted(running: HostTurnRecord, error: Exception) -> HostTurnRecord:
+def not_submitted(running: HostTurnRecord, error: HostTurnNotSubmittedError) -> HostTurnRecord:
     """The terminal for a refusal before submit; the refusal's message is the operator's detail."""
     logger.warning("Turn {} was not submitted: {}", running.inbox_operation_id, error)
     return replace(
@@ -78,13 +80,22 @@ def not_submitted(running: HostTurnRecord, error: Exception) -> HostTurnRecord:
         status=HostTurnStatus.FAILED,
         failure_reason=HostTurnFailure.NOT_SUBMITTED,
         failure_detail=str(error) or None,
+        failure_cause=error.cause,
     )
 
 
-def interrupted(running: HostTurnRecord) -> HostTurnRecord:
-    """The Path A and Path B terminal for a turn whose writer is isolated and has no result."""
+def interrupted(
+    running: HostTurnRecord, cause: HostTurnFailureCause | None = None
+) -> HostTurnRecord:
+    """The Path A and Path B terminal for a turn whose writer is isolated and has no result.
+
+    `cause` is what the host saw end it: a recognised provider error, or its own stop.
+    """
     return replace(
-        running, status=HostTurnStatus.FAILED, failure_reason=HostTurnFailure.INTERRUPTED
+        running,
+        status=HostTurnStatus.FAILED,
+        failure_reason=HostTurnFailure.INTERRUPTED,
+        failure_cause=cause,
     )
 
 

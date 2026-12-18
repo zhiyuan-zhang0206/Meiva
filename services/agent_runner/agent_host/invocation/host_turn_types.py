@@ -3,7 +3,6 @@ from __future__ import annotations
 from asyncio import Event
 from collections.abc import Callable
 from dataclasses import dataclass
-from enum import StrEnum
 from hashlib import sha256
 from operator import not_
 from pathlib import Path
@@ -15,6 +14,7 @@ from base.agents.history.runtime_locators import RecordHarness
 from base.agents.inbox.host_write import DeliveryReceipt
 from base.agents.inbox.sqlite_store import HostInboundFact
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.status import HostTurnFailure, HostTurnFailureCause, HostTurnStatus
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust
 
@@ -23,21 +23,17 @@ type HostProviderStatus = Literal["refused", "permission_denied", "limit_reached
 type HostScopeCheck = Callable[[ClusterTrust, AuthorityState], None]
 
 
-class HostTurnStatus(StrEnum):
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    RECONCILIATION_REQUIRED = "reconciliation_required"
+class _ProviderTurnError(RuntimeError):
+    """A provider outcome that carries the provider error its adapter recognised, if any."""
+
+    def __init__(self, detail: str, *, cause: HostTurnFailureCause | None = None) -> None:
+        super().__init__(detail)
+        if cause is HostTurnFailureCause.HOST_STOP:
+            raise ValueError("a provider outcome cannot carry a host stop")
+        self.cause = cause
 
 
-class HostTurnFailure(StrEnum):
-    NOT_SUBMITTED = "not_submitted"
-    INTERRUPTED = "interrupted"
-    EXECUTION_UNCERTAIN = "execution_uncertain"
-    DAEMON_RESTART = "daemon_restart"
-
-
-class HostTurnNotSubmittedError(RuntimeError): ...
+class HostTurnNotSubmittedError(_ProviderTurnError): ...
 
 
 # meiva:note
@@ -48,7 +44,7 @@ class HostTurnNotSubmittedError(RuntimeError): ...
 # own parser or contract rejecting a provider outcome raises `HostTurnContractError` (or any other
 # unexpected error), which quarantines the turn.
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
-class HostTurnOutcomeUnknownError(RuntimeError): ...
+class HostTurnOutcomeUnknownError(_ProviderTurnError): ...
 
 
 class HostTurnContractError(RuntimeError): ...
@@ -140,6 +136,7 @@ class HostTurnRecord:
     failure_reason: HostTurnFailure | None = None
     cancel_requested: bool = False
     failure_detail: str | None = None
+    failure_cause: HostTurnFailureCause | None = None
 
     def matches(self, receipt: DeliveryReceipt) -> bool:
         return (self.inbox_id, self.inbox_operation_id, self.receipt_digest) == (

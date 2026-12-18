@@ -189,6 +189,32 @@ covers it). `cancel` takes no generation either and refuses (`409`, "turn belong
 a superseded placement") a turn that is not the current placement's; an open Chat
 view still pins the generation it shows.
 
+### Failure cause and class
+
+A turn that does not complete keeps what the host saw end it, in
+`host_turn_failure_causes` beside the turn (it never widens `failure_reason`),
+written in the transaction that settles the turn:
+
+- `auth` or `quota`: the harness adapter (`host_outcome` in
+  `invocation/provider/foreground.py`) recognised a provider error with the
+  harness fault recognisers in `base/lm/harness/faults.py`, which read only the
+  provider's declared fields (HTTP status, error code, error list, stop reason;
+  never the reply). Claude Code's expired OAuth login (`authentication_failed`,
+  "login reached its time limit") is `auth`; HTTP 429, a quota error code or a
+  declared "quota reached" is `quota`.
+- `host_stop`: a shutdown cancelled the turn, or a restart found it running.
+  Steered inputs interrupted with their foreground keep the foreground's cause.
+
+The failure class is derived at read time and never stored:
+`turn_failure_class` (`base/api_contracts/status.py`) maps status, reason,
+cause and whether a cancel was requested (for a steered input, for its
+foreground) to `auth`, `quota`, `not_submitted`, `uncertain`, `host_stop`
+(including `daemon_restart`), `interrupted` (an operator or agent stop) or
+`unattributed` (an interrupted turn with no recorded cause: a provider that
+ended without a result, an outcome the host could not read, an operator settle
+of a parked turn, or a turn settled before causes were recorded). An unknown
+stored value raises.
+
 ### Per-Agent runtime policy
 
 The host.db registry entry (`AgentConfig`) is an Agent's only settings source:

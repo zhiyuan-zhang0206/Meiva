@@ -6,6 +6,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
+from base.api_contracts.status import HostTurnFailureCause
 from base.lm.harness import (
     BridgeEvent,
     HarnessInput,
@@ -25,7 +26,7 @@ from base.lm.harness.antigravity import AgySession
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.transcript.output_evidence import ClaudeRecordFloor
 from base.lm.harness.codex.session import CodexSession
-from base.lm.harness.faults import session_recycle_reason
+from base.lm.harness.faults import fault_is_quota_exhaustion, session_recycle_reason
 
 from .agy_record import AgyTerminalReason
 from .codex_record import CodexRecordFloor
@@ -53,6 +54,9 @@ class HostHarnessOutcome:
     following: tuple[HostHarnessOutcome, ...] = ()
     # The Claude CLI joined the input to a turn of its own; `record_floor` is that turn's floor.
     absorbed: bool = False
+    # The provider error the turn's own result names (`_error_cause`), for a turn that
+    # did not complete.
+    error_cause: HostTurnFailureCause | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,10 +261,12 @@ class ObservedHostTurn:
 def host_outcome(
     terminal: TurnCompleted, expected: str, observed: ObservedHostTurn, *, agy: bool
 ) -> HostHarnessOutcome:
+    cause = _error_cause(terminal)
     if agy:
         reason = _agy_stop_reason(terminal)
         if reason is None:
-            return HostHarnessOutcome("unknown", expected, "Antigravity stop is unconfirmed")
+            detail = "Antigravity stop is unconfirmed"
+            return HostHarnessOutcome("unknown", expected, detail, error_cause=cause)
         if terminal.record_projection is None:
             return HostHarnessOutcome("unsealed_stop", expected)
         return HostHarnessOutcome(
@@ -273,10 +279,28 @@ def host_outcome(
         and not terminal.steps
         and session_recycle_reason(terminal) is not None
     ):
-        return HostHarnessOutcome("auth_failed", expected, "provider authentication failed")
+        detail = "provider authentication failed"
+        return HostHarnessOutcome("auth_failed", expected, detail, error_cause=cause)
     if terminal.is_error or terminal.interrupted:
-        return HostHarnessOutcome("unknown", expected, "provider reported an unsuccessful turn")
+        detail = "provider reported an unsuccessful turn"
+        return HostHarnessOutcome("unknown", expected, detail, error_cause=cause)
     return HostHarnessOutcome("completed", expected, provider_turn_id=observed.provider_turn_id)
+
+
+# meiva:note
+# The provider error a failed turn names, for the turn journal's failure cause: `auth` for a
+# rejected login and `quota` for an exhausted quota or rate limit, by the harness fault
+# recognisers, which read only the fields the provider declares about the failure (its HTTP
+# status, error code, error list and stop reason), never the reply. A failed turn they do not
+# recognise, and a turn that was interrupted or did not fail, has no cause.
+def _error_cause(terminal: TurnCompleted) -> HostTurnFailureCause | None:
+    if not terminal.is_error or terminal.interrupted:
+        return None
+    if session_recycle_reason(terminal) is not None:
+        return HostTurnFailureCause.AUTH
+    if fault_is_quota_exhaustion(outcome=terminal):
+        return HostTurnFailureCause.QUOTA
+    return None
 
 
 def _agy_stop_reason(terminal: TurnCompleted) -> AgyTerminalReason | None:

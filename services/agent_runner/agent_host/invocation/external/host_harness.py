@@ -111,7 +111,8 @@ def _require_completed(result: HostHarnessOutcome, resume: str | None) -> None:
     if result.status == "auth_failed":
         logger.warning("Provider authentication failed; the turn failed as not submitted")
     if result.status in ("not_submitted", "auth_failed"):
-        raise HostTurnNotSubmittedError(result.detail or "Provider startup failed")
+        detail = result.detail or "Provider startup failed"
+        raise HostTurnNotSubmittedError(detail, cause=result.error_cause)
     if result.status == "interrupted":
         raise HostTurnInterruptedError(result.detail or "The provider ended the turn on request")
     if result.status == "unsealed_stop":
@@ -120,7 +121,8 @@ def _require_completed(result: HostHarnessOutcome, resume: str | None) -> None:
             raise HostAgyStopWithoutProjectionError(detail)
         raise HostTurnOutcomeUnknownError(detail)
     if result.status != "completed":
-        raise HostTurnOutcomeUnknownError(result.detail or "Provider outcome is unknown")
+        detail = result.detail or "Provider outcome is unknown"
+        raise HostTurnOutcomeUnknownError(detail, cause=result.error_cause)
     if result.session_id is None:
         raise HostTurnContractError("Provider completed a turn without a session identity")
 

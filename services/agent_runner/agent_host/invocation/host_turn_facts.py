@@ -6,6 +6,9 @@
   closed vocabulary the journal's CHECK constraint and the web view branch on. The detail is free
   text that says what to fix (for example which model credential is missing), so it never widens
   that vocabulary.
+- What the host saw end a turn that did not complete (`host_turn_failure_causes`): a provider
+  error its adapter recognised, or its own stop. The failure class is derived from it and the
+  journal at read time (`turn_failure_class`), never stored.
 """
 
 import json
@@ -16,7 +19,10 @@ from sqlite3 import Connection
 
 from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
-from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnRecord
+from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HostTurnFailureCause,
+    HostTurnRecord,
+)
 
 _TIMING_SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_turn_timing (
@@ -152,30 +158,55 @@ CREATE TABLE IF NOT EXISTS host_turn_failure_details (
 """
 
 
-def record_failure_detail(conn: Connection, record: HostTurnRecord) -> None:
-    if record.failure_detail is None:
-        return
-    _ = conn.execute(_FAILURE_DETAIL_SCHEMA)
-    _ = conn.execute(
-        "INSERT INTO host_turn_failure_details (inbox_id, detail) VALUES (?, ?) "
-        "ON CONFLICT(inbox_id) DO UPDATE SET detail = excluded.detail",
-        (record.inbox_id, record.failure_detail),
-    )
+_FAILURE_CAUSE_SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS host_turn_failure_causes (
+    inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),
+    cause TEXT NOT NULL CHECK (cause IN ({", ".join(f"'{cause}'" for cause in HostTurnFailureCause)}))
+) STRICT
+"""
 
 
-def with_failure_detail(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:
-    if object_of(
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_turn_failure_details'"
-        ).fetchone
-    ) != (1,):
-        return record
-    match object_of(
-        conn.execute(
+def record_failure_facts(conn: Connection, record: HostTurnRecord) -> None:
+    """Keep a settling turn's failure detail and cause, each in its own table, when it has one."""
+    if record.failure_detail is not None:
+        _ = conn.execute(_FAILURE_DETAIL_SCHEMA)
+        _ = conn.execute(
+            "INSERT INTO host_turn_failure_details (inbox_id, detail) VALUES (?, ?) "
+            "ON CONFLICT(inbox_id) DO UPDATE SET detail = excluded.detail",
+            (record.inbox_id, record.failure_detail),
+        )
+    if record.failure_cause is not None:
+        _ = conn.execute(_FAILURE_CAUSE_SCHEMA)
+        _ = conn.execute(
+            "INSERT INTO host_turn_failure_causes (inbox_id, cause) VALUES (?, ?) "
+            "ON CONFLICT(inbox_id) DO UPDATE SET cause = excluded.cause",
+            (record.inbox_id, record.failure_cause),
+        )
+
+
+def with_failure_facts(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:
+    """The record with the failure detail and cause its settlement kept, or None for each."""
+    detail = cause = None
+    if _table_exists(conn, "host_turn_failure_details"):
+        found = conn.execute(
             "SELECT detail FROM host_turn_failure_details WHERE inbox_id = ?", (record.inbox_id,)
-        ).fetchone
-    ):
-        case (str() as detail,):
-            return replace(record, failure_detail=detail)
-        case _:
-            return replace(record, failure_detail=None)
+        )
+        match object_of(found.fetchone):
+            case (str() as stored,):
+                detail = stored
+            case None:
+                pass
+            case _:
+                raise ValueError("malformed host turn failure detail")
+    if _table_exists(conn, "host_turn_failure_causes"):
+        found = conn.execute(
+            "SELECT cause FROM host_turn_failure_causes WHERE inbox_id = ?", (record.inbox_id,)
+        )
+        match object_of(found.fetchone):
+            case (str() as stored,):
+                cause = HostTurnFailureCause(stored)
+            case None:
+                pass
+            case _:
+                raise ValueError("malformed host turn failure cause")
+    return replace(record, failure_detail=detail, failure_cause=cause)

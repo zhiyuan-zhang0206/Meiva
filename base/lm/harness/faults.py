@@ -190,7 +190,7 @@ def _is_quota_error_text(text: str) -> bool:
 
 
 def _declared_error_candidates(
-    outcome: HarnessTurn | None, fallback_text: str | None
+    outcome: HarnessTurn | TurnCompleted | None, fallback_text: str | None
 ) -> tuple[int | None, str | None, list[str]]:
     if outcome is None:
         return None, None, [fallback_text] if fallback_text else []
@@ -205,7 +205,7 @@ def _declared_error_candidates(
 # read from them: the agent stops and waits for a new message, whenever the quota returns.
 def fault_is_quota_exhaustion(
     *,
-    outcome: HarnessTurn | None = None,
+    outcome: HarnessTurn | TurnCompleted | None = None,
     fallback_text: str | None = None,
 ) -> bool:
     api_error_status, error_code, candidates = _declared_error_candidates(outcome, fallback_text)

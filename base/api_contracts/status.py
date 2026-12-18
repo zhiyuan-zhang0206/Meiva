@@ -10,6 +10,7 @@ ServiceItem, ...) stay in `gateway.cluster.schemas`.
 """
 
 from datetime import datetime
+from enum import StrEnum
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -188,6 +189,93 @@ type HostUsageWindow = Literal[0, 1, 6, 24, 72, 168, 720]
 class HostUsageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     hours: HostUsageWindow
+
+
+class HostTurnStatus(StrEnum):
+    """Where a host turn's journal row (`host_turns.status`) stands."""
+
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    RECONCILIATION_REQUIRED = "reconciliation_required"
+
+
+class HostTurnFailure(StrEnum):
+    """Why a turn did not complete (`host_turns.failure_reason`); the journal CHECKs this set."""
+
+    NOT_SUBMITTED = "not_submitted"
+    INTERRUPTED = "interrupted"
+    EXECUTION_UNCERTAIN = "execution_uncertain"
+    DAEMON_RESTART = "daemon_restart"
+
+
+class HostTurnFailureCause(StrEnum):
+    """What the host saw end a turn that did not complete, kept beside the turn when it settles.
+
+    `auth` and `quota` are a provider error a harness adapter recognised from the provider's own
+    structured error (its HTTP status or error code), never from reply text. `host_stop` is the
+    host stopping the turn: a shutdown cancelled it, or a restart found it still running.
+    """
+
+    AUTH = "auth"
+    QUOTA = "quota"
+    HOST_STOP = "host_stop"
+
+
+class HostTurnFailureClass(StrEnum):
+    """The class of a turn that did not complete, derived at read time (`turn_failure_class`)."""
+
+    AUTH = "auth"
+    QUOTA = "quota"
+    HOST_STOP = "host_stop"
+    INTERRUPTED = "interrupted"
+    UNCERTAIN = "uncertain"
+    NOT_SUBMITTED = "not_submitted"
+    # An interrupted turn with no recorded cause: the provider ended without a result (a crash,
+    # a transport failure, an outcome the host could not read), an operator settled a parked turn,
+    # or the turn settled before causes were recorded.
+    UNATTRIBUTED = "unattributed"
+
+
+# meiva:note
+# One derivation for every reader (the outcome SLIs, the health endpoint): the class is never
+# stored, only the facts it comes from. A recognised provider error wins, because it says why the
+# provider stopped; then the journal's own reason; an interrupted turn is an operator's or agent's
+# interrupt when a cancel was requested for it (for a steered input, for its foreground), a host
+# stop when the host recorded one, and unattributed otherwise. A stored value outside its
+# vocabulary, or a combination the journal cannot hold, raises.
+def turn_failure_class(
+    status: str, reason: str | None, cause: str | None, *, cancel_requested: bool
+) -> HostTurnFailureClass:
+    """The failure class of a settled turn that did not complete, from its stored facts."""
+    settled = HostTurnStatus(status)
+    failure = None if reason is None else HostTurnFailure(reason)
+    recorded = None if cause is None else HostTurnFailureCause(cause)
+    if settled in (HostTurnStatus.RUNNING, HostTurnStatus.COMPLETED) or failure is None:
+        raise ValueError(f"a {settled} turn has no failure class")
+    if recorded is HostTurnFailureCause.AUTH:
+        return HostTurnFailureClass.AUTH
+    if recorded is HostTurnFailureCause.QUOTA:
+        return HostTurnFailureClass.QUOTA
+    match settled, failure:
+        case HostTurnStatus.FAILED, HostTurnFailure.NOT_SUBMITTED if recorded is None:
+            return HostTurnFailureClass.NOT_SUBMITTED
+        case HostTurnStatus.FAILED, HostTurnFailure.INTERRUPTED if cancel_requested:
+            return HostTurnFailureClass.INTERRUPTED
+        case HostTurnStatus.FAILED, HostTurnFailure.INTERRUPTED if recorded is not None:
+            return HostTurnFailureClass.HOST_STOP
+        case HostTurnStatus.FAILED, HostTurnFailure.INTERRUPTED:
+            return HostTurnFailureClass.UNATTRIBUTED
+        case HostTurnStatus.RECONCILIATION_REQUIRED, HostTurnFailure.EXECUTION_UNCERTAIN if (
+            recorded is None
+        ):
+            return HostTurnFailureClass.UNCERTAIN
+        case HostTurnStatus.RECONCILIATION_REQUIRED, HostTurnFailure.DAEMON_RESTART if (
+            recorded is None
+        ):
+            return HostTurnFailureClass.HOST_STOP
+        case _:
+            raise ValueError(f"a {settled} turn cannot fail as {failure} with cause {recorded}")
 
 
 class HostTurnActivity(BaseModel):

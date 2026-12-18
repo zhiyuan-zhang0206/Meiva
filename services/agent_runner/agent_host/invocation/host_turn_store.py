@@ -11,9 +11,9 @@ from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     read_turn_timings,
-    record_failure_detail,
+    record_failure_facts,
     record_turn_output,
-    with_failure_detail,
+    with_failure_facts,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     LEGACY_HARNESS_TURN_KIND,
@@ -301,7 +301,7 @@ def record_cancel_request(conn: Connection, record: HostTurnRecord) -> HostTurnR
 
 
 def _with_cancel_request(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:
-    record = with_failure_detail(conn, record)
+    record = with_failure_facts(conn, record)
     if not _table_exists(conn, "host_turn_cancel_requests"):
         return record
     found = object_of(
@@ -439,7 +439,7 @@ def settle_turn(
     )
     if cursor.rowcount != 1:
         raise RuntimeError("host turn claim no longer matches the journal")
-    record_failure_detail(conn, terminal)
+    record_failure_facts(conn, terminal)
     return _with_cancel_request(conn, terminal)
 
 
@@ -577,6 +577,8 @@ def finish_steered_group(
                 settle_unconfirmed_interrupted=settle_unconfirmed_interrupted,
             )
             record = _steered_outcome(child, verified.get(child.inbox_operation_id), failure)
+            if record.failure_reason is HostTurnFailure.INTERRUPTED:
+                record = replace(record, failure_cause=settled.failure_cause)
             _ = finish(conn, child, record)
     return settled
 
