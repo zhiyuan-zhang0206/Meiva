@@ -338,7 +338,7 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
         assert ready.event == "keepalive"
         async with asyncio.TaskGroup() as tasks:
             task = tasks.create_task(restarted.run(read_status=_running))
-            await asyncio.wait_for(home.status_reported.wait(), 5)
+            _ = await asyncio.wait_for(home.status_reported.wait(), 5)
             assert home.status == "running"
             _ = task.cancel()
 

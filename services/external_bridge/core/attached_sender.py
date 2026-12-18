@@ -152,6 +152,19 @@ class AttachedSender:
                 _log.debug("Attached status report failed (%s)", type(error).__name__)
             await asyncio.sleep(2)
 
+    async def _serve_inbox(self, agent: str) -> None:
+        while True:
+            try:
+                await self.sweep()
+                async with aclosing(self._watch(agent)) as hints:
+                    async for _ in hints:
+                        await self.sweep()
+            except (AgyPreSubmitError, httpx.TransportError, TimeoutError):
+                # The slot survives lost ACKs and possible app writes.
+                await asyncio.sleep(1)
+            else:
+                await asyncio.sleep(1)
+
     async def run(self, *, read_status: ReadStatus) -> None:
         agent = self.mcp.agent_uuid
         if not agent:
@@ -160,14 +173,4 @@ class AttachedSender:
         with _exclusive(self.lock_path):
             async with asyncio.TaskGroup() as tasks:
                 _ = tasks.create_task(self._report_status(read_status))
-                while True:
-                    try:
-                        await self.sweep()
-                        async with aclosing(self._watch(agent)) as hints:
-                            async for _ in hints:
-                                await self.sweep()
-                    except (AgyPreSubmitError, httpx.TransportError, TimeoutError):
-                        # The slot survives lost ACKs and possible app writes.
-                        await asyncio.sleep(1)
-                    else:
-                        await asyncio.sleep(1)
+                await self._serve_inbox(agent)
