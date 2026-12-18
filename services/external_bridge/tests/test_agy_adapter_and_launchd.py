@@ -168,7 +168,7 @@ def test_registry_adapter_lookup_and_paths(tmp_path: Path) -> None:
     )
 
 
-_IDLE_TRAJECTORY = {
+_IDLE_TRAJECTORY: dict[str, object] = {
     "status": "CASCADE_RUN_STATUS_IDLE",
     "numTotalSteps": 1,
     "trajectory": {"steps": []},
