@@ -84,14 +84,6 @@ function subscribeTick(wallNow: () => number, listener: (now: number) => void): 
   };
 }
 
-// meiva:note
-// Number of live clocks currently subscribed to the shared tickers.
-export function liveClockSubscriberCount(): number {
-  let count = 0;
-  for (const ticker of tickers.values()) count += ticker.listeners.size;
-  return count;
-}
-
 // Whether the agent is busy. TimelineView provides it; a clock outside a busy
 // agent never ticks, so a block whose live stamp outlived a missed turn-end
 // event freezes instead of re-rendering 10x/s on an idle page. The default

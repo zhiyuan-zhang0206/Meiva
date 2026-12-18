@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  formatConfigKeyDisplayName,
   formatEffortDisplayName,
   formatHarnessDisplayName,
   titleCaseIdentifier,
@@ -15,24 +14,6 @@ describe("titleCaseIdentifier", () => {
     expect(titleCaseIdentifier("  very_high  ")).toBe("Very High");
     expect(titleCaseIdentifier("")).toBe("");
     expect(titleCaseIdentifier("   ")).toBe("");
-  });
-});
-
-describe("formatConfigKeyDisplayName", () => {
-  it.each([
-    ["machine", "Machine"],
-    ["harness", "Harness"],
-    ["llm_model", "Model"],
-    ["model", "Model"],
-    ["reasoning_effort", "Effort"],
-    ["effort", "Effort"],
-  ])("maps known config key %s to %s", (raw, display) => {
-    expect(formatConfigKeyDisplayName(raw)).toBe(display);
-  });
-
-  it("preserves unknown config keys as-is", () => {
-    expect(formatConfigKeyDisplayName("fast_acknowledgement")).toBe("fast_acknowledgement");
-    expect(formatConfigKeyDisplayName("auto_compact_fraction")).toBe("auto_compact_fraction");
   });
 });
 

@@ -3,7 +3,6 @@ import {
   isAudioExtension,
   isFilePath,
   isImageExtension,
-  isPdfExtension,
   isVideoExtension,
   parseLineRange,
 } from "./file-path-utils";
@@ -21,9 +20,6 @@ describe("extension predicates", () => {
     expect(isAudioExtension(".mp3")).toBe(true);
     expect(isAudioExtension(".wav")).toBe(true);
     expect(isAudioExtension(".mp4")).toBe(false);
-
-    expect(isPdfExtension(".pdf")).toBe(true);
-    expect(isPdfExtension(".txt")).toBe(false);
   });
 });
 

@@ -49,10 +49,6 @@ export {
 // first content row slides under the bar (the same class of layout
 // class).
 export const BAR_CLEAR_TOP_PADDING_CLASS = "pt-[52px]";
-// meiva:note
-// Top offset that places floating banners (such as ConnectionNotice) immediately
-// below the floating HeaderBar (top-0 h-11 = 44px + 8px clearance = 52px).
-export const BAR_CLEAR_TOP_OFFSET_CLASS = "top-[52px]";
 
 // meiva:note
 // Sticky top offset and ceiling mask for expanded secondary CardHeaders inside

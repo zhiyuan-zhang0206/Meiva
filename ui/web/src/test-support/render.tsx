@@ -7,8 +7,6 @@
 // meiva:link ui/web/src/docs/frontend-state/browser-port.md
 import {
   render as rtlRender,
-  renderHook as rtlRenderHook,
-  type RenderHookOptions,
   type RenderOptions,
   type RenderResult,
 } from "@testing-library/react";
@@ -44,19 +42,6 @@ export function renderWithBrowser(
   { browser = fakeBrowser(), wrapper, ...options }: BrowserRenderOptions = {},
 ) {
   const result = rtlRender(ui, { ...options, wrapper: wrap(browser, wrapper) });
-  return { ...result, browser };
-}
-
-export interface BrowserHookOptions<T> extends Omit<RenderHookOptions<T>, "wrapper"> {
-  browser?: FakeBrowser;
-  wrapper?: Wrapper;
-}
-
-export function renderHookWithBrowser<T>(
-  hook: () => T,
-  { browser = fakeBrowser(), wrapper, ...options }: BrowserHookOptions<T> = {},
-) {
-  const result = rtlRenderHook(hook, { ...options, wrapper: wrap(browser, wrapper) });
   return { ...result, browser };
 }
 

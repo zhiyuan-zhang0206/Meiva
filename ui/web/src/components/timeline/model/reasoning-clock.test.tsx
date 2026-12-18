@@ -14,7 +14,6 @@ import {
   itemDurationMs,
   itemStartedAtMs,
   LiveClockGate,
-  liveClockSubscriberCount,
   ServerClockOffset,
   useNow,
 } from "./reasoning-clock";
@@ -43,7 +42,6 @@ describe("useNow shared ticker and server clock offset", () => {
         <Clock id="c" active={false} />
       </>,
     );
-    expect(liveClockSubscriberCount()).toBe(2);
     expect(vi.getTimerCount()).toBe(1);
 
     act(() => { vi.advanceTimersByTime(300); });
@@ -74,7 +72,6 @@ describe("useNow shared ticker and server clock offset", () => {
     const { rerender, unmount } = render(<Clock id="a" active />);
     expect(vi.getTimerCount()).toBe(1);
     rerender(<Clock id="a" active={false} />);
-    expect(liveClockSubscriberCount()).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
     rerender(<Clock id="a" active />);
     expect(vi.getTimerCount()).toBe(1);

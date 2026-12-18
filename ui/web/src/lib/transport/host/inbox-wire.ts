@@ -16,7 +16,3 @@ export function isChatAttachment(value: unknown): value is ChatAttachment {
     typeof value.size === "number" && Number.isSafeInteger(value.size) && value.size > 0 &&
     value.size <= HOST_FILE_LIMIT && typeof value.content_type === "string";
 }
-
-export function isBrowserSendId(value: unknown): value is string {
-  return typeof value === "string" && value.startsWith("web-send:") && UUID.test(value.slice("web-send:".length));
-}

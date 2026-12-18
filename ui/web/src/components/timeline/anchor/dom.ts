@@ -30,10 +30,6 @@ export function sameRow(a: RowRef, b: RowRef): boolean {
   return a.itemId === b.itemId && a.rank === b.rank && Boolean(a.turn) === Boolean(b.turn);
 }
 
-export function scrollViewportOf(wrapper: HTMLElement | null): HTMLElement | null {
-  return wrapper?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]') ?? null;
-}
-
 export interface ResolvedRow {
   node: HTMLElement;
   // meiva:note
