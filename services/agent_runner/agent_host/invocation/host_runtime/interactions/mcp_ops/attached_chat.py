@@ -162,14 +162,13 @@ def _publications(conn: Connection, before: int, limit: int) -> list[Group]:
     return output
 
 
-def _native_group(binding: ClientBinding, before: int, *, current: bool) -> Group:
+def _native_group(binding: ClientBinding, before: int) -> Group:
     window = read_window(
         record_file("antigravity", binding.record_path),
         harness="antigravity",
         limit=1,
         before=before,
         native_session=True,
-        live_boundary=current,
         policy=_POLICY,
         render_tool=format_tool_use,
         load_sent=lambda _date, _wanted: {},
@@ -183,7 +182,6 @@ def _native_group(binding: ClientBinding, before: int, *, current: bool) -> Grou
     idx = opening.offset + 1
     started = next((_stamp(part.at) for part in parts if part.at), None)
     ended = next((_stamp(part.at) for part in reversed(parts) if part.at), None)
-    active = any(part.item.activity_pending for part in parts)
     entry: dict[str, object] = {
         "inbox_id": idx,
         "inbox_id_decimal": str(idx),
@@ -191,9 +189,9 @@ def _native_group(binding: ClientBinding, before: int, *, current: bool) -> Grou
         "entry_kind": "display_to_user",
         "input": "",
         "reply": None,
-        "status": "running" if active else "completed",
+        "status": "completed",
         "started_at": None if started is None else started.isoformat(),
-        "ended_at": None if active or ended is None else ended.isoformat(),
+        "ended_at": None if ended is None else ended.isoformat(),
         "native_items": tuple(
             part.item.model_copy(update={"user_facing": False}).model_dump(mode="json")
             for part in parts
@@ -258,7 +256,6 @@ def _page(
     *,
     limit: int,
     operator: str,
-    current: bool,
 ) -> dict[str, object]:
     inbox = _inbox_page(conn, agent, position.inbox, limit, operator)
     publications = iter(_publications(conn, position.publication, limit + 1))
@@ -268,7 +265,7 @@ def _page(
     native = position.native
     for _ in range(limit):
         if native and binding is not None and "native" not in heads:
-            heads["native"] = _native_group(binding, native, current=current)
+            heads["native"] = _native_group(binding, native)
         if not heads:
             break
         source = _choose(heads)
@@ -330,7 +327,6 @@ async def attached_chat_page(
                 position,
                 limit=limit,
                 operator=operator,
-                current=after is None,
             )
 
             return page, binding.binding_id if binding is not None else None

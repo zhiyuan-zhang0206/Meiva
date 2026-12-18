@@ -320,11 +320,13 @@ export function useLiveConversation(
     [items, drafts, activeInbox, active?.work_items],
   );
 
+  const runStatus = scopedData?.pages[0]?.attached_run_status;
+  const attachedRunning = runStatus === "running";
   return {
     items: resumedItems,
     suggestions,
-    hasActiveWork: timeline.data?.pages[0]?.attached_run_status === "running" ||
-      (active !== null && active.reply === null),
+    hasActiveWork: runStatus === undefined ? active !== null && active.reply === null : attachedRunning,
+    attachedRunning,
     activeTurnStartedAt: active?.started_at ?? null,
     serverClockOffsetMs: scopedData?.pages[0]?.serverClockOffsetMs,
     pendingMessages,
