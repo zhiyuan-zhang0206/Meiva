@@ -28,6 +28,13 @@ Client side, in this package:
 - `paths.py` — the socket (`run/pty-sessions.sock`, or a fixed
   `/tmp/meiva-pty-<uid>/<digest>.sock` when the home is too long for `sun_path`),
   the instance lock, the ledger and the transcript locations.
+- `socket_dir.py` — the ownership check on the `/tmp` fallback: the service
+  creates the directory 0700 (or requires an existing one to be a real 0700
+  directory this uid owns) before binding, and every client requires the same of
+  the directory and a real socket this uid owns before dialing. A mismatch fails
+  with the path, the expected and actual owner/mode/type and the manual fix
+  (remove the path, or `chmod 700` a directory that is yours); nothing is
+  chmod-ed or rerouted automatically.
 - `closure.py` — the one closure, see below.
 - `process_groups.py` — bounded known-group signaling, see
   [session kill](../session-kill.md).

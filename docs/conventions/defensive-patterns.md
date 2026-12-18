@@ -189,6 +189,18 @@ agent-runner for the life of the cluster. It surfaced as a *materialization*
 warning naming an unreachable registry, on the one machine class the feature
 existed for.
 
+### A path in a shared directory is trusted only after checking whose it is
+
+A fixed name under a world-writable directory (`/tmp/meiva-pty-<uid>`) is a
+name anyone on the machine can create first. Checking it on one side is not
+enough: the side that only *connects* is the one an impostor answers. Both the
+creator and every consumer `lstat` the path and require the expected type (a
+real directory, a real socket, never a symlink), owner and mode, and refuse with
+the manual fix instead of repairing a path they did not just create or routing
+around it. Evidence: PR #10098 — the pty-sessions service checked its fallback
+socket directory, but clients dialed whatever socket they found there
+(`base/sessions/pty/socket_dir.py` now holds the one check both use).
+
 ## Tests and guards
 
 ### A dead dependency is a fact about the dependency, not about one seam
