@@ -1,4 +1,4 @@
-exports = ["unit_umask.py"]
+exports = ["child_creates_file.py", "unit_umask.py"]
 
 [uses]
-"test_masks.py" = ["unit_umask.py"]
+"test_masks.py" = ["child_creates_file.py", "child_reports_umask.py", "unit_umask.py"]

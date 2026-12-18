@@ -2,7 +2,7 @@ exports = ["__main__.py"]
 
 [uses]
 "__main__.py" = ["plan.py"]
-"tests" = ["plan.py"]
+"tests" = ["__init__.py", "__main__.py", "plan.py"]
 
 [purity]
 "__init__.py" = "strict"

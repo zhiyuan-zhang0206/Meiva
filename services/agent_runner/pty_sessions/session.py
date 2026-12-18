@@ -29,7 +29,7 @@ from base.log import logger
 from base.native_process.os_platform import is_macos
 from base.native_process.ownership import OwnedProcess, stable_create_time
 from base.native_process.process_control import ProcessControl
-from base.native_process.umask.masks import reset_agent_umask
+from base.native_process.umask.reset import reset_agent_umask
 from base.sessions import log_writer
 from base.sessions.pty import process_groups
 from base.sessions.pty.screen import PtyScreen

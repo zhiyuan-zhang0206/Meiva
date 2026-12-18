@@ -12,6 +12,14 @@ from base.lm.harness.session.acp.frames import session_update
 from base.lm.harness.session.acp.transport import AcpTransport
 from base.native_process.umask.tests.unit_umask import under_unit_umask
 
+_CREATES_FILE = (
+    Path(__file__).resolve().parents[5]
+    / "native_process"
+    / "umask"
+    / "tests"
+    / "child_creates_file.py"
+)
+
 
 async def test_load_response_separates_history_and_live_in_the_same_read(tmp_path: Path) -> None:
     marker = ("ACP_TEST_GENERATION", str(tmp_path))
@@ -64,9 +72,10 @@ async def test_the_agent_process_creates_files_with_the_usual_modes_under_a_unit
         harness="acp-test",
         executable_label="fixture",
     )
-    program = f"import sys; open({str(made)!r}, 'w').close(); sys.stdin.read()"
     with under_unit_umask():
-        await transport.start((sys.executable, "-c", program), secrets=(), on_stderr=print)
+        await transport.start(
+            (sys.executable, str(_CREATES_FILE), str(made), "--hold"), secrets=(), on_stderr=print
+        )
     try:
         async with asyncio.timeout(10):
             while not made.exists():

@@ -33,7 +33,7 @@ from base.native_process.reparent.plan import (
     parse_argv,
     redirect_plan,
 )
-from base.native_process.umask.masks import reset_agent_umask
+from base.native_process.umask.reset import reset_agent_umask
 
 
 # meiva:note

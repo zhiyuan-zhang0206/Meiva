@@ -1,7 +1,12 @@
-exports = ["masks.py", "tests"]
+exports = ["masks.py", "reset.py", "tests"]
 
 [uses]
+"reset.py" = ["masks.py"]
 "tests" = ["masks.py"]
+
+[roots]
+"reset.py" = { kinds = ["pid"], why = "the mask of the process that asks: a forked child sets its own umask before it execs the agent or terminal program, and a caller handing the call in would set another process's" }
 
 [purity]
 "__init__.py" = "strict"
+"masks.py" = "strict"

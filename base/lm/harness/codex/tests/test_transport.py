@@ -34,6 +34,13 @@ from base.telemetry.otlp.telemetry_otlp import OtlpBackend
 from base.telemetry.process_logging import add_event_sink, release_event_sink
 
 SERVER = Path(__file__).with_name("fake_stdio_server.py")
+_CREATES_FILE = (
+    Path(__file__).resolve().parents[4]
+    / "native_process"
+    / "umask"
+    / "tests"
+    / "child_creates_file.py"
+)
 
 
 def transport(
@@ -402,9 +409,8 @@ async def test_the_app_server_creates_files_with_the_usual_modes_under_a_unit_um
     tmp_path: Path,
 ) -> None:
     made = tmp_path / "made"
-    program = f"import sys; open({str(made)!r}, 'w').close(); sys.stdin.read()"
     server = StdioAppServer(
-        [sys.executable, "-c", program],
+        [sys.executable, str(_CREATES_FILE), str(made), "--hold"],
         cwd=tmp_path,
         environ={},
         request_timeout=5.0,
