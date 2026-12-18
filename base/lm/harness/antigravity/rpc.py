@@ -309,10 +309,6 @@ def _rpc_object(method: str, content: bytes) -> dict[str, object]:
     return parsed
 
 
-class _RpcConnectError(RuntimeError):
-    """The RPC did not establish a connection on which to submit the request."""
-
-
 async def _post_rpc_bytes(
     method: str,
     payload: Mapping[str, object],
@@ -335,8 +331,6 @@ async def _post_rpc_bytes(
                 response = await owned.post(url, content=body, headers=headers)
                 _ = response.raise_for_status()
                 return response.content
-    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-        raise _RpcConnectError(f"Antigravity {method} HTTP request failed: {exc}") from exc
     except httpx.HTTPError as exc:
         raise RuntimeError(f"Antigravity {method} HTTP request failed: {exc}") from exc
 
@@ -627,15 +621,13 @@ class HttpAgyConversationPort(AgyConversationPort):
     async def _call[T](
         self,
         operation: Callable[[AntigravityServer], Awaitable[T]],
-        *,
-        retry_on: type[RuntimeError] = RuntimeError,
     ) -> T:
         target = await self._resolve_server()
         try:
             return await operation(target)
         except AgyInterfaceError:
             raise
-        except retry_on:
+        except RuntimeError:
             if self.server is not None:
                 raise
             if self._cached_server is target:
@@ -671,6 +663,7 @@ class HttpAgyConversationPort(AgyConversationPort):
             "items": [{"text": text}],
             "clientMessageId": client_message_id,
         }
+        # Keep the desktop bridge's in-process retry on the same client message ID.
         return await self._call(
             lambda target: antigravity_rpc_async(
                 "SendUserCascadeMessage",
@@ -679,8 +672,6 @@ class HttpAgyConversationPort(AgyConversationPort):
                 timeout=self.timeout_s,
                 client=self.http_client,
             ),
-            # A failed connection is the only send failure that proves no submission.
-            retry_on=_RpcConnectError,
         )
 
     async def interrupt_conversation(self, session_id: str) -> bool | None:
