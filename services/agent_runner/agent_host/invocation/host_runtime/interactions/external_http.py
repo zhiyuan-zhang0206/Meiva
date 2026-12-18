@@ -13,6 +13,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import OperationKey
+from base.agents.messages.envelope import REPLY_SOURCE
 from base.agents.messages.quote import quoted_context
 from base.api_contracts.live_chat import (
     MAX_WATCH_EVENTS,
@@ -283,6 +284,7 @@ def _build_inbox_timeline_entry(
     is_operator = record.from_principal in {
         "user",
         "operator",
+        REPLY_SOURCE,
     } or record.from_principal.startswith("operator:")
     is_running, status = _inbox_entry_status(
         record, attached, reply_inbox_ids, force_running=force_running
@@ -562,7 +564,6 @@ async def _handle_question_action(
                 agent_uuid=ext.uuid,
                 body=ans_req.answers,
                 operation_key=ans_req.operation_key,
-                from_principal="user",
                 now=now_iso,
             )
             if isinstance(res, list):

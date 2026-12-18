@@ -18,7 +18,7 @@ from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.history.runtime_locators import RecordHarness
-from base.agents.inbox.host_write import DeliveryReceipt
+from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, DeliveryReceipt, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
 from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
@@ -168,36 +168,39 @@ def _operator_source(payload_json: str | None) -> str:
     return "user"
 
 
-def _source(fact: HostInboundFact) -> str:
-    principal = fact.receipt.principal.value
-    if principal.startswith("operator:"):
-        return _operator_source(fact.payload_json)
-    key = fact.receipt.operation_key.value
-    if principal == "system" and fact.kind == HARNESS_HANDOFF_KIND:
-        return "system:harness_switch"
-    if principal == "system" and key.startswith("reply-visibility:"):
+def inbound_source_from_origin(principal: OriginPrincipal, operation_key: str) -> str:
+    source = principal.value
+    if source == "operator" or source.startswith("operator:"):
+        return "user"
+    if source == "system" and operation_key.startswith("reply-visibility:"):
         return "system:reply_visibility"
-    if principal == "system" and key.startswith("shell-bg-complete:"):
-        return f"shell:{key.removeprefix('shell-bg-complete:')}"
-    if principal == "external:mcp":
+    if source == "system" and operation_key.startswith("shell-bg-complete:"):
+        return f"shell:{operation_key.removeprefix('shell-bg-complete:')}"
+    if principal == EXTERNAL_MCP_PRINCIPAL:
         return "external_agent:mcp"
-    if principal.startswith("external:"):
-        return f"agent:{principal.removeprefix('external:')}"
-    if fact.receipt.principal.is_host_schedule():
-        schedule_id = _schedule_id(fact, owner="node")
+    if source.startswith("external:"):
+        return f"agent:{source.removeprefix('external:')}"
+    if principal.is_host_schedule():
+        schedule_id = inbound_schedule_id(operation_key, owner="node")
         return f"schedule:{schedule_id}" if schedule_id is not None else "system:schedule"
-    return principal
+    return source
 
 
 def inbound_source(fact: HostInboundFact) -> str:
-    source = _source(fact)
+    principal = fact.receipt.principal
+    if principal.value.startswith("operator:"):
+        source = _operator_source(fact.payload_json)
+    elif principal.value == "system" and fact.kind == HARNESS_HANDOFF_KIND:
+        source = "system:harness_switch"
+    else:
+        source = inbound_source_from_origin(principal, fact.receipt.operation_key.value)
     validate_source(source)
     return source
 
 
-def _schedule_id(fact: HostInboundFact, *, owner: str) -> str | None:
+def inbound_schedule_id(operation_key: str, *, owner: str) -> str | None:
     # The schedule engine's operation key binds the fire to the principal's scope.
-    match fact.receipt.operation_key.value.split(":", 3):
+    match operation_key.split(":", 3):
         case ["schedule", scope, ident, _] if (
             scope == owner and ident.isascii() and ident.isdecimal()
         ):
@@ -216,7 +219,9 @@ def inbound_peer(source: str, turn: HostTurnInput) -> InboundPeer | None:
             label, alias = turn.sender_lookup(UUID(ident))
         except (OSError, SQLiteError) as error:
             logger.warning("MMH peer display facts unavailable: {}", type(error).__name__)
-    return InboundPeer(alias, label, _schedule_id(turn.inbound, owner=ident))
+    return InboundPeer(
+        alias, label, inbound_schedule_id(turn.inbound.receipt.operation_key.value, owner=ident)
+    )
 
 
 def inbound_content(fact: HostInboundFact) -> str:

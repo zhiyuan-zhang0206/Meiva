@@ -478,7 +478,10 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
         )
         caller = {"caller": identity["uuid"]}
         msgs = await _call_rows(client, "get_inbox", caller, "messages")
-        assert len(msgs) == 1 and msgs[0]["content"] == "Check mini logs"
+        assert len(msgs) == 1 and msgs[0]["content"] == (
+            f"<system_note>\nPeer message from an agent ({AGENT}):\n\n"
+            "Check mini logs\n</system_note>"
+        )
         inbox_id = msgs[0]["id"]
         assert isinstance(inbox_id, int)
         acked = await tool_call(client, "ack_inbox", {**caller, "inbox_ids": [inbox_id]})

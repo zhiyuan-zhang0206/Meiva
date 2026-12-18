@@ -1,0 +1,136 @@
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+import pytest
+from pydantic import TypeAdapter
+
+from base.agents.inbox.host_write import OperationKey, OriginPrincipal
+
+from .test_external_mcp_bridge import (
+    browser_client,
+    mcp_client,
+    setup_bridge_app,
+    tool_call,
+    ui_req,
+)
+
+_ROWS = TypeAdapter(list[dict[str, object]])
+_IDS = TypeAdapter(list[int])
+
+
+async def _get_message(client: httpx.AsyncClient, caller: str) -> dict[str, object]:
+    result = await tool_call(client, "get_inbox", {"caller": caller})
+    assert set(result) == {"agent_uuid", "messages"}
+    assert result["agent_uuid"] == caller
+    (message,) = _ROWS.validate_python(result["messages"])
+    assert set(message) == {
+        "id",
+        "from_principal",
+        "from_alias",
+        "content",
+        "operation_key",
+        "created_at",
+        "acked_at",
+    }
+    return message
+
+
+async def test_mcp_inbox_human_chat(tmp_path: Path) -> None:
+    app, bridge, _ = setup_bridge_app(tmp_path)
+    caller = str((await bridge.register_agent("Reader"))["uuid"])
+    body = 'Re: question #1 "Ship it?"\n\nThis is free chat.'
+    async with browser_client(bridge) as ui:
+        _ = await ui_req(
+            ui, "POST", f"/api/agents/{caller}/inbox", {"operation_key": "chat", "content": body}
+        )
+    async with mcp_client(app) as client:
+        message = await _get_message(client, caller)
+    assert message["content"] == body
+    assert message["from_principal"] == "user"
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["current", "legacy-receipt"])
+async def test_mcp_inbox_question_reply(tmp_path: Path, legacy: bool) -> None:
+    app, bridge, _ = setup_bridge_app(tmp_path)
+    caller = str((await bridge.register_agent("Reader"))["uuid"])
+    async with mcp_client(app) as client:
+        asked = await tool_call(
+            client, "ask", {"caller": caller, "questions": [{"title": "Ship it?", "type": "text"}]}
+        )
+        (question_id,) = _IDS.validate_python(asked["question_ids"])
+        async with browser_client(bridge) as ui:
+            _ = await ui_req(
+                ui,
+                "POST",
+                f"/api/agents/{caller}/questions/answers",
+                {
+                    "operation_key": "answer",
+                    "answers": {
+                        "expected_ids": [question_id],
+                        "results": [{"id": question_id, "reply": "yes"}],
+                    },
+                },
+            )
+        if legacy:
+            with bridge.open_db() as conn:
+                _ = conn.execute(
+                    "UPDATE external_agent_inbox SET from_principal = 'user' WHERE agent_uuid = ?",
+                    (caller,),
+                )
+        message = await _get_message(client, caller)
+    assert message["content"] == (
+        "<system_note>\nReply from the human:\n\n"
+        f'Re: question #{question_id} "Ship it?"\n\nAnswer: yes\n</system_note>'
+    )
+    assert message["from_principal"] == "user"
+
+
+async def test_mcp_inbox_external_peer(tmp_path: Path) -> None:
+    app, bridge, _ = setup_bridge_app(tmp_path)
+    sender = await bridge.register_agent("Research")
+    caller = str((await bridge.register_agent("Reader"))["uuid"])
+    async with mcp_client(app) as client:
+        _ = await tool_call(
+            client,
+            "send_message",
+            {"caller": sender["uuid"], "to": caller, "content": "Check logs"},
+        )
+        message = await _get_message(client, caller)
+    assert message["content"] == (
+        f'<system_note>\nPeer message from agent "Research" #{sender["alias"]} ({sender["uuid"]}):'
+        "\n\nCheck logs\n</system_note>"
+    )
+    assert message["from_principal"] == f"agent:{sender['uuid']}"
+    assert message["from_alias"] == sender["alias"]
+
+
+@pytest.mark.parametrize(
+    ("principal", "operation_key", "heading"),
+    [
+        ("external:mcp", "anonymous", "Peer message from an unidentified agent"),
+        (
+            "machine-schedule:mini",
+            "schedule:node:8:2026-12-18T09:00:00Z",
+            "Schedule fire from MMH schedule #8",
+        ),
+        ("watcher:2", "watch", "Watcher notice from MMH watcher #2"),
+        ("system", "shell-bg-complete:5", "Shell notice from MMH shell session #5"),
+        ("system:restart", "restart", "Notice from MMH (restart)"),
+    ],
+    ids=["unidentified-peer", "schedule", "watcher", "shell", "lifecycle"],
+)
+async def test_mcp_inbox_system_note(
+    tmp_path: Path, principal: str, operation_key: str, heading: str
+) -> None:
+    app, bridge, _ = setup_bridge_app(tmp_path)
+    caller = str((await bridge.register_agent("Reader"))["uuid"])
+    assert (
+        bridge.deliver_to_external(
+            UUID(caller), OriginPrincipal(principal), "Inbound body", OperationKey(operation_key)
+        )
+        is not None
+    )
+    async with mcp_client(app) as client:
+        message = await _get_message(client, caller)
+    assert message["content"] == f"<system_note>\n{heading}:\n\nInbound body\n</system_note>"

@@ -11,7 +11,6 @@ from typing import Literal
 
 import httpx
 
-from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.session import AttachedRuntimeAdapter
 
 from .bridge_state import BridgeState, BridgeStateStore
@@ -46,16 +45,6 @@ def _legacy_inode_changed(state: BridgeState, current_inode: int | None) -> bool
         and current_inode is not None
         and current_inode != state.transcript_inode
     )
-
-
-def _format_wake_prompt(item: Mapping[str, object]) -> str:
-    content = str(item.get("content") or "")
-    principal = str(item.get("from_principal") or "user")
-    if principal in {"user", "operator"} or principal.startswith("operator:"):
-        return content
-    alias = _as_int(item.get("from_alias"))
-    sender = f"{principal} (#{alias})" if alias is not None else principal
-    return f"[Meiva message from {sender}]\n{content}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +161,7 @@ class ExternalBridgeService:
             return False
         if inbox_id in self._state.processed_inbox_ids:
             return False
-        prompt_text = _format_wake_prompt(item)
+        prompt_text = str(item.get("content") or "")
         if self.config.ack_timing == "before":
             _ = await self.mcp.ack_inbox([inbox_id])
         self._pending_prompts[inbox_id] = prompt_text
@@ -342,18 +331,7 @@ class ExternalBridgeService:
         if event_id is not None and event_id > self._state.last_sse_event_id:
             self._state = replace(self._state, last_sse_event_id=event_id)
             self.state_store.save(self._state)
-        if payload.get("event_type") != "inbox_message":
-            return
-        inner = payload.get("payload")
-        if is_object_dict(inner) and _as_int(inner.get("inbox_id")) is not None:
-            msg: dict[str, object] = {
-                "id": inner.get("inbox_id"),
-                "from_principal": inner.get("from_principal"),
-                "from_alias": inner.get("from_alias"),
-                "content": inner.get("content"),
-            }
-            _ = await self._deliver_inbox_item(msg)
-        else:
+        if payload.get("event_type") == "inbox_message":
             _ = await self.drain_inbox_once()
 
     async def _wake_loop(self, stop_event: asyncio.Event) -> None:

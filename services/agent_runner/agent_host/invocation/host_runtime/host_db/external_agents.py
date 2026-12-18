@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TypeGuard
 
+from base.agents.messages.envelope import REPLY_SOURCE
 from base.agents.to_user.steps.model import AgentSteps
 from base.api_contracts.ask import AnswerQuestions, AskBatch, AskResult
 from base.api_contracts.live_chat import ChatViewState, ChatViewWrite
@@ -118,6 +119,7 @@ class ExternalInboxItem:
     created_at: str
     acked_at: str | None
     quote_json: str | None = None
+    legacy_question_reply: bool = False
 
     @classmethod
     def from_row(cls, raw_row: object) -> ExternalInboxItem:
@@ -132,6 +134,7 @@ class ExternalInboxItem:
             created_at=_cell_str(row[6]),
             acked_at=_cell_opt_str(row[7]),
             quote_json=_cell_opt_str(row[8]) if len(row) > 8 else None,
+            legacy_question_reply=bool(_cell_int(row[9])) if len(row) > 9 else False,
         )
 
 
@@ -320,7 +323,7 @@ class ExternalAgentStore:
             conn.execute(
                 """
                 SELECT id, agent_uuid, from_principal, from_alias, content,
-                       operation_key, created_at, acked_at, quote_json, quote_json
+                       operation_key, created_at, acked_at, quote_json
                 FROM external_agent_inbox WHERE agent_uuid = ? AND operation_key = ?
                 """,
                 (agent_uuid, operation_key),
@@ -355,7 +358,7 @@ class ExternalAgentStore:
             conn.execute(
                 """
                 SELECT id, agent_uuid, from_principal, from_alias, content,
-                       operation_key, created_at, acked_at, quote_json, quote_json
+                       operation_key, created_at, acked_at, quote_json
                 FROM external_agent_inbox WHERE id = ?
                 """,
                 (int(cursor.lastrowid),),
@@ -373,24 +376,23 @@ class ExternalAgentStore:
         limit: int = 50,
     ) -> tuple[ExternalInboxItem, ...]:
         clamped_limit = max(1, min(limit, 500))
-        if unread_only:
-            sql = """
-                SELECT id, agent_uuid, from_principal, from_alias, content,
-                       operation_key, created_at, acked_at, quote_json
-                FROM external_agent_inbox
-                WHERE agent_uuid = ? AND id > ? AND acked_at IS NULL
-                ORDER BY id ASC LIMIT ?
-            """
-        else:
-            sql = """
-                SELECT id, agent_uuid, from_principal, from_alias, content,
-                       operation_key, created_at, acked_at, quote_json
-                FROM external_agent_inbox
-                WHERE agent_uuid = ? AND id > ?
-                ORDER BY id ASC LIMIT ?
-            """
+        # Older replies had a user principal. The answer receipt identifies them at their origin.
         rows = object_sequence(
-            conn.execute(sql, (agent_uuid, max(0, after_id), clamped_limit)).fetchall()
+            conn.execute(
+                """
+                SELECT i.id, i.agent_uuid, i.from_principal, i.from_alias, i.content,
+                       i.operation_key, i.created_at, i.acked_at, i.quote_json,
+                       (i.from_principal = 'user' AND EXISTS (
+                           SELECT 1 FROM external_question_operations AS q
+                           WHERE q.agent_uuid = i.agent_uuid AND q.action = 'answer'
+                             AND q.operation_key = i.operation_key
+                       ))
+                FROM external_agent_inbox AS i
+                WHERE i.agent_uuid = ? AND i.id > ? AND (? = 0 OR i.acked_at IS NULL)
+                ORDER BY i.id ASC LIMIT ?
+                """,
+                (agent_uuid, max(0, after_id), unread_only, clamped_limit),
+            ).fetchall()
         )
         return tuple(ExternalInboxItem.from_row(row) for row in rows)
 
@@ -556,14 +558,13 @@ class ExternalAgentStore:
         agent_uuid: str,
         body: AnswerQuestions,
         operation_key: str,
-        from_principal: str = "user",
         now: str,
     ) -> tuple[int, bool] | list[ExternalPendingQuestion]:
         def _enqueue(content: str, op_key: str) -> tuple[int, bool]:
             item, inserted = self.enqueue_inbox(
                 conn,
                 agent_uuid=agent_uuid,
-                from_principal=from_principal,
+                from_principal=REPLY_SOURCE,
                 from_alias=None,
                 content=content,
                 operation_key=op_key,
