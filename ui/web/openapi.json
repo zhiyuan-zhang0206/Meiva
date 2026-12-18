@@ -1743,10 +1743,6 @@
         "title": "BackgroundTaskUnavailable",
         "type": "object"
       },
-      "BrowserSendId": {
-        "pattern": "^web-send:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-        "type": "string"
-      },
       "ChatViewState": {
         "additionalProperties": false,
         "properties": {
@@ -2402,11 +2398,6 @@
         "title": "FileRoot",
         "type": "object"
       },
-      "Generation": {
-        "maximum": 9223372036854775807,
-        "minimum": 0,
-        "type": "integer"
-      },
       "Harness": {
         "enum": [
           "meiva",
@@ -3024,11 +3015,6 @@
         "title": "ImageDimensions",
         "type": "object"
       },
-      "InboxId": {
-        "maximum": 9223372036854775807,
-        "minimum": 1,
-        "type": "integer"
-      },
       "InspectorBackgroundWork": {
         "properties": {
           "tasks": {
@@ -3204,13 +3190,15 @@
         "title": "InspectorScheduleInfo",
         "type": "object"
       },
-      "JsonValue": {},
       "LiveCliTurn": {
         "additionalProperties": false,
         "description": "A turn the agent's CLI ran by itself; it rides on the inbox row it follows.",
         "properties": {
           "publication_id": {
-            "$ref": "#/components/schemas/InboxId"
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "Publication Id",
+            "type": "integer"
           },
           "publication_id_decimal": {
             "pattern": "^[1-9][0-9]{0,18}$",
@@ -3218,12 +3206,13 @@
             "type": "string"
           },
           "generation": {
-            "$ref": "#/components/schemas/Generation"
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "title": "Generation",
+            "type": "integer"
           },
           "result": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/JsonValue"
-            },
+            "additionalProperties": true,
             "title": "Result",
             "type": "object"
           },
@@ -3239,7 +3228,9 @@
             "title": "Reply"
           },
           "reply_created_at": {
-            "$ref": "#/components/schemas/UtcInstant"
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+            "title": "Reply Created At",
+            "type": "string"
           },
           "reply_unavailable": {
             "anyOf": [
@@ -3845,7 +3836,9 @@
             "type": "string"
           },
           "created_at": {
-            "$ref": "#/components/schemas/UtcInstant"
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+            "title": "Created At",
+            "type": "string"
           }
         },
         "required": [
@@ -4146,7 +4139,10 @@
         "description": "One inbox row of an agent's timeline: its input, its turn, and the CLI turns after it.",
         "properties": {
           "inbox_id": {
-            "$ref": "#/components/schemas/InboxId"
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "Inbox Id",
+            "type": "integer"
           },
           "inbox_id_decimal": {
             "pattern": "^[1-9][0-9]{0,18}$",
@@ -4154,7 +4150,10 @@
             "type": "string"
           },
           "generation": {
-            "$ref": "#/components/schemas/Generation"
+            "maximum": 9223372036854775807,
+            "minimum": 0,
+            "title": "Generation",
+            "type": "integer"
           },
           "status": {
             "enum": [
@@ -4260,22 +4259,27 @@
           "input_created_at": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UtcInstant"
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Input Created At"
           },
           "foreground_inbox_id": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/InboxId"
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Foreground Inbox Id"
           },
           "quote": {
             "anyOf": [
@@ -4304,12 +4308,14 @@
           "browser_send_id": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/BrowserSendId"
+                "pattern": "^web-send:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Browser Send Id"
           },
           "cancel_requested": {
             "anyOf": [
@@ -4325,9 +4331,7 @@
           "result": {
             "anyOf": [
               {
-                "additionalProperties": {
-                  "$ref": "#/components/schemas/JsonValue"
-                },
+                "additionalProperties": true,
                 "type": "object"
               },
               {
@@ -4339,12 +4343,15 @@
           "publication_id": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/InboxId"
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Publication Id"
           },
           "publication_id_decimal": {
             "anyOf": [
@@ -4372,12 +4379,14 @@
           "reply_created_at": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UtcInstant"
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Reply Created At"
           },
           "reply_unavailable": {
             "anyOf": [
@@ -4394,22 +4403,26 @@
           "started_at": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UtcInstant"
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Started At"
           },
           "ended_at": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UtcInstant"
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Ended At"
           },
           "work_items": {
             "anyOf": [
@@ -4442,12 +4455,15 @@
           "display_id": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/InboxId"
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Display Id"
           },
           "suggestions": {
             "anyOf": [
@@ -4489,12 +4505,15 @@
           "next_before_id": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/InboxId"
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Next Before Id"
           },
           "leading_cli_turns": {
             "anyOf": [
@@ -4513,12 +4532,14 @@
           "server_now": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UtcInstant"
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Server Now"
           },
           "prior_messages": {
             "anyOf": [
@@ -4537,12 +4558,14 @@
           "next_before_prior_id": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PriorCursor"
+                "pattern": "^[0-9a-z:]{1,234}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Next Before Prior Id"
           }
         },
         "required": [
@@ -4632,32 +4655,38 @@
           "created_at": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UtcInstant"
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Created At"
           },
           "started_at": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UtcInstant"
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Started At"
           },
           "ended_at": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/UtcInstant"
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Ended At"
           },
           "inbound_id": {
             "anyOf": [
@@ -5750,10 +5779,6 @@
         ],
         "title": "PendingInbound",
         "type": "object"
-      },
-      "PriorCursor": {
-        "pattern": "^[0-9a-z:]{1,234}$",
-        "type": "string"
       },
       "QuestionAnswer": {
         "additionalProperties": false,
@@ -8859,10 +8884,6 @@
           "prefix"
         ],
         "title": "UserDeliveryMode",
-        "type": "string"
-      },
-      "UtcInstant": {
-        "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",
         "type": "string"
       },
       "WorkerObservation": {

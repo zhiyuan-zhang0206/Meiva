@@ -8,25 +8,25 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.quote import HostChatQuote
 from base.agents.upload_delivery.host_attachments import AttachmentInfo
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 
-type UtcInstant = Annotated[
+UtcInstant = Annotated[
     str, Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$")
 ]
-type InboxId = Annotated[int, Field(ge=1, le=MAX_SEQ)]
-type Generation = Annotated[int, Field(ge=0, le=MAX_SEQ)]
-type BrowserSendId = Annotated[
+InboxId = Annotated[int, Field(ge=1, le=MAX_SEQ)]
+Generation = Annotated[int, Field(ge=0, le=MAX_SEQ)]
+BrowserSendId = Annotated[
     str,
     Field(
         pattern=r"^web-send:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
     ),
 ]
-type PriorCursor = Annotated[str, Field(pattern=r"^[0-9a-z:]{1,234}$")]
+PriorCursor = Annotated[str, Field(pattern=r"^[0-9a-z:]{1,234}$")]
 
 
 def _omitted(value: object) -> bool:
@@ -59,7 +59,7 @@ class LiveCliTurn(_Row):
     publication_id: InboxId
     publication_id_decimal: ConfirmedSeq
     generation: Generation
-    result: dict[str, JsonValue]
+    result: dict[str, object]
     reply: str | None
     reply_created_at: UtcInstant
     reply_unavailable: Literal[True] | None = Field(default=None, exclude_if=_omitted)
@@ -86,7 +86,7 @@ class LiveTimelineEntry(_Row):
     attachments: tuple[AttachmentInfo, ...] | None = Field(default=None, exclude_if=_omitted)
     browser_send_id: BrowserSendId | None = Field(default=None, exclude_if=_omitted)
     cancel_requested: bool | None = Field(default=None, exclude_if=_omitted)
-    result: dict[str, JsonValue] | None = None
+    result: dict[str, object] | None = None
     publication_id: InboxId | None = None
     publication_id_decimal: ConfirmedSeq | None = None
     failure_reason: str | None = None

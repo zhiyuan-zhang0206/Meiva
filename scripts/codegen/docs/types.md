@@ -2,8 +2,9 @@
 
 Run `bash scripts/codegen/codegen-types.sh` to export the backend schema to
 `ui/web/openapi.json`, generate `ui/web/src/lib/contracts/types-generated.ts`
-and compile the runtime validators in `validators-generated.cjs` (with its
-`.d.cts` declarations). `check-types-fresh.sh` runs the same generators into a
+and compile the host wire validators in
+`ui/web/src/lib/transport/host/wire-validators-generated.cjs` (with its `.d.cts`
+declarations). `check-types-fresh.sh` runs the same generators into a
 temporary directory and compares every artifact. No generated artifact is
 edited by hand.
 

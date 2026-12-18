@@ -248,7 +248,6 @@ export interface components {
             kind: "unavailable";
             reason: "expired" | "offline";
         };
-        BrowserSendId: string;
         ChatViewState: {
             hidden: boolean;
             unread: boolean;
@@ -353,7 +352,6 @@ export interface components {
             path: string;
             agent_id: number | null;
         };
-        Generation: number;
         Harness: "meiva" | "claude_code" | "codex" | "antigravity";
         HarnessAvailability: {
             harness: components["schemas"]["Harness"];
@@ -447,7 +445,6 @@ export interface components {
             width: number;
             height: number;
         };
-        InboxId: number;
         InspectorBackgroundWork: {
             tasks: components["schemas"]["BackgroundTask"][];
             meiva_workers?: components["schemas"]["MeivaWorker"][];
@@ -470,16 +467,15 @@ export interface components {
             created_by_agent_id?: number | null;
             machine: string;
         };
-        JsonValue: unknown;
         LiveCliTurn: {
-            publication_id: components["schemas"]["InboxId"];
+            publication_id: number;
             publication_id_decimal: string;
-            generation: components["schemas"]["Generation"];
+            generation: number;
             result: {
-                [key: string]: components["schemas"]["JsonValue"];
+                [key: string]: unknown;
             };
             reply: string | null;
-            reply_created_at: components["schemas"]["UtcInstant"];
+            reply_created_at: string;
             reply_unavailable?: true | null;
         };
         LiveGeneration: number;
@@ -553,7 +549,7 @@ export interface components {
             id: string;
             role: "user" | "assistant";
             content: string;
-            created_at: components["schemas"]["UtcInstant"];
+            created_at: string;
         };
         LiveShell: {
             task_id: string;
@@ -591,9 +587,9 @@ export interface components {
             unavailable_nodes: string[];
         };
         LiveTimelineEntry: {
-            inbox_id: components["schemas"]["InboxId"];
+            inbox_id: number;
             inbox_id_decimal: string;
-            generation: components["schemas"]["Generation"];
+            generation: number;
             status: "received" | "running" | "completed" | "failed" | "reconciliation_required";
             input: string;
             reply: string | null;
@@ -603,34 +599,34 @@ export interface components {
             input_origin?: string | null;
             input_sender_label?: string | null;
             input_sender_alias?: string | null;
-            input_created_at?: components["schemas"]["UtcInstant"] | null;
-            foreground_inbox_id?: components["schemas"]["InboxId"] | null;
+            input_created_at?: string | null;
+            foreground_inbox_id?: number | null;
             quote?: components["schemas"]["HostChatQuote"] | null;
             attachments?: components["schemas"]["AttachmentInfo"][] | null;
-            browser_send_id?: components["schemas"]["BrowserSendId"] | null;
+            browser_send_id?: string | null;
             cancel_requested?: boolean | null;
             result?: {
-                [key: string]: components["schemas"]["JsonValue"];
+                [key: string]: unknown;
             } | null;
-            publication_id?: components["schemas"]["InboxId"] | null;
+            publication_id?: number | null;
             publication_id_decimal?: string | null;
             failure_reason?: string | null;
-            reply_created_at?: components["schemas"]["UtcInstant"] | null;
+            reply_created_at?: string | null;
             reply_unavailable?: true | null;
-            started_at?: components["schemas"]["UtcInstant"] | null;
-            ended_at?: components["schemas"]["UtcInstant"] | null;
+            started_at?: string | null;
+            ended_at?: string | null;
             work_items?: components["schemas"]["LiveWorkItem"][] | null;
             cli_turns?: components["schemas"]["LiveCliTurn"][] | null;
-            display_id?: components["schemas"]["InboxId"] | null;
+            display_id?: number | null;
             suggestions?: string[] | null;
         };
         LiveTimelinePage: {
             entries: components["schemas"]["LiveTimelineEntry"][];
-            next_before_id: components["schemas"]["InboxId"] | null;
+            next_before_id: number | null;
             leading_cli_turns?: components["schemas"]["LiveCliTurn"][] | null;
-            server_now?: components["schemas"]["UtcInstant"] | null;
+            server_now?: string | null;
             prior_messages?: components["schemas"]["LivePriorMessage"][] | null;
-            next_before_prior_id?: components["schemas"]["PriorCursor"] | null;
+            next_before_prior_id?: string | null;
         };
         LiveWorkItem: {
             item_id: string;
@@ -641,9 +637,9 @@ export interface components {
             kind: "agent_reasoning" | "agent_code" | "code_output" | "agent_chat";
             source?: string | null;
             payload: string;
-            created_at?: components["schemas"]["UtcInstant"] | null;
-            started_at?: components["schemas"]["UtcInstant"] | null;
-            ended_at?: components["schemas"]["UtcInstant"] | null;
+            created_at?: string | null;
+            started_at?: string | null;
+            ended_at?: string | null;
             inbound_id?: number | null;
             source_message_id?: string | null;
             source_inbound_id?: number | null;
@@ -787,7 +783,6 @@ export interface components {
             created_at: string;
             browser_send_id?: string | null;
         };
-        PriorCursor: string;
         QuestionAnswer: {
             option_ids?: string[];
             other_text?: string | null;
@@ -1210,7 +1205,6 @@ export interface components {
             quote_v2?: components["schemas"]["QuoteV2"] | null;
         };
         UserDeliveryMode: "naive" | "prefix";
-        UtcInstant: string;
         WorkerObservation: {
             parent: string;
             worker: components["schemas"]["LiveSubagent"];

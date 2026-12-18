@@ -21,7 +21,8 @@ that produces the types. The five questions:
 
 1. **Boundary.** `scripts/codegen/web-validators.mjs` compiles the named schemas in
    `openapi.json` (today the live timeline page, row, CLI turn and prior message) to
-   `ui/web/src/lib/contracts/validators-generated.cjs`, plus its declarations.
+   `ui/web/src/lib/transport/host/wire-validators-generated.cjs`, next to its only reader, plus
+   its declarations, which take the wire types from `contracts/types.ts`.
    - Shape is the generator's job. A field the schema does not name is allowed, so a newer host
      can add one; annotation keywords are dropped.
    - Each list of rows is checked one row at a time. One bad row is skipped and reported; the

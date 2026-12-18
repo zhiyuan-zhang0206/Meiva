@@ -22,4 +22,4 @@ cd "$(dirname "$0")/../.."  # repo root
 
 .venv/bin/python scripts/codegen/dump_openapi.py
 node scripts/codegen/typescript-types.mjs ui/web/openapi.json ui/web/src/lib/contracts/types-generated.ts
-node scripts/codegen/web-validators.mjs ui/web/openapi.json ui/web/src/lib/contracts/validators-generated.cjs
+node scripts/codegen/web-validators.mjs ui/web/openapi.json ui/web/src/lib/transport/host/wire-validators-generated.cjs

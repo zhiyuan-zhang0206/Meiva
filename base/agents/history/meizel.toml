@@ -17,7 +17,6 @@ exports = [ "checkpoint_serde.py", "checkpoint_serializer.py", "closing_request.
 "checkpoint_serializer.py" = "strict"
 "closing_request.py" = "strict"
 "context_breakdown.py" = "strict"
-"live_timeline.py" = "strict"
 "message_tokens.py" = "strict"
 "native_source.py" = "strict"
 "runtime_locators.py" = "strict"

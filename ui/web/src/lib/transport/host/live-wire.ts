@@ -1,9 +1,9 @@
 import { HARNESSES } from "@/lib/contracts/models";
 import {
   validateLiveCliTurn, validateLivePriorMessage, validateLiveTimelineEntry, validateLiveTimelinePage, type Validator,
-} from "@/lib/contracts/validators-generated.cjs";
+} from "./wire-validators-generated.cjs";
 
-import { isAgentUuid, type LiveChatCapabilities, type LivePriorMessage, type LiveTimelineEntryWire, type LiveWorkItemWire, type LiveConversationLink, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
+import { isAgentUuid, type LiveChatCapabilities, type LivePriorMessageWire, type LiveTimelineEntryWire, type LiveWorkItemWire, type LiveConversationLink, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
 
 import { isChatView } from "./view-wire";
 import { isChatAttachment, type ChatAttachment } from "./inbox-wire";
@@ -35,7 +35,7 @@ export type LiveTurn = Omit<WireEntry, "entry_kind" | "cli_turns" | "inbox_id_de
   readonly work_items?: readonly LiveWorkItem[] | null;
 };
 
-export type PriorChatMessage = LivePriorMessage;
+export type PriorChatMessage = LivePriorMessageWire;
 
 export interface LiveTimelinePage {
   readonly entries: LiveTurn[];
