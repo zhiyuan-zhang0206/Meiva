@@ -6,13 +6,14 @@ import { pathToFileURL } from 'node:url';
 const require = createRequire(new URL('../../ui/web/package.json', import.meta.url));
 const { default: Ajv2020 } = require('ajv/dist/2020');
 const { default: standaloneCode } = require('ajv/dist/standalone');
+const { default: addFormats } = require('ajv-formats');
 
 // meiva:note
 // The web client validates host data at runtime with validators generated here from the same
 // OpenAPI components as types-generated.ts, so a wire shape has one definition. A validator's
 // `rows` are lists it leaves to their own row validator: a page checks its envelope and each row
 // separately, so one bad row is left out instead of failing the page. The client reads tolerantly:
-// it ignores fields it does not know, so a newer host never blanks an older client. The validators
+// it ignores additional fields on otherwise valid rows. The validators
 // sit next to the host wire reader; `contracts/types.ts` exports each validated schema as `<Schema>Wire`.
 // meiva:link scripts/codegen/docs/types.md
 export const VALIDATORS = {
@@ -27,7 +28,6 @@ export const VALIDATORS = {
 const FORMATS = {
   uuid4: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   uuid7: /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-  'date-time': /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/,
 };
 
 // Annotations do not validate; leaving them out keeps the shipped validators small.
@@ -57,6 +57,7 @@ export function generateValidators(openapi) {
     code: { source: true, esm: false }, strict: true, allErrors: false,
     unicodeRegExp: true, formats: FORMATS,
   });
+  addFormats(ajv, { mode: 'full', formats: ['date', 'date-time'], keywords: false });
   const schemas = { ...components };
   for (const [name, { schema, rows }] of Object.entries(VALIDATORS)) {
     schemas[name] = withRows(components[schema], rows);

@@ -262,11 +262,14 @@ async def _relay_http(
     stale_home: AgentHome | None = None,
     routes_out: dict[tuple[str, str], RouteHandler] | None = None,
     peers: frozenset[str] = frozenset({"mini"}),
+    legacy_live_roster: bytes | None = None,
 ) -> "AsyncGenerator[httpx.AsyncClient]":
     _, relay_b = _build_remote_host_relay(tmp_path)
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
 
     async def peer_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == OPERATOR_ROSTER_PATH and legacy_live_roster is not None:
+            return httpx.Response(200, stream=httpx.ByteStream(legacy_live_roster))
         status, body, content_type = await _serve_peer(relay_b, request)
         return httpx.Response(
             status, stream=httpx.ByteStream(body), headers={"Content-Type": content_type}
@@ -320,6 +323,48 @@ async def _relay_http(
                 headers={"Authorization": f"Bearer {token}"},
             )
         )
+
+
+async def test_live_roster_skips_a_blank_label_from_an_old_peer(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Reply emitted by the ed5521a3b3 peer roster handler for these three labels.
+    agents = [f"0198c1a0-0000-7000-8000-{index:012x}" for index in range(3)]
+    capabilities = dict.fromkeys(
+        (
+            "activity",
+            "advance_chat_seen",
+            "attachments",
+            "clear_chat_unread",
+            "mark_chat_unread",
+            "set_chat_visibility",
+            "stop",
+            "submit",
+            "workspace_files",
+        ),
+        True,
+    )
+    rows = [
+        {
+            "agent": agent,
+            "alias": None,
+            "capabilities": capabilities,
+            "harness": "meiva",
+            "label": label,
+            "node": "mini",
+            "status": "idling",
+        }
+        for agent, label in zip(agents, ("First", "   ", "Third"), strict=True)
+    ]
+    reply = canonical_json({"node": "mini", "agents": rows})
+    async with _relay_http(tmp_path, legacy_live_roster=reply) as http:
+        response = await http.get("/api/chat/live/agents")
+    assert response.status_code == 200
+    assert _JSON_OBJ.validate_json(response.content) == {"agents": [rows[0], rows[2]]}
+    warnings = [msg for msg in caplog.messages if "skipped live roster row" in msg]
+    assert len(warnings) == 1
+    assert "Peer mini skipped live roster row 2" in warnings[0]
+    assert "label" in warnings[0]
 
 
 async def test_cross_node_browser_http_activity_relay(tmp_path: Path) -> None:
