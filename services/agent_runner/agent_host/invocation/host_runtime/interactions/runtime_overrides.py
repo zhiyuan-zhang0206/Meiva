@@ -65,7 +65,6 @@ def _entry(config: NodeConfig, base: AgentConfig, harness: Harness) -> AgentConf
         {
             **base.model_dump(),
             "harness": harness,
-            "antigravity_workspace_reads": {},
             "codex_workspace_tools": False,
             "external_handoff": None,
             "reasoning_effort": None,
@@ -112,7 +111,7 @@ class RuntimeStore:
 
     def _resume_entry(self, entry: AgentConfig) -> AgentConfig:
         saved = self.saved.get(entry.agent)
-        if saved is None or not saved.switched or not entry.activate or entry.directory_only:
+        if saved is None or not saved.switched or not entry.activate:
             return entry
         node = self.writes.node
         database = node.agent_state_dir / str(entry.agent) / "agent.db"

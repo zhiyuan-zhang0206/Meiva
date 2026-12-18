@@ -80,7 +80,6 @@ def _configured(home: Path) -> tuple[HostLocalWrites, HostHarnessConfig]:
         {"HOME": str(home)},
         executable,
         home,
-        user_delivery_mode="prefix",
     )
     return writes, config
 
@@ -483,7 +482,8 @@ async def _assert_reopened_session(
     assert resumed.result is not None and resumed.result.session_id == switched.session_id
     assert resumed.result.session_id != previous.session_id
     assert await reopened.read_reply(AGENT, previous) == "old answer"
-    assert await reopened.read_reply(AGENT, resumed.result) == "reply 2: after restart"
+    reply = await reopened.read_reply(AGENT, resumed.result)
+    assert reply.startswith("reply 2: ") and reply.endswith("\n\nafter restart")
     (legacy,) = new_executor.read_page(AGENT, limit=1)
     assert legacy.turn is not None and legacy.received_at is None
     assert legacy.reply_created_at is not None
@@ -617,7 +617,6 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
 ) -> None:
     home = tmp_path.resolve()
     writes, config = _configured(home)
-    config = replace(config, user_delivery_mode="naive")
     (home / "multi-step").unlink()
     (home / "background").touch()
     clock = system_clock()

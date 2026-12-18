@@ -488,18 +488,12 @@ def run_child(
         clients=meiva.context.clients,
         sdk=require_surface(builtin_exec_surface()),
     )
-    from agent.process_boot import apply_per_agent_eval_isolation, apply_per_agent_sdk_disable
+    from agent.process_boot import apply_per_agent_sdk_disable
 
     def read_agent_default(_domain: str, field: str) -> object:
         return settings.service_field_value(field)
 
     apply_per_agent_sdk_disable(default_reader=read_agent_default)
-
-    apply_per_agent_eval_isolation(
-        agent_id=request.agent_id,
-        default_reader=read_agent_default,
-        home=home,
-    )
     build_state_slot(child, request)
 
     if request.timeout_s > 0:

@@ -235,7 +235,6 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
         {"HOME": str(home)},
         home / "never-launch",
         provider,
-        user_delivery_mode="prefix",
     )
     reopened = _host(home)
     adapter = HostHarnessAdapter({AGENT: config}, reopened, clock=system_clock())

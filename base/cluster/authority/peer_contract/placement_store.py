@@ -14,10 +14,8 @@ from base.cluster.authority.peer_contract.authority import (
     observe_supersession,
 )
 from base.cluster.authority.peer_contract.placement import (
-    LinkKind,
     PlacementLink,
     PlacementPrefix,
-    verify_placement_chain,
 )
 from base.cluster.authority.peer_contract.sqlite_write import atomic_authority_write
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError, body_digest
@@ -148,28 +146,6 @@ class AgentAuthorityStore:
         if not current.writable:
             raise PeerContractError("ordinary transfer freeze requires active local authority")
         self._write_update(connection, current, freeze_authority(current), ())
-
-    def seal_directory_only(self, connection: Connection, *, trust: ClusterTrust) -> None:
-        current, chain = self.read_placement_evidence(connection)
-        if (
-            current.placement.host_node != self.local_node
-            or len(chain) != 1
-            or chain[0].kind is not LinkKind.ORIGIN
-        ):
-            raise PeerContractError("directory-only authority requires the local signed origin")
-        _ = verify_placement_chain(
-            trust, held=PlacementPrefix(self.cluster_id, self.agent), chain=chain
-        )
-        if current.status is AuthorityStatus.DIRECTORY_ONLY:
-            return
-        if current.status is not AuthorityStatus.RELINQUISHED:
-            raise PeerContractError("directory-only authority requires a staged inactive Agent")
-        self._write_update(
-            connection,
-            current,
-            AuthorityUpdate(current.placement, AuthorityStatus.DIRECTORY_ONLY),
-            (),
-        )
 
     def _read_prefix(self, connection: Connection) -> tuple[str | None, tuple[str, ...]]:
         rows = connection.execute(

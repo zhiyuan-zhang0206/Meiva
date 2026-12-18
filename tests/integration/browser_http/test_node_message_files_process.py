@@ -1,12 +1,11 @@
 import base64
-import json
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 
 import httpx
-from pydantic import BaseModel, JsonValue, TypeAdapter
+from pydantic import BaseModel
 
 from base.agents.to_user.host_workspace import WorkspaceFileChunk
 from base.agents.to_user.models import WorkspaceFileResponse
@@ -28,8 +27,6 @@ _FILES = f"{_AGENT}/files"
 _PRIOR = "a" * 64
 _USER_PRIOR = "b" * 64
 _SHOWN = "# Published file"
-_VALUES = TypeAdapter(dict[str, JsonValue])
-_AGENTS = TypeAdapter(list[dict[str, JsonValue]])
 
 
 class _Turn(BaseModel):
@@ -61,11 +58,6 @@ async def _relay(
         host_peer,
         host_peer,
     )
-    cfg = _VALUES.validate_json(target.read_bytes())
-    [profile] = _AGENTS.validate_python(cfg["agents"])
-    profile["user_delivery_mode"] = "prefix"
-    cfg["agents"] = [profile]
-    _ = target.write_text(json.dumps(cfg))
     async with (
         serve_fixture(
             ingress, "ingress.log", partial(start_host, ingress, origin, browser_port=gateway_port)

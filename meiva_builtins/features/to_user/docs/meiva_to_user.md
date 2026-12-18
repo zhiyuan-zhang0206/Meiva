@@ -29,8 +29,7 @@ write was recorded; otherwise it always clears the record and then:
   (links and images render for the user like a normal Markdown editor, so detail can
   live in linked files; a small task can carry everything on the page, a growing one
   layers it);
-- back within the limit: adds nothing and re-arms the reminder;
-- skips entirely under `eval_isolation`.
+- back within the limit: adds nothing and re-arms the reminder.
 
 Cadence is `to_user_limit_reminder_cadence`: `once_per_compaction` (default) reminds at
 most once per context window, re-armed by a compaction (via a `reminded` set +
@@ -69,4 +68,4 @@ within its limit; `every_time` reminds on every over-limit write.
 
 ## Contracts
 
-The after_exec check is a no-op without a recorded write; otherwise it always clears the record, reads the panel off-loop and compares against to_user_soft_limit_words: over the limit it adds one NoteTag.TO_USER_SOFT_LIMIT note carrying the count and the limit, back within the limit it re-arms silently. It never blocks, rewrites or rejects a write and never fails the turn (unreadable panel -> logged and skipped; eval_isolation skips). once_per_compaction (default) reminds at most once per window, re-armed by a compaction and by coming back within the limit; every_time reminds on every over-limit write.
+The after_exec check is a no-op without a recorded write; otherwise it always clears the record, reads the panel off-loop and compares against to_user_soft_limit_words: over the limit it adds one NoteTag.TO_USER_SOFT_LIMIT note carrying the count and the limit, back within the limit it re-arms silently. It never blocks, rewrites or rejects a write and never fails the turn (unreadable panel -> logged and skipped). once_per_compaction (default) reminds at most once per window, re-armed by a compaction and by coming back within the limit; every_time reminds on every over-limit write.

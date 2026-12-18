@@ -14,9 +14,6 @@ from base.agents.incarnation.host_sdk import (
     ReadAgentDirectory,
 )
 from base.native_process.ownership import OwnedProcess
-from services.agent_runner.agent_host.invocation.provider.agy_mcp_workspace import (
-    PinnedWorkspaceRead,
-)
 
 
 class UnverifiedCallerError(PermissionError): ...
@@ -24,13 +21,6 @@ class UnverifiedCallerError(PermissionError): ...
 
 def sdk_allowed(disabled: tuple[str, ...], path: str) -> bool:
     return not any(path == item or path.startswith(item + ".") for item in disabled)
-
-
-@dataclass(slots=True)
-class WorkspaceReadPermit:
-    scope: PinnedWorkspaceRead
-    session: UUID | None = None
-    used: bool = False
 
 
 class ScheduleClusterDirectory(Protocol):
@@ -51,7 +41,6 @@ class LaunchSession:
     agent: UUID
     generation: int
     workspace: Path
-    workspace_reads: dict[str, WorkspaceReadPermit]
     disabled: tuple[str, ...]
 
 

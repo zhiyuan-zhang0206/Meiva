@@ -210,7 +210,7 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
 ) -> None:
     home = tmp_path.resolve()
     host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
-    config = configure_node(home, host_port, user_delivery_mode="prefix")
+    config = configure_node(home, host_port)
     host = partial(start_host, home, config, browser_port=gateway_port)
     async with (
         httpx.AsyncClient(

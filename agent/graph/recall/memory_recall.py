@@ -121,7 +121,7 @@ async def passive_memory_recall(
     exception here ends the agent process rather than the recall.
     """
     memory = agent.memory
-    if agent.sandbox.eval_isolation or not memory.passive_memory_recall_enabled:
+    if not memory.passive_memory_recall_enabled:
         return None
     if memory.memory_recall_inject_max == 0:
         return None
@@ -129,7 +129,6 @@ async def passive_memory_recall(
         build_conversation_query(messages),
         memory,
         excluded=injected_paths,
-        isolated=agent.sandbox.eval_isolation,
     )
     if request is None:
         return None

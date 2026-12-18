@@ -22,15 +22,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 
 # (field, env alias, raw value) — one exercise per kind and per failure mode.
 _CASES: list[tuple[str, str, str]] = [
-    ("user_delivery_mode", "MEIVA_USER_DELIVERY_MODE", "sdk"),
-    ("user_delivery_mode", "MEIVA_USER_DELIVERY_MODE", "unknown"),
     ("machine_name", "MEIVA_MACHINE_NAME", "parity-model"),
-    ("eval_isolation", "MEIVA_EVAL_ISOLATION", "yes"),
-    ("eval_isolation", "MEIVA_EVAL_ISOLATION", "0"),
-    ("eval_isolation", "MEIVA_EVAL_ISOLATION", "TRUE"),
-    ("eval_isolation", "MEIVA_EVAL_ISOLATION", "bogus"),
-    ("eval_network_allowlist", "MEIVA_EVAL_NETWORK_ALLOWLIST", "a.com, b.com"),
-    ("eval_network_allowlist", "MEIVA_EVAL_NETWORK_ALLOWLIST", "not-a-host,ok.com"),
+    ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "yes"),
+    ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "0"),
+    ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "bogus"),
     ("timezone", "MEIVA_TIMEZONE", "Asia/Shanghai"),
     ("timezone", "MEIVA_TIMEZONE", "Bogus/Zone"),
     ("telemetry_otlp_port", "MEIVA_TELEMETRY_OTLP_PORT", "3200"),
@@ -73,5 +68,5 @@ def test_lite_parity_matrix(tmp_path: Path) -> None:
             assert case["lite_error"] is not None, f"{label}: lite accepted a rejected value"
             assert case["lite_error"].startswith("ValueError"), f"{label}: {case}"
             # The named validity rules name the offending alias in their message.
-            if case["name"] in {"timezone", "telemetry_otlp_port", "eval_network_allowlist"}:
+            if case["name"] in {"timezone", "telemetry_otlp_port"}:
                 assert case["alias"] in case["lite_error"], f"{label}: {case}"

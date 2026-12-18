@@ -39,7 +39,7 @@ from ..capabilities.schedule_engine import (
     release_builtins,
     run_schedule_engine,
     script_launch,
-    strip_retired_schedule_config,
+    strip_retired_config,
 )
 from ..interactions.activity import (
     HOST_ACTIVITY_PATH,
@@ -238,7 +238,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         now=process.clock.now(),
     )
     await asyncio.to_thread(
-        strip_retired_schedule_config,
+        strip_retired_config,
         HostRegistry(home, darwin=process.darwin, now=process.clock.now),
         process.config_path,
     )
@@ -531,7 +531,7 @@ async def _run_live_services(
             usage_activity=usage.query_activity,
             external_bridge=mcp_bridge,
             on_user_send=usage.observe_user_send,
-            commands=HostCommands.from_entries(home, process.environ, config.agents),
+            commands=HostCommands(home=home, environ=process.environ),
             birth_labels=labels,
             runtime=runtime_route(harness, provider_roster, worker_identities),
         )

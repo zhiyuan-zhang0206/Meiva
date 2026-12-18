@@ -21,7 +21,6 @@ from pydantic import (
     model_validator,
 )
 
-from base.agents.incarnation.host_sdk import WorkspaceReadName
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.runtime_event import MAX_SEQ
@@ -48,7 +47,6 @@ type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 
 _PROTECTED_STATE = frozenset({"run", "state"})
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{32,256}")
-_SDK_PATH = r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*$"
 
 
 def validate_http_url(value: str | None) -> str | None:
@@ -100,11 +98,6 @@ class NativeConfig(StrictJSON):
         return self
 
 
-class WorkspaceReadConfig(StrictJSON):
-    path: Path
-    sha256: HexKey
-
-
 class DirectoryFacts(StrictJSON):
     label: str | None
     spawner: str
@@ -132,7 +125,6 @@ class ChatBirthConfig(StrictJSON):
     reasoning_effort: str | None = None
 
     codex_workspace_tools: bool = False
-    sdk_disable: tuple[Annotated[str, Field(pattern=_SDK_PATH)], ...] = ()
 
     @model_validator(mode="after")
     def validate_workspace_tools(self) -> Self:
@@ -154,22 +146,13 @@ class AgentConfig(RouteConfig):
     native: NativeConfig | None = None
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
-    sdk_disable: tuple[Annotated[str, Field(pattern=_SDK_PATH)], ...] = ()
-    eval_isolation: bool = False
-    eval_network_allowlist: tuple[Literal["web", "understand"], ...] = ()
-    user_delivery_mode: Literal["naive", "prefix"] | None = None
-    harness_skip_permissions: bool = False
     external_handoff: ExternalHarnessHandoff | None = None
     migration_receipt_sha256: HexKey | None = None
     migration_references_sha256: HexKey | None = None
     blocked_history_receipt_sha256: HexKey | None = None
     codex_workspace_tools: bool = False
-    antigravity_workspace_reads: dict[WorkspaceReadName, WorkspaceReadConfig] = Field(
-        default_factory=dict, max_length=16
-    )
     directory_source_sha256: HexKey | None = None
     directory_facts: DirectoryFacts | None = None
-    directory_only: bool = False
     managed_birth: ManagedBirthFacts | None = None
 
     def birth_label(self) -> str | None:
@@ -179,13 +162,6 @@ class AgentConfig(RouteConfig):
         if self.directory_facts is not None and self.directory_facts.label:
             return self.directory_facts.label
         return None if self.native is None else self.native.label
-
-    def unavailable_policy(self) -> str | None:
-        if self.eval_isolation and self.harness is not Harness.MEIVA:
-            return "evaluation isolation is unavailable for this external harness"
-        if self.harness is Harness.MEIVA and self.harness_skip_permissions:
-            return "the Host does not bypass provider approvals"
-        return None
 
     @field_validator("reasoning_effort")
     @classmethod
@@ -223,35 +199,12 @@ class AgentConfig(RouteConfig):
 
     @model_validator(mode="after")
     def validate_managed_tools(self) -> Self:
-        if self.antigravity_workspace_reads and (
-            not self.activate or self.harness is not Harness.ANTIGRAVITY
-        ):
-            raise ValueError("Workspace MCP reads require an active Antigravity agent")
         if self.codex_workspace_tools and (
             not self.activate
             or self.harness is not Harness.CODEX
             or self.migration_receipt_sha256 is not None
         ):
             raise ValueError("Managed workspace tools require an active non-imported Codex agent")
-        return self
-
-    @model_validator(mode="after")
-    def validate_directory_profile(self) -> Self:
-        if not self.directory_only:
-            return self
-        if self.directory_source_sha256 is None or self.migration_receipt_sha256 is None:
-            raise ValueError("directory-only Agents require pinned frozen metadata and receipt")
-        if any(
-            (
-                self.activate,
-                self.native,
-                self.migration_references_sha256,
-                self.blocked_history_receipt_sha256,
-            )
-        ):
-            raise ValueError(
-                "directory-only Agents cannot activate, resume, run schedules, or expose history"
-            )
         return self
 
     @model_validator(mode="after")
@@ -267,7 +220,7 @@ class AgentConfig(RouteConfig):
 
     @model_validator(mode="after")
     def validate_native_profile(self) -> Self:
-        if self.directory_only or self.blocked_history_receipt_sha256 is not None:
+        if self.blocked_history_receipt_sha256 is not None:
             return self
         if self.harness is Harness.MEIVA:
             self._require_native_launch_profile()
@@ -409,8 +362,6 @@ class NodeConfig(StrictJSON):
                 and self.executable_for(agent.harness) is None
             ):
                 raise ValueError(f"{agent.harness.value} requires an executable")
-        if not self.enable_sdk and any(agent.antigravity_workspace_reads for agent in self.agents):
-            raise ValueError("Antigravity workspace MCP reads require the host SDK")
         if not self.enable_sdk and any(agent.codex_workspace_tools for agent in self.agents):
             raise ValueError("Managed Codex workspace tools require the host SDK")
         return self
@@ -445,7 +396,7 @@ class NodeConfig(StrictJSON):
         return {
             entry.agent: entry.migration_receipt_sha256
             for entry in self.agents
-            if entry.migration_receipt_sha256 is not None and not entry.directory_only
+            if entry.migration_receipt_sha256 is not None
         }
 
     def history_reference_receipts(self) -> dict[UUID, str]:

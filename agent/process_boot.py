@@ -15,10 +15,8 @@ if TYPE_CHECKING:
     # `[type-checking.files]`.
     from langchain_core.language_models import BaseChatModel
 
-import meiva
 from base.api_contracts.agent_contract import Harness
 from base.cluster.machine import MachineIdentityReader
-from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import ModelOverrides, agent_setting
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_contract import ProviderBinding
@@ -50,68 +48,9 @@ def _names(value: object, setting: str) -> list[str]:
     return names
 
 
-# meiva:note
-# The plugin namespace `meiva.memory`, or None on a home that never loaded the memory plugin.
-# `meiva` answers a plugin name through a module `__getattr__` typed `Any` (the name exists only at
-# run time), so the namespace arrives as `object` and each attribute is named at its own use.
-def _memory_namespace() -> object | None:
-    try:
-        return object_of(getattr, meiva, "memory")
-    except AttributeError:
-        return None
-
-
 def apply_per_agent_sdk_disable(*, default_reader: Callable[[str, str], object]) -> None:
     configured = agent_setting("sdk_disable", default_reader=default_reader)
     sdk_disable.apply_sdk_disable(_names(configured, "sdk_disable"))
-
-
-def apply_per_agent_eval_isolation(
-    *, agent_id: int | None, default_reader: Callable[[str, str], object], home: Path
-) -> None:
-    if not agent_setting("eval_isolation", default_reader=default_reader):
-        return
-
-    allowed_network = set(
-        _names(
-            agent_setting("eval_network_allowlist", default_reader=default_reader),
-            "eval_network_allowlist",
-        )
-    )
-    disabled = ["agents.get_last_message", "mcps", "ui"]
-    if "web" not in allowed_network:
-        disabled.append("web")
-    if "understand" not in allowed_network:
-        disabled.append("understand")
-    sdk_disable.apply_sdk_disable(disabled)
-
-    if agent_id is None:
-        raise RuntimeError("eval isolation needs the agent identity of the exec it isolates")
-    isolated_pool = workspace_dir(agent_id, home=home) / "memory-pool"
-    isolated_pool.mkdir(parents=True, exist_ok=True)
-    memory = _memory_namespace()
-    if memory is not None:
-        # meiva:note
-        # The pool's documented help text is carried over verbatim: `meiva.memory.SHARED_PATH` is a
-        # `const(...)` whose `__doc__` is the body `help()` renders, and an isolated run must not
-        # describe a different directory than the one it points at.
-        doc = object_of(getattr, object_of(getattr, memory, "SHARED_PATH"), "__doc__")
-        if not isinstance(doc, str):
-            raise TypeError("meiva.memory.SHARED_PATH carries no help text to carry over")
-        # meiva:note
-        # `memory` is `object` here (`meiva` answers plugin names as `Any`), so the two writes are
-        # `setattr` with a constant name — the shape `B010` warns about, and the only shape that
-        # type-checks against an opaque namespace.
-        setattr(memory, "SHARED_PATH", meiva.const(isolated_pool, doc=doc))  # noqa: B010
-        setattr(memory, "search", _isolated_memory_search)  # noqa: B010
-
-
-# meiva:note
-# The isolated pool answers every recall with nothing: the notes it would find live in the cluster
-# pool this run must not read. Typed `object` because the plugin that owns `search` declares the
-# element type (`MemoryMatch`), and the agent core does not import a plugin.
-def _isolated_memory_search(_query: str, _k: int = 5) -> list[object]:
-    return []
 
 
 def init_process_scope(

@@ -1,6 +1,5 @@
 [uses]
 "test_config_boot_lite_base.py" = ["_config_child.py"]
-"test_config_env_values.py" = ["_config_child.py"]
 "test_home_resolution.py" = ["_config_child.py"]
 
 [debt.restricted-python]

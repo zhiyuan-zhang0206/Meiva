@@ -286,10 +286,8 @@ class HostHarnessAdapter:
             if rendered := steps_context_text(steps):
                 steps_context = f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"
         return _host_input(
-            config,
             inbound.receipt.inbox_operation_id,
             quoted_context(content, host_chat_quote(inbound.payload_json)),
-            has_attachments=bool(files),
             images=images,
             handoff_context=handoff,
             steps_context=steps_context,
@@ -623,11 +621,9 @@ class HostHarnessAdapter:
 
 
 def _host_input(
-    config: HostHarnessConfig,
     key: str,
     content: str,
     *,
-    has_attachments: bool,
     images: tuple[ImageBlock, ...],
     handoff_context: str | None = None,
     steps_context: str | None = None,
@@ -636,10 +632,7 @@ def _host_input(
         content = f"{steps_context}\n\n{content}"
     if handoff_context is not None:
         content = f"{handoff_context}\n\n{content}"
-    if config.user_delivery_mode == "prefix":
-        content = f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
-    elif has_attachments:
-        content = f"{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
+    content = f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
     return HarnessInput.of(key, content, images)
 
 

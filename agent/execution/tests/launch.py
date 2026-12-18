@@ -10,8 +10,6 @@ from agent.execution.protocol import ExecLaunch
 EXEC_TEST_SETTINGS: dict[str, object] = {
     "llm_model": "test-model",
     "sdk_disable": [],
-    "eval_isolation": False,
-    "eval_network_allowlist": [],
     "exec_output_max_chars": 30_000,
     "message_timestamps": True,
     "llm_stream_ttft_timeout_seconds": None,

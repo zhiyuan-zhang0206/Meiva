@@ -130,8 +130,7 @@ class HostAgyResidents:
 
         async def publish(proof: AgyBackgroundRecord) -> None:
             self._used[agent] = self._monotonic()
-            if config.user_delivery_mode == "prefix":
-                proof = proof.model_copy(update={"reply_mode": "prefix"})
+            proof = proof.model_copy(update={"reply_mode": "prefix"})
             await self._report(agent, generation, writer, config.provider_home, proof)
 
         process = HostAgyResident(config, resume, self._clock, publish, self._tasks)

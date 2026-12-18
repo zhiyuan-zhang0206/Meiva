@@ -497,13 +497,6 @@ async def test_off_means_no_call_and_no_write(three_skills: Path) -> None:
     assert scorer.calls == []
 
 
-async def test_eval_isolation_means_no_call(three_skills: Path) -> None:
-    scorer = _Scorer({"alpha": 0.9})
-
-    assert await _run(_state(_tail("user")), scorer, eval_isolation=True) is None
-    assert scorer.calls == []
-
-
 async def test_a_provider_failure_is_not_an_error_and_offers_nothing(
     three_skills: Path, loguru_records: LogRecords
 ) -> None:
