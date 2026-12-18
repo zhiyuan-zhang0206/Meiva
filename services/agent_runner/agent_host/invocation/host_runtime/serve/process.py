@@ -676,7 +676,7 @@ async def _run_live_services(
         _ = listeners.push_async_callback(stop_health_server, server)
         browser = process.browser
         browser_cfg = browser and replace(
-            browser, extra_routers=(*browser.extra_routers, mcp_router)
+            browser, extra_routers=(*browser.extra_routers, mcp_router), updating=quiesce.updating
         )
         await maybe_start_browser_server(
             tasks, listeners, browser_cfg, extra_routes, clock=process.clock

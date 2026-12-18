@@ -600,3 +600,55 @@ export const browser: Browser =
         navigator: window.navigator,
         document: window.document,
       }, warnToConsole);
+
+function isNextAsset(source: string, origin: string): boolean {
+  if (!URL.canParse(source, origin)) return false;
+  const asset = new URL(source, origin);
+  return asset.origin === origin && asset.pathname.startsWith("/_next/static/");
+}
+
+function isNextChunkError(error: unknown, origin: string): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "ChunkLoadError") return true;
+  const source = /^(?:Failed to load chunk |(?:Failed to fetch|Error loading) dynamically imported module: )(\S+)/i.exec(error.message)?.[1];
+  return source !== undefined && isNextAsset(source, origin);
+}
+
+const assetFailureListeners = new Set<() => void>();
+
+export function reportNextAssetFailure(error: unknown): void {
+  const href = browser.navigation.location()?.href;
+  if (href && isNextChunkError(error, new URL(href).origin)) {
+    for (const listener of assetFailureListeners) listener();
+  }
+}
+
+export function reloadPage(): void {
+  window.location.reload();
+}
+
+export function watchNextAssetFailures(onFailure: () => void, page: Window = window): () => void {
+  const origin = page.location.origin;
+
+  function onError(event: Event) {
+    const resource = event.target;
+    const source = resource instanceof HTMLScriptElement ? resource.src :
+      resource instanceof HTMLLinkElement && resource.rel === "stylesheet" ? resource.href : null;
+    if ((source && isNextAsset(source, origin)) ||
+        (event instanceof ErrorEvent && isNextChunkError(event.error, origin))) onFailure();
+  }
+
+  function onRejection(event: PromiseRejectionEvent) {
+    if (isNextChunkError(event.reason, origin)) onFailure();
+  }
+
+  // Resource errors only reach a capturing listener.
+  assetFailureListeners.add(onFailure);
+  page.addEventListener("error", onError, true);
+  page.addEventListener("unhandledrejection", onRejection);
+  return () => {
+    assetFailureListeners.delete(onFailure);
+    page.removeEventListener("error", onError, true);
+    page.removeEventListener("unhandledrejection", onRejection);
+  };
+}

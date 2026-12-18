@@ -58,7 +58,10 @@ export default async function RootLayout({
   // A nonce exists only for a live request. Waiting for one prevents Next from
   // prerendering framework scripts that cannot receive the request nonce.
   await connection();
-  const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const pageHeaders = await headers();
+  const nonce = pageHeaders.get("x-nonce") ?? undefined;
+  const release = pageHeaders.get("X-Meiva-Release");
+  const deployLocale = /^zh(?:[-,;]|$)/i.test(pageHeaders.get("accept-language")?.trim() ?? "") ? "zh" : "en";
 
   return (
     // suppressHydrationWarning on <html>: next-themes injects an inline
@@ -91,7 +94,7 @@ export default async function RootLayout({
         >
           Skip to main content
         </a>
-        <AppShell nonce={nonce}>{children}</AppShell>
+        <AppShell nonce={nonce} release={release} deployLocale={deployLocale}>{children}</AppShell>
       </body>
     </html>
   );

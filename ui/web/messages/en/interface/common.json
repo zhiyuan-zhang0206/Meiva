@@ -1,4 +1,8 @@
 {
+  "deployUpdating": "Meiva is updating…",
+  "deployReconnecting": "Connection lost. Reconnecting…",
+  "deployUpdated": "Updated to a new version",
+  "deployRefresh": "Refresh",
   "close": "Close",
   "delete": "Delete",
   "restart": "Restart",

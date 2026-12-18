@@ -1,3 +1,4 @@
+import asyncio
 import re
 import stat
 from collections.abc import Awaitable, Callable
@@ -11,6 +12,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, model_validator
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from base.agents.messages.quote import HostChatQuote
 from base.agents.to_user.models import WorkspaceDocumentKind
@@ -157,7 +160,9 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
         return await invoke("answer_questions", agent, submission.model_dump(mode="json"))
 
 
-def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
+def _agent_routes(
+    sessions: NodeSessions, call_host: CallHost, updating: asyncio.Event
+) -> APIRouter:
     router = APIRouter(prefix="/api/agents", dependencies=[Depends(sessions.authenticate)])
 
     # meiva:note
@@ -204,7 +209,7 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
 
     @router.get("/{agent}/stream")
     async def live_stream(request: Request, agent: AgentRef) -> Response:
-        return await stream_live_chat(request, call_host, agent, sessions.authorized)
+        return await stream_live_chat(request, call_host, agent, sessions.authorized, updating)
 
     @router.get("/{agent}/workspace/{kind}")
     async def workspace_document(
@@ -338,6 +343,22 @@ async def _invalid_request(request: Request, error: Exception) -> Response:
     return await request_validation_exception_handler(request, error)
 
 
+def _with_release_header(app: ASGIApp, release: str) -> ASGIApp:
+    # Wrap the entire app so even FastAPI's outer error handler gets the serving release.
+    async def serve(scope: Scope, receive: Receive, send: Send) -> None:
+        async def send_release(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Meiva-Release"] = release
+            await send(message)
+
+        if scope["type"] == "http" and Request(scope).url.path.startswith("/api/"):
+            await app(scope, receive, send_release)
+        else:
+            await app(scope, receive, send)
+
+    return serve
+
+
 def create_browser_app(
     call_host: CallHost,
     *,
@@ -351,7 +372,8 @@ def create_browser_app(
     extra_routers: tuple[APIRouter, ...] = (),
     commit_sha: str | None = None,
     web_upstream_port: int | None = None,
-) -> FastAPI:
+    updating: asyncio.Event | None = None,
+) -> ASGIApp:
     sessions = NodeSessions(
         gateway_token_digest,
         browser_origins,
@@ -362,7 +384,9 @@ def create_browser_app(
     )
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(sessions.router())
-    app.include_router(_agent_routes(sessions, call_host))
+    app.include_router(
+        _agent_routes(sessions, call_host, updating if updating is not None else asyncio.Event())
+    )
     app.include_router(node_chat_view_router(sessions, call_host))
     app.include_router(live_node_status_router(sessions.authenticate, call_host))
     app.include_router(node_schedules_router(sessions.authenticate, call_host))
@@ -402,4 +426,4 @@ def create_browser_app(
     app.add_exception_handler(RequestValidationError, _invalid_request)
     if web_upstream_port is not None:
         install_web_proxy(app, web_upstream_port)
-    return app
+    return _with_release_header(app, f"rel-{commit_sha}" if commit_sha is not None else "unknown")

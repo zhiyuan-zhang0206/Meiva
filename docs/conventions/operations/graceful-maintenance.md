@@ -33,6 +33,24 @@ falling back to `launchctl kickstart -k`. Fleet releases unload each job, wait f
 old process to exit, and load the installed plist again. Fleet release pruning runs
 after a successful cutover, while prepare can reclaim staging space and old backups.
 
+## What an open Web tab shows
+
+Keep a conversation open on the gateway being updated. Its existing SSE stream
+carries an `updating` control comment as quiesce begins. An unannounced
+disconnect shows a reconnecting banner. Reads pause while the tab reconnects
+with backoff. The banner clears when the same release returns.
+
+The gateway identifies its serving commit on every `/api/…` response with
+`X-Meiva-Release: rel-<full commit SHA>` (`unknown` when unavailable). The
+Web document carries the same header for the commit of its own process, so
+the tab waits for the matching Web process before refreshing. A different
+release or a failed Next.js build asset shows the updated banner. An empty
+composer refreshes automatically once per release per tab. With unsent text,
+use the banner's Refresh button. The composer restores its existing tab draft.
+
+Both ends need this behavior to display the quiesce notice. Observe it on a
+cutover from a release that already includes it.
+
 ## What the agent host does on SIGTERM
 
 **The agent host settles its own turns.** On SIGTERM it refuses new turns,
