@@ -25,6 +25,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
 )
 from base.cluster.authority.peer_contract.trust import OPERATOR, AgentNumbering, body_digest
+from base.cluster.authority.tests.hosting_fixture import record_hosts, record_local
 from base.daemon.http_transport import start_daemon_http
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
@@ -146,12 +147,18 @@ def birth_writer(request: BirthRequest, config: NodeConfig) -> HostLocalWrites:
     agents.mkdir(parents=True, exist_ok=True)
     node = HostLocalNode(
         agents,
-        agents.parent / "node.db",
+        agents.parent / "host.db",
         MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), config.genesis_digest),
         "mini",
         False,
         2,
         Lock(),
+    )
+    # The registry import of a real boot records each configured placement's host.
+    record_hosts(
+        node.node_database,
+        node.local_node,
+        *(entry.chain()[-1] for entry in (*config.agents, *config.routes)),
     )
     return HostLocalWrites(node, lambda _principal, _agent: True, _NoWake())
 
@@ -246,6 +253,13 @@ def _make_peer_config(
     return home, config
 
 
+def _activate_hosted(writes: HostLocalWrites, entry: AgentConfig) -> None:
+    """Activate a newborn here and record its host, as the registry of a real birth does."""
+    _ = ensure_placement_directory(writes, entry.agent)
+    writes.activate(entry.agent, entry.chain())
+    record_local(writes.node.node_database, writes.node.local_node, entry.agent)
+
+
 async def _start_peer_node(
     stack: AsyncExitStack,
     tmp_path: Path,
@@ -284,7 +298,7 @@ async def _start_peer_node(
     writes = HostLocalWrites(
         HostLocalNode(
             agents_dir,
-            agents_dir.parent / "node.db",
+            agents_dir.parent / "host.db",
             MembershipLog(CLUSTER, public_key(KEYS[OPERATOR]), genesis),
             name,
             False,
@@ -293,6 +307,12 @@ async def _start_peer_node(
         ),
         lambda principal, agent: agent in active and principal in known,
         _NoWake(),
+    )
+    # The registry import of a real boot records each configured placement's host.
+    record_hosts(
+        writes.node.node_database,
+        name,
+        *(entry.chain()[-1] for entry in (*state.config.agents, *state.config.routes)),
     )
     provisioned = provision(writes, state.config, home=home, user_home=home)
     active.update(provisioned.local_agents)
@@ -305,8 +325,7 @@ async def _start_peer_node(
         assert entry.managed_birth is not None
         worker = managed_worker(entry.managed_birth, entry.model)
         assert worker is not None
-        _ = ensure_placement_directory(writes, entry.agent)
-        writes.activate(entry.agent, entry.chain())
+        _activate_hosted(writes, entry)
         roster[entry.agent] = entry.harness
         identities[entry.agent] = worker
         known.add(OriginPrincipal(f"agent:{entry.agent}"))

@@ -24,9 +24,8 @@ from base.agents.inbox.host_write import (
     request_digest,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
-from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of, object_sequence
@@ -67,10 +66,10 @@ class AgentMessage:
     payload_json: str | None
     principal: OriginPrincipal
 
-    def as_peer_inbound(self, generation: int) -> PeerInbound:
+    def as_peer_inbound(self) -> PeerInbound:
         return PeerInbound(
             agent=str(self.target),
-            routed_generation=generation,
+            routed_generation=PLACEMENT_GENERATION,
             operation_key=self.operation_key.value,
             kind=self.kind,
             content=self.content,
@@ -289,6 +288,8 @@ class AgentLocator(Protocol):
 
     def forget(self, agent: UUID) -> None: ...
 
+    async def refresh(self) -> set[str]: ...
+
 
 @dataclass(frozen=True, slots=True)
 class AgentMessageBatch:
@@ -311,7 +312,7 @@ class AgentMessageDelivery:
         *,
         kind: str = "message",
         payload_json: str | None = None,
-        authorize_source: Callable[[Connection, int], None] | None = None,
+        authorize_source: Callable[[Connection], None] | None = None,
     ) -> QueuedAgentMessage:
         agent = parse_agent_uuid(source)
         message = AgentMessage(
@@ -342,18 +343,18 @@ class AgentMessageDelivery:
 
     def pending(self, source: OutboxSource) -> tuple[tuple[UUID, int], ...]:
         """What an outbox (the node's, or an agent's) has not delivered yet, by target."""
-        with self._source_transaction(source, write=False) as (conn, _, _):
+        with self._source_transaction(source, write=False) as (conn, _):
             return pending_targets(conn)
 
     def _enqueue(
         self,
         message: AgentMessage,
-        authorize_source: Callable[[Connection, int], None] | None,
+        authorize_source: Callable[[Connection], None] | None,
     ) -> QueuedAgentMessage:
-        _ = message.as_peer_inbound(MAX_SEQ).body()
-        with self._source_transaction(message.source) as (conn, _, generation):
+        _ = message.as_peer_inbound().body()
+        with self._source_transaction(message.source) as (conn, _):
             if authorize_source is not None:
-                authorize_source(conn, generation)
+                authorize_source(conn)
             queued = enqueue_message(conn, message)
         if self.wake_outbox is not None and queued.receipt is None:
             self.wake_outbox(queued.source)
@@ -410,20 +411,27 @@ class AgentMessageDelivery:
         if self.locator is not None:
             self.locator.forget(agent)
 
+    async def refresh_home(self, agent: UUID) -> AgentHome | None:
+        """After a `not_home` answer: ask every peer again, then where the Agent lives now."""
+        self.forget_home(agent)
+        if self.locator is not None:
+            _ = await self.locator.refresh()
+        return await self.home_of(agent)
+
     def local_home(self, agent: UUID) -> AgentHome | None:
-        """The local placement when this node hosts the Agent; None for any other Agent."""
+        """This node when its registry names it the Agent's host; None for any other Agent."""
         database = self._database(agent)
         if not database.is_file():
             return None
         with read_transaction(database, timeout_s=self.writes.node.timeout_s) as conn:
-            state = self._authority(agent).read(conn)
+            state = self.writes.authority(conn, agent)
         local = self.writes.node.local_node
-        if state.placement.host_node != local or state.status not in {
+        if state.host_node != local or state.status not in {
             AuthorityStatus.ACTIVE,
             AuthorityStatus.FROZEN,
         }:
             return None
-        return AgentHome(local, state.placement.generation)
+        return AgentHome(local, PLACEMENT_GENERATION)
 
     def receive(self, packet: AgentMessagePacket) -> AgentMessagePacket:
         """Accept one message for an Agent this node hosts; the peer route admitted the sender."""
@@ -446,7 +454,7 @@ class AgentMessageDelivery:
         body = AckBody(
             attempt=packet.attempt_digest,
             digest=receipt.digest,
-            receipt_generation=receipt.generation,
+            receipt_generation=PLACEMENT_GENERATION,
             inbox_id=receipt.inbox_id,
         ).body()
         return AgentMessagePacket(
@@ -454,16 +462,16 @@ class AgentMessageDelivery:
         )
 
     def _pending(self, source: OutboxSource, limit: int) -> list[AgentMessage]:
-        with self._source_transaction(source, write=False) as (conn, _, _):
+        with self._source_transaction(source, write=False) as (conn, _):
             if not has_pending_messages(conn):
                 return []
-        with self._source_transaction(source) as (conn, _, _):
+        with self._source_transaction(source) as (conn, _):
             return pending_batch(conn, source, self._principal(source), limit=limit)
 
     def _prepare(self, message: AgentMessage, home: AgentHome) -> AgentMessagePacket:
-        with self._source_transaction(message.source, write=False) as (_, trust, _):
+        with self._source_transaction(message.source, write=False) as (_, trust):
             _ = trust.require_active(home.node)
-        body = message.as_peer_inbound(home.generation).body()
+        body = message.as_peer_inbound().body()
         local = self.writes.node.local_node
         if message.source is None:
             return AgentMessagePacket(local, home.node, message.target, INBOX_ACCEPT_NODE, body)
@@ -479,30 +487,25 @@ class AgentMessageDelivery:
             message.target,
         ):
             raise PeerContractError("agent message reply is from a different target or node")
-        routed = PeerInbound.model_validate_json(attempt.body).routed_generation
         ack = AckBody.decode(reply.body)
         request = message.request()
-        if (
-            ack.attempt != attempt.attempt_digest
-            or ack.digest != request_digest(request)
-            or ack.receipt_generation > routed
-        ):
+        if ack.attempt != attempt.attempt_digest or ack.digest != request_digest(request):
             raise PeerContractError("agent message acknowledgement does not match the attempt")
         receipt = DeliveryReceipt(
             message.target,
-            ack.receipt_generation,
+            PLACEMENT_GENERATION,
             request.principal,
             request.operation_key,
             ack.digest,
             ack.inbox_id,
         )
-        with self._source_transaction(message.source) as (conn, _, _):
+        with self._source_transaction(message.source) as (conn, _):
             return settle_message(conn, message, receipt, ack_digest=reply.attempt_digest)
 
     @contextmanager
     def _source_transaction(
         self, source: OutboxSource, *, write: bool = True
-    ) -> Generator[tuple[Connection, ClusterTrust, int]]:
+    ) -> Generator[tuple[Connection, ClusterTrust]]:
         if source is None:
             with self._node_transaction(write=write) as found:
                 yield found
@@ -518,20 +521,20 @@ class AgentMessageDelivery:
                 else read_transaction(database, timeout_s=self.writes.node.timeout_s)
             )
             with transaction as conn:
-                state = self._authority(source).read(conn)
+                state = self.writes.authority(conn, source)
                 if (
                     state.status is AuthorityStatus.FROZEN
-                    and state.placement.host_node == self.writes.node.local_node
+                    and state.host_node == self.writes.node.local_node
                 ):
                     raise AgentFrozenError(f"agent {source} is frozen for transfer")
                 if not state.writable:
                     raise NotCurrentHostError(f"agent {source} has no active local host")
                 if write:
                     install_outbox(conn)
-                yield conn, trust, state.placement.generation
+                yield conn, trust
 
     @contextmanager
-    def _node_transaction(self, *, write: bool) -> Generator[tuple[Connection, ClusterTrust, int]]:
+    def _node_transaction(self, *, write: bool) -> Generator[tuple[Connection, ClusterTrust]]:
         node = self.writes.node
         with node.commit_gate:
             trust = self.writes.read_membership_snapshot()
@@ -543,7 +546,7 @@ class AgentMessageDelivery:
             with transaction as conn:
                 if write:
                     install_outbox(conn)
-                yield conn, trust, 0
+                yield conn, trust
 
     def _database(self, agent: UUID) -> Path:
         database = self.writes.node.agent_state_dir / str(parse_agent_uuid(agent)) / "agent.db"
@@ -554,7 +557,3 @@ class AgentMessageDelivery:
     def _write(self, database: Path) -> AbstractContextManager[Connection]:
         node = self.writes.node
         return write_transaction(database, darwin=node.darwin, timeout_s=node.timeout_s)
-
-    def _authority(self, agent: UUID) -> AgentAuthorityStore:
-        node = self.writes.node
-        return AgentAuthorityStore(node.membership.cluster_id, agent, local_node=node.local_node)

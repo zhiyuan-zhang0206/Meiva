@@ -29,17 +29,16 @@ class ScheduleClusterDirectory(Protocol):
 
 # meiva:note
 # The SDK registration of one provider process (a Claude Code or Codex CLI, an Antigravity
-# transport, a native execute_code child). It names the agent and the host generation the process
-# was opened for, not a host turn: the process answers turns the CLI starts by itself and runs
-# background sub-agents and shells after the turn that opened it settled, and all of them may call
-# `meiva.*`. A call is admitted while the agent is writable on this host at `generation` and the
-# caller descends from `process`. Stopping an agent interrupts or closes the process; the SDK does
-# not refuse a stopped turn's callers.
+# transport, a native execute_code child). It names the agent the process was opened for, not a
+# host turn: the process answers turns the CLI starts by itself and runs background sub-agents and
+# shells after the turn that opened it settled, and all of them may call `meiva.*`. A call is
+# admitted while this host may write the agent (`host_node` is this node and the agent is active)
+# and the caller descends from `process`. Stopping an agent interrupts or closes the process; the
+# SDK does not refuse a stopped turn's callers.
 @dataclass(frozen=True, slots=True)
 class LaunchSession:
     process: OwnedProcess
     agent: UUID
-    generation: int
     workspace: Path
     disabled: tuple[str, ...]
 

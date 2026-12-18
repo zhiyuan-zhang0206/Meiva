@@ -16,7 +16,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
 
 from .operator_contracts import OperatorAgentTarget, operator_json
 
-type StepsClaimCheck = Callable[[Connection, int], None]
+type StepsClaimCheck = Callable[[Connection], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,10 +35,9 @@ class HostSteps:
         self, agent: UUID, items: Sequence[StepItemIn], authorize: StepsClaimCheck
     ) -> AgentStepsSnapshot:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
-            generation = state.placement.generation
             if not state.writable:
                 raise NotCurrentHostError("Steps require the current writable Host")
-            authorize(conn, generation)
+            authorize(conn)
             return write_agent_steps(conn, items, now=self.now())
 
 

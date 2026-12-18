@@ -88,6 +88,7 @@ def agent_row(entry: AgentConfig, kind: AgentKind) -> RegistryRow:
         reasoning_effort=entry.reasoning_effort,
         workspace=str(entry.workspace),
         display_to_user=visible,
+        host_node=entry.chain()[-1].host_node,
     )
 
 
@@ -97,6 +98,7 @@ def route_row(route: RouteConfig) -> RegistryRow:
         kind="route",
         status="remote",
         entry_json=route.model_dump_json(exclude_unset=True),
+        host_node=route.chain()[-1].host_node,
     )
 
 

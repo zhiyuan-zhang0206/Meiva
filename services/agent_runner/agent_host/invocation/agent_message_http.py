@@ -9,13 +9,15 @@ from pydantic import UUID7, BaseModel, ConfigDict
 from base.agents.inbox.host_write import (
     AgentFrozenError,
     NotCurrentHostError,
+    NotHomeError,
     OperationKeyConflictError,
     PrincipalNotAuthorizedError,
     StaleHostRouteError,
     UnprovenFutureHostError,
 )
+from base.cluster.authority.generation import UnsupportedGenerationError
 from base.cluster.authority.peer_contract.agent_numbers import AgentNumberConflictError
-from base.cluster.authority.peer_contract.trust import PeerContractError
+from base.cluster.authority.peer_contract.trust import PeerContractError, canonical_json
 from base.daemon.http_transport import RouteHandler
 from base.host.net.peer_exchange import PeerReplyTooLargeError, post_peer_bytes
 
@@ -24,6 +26,9 @@ from .agent_message_wire import AgentMessagePacket
 
 AGENT_MESSAGE_PEER_PATH = "/host-local/agent-message"
 MAX_AGENT_MESSAGE_PACKET_BYTES = 1024 * 1024
+# `not_home`: the addressed agent's host is another node. The caller refreshes its peer directory
+# once and asks again; an older caller treats it like any other refusal.
+NOT_HOME_STATUS = 421
 
 _JSON = "application/json"
 
@@ -153,8 +158,13 @@ def agent_message_peer_route(
             return 409, b'{"error":"agent message operation key conflict"}', _JSON
         except PrincipalNotAuthorizedError:
             return 403, b'{"error":"agent message principal refused"}', _JSON
+        except UnsupportedGenerationError:
+            return 422, b'{"code":"unsupported_generation"}', _JSON
         except ValueError:
             return 422, b'{"error":"agent message peer request refused"}', _JSON
+        except NotHomeError as exc:
+            body = canonical_json({"code": "not_home", "host_node": exc.host_node})
+            return NOT_HOME_STATUS, body, _JSON
         except (
             AgentFrozenError,
             NotCurrentHostError,

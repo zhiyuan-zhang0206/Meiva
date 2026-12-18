@@ -11,6 +11,7 @@ from base.agents.inbox.host_write import (
     EXTERNAL_MCP_PRINCIPAL,
     InboundRequest,
     NotCurrentHostError,
+    NotHomeError,
     OperationKey,
     OperationKeyConflictError,
     OriginPrincipal,
@@ -27,12 +28,14 @@ from base.agents.incarnation.host_sdk import (
     SpawnAgent,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.cluster.authority.generation import PLACEMENT_GENERATION, require_generation_zero
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.net.peer_exchange import PeerHTTPStatusError
 
 from ...agent_message_delivery import AgentHome, AgentMessageDelivery, PeerMessageExchange
+from ...agent_message_http import NOT_HOME_STATUS
 from ...agent_message_wire import AgentMessagePacket
 from ...host_local import HostLocalWrites
 from ...host_turn import HostTurnExecutor
@@ -61,7 +64,7 @@ from .agent_interrupt import interrupt_intent
 
 type _Request = Snapshot | LastMessage | Interrupt
 type _Reply = TurnSnapshot | LastMessageResult | InterruptResult
-type _SourceClaim = Callable[[Connection, int], None]
+type _SourceClaim = Callable[[Connection], None]
 # Who calls: an Agent hosted here, or `NODE_CALLER`, this node for a caller that is no Agent
 # (an external MCP client). A node call keeps its state in `host.db` and reaches the target as
 # `external:mcp`, the principal the same call has when the target is hosted here.
@@ -69,7 +72,7 @@ type CallSource = UUID | None
 NODE_CALLER: CallSource = None
 
 
-def _no_claim(_conn: Connection, _generation: int) -> None:
+def _no_claim(_conn: Connection) -> None:
     return None
 
 
@@ -165,22 +168,45 @@ class AgentPeerCalls:
                 else read_transaction(node.node_database, timeout_s=node.timeout_s)
             )
             with node.commit_gate, transaction as conn:
-                authorize_source(conn, 0)
+                authorize_source(conn)
                 yield conn
             return
         with self.writes.local_turn_transaction(source, write=write) as (conn, state):
             if not state.writable:
                 raise NotCurrentHostError("Agent operation requires its active source")
-            authorize_source(conn, state.placement.generation)
+            authorize_source(conn)
             yield conn
 
+    # meiva:note
+    # A route can be stale: the directory remembered a node that is no longer the Agent's host,
+    # which answers `not_home`. Nothing was applied there, so the caller refreshes the directory
+    # once and asks again; a second `not_home` reaches the caller.
     async def _call(
         self, source: CallSource, target: UUID, operation: _Request, authorize_source: _SourceClaim
     ) -> _Reply:
-        home = await self._home(target)
+        try:
+            return await self._call_home(
+                source, target, await self._home(target), operation, authorize_source
+            )
+        except NotHomeError:
+            if self.delivery is None:
+                raise
+            home = await self.delivery.refresh_home(target)
+            if home is None:
+                raise
+        return await self._call_home(source, target, home, operation, authorize_source)
+
+    async def _call_home(
+        self,
+        source: CallSource,
+        target: UUID,
+        home: AgentHome,
+        operation: _Request,
+        authorize_source: _SourceClaim,
+    ) -> _Reply:
         local = self.writes.node.local_node
         query = AgentCall(
-            target=target, generation=home.generation, nonce=self.nonce(), operation=operation
+            target=target, generation=PLACEMENT_GENERATION, nonce=self.nonce(), operation=operation
         )
 
         def prepare() -> None:
@@ -207,7 +233,12 @@ class AgentPeerCalls:
         )
         try:
             reply = await self.exchange(packet)
-        except (ConnectionError, PeerHTTPStatusError):
+        except PeerHTTPStatusError as exc:
+            self._forget(target)
+            if exc.status == NOT_HOME_STATUS:
+                raise NotHomeError(target, None) from exc
+            raise
+        except ConnectionError:
             self._forget(target)
             raise
         if (reply.action, reply.sender, reply.audience, reply.agent) != (
@@ -235,11 +266,11 @@ class AgentPeerCalls:
 
     def _local_home(self, target: UUID) -> AgentHome | None:
         try:
-            _, placement, _ = self.writes.read_route_snapshot(target)
+            _, route, _ = self.writes.read_route_snapshot(target)
         except NotCurrentHostError:
             return None
         local = self.writes.node.local_node
-        return AgentHome(local, placement.generation) if placement.host_node == local else None
+        return AgentHome(local, PLACEMENT_GENERATION) if route.host_node == local else None
 
     def _forget(self, target: UUID) -> None:
         if self.delivery is not None:
@@ -333,6 +364,9 @@ class AgentPeerCalls:
         if packet.action in {AGENT_SPAWN, AGENT_SPAWN_NODE}:
             return await self.receive_spawn(packet)
         query = AgentCall.model_validate_json(packet.body)
+        require_generation_zero(query.generation)
+        if isinstance(query.operation, Interrupt):
+            require_generation_zero(query.operation.selection.generation)
         if packet.action == AGENT_CALL_NODE:
             # A call of the sending node itself; it names the target as `agent`.
             if packet.agent != query.target:
@@ -388,8 +422,8 @@ class AgentPeerCalls:
 
     def _target_scope(self, query: AgentCall, principal: OriginPrincipal) -> HostScopeCheck:
         def authorize(_trust: ClusterTrust, state: AuthorityState) -> None:
-            if not state.writable or state.placement.generation != query.generation:
-                raise NotCurrentHostError("Agent operation target placement is unavailable")
+            if not state.writable:
+                raise NotCurrentHostError("Agent operation target is not writable on this host")
             if not self.writes.admit_inbound(principal, query.target):
                 raise PrincipalNotAuthorizedError(principal.value)
 
@@ -407,19 +441,17 @@ class AgentPeerCalls:
         key = sha256(operation.operation_key.encode()).hexdigest()
         request = InboundRequest(
             query.target,
-            query.generation,
+            PLACEMENT_GENERATION,
             principal,
             OperationKey(f"peer-interrupt:{key}"),
             "chat",
             operation.message,
         )
-        selected = (
-            operation.selection.inbox_id
-            if operation.selection.generation == query.generation
-            else None
-        )
         interrupted, record = await asyncio.to_thread(
-            self.turns.interrupt_with_reason, request, selected=selected, authorize=authorize
+            self.turns.interrupt_with_reason,
+            request,
+            selected=operation.selection.inbox_id,
+            authorize=authorize,
         )
         if record is not None:
             self.turns.signal_cancel(query.target, record)
@@ -428,13 +460,11 @@ class AgentPeerCalls:
     def _snapshot(self, target: UUID, authorize: HostScopeCheck) -> TurnSnapshot:
         with self.writes.local_turn_transaction(target, write=False, authorize=authorize) as (
             conn,
-            state,
+            _,
         ):
             turn = latest_turn(conn) if has_turn_schema(conn) else None
             inbox_id = None
             if turn is not None and turn.status is HostTurnStatus.RUNNING:
-                if turn.generation != state.placement.generation:
-                    raise NotCurrentHostError("Agent running claim belongs to another placement")
                 inbox_id = turn.inbox_id
-            selection = Selection(generation=state.placement.generation, inbox_id=inbox_id)
+            selection = Selection(generation=PLACEMENT_GENERATION, inbox_id=inbox_id)
             return TurnSnapshot(selection=selection)

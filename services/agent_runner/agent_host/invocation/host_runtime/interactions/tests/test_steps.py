@@ -21,6 +21,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_membership,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.steps import (
     HostSteps,
@@ -52,6 +53,7 @@ def _writes(home: Path) -> HostLocalWrites:
         index=0, host="mini", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=_AGENT
     )
     writes.activate(_AGENT, (origin,))
+    record_local(writes.node.node_database, writes.node.local_node, _AGENT)
     return writes
 
 
@@ -76,7 +78,7 @@ def test_host_steps_read_write_and_apply_operator_steps(tmp_path: Path) -> None:
             StepItemIn(title="Inspect", status="in_progress"),
             StepItemIn(title="Verify", status="pending"),
         ],
-        lambda _conn, gen: None if gen == 0 else pytest.fail("unexpected generation"),
+        lambda _conn: None,
     )
     assert snap1.updated_at == _T0
     assert [s.status_changed_at for s in snap1.steps] == [_T0, _T0]
@@ -88,7 +90,7 @@ def test_host_steps_read_write_and_apply_operator_steps(tmp_path: Path) -> None:
             StepItemIn(title="Inspect", status="done"),
             StepItemIn(title="Verify", status="blocked", blocked_reason="Waiting review"),
         ],
-        lambda _conn, _gen: None,
+        lambda _conn: None,
     )
     assert snap2.updated_at == _T1
     assert [s.status_changed_at for s in snap2.steps] == [_T1, _T1]
@@ -120,4 +122,4 @@ def test_host_steps_rejects_frozen_agent(tmp_path: Path) -> None:
     writes.freeze_for_transfer(_AGENT)
     steps = HostSteps(writes, lambda: _T0)
     with pytest.raises(NotCurrentHostError):
-        _ = steps.set(_AGENT, [StepItemIn(title="Work", status="in_progress")], lambda _c, _g: None)
+        _ = steps.set(_AGENT, [StepItemIn(title="Work", status="in_progress")], lambda _c: None)

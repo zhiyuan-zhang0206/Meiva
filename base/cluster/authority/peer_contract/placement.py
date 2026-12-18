@@ -86,9 +86,13 @@ class PlacementPrefix:
         if bool(self.digests) != (self.host_node is not None):
             raise BrokenPlacementChainError("placement host and digests must be present together")
 
+    # meiva:note
+    # The legacy placement generation: the head's index, and 0 for an agent with no chain (an
+    # agent born without `placement_link` reads like every other). Chain comparisons use the
+    # digest count, never this value.
     @property
     def generation(self) -> int:
-        return len(self.digests) - 1
+        return max(len(self.digests) - 1, 0)
 
 
 def _signer_key(trust: ClusterTrust, link: PlacementLink, previous: PlacementLink | None) -> bytes:

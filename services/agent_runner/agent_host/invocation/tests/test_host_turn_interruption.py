@@ -38,6 +38,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.output_evidence import (
@@ -210,6 +211,7 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
     writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     receipt = writes.accept(_inbound("Recover this public reply")).receipt
     successor = writes.accept(_inbound("Process the next input")).receipt
     provider, workspace = home / "claude", home / "workspace"
@@ -280,6 +282,7 @@ async def _seed(
     writes = _host(path)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     if legacy:
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
             _ = conn.execute(_LEGACY_TURNS)
@@ -386,6 +389,7 @@ async def test_automatic_interruption_preserves_legacy_work_and_timing(
     writes = _host(tmp_path)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = conn.execute(_LEGACY_TURNS)
         if upgrade_blocked:
@@ -648,6 +652,7 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
     writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     first = writes.accept(_inbound("first turn crash before completing")).receipt
     writer = uuid5(AGENT, first.inbox_operation_id)
 

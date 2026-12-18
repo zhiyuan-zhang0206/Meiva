@@ -21,6 +21,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnResult,
@@ -42,6 +43,7 @@ def fixture_host(directory: Path) -> HostLocalWrites:
     writes = HostLocalWrites(node, lambda _principal, agent: agent == AGENT, _Wake())
     writes.append_membership(genesis)
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     return writes
 
 

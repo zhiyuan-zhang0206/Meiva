@@ -20,7 +20,6 @@ __all__ = ["FakeHostInboxWriter", "RecordingWake"]
 @dataclass(slots=True)
 class FakeHostInboxWriter:
     agent: uuid.UUID = field(default_factory=lambda: uuid.UUID(int=0))
-    generation: int = 0
     status: AuthorityStatus = AuthorityStatus.ACTIVE
     authorized: bool = True
     log: list[str] = field(default_factory=list)
@@ -29,7 +28,7 @@ class FakeHostInboxWriter:
 
     def accept(self, request: InboundRequest) -> DeliveryResult:
         slot = (request.principal.value, request.operation_key.value)
-        facts = HostFacts(self.agent, self.generation, self.status, self.authorized)
+        facts = HostFacts(self.agent, self.status, self.authorized)
         generation = require_inbound_authority(request, facts=facts)
         decision = decide_inbound(self.receipts.get(slot), request, host_generation=generation)
         if not isinstance(decision, Insert):
@@ -38,7 +37,7 @@ class FakeHostInboxWriter:
         self.inbox.append(request)
         receipt = DeliveryReceipt(
             agent=request.agent,
-            generation=self.generation,
+            generation=generation,
             principal=request.principal,
             operation_key=request.operation_key,
             digest=decision.digest,

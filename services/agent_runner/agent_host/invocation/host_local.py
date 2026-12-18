@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
@@ -19,6 +19,7 @@ from base.agents.inbox.host_write import (
     InboundRequest,
     Insert,
     NotCurrentHostError,
+    NotHomeError,
     OriginPrincipal,
     decide_inbound,
     require_inbound_authority,
@@ -28,9 +29,11 @@ from base.agents.to_user.delivery.read_state import (
     initialize_read_state,
 )
 from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
+from base.cluster.authority.generation import PLACEMENT_GENERATION
+from base.cluster.authority.hosting import Hosting, read_hosting
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import PlacementLink, PlacementPrefix
+from base.cluster.authority.peer_contract.placement import PlacementLink
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import ClusterTrust, MembershipDocument
 from base.db.sqlite.agent_migration import ensure_agent_db_migrated, migrate_agent_db
@@ -39,6 +42,36 @@ from base.db.sqlite.write import read_transaction, write_transaction
 from .host_turn_types import HostScopeCheck
 
 _log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class HostRoute:
+    """Where an agent lives: its `host_node`, as this host's registry records it."""
+
+    agent: UUID
+    host_node: str
+    # The legacy placement generation peers still exchange; always `PLACEMENT_GENERATION`.
+    generation: int = PLACEMENT_GENERATION
+
+
+# meiva:note
+# The one seam that answers "may this host write this agent": `host_node == self`, plus `active`,
+# plus (for a provider-backed agent) the writer fence its turn path holds. `host_node` comes from
+# `host_agent_registry`; the agent.db supplies only the status, `active` or `frozen`. An agent whose
+# database has no placement chain has no status there: the registry's `active` row makes it active.
+# Every host-local read and write builds its `AuthorityState` here.
+def hosted_authority(chain: AuthorityState, hosting: Hosting | None) -> AuthorityState:
+    host_node = None if hosting is None else hosting.host_node
+    status = chain.status
+    if (
+        status is None
+        and hosting is not None
+        and hosting.active
+        and host_node is not None
+        and host_node == chain.local_node
+    ):
+        status = AuthorityStatus.ACTIVE
+    return replace(chain, status=status, host_node=host_node)
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,28 +183,33 @@ class HostLocalWrites:
             self.node.membership.create_schema(conn)
             self.node.membership.append(conn, document)
 
+    # meiva:note
+    # The route snapshot keeps the shape its callers destructure, `(trust, route, evidence)`: the
+    # evidence is the legacy placement chain, empty for an agent without one, and no caller
+    # decides by it. The contract release returns the route alone.
     def read_route_snapshot(
         self, target: UUID
-    ) -> tuple[ClusterTrust, PlacementPrefix, tuple[PlacementLink, ...]]:
+    ) -> tuple[ClusterTrust, HostRoute, tuple[PlacementLink, ...]]:
         return self.read_membership_snapshot(), *self.read_route_evidence(target)
 
-    def read_route_evidence(
-        self, target: UUID
-    ) -> tuple[PlacementPrefix, tuple[PlacementLink, ...]]:
-        database = self._agent_database(target)
-        if not database.is_file():
-            raise NotCurrentHostError(f"no known placement for agent {target}")
-        with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
-            state, chain = self._authority(target).read_placement_evidence(conn)
-        if state.placement.host_node is None:
-            raise NotCurrentHostError(f"no known placement for agent {target}")
-        return state.placement, chain
+    def read_route_evidence(self, target: UUID) -> tuple[HostRoute, tuple[PlacementLink, ...]]:
+        """The agent's host from the registry; `NotCurrentHostError` when it names none."""
+        hosting = self.read_hosting((target,)).get(target)
+        if hosting is None or hosting.host_node is None:
+            raise NotCurrentHostError(f"no known host for agent {target}")
+        return HostRoute(target, hosting.host_node), ()
+
+    def read_hosting(self, agents: Sequence[UUID]) -> dict[UUID, Hosting]:
+        with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
+            return read_hosting(conn, agents)
 
     def read_roster_placements(
-        self, agents: Sequence[UUID], cache: RosterCache[PlacementPrefix] | None = None
-    ) -> Generator[PlacementPrefix]:
+        self, agents: Sequence[UUID], cache: RosterCache[HostRoute] | None = None
+    ) -> Generator[HostRoute]:
         yield from self.read_roster_snapshots(
-            agents, lambda _agent, _conn, state: state.placement, cache=cache
+            agents,
+            lambda agent, _conn, _state: HostRoute(agent, self.node.local_node),
+            cache=cache,
         )
 
     def read_roster_snapshots[Row](
@@ -192,7 +230,11 @@ class HostLocalWrites:
             return
         if not membership_verified:
             _ = self.read_membership_snapshot()
+        hosting = self.read_hosting(agents)
         for agent in agents:
+            found = hosting.get(agent)
+            if found is None or found.host_node != self.node.local_node:
+                continue
             database = self._agent_database(agent)
             stamp = _db_stamp(database)
             if stamp is None:
@@ -201,7 +243,7 @@ class HostLocalWrites:
                 row = hit.row
             else:
                 try:
-                    row = self._read_roster_row(agent, database, project)
+                    row = self._read_roster_row(agent, database, found, project)
                 except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
                     _log.debug(
                         "Roster snapshot unavailable for agent %s: %s", agent, type(error).__name__
@@ -216,13 +258,13 @@ class HostLocalWrites:
         self,
         agent: UUID,
         database: Path,
+        hosting: Hosting,
         project: Callable[[UUID, Connection, AuthorityState], Row | None],
     ) -> Row | None:
         with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
-            state = self._authority(agent).read(conn)
-            if state.placement.host_node != self.node.local_node:
-                return None
-            return project(agent, conn, state)
+            return project(
+                agent, conn, hosted_authority(self._authority(agent).read(conn), hosting)
+            )
 
     def activate(self, agent: UUID, chain: Sequence[PlacementLink]) -> None:
         with self.node.commit_gate:
@@ -254,6 +296,11 @@ class HostLocalWrites:
         self.waker.wake(request.agent)
         return result
 
+    def authority(self, conn: Connection, agent: UUID) -> AuthorityState:
+        """The agent's authority read in `conn`, its agent.db, against the registry's host."""
+        hosting = self.read_hosting((agent,)).get(agent)
+        return hosted_authority(self._authority(agent).read(conn), hosting)
+
     def peer_inbound_receipt(
         self,
         request: InboundRequest,
@@ -278,9 +325,9 @@ class HostLocalWrites:
     ) -> Generator[tuple[Connection, AuthorityState]]:
         database = self._agent_database(agent)
         with self.node.commit_gate:
-            trust = self.read_membership_snapshot()
+            trust, hosting = self._read_trust_and_hosting(agent)
             if not database.is_file():
-                raise NotCurrentHostError(f"no committed local placement for agent {agent}")
+                raise NotHomeError(agent, None if hosting is None else hosting.host_node)
             if not write:
                 self.ensure_agent_migrated(database)
             transaction = (
@@ -292,7 +339,7 @@ class HostLocalWrites:
                 if write and not self.node.is_agent_migrated(database):
                     _ = migrate_agent_db(conn)
                     self._record_agent_migrated(database)
-                state = self._authority(agent).read(conn)
+                state = hosted_authority(self._authority(agent).read(conn), hosting)
                 self._require_local_head(state)
                 if authorize is not None:
                     authorize(trust, state)
@@ -315,27 +362,23 @@ class HostLocalWrites:
     ) -> Generator[tuple[Connection, Path, tuple[PlacementLink, ...]]]:
         database = self._agent_database(agent)
         with self.node.commit_gate:
-            _ = self.read_membership_snapshot()
-            if not database.is_file():
-                raise NotCurrentHostError(f"no committed placement for agent {agent}")
+            _, hosting = self._read_trust_and_hosting(agent)
+            host_node = None if hosting is None else hosting.host_node
+            if not database.is_file() or host_node != self.node.local_node:
+                raise NotHomeError(agent, host_node)
             self.ensure_agent_migrated(database)
             with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
-                state, chain = self._authority(agent).read_placement_evidence(conn)
-                if not chain or state.placement.host_node != self.node.local_node:
-                    raise NotCurrentHostError(f"agent {agent} is owned by another node")
+                _, chain = self._authority(agent).read_placement_evidence(conn)
+                if not chain:
+                    raise NotCurrentHostError(f"agent {agent} has no placement evidence")
                 yield conn, database.parent, chain
 
     def stage_inbound(
         self, conn: Connection, request: InboundRequest, *, target: UUID
     ) -> DeliveryResult:
-        state = self._authority(target).read(conn)
+        state = self.authority(conn, target)
         self._require_local_head(state)
-        facts = HostFacts(
-            target,
-            state.placement.generation,
-            state.status,
-            self.admit_inbound(request.principal, target),
-        )
+        facts = HostFacts(target, state.status, self.admit_inbound(request.principal, target))
         generation = require_inbound_authority(request, facts=facts)
         receipt = sqlite_store.read_receipt(conn, target, request.principal, request.operation_key)
         decision = decide_inbound(receipt, request, host_generation=generation)
@@ -349,10 +392,9 @@ class HostLocalWrites:
         )
 
     def _require_local_head(self, state: AuthorityState) -> None:
-        if (
-            state.status not in {AuthorityStatus.ACTIVE, AuthorityStatus.FROZEN}
-            or state.placement.host_node != self.node.local_node
-        ):
+        if state.host_node != self.node.local_node:
+            raise NotHomeError(state.placement.agent, state.host_node)
+        if state.status not in {AuthorityStatus.ACTIVE, AuthorityStatus.FROZEN}:
             raise NotCurrentHostError(
                 f"agent {state.placement.agent} is not active on this host; re-route"
             )
@@ -361,9 +403,10 @@ class HostLocalWrites:
     def _local_agent_transaction(self, agent: UUID) -> Generator[tuple[Connection, AuthorityState]]:
         with self.node.commit_gate:
             _ = self._read_trust()
+            hosting = self.read_hosting((agent,)).get(agent)
             with self._transaction(self._agent_database(agent)) as conn:
                 _ = migrate_agent_db(conn)
-                yield conn, self._authority(agent).read(conn)
+                yield conn, hosted_authority(self._authority(agent).read(conn), hosting)
 
     def _read_trust(self) -> ClusterTrust:
         with self._transaction(self.node.node_database) as conn:
@@ -372,6 +415,10 @@ class HostLocalWrites:
     def read_membership_snapshot(self) -> ClusterTrust:
         with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
             return self._committed_trust(conn)
+
+    def _read_trust_and_hosting(self, agent: UUID) -> tuple[ClusterTrust, Hosting | None]:
+        with read_transaction(self.node.node_database, timeout_s=self.node.timeout_s) as conn:
+            return self._committed_trust(conn), read_hosting(conn, (agent,)).get(agent)
 
     def _committed_trust(self, conn: Connection) -> ClusterTrust:
         trust = self.node.membership.read(conn)

@@ -29,6 +29,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
+from base.cluster.authority.tests.hosting_fixture import record_local
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -126,6 +127,7 @@ async def test_startup_recovery_settles_interrupted_and_proved_claude_turns(tmp_
     writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     first = writes.accept(_inbound("Interrupted before completion")).receipt
     second = writes.accept(_inbound("Completed on disk before restart")).receipt
     third = writes.accept(_inbound("Queued after restart")).receipt
@@ -210,6 +212,7 @@ async def test_startup_recovery_ignores_execution_uncertain_and_clears_legacy_da
     writes = _host(home)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
+    record_local(writes.node.node_database, writes.node.local_node, AGENT)
     legacy = writes.accept(_inbound("Legacy daemon restart")).receipt
 
     async def crash(_turn: HostTurnInput) -> HostTurnResult:
