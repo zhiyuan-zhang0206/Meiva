@@ -154,8 +154,9 @@ def graceful_restart_launchd_service(
     poll_s: float = _DEFAULT_POLL_S,
     phase: PhaseScope = _no_phase,
     unloaded_plist: Path | None = None,
+    restart_running: bool = True,
 ) -> None:
-    """Restart a loaded service or bootstrap an unloaded service from its plist.
+    """Start an unloaded service and optionally restart one that is already running.
 
     ``phase("bootout")`` brackets the stop-and-wait, ``phase("bootstrap")`` the kickstart.
     """
@@ -168,6 +169,8 @@ def graceful_restart_launchd_service(
     if old_pid is None:
         with phase("bootstrap"):
             _run_kickstart(target, run_subprocess, kill=False)
+        return
+    if not restart_running:
         return
 
     with phase("bootout"):
@@ -263,6 +266,31 @@ def bootout_launchd_agent(
     run_subprocess: SubprocessRunner,
 ) -> tuple[int, str]:
     return run_subprocess(["launchctl", "bootout", f"gui/{uid}/{label}"], None)
+
+
+def stop_launchd_agent(
+    target: str,
+    *,
+    run_subprocess: SubprocessRunner,
+    sleep: Sleep,
+    monotonic: Monotonic,
+    timeout_s: float,
+) -> None:
+    """Unload the job and wait for its original process to exit."""
+    code, output = run_subprocess(["launchctl", "print", target], None)
+    if code == 113:  # launchctl could not find the service.
+        return
+    if code != 0:
+        raise RuntimeError(f"launchctl print failed for {target}: {output.strip()}")
+    pid = parse_launchctl_pid(output)
+    code, output = run_subprocess(["launchctl", "bootout", target], None)
+    if code != 0:
+        raise RuntimeError(f"launchctl bootout failed for {target}: {output.strip()}")
+    deadline = monotonic() + timeout_s
+    while pid is not None and run_subprocess(["kill", "-0", str(pid)], None)[0] == 0:
+        if monotonic() >= deadline:
+            raise TimeoutError(f"{target} (PID {pid}) did not exit after bootout")
+        sleep(_DEFAULT_POLL_S)
 
 
 def reap_stale_deploy_plists(

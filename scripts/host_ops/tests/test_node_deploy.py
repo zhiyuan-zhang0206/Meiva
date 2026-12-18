@@ -337,6 +337,54 @@ def test_activate_and_rollback_bootstrap_an_unloaded_host(
     assert bootstraps == [(v2, new_plist), (v1, old_plist)]
 
 
+def test_start_loads_installed_job_and_stop_waits_for_its_pid(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    user_home = tmp_path / "user"
+    label = "io.meiva.host.mini"
+    plist = user_home / "Library" / "LaunchAgents" / f"{label}.plist"
+    target = f"gui/501/{label}"
+    outputs = iter([(113, ""), (0, ""), (0, "pid = 123"), (0, ""), (0, ""), (1, "")])
+    calls: list[tuple[str, ...]] = []
+    probes: list[str] = []
+    sleeps: list[float] = []
+
+    def run(
+        args: Sequence[str], _env: dict[str, str] | None, *, cwd: Path | None = None
+    ) -> tuple[int, str]:
+        calls.append(tuple(args))
+        return next(outputs)
+
+    def healthy(url: str, _timeout: float) -> bool:
+        probes.append(url)
+        return True
+
+    deployer = NodeDeployer(
+        home=home,
+        config_path=home / "host.json",
+        user_home=user_home,
+        label=label,
+        uid=501,
+        port=18281,
+        browser_port=8280,
+        run_subprocess=run,
+        probe_url=healthy,
+        sleep=sleeps.append,
+    )
+    deployer.start()
+    deployer.stop()
+
+    assert probes == ["http://127.0.0.1:18281/healthz", "http://127.0.0.1:8280/healthz"]
+    assert calls == [
+        ("launchctl", "print", target),
+        ("launchctl", "bootstrap", "gui/501", str(plist)),
+        ("launchctl", "print", target),
+        ("launchctl", "bootout", target),
+        ("kill", "-0", "123"),
+        ("kill", "-0", "123"),
+    ]
+    assert len(sleeps) == 1
+
+
 def test_backups_and_drain_scope_to_active_configured_agents(tmp_path: Path) -> None:
     home = tmp_path / "host"
     user_home = tmp_path / "user"

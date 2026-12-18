@@ -42,7 +42,7 @@ from .fs_ops import (
     write_bytes_atomic,
     write_deploy_status,
 )
-from .launchd import graceful_restart_launchd_service
+from .launchd import graceful_restart_launchd_service, stop_launchd_agent
 from .plist import render_host_plist
 
 _log = logging.getLogger(__name__)
@@ -377,12 +377,15 @@ class CoreNodeDeployer:
         self._write_status(result)
         return result
 
-    def _restart_service(self, release: Path) -> None:
+    def _restart_service(
+        self, release: Path | None = None, *, restart_running: bool = True
+    ) -> None:
         target = f"gui/{self.uid}/{self.label}"
-        plist = host_plist_path(HostLayout(self.home), release.name)
-        if not plist.is_file():
-            # Local stage reuses the installed plist and its current-release launcher.
-            plist = self.user_home / "Library" / "LaunchAgents" / f"{self.label}.plist"
+        plist = self.user_home / "Library" / "LaunchAgents" / f"{self.label}.plist"
+        if release is not None:
+            prepared = host_plist_path(HostLayout(self.home), release.name)
+            if prepared.is_file():
+                plist = prepared
         graceful_restart_launchd_service(
             target,
             run_subprocess=self.run_subprocess,
@@ -391,6 +394,23 @@ class CoreNodeDeployer:
             graceful_timeout_s=self.graceful_timeout_s,
             phase=self._stage,
             unloaded_plist=plist,
+            restart_running=restart_running,
+        )
+
+    def start(self, *, health_timeout_s: float = 30.0) -> None:
+        """Start the installed host job and wait for its listeners."""
+        self._restart_service(restart_running=False)
+        if not self._wait_healthy(health_timeout_s):
+            raise RuntimeError(f"Health probe failed for {self.label}")
+
+    def stop(self) -> None:
+        """Unload the installed host job and wait for its process to exit."""
+        stop_launchd_agent(
+            f"gui/{self.uid}/{self.label}",
+            run_subprocess=self.run_subprocess,
+            sleep=self.sleep,
+            monotonic=self.monotonic,
+            timeout_s=self.graceful_timeout_s,
         )
 
     def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
