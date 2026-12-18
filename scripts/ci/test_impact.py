@@ -127,6 +127,19 @@ def module_files(module: str, index: ModuleIndex) -> set[str]:
     return files
 
 
+# meiva:note
+# `python -m package` runs `package/__main__.py`, not just the package's `__init__.py`. A test that
+# starts such a process (the node gateway tests start `-m cli` and the host runtime) depends on
+# everything the entry module imports, so the launch fact must carry that edge or a change to the
+# process's code selects none of the tests that run it.
+def _package_main(module: str, index: ModuleIndex) -> set[str]:
+    door = index.file(module)
+    if door is None or not door.endswith("/__init__.py"):
+        return set()
+    main = index.file(f"{module}.__main__")
+    return set() if main is None else {main}
+
+
 def _scope_tests(scope: str, tests: frozenset[str]) -> set[str]:
     return {test for test in tests if test == scope or test.startswith(f"{scope}/")}
 
@@ -261,6 +274,8 @@ def build_impact(root: Path, tests: frozenset[str]) -> Impact:
                     member_sources.setdefault(fact, set()).add(rel)
             elif fact.kind in _MODULE_FACTS:
                 dependencies.update(module_files(fact.target, index))
+                if fact.kind is FactKind.PYTHON_MODULE:
+                    dependencies.update(_package_main(fact.target, index))
             else:
                 raise ValueError(f"Unsupported runtime dependency fact kind: {fact.kind}")
         dependencies.update(
