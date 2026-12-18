@@ -74,14 +74,38 @@ and retention tests use real files.
 before every handler and the three sink types below all see the same masked record. It masks a
 record on its way to disk only: an exec output a caller received back is unchanged.
 
-Three rules, and nothing that guesses past them: the password in a URL's userinfo
-(`scheme://user:password@` becomes `scheme://user:***@`; the user name is the identity the URL
-dials as, so it stays); the value of a mapping key named exactly `token`, `secret` or `password`
-(case-insensitive), including when that mapping was serialized into the message; and the value of
-an environment assignment whose key is upper-case and ends in `_TOKEN`/`_PASSWORD`/`_SECRET`
-(`MEIVA_API_TOKEN=...` becomes `MEIVA_API_TOKEN=***`). A key that merely contains one of those
-words — `token_count`, `PASSWORD_POLICY`, `TOKENIZER_PATH` — keeps its value, because the line that
-diagnoses a failure is usually the one next to the credential.
+The patcher's text rule, `redact_text` in `base/log/secret_text.py`, is pure so that every other
+writer shares it instead of keeping its own: a Chat work item (`bounded_work_item`, for a host
+turn's live steps and for the steps read back from a CLI's record), an external agent's reported
+work step (`upsert_work_steps`) and its display (`display_to_user`), and a harness turn's error
+summary (`sanitize_error_text`) are masked before they reach `agent.db`, `host.db` or the peer sync
+outbox. A new path that stores tool output or agent-authored text calls `redact_text` before its
+write.
+
+A credential is recognised two ways, and nothing guesses past them.
+
+- By name. The password in a URL's userinfo (`scheme://user:password@` becomes
+  `scheme://user:***@`; the user name is the identity the URL dials as, so it stays); the value of
+  a mapping key named exactly `token`, `secret`, `password`, `api_key` or `authorization`
+  (case-insensitive), including when that mapping was serialized into the message; an
+  `Authorization: Bearer <credential>` header; and the value of a secret-named key — a snake or
+  upper-case name ending in `_TOKEN`, `_PASSWORD`, `_SECRET`, `_API_KEY`, `_PRIVATE_KEY` or
+  `_ACCESS_KEY`, a camel-case one such as `accessToken` or `SecretAccessKey`, or `PASSWORD`,
+  `api_key`, `x-api-key`, `secret_key` — in every form a tool prints one: `KEY=value`, `export KEY=value`,
+  `KEY: value`, `"KEY": "value"`, `launchctl print`'s `"KEY" => "value"` and `KEY => value`, and a
+  plist's `<key>KEY</key><string>value</string>`. The key and its quoting stay
+  (`MEIVA_API_TOKEN=***`).
+- By shape, whatever the key or with none: Anthropic `sk-ant-oat01-…`/`sk-ant-api03-…`, OpenAI
+  `sk-proj-…`/`sk-svcacct-…`, any other `sk-` key with a body of 16 or more characters (DeepSeek,
+  OpenRouter), GitHub `ghp_`/`gho_`/`ghs_`/`github_pat_`, Slack `xoxb-`-style tokens, Google
+  `AIza…`, a long JWT, and an AWS secret key printed next to its `AKIA`/`ASIA` access key id. The
+  mask keeps the provider prefix and no body character (`sk-ant-oat01-***`), so a reader still
+  knows what was there.
+
+A key that merely contains one of those words — `token_count`, `PASSWORD_POLICY`,
+`TOKENIZER_PATH` — keeps its value, and so does a value with no provider prefix: a git SHA, a
+sha256 digest, a UUID or an access key id alone. The line that diagnoses a failure is usually the
+one next to the credential.
 
 The patcher is installed by the seams that open a process's sinks (`start_process_logging` and
 `init_subprocess_logger`), not by each sink. It must not reach the caller: what an agent's code

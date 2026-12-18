@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Final, TypeGuard
 
 from base.host.boundary.untyped import object_of, object_sequence
+from base.log.secret_text import redact_text
 
 from .outbox import append_sync_event
 
@@ -152,6 +153,11 @@ def upsert_work_steps(
         raise ValueError("steps must be non-empty")
     results: list[ExternalWorkStepItem] = []
     for step in steps:
+        # meiva:note
+        # A reported step is an external agent's tool output on its way into host.db and the peer
+        # sync outbox: it loses its credentials here, as a host turn's own work item does.
+        # meiva:link base/log/secret_text.py
+        payload = redact_text(step.payload)
         pending_int = None if step.activity_pending is None else (1 if step.activity_pending else 0)
         created_at = utc_iso_or_none(step.created_at) or step.created_at
         started_at = utc_iso_or_none(step.started_at) or step.started_at
@@ -181,7 +187,7 @@ def upsert_work_steps(
                 display_id,
                 step.item_id,
                 step.kind,
-                step.payload,
+                payload,
                 step.source,
                 created_at,
                 started_at,

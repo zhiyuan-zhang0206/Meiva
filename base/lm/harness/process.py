@@ -10,7 +10,7 @@ from typing import Protocol
 import psutil
 
 from base.log import logger
-from base.log.redaction import REDACTED, redact_text
+from base.log.secret_text import REDACTED, redact_text
 from base.native_process.ownership import MacOSPipePeers, process_argv, process_environment
 
 SIGTERM = 15

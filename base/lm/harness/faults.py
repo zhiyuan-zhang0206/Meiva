@@ -23,6 +23,7 @@ import re
 
 from base.lm.harness.engine import HarnessTurn
 from base.lm.harness.events import TurnCompleted
+from base.log.secret_text import redact_text
 
 __all__ = [
     "ERROR_SUMMARY_LIMIT",
@@ -35,20 +36,6 @@ __all__ = [
 ]
 
 ERROR_SUMMARY_LIMIT = 1000
-_REDACTED = "***"
-_SK_SECRET = re.compile(r"sk-[A-Za-z0-9_\-]{8,}")
-_USERINFO_PASSWORD = re.compile(r"(://[^/\s@]*:)[^/\s@]*@")
-_SECRET_IN_TEXT = re.compile(
-    r'("(?:token|secret|password|authorization|api_key|x-api-key)"\s*:\s*)"(?:[^"\\]|\\.)*"',
-    re.IGNORECASE,
-)
-_AUTHORIZATION_BEARER = re.compile(
-    r"""(?i)\b(authorization["']?\s*[:=]\s*["']?bearer\s+)([^\s"',}]+)"""
-)
-_API_KEY_HEADER = re.compile(r"""(?i)\b(x-api-key["']?\s*[:=]\s*["']?)([^\s"',}]+)""")
-_ENV_SECRET = re.compile(
-    r'\b([A-Z][A-Z0-9_]*(?:_TOKEN|_PASSWORD|_SECRET|_API_KEY)\b\s*[:=]\s*)(["\']?)([^\s"\']+)\2'
-)
 
 # meiva:note
 # The sentence a failed turn gets when the CLI named no cause. It says what was observed -- a
@@ -132,22 +119,10 @@ def _declared_error(turn: HarnessTurn, kind: str) -> str:
 # non-API failure such as "usage limit reached".
 # meiva:note
 # Redact credentials/tokens from an error summary and cap its length so persisted
-# diagnostics remain safe and bounded.
+# diagnostics remain safe and bounded. The masking is `redact_text`, the one rule for text on its
+# way to disk; the cap comes after it, so a cut cannot split a credential the rule would have seen.
 def sanitize_error_text(value: str, *, limit: int = ERROR_SUMMARY_LIMIT) -> str:
-    text = value
-    if "sk-" in text:
-        text = _SK_SECRET.sub("sk-***", text)
-    if "://" in text:
-        text = _USERINFO_PASSWORD.sub(r"\1" + _REDACTED + "@", text)
-    if '"' in text:
-        text = _SECRET_IN_TEXT.sub(lambda m: m.group(1) + '"' + _REDACTED + '"', text)
-    if "authorization" in text.lower():
-        text = _AUTHORIZATION_BEARER.sub(lambda m: m.group(1) + _REDACTED, text)
-    if "x-api-key" in text.lower():
-        text = _API_KEY_HEADER.sub(lambda m: m.group(1) + _REDACTED, text)
-    if "_TOKEN" in text or "_PASSWORD" in text or "_SECRET" in text or "_API_KEY" in text:
-        text = _ENV_SECRET.sub(lambda m: m.group(1) + m.group(2) + _REDACTED + m.group(2), text)
-    redacted = text.strip()
+    redacted = redact_text(value).strip()
     if limit > 3 and len(redacted) > limit:
         return redacted[: limit - 3].rstrip() + "..."
     return redacted[:limit]
