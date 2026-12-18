@@ -55,7 +55,6 @@ PREPUSH_MANUAL = {
 
 PREPUSH_MANUAL_LOCAL_ONLY = {
     "lint-prepush-branch-diff",
-    "lint-prepush-artifact-freshness",
 }
 
 

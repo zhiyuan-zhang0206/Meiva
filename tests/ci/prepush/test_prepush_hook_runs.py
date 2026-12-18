@@ -27,9 +27,13 @@ from tests.ci.prepush.prepush_probe import hook_table, init_probe_repo, init_rep
 
 ROOT = Path(__file__).resolve().parents[3]
 BRANCH_LINT = ROOT / "scripts/hooks/prepush-branch-lint.sh"
-FRESHNESS = ROOT / "scripts/provision/prepush_freshness.py"
 PRECOMMIT_ESLINT = ROOT / "scripts/hooks/precommit-eslint.sh"
 MODULE = ROOT / "scripts/provision/prepush_branch_diff.py"
+
+
+def _commit_all(repo: Path, message: str) -> None:
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", message], check=True)
 
 
 # meiva:note
@@ -54,10 +58,9 @@ def _branch_check_probe(tmp_path: Path) -> tuple[Path, list[dict[str, Any]], Pat
         "frontend-eslint-full",
         "frontend-vitest",
         "lint-prepush-branch-diff",
-        "lint-prepush-artifact-freshness",
     }
     checks = [hook for hook in hook_table().values() if hook["id"] in branch_check_ids]
-    assert len(checks) == 7
+    assert len(checks) == 6
     assert all(hook.get("stages") == ["manual"] for hook in checks)
     assert all(hook.get("always_run") is True for hook in checks)
     base_script = "scripts/hooks/prepush-base.sh"
@@ -348,182 +351,6 @@ def test_eslint_skips_loudly_without_node_modules(tmp_path: Path) -> None:
     )
     assert result.returncode == 0
     assert "ESLINT SKIPPED: missing ui/web/node_modules" in result.stderr
-
-
-# meiva:note
-# The artifact hooks whose inputs a branch only deleted.
-
-
-@pytest.fixture
-def freshness_repo(tmp_path: Path) -> tuple[Path, Path]:
-    # meiva:note
-    # A repo carrying the real hook config and a copy of the freshness script, with a fake
-    # `.venv/bin/pre-commit` that logs the hook it was asked to run. Returns (repo, call log).
-    repo = tmp_path / "repo"
-    (repo / "scripts/provision").mkdir(parents=True)
-    (repo / "scripts/hooks").mkdir(parents=True)
-    (repo / "scripts/provision/prepush_freshness.py").write_text(FRESHNESS.read_text())
-    (repo / "scripts/hooks/prepush-base.sh").write_text(
-        (ROOT / "scripts/hooks/prepush-base.sh").read_text()
-    )
-    (repo / ".pre-commit-config.yaml").write_text((ROOT / ".pre-commit-config.yaml").read_text())
-    calls = tmp_path / "calls.log"
-    fake = repo / ".venv/bin/pre-commit"
-    fake.parent.mkdir(parents=True)
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {calls}\n')
-    fake.chmod(0o755)
-    (repo / "ui/web/node_modules").mkdir(parents=True)
-    return repo, calls
-
-
-def _commit_all(repo: Path, message: str) -> None:
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", message], check=True)
-
-
-def _run_freshness(repo: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, "scripts/provision/prepush_freshness.py"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=30,
-    )
-
-
-def _hooks_run(calls: Path) -> list[str]:
-    if not calls.exists():
-        return []
-    return [line.split()[-1] for line in calls.read_text().splitlines()]
-
-
-def _branch_from(repo: Path, files: dict[str, str]) -> None:
-    # meiva:note
-    # Commit `files` as the shared base, mark it origin/main, and leave HEAD on it.
-    init_probe_repo(repo)
-    for rel, text in files.items():
-        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-        (repo / rel).write_text(text)
-    (repo / ".gitignore").write_text(".venv/\nui/web/node_modules/\n")
-    _commit_all(repo, "base")
-    sha = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    subprocess.run(
-        ["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", sha], check=True
-    )
-
-
-def test_a_branch_that_only_deletes_an_input_reruns_that_hook_over_the_repo(
-    freshness_repo: tuple[Path, Path],
-) -> None:
-    repo, calls = freshness_repo
-    _branch_from(repo, {"docs/gone.md": "x\n", "README.txt": "x\n"})
-    subprocess.run(["git", "-C", str(repo), "rm", "-q", "docs/gone.md"], check=True)
-    _commit_all(repo, "delete only")
-    result = _run_freshness(repo)
-    assert result.returncode == 0, result.stderr
-    # meiva:note
-    # The doc is gone and nothing added or changed a markdown path: check-doc-references
-    # matches the deleted path, and no other path of the branch.
-    assert sorted(_hooks_run(calls)) == ["check-doc-references"]
-    assert "--hook-stage manual" in calls.read_text()
-    assert "--all-files" in calls.read_text()
-
-
-def test_a_whole_repo_hook_is_left_to_the_branch_diff_run_when_the_branch_also_changes_an_input(
-    freshness_repo: tuple[Path, Path],
-) -> None:
-    # meiva:note
-    # The nested branch-diff run executes a whole-repository hook once the branch added or
-    # changed one of its inputs, and that run judges the deletion with it: no repeat.
-    repo, calls = freshness_repo
-    _branch_from(repo, {"base/config/gone.py": "x = 1\n", "base/config/kept.py": "x = 1\n"})
-    subprocess.run(["git", "-C", str(repo), "rm", "-q", "base/config/gone.py"], check=True)
-    (repo / "base/config/kept.py").write_text("x = 2\n")
-    _commit_all(repo, "delete one config module, change another")
-    assert _run_freshness(repo).returncode == 0
-    assert _hooks_run(calls) == []
-
-
-def test_a_per_file_hook_sees_the_deletion_only_through_the_sweep() -> None:
-    import re
-
-    from scripts.provision.prepush_freshness import hooks_to_run
-
-    # meiva:note
-    # A per-file hook (`whole_repo=False`) judges only the files it is handed, so deleting one
-    # matching path and changing another still schedules the whole-set re-check.
-    patterns = {
-        "per-file-doc": (re.compile(r"\.md$"), False),
-        "whole-repo-doc": (re.compile(r"\.md$"), True),
-    }
-    assert hooks_to_run(patterns, ({"docs/gone.md"}, {"docs/kept.md"})) == ["per-file-doc"]
-
-
-def test_moving_an_input_out_of_a_hook_pattern_counts_as_deleting_it(
-    freshness_repo: tuple[Path, Path],
-) -> None:
-    repo, calls = freshness_repo
-    _branch_from(repo, {"docs/a.md": "same text\n" * 5})
-    subprocess.run(["git", "-C", str(repo), "mv", "docs/a.md", "docs/a.txt"], check=True)
-    _commit_all(repo, "rename out of the markdown pattern")
-    assert _run_freshness(repo).returncode == 0
-    # meiva:note
-    # The old path leaves the markdown pattern and no markdown path remains added or changed,
-    # so check-doc-references is scheduled by the sweep.
-    assert _hooks_run(calls) == ["check-doc-references"]
-
-
-def test_a_branch_touching_no_artifact_input_runs_nothing(
-    freshness_repo: tuple[Path, Path],
-) -> None:
-    repo, calls = freshness_repo
-    _branch_from(repo, {"notes/a.txt": "x\n"})
-    (repo / "notes/a.txt").write_text("changed\n")
-    _commit_all(repo, "unrelated")
-    result = _run_freshness(repo)
-    assert result.returncode == 0, result.stderr
-    assert _hooks_run(calls) == []
-    assert "nothing to add" in result.stdout
-
-
-def test_an_unknown_range_rejects_artifact_selection(freshness_repo: tuple[Path, Path]) -> None:
-    repo, calls = freshness_repo
-    init_probe_repo(repo)
-    _commit_all(repo, "base")
-    result = _run_freshness(repo)
-    assert result.returncode != 0
-    assert _hooks_run(calls) == []
-    assert "requires local origin/main" in result.stderr
-
-
-def test_types_codegen_is_skipped_loudly_without_node_modules(
-    freshness_repo: tuple[Path, Path],
-) -> None:
-    repo, calls = freshness_repo
-    subprocess.run(["rm", "-rf", str(repo / "ui/web/node_modules")], check=True)
-    init_probe_repo(repo)
-    _branch_from(repo, {"base/api_contracts/removed.py": "x = 1\n"})
-    subprocess.run(
-        ["git", "-C", str(repo), "rm", "-q", "base/api_contracts/removed.py"], check=True
-    )
-    _commit_all(repo, "delete codegen input")
-    result = _run_freshness(repo)
-    assert "PRE-PUSH SKIPPED [types-codegen-fresh]: missing ui/web/node_modules" in result.stderr
-    assert "types-codegen-fresh" not in _hooks_run(calls)
-
-
-def test_a_failing_artifact_hook_fails_the_push(freshness_repo: tuple[Path, Path]) -> None:
-    repo, calls = freshness_repo
-    (repo / ".venv/bin/pre-commit").write_text(f'#!/bin/sh\necho "$@" >> {calls}\nexit 1\n')
-    _branch_from(repo, {"base/api_contracts/removed.py": "x = 1\n"})
-    subprocess.run(
-        ["git", "-C", str(repo), "rm", "-q", "base/api_contracts/removed.py"], check=True
-    )
-    _commit_all(repo, "delete codegen input")
-    assert _run_freshness(repo).returncode == 1
 
 
 # meiva:note
