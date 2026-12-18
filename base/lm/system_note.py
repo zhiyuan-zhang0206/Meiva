@@ -20,7 +20,10 @@ __all__ = [
     "SYSTEM_NOTE_LEAD",
     "SYSTEM_NOTE_OPEN",
     "SYSTEM_NOTE_TRAIL",
+    "context_window_key",
+    "context_window_note",
     "unwrap_system_note",
+    "window_note_key",
     "wrap_system_note",
 ]
 
@@ -46,3 +49,26 @@ def unwrap_system_note(text: str) -> str:
     if not (text.startswith(SYSTEM_NOTE_LEAD) and text.endswith(SYSTEM_NOTE_TRAIL)):
         return text
     return text[len(SYSTEM_NOTE_LEAD) : -len(SYSTEM_NOTE_TRAIL)]
+
+
+_WINDOW_HEADING = "Notice from MMH (context window "
+
+
+def context_window_note(revision: int, content: str) -> str:
+    return wrap_system_note(f"{_WINDOW_HEADING}{revision})\n\n{content}")
+
+
+def context_window_key(root_key: str, revision: int) -> str:
+    return f"mmh-context-window:{revision}:{root_key}"
+
+
+def window_note_key(root_key: str, text: str) -> str | None:
+    """Recover the expected steering key from a standalone context-window note."""
+    body = unwrap_system_note(text)
+    heading = body.partition("\n")[0]
+    if body == text or not heading.startswith(_WINDOW_HEADING) or not heading.endswith(")"):
+        return None
+    number = heading[len(_WINDOW_HEADING) : -1]
+    if not (0 < len(number) <= 19 and number.isascii() and number.isdecimal()):
+        return None
+    return context_window_key(root_key, int(number))

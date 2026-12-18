@@ -80,8 +80,30 @@ See [the switch decision and its addendum](../../../../docs/decisions/agents/gra
 
 [`meiva/input_composer`](../../../../meiva/input_composer/README.md) owns inbox
 framing and MMH standing and per-turn notes for the built-in and provider harnesses.
-Both free human chat and system notes enter the model in the user role. The built-in
-loop keeps its own compaction summary.
+Both free human chat and system notes enter the model in the user role. Standing
+input includes portable guidance and reply visibility, timezone, agent identity,
+registered context notes in cache-rank order, and project and preloaded skills.
+The memory feature contributes the shared and personal indexes, the ancestors'
+`INHERIT.md` files, and the Meiva write discipline.
+
+A new provider session receives standing context with its first input. A resume
+of the same Claude session, Codex thread, or Antigravity conversation continues
+with its existing context. If a resume reports a different identity before
+input submission, the Host opens a fresh session and includes standing context
+with its first input.
+
+Claude's `system/compact_boundary` and Codex's completed `contextCompaction` item
+trigger one standing-context note through the active turn's steering interface.
+If the running turn cannot take it, the note rides with the next input.
+Antigravity's transcript `CHECKPOINT` triggers delivery with the next input.
+The built-in loop reestablishes its own prompt and notes when it compacts. Handoff
+letters and per-turn items follow their original delivery rules.
+
+MMH launches Claude with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and Codex app-server
+with `-c features.memories=false`, `-c memories.generate_memories=false`, and
+`-c memories.use_memories=false`. These launch settings apply to MMH processes.
+Standalone use keeps its native settings. All MMH agents use
+`meiva.memory.SHARED_PATH` and `meiva.memory.PERSONAL_PATH`.
 
 ## The fork rule
 

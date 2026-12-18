@@ -19,17 +19,20 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.host.boundary.json_values import is_object_list
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.codex.tests.fake_app_server import CODEX_PID, FakeAppServer
 from base.lm.harness.codex.tests.support import ScriptedProbe
+from base.lm.system_note import context_window_note
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_residents import HostResidents
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
+from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
     HostHarnessOutcome,
@@ -79,7 +82,12 @@ class _Codex:
         )
 
     async def turn(
-        self, key: str, resume: str | None, answer: Callable[[], Awaitable[None]]
+        self,
+        key: str,
+        resume: str | None,
+        answer: Callable[[], Awaitable[None]],
+        *,
+        window: WindowRequest | None = None,
     ) -> HostHarnessOutcome:
         work = ProviderWorkSteps(_ignore_step, clock=system_clock().now)
         running = asyncio.create_task(
@@ -91,6 +99,7 @@ class _Codex:
                 draft=None,
                 work=work,
                 steering=None,
+                window=window,
             )
         )
         started = len(self.server.turn_ids)
@@ -262,5 +271,66 @@ async def test_an_interrupt_ends_the_codex_turn_in_band_and_keeps_its_background
         assert stopped.status == "interrupted", stopped
         assert not host.server.closed, "the app-server stays"
         assert host.residents.schedule_work(AGENT), "its background work keeps running"
+        await host.residents.close()
+        host.residents.bind(None)
+
+
+async def test_codex_steers_window_context_without_reserving_an_inbox_input(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+
+    async def render(revision: int) -> str:
+        return (
+            context_window_note(revision, "Standing memory and visibility.")
+            if revision
+            else "Standing guidance."
+        )
+
+    async def compact() -> None:
+        server = host.server
+        for revision in (1, 2):
+            server.emit(
+                "item/completed",
+                {
+                    "threadId": _THREAD,
+                    "turnId": server.current_turn,
+                    "item": {"type": "contextCompaction", "id": f"compaction-{revision}"},
+                },
+            )
+            while server.methods().count("turn/steer") < revision:
+                await asyncio.sleep(0.01)
+            last = next(
+                params for method, params in reversed(server.requests) if method == "turn/steer"
+            )
+            blocks = last["input"]
+            assert is_object_list(blocks)
+            assert blocks == [{"type": "text", "text": await render(revision)}]
+            server.emit(
+                "item/completed",
+                {
+                    "threadId": _THREAD,
+                    "turnId": server.current_turn,
+                    "item": {
+                        "type": "userMessage",
+                        "id": f"context-{revision}",
+                        "clientId": last["clientUserMessageId"],
+                    },
+                },
+            )
+        await host.plain()
+
+    async with asyncio.timeout(10), host.residents.closing(), asyncio.TaskGroup() as tasks:
+        host.residents.bind(tasks)
+        window = WindowRequest(render, prefilled=False)
+        first = await host.turn("first", None, compact, window=window)
+        assert first.input_keys == ("first",)
+        host.write_rollout()
+        followup = await host.turn("follow-up", _THREAD, host.plain, window=window)
+        assert followup.input_keys == ("follow-up",)
+        starts = [
+            params["input"] for method, params in host.server.requests if method == "turn/start"
+        ]
+        assert "Standing guidance." in str(starts[0])
+        assert "Standing" not in str(starts[1])
+        assert host.server.methods().count("turn/steer") == 2
         await host.residents.close()
         host.residents.bind(None)

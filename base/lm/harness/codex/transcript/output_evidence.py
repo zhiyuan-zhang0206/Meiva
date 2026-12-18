@@ -22,6 +22,7 @@ from base.lm.harness.session.transcript.entries import (
     Anomaly,
     Notice,
 )
+from base.lm.system_note import window_note_key
 
 # meiva:link base/lm/harness/docs/input-output-evidence.md
 
@@ -321,6 +322,7 @@ def _explicit_empty_mirror(
 class _Turn:
     submitted: Mapping[str, object]
     steered: tuple[Mapping[str, object], ...] = ()
+    window_inputs: tuple[Mapping[str, object], ...] = ()
     admitted: int = 0
     started: bool = False
     input_seen: bool = False
@@ -343,7 +345,12 @@ def _segment(
     allow_empty_completion: bool,
     steered: tuple[Mapping[str, object], ...],
 ) -> _Segment | Indeterminate:
-    turn = _Turn(submitted, steered=steered, empty_final_mirror=empty_mirror)
+    turn = _Turn(
+        submitted,
+        steered=steered,
+        window_inputs=_window_inputs(rows, anchor.turn_id, submitted.get("client_id")),
+        empty_final_mirror=empty_mirror,
+    )
     for row in rows:
         if not _observe(turn, row, anchor):
             return Indeterminate("ambiguous")
@@ -460,7 +467,7 @@ def _mirrors_input(
         return False
     return any(
         user_response_mirrors(payload, item, native_turn)
-        for item in (turn.submitted, *turn.steered)
+        for item in (turn.submitted, *turn.steered, *turn.window_inputs)
     )
 
 
@@ -528,6 +535,34 @@ def _seal_turn(turn: _Turn, row: RecordRow, event: Mapping[str, object]) -> bool
     return True
 
 
+def _window_inputs(
+    rows: Sequence[RecordRow], turn_id: str, opening_key: object
+) -> tuple[Mapping[str, object], ...]:
+    if not isinstance(opening_key, str):
+        return ()
+    return tuple(
+        item
+        for row in rows
+        if row.fields.get("type") == "event_msg"
+        and (event := _payload(row)).get("type") == "item_completed"
+        and event.get("turn_id") == turn_id
+        and (item := _item(event))
+        and _is_window_input(item, opening_key)
+    )
+
+
+def _is_window_input(item: Mapping[str, object], opening_key: str) -> bool:
+    content = item.get("content")
+    if item.get("type") != "UserMessage" or not is_object_list(content) or len(content) != 1:
+        return False
+    block = content[0]
+    if not is_object_dict(block) or block.get("type") != "text":
+        return False
+    text = block.get("text")
+    key = window_note_key(opening_key, text) if isinstance(text, str) else None
+    return key is not None and item.get("client_id") == key
+
+
 def _turn_item(turn: _Turn, row: RecordRow, item: Mapping[str, object]) -> bool:
     entries = parse_rollout_line({**row.fields, "ordinal": row.offset}, record=MAIN_RECORD)
     if any(isinstance(entry, Anomaly) for entry in entries):
@@ -536,7 +571,12 @@ def _turn_item(turn: _Turn, row: RecordRow, item: Mapping[str, object]) -> bool:
         if item == turn.submitted:
             turn.input_seen = True
             return True
-        if not turn.input_seen or turn.seal or item not in turn.steered:
+        if not turn.input_seen or turn.seal:
+            return False
+        if item in turn.window_inputs:
+            turn.output = None
+            return True
+        if item not in turn.steered:
             return False
         if turn.admitted == len(turn.steered) or item != turn.steered[turn.admitted]:
             return False

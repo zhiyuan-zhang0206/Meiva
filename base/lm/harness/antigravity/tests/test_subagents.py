@@ -262,7 +262,7 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
         added = [json.dumps(running_notice if evidence == "notice_completion" else notice)]
         if evidence == "parent_result":
             added[:0] = [json.dumps(planner), json.dumps(unfinished)]
-        expected = len(session._transcript().rows) - turn.transcript_offset + len(added)
+        expected = len(session.transcript().rows) - turn.transcript_offset + len(added)
         with _open_spy(child) as opened:
             with parent.open("a") as handle:
                 _ = handle.write("\n".join(added) + "\n")

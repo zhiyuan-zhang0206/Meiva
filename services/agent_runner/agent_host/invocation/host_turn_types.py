@@ -17,6 +17,7 @@ from uuid import UUID
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from base.agents.context import HostedContext
 from base.agents.history.runtime_locators import RecordHarness
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, DeliveryReceipt, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
@@ -151,6 +152,7 @@ class HostTurnInput:
     opening_notes: tuple[HumanMessage, ...] = ()
     handoff: HostInboundFact | None = None
     quota_warnings: tuple[QuotaWarningNote, ...] = ()
+    hosted_context: HostedContext | None = None
 
 
 def is_quota_warning(fact: HostInboundFact) -> bool:

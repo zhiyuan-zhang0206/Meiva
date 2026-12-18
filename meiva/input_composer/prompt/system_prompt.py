@@ -385,22 +385,29 @@ def _join_prompt_parts(parts: list[str]) -> str:
     return "\n\n".join(stripped for part in parts if (stripped := part.strip()))
 
 
-_PORTABLE_SECTIONS = (
-    keep_it_simple_section,
-    user_reply_section,
-    user_tone_section,
-    _output_conciseness_section,
-    _action_caution_section,
-    temporal_awareness_section,
-    invest_in_the_future_section,
+_PORTABLE_RANKS = frozenset(
+    (
+        RANK_KEEP_IT_SIMPLE,
+        RANK_USER_REPLY,
+        RANK_USER_TONE,
+        RANK_OUTPUT_CONCISENESS,
+        RANK_ACTION_CAUTION,
+        RANK_TEMPORAL_AWARENESS,
+        RANK_INVEST_IN_THE_FUTURE,
+    )
 )
+_PORTABLE_SECTIONS = tuple(entry for entry in FRAMEWORK_SECTIONS if entry.rank in _PORTABLE_RANKS)
 
 
 def portable_startup_guidelines(
-    slices: AgentSlices, catalog: ModelCatalog, harness: Harness
+    slices: AgentSlices, catalog: ModelCatalog, harness: Harness, extensions: ExtensionRegistry
 ) -> str:
     inputs = SectionInputs(slices, catalog, LiveSdk(SkillView((), (), (), ()), ()), harness)
-    return _join_prompt_parts([section(inputs) for section in _PORTABLE_SECTIONS])
+    return _join_prompt_parts(
+        _assemble_sections(
+            _PORTABLE_SECTIONS, inputs, extensions, agent_id=None, excluded=frozenset()
+        )
+    )
 
 
 def build_system_prompt(

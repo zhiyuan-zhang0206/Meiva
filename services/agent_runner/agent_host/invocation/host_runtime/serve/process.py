@@ -90,6 +90,7 @@ from ..sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
 from .birth_workers import BirthWorkers, start_birth_service
 from .host_process import HostProcess, MeivaHarnessTurn
 from .quota import bind_quota_fallback
+from .standing_context import standing_context
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
@@ -131,10 +132,14 @@ def _host_turns(
         return (None if fallback is None else fallback.graphs.get(agent)) or native.get(agent)
 
     async def execute(request: HostTurnInput) -> HostTurnResult:
+        agent = request.inbound.receipt.agent
         request = replace(
             request,
             sender_lookup=harness.sender_lookup,
             opening_notes=compose_handoff(request),
+            hosted_context=None
+            if harness.standing_context is None
+            else harness.standing_context(agent),
         )
         graph = native_graph(request.inbound.receipt.agent)
         if graph is None:
@@ -421,12 +426,18 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         )
 
 
-def _bind_external_inbox(
-    delivery: AgentMessageDelivery | None, bridge: HostExternalMcpBridge
+def _bind_external_services(
+    delivery: AgentMessageDelivery | None,
+    sdk: HostSDKServer,
+    harness: RuntimeHarnesses,
+    bridge: HostExternalMcpBridge,
+    shared_memory: Path,
 ) -> None:
     """Outboxes hand messages for external agents to the bridge, built after delivery."""
     if delivery is not None and delivery.external is not None:
         delivery.external.deliver = bridge.deliver_to_external
+    sdk.register_external_bridge(bridge)
+    harness.standing_context = standing_context(harness.store.entries, bridge, shared_memory)
 
 
 def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
@@ -562,8 +573,9 @@ async def _run_live_services(
             memory_semantic=semantic_memory(process.environ, config.memory_search_uri),
         )
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
-        _bind_external_inbox(delivery, mcp_bridge)
-        sdk.register_external_bridge(mcp_bridge)
+        _bind_external_services(
+            delivery, sdk, harness, mcp_bridge, vault_memory_root(home, process.user_home)
+        )
         sender_lookup = harness.sender_lookup = timeline_sender_lookup(
             mcp_bridge.labels,
             usage.births,

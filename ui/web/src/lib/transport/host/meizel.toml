@@ -10,7 +10,7 @@ exports = ["api.ts", "host-files.ts", "live-wire.ts", "live.ts", "node-session-t
 "live-steps-wire.ts" = ["wire-values.ts"]
 "live-stream.test.ts" = ["live-stream.ts"]
 "inbox-wire.ts" = ["wire-values.ts"]
-"live-wire.ts" = ["inbox-wire.ts", "view-wire.ts", "wire-validators-generated.d.cts", "wire-values.ts"]
+"live-wire.ts" = ["inbox-wire.ts", "wire-validators-generated.d.cts", "wire-values.ts"]
 "host-files.ts" = ["inbox-wire.ts"]
 "view-wire.ts" = ["wire-values.ts"]
 

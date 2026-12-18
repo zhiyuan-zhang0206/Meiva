@@ -322,7 +322,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
                 transport = await self._open_transport(self._session_id)
             pid = transport.pid
             self._baseline = self._probe.tool_processes(pid) if pid is not None else {}
-            transcript = await asyncio.to_thread(self._transcript)
+            transcript = await asyncio.to_thread(self.transcript)
             turn = PromptTurn(
                 ticket,
                 len(transcript.rows),
@@ -486,14 +486,14 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         self._invalidate_background_wait()
         match update.get("sessionUpdate"):
             case "user_message_chunk" if turn is not None:
-                self._observe_transcript_inputs(turn, self._transcript())
+                self._observe_transcript_inputs(turn, self.transcript())
             case "usage_update":
                 self.request_timing_refresh()
                 if turn is None:
                     self._replay_idle()
                 elif (projection := self._projection) is not None:
                     allow_unbound = turn.open_for_wait_probe
-                    self._replay(turn, projection, self._transcript(), allow_unbound=allow_unbound)
+                    self._replay(turn, projection, self.transcript(), allow_unbound=allow_unbound)
             case "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update":
                 self._queue_output(update)
             case _:
@@ -510,7 +510,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         elif projection and (kind != "tool_call_update" or projection.expects_tool(tool_id)):
             projection.pending.append(update)
             if kind == "tool_call" and not turn.requires_output_attribution:
-                self._replay(turn, projection, self._transcript())
+                self._replay(turn, projection, self.transcript())
                 for frame in turn.unbound_frames(projection):
                     self._tool_update(turn, frame)
 
@@ -604,7 +604,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         reason, error = turn.prompt_stop(request, response)
         if reason is not None and reason != "cancelled":
             self._ack_input(turn, key)
-        transcript = self._transcript()
+        transcript = self.transcript()
         self._observe_transcript_inputs(turn, transcript)
         if quota := turn.quota_fault(request, error, transcript, self._clock.now()):
             self._fail_prompt_turn(quota)
@@ -682,7 +682,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         if self._recycle_when_idle and self._prompt_turn is None and transport is not None:
             self._retire_transport(transport)
 
-    def _transcript(self) -> TranscriptSnapshot:
+    def transcript(self) -> TranscriptSnapshot:
         return self._subagents.read_transcript(self._session_id)
 
     async def _watch(self, transport: AgyTransport, generation: int) -> None:
@@ -715,7 +715,7 @@ class AgySession(BaseHarnessSession[AntigravityConfig]):
         elif projection is not None and (
             projection.pending or turn.stop_reason or (deadline is not None and deadline <= now)
         ):
-            self._replay(turn, projection, self._transcript(), allow_unbound=True)
+            self._replay(turn, projection, self.transcript(), allow_unbound=True)
             turn = self._prompt_turn
         if self._background.tick(foreground_active=turn is not None):
             self._recycle_when_idle = True
