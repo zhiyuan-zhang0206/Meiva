@@ -254,6 +254,33 @@ def _remaining_gaps(rel: str, gaps: tuple[Unknown, ...], policy: Policy) -> tupl
     return gaps
 
 
+def _file_inputs(
+    rel: str, tree: ast.Module, index: ModuleIndex, policy: Policy
+) -> tuple[set[str], list[Fact], tuple[Unknown, ...]]:
+    """One file's direct runtime inputs: the files it runs or reads, its directory-member reads and
+    the gaps no declaration covers."""
+    evidence = collect(tree, rel, index, tops=_TOPS)
+    dependencies: set[str] = set()
+    members: list[Fact] = []
+    for fact in evidence.records:
+        if fact.kind is FactKind.RESOURCE:
+            if fact.member is None:
+                dependencies.add(fact.target)
+            else:
+                members.append(fact)
+        elif fact.kind in _MODULE_FACTS:
+            dependencies.update(module_files(fact.target, index))
+            if fact.kind is FactKind.PYTHON_MODULE:
+                dependencies.update(_package_main(fact.target, index))
+        else:
+            raise ValueError(f"Unsupported runtime dependency fact kind: {fact.kind}")
+    dependencies.update(
+        file for module in plugin_modules(tree) for file in module_files(module, index)
+    )
+    dependencies.update(policy.loads.get(rel, ()))
+    return dependencies, members, _remaining_gaps(rel, evidence.unknown, policy)
+
+
 def build_impact(root: Path, tests: frozenset[str]) -> Impact:
     """Follow every runtime import/resource fact through source, helpers and fixtures."""
     policy = _policy(root)
@@ -264,25 +291,10 @@ def build_impact(root: Path, tests: frozenset[str]) -> Impact:
     for file in python_files(root):
         rel = file.relative_to(root).as_posix()
         tree = ast.parse(file.read_text(encoding="utf-8"), filename=rel)
-        evidence = collect(tree, rel, index, tops=_TOPS)
-        dependencies = edges.setdefault(rel, set())
-        for fact in evidence.records:
-            if fact.kind is FactKind.RESOURCE:
-                if fact.member is None:
-                    dependencies.add(fact.target)
-                else:
-                    member_sources.setdefault(fact, set()).add(rel)
-            elif fact.kind in _MODULE_FACTS:
-                dependencies.update(module_files(fact.target, index))
-                if fact.kind is FactKind.PYTHON_MODULE:
-                    dependencies.update(_package_main(fact.target, index))
-            else:
-                raise ValueError(f"Unsupported runtime dependency fact kind: {fact.kind}")
-        dependencies.update(
-            file for module in plugin_modules(tree) for file in module_files(module, index)
-        )
-        dependencies.update(policy.loads.get(rel, ()))
-        incomplete[rel] = _remaining_gaps(rel, evidence.unknown, policy)
+        dependencies, member_facts, incomplete[rel] = _file_inputs(rel, tree, index, policy)
+        edges.setdefault(rel, set()).update(dependencies)
+        for fact in member_facts:
+            member_sources.setdefault(fact, set()).add(rel)
 
     reverse = propagate_test_consumers(edges, tests)
     unknown = {item for dependency in reverse for item in incomplete.get(dependency, ())}
@@ -295,6 +307,30 @@ def build_impact(root: Path, tests: frozenset[str]) -> Impact:
         tuple(sorted(unknown, key=lambda item: (item.path, item.line, item.expression))),
         members,
     )
+
+
+def module_closure(root: Path, module: str) -> tuple[frozenset[str], tuple[Unknown, ...]]:
+    """Every checkout file `python -m <module>` runs or reads, by the facts the selector follows.
+
+    The second value holds the module loads in the closure those facts cannot bound. An unanchored
+    read is run-time state, not a checkout file, and is not a gap here. A directory-member read
+    counts as its directory."""
+    policy, index = _policy(root), ModuleIndex(root)
+    todo = sorted(module_files(module, index) | _package_main(module, index))
+    seen: set[str] = set()
+    gaps: list[Unknown] = []
+    while todo:
+        rel = todo.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        if not rel.endswith(".py") or not (root / rel).is_file():
+            continue
+        tree = ast.parse((root / rel).read_text(encoding="utf-8"), filename=rel)
+        dependencies, members, unknown = _file_inputs(rel, tree, index, policy)
+        todo += sorted(dependencies) + [fact.target for fact in members]
+        gaps += [gap for gap in unknown if gap.kind in _MODULE_FACTS]
+    return frozenset(seen), tuple(gaps)
 
 
 @contextmanager
