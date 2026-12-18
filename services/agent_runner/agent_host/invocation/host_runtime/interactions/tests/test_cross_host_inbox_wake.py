@@ -580,7 +580,7 @@ async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
     assert await mini.turns.run_next(AGENT) is None
     with pytest.raises(ClientOwnedError):
         _ = mini.turns.request_cancel(AGENT, 1)
-    _assert_rejects_attachment(mini.writes)
+    _assert_rejects_invalid_attached_payloads(mini.writes)
 
     async with (
         httpx.AsyncClient(
@@ -644,15 +644,16 @@ async def _assert_scoped_ack(
     assert gone.status_code == 403
 
 
-def _assert_rejects_attachment(writes: HostLocalWrites) -> None:
-    with pytest.raises(ValueError, match="text chat only"):
-        _ = writes.accept(
-            InboundRequest(
-                AGENT,
-                OriginPrincipal(f"agent:{OTHER_AGENT}"),
-                OperationKey("file"),
-                "chat",
-                "attachment",
-                '{"attachments":[{}]}',
+def _assert_rejects_invalid_attached_payloads(writes: HostLocalWrites) -> None:
+    for payload in ('{"attachments":[{}]}', '{"quote":{}}', '{"source":"invalid"}'):
+        with pytest.raises(ValueError):
+            _ = writes.accept(
+                InboundRequest(
+                    AGENT,
+                    OriginPrincipal(f"agent:{OTHER_AGENT}"),
+                    OperationKey("invalid-payload"),
+                    "chat",
+                    "invalid payload fixture",
+                    payload,
+                )
             )
-        )

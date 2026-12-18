@@ -26,6 +26,8 @@ from base.agents.inbox.host_write import (
     require_inbound_authority,
 )
 from base.agents.incarnation.identity import parse_agent_uuid
+from base.agents.messages.envelope import REPLY_SOURCE
+from base.agents.messages.quote import host_chat_quote
 from base.agents.to_user.delivery.read_state import (
     initialize_read_state,
 )
@@ -94,8 +96,10 @@ def validate_client_input(request: InboundRequest) -> None:
         or not request.content.strip()
         or not is_object_dict(payload)
         or payload.keys() - {"quote", "source"}
+        or ("source" in payload and payload["source"] != REPLY_SOURCE)
     ):
         raise ValueError("An attached Antigravity session accepts text chat only")
+    _ = host_chat_quote(request.payload_json)
 
 
 @dataclass(frozen=True, slots=True)
