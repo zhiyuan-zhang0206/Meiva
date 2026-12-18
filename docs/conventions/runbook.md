@@ -607,11 +607,7 @@ missing native evidence cannot establish readiness or exit.
 Root framework tests under `services/supervision/meiva_root/tests/test_meiva_root_*` exercise supervision,
 custody, IPC and readiness; an isolated native cluster is still required to verify
 platform ancestry and actual application execution. There is no local branch-preview
-controller: validate a branch with CI and the throwaway test clusters. The Linux
-verification container (`scripts/verify/container.py`; see
-[verification boundaries](../../future/infra/engineering/verification-boundaries.md)) still
-drives the init and start verbs of the retired legacy cluster lifecycle CLI, so it does not
-run against the current tree.
+controller: validate a branch with CI and the throwaway test clusters.
 
 ### Replacing a root, and the serving-receipt posture
 
