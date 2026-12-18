@@ -122,6 +122,22 @@ def web_serves_release(
     )
 
 
+def bridge_release_pid(
+    target: str, *, release: Path, old_pid: int | None, run_subprocess: SubprocessRunner
+) -> int | None:
+    """Find a new launchd PID that has exec'd the bridge from the release's interpreter path."""
+    pid = query_launchctl_pid(target, run_subprocess)
+    if pid is None or pid == old_pid:
+        return None
+    code, output = run_subprocess(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="], None)
+    # Compare the full argv prefix without resolving the interpreter symlink. The Python binary
+    # itself can be shared by several releases, but node_entry passes the release path in argv.
+    command = f"{release.resolve() / '.venv/bin/python'} -m services.external_bridge "
+    if code == 0 and output.lstrip().startswith(command):
+        return pid
+    return None
+
+
 def _run_kickstart(target: str, run_subprocess: SubprocessRunner, *, kill: bool) -> None:
     cmd = ["launchctl", "kickstart", "-k", target] if kill else ["launchctl", "kickstart", target]
     code, output = run_subprocess(cmd, None)
@@ -250,11 +266,12 @@ def reload_launchd_agent(
     monotonic: Monotonic,
     exit_timeout_s: float = 60.0,
     phase: PhaseScope = _no_phase,
-) -> None:
+) -> int | None:
     """Boot the job out, wait for its process to exit, and bootstrap it again from `plist_path`.
 
     launchd keeps a job's arguments and environment from load time, and a signal restart respawns
     that cached job; only a bootout and bootstrap makes it run what the plist file now says.
+    Return the original PID, if any, so callers can verify its replacement.
     """
     domain = f"gui/{uid}"
     target = f"{domain}/{label}"
@@ -277,6 +294,7 @@ def reload_launchd_agent(
         else:
             raise RuntimeError(f"launchctl bootstrap failed for {target}: {output.strip()}")
         _ = run_subprocess(["launchctl", "kickstart", target], None)
+    return old_pid
 
 
 def bootout_launchd_agent(

@@ -239,9 +239,12 @@ host bootstrap and placement roster can be read, and runs the staged release's
 by the host runtime. An external Agent with an unavailable executable, workspace or
 provider home stays offline and logs the cause. If any prepare fails, nothing switches.
 Each host then switches `current` and reloads the installed release LaunchAgents
-(Agent Host, Web and desktop or other repo-backed sidecars) on every release, including
-a release with no service source changes. The updater checks the host's expected commit,
-waits for the sidecars to run, and requires HTTP 200 from Web's loopback `/login` (default
+(Agent Host, Web, repo-backed sidecars and installed `io.meiva.bridge.*` jobs launched
+through this host's `node_entry.py`) on every release, including a release with no
+service source changes. The updater checks the host's expected commit, waits for the
+sidecars to run, and verifies each bridge's new launchd PID and release interpreter
+path. It checks that the bridge entry module imports without contacting the desktop
+app or network. Web must return HTTP 200 from loopback `/login` (default
 `http://127.0.0.1:8290/login`). It also verifies that the Web LaunchAgent owns that listener
 and its working directory is the target release's `ui/web`. The public Cloudflare Access
 redirect can answer before reaching the host.

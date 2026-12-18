@@ -51,6 +51,7 @@ from .fs_ops import (
 from .git_store import diff_release_paths
 from .launchd import (
     bootout_launchd_agent,
+    bridge_release_pid,
     is_launchd_service_running,
     reload_launchd_agent,
     stop_launchd_agent,
@@ -65,7 +66,7 @@ from .node_deploy import (
     host_plist_path,
     read_local_token,
 )
-from .plist import discover_installed_services
+from .plist import BRIDGE_PLIST_PREFIX, discover_bridge_labels, discover_installed_services
 
 _log = logging.getLogger(__name__)
 
@@ -151,6 +152,12 @@ class _Activation:
         )
         if "host" not in installed or (spec.web_label is not None and "web" not in installed):
             raise RuntimeError("configured host or web LaunchAgent plist is missing")
+        bridges = discover_bridge_labels(
+            self.agents_dir(),
+            self.layout.host_home,
+            default_home=Path(spec.user_home) / ".meiva" / "host",
+        )
+        installed.update((label, label) for label in bridges)
         return installed
 
     def derived_host_plist(self) -> bytes | None:
@@ -307,8 +314,8 @@ class _Activation:
             self.sleep(0.25)
         return True
 
-    def restart(self, label: str) -> None:
-        reload_launchd_agent(
+    def restart(self, label: str, release: Path) -> None:
+        old_pid = reload_launchd_agent(
             uid=self.spec.uid,
             label=label,
             plist_path=self.agents_dir() / f"{label}.plist",
@@ -317,6 +324,40 @@ class _Activation:
             monotonic=self.monotonic,
             phase=self.recorder.stage,
         )
+        if label.startswith(BRIDGE_PLIST_PREFIX):
+            self.wait_bridge_ready(label, release, old_pid)
+
+    def wait_bridge_ready(self, label: str, release: Path, old_pid: int | None) -> None:
+        target = f"gui/{self.spec.uid}/{label}"
+        with self.recorder.stage("bridge_ready") as meta:
+            meta.update({"label": label, "release": release.name})
+            deadline = self.monotonic() + self.spec.health_timeout_s
+            while (
+                pid := bridge_release_pid(
+                    target, release=release, old_pid=old_pid, run_subprocess=self.run
+                )
+            ) is None:
+                if self.monotonic() >= deadline:
+                    raise RuntimeError(f"bridge {label} did not start from {release.name}")
+                self.sleep(0.25)
+            # A PID can appear before Python imports the bridge. Check its entry module with the
+            # same release interpreter without calling the CLI or depending on the provider.
+            code, output = self.run(
+                [
+                    str(release / ".venv/bin/python"),
+                    "-E",
+                    "-B",
+                    "-c",
+                    "import services.external_bridge.__main__",
+                ],
+                None,
+                cwd=release,
+            )
+            if code != 0:
+                raise RuntimeError(
+                    f"bridge {label} could not import from {release.name}: {output.strip()}"
+                )
+            meta["pid"] = pid
 
     def wait_sidecar(self, label: str) -> bool:
         target = f"gui/{self.spec.uid}/{label}"
@@ -335,7 +376,7 @@ class _Activation:
         }
         for kind, label in installed.items():
             started = self.monotonic()
-            self.restart(label)
+            self.restart(label, release)
             if kind == "host":
                 with self.recorder.stage("healthz") as meta:
                     if not self.wait_host_healthy(self.spec.commit_sha):
@@ -355,7 +396,7 @@ class _Activation:
                         raise RuntimeError(
                             f"web did not serve /login from {release.name} with HTTP 200"
                         )
-            elif not self.wait_sidecar(label):
+            elif not label.startswith(BRIDGE_PLIST_PREFIX) and not self.wait_sidecar(label):
                 raise RuntimeError(f"sidecar {kind} is not running after restart")
         return metrics
 
@@ -376,7 +417,7 @@ class _Activation:
                         timeout_s=30.0,
                     )
                 else:
-                    self.restart(label)
+                    self.restart(label, prior)
             except Exception:
                 failures.append(kind)
                 _log.warning("Rollback restart of %s failed", kind, exc_info=True)
@@ -388,7 +429,9 @@ class _Activation:
             failures.extend(
                 kind
                 for kind, label in installed.items()
-                if kind not in {"host", "web"} and not self.wait_sidecar(label)
+                if kind not in {"host", "web"}
+                and not label.startswith(BRIDGE_PLIST_PREFIX)
+                and not self.wait_sidecar(label)
             )
         if failures:
             raise RuntimeError("could not restore " + ", ".join(failures))
