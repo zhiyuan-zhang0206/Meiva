@@ -115,14 +115,13 @@ orderly end the host sets `stopped_at` and `stop_reason`:
 
 | `stop_reason` | When |
 |---|---|
-| `quiesced` | a `/host-local/quiesce` drain began before the stop signal (the cutover's restart) |
+| `quiesced` | a `/host-local/quiesce` drain began before the stop signal (a deploy's restart) |
 | `signal` | SIGTERM or SIGINT arrived without a quiesce |
 | `fatal` | serving or startup after the row's insert ended with an error (exit 1) |
 
 A hard kill or power loss leaves `stopped_at` NULL, which is the evidence of an unplanned stop;
-the last `heartbeat_at` bounds when it happened. The cutover's deploy-run record
-(`state/deploy-runs/cutover-<release>.json`) is written after the host reports ready, so a row
-carries no deploy-run id: join the two by `release`. `summarize_lifecycle`
+the last `heartbeat_at` bounds when it happened. A row carries no deploy-run id: join it to the
+deploy-run record (`state/deploy-runs/<release>.json`) by `release`. `summarize_lifecycle`
 (`agent_host/lifecycle/host_lifecycle.py`) derives a window's figures from the rows: restarts are
 the rows started in the window, a restart is unplanned when its predecessor has no stop or a stop
 other than `quiesced`, and downtime adds each start's gap since its predecessor's stop, else its
@@ -714,71 +713,27 @@ lookup and none hosts it; when a peer did not answer it reports `503`, because t
 Agent may live there. The destination refuses a request whose ingress is not an
 active member, or names the destination itself, with `403`.
 
-Provisioning: `cutover_bootstrap --apply` reuses the cluster token that any fleet
-host already holds at its configured `peer.cluster_token_file` (refusing when two
-hosts hold different ones), and mints one with `secrets.token_urlsafe(32)` when none
-does. It writes the token to `<host_home>/cluster-peer.token` (or the configured
-path) through the shell's stdin with mode `0600`, and never prints, logs or reports
-it. The same cutover removes the retired `operator_peer_grants` and
-`machine_schedule_peer_grants` keys from `host.json` and sets `peer.cluster_token_file`, after checking that the file is
-unchanged since the plan and backing it up to
-`state/backups/cutover-<release>/config/`. It installs the new `host.json` and runs
-the staged release's `host token-file migrate` before it activates the release; a failed
-migration, or a failed health check afterwards, restores that backup (together with the
-previous release for the health check). The cutover never writes `host.db`: the new host
-imports its registry when it starts. Hosts before and after this change
-cannot relay to each other, so every host is cut over in the same run.
+Provisioning: every fleet host holds the same cluster token at its configured
+`peer.cluster_token_file` (mode `0600`); nothing prints, logs or reports it, and the fleet
+deploy never mints or rewrites it.
 
 Staging compiles the release's bytecode (`uv sync --compile-bytecode` for the venv and a
-niced two-worker `compileall` of the source tree) while the old release still serves, so the
-new host's first start does not compile every module it imports. Before activation the cutover
-quiesces the running host through `/host-local/quiesce` on its local port, with its host-local
-token. `running_host_local_endpoint` (`host_deploy/node_deploy.py`) reads both from either
-`host.json` shape: a full file names `port` and `local_token_file`, a shrunk bootstrap leaves
-them to their `base.host.host_bootstrap` conventions. The drain fails closed: it proceeds only
-when the host drained (exit 0), will settle its remaining turns on SIGTERM (3), or has no
-listener on its local port (4). Any other exit refuses the cutover with nothing activated.
-
-After the drain, and before it installs anything, the cutover takes a recovery point of
-`host.db`: the staged release's venv copies `state/host.db` with the SQLite online backup API to
-`state/backups/cutover-<release>/host.db` and runs `PRAGMA quick_check` on the copy. A copy that
-fails, or a check that does not return `ok`, refuses the cutover with nothing activated. The report
-names the copy as `host_db_backup`; like the rest of `cutover-<release>/` it is never pruned. The
-per-agent `agent.db` files are not copied: the host is their sole writer and their migrations are
-fix-forward, so a rollback never needs a pre-migration copy. To restore the copy, stop the host
-(`launchctl bootout gui/$(id -u)/<host label>`), delete `state/host.db-wal` and
-`state/host.db-shm`, copy the backup over `state/host.db`, and start the host again
-(`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<host label>.plist`).
+niced `compileall` of the source tree) while the old release still serves, so the new host's
+first start does not compile every module it imports. Before the restart the transient updater
+quiesces the running host through `/host-local/quiesce` on its local port.
 
 The host LaunchAgent's `ProgramArguments` are derived state, never carried from an older release.
-The plan re-renders the installed host plist with the target release's `render_host_plist` and
-its host command line (`build_arg_parser` in `host_runtime/__main__.py`). It keeps the config path,
-the environment and every per-host flag that command line accepts. It drops and reports the flags
-it no longer knows (`host_plist.dropped_args`) and parses the result, parse only. A value the
-target rejects, or an installed plist that is not the `node_entry.py --home --config` form, refuses
-the dry run (exit 1, `refused`) and the apply, on every target, before anything changes. Staging
-parses the staged plist once more with the staged release's own parser.
-
-`<host home>/bin/node_entry.py` is the stdlib-only launcher every unit plist runs. It accepts three
-forms. `--home H --config C <flags>` execs the host from `current`, and `--home H --module M --
-<args>` execs a sidecar module. `--unit <name> [--instance <id>]` resolves `current` once, reads
-that release's `.meiva-units/units.json` (rendered by `scripts/host_ops/host_deploy/units`) and
-execs the matching spec. It replaces `{release}` with the release directory and `{units}` with the
-rendered units directory in the spec's argv, environment overlay and working directory. A unit the
-release does not define, or a malformed spec, fails the start and execs nothing. In every form the
-launcher reads no secret and writes no record. The first two forms remain until every host runs
-`--unit` plists.
-
-launchd runs a job with the arguments it loaded, not those in the plist file, so a restart by
-signal keeps stale ones. The cutover therefore installs the derived host plist and reloads the host
-through `launchctl bootout`, a wait for the old process, and `bootstrap`; a rollback restores the
-backed-up plist and reloads it the same way. The dry run reports `loaded_differs_from_disk` for the
-host, the web unit and every sidecar (from `launchctl print`). A web unit or sidecar whose loaded
-arguments differ from its plist is installed and reloaded even when its file did not change.
+The target release re-renders the installed host plist with its `render_host_plist` and its host
+command line (`build_arg_parser` in `host_runtime/__main__.py`). It keeps the config path, the
+environment and every per-host flag that command line accepts. It drops and reports the flags it no
+longer knows (`host_plist.dropped_args`) and parses the result, parse only. A value the target
+rejects, or an installed plist that is not the `node_entry.py --home --config` form, fails prepare
+before anything changes. launchd runs a job with the arguments it loaded, not those in the plist
+file, so a restart by signal keeps stale ones.
 
 The peer fleet deploy (`python -m scripts.host_ops.host_deploy fleet`, see the
 [runbook](../../../../../docs/conventions/runbook.md#updating-a-networked-cluster)) derives the host
-plist the same way, inside prepare: the staged release runs its own `host preflight`, which writes
+plist inside prepare: the staged release runs its own `host preflight`, which writes
 `state/deploy-runs/<release>.host.plist` and keeps the installed interpreter and `PATH`. The
 transient updater installs that plist and the release's entrypoints after the flip and reloads the
 host through `bootout` and `bootstrap` whenever it restarts the host, and also when only the plist
@@ -867,8 +822,7 @@ peer listener answers every peer route except `/healthz` with `401` unless the
 request carries `Authorization: Bearer <token>`, and every outgoing peer call
 sends it together with `X-Meiva-Peer-Host: <local node>`. A host with a `peer`
 section and no `cluster_token_file`, or an unreadable token file, refuses to
-start. The `scripts.host_ops.host_deploy.cutover_bootstrap` cutover provisions the
-token (see [Live operator relay between host nodes](#live-operator-relay-between-host-nodes)).
+start (see [Live operator relay between host nodes](#live-operator-relay-between-host-nodes)).
 The peer listener binds
 `127.0.0.1` by default. The Node private key file contains 32 bytes as lowercase
 hex and is private to the service account inside the node home. Its public key must match the signed
