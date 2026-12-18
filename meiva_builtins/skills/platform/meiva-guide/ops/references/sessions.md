@@ -22,19 +22,13 @@ the machine's `pty-sessions` service for agents' interactive shells. Key facts:
 
 Each session's record (pid, start time) lives at `<meiva_home>/run/sessions/
 <session-name>.json` (agent shells live in the `pty-sessions` service's ledger, `<meiva_home>/run/pty-sessions.json`); its combined stdout+stderr goes to
-`<meiva_home>/logs/<session-name>.out.log`. Raw session
-output is queried in Loki, not tailed by a CLI: the collector's
-`filelog/sessions` receiver admits only agent shell transcripts, while
-`filelog/services` admits daemon/schedule stdout and excludes all
-agent main logs. Loki's
-`service_name` label is the filename-derived session name. Query via Grafana
-Explore (LogQL), `logcli --addr http://127.0.0.1:3100`, or the Loki HTTP API;
-local managed logs are pruned only when `meiva logs retention` runs. No age flag
+`<meiva_home>/logs/<session-name>.out.log`; read it on the host. Local managed logs are
+pruned only when `meiva logs retention` runs. No age flag
 keeps the configurable 14-day global fallback; deployment jobs use
 `--family-days` for 15d agent, 7d named-PTY shell and snapshots, 30d ops/watchdog,
 and 3d other service rotations. The command scans `$MEIVA_HOME/logs` (top level) plus the
 nested computer-use snapshot dir, admits agent/named-PTY/Loguru/snapshot shapes, rejects
-symlinks, and skips open handles. Register it daily; see `deploy/lgtm/README.md`.
+symlinks, and skips open handles; see `cli/commands/observability/docs/log-maintenance.md`.
 
 ### Environment forwarding
 

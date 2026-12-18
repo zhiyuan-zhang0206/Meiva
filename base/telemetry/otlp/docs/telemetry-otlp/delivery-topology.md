@@ -17,7 +17,7 @@ native Tempo, Loki, and Prometheus endpoints bind to loopback by default.
 `meiva-root` owns Tempo on the observability station. The collector sends
 traces to `MEIVA_TELEMETRY_TEMPO_ENDPOINT` (default loopback port 14318), and
 Grafana and Prometheus use `MEIVA_TELEMETRY_TEMPO_QUERY_URL` (default loopback
-port 3200). The [native backend stack](../../../../../deploy/lgtm/README.md)
+port 3200). The native backend stack
 supports gateway ops and inspect endpoints, alerting, and events maintenance.
 Tempo is the cluster's [trace viewer](../../../../../docs/decisions/observability/telemetry/2026-08-11-otel-viewer-selection.md).
 

@@ -15,7 +15,6 @@ def _h_firewall_status(args: argparse.Namespace) -> int:
 
     runtime = runtime_of(args)
     return cmd_firewall_status(
-        home=runtime.home,
         user_home=runtime.session.user_home,
         machine=runtime.machine,
         host=runtime.host,
@@ -28,7 +27,6 @@ def _h_firewall_sync(args: argparse.Namespace) -> int:
 
     runtime = runtime_of(args)
     return cmd_firewall_sync(
-        home=runtime.home,
         user_home=runtime.session.user_home,
         machine=runtime.machine,
         host=runtime.host,

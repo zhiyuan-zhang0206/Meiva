@@ -47,7 +47,6 @@ BY_DESIGN: dict[str, str] = {
     "tests/e2e/": "end-to-end tests drive the whole stack from outside every package",
     "tests/factories/": "shared test-data factories",
     "tests/fixtures/": "shared fixture plugins loaded by the root conftest.py",
-    "tests/integration/test_grafana_native_runtime.py": "real-process proof with its own CI wiring",
     "tests/ui/": "tests of ui artifacts (Android overlay and update check, app CI and release workflows); ui/ is not a Python package",
 }
 
@@ -208,33 +207,9 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "contract",
         "scans the tests of every tool under scripts/ for the home of their sample trees",
     ),
-    "tests/scripts/alert_rules/test_billing_rule_fires_on_the_first_occurrence.py": (
-        "contract",
-        "validates the billing rule of deploy/lgtm/config/grafana/provisioning/alerting/rules.yml",
-    ),
-    "tests/scripts/alert_rules/test_infra_machine_label_rollout.py": (
-        "contract",
-        "validates the machine-label rollout of the infra rules in deploy/lgtm/config/grafana/provisioning/alerting/rules.yml",
-    ),
-    "tests/scripts/alert_rules/test_platform_watch_rules.py": (
-        "contract",
-        "validates the platform watch rules of deploy/lgtm/config/grafana/provisioning/alerting/rules.yml",
-    ),
     "tests/scripts/test_ci_static_only_subset.py": (
         "contract",
         "runs the selected-subset step of .github/workflows/ci.yml for a static-only selection",
-    ),
-    "tests/scripts/test_alert_rules.py": (
-        "contract",
-        "validates deploy/lgtm/config/grafana/provisioning/alerting/rules.yml",
-    ),
-    "tests/scripts/test_alert_notification_policy.py": (
-        "contract",
-        "validates the notification policy of deploy/lgtm/config/grafana/provisioning/alerting/contact.yml",
-    ),
-    "tests/scripts/test_alert_rules_signals.py": (
-        "contract",
-        "validates the signal rules of deploy/lgtm/config/grafana/provisioning/alerting/rules.yml against the declared events",
     ),
     "tests/scripts/test_audit_branch_protection_contract.py": (
         "contract",
@@ -279,10 +254,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/components/services/test_helper_child_custody_contract.py": (
         "contract",
         "compiles the permissions helper's Swift source with tests/components/services/helper_child_custody.swift and checks the native reaper cannot race owned signal delivery",
-    ),
-    "tests/skills/test_inspect_a_trace_fetch.py": (
-        "contract",
-        "tests the scripts of the .agents/skills/inspect-a-trace skill",
     ),
     "tests/harness/test_asyncio_stall_probe.py": (
         "contract",

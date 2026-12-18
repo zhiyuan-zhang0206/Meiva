@@ -5,153 +5,61 @@ description: "Finds out what happened to an agent, machine or service around a g
 
 # Troubleshooting: what happened to X around time T
 
-Start in the observability stack, not in `~/.meiva/logs`. Every machine's events,
-logs, spans and metrics already land in one place, joined by two ids, so one query
-from any machine answers what grepping five hosts over ssh would.
-
-| Id | Where it appears |
-|---|---|
-| `agent_id` | Loki label `agent_id`, Tempo `span.meiva.agent_id` (int) and `resource.meiva.agent_id` (string) |
-| `trace_id` (32 hex) | the `trace_id` field of every event and log line, Tempo trace id |
-
-Also join on `machine` (Loki index label, Tempo `resource.meiva.machine`).
+Observability is local files on each host plus the agent's own record. There is no central
+log or trace store: go to the host that runs the agent and read what it wrote there.
 
 ## The path
 
 Take the steps in order and stop when you have the cause.
 
-1. **Read the alert first.** It names what fired and carries a Grafana link.
-2. **Loki window query** by `agent_id` and `machine` (add `level`, `event_name`, a fixed
-   window; LogQL aggregates and `| json` fields). Runs from every machine, no ssh. See
-   [Query the stack from any machine](#query-the-stack-from-any-machine). Telemetry and log
-   events are Loki's 7 days.
-3. **A `trace_id` opens the whole causal chain.** `{machine="<m>"} | trace_id="<id>"` in Loki
-   gives the events; Tempo gives the span tree (durations, node path, LLM calls,
-   cross-service hops). See [Traces](#traces).
-4. **Metrics for "is it slow, saturated or rising"**: Grafana dashboard `meiva-ops-main`, or PromQL
-   below. Never use Prometheus `meiva_llm_usage_*_total` for cost (`increase()` loses
-   each new process's first sample); see
-   [cluster-data](../cluster-data/SKILL.md) for cost.
-5. **Last: the DEBUG files on the machine itself** ([Local files](#local-files-last)). Only
-   DEBUG lives there alone; reach for it once 1-4 say where to look.
+1. **Find the host.** `meiva agents ls --query <id>` names the node that runs the agent.
+2. **Read the conversation.** `meiva agents timeline <id>` shows what the agent was asked, what it
+   said and which turns failed ([find-the-run](references/find-the-run.md)).
+3. **Read the host log** on that host: `<host home>/logs/host.jsonl` (`~/.meiva/host/logs/host.jsonl`
+   on a production host). One JSON object per line with `ts` (UTC), `pid`, `boot_id`, `release`,
+   `level`, `logger`, `msg`, and `agent` / `inbox_id` / `trace_id` when bound. It rotates at 20 MB
+   (ten rotated files, at most 14 days).
 
-## Wrong store means a false "it did not happen"
+   ```bash
+   jq -c 'select(.agent == "2697")' ~/.meiva/host/logs/host.jsonl | tail -n 50
+   jq -c 'select(.level == "ERROR" or .level == "WARNING")' ~/.meiva/host/logs/host.jsonl
+   jq -c 'select(.trace_id == "<32 hex>")' ~/.meiva/host/logs/host.jsonl
+   ```
 
-Zero rows from one store does not mean the thing did not happen. Before concluding
+   A `trace_id` joins the lines of one turn; a `boot_id` change marks a host restart.
+4. **Last: the per-process files** ([Local files](#local-files-last)) for DEBUG, a daemon that
+   died before it could log, or a stack trace the host log only summarizes.
+
+## Wrong place means a false "it did not happen"
+
+Zero lines from one file does not mean the thing did not happen. Before concluding
 "never ran / nothing lost":
 
-- Loki holds telemetry and log events, never DEBUG. Audit events (lifecycle request/result) are
-  almost absent from Loki; check the declaration in `base/telemetry/events/declarations/` to know the
-  category, and read the agent's conversation with `meiva agents timeline <id>`.
-- Loki keeps 7 days (168h, `deploy/lgtm/native/config/loki.yaml`) and never DEBUG. Telemetry and
-  log events older than that are stored nowhere else.
-- Always narrow by `machine`: one agent id's query without it can read as another host.
-- Tempo spans carry no content; messages come from the agent timeline ([find-the-run](references/find-the-run.md)).
+- Read the host that runs the agent: another host's log says nothing about it.
+- A rotated `host.jsonl.*` file may hold the window; widen the search across rotations.
+- Host log `ts` is UTC; per-process files carry the machine's local time with an offset.
 - `harness_exit_code` is not a failure signal (antigravity logs 1 on a normal process exit).
-
-## Query the stack from any machine
-
-Loki, Prometheus, Tempo and Grafana listen on the observability station's loopback. Every
-other machine reaches them through the gateway's `/grafana` proxy and Grafana's datasource
-proxy, read-only, with the machine token a Meiva process already holds. Importing the `meiva` module
-puts `MEIVA_API_TOKEN` into the Python environment (a plain shell may not have it), so
-the helper below goes through `$MEIVA_PYTHON`. Define it once per shell:
-
-```bash
-gq() { "$MEIVA_PYTHON" -I - "$@" <<'PY'
-import os, sys, urllib.parse, urllib.request
-import meiva  # the import delivers MEIVA_API_TOKEN into os.environ
-path, *kv = sys.argv[1:]
-url = os.environ["MEIVA_GATEWAY_URL"].rstrip("/") + "/grafana/api/datasources/proxy/uid/" + path
-url += "?" + urllib.parse.urlencode([tuple(a.split("=", 1)) for a in kv])
-req = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["MEIVA_API_TOKEN"]})
-print(urllib.request.urlopen(req, timeout=60).read().decode())
-PY
-}
-```
-
-`gq <datasource-uid>/<upstream path> key=value ...` prints the upstream JSON (`jq` filters it).
-Datasource uids: `loki`, `prometheus`, `tempo`. Do not print the token or paste it into a message.
-
-```bash
-# Loki: one agent on one machine, last 30 minutes, oldest first, message bodies only
-gq loki/loki/api/v1/query_range 'query={agent_id="2697", machine="company-mini"}' \
-  since=30m limit=200 direction=forward | jq -r '.data.result[].values[][1]'
-
-# Loki: warnings and errors on a machine (level and trace_id are structured metadata: filter after the selector)
-gq loki/loki/api/v1/query_range 'query={machine="macmini"} | level=~"warning|error|critical"' since=1h limit=100
-
-# Loki: a fixed window (ns epoch) and a payload field (`| json` flattens attributes_*)
-gq loki/loki/api/v1/query_range 'query={agent_id="2697", event_name="llm_usage"} | json | attributes_calls > 0' \
-  start=$(date -d '2026-11-24 13:00 +0800' +%s)000000000 end=$(date -d '2026-11-24 14:00 +0800' +%s)000000000
-
-# Prometheus: instant query (host series carry the roster machine name)
-gq prometheus/api/v1/query 'query=system_cpu_load_average_5m{job="meiva-infra"}'
-```
-
-`{agent_id=..}`, `{machine=..}`, `{event_name=..}` and `{service_name=..}` are the index labels:
-put them in the selector. Everything else (`level`, `trace_id`, `process`, `category`) is
-structured metadata, filtered after it. Wrap every `count_over_time` in `sum(...)`. The
-LogQL dialect, recipes (exec outcomes, spend, halts) and raw shell/service logs are in
-[event-stream](references/event-stream.md). On macOS `date -d` is `date -j -f`; compute the ns timestamps
-with `"$MEIVA_PYTHON"` there.
-
-If `gq` returns 404, the gateway's Grafana proxy is off (`MEIVA_GRAFANA_PROXY_ENABLED=false`);
-a plain `curl` without a token gets 401 (use `gq`, which runs through `$MEIVA_PYTHON`); inside `gq`, 401 means the token is invalid or expired and a `KeyError` on `MEIVA_API_TOKEN` means the process holds none.
-
-## Traces
-
-Tempo keeps traces 7 days and is lossy: a span the collector could not deliver is recorded nowhere, so a missing span is not proof the work did not run (the events are). An agent turn is one trace: the root span `meiva-agent-<id>`, with gateway, agent-ops and exec
-spans in the same trace, and span links to the turns that supplied its input. Get a `trace_id`
-from any event line, then:
-
-```bash
-gq tempo/api/traces/<trace_id> | jq '[.batches[].scopeSpans[].spans[]] | length'   # whole trace (5 MB cap)
-S=$(date -d '-1 hour' +%s); E=$(date +%s)
-gq tempo/api/search 'q={ span.meiva.agent_id = 2697 }' start=$S end=$E limit=10 \
-  | jq -c '.traces[] | {traceID, rootTraceName, durationMs}'
-```
-
-Claude Code and Codex agents emit native spans too, tagged `resource.meiva.agent_id` (string) and
-`resource.meiva.machine`:
-
-| Query | Shows |
-|---|---|
-| `{ resource.service.name = "claude-code" && resource.meiva.agent_id = "2697" }` | `claude_code.interaction`, `.llm_request`, `.tool`, `.tool.blocked_on_user`, `.tool.execution` |
-| `{ resource.service.name = "codex-app-server" && resource.meiva.agent_id = "2697" }` | `harness.operation` (with `thread.id`) |
-| `{ resource.meiva.machine = "company-mini" && span.meiva.agent_id = 2697 }` | the Meiva-side turn spans for that agent on that machine |
-
-TraceQL, the whole-trace fetch, the toolchain scripts and Tempo pitfalls: [spans](references/spans.md).
-
-**Give the human a link, not a dump.** Grafana opens at `<gateway>/grafana/` (the address the user
-opens Meiva at; `$MEIVA_GATEWAY_URL` is the tailnet address). Trace to logs and logs to trace are
-linked in Grafana Explore. Build the Explore URL as in `render_trace.py` (inspect-a-trace scripts)
-(`MEIVA_GRAFANA_URL=$MEIVA_GATEWAY_URL/grafana` points it at the proxy). Dashboards:
-`meiva-ops-main`.
 
 ## Local files (last)
 
-Use them when Loki and events lack the line: DEBUG, a daemon that died before it could ship, or
-a stack trace the events only summarize. Go to the machine the agent lives on (`meiva agents ls --query <id>` names its node).
+Go to the machine the agent lives on.
 
 - `$MEIVA_HOME/logs/<service>.log` is the current file; Loguru rotations are
   `<service>.YYYY-MM-DD_HH-MM-SS_<pid>.log`, named for when the file **started** (a file named
   `2026-11-23_08-00-04` holds 11-23 08:00 to 11-24 08:00 local time).
-- Lines carry the **machine's local time** with an offset (`+08:00`); events and Loki are
-  **UTC**. Convert before comparing windows, and widen a window across a rotation boundary.
+- Lines carry the **machine's local time** with an offset (`+08:00`). Convert before comparing
+  windows, and widen a window across a rotation boundary.
 - Exec subprocess output: `$MEIVA_HOME/logs/agent-<id>.log`. Services under a root:
   `$MEIVA_HOME/run/meiva-root/logs/<unit>/`.
-- Raw shell and service stdout is also in Loki (`{service_name="meiva-gateway"}`, `meiva-agent-<id>-shell-<n>`).
+- `meiva logs rotate` and `meiva logs retention` maintain these files
+  (`cli/commands/observability/docs/log-maintenance.md`).
 
 ## Deeper
 
 | Need | Read |
 |---|---|
-| LogQL dialect, per-event recipes, raw session logs | [event-stream](references/event-stream.md) |
-| TraceQL, whole-trace fetch, the checkout scripts `fetch_trace.py` / `read_trace.py` / `render_trace.py` | [spans](references/spans.md) |
 | What was actually said: conversation content | [find-the-run](references/find-the-run.md) |
 | Alerts, process, disk, connectivity, schedules, delivery | [operations](../operations/SKILL.md) |
 | Cost and cluster tables | [cluster-data](../cluster-data/SKILL.md) |
 
-Not for: fleet trends (use the dashboards and alert rules), deploying LGTM (`deploy/lgtm/README.md`;
-`meiva observability status` reads this host's stack), computer-use traces (`/api/computer/traces`).
+Not for: computer-use traces (`/api/computer/traces`).

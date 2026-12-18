@@ -1,22 +1,20 @@
 # Local log maintenance
 
-`meiva logs rotate` copytruncates top-level `$MEIVA_HOME/logs/*.out.log` files and
-top-level `$MEIVA_HOME/lgtm/native/logs/*.log` files when they reach 64 MiB or
-their mtime's UTC date differs from today. A zero-byte file never triggers:
-there is nothing to archive, and a stale empty log would otherwise produce a
-fresh empty archive every day. Grafana logs are excluded because
-Grafana rotates itself, as are already dated `*.log.YYYY-MM-DD` archives. The
-archive suffix is today's UTC date; an existing archive makes that file a
+`meiva logs rotate` copytruncates top-level `$MEIVA_HOME/logs/*.out.log` files
+when they reach 64 MiB or their mtime's UTC date differs from today. A zero-byte
+file never triggers: there is nothing to archive, and a stale empty log would
+otherwise produce a fresh empty archive every day. Already dated
+`*.out.log.YYYY-MM-DD` archives are left alone. The archive suffix is today's UTC date; an existing archive makes that file a
 same-day idempotent no-op. Copytruncate preserves the live path and inode, so a
 writer keeps its open file descriptor.
 
-`meiva logs retention` removes expired allowlisted files from those two
-top-level roots plus the nested computer-use snapshot dir
+`meiva logs retention` removes expired allowlisted files from the top level of
+`$MEIVA_HOME/logs` plus the nested computer-use snapshot dir
 `$MEIVA_HOME/logs/computer/snapshots/`. The allowlist covers agent-main
 `meiva-agent-<id>.out.log`, named PTY
 `meiva-agent-<id>-shell-<n>-<name>.{out,host}.log`, every service
 `meiva-*.out.log`, Loguru rotations named
-`<service>.YYYY-MM-DD_HH-MM-SS_<pid>.log`, the dated service/native archives
+`<service>.YYYY-MM-DD_HH-MM-SS_<pid>.log`, the dated service archives
 created by `meiva logs rotate`, and computer-use snapshots `agent-<id>-<stamp>.png`
 (7 days). Rotation stays top-level-only; retention reads the fixed roots above
 without general recursion, and neither command follows symlinks; retention also
@@ -42,7 +40,7 @@ runtime), and their archives 15 days; named PTY shell transcript/host files and
 computer-use snapshots 7 days; `gateway*`, `ops*`, `meiva-root` / `root` (the root
 supervisor's own log), `browser-mcp` / `computer-mcp` (the per-machine MCP daemons,
 a handful of 4-140 KB files each), and `*-watchdog` / `*_watchdog` service files
-and rotations 30 days; all other service and native archives 15 days. The
+and rotations 30 days; all other service archives 15 days. The
 catch-all is a safety net, not a short leash: a service that lands there is a
 mapping todo, and the run names it (see below). The rotation shape also admits
 underscores, so
@@ -63,28 +61,19 @@ does not cover, for example
 allowlisted service file the scan read, at any age, not only the ones expiring
 today: a mapping todo has to be visible on the day a service first writes a log,
 not `other` days later. `services=-` is the explicit "nothing is unmapped"
-reading. Native archives in the catch-all (`loki.log.<date>` and friends) are not
-services and are never named there.
+reading.
 
 No scheduled job runs these commands: an operator runs rotation and then retention
 by hand. Diagnostic output from supervisor-owned units has a separate lifecycle under
 the root run directory. See Diagnosing a unit exit for its location and rotation policy.
 
-Raw session output is queried in Loki, not tailed from a file — Grafana Explore
-(Loki datasource), `logcli`, or the HTTP API:
+The host's own log is the rotated JSON-lines file `<host home>/logs/host.jsonl`; read
+it with `tail`, `grep` or `jq` on the host:
 
 ```bash
-logcli --addr http://127.0.0.1:3100 query '{service_name="meiva-gateway"}' --since=1h --limit=100
-logcli --addr http://127.0.0.1:3100 query '{service_name=~"meiva-agent-.+-shell-.+"}' --tail
-curl -G -s http://127.0.0.1:3100/loki/api/v1/query \
-  --data-urlencode 'query={service_name="meiva-gateway"} |= "error"' \
-  --data-urlencode 'limit=50'
+tail -n 100 ~/.meiva/host/logs/host.jsonl
+jq -c 'select(.level == "ERROR")' ~/.meiva/host/logs/host.jsonl
 ```
-
-Raw filelog streams and the OTLP event stream both use `service_name`; filelog
-values are session names such as `meiva-agent-1818-shell-1` or `meiva-gateway`.
-Agent loguru JSONL (`agent-{N}.log`) is not scraped — it already reaches Loki
-structured via OTLP.
 
 The emitter wiring behind that stream, the unified `events` schema (and its
 legacy `agent_events` mirror), and the monthly partitioning are in [the logging owner](../../../../base/log/docs/log.md).

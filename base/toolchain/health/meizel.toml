@@ -1,5 +1,0 @@
-exports = ["lgtm.py", "otel_collector.py"]
-
-[uses]
-"lgtm.py" = ["plans"]
-"otel_collector.py" = ["plans"]

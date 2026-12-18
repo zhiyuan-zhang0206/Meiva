@@ -56,10 +56,6 @@ def _fchmod(fd: int, mode: int) -> None:
 # keep the remaining patches behaving as they did before this seam existed -- they patch
 # the shared os module or Path, so they also reach an atomic write. The recorded debt that
 # does:
-#   - os.fsync in cli/commands/observability/tests/test_atomic_writer_contracts.py. It
-#     proves a caller's policy (grafana_render.atomic_write never syncs); the cli
-#     observability batch (S9) gives that writer a required AtomicWriter parameter and the
-#     test builds an Fs.
 #   - os.replace, os.fchmod and Path.replace in the tests of modules that do their own
 #     replace or chmod: base/host (private_storage), base/tests/config (dotenv),
 #     cli/commands/data_plane, cli/commands/agents, cli/commands/extensions,
