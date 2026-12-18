@@ -1,10 +1,11 @@
 """One-shot fleet bootstrap: sidecar plist migration plus the unified `deploy.git` cutover.
 
 Default is a dry run that only reads the targets and prints the full JSON plan. `--apply` stages
-`<host_home>/releases/<release_id>` from a git bundle, fills the shared pools, then runs one
-self-contained shell script that backs up plists, flips `current`, reloads services and verifies
-health. With `--detached-local` that script runs in its own session on the local host so an agent
-living inside the restarted services is not killed mid-cutover.
+`<host_home>/releases/<release_id>` from a git bundle, fills the shared pools, drains the running
+host and copies its verified `host.db`, then runs one self-contained shell script that backs up
+plists, flips `current`, reloads services and verifies health. With `--detached-local` that
+script runs in its own session on the local host so an agent living inside the restarted services
+is not killed mid-cutover.
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ from .plist import (
     plist_environment,
     string_list,
 )
+from .running_host import backup_host_db, drain_host
 from .sidecar_units import (
     LGTM_KINDS,
     desktop_launch_args,
@@ -82,44 +84,6 @@ node, port, extra = Path(sys.argv[4]), int(sys.argv[5]), sys.argv[6]
 kw = dict(pnpm_bin=pnpm, run=run, node_bin=node, gateway_port=port, extra_path=extra)
 ensure_shared_node_modules(home, rel, **kw)
 ensure_web_build(home, rel, **kw)
-"""
-
-# Drain exit codes. Proceed: 0 drained, 3 still running on a host that settles them on SIGTERM,
-# 4 no listener on the local port (the host is not running). Refuse: 6 still running on a host
-# with no quiesce route, and every other code (5 quiesce failed, 1 the snippet raised, 255 ssh).
-_DRAIN_PROCEED: Final[frozenset[int]] = frozenset({0, 3, 4})
-# Runs under the staged release's venv against the running host's config, full or shrunk.
-_DRAIN_PY: Final[str] = """\
-import json, sys, time, urllib.error, urllib.request
-from pathlib import Path
-from services.agent_runner.agent_host.invocation.host_runtime.config import read_local_token
-from services.agent_runner.host_deploy.contracts import resolve_host_config_path
-from services.agent_runner.host_deploy.node_deploy import (
-    count_running_turns, running_host_local_endpoint)
-home, wait = Path(sys.argv[1]), float(sys.argv[2])
-config = resolve_host_config_path(home)
-port, token_file = running_host_local_endpoint(config)
-head = {"Authorization": "Bearer " + read_local_token(token_file, home=home)}
-req = urllib.request.Request(
-    f"http://127.0.0.1:{port}/host-local/quiesce", json.dumps({"timeout_s": wait}).encode(), head)
-try:
-    body = json.load(urllib.request.urlopen(req, timeout=wait + 10))
-except urllib.error.HTTPError as err:
-    if err.code != 404:
-        print(f"quiesce returned HTTP {err.code}")
-        sys.exit(5)
-    end = time.monotonic() + wait
-    while count_running_turns(home, config) > 0 and time.monotonic() < end:
-        time.sleep(1)
-    sys.exit(6 if count_running_turns(home, config) > 0 else 0)
-except urllib.error.URLError as err:
-    print(f"quiesce failed: {err.reason}")
-    sys.exit(4 if isinstance(err.reason, ConnectionRefusedError) else 5)
-except OSError as err:
-    print(f"quiesce failed: {err}")
-    sys.exit(5)
-print(json.dumps(body))
-sys.exit(0 if body.get("drained") else 3)
 """
 
 # A fresh release tree has no bytecode, so the new host's first start would compile every module
@@ -511,18 +475,6 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
     return installs
 
 
-def drain_host(ops: Ops, target: FleetHostTarget, release: str) -> int:
-    """Quiesce the running host and wait for its turns; fail closed on any undefined outcome."""
-    q, wait = shlex.quote, target.drain_timeout_s
-    py = f"PYTHONPATH={q(release)} {release}/.venv/bin/python"
-    rc, out = ops.sh(f"cd {q(release)} && {py} -c {q(_DRAIN_PY)} {q(target.host_home)} {wait} 2>&1")
-    if rc in _DRAIN_PROCEED:
-        return rc
-    no_route = "host has running turns and no quiesce route"
-    reason = no_route if rc == 6 else f"drain did not reach a defined outcome (exit {rc})"
-    raise RuntimeError(f"{reason}; nothing was changed: " + out.decode(errors="replace")[-400:])
-
-
 def _build_release(ops: Ops, target: FleetHostTarget, stage: str, rid: str) -> None:
     q, h = shlex.quote, target.host_home
     release, py = f"{h}/releases/{rid}", shlex.quote(target.python_bin)
@@ -626,7 +578,9 @@ def apply_target(
     h, stage = target.host_home, f"{target.host_home}/state/deploy-staging/cutover-{rid}"
     installs = _stage(ops, plan, stage, bundle)
     _build_release(ops, target, stage, rid)
-    drain_code = drain_host(ops, target, f"{target.host_home}/releases/{rid}")
+    release = f"{h}/releases/{rid}"
+    drain_code = drain_host(ops.sh, target, release)
+    host_db_copy = backup_host_db(ops.sh, target, release, rid)
     token_path = None if plan.host_config is None else plan.host_config.token_path
     if token_path is not None:
         if cluster_token is None:
@@ -646,13 +600,19 @@ def apply_target(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        return {"detached": True, "outcome_path": outcome, "drain_exit": drain_code}
+        return {
+            "detached": True,
+            "outcome_path": outcome,
+            "drain_exit": drain_code,
+            "host_db_backup": host_db_copy,
+        }
     rc, _out = ops.sh(f"sh {shlex.quote(script_path)}")
     raw = ops.read(outcome)
     return {
         "detached": False,
         "ok": rc == 0,
         "drain_exit": drain_code,
+        "host_db_backup": host_db_copy,
         "outcome": raw.decode() if raw else None,
     }
 
