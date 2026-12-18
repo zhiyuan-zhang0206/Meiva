@@ -28,6 +28,8 @@ binding. An app connection or authentication failure exits the sender so its
 supervisor restarts it against the relaunched app. The send slot belongs to
 the binding and Cascade and retains the original admission key.
 
-The sender reads RunStatus from that same pinned endpoint and reports it to
-the home through paired MCP. The home publishes Chat watch updates on status
-changes and expires old reports when the sender stops reporting.
+The sender reads RunStatus from the discovered endpoint and reports it to the
+home through paired MCP. Regular polls use a compact trajectory summary.
+When the Cascade reports idle with unfinished work, a steps-only request checks
+whether a step is still active. The home wakes Chat watchers on status changes
+and expires old reports when the sender stops reporting.

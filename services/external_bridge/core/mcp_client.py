@@ -166,14 +166,15 @@ class McpStreamableClient:
         )
         if resp.status_code >= 400:
             raise McpRpcError(f"MCP {method} HTTP {resp.status_code}: {resp.text}")
-        sid = object_of(resp.headers.get, "mcp-session-id")
-        if isinstance(sid, str) and sid:
-            self.session_id = sid
         envelope = _decode_object(resp.content, f"MCP {method}")
         if "error" in envelope:
             err = _as_dict(envelope["error"], f"MCP {method} error")
             raise McpRpcError(f"MCP {method} failed ({err.get('code')}): {err.get('message')}")
-        return _as_dict(envelope.get("result"), f"MCP {method} result")
+        result = _as_dict(envelope.get("result"), f"MCP {method} result")
+        sid = object_of(resp.headers.get, "mcp-session-id")
+        if isinstance(sid, str) and sid:
+            self.session_id = sid
+        return result
 
     async def initialize(self) -> dict[str, object]:
         return await self.rpc("initialize")

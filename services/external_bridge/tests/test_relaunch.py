@@ -2,12 +2,14 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
 from pydantic import TypeAdapter
+
+from base.host.boundary.untyped import object_of
 
 _OBJ = TypeAdapter(dict[str, object])
 _CASCADE = "fixture-cascade"
@@ -18,7 +20,7 @@ type Handler = Callable[[str, dict[str, str], dict[str, object]], Awaitable[Repl
 
 
 @asynccontextmanager
-async def _serve(handler: Handler) -> AsyncIterator[int]:
+async def _serve(handler: Handler) -> AsyncGenerator[int]:
     async def respond(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             head = (await reader.readuntil(b"\r\n\r\n")).decode("ascii").splitlines()
@@ -41,7 +43,9 @@ async def _serve(handler: Handler) -> AsyncIterator[int]:
 
     listener = await asyncio.start_server(respond, "127.0.0.1", 0)
     async with listener:
-        yield int(listener.sockets[0].getsockname()[1])
+        address = object_of(listener.sockets[0].getsockname)
+        _, port = TypeAdapter(tuple[str, int]).validate_python(address)
+        yield port
 
 
 class _App:
@@ -67,6 +71,8 @@ class _App:
             self.witness = key
             self.received.set()
             return 200, {}
+        if path.endswith("/GetAllCascadeTrajectories"):
+            return 200, {"trajectorySummaries": {_CASCADE: {"status": "CASCADE_RUN_STATUS_IDLE"}}}
         assert path.endswith("/GetCascadeTrajectory")
         steps = (
             [{"userInput": {"clientMessageId": self.witness}}]
@@ -117,7 +123,9 @@ def _register_endpoint(home: Path, port: int, ticket: str) -> None:
 
 
 @asynccontextmanager
-async def _bridge(home: Path, port: int, record: Path) -> AsyncIterator[asyncio.subprocess.Process]:
+async def _bridge(
+    home: Path, port: int, record: Path
+) -> AsyncGenerator[asyncio.subprocess.Process]:
     with (home / "bridge-test.log").open("wb") as output:
         proc = await asyncio.create_subprocess_exec(
             sys.executable,

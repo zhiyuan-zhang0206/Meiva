@@ -16,6 +16,7 @@ from base.lm.harness.antigravity.rpc import (
     HttpAgyConversationPort,
     antigravity_rpc,
     discover_antigravity_server,
+    read_cascade_running,
     read_trajectory,
 )
 from base.lm.harness.antigravity.trajectory import Trajectory
@@ -124,7 +125,7 @@ def _discover_cascade(cascade: str, home: Path) -> AntigravityServer:
 
 
 def _endpoint_failed(error: Exception) -> bool:
-    cause = error.__cause__
+    cause = error.__cause__ or error
     return (
         isinstance(error, (AgyPreSubmitError, TimeoutError))
         or isinstance(cause, httpx.TransportError)
@@ -169,7 +170,10 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
 
         async def read_status() -> AttachedRunStatus:
             try:
-                live = (await trajectory()).is_live()
+                async with asyncio.timeout(8):
+                    live = await read_cascade_running(
+                        server, args.session_id, timeout=8, client=http
+                    )
             except (OSError, httpx.HTTPError, RuntimeError, ValueError) as error:
                 if _endpoint_failed(error):
                     raise
