@@ -101,6 +101,7 @@ async def _assert_tools_catalog_and_removed_tools(
         "set_label",
         "get_inbox",
         "ack_inbox",
+        "report_runtime_state",
         "display_to_user",
         "ask",
         "close_question",
@@ -121,7 +122,7 @@ async def _assert_tools_catalog_and_removed_tools(
         "set_steps",
     }
     assert expected_tools == set(by_name)
-    assert len(by_name) == 22
+    assert len(by_name) == 23
     assert "human user" in str(by_name["display_to_user"]["description"]).lower()
     assert "agent-to-agent" in str(by_name["send_message"]["description"]).lower()
     for removed_tool in ("subscribe_events", "unsubscribe_events", "list_subscriptions"):
@@ -135,6 +136,7 @@ def _assert_caller_name_schema(tools: dict[str, dict[str, object]]) -> None:
         "set_label",
         "get_inbox",
         "ack_inbox",
+        "report_runtime_state",
         "display_to_user",
         "ask",
         "close_question",

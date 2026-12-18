@@ -53,13 +53,14 @@ function ConversationStatus({ client, row = agent }: { client: LiveChatClient; r
 
 function renderTurn(
   entry: LiveTurn,
-  { cancel, timeline, Surface = ConversationStatus }: {
+  { cancel, timeline, row = agent, Surface = ConversationStatus }: {
+    row?: LiveChatAgent;
     cancel?: () => Promise<unknown>;
     timeline?: (path: string) => Promise<unknown>;
     Surface?: ComponentType<{ client: LiveChatClient }>;
   } = {},
 ) {
-  const scope = { roster: null, liveAgents: new Map([[agent.agent, agent]]) };
+  const scope = { roster: null, liveAgents: new Map([[row.agent, row]]) };
   const client = createLiveChatClient(
     () => scope,
     (path) => {
@@ -79,6 +80,23 @@ it("shows the answer without a separate success status", async () => {
   renderTurn(initial);
   expect(await screen.findByText("The complete answer")).toBeTruthy();
   expect(screen.getByTestId("turn-notice").childElementCount).toBe(0);
+});
+
+it("shows Working from an attached RunStatus without a managed turn or native work row", async () => {
+  const row: LiveChatAgent = { ...agent, harness: "antigravity", capabilities: { submit: true, stop: false } };
+  function AttachedTimeline({ client }: { client: LiveChatClient }) {
+    const turn = useLiveConversation(row, client, null);
+    return <TimelineView items={turn.items} turnActive={turn.hasActiveWork} />;
+  }
+  const acknowledged: LiveTurn = { ...initial, attached_id: "inbox:1", reply: null };
+  renderTurn(acknowledged, {
+    Surface: AttachedTimeline,
+    row,
+    timeline: () => Promise.resolve({
+      entries: [acknowledged], next_before_id: null, attached_run_status: "running",
+    }),
+  });
+  expect(await screen.findByText(/^Working/)).toBeTruthy();
 });
 
 it("shows both Host message times in the original hover and touch footers", async () => {

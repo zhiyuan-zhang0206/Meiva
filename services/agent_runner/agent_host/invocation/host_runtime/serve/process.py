@@ -8,8 +8,6 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-import httpx
-
 from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.api_contracts.agent_contract import Harness
@@ -17,7 +15,6 @@ from base.api_contracts.live_chat import TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
-from base.lm.harness.antigravity.rpc import antigravity_server_from_environment, read_trajectory
 from base.paths import repo_root
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
@@ -396,23 +393,6 @@ def _bind_client_services(
         inbox.notify = bridge.notify = lambda agent: watch.publish(agent, TimelineHead())
 
 
-async def _attached_run_status(process: HostProcess, cascade: str) -> str:
-    server = antigravity_server_from_environment(process.environ)
-    if server is None:
-        return "unavailable"
-    try:
-        async with asyncio.timeout(8):
-            trajectory = await read_trajectory(
-                server,
-                cascade,
-                timeout=8,
-                max_bytes=32 * 1024 * 1024,
-            )
-    except (OSError, httpx.HTTPError, RuntimeError, ValueError):
-        return "unavailable"
-    return "running" if trajectory.is_live() else "idle"
-
-
 def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
     if peer is None or peer.host_deliver is None:
         return None
@@ -590,7 +570,7 @@ async def _run_live_services(
             ),
             birth_displays=displays,
             runtime=runtime_route(harness, provider_roster, worker_identities),
-            attached_run_status=partial(_attached_run_status, process),
+            attached_run_status=attached_inbox.read_run_status,
         )
         sdk.timeline.reader = local_routes.read_self_timeline
         operator_activity = OperatorActivity(

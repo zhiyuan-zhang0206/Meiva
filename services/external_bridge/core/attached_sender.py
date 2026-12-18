@@ -2,6 +2,7 @@
 
 import asyncio
 import fcntl
+import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
@@ -12,12 +13,15 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.atomic_io import fsync_parent, write_text_atomic
 from base.lm.harness.antigravity.rpc import AgyPreSubmitError
 
-from .mcp_client import McpStreamableClient
+from .mcp_client import McpRpcError, McpStreamableClient
 
+_log = logging.getLogger(__name__)
 _PAGE_SIZE = 50
+type ReadStatus = Callable[[], Awaitable[AttachedRunStatus]]
 
 
 class _InboxItem(BaseModel):
@@ -139,20 +143,31 @@ class AttachedSender:
                 if event.event == "keepalive" or event.data.get("event_type") == "inbox_hint":
                     yield None
 
-    async def run(self) -> None:
+    async def _report_status(self, read_status: ReadStatus) -> None:
+        while True:
+            try:
+                await self.mcp.report_runtime_state(await read_status())
+            except (McpRpcError, OSError, httpx.HTTPError) as error:
+                # A failed report expires at the home. Inbox delivery remains independent.
+                _log.debug("Attached status report failed (%s)", type(error).__name__)
+            await asyncio.sleep(2)
+
+    async def run(self, *, read_status: ReadStatus) -> None:
         agent = self.mcp.agent_uuid
         if not agent:
             raise ValueError("The attached sender requires an ordinary Agent UUID")
         self.slot_path.parent.mkdir(parents=True, exist_ok=True)
         with _exclusive(self.lock_path):
-            while True:
-                try:
-                    await self.sweep()
-                    async with aclosing(self._watch(agent)) as hints:
-                        async for _ in hints:
-                            await self.sweep()
-                except (AgyPreSubmitError, httpx.TransportError, TimeoutError):
-                    # The slot survives lost ACKs and possible app writes.
-                    await asyncio.sleep(1)
-                else:
-                    await asyncio.sleep(1)
+            async with asyncio.TaskGroup() as tasks:
+                _ = tasks.create_task(self._report_status(read_status))
+                while True:
+                    try:
+                        await self.sweep()
+                        async with aclosing(self._watch(agent)) as hints:
+                            async for _ in hints:
+                                await self.sweep()
+                    except (AgyPreSubmitError, httpx.TransportError, TimeoutError):
+                        # The slot survives lost ACKs and possible app writes.
+                        await asyncio.sleep(1)
+                    else:
+                        await asyncio.sleep(1)

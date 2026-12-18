@@ -78,6 +78,7 @@ from services.agent_runner.external_mcp import (
     McpService,
     create_external_mcp_router,
 )
+from services.agent_runner.external_mcp.client_inbox import ClientScope
 
 _OBJ = TypeAdapter(dict[str, object])
 OBJ = _OBJ
@@ -518,6 +519,24 @@ async def test_prefix_and_scoped_explicit_final_arbitration(tmp_path: Path) -> N
             ).fetchall() == [(ids[1],), (ids[2],)]
 
 
+async def _assert_scoped_run_status(mcp: httpx.AsyncClient) -> None:
+    arguments: dict[str, object] = {
+        "binding_id": _BINDING,
+        "cascade_id": _CASCADE,
+        "status": "running",
+    }
+    for invalid in (
+        {**arguments, "binding_id": "0" * 32},
+        {**arguments, "cascade_id": "another-cascade"},
+        {**arguments, "status": "unknown"},
+    ):
+        assert (await _client_call(mcp, "report_runtime_state", invalid))["isError"] is True
+    assert (await _client_call(mcp, "report_runtime_state", arguments, pairing=None))[
+        "isError"
+    ] is True
+    assert (await _client_call(mcp, "report_runtime_state", arguments))["isError"] is False
+
+
 async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
     record = tmp_path / "transcript_full.jsonl"
     _ = record.write_bytes(
@@ -544,11 +563,11 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
                 },
             )
         )["isError"] is False
+        await _assert_scoped_run_status(mcp)
+    await evaluate.report_runtime_state(
+        ClientScope(str(AGENT), _BINDING, _PAIRING), _CASCADE, "running"
+    )
     _ = _inbound(bridge.writes, "history")
-
-    async def status(cascade: str) -> str:
-        assert cascade == _CASCADE
-        return "running"
 
     async def page(after: str | None, *, authorized: bool) -> LiveTimelinePage:
         payload = await attached_chat_page(
@@ -559,7 +578,7 @@ async def test_attached_chat_pages_watch_and_privacy(tmp_path: Path) -> None:
             operator="operator",
             authorize=(lambda _trust, _state: None) if authorized else None,
             clock=bridge.clock,
-            read_status=status,
+            read_status=evaluate.read_run_status,
         )
         return LiveTimelinePage.model_validate_json(json.dumps(payload))
 

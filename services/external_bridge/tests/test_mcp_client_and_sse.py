@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from collections.abc import AsyncIterator
@@ -9,6 +10,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
@@ -253,6 +255,8 @@ class _ClientHome:
         self.lose_ack = True
         self.sent: list[str] = []
         self.accepted: set[str] = set()
+        self.status: object = None
+        self.status_reported = asyncio.Event()
 
     def wire(self, req: httpx.Request) -> httpx.Response:
         assert req.headers["x-meiva-client-pairing"] == "test-pairing"
@@ -276,7 +280,13 @@ class _ClientHome:
                 if self.pending
                 else []
             }
+        elif params["name"] == "report_runtime_state":
+            assert args["caller"] == "fixture-agent"
+            self.status = args["status"]
+            self.status_reported.set()
+            result = {"agent_uuid": "fixture-agent"}
         else:
+            assert params["name"] == "ack_inbox"
             assert args["inbox_ids"] == [1]
             already = not self.pending
             self.pending = False
@@ -326,3 +336,12 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
         assert not slot.exists()
         (ready,) = [event async for event in mcp.iter_sse_events("fixture-agent")]
         assert ready.event == "keepalive"
+        async with asyncio.TaskGroup() as tasks:
+            task = tasks.create_task(restarted.run(read_status=_running))
+            await asyncio.wait_for(home.status_reported.wait(), 5)
+            assert home.status == "running"
+            _ = task.cancel()
+
+
+async def _running() -> AttachedRunStatus:
+    return "running"

@@ -10,7 +10,9 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, ConfigDict
 
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.lm.harness.antigravity.rpc import HttpAgyConversationPort, read_trajectory
+from base.lm.harness.antigravity.trajectory import Trajectory
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
 
 from .core.attached_sender import AttachedSender
@@ -120,12 +122,21 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
         async def send(text: str, key: str) -> object:
             return await port.send_user_message(args.session_id, text, client_message_id=key)
 
-        async def witnessed(key: str) -> bool:
+        async def trajectory() -> Trajectory:
             async with asyncio.timeout(8):
-                trajectory = await read_trajectory(
+                return await read_trajectory(
                     server, args.session_id, timeout=8, client=http, max_bytes=32 * 1024 * 1024
                 )
-            return trajectory.client_message_ids().count(key) == 1
+
+        async def witnessed(key: str) -> bool:
+            return (await trajectory()).client_message_ids().count(key) == 1
+
+        async def read_status() -> AttachedRunStatus:
+            try:
+                live = (await trajectory()).is_live()
+            except (OSError, httpx.HTTPError, RuntimeError, ValueError):
+                return "unavailable"
+            return "running" if live else "idle"
 
         mcp = McpStreamableClient(
             args.mcp_url,
@@ -144,7 +155,7 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
             record.with_name(".meiva-attached-sender.lock"),
             send,
             witnessed,
-        ).run()
+        ).run(read_status=read_status)
 
 
 def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:

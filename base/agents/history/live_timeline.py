@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.messages.quote import HostChatQuote
 from base.agents.upload_delivery.host_attachments import AttachmentInfo
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
 
 UtcInstant = Annotated[
@@ -118,9 +119,7 @@ class LiveTimelinePage(_Row):
     entries: tuple[LiveTimelineEntry, ...]
     next_before_id: InboxId | None
     next_attached: str | None = Field(default=None, exclude_if=_omitted)
-    attached_run_status: Literal["running", "idle", "unavailable"] | None = Field(
-        default=None, exclude_if=_omitted
-    )
+    attached_run_status: AttachedRunStatus | None = Field(default=None, exclude_if=_omitted)
     leading_cli_turns: tuple[LiveCliTurn, ...] | None = Field(default=None, exclude_if=_omitted)
     server_now: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     prior_messages: tuple[LivePriorMessage, ...] | None = Field(default=None, exclude_if=_omitted)

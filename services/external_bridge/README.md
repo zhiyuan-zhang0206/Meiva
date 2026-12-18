@@ -20,3 +20,7 @@ python -m services.external_bridge \
 Supply the app CSRF token in `ANTIGRAVITY_CSRF_TOKEN`. Use `--transcript-path`
 to select a full record outside the default app data directory. The pairing
 file authenticates only the selected ordinary home and binding.
+
+The sender reads RunStatus from that same pinned endpoint and reports it to
+the home through paired MCP. The home publishes Chat watch updates on status
+changes and expires old reports when the sender stops reporting.

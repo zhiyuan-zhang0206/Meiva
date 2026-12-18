@@ -1,7 +1,7 @@
 """A backwards Chat window over the ordinary ledger and the selected full record."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -22,6 +22,7 @@ from base.agents.to_user.delivery.sqlite_store import (
     inline_publications_before,
     latest_publication_id,
 )
+from base.api_contracts.live_chat import AttachedRunStatus
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.host.boundary.untyped import object_of
 from base.lm.harness.session.transcript.record_file import UnreadRows
@@ -35,7 +36,7 @@ from services.agent_runner.agent_host.invocation.host_local import (
 
 from ..timeline_turn import input_metadata_fields
 
-type ReadRunStatus = Callable[[str], Awaitable[str]]
+type ReadRunStatus = Callable[[UUID, str], AttachedRunStatus]
 
 _POLICY = ReplyPolicy(explicit_visibility=False, delivery_mode=None)
 
@@ -332,16 +333,16 @@ async def attached_chat_page(
                 current=after is None,
             )
 
-            return page, binding.cascade_id if binding is not None else None
+            return page, binding.binding_id if binding is not None else None
 
     result = await asyncio.to_thread(read)
     if result is None:
         return None
-    page, cascade_id = result
+    page, binding_id = result
     if after is None:
         page["server_now"] = clock().astimezone(UTC).isoformat()
-        if authorize is not None and cascade_id is not None:
+        if authorize is not None and binding_id is not None:
             page["attached_run_status"] = (
-                await read_status(cascade_id) if read_status is not None else "unavailable"
+                read_status(agent, binding_id) if read_status is not None else "unavailable"
             )
     return page
