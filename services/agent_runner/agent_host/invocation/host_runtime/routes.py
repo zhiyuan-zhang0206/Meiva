@@ -85,7 +85,7 @@ from .interactions.operator_contracts import (
 from .interactions.operator_routing.agent_ref import with_agent_refs
 from .interactions.operator_routing.cluster_roster import with_cluster_roster
 from .interactions.operator_routing.current_placement import CurrentPlacement
-from .interactions.operator_routing.label_route import write_operator_label
+from .interactions.operator_routing.label_route import OperatorLabels, write_operator_label
 from .interactions.operator_routing.settle_route import reconcile_route, settle_route
 from .interactions.prior_timeline import (
     prior_timeline_fields,
@@ -195,7 +195,7 @@ class LocalRoutes:
     external_bridge: ExternalHttpBridge | None = None
     on_user_send: UserSendObserver | None = None
     commands: HostCommands | None = None
-    birth_labels: Callable[[UUID], str | None] = lambda _agent: None
+    labels: OperatorLabels = field(default_factory=OperatorLabels)
     runtime: RouteHandler | None = None
     _roster: RosterCache[LabelledPlacement] = field(default_factory=RosterCache, init=False)
 
@@ -348,7 +348,7 @@ class LocalRoutes:
             )(body)
 
         if action == "label":
-            args = (self.writes, self.require_agent, self.birth_labels, agent, authorize)
+            args = (self.writes, self.require_agent, self.labels, agent, authorize)
             return await _errors(partial(write_operator_label, *args))(body)
 
         if action in {"reconcile", "settle", "configure"}:
@@ -592,7 +592,7 @@ class LocalRoutes:
             archived: list[str] = []
             candidates = sorted(self.agents.keys() | self.history_receipts.keys())
             for placement, label in self.writes.read_roster_snapshots(
-                candidates, labelled_placement(self.birth_labels), cache=self._roster
+                candidates, labelled_placement(self.labels.birth), cache=self._roster
             ):
                 agent = placement.agent
                 harness = self.agents.get(agent)

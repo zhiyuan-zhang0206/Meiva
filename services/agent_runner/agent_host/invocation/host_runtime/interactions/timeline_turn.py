@@ -38,7 +38,7 @@ from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     read_cli_turns,
 )
 
-from ..config import AgentConfig, ManagedBirthFacts
+from ..config import ManagedBirthFacts
 from .operator_contracts import JSONAnswer, OperatorReconcileTurn, operator_json
 
 _log = logging.getLogger(__name__)
@@ -48,14 +48,6 @@ SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
 
 class AgentNumberReader(Protocol):
     def number(self, agent: UUID) -> int | None: ...
-
-
-def _birth_or_config_label(
-    birth: ManagedBirthFacts | None, config: AgentConfig | None
-) -> str | None:
-    if birth is not None and birth.label:
-        return birth.label
-    return None if config is None else _configured_label(config)
 
 
 def _fallback_external_sender(
@@ -71,18 +63,18 @@ def _fallback_external_sender(
 
 
 def timeline_sender_lookup(
-    configs: Sequence[AgentConfig],
+    shown_label: Callable[[UUID], str | None],
     births: Mapping[UUID, ManagedBirthFacts],
     aliases: LegacyAgentAliases | None,
     numbers: AgentNumberReader | None,
     *,
     external_lookup: SenderLookup | None = None,
 ) -> SenderLookup:
-    configured = {entry.agent: entry for entry in configs}
+    """`shown_label` is the label a local Agent shows now (`peer.agent_label.ShownLabels`)."""
 
     def lookup(agent: UUID) -> tuple[str | None, int | None]:
         birth = births.get(agent)
-        label = _birth_or_config_label(birth, configured.get(agent))
+        label = shown_label(agent)
         alias = None if birth is None else birth.alias
         if alias is None and aliases is not None:
             alias = aliases.by_agent.get(agent)
@@ -91,12 +83,6 @@ def timeline_sender_lookup(
         return _fallback_external_sender(agent, label, alias, external_lookup)
 
     return lookup
-
-
-def _configured_label(config: AgentConfig) -> str | None:
-    if config.directory_facts is not None and config.directory_facts.label:
-        return config.directory_facts.label
-    return None if config.native is None else config.native.label
 
 
 # meiva:note

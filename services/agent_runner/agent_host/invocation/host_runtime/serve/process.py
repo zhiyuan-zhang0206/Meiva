@@ -54,6 +54,7 @@ from ..interactions.external_mcp_bridge import HostExternalMcpBridge, build_exte
 from ..interactions.host_shells import HostShells
 from ..interactions.mcp_ops.external_mcp_ops import HostDeliverFn
 from ..interactions.operator_routing.cluster_roster import local_agent_rows
+from ..interactions.operator_routing.label_route import OperatorLabels
 from ..interactions.questions import HostQuestions
 from ..interactions.runtime_overrides import (
     RuntimeHarnesses,
@@ -64,7 +65,6 @@ from ..interactions.runtime_overrides import (
 from ..interactions.steps import HostSteps
 from ..interactions.timeline_turn import timeline_sender_lookup
 from ..peer.agent_calls import AgentPeerCalls
-from ..peer.agent_label import birth_labels
 from ..peer.host_status import host_status
 from ..peer.listener import PeerRoute
 from ..peer.live_chat import LiveChatWatch
@@ -506,13 +506,13 @@ async def _run_live_services(
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         sdk.register_external_bridge(mcp_bridge)
         sender_lookup = timeline_sender_lookup(
-            config.agents,
+            mcp_bridge.labels,
             usage.births,
             provisioned.aliases,
             birth_service,
             external_lookup=mcp_bridge.lookup_external_sender,
         )
-        labels = birth_labels(config.agents, usage.births)
+        labels = mcp_bridge.labels.birth
         local_routes = LocalRoutes(
             writes,
             turns,
@@ -538,7 +538,7 @@ async def _run_live_services(
             external_bridge=mcp_bridge,
             on_user_send=usage.observe_user_send,
             commands=HostCommands(home=home, environ=process.environ),
-            birth_labels=labels,
+            labels=OperatorLabels(labels, lambda agent: mcp_bridge.seed_sync_state((agent,))),
             runtime=runtime_route(harness, provider_roster, worker_identities),
         )
         operator_activity = OperatorActivity(

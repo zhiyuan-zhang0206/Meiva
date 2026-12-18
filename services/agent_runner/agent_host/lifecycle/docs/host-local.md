@@ -613,8 +613,11 @@ database. That host projects it into its `/host-local/roster` rows and the live 
 through `/host-local/operator-peer-roster`, so no separate replication carries it. An External
 MCP Agent's label stays in `external_agents`, where its own `set_label` and `claim_identity`
 also write; the last write wins. A peer still on an older build rejects a roster reply whose
-rows carry `label` and lists that host as incomplete until it is upgraded. The agent-facing
-`list_agents` and the Agent's own ID note keep the birth label.
+rows carry `label` and lists that host as incomplete until it is upgraded. Every other surface
+that names a local Agent reads the same store through `ShownLabels` (`peer/agent_label.py`): the
+Agent's own ID note (read at each native turn), the agent-facing `list_agents`, timeline sender
+names and the Agent's cluster summary. After a write, the host republishes that summary, so
+`list_agents` on other hosts shows the new label once they sync.
 
 `GET /api/chat/live/agents` lists the local runnable Agents and, from each peer, the
 rows that peer reports for its own Agents (`/host-local/operator-peer-roster`). The

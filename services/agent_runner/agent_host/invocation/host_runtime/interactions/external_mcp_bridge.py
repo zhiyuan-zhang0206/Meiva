@@ -43,6 +43,7 @@ from ..host_db import (
 )
 from ..host_db.external_work_steps import next_status_for_work_steps, resolve_work_step_turn_key
 from ..peer.agent_calls import AgentPeerCalls
+from ..peer.agent_label import ShownLabels, birth_labels
 from ..peer.host_status import HostStatusPeer
 from .external_host_state import (
     HostScheduleSubscriptionMixin,
@@ -108,8 +109,12 @@ class HostExternalMcpBridge(
     store: ExternalAgentStore = field(default_factory=ExternalAgentStore)
     external_watch: ExternalWatch = field(default_factory=lambda: ExternalWatch("ext-mcp-watch"))
     capabilities: HostCapabilityService = field(init=False)
+    labels: ShownLabels = field(init=False)
 
     def __post_init__(self) -> None:
+        self.labels = ShownLabels(
+            self.writes, birth_labels(self.configured_agents, self.managed_births)
+        )
         self.capabilities = HostCapabilityService(
             open_db=self.open_db,
             clock=self.clock,
@@ -531,7 +536,7 @@ class HostExternalMcpBridge(
         before_alias: int | None = None,
         limit: int = 100,
     ) -> dict[str, object]:
-        cfg_labels, cfg_display, _ = configured_agent_maps(self.configured_agents)
+        cfg_display, _ = configured_agent_maps(self.configured_agents)
         return await asyncio.to_thread(
             collect_agents_page,
             open_db=lambda: self.open_db(read_only=True),
@@ -541,7 +546,7 @@ class HostExternalMcpBridge(
             local_node=self.local_node,
             cluster_alias_for=self._cluster_alias_for,
             is_cluster_running=lambda uid: self._read_cluster_running_inbox(uid) is not None,
-            configured_labels=cfg_labels,
+            labels=self.labels.read,
             configured_display=cfg_display,
             display_to_user=display_to_user,
             query=query,
