@@ -105,7 +105,7 @@ def test_a_fresh_checkout_clones_the_remote_the_facts_name(tmp_path: Path) -> No
 
 
 def test_a_fresh_checkout_without_a_remote_or_keep_local_fails_instead_of_starting_empty() -> None:
-    with pytest.raises(MemoryRemoteMissing, match="MEIVA_MEMORY_REMOTE"):
+    with pytest.raises(MemoryRemoteMissing, match="--remote"):
         scaffold(machine=_RUNNER, facts=_facts())
     assert not (vault_dir(home=meiva_home()) / ".git").exists()
 

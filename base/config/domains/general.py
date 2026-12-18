@@ -166,33 +166,6 @@ class GeneralSettings(EnvSettings):
         },
     )
 
-    memory_remote: str = Field(
-        title="Memory repository remote URL",
-        default="",
-        alias="MEIVA_MEMORY_REMOTE",
-        description="Central git remote URL for the memory pool (each host pushes to a machine-<name> branch). Empty raises on a remote-backed memory operation. Ignored when MEIVA_MEMORY_KEEP_LOCAL is true.",
-        json_schema_extra={
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    memory_keep_local: bool = Field(
-        title="Keep memory on this machine",
-        default=False,
-        alias="MEIVA_MEMORY_KEEP_LOCAL",
-        description="Keep the memory pool purely local: no git remote, no push/pull, notes never leave the box. Default off (the pool syncs to MEIVA_MEMORY_REMOTE). Set true on a host whose notes must not sync off-box; explicit `meiva memory init` then strips any existing remote and skips the GitHub PR capability check.",
-        json_schema_extra={
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": False,
-        },
-    )
-
     cross_machine_transfer_backend: Literal["drive", "none"] = Field(
         title="Cross-machine transfer provider",
         default="drive",

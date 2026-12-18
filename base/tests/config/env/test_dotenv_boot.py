@@ -85,7 +85,6 @@ def test_enforce_drops_undeclared_identity_key(tmp_path: Path) -> None:
         "MEIVA_MACHINE_SERVE_GATEWAY": "true",
         "MEIVA_MACHINE_SERVE_AGENT_RUNNER": "true",
         "MEIVA_MACHINE_NAME": "leaked-prod-host",
-        "MEIVA_MEMORY_REMOTE": "git@github.com:prod/MeivaMemory.git",
     }
     dotenv_boot.enforce_cluster_env_authority(env, _home(tmp_path))
     assert env == {}

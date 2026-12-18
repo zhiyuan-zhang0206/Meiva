@@ -35,9 +35,9 @@ from base.packages.memory_config import MemoryConfig, read_memory_config
 
 
 # meiva:note
-# What `meiva memory init` hands the scaffold: the values it used to read from the process settings
-# itself, read once by the command that runs it. It holds the Meiva home the checkouts sit under,
-# the two memory provisioning settings.
+# What `meiva memory init` hands the scaffold: the Meiva home the checkouts sit under and the
+# operator's provisioning choice from the command line (`--keep-local`, or the `--remote` a new
+# remote-backed pool pushes to; empty when not given).
 @dataclass(frozen=True)
 class MemoryInitFacts:
     home: Path
@@ -167,8 +167,8 @@ def _classify_git_init_error(stderr: str, returncode: int) -> str:
     if "repository not found" in blob or "does not appear to be a git repository" in blob:
         return (
             f"{header}→ Remote repo does not exist (or this host's SSH key lacks access). "
-            "Create a private repo at the URL set in `MEIVA_MEMORY_REMOTE` (e.g. `gh repo create <user>/MeivaMemory --private`), "
-            "or fix the URL in `~/.meiva/.env`."
+            "Create a private repo at the URL passed to `meiva memory init --remote` "
+            "(e.g. `gh repo create <user>/MeivaMemory --private`), or rerun it with the right URL."
         )
     if "couldn't find remote ref" in blob or "not found in upstream" in blob:
         return (

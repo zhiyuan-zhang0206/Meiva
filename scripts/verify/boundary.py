@@ -30,7 +30,6 @@ from base.host.boundary.untyped import object_of
 # any kind: nothing secret enters a boundary.
 PROFILE = {
     "MEIVA_BROWSER_ENABLED": "0",
-    "MEIVA_MEMORY_KEEP_LOCAL": "1",
     "MEIVA_CROSS_MACHINE_TRANSFER_BACKEND": "none",
     "MEIVA_REQUIRE_GITHUB_PR": "0",
     "MEIVA_LLM_OVERRIDE": "tests.e2e.fakes.scenarios.message_flow:build",

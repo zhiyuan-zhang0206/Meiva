@@ -180,10 +180,6 @@ class TestConsumptionMatrixDeclarations:
             "MEIVA_GATEWAY_URL",
             "MEIVA_REDIS_BIN_DIR",
         }
-        # meiva:note
-        # memory_remote is cluster-pinned (a remote is cluster config) but still
-        # machine identity.
-        expected |= {"MEIVA_MEMORY_REMOTE"}
         assert env_identity_keys() == expected
         assert "MEIVA_HOME" not in env_identity_keys()
 
