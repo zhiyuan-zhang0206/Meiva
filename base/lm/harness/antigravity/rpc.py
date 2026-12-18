@@ -309,6 +309,31 @@ def _rpc_object(method: str, content: bytes) -> dict[str, object]:
     return parsed
 
 
+class AgyPreSubmitError(RuntimeError):
+    """The RPC did not establish a connection on which to submit the request."""
+
+
+async def _bounded_rpc_body(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    body: bytes,
+    headers: Mapping[str, str],
+    timeout: float,
+    max_bytes: int,
+) -> bytes:
+    async with client.stream(
+        "POST", url, content=body, headers=headers, timeout=timeout, follow_redirects=False
+    ) as response:
+        _ = response.raise_for_status()
+        content = bytearray()
+        async for chunk in response.aiter_bytes():
+            if len(content) + len(chunk) > max_bytes:
+                raise AgyInterfaceError("Antigravity trajectory exceeds the response limit")
+            content.extend(chunk)
+        return bytes(content)
+
+
 async def _post_rpc_bytes(
     method: str,
     payload: Mapping[str, object],
@@ -316,11 +341,26 @@ async def _post_rpc_bytes(
     server: AntigravityServer,
     timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
     client: httpx.AsyncClient | None = None,
+    max_bytes: int | None = None,
 ) -> bytes:
     url = f"http://{server.address}{_ANTIGRAVITY_SERVICE_PREFIX}{method}"
     body, headers = _rpc_request(payload, server)
     try:
         async with asyncio.timeout(timeout):
+            if max_bytes is not None:
+                if client is not None:
+                    return await _bounded_rpc_body(
+                        client,
+                        url,
+                        body=body,
+                        headers=headers,
+                        timeout=timeout,
+                        max_bytes=max_bytes,
+                    )
+                async with httpx.AsyncClient(trust_env=False, timeout=timeout) as owned:
+                    return await _bounded_rpc_body(
+                        owned, url, body=body, headers=headers, timeout=timeout, max_bytes=max_bytes
+                    )
             if client is not None:
                 response = await client.post(
                     url, content=body, headers=headers, timeout=timeout, follow_redirects=False
@@ -331,6 +371,8 @@ async def _post_rpc_bytes(
                 response = await owned.post(url, content=body, headers=headers)
                 _ = response.raise_for_status()
                 return response.content
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise AgyPreSubmitError(f"Antigravity {method} HTTP request failed: {exc}") from exc
     except httpx.HTTPError as exc:
         raise RuntimeError(f"Antigravity {method} HTTP request failed: {exc}") from exc
 
@@ -398,6 +440,7 @@ async def read_trajectory(
     *,
     timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
     client: httpx.AsyncClient | None = None,
+    max_bytes: int | None = None,
 ) -> Trajectory:
     raw = await _post_rpc_bytes(
         "GetCascadeTrajectory",
@@ -405,6 +448,7 @@ async def read_trajectory(
         server=server,
         timeout=timeout,
         client=client,
+        max_bytes=max_bytes,
     )
     return await asyncio.to_thread(_parse_trajectory_bytes, raw)
 
