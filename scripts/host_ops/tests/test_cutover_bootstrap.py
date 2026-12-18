@@ -5,19 +5,13 @@ import json
 import os
 import plistlib
 import shlex
-import socket
 import stat
 import subprocess
-import sys
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import ClassVar
 
 import pytest
 from pydantic import TypeAdapter
 
-from base.host.host_bootstrap import default_local_token_file
 from scripts.host_ops.host_deploy.cluster_token import (
     MANAGED_BIRTHS,
     TOKEN_FILE_NAME,
@@ -29,9 +23,9 @@ from scripts.host_ops.host_deploy.cluster_token import (
 )
 from scripts.host_ops.host_deploy.cutover_bootstrap import (
     Ops,
+    ShellRunner,
     apply_target,
     cutover_script,
-    drain_host,
     extract_daemon_args,
     match_sidecar,
     plan_target,
@@ -406,108 +400,6 @@ def test_healthy_cutover_succeeds_and_failed_one_reloads_unchanged_services(
     assert len(web_boots) == 2
 
 
-def _scripted(target: FleetHostTarget, code: int) -> tuple[Ops, list[str]]:
-    scripts: list[str] = []
-
-    def runner(script: str, _stdin: bytes) -> tuple[int, bytes]:
-        scripts.append(script)
-        return code, b"running"
-
-    return Ops(target, runner=runner), scripts
-
-
-def test_drain_proceeds_only_on_defined_outcomes(tmp_path: Path) -> None:
-    target = _target(tmp_path)
-    for code in (0, 3, 4):
-        ops, scripts = _scripted(target, code)
-        assert drain_host(ops, target, f"{target.host_home}/releases/rel-x") == code
-        assert "/host-local/quiesce" in scripts[0]
-        assert f"{target.drain_timeout_s}" in scripts[0]
-    with pytest.raises(RuntimeError, match="no quiesce route; nothing was changed"):
-        _ = drain_host(_scripted(target, 6)[0], target, f"{target.host_home}/releases/rel-x")
-    # 1 is what a snippet that raised (for example on a host.json key it no longer finds) exits.
-    for code in (1, 5, 255):
-        with pytest.raises(RuntimeError, match=f"exit {code}\\); nothing was changed"):
-            _ = drain_host(_scripted(target, code)[0], target, f"{target.host_home}/releases/rel-x")
-
-
-_REPO = Path(__file__).resolve().parents[3]
-_HOST_TOKEN = "d" * 40
-
-
-class _Quiesce(BaseHTTPRequestHandler):
-    seen: ClassVar[list[tuple[str, str | None]]] = []
-
-    def do_POST(self) -> None:
-        _ = self.rfile.read(int(self.headers["Content-Length"]))
-        type(self).seen.append((self.path, self.headers["Authorization"]))
-        body = b'{"drained": true}'
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        _ = self.wfile.write(body)
-
-    def log_message(self, format: str, *args: object) -> None:
-        del format, args
-
-
-def _drain_release(tmp_path: Path) -> str:
-    """A release whose venv python is this interpreter with this checkout on its path."""
-    release = tmp_path / "release"
-    python = release / ".venv" / "bin" / "python"
-    python.parent.mkdir(parents=True)
-    _ = python.write_text(
-        f'#!/bin/sh\nPYTHONPATH={shlex.quote(str(_REPO))} exec {shlex.quote(sys.executable)} "$@"\n',
-        encoding="utf-8",
-    )
-    python.chmod(0o755)
-    return str(release)
-
-
-def _written_host_json(home: Path, *, port: int) -> None:
-    """A bootstrap-only `host.json`: no roster and no conventional `local_token_file`."""
-    home.mkdir(parents=True, exist_ok=True)
-    token = default_local_token_file(home)
-    _ = token.write_text(_HOST_TOKEN + "\n", encoding="utf-8")
-    token.chmod(0o600)
-    bootstrap = {
-        "node": "mini",
-        "cluster": "c",
-        "port": port,
-        "peer": {"port": port + 1, "cluster_token_file": str(home / "cluster-peer.token")},
-    }
-    _ = (home / "host.json").write_text(json.dumps(bootstrap), encoding="utf-8")
-
-
-def test_drain_snippet_quiesces_a_host_with_the_current_host_json(tmp_path: Path) -> None:
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Quiesce)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        target = dataclasses.replace(_target(tmp_path), drain_timeout_s=5.0)
-        _written_host_json(Path(target.host_home), port=server.server_address[1])
-        _Quiesce.seen.clear()
-        assert drain_host(Ops(target), target, _drain_release(tmp_path)) == 0
-    finally:
-        server.shutdown()
-        server.server_close()
-    assert _Quiesce.seen == [("/host-local/quiesce", f"Bearer {_HOST_TOKEN}")]
-
-
-def test_drain_snippet_reports_a_stopped_host_and_refuses_a_broken_config(tmp_path: Path) -> None:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        closed = int(probe.getsockname()[1])
-    target = dataclasses.replace(_target(tmp_path), drain_timeout_s=5.0)
-    home = Path(target.host_home)
-    _written_host_json(home, port=closed)
-    release = _drain_release(tmp_path)
-    assert drain_host(Ops(target), target, release) == 4
-    default_local_token_file(home).unlink()
-    with pytest.raises(RuntimeError, match="exit 1\\); nothing was changed"):
-        _ = drain_host(Ops(target), target, release)
-
-
 def test_cutover_reloads_the_host_through_bootout_never_with_kickstart_k(tmp_path: Path) -> None:
     _unused, script, _agents = _staged_cutover(tmp_path, install_web=False)
     assert 'launchctl bootout "gui/$U/io.meiva.host.mini"' in script
@@ -622,6 +514,57 @@ def test_apply_sends_the_token_only_on_stdin_to_the_configured_path(tmp_path: Pa
     assert _TOKEN not in json.dumps(report)
     staged = [data for s, data in calls if "cutover-rel-new/host.json" in s]
     assert staged == [plan.host_config.rendered]
+
+
+def _backup_runner(calls: list[str], home: Path, backup_rc: int) -> ShellRunner:
+    def runner(script: str, _stdin: bytes) -> tuple[int, bytes]:
+        calls.append(script)
+        if "PRAGMA quick_check" in script:
+            return backup_rc, b"quick_check of the copy: [('*** in database main ***',)]"
+        return (0, str(home).encode()) if "getpwuid" in script else (0, b"")
+
+    return runner
+
+
+def test_apply_copies_host_db_after_the_drain_and_a_failed_copy_changes_nothing(
+    tmp_path: Path,
+) -> None:
+    target = _target(tmp_path)
+    home = Path(target.host_home)
+    home.mkdir(parents=True)
+    _ = (home / "host.json").write_text(json.dumps(_CONFIG), encoding="utf-8")
+    plan = plan_target(_fake_ops(target, tmp_path), target)
+    bundle = tmp_path / "rel.bundle"
+    _ = bundle.write_bytes(b"bundle")
+    calls: list[str] = []
+
+    def apply(backup_rc: int) -> dict[str, object]:
+        ops = Ops(target, runner=_backup_runner(calls, tmp_path, backup_rc))
+        return apply_target(
+            ops,
+            target,
+            plan,
+            sha="a" * 40,
+            rid="rel-new",
+            bundle=bundle,
+            detached_local=False,
+            cluster_token=_TOKEN,
+        )
+
+    report = apply(0)
+    assert report["host_db_backup"] == f"{home}/state/backups/cutover-rel-new/host.db"
+    steps = [
+        s for s in calls if "/host-local/quiesce" in s or "quick_check" in s or "cutover.sh" in s
+    ]
+    assert "/host-local/quiesce" in steps[0]
+    assert f"{home}/state/host.db" in steps[1]
+    assert "cutover.sh" in steps[-1]
+    calls.clear()
+    with pytest.raises(
+        RuntimeError, match=r"host\.db backup failed \(exit 1\); nothing was changed"
+    ):
+        _ = apply(1)
+    assert not [s for s in calls if "cutover.sh" in s or TOKEN_FILE_NAME in s]
 
 
 def _cutover(tmp_path: Path, config: bytes, managed: bytes | None = None) -> tuple[Path, str]:
