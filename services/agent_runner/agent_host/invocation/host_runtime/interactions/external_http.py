@@ -323,7 +323,7 @@ def _build_reply_timeline_entry(
         "status": "completed",
         "input": "",
         "input_source": "other",
-        "reply": record.content if publication_id is not None else None,
+        "reply": record.public_content if publication_id is not None else None,
         "reply_created_at": record.created_at,
         "publication_id_decimal": None if publication_id is None else str(publication_id),
         "entry_kind": "display_to_user",

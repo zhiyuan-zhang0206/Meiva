@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
@@ -61,17 +62,14 @@ def test_display_to_user_chat_view_and_peer_sync(tmp_path: Path) -> None:
             reply_key="disp-1",
             now="2026-12-15T12:02:00Z",
         )
-        assert (
-            store.display_to_user(
-                conn,
-                agent_uuid=agent_uuid,
-                content="Ready for review",
-                suggestions=("Approve", "Request changes"),
-                reply_key="disp-1",
-                now="2026-12-15T12:02:00Z",
-            )
-            == first
+        replay = store.display_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content="Reconstructed from the native record",
+            reply_key="disp-1",
+            now="2026-12-15T12:02:30Z",
         )
+        assert replay == replace(first, replayed=True)
         assert first.suggestions == ("Approve", "Request changes")
         assert first.read_at is None
 
@@ -209,6 +207,27 @@ def test_display_to_user_chat_view_and_peer_sync(tmp_path: Path) -> None:
         _assert_synced_displays(conn_b, store, agent_uuid, str(second.id))
 
 
+def test_display_operation_key_replay_is_scoped_to_the_publisher(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    store = ExternalAgentStore()
+    with host_db_connection(db_path) as conn:
+        _ = store.display_to_user(
+            conn,
+            agent_uuid="0190a000-0000-7000-8000-000000009021",
+            content="Ready for review",
+            reply_key="display",
+            now="2026-12-15T12:02:00Z",
+        )
+        with pytest.raises(OperationKeyConflictError, match="different publication"):
+            _ = store.display_to_user(
+                conn,
+                agent_uuid="0190a000-0000-7000-8000-000000009022",
+                content="Another publication",
+                reply_key="display",
+                now="2026-12-15T12:03:00Z",
+            )
+
+
 def test_hidden_displays_after_visible_do_not_cause_stuck_unread(tmp_path: Path) -> None:
     db_path = ensure_host_db(tmp_path / "mini" / "state")
     store = ExternalAgentStore()
@@ -237,6 +256,7 @@ def test_hidden_displays_after_visible_do_not_cause_stuck_unread(tmp_path: Path)
             now="2026-12-16T10:02:00Z",
         )
         assert store.visible_publication_ids(conn, agent_uuid) == {first.id: 1}
+        assert store.read_latest_reply(conn, agent_uuid) == first
         assert store.read_chat_view(conn, agent_uuid).unread is True
 
         seen = store.write_chat_view(

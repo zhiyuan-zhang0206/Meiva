@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypeGuard
 
 from base.agents.inbox.host_write import OperationKey, OperationKeyConflictError
-from base.agents.messages.reply_intent import parse_reply_visibility
+from base.agents.to_user.delivery.inline import visible_inline_content
 from base.api_contracts.live_chat import (
     AdvanceChatSeen,
     ChatViewState,
@@ -16,6 +16,7 @@ from base.api_contracts.live_chat import (
     MarkChatUnread,
     SetChatVisibility,
 )
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.api_contracts.user_delivery import PublishMessage
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.host.boundary.json_values import is_object_list
@@ -65,6 +66,11 @@ class ExternalReplyItem:
     created_at: str
     suggestions: tuple[str, ...] = ()
     read_at: str | None = None
+    replayed: bool = False
+
+    @property
+    def public_content(self) -> str | None:
+        return visible_inline_content(self.content)
 
     @classmethod
     def from_row(cls, raw_row: object) -> ExternalReplyItem:
@@ -107,7 +113,11 @@ def display_to_user(
         ).fetchone
     )
     if existing_raw is not None:
-        return ExternalReplyItem.from_row(existing_raw)
+        existing = ExternalReplyItem.from_row(existing_raw)
+        if existing.agent_uuid != agent_uuid:
+            raise OperationKeyConflictError("Operation key identifies a different publication")
+        return replace(existing, replayed=True)
+    inbox_id = _local_inbox_reference(conn, agent_uuid, inbox_id)
     suggestions_json = json.dumps(validated.suggestions, separators=(",", ":"))
     prev_visible_count = _latest_publication_id(conn, agent_uuid)
     cursor = conn.execute(
@@ -118,7 +128,7 @@ def display_to_user(
         """,
         (agent_uuid, inbox_id, stored_content, reply_key, now, suggestions_json),
     )
-    if is_visible_display(stored_content):
+    if visible_inline_content(stored_content) is not None:
         _clamp_legacy_seen_id(conn, agent_uuid, max_prev_seen=prev_visible_count, now=now)
     _ = append_sync_event(
         conn,
@@ -126,12 +136,11 @@ def display_to_user(
         entity_key=reply_key,
         payload={
             "agent_uuid": agent_uuid,
-            "inbox_id": inbox_id,
+            **({"inbox_id": inbox_id} if inbox_id is not None else {}),
             "content": stored_content,
             "reply_key": reply_key,
             "created_at": now,
             "suggestions_json": suggestions_json,
-            "read_at": None,
         },
         updated_at=now,
         compact_entity=False,
@@ -146,6 +155,18 @@ def display_to_user(
         ).fetchone
     )
     return ExternalReplyItem.from_row(raw)
+
+
+def _local_inbox_reference(
+    conn: sqlite3.Connection, agent_uuid: str, inbox_id: int | None
+) -> int | None:
+    if inbox_id is None or not 0 < inbox_id <= MAX_SEQ:
+        return None
+    cursor = conn.execute(
+        "SELECT 1 FROM external_agent_inbox WHERE id = ? AND agent_uuid = ?",
+        (inbox_id, agent_uuid),
+    )
+    return inbox_id if cursor.fetchone() is not None else None
 
 
 def list_displays(
@@ -164,15 +185,6 @@ def list_displays(
         ).fetchall()
     )
     return [ExternalReplyItem.from_row(row) for row in rows]
-
-
-def is_visible_display(content: str) -> bool:
-    if not content.strip():
-        return False
-    parsed = parse_reply_visibility(content)
-    if parsed is not None:
-        return parsed[1]
-    return True
 
 
 def visible_publication_ids(conn: sqlite3.Connection, agent_uuid: str) -> dict[int, int]:
@@ -194,7 +206,7 @@ def visible_publication_ids(conn: sqlite3.Connection, agent_uuid: str) -> dict[i
             raise TypeError("expected external_agent_replies id/content tuple")
         row_id = _require_int(raw[0])
         content = _require_str(raw[1])
-        if is_visible_display(content):
+        if visible_inline_content(content) is not None:
             seq += 1
             pub_ids[row_id] = seq
     return pub_ids
@@ -380,13 +392,15 @@ def write_external_chat_view(
 
 
 def read_latest_reply(conn: sqlite3.Connection, agent_uuid: str) -> ExternalReplyItem | None:
-    raw = object_of(
-        conn.execute(
-            """
-            SELECT id, agent_uuid, inbox_id, content, reply_key, created_at, suggestions_json, read_at
-            FROM external_agent_replies WHERE agent_uuid = ? ORDER BY id DESC LIMIT 1
-            """,
-            (agent_uuid,),
-        ).fetchone
+    cursor = conn.execute(
+        """
+        SELECT id, agent_uuid, inbox_id, content, reply_key, created_at, suggestions_json, read_at
+        FROM external_agent_replies WHERE agent_uuid = ? ORDER BY id DESC
+        """,
+        (agent_uuid,),
     )
-    return None if raw is None else ExternalReplyItem.from_row(raw)
+    while (raw := object_of(cursor.fetchone)) is not None:
+        reply = ExternalReplyItem.from_row(raw)
+        if reply.public_content is not None:
+            return reply
+    return None

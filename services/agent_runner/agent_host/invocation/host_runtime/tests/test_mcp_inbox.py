@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 from uuid import UUID
 
@@ -103,6 +104,52 @@ async def test_mcp_inbox_external_peer(tmp_path: Path) -> None:
     )
     assert message["from_principal"] == f"agent:{sender['uuid']}"
     assert message["from_alias"] == sender["alias"]
+
+
+async def test_explicit_publication_replay_and_inbox_reference(tmp_path: Path) -> None:
+    app, bridge, _ = setup_bridge_app(tmp_path)
+    agent = await bridge.register_agent("Publisher")
+    caller = str(agent["uuid"])
+    async with browser_client(bridge) as ui, mcp_client(app) as client:
+        display = {
+            "caller": caller,
+            "content": "MEIVA_DISPLAY_TO_USER\nReady for review",
+            "suggestions": ["Approve", "Changes"],
+            "inbox_id": 123,
+            "operation_key": "publish-1",
+        }
+        first, replay = await asyncio.gather(
+            tool_call(client, "display_to_user", display),
+            tool_call(client, "display_to_user", display),
+        )
+        assert first == replay and first["inbox_id"] is None
+        (notice,) = bridge.hub.poll_since(caller)
+        assert notice.event_type == "agent_reply"
+        entries = await ui_req(ui, "GET", f"/api/agents/{caller}/timeline?order=desc&limit=32")
+        (entry,) = _ROWS.validate_python(entries["entries"])
+        assert entry["reply"] == "Ready for review"
+        assert entry["suggestions"] == ["Approve", "Changes"]
+        quote = {
+            "source_item_id": f"host-live:{caller}:0:{entry['inbox_id']}:1",
+            "role": "assistant",
+            "text": "Ready for review",
+        }
+        _ = await ui_req(
+            ui,
+            "POST",
+            f"/api/agents/{caller}/inbox",
+            {"content": "Please ship it", "operation_key": "quote-display", "quote": quote},
+        )
+        message = await _get_message(client, caller)
+        assert "Ready for review" in str(message["content"])
+        assert "Please ship it" in str(message["content"])
+        _ = await tool_call(
+            client,
+            "display_to_user",
+            {**display, "operation_key": "private", "content": "MEIVA_HIDE_FROM_USER\nPrivate"},
+        )
+        latest = await tool_call(client, "get_last_message", {"agent": agent["alias"]})
+        assert latest["text"] == "Ready for review"
 
 
 @pytest.mark.parametrize(

@@ -77,6 +77,27 @@ def latest_publication_id(conn: sqlite3.Connection) -> int:
             return 0
 
 
+def has_publication_reference(conn: sqlite3.Connection, reference: str) -> bool:
+    """Check a publication's business key or canonical decimal ID for a quotable body."""
+    publication_id = None
+    if reference.isascii() and reference.isdecimal() and len(reference) <= 19:
+        numeric = int(reference)
+        if 0 < numeric <= MAX_PUBLICATION_ID and str(numeric) == reference:
+            publication_id = numeric
+    return (
+        conn.execute(
+            """
+            SELECT 1 FROM agent_publications
+            WHERE (source_key = ? OR id = ?)
+              AND (content IS NOT NULL OR runtime_source_key IS NOT NULL)
+            LIMIT 1
+            """,
+            (reference, publication_id),
+        ).fetchone()
+        is not None
+    )
+
+
 def append_publication_reference(
     conn: sqlite3.Connection,
     business_key: str,
