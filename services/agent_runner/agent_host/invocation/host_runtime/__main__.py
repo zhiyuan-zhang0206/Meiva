@@ -19,7 +19,6 @@ from base.clock.system_zone import system_timezone as system_timezone_of
 from base.clock.system_zone import zone_name
 from base.daemon.shutdown import cancel_and_drain
 from base.db.sqlite.write import verify_sqlite_version
-from base.host.db_authority.unit import UnitCapabilityError
 from base.host.env.boot_policy import serve_flag
 from base.host.env.bootstrap import launcher_context
 from base.host.env.dotenv_boot import load_meiva_env
@@ -173,7 +172,7 @@ def _managed_provider_projection(
     local = {"MEIVA_PROCESS_PROFILE": "agent"}
     try:
         _ = load_meiva_env(local, home=config_home)
-    except (ValueError, OSError, UnitCapabilityError):
+    except (ValueError, OSError):
         raise ValueError("the installed local configuration is unavailable") from None
     host = local.get("MEIVA_MACHINE_HOST")
     if not host or local.get("MEIVA_MACHINE_NAME") != config.node:

@@ -85,7 +85,7 @@ def test_collector_allowed_for_home_accepts_station_capability(tmp_path: Path) -
 
 def test_cluster_identity_is_derived_from_the_telemetry_token(tmp_path: Path) -> None:
     from base.cluster import cluster_id
-    from base.host.db_authority.api import ensure_telemetry_token
+    from base.telemetry.relay_token import ensure_telemetry_token
 
     home = tmp_path / ".meiva"
     home.mkdir()
@@ -101,7 +101,7 @@ def test_cluster_identity_is_derived_from_the_telemetry_token(tmp_path: Path) ->
 
 
 def test_same_named_homes_share_a_label_but_not_a_routing_identity(tmp_path: Path) -> None:
-    from base.host.db_authority.api import ensure_telemetry_token
+    from base.telemetry.relay_token import ensure_telemetry_token
 
     homes = [tmp_path / name / ".meiva" for name in ("a", "b")]
     for home, token in zip(homes, ("fixture-token-a", "fixture-token-b"), strict=True):
@@ -113,8 +113,8 @@ def test_same_named_homes_share_a_label_but_not_a_routing_identity(tmp_path: Pat
 
 
 def test_metrics_and_trace_resources_carry_the_routing_identity(tmp_path: Path) -> None:
-    from base.host.db_authority.api import ensure_telemetry_token
     from base.telemetry.otlp.telemetry_otlp_metrics import metrics_resource_attributes
+    from base.telemetry.relay_token import ensure_telemetry_token
 
     home = tmp_path / ".meiva"
     home.mkdir()
@@ -127,7 +127,7 @@ def test_metrics_and_trace_resources_carry_the_routing_identity(tmp_path: Path) 
 
 
 def test_an_unreadable_capability_degrades_to_no_routing_identity(tmp_path: Path) -> None:
-    from base.host.db_authority.unit import unit_capability_path
+    from base.telemetry.relay_token import unit_capability_path
 
     home = tmp_path / ".meiva"
     capability = unit_capability_path(home.resolve())
@@ -139,8 +139,8 @@ def test_an_unreadable_capability_degrades_to_no_routing_identity(tmp_path: Path
 
 
 def test_the_logs_provider_resource_carries_the_routing_identity(tmp_path: Path) -> None:
-    from base.host.db_authority.api import ensure_telemetry_token
     from base.telemetry.otlp import telemetry_otlp_sdk
+    from base.telemetry.relay_token import ensure_telemetry_token
 
     home = tmp_path / ".meiva"
     home.mkdir()
@@ -161,7 +161,7 @@ def test_the_logs_provider_resource_carries_the_routing_identity(tmp_path: Path)
 def test_the_process_tracer_resource_carries_the_routing_identity(tmp_path: Path) -> None:
     from dataclasses import dataclass
 
-    from base.host.db_authority.api import ensure_telemetry_token
+    from base.telemetry.relay_token import ensure_telemetry_token
     from base.telemetry.tests.otlp.identity_inputs import machine_identity
     from base.telemetry.tracing import build_process_tracer
 

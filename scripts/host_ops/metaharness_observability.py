@@ -20,7 +20,6 @@ from base.config.domains.observability.settings import ObservabilitySettings
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.db_authority.unit import telemetry_bearer
 from base.paths import otel_collector_active_config, otel_collector_config, otel_collector_dir
 from base.telemetry.lgtm_local import (
     BACKENDS,
@@ -28,6 +27,7 @@ from base.telemetry.lgtm_local import (
     LgtmSettings,
     service_environment,
 )
+from base.telemetry.relay_token import telemetry_bearer
 from base.toolchain.collector import plan as collector_plan
 from base.toolchain.health.otel_collector import probe_collector_at, queue_pressure
 from cli.commands.observability.inputs import CollectorSettings

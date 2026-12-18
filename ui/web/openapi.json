@@ -8820,7 +8820,7 @@
       },
       "UnitIdentity": {
         "additionalProperties": false,
-        "description": "One unit: its machine name and its home path on that machine (data).",
+        "description": "One unit: the name of its host and its home path there (data).",
         "properties": {
           "machine": {
             "maxLength": 255,

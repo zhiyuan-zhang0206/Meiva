@@ -45,8 +45,6 @@ Validation ownership across hooks and CI: [Test CI integration](test-ci.md).
 ## Entry points
 
 - `.venv/bin/pytest tests/components/agent/test_<subject>.py -q` — run the relevant subject
-- `.venv/bin/pytest tests/components/lifecycle/db_authority/test_<subject>.py -q` — run a
-  database-authority contract; native proof commands belong to their CI workflow
 - Full-suite and coverage execution belong to CI, not local development
 
 ## Notes

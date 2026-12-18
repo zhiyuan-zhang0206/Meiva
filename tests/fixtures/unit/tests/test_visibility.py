@@ -17,7 +17,6 @@ import pytest
         "runner_unit",
         "sdk_via_gateway",
         "sdk_model_owner",
-        "seed_write_generation",
         "served_gateway_home",
         "set_machine_identity",
         "set_prices",

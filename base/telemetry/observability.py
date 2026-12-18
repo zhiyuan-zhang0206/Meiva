@@ -49,7 +49,7 @@ def cluster_identity_attributes(home: Path) -> dict[str, str]:
 
 def cluster_identity(home: Path) -> str | None:
     from base import cluster
-    from base.host.db_authority.unit import telemetry_bearer
+    from base.telemetry.relay_token import telemetry_bearer
 
     try:
         token = telemetry_bearer(home)
