@@ -2,10 +2,12 @@
 # `meiva agents label` on the host that runs the Agent. `CurrentPlacement` brings the call here
 # (an External MCP Agent is answered by the bridge first), so the Agent's own host is the only
 # writer: the label lands in the Agent's agent.db, inside the scope-checked turn transaction, and
-# the reply carries the label the Agent now shows (the empty text clears it, so null).
+# the reply carries the label the Agent now shows (the empty text clears it, so null). The host
+# then republishes the Agent's cluster summary, so `list_agents` on every host shows the new label.
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import dataclass
 from uuid import UUID
 
 from loguru import logger
@@ -19,10 +21,27 @@ from ..operator_contracts import OperatorLabel, operator_json
 type JSONAnswer = tuple[int, bytes, str]
 
 
+def _no_label(_agent: UUID) -> str | None:
+    return None
+
+
+def _unpublished(_agent: UUID) -> None:
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class OperatorLabels:
+    """What a label write needs besides the Agent's database: its birth label, and the step that
+    republishes the Agent's cluster summary after the write."""
+
+    birth: Callable[[UUID], str | None] = _no_label
+    published: Callable[[UUID], None] = _unpublished
+
+
 async def write_operator_label(
     writes: HostLocalWrites,
     require_agent: Callable[[UUID], UUID],
-    birth_label: Callable[[UUID], str | None],
+    labels: OperatorLabels,
     agent: UUID,
     authorize: HostScopeCheck,
     body: bytes,
@@ -35,9 +54,10 @@ async def write_operator_label(
     def write() -> str | None:
         with writes.local_turn_transaction(agent, write=True, authorize=authorize) as (conn, _):
             _ = write_label(conn, request.label)
-            return effective_label(conn, birth_label(agent))
+            return effective_label(conn, labels.birth(agent))
 
     label = await asyncio.to_thread(write)
+    await asyncio.to_thread(labels.published, agent)
     logger.info(
         "[{label}] {body}",
         label="operator",

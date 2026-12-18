@@ -39,6 +39,7 @@ from ..host_db import (
     read_cluster_agent_summaries,
     sync_local_agent_summaries,
 )
+from ..peer.agent_label import ShownLabels
 from ..peer.endpoint import resolve_peer_endpoint
 from ..peer.listener import PeerRoute
 from ..peer.peer_worker import PeerWorker
@@ -339,22 +340,15 @@ class HostScheduleSubscriptionMixin:
 
 def configured_agent_maps(
     configs: Sequence[AgentConfig],
-) -> tuple[dict[UUID, str | None], dict[UUID, bool], dict[UUID, str | None]]:
-    labels: dict[UUID, str | None] = {}
+) -> tuple[dict[UUID, bool], dict[UUID, str | None]]:
     display: dict[UUID, bool] = {}
     models: dict[UUID, str | None] = {}
     for entry in configs:
-        label = (
-            entry.directory_facts.label
-            if entry.directory_facts is not None and entry.directory_facts.label
-            else (None if entry.native is None else entry.native.label)
-        )
-        labels[entry.agent] = label
         display[entry.agent] = (
             True if entry.directory_facts is None else entry.directory_facts.display_to_user
         )
         models[entry.agent] = entry.model
-    return labels, display, models
+    return display, models
 
 
 class HostSyncMixin:
@@ -369,6 +363,7 @@ class HostSyncMixin:
     provider_roster: Mapping[UUID, Harness]
     managed_births: Mapping[UUID, ManagedBirthFacts]
     configured_agents: Sequence[AgentConfig]
+    labels: ShownLabels
 
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
@@ -417,18 +412,19 @@ class HostSyncMixin:
     def sync_route(self) -> PeerRoute:
         return host_sync_peer_route(self.host_db_path, local_host=self.local_node)
 
-    def seed_sync_state(self) -> None:
-        cfg_labels, cfg_display, cfg_models = configured_agent_maps(self.configured_agents)
+    def seed_sync_state(self, agents: Sequence[UUID] | None = None) -> None:
+        """Publish the local Agents' summaries (all of them, or just `agents`) to the cluster."""
+        cfg_display, cfg_models = configured_agent_maps(self.configured_agents)
         now = self.now_iso()
+        chosen = tuple(self.provider_roster if agents is None else agents)
+        shown = self.labels.read(chosen)
         items: list[AgentSummaryInput] = []
-        for agent_uuid, harness in self.provider_roster.items():
+        for agent_uuid in chosen:
             alias = self._cluster_alias_for(agent_uuid)
-            if alias is None:
+            harness = self.provider_roster.get(agent_uuid)
+            if alias is None or harness is None:
                 continue
             birth = self.managed_births.get(agent_uuid)
-            name = (
-                birth.label if (birth is not None and birth.label) else cfg_labels.get(agent_uuid)
-            )
             disp = cfg_display.get(agent_uuid, True) if birth is None else birth.display_to_user
             status = (
                 "running" if self._read_cluster_running_inbox(agent_uuid) is not None else "idle"
@@ -439,7 +435,7 @@ class HostSyncMixin:
                     agent_uuid=str(agent_uuid),
                     host=self.local_node,
                     updated_at=now,
-                    name=name,
+                    name=shown[agent_uuid],
                     status=status,
                     model=cfg_models.get(agent_uuid),
                     harness=harness.value,
