@@ -219,7 +219,7 @@ repos:
 
       # The retired configuration plane (`base.config`, `<X>Settings.from_environment`, a
       # home's `.env` boot, python-dotenv) may only shrink: a process takes each value from
-      # its owner (a launch spec or the host SDK socket). The readers are frozen in
+      # its owner (a launch spec or the host SDK socket). Each kind's total is capped by
       # scripts/lint/baseline/config_plane.json and may not grow against the comparison
       # commit; see docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md.
       - id: lint-config-plane
@@ -232,9 +232,8 @@ repos:
 
       # One word per cluster concept (docs/conventions/architecture/vocabulary.md): a cluster
       # machine is a host, `node` means Node.js, `machine` is retired, and `native` means an
-      # OS-native process or app. Retired names in non-test Python are frozen in
-      # scripts/lint/baseline/vocabulary.json and no term's total may grow against the
-      # comparison commit.
+      # OS-native process or app. The lint fails only when a term's total in non-test Python
+      # rises above scripts/lint/baseline/vocabulary.json; a decrease needs no baseline change.
       - id: lint-vocabulary
         name: lint vocabulary (retired names for a cluster host only shrink)
         entry: .venv/bin/python scripts/lint/ratchets/vocabulary.py

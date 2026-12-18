@@ -646,7 +646,6 @@
     "scripts/host_ops/check_worktree_remove.py": 1,
     "scripts/host_ops/host_deploy/fleet_services.py": 1,
     "scripts/host_ops/host_deploy/sidecar_units.py": 2,
-    "scripts/host_ops/host_memory_sample.py": 26,
     "scripts/host_ops/metaharness_observability.py": 16,
     "scripts/host_ops/onboarding/harness_onboarding.py": 6,
     "scripts/host_ops/onboarding/hostfs.py": 2,

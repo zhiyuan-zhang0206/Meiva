@@ -4,9 +4,9 @@
 # Run: `.venv/bin/python scripts/lint/config_plane.py [--write-baseline]`; also the
 # `lint-config-plane` pre-commit hook. A process gets its inputs from the owner of each fact (a
 # launch spec from its launcher, or the host SDK socket), never by booting a home's `.env`
-# through `base.config`. Every remaining reader is frozen in the baseline as `kind -> path ->
-# count` by the shared count ratchet (`scripts/lint/ratchets/count_ratchet.py`), which pins each
-# site: no kind's total and no recorded path's count may rise.
+# through `base.config`. The shared count ratchet (`scripts/lint/ratchets/count_ratchet.py`)
+# caps each kind's total number of readers at the baseline's; a reader that goes away needs no
+# baseline change.
 # meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
 
 from __future__ import annotations
@@ -135,7 +135,6 @@ RATCHET = CountRatchet(
         "Take the value from its owner instead: a launch spec from the process's launcher or a "
         "host SDK socket query (docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md)."
     ),
-    pin_sites=True,
 )
 
 

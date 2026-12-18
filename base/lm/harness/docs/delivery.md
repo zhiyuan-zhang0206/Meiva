@@ -89,7 +89,7 @@ whose uuid its session already holds is echoed and then dropped, with no turn an
 2.1.322, in one process and after `--resume`). An input that must reach the model again after it was in the
 context therefore needs a key the harness has not seen (`base/agents/messages/harness_input_key.py`). Reading (effect) and judging (pure)
 are separate modules per adapter; the home directory is injected: the session derives it from its own
-environment (`CLAUDE_CONFIG_DIR` through the auth config or `HOME/.claude`, `CODEX_HOME` or `HOME/.codex`,
+environment (`HOME/.claude`, since a Claude session never runs with `CLAUDE_CONFIG_DIR`; `CODEX_HOME` or `HOME/.codex`,
 `HOME` for Antigravity's `.gemini` tree) and an environment without `HOME` cannot answer. A batch of keys
 is judged with one read of the record (`reconcile_inputs`); a JSONL record's half-written last line (no trailing
 newline, a process killed mid-write) is skipped, a bad line anywhere else is an error. `Reconciliation.UNKNOWN`

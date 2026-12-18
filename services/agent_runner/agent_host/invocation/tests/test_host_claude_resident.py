@@ -149,7 +149,7 @@ def _activate(home: Path, wake: _Wake) -> HostLocalWrites:
 
 
 def _claude(root: Path) -> HostHarnessConfig:
-    workspace, provider = root / "work", root / "provider"
+    workspace, provider = root / "work", root / ".claude"
     workspace.mkdir()
     provider.mkdir()
     stub = root / "claude"
