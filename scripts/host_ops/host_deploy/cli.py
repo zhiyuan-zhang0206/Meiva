@@ -302,6 +302,7 @@ def _switch_host_release(args: _CliArgs, deployer: NodeDeployer, argv: Sequence[
         health_timeout_s=args.health_timeout_s,
         force=False if rollback else args.force,
         detached_command=detached_command,
+        manual_rollback=rollback,
         port=args.port,
     )
     if result is None and rollback:

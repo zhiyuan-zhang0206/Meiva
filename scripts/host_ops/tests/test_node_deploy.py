@@ -542,7 +542,10 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
     assert (home / "releases" / "rel-4444ddd").exists()
 
 
-def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: Path) -> None:
+@pytest.mark.parametrize("manual_rollback", [False, True])
+def test_local_prepared_release_uses_the_fleet_updater_and_web_config(
+    tmp_path: Path, manual_rollback: bool
+) -> None:
     home = tmp_path / "host"
     release = home / "releases" / "rel-ready"
     release.mkdir(parents=True)
@@ -584,6 +587,7 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
         health_timeout_s=10.0,
         force=False,
         detached_command=None,
+        manual_rollback=manual_rollback,
         update=update,
     )
     assert result is not None and result.status == "active"
@@ -596,3 +600,4 @@ def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: 
     )
     assert spec.port == 19281
     assert spec.plist_path is None and spec.commit_timeout_s is None
+    assert spec.manual_rollback is manual_rollback

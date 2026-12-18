@@ -33,6 +33,8 @@ Add `--install-launchd 18 --host-home "$HOST_HOME"` to these arguments to
 write `io.meiva.bridge.antigravity.18.plist` in the local LaunchAgents
 directory. The unit uses the deployed Host entrypoint, automatic discovery,
 and the paired arguments above. The command writes the plist without loading it.
+Forward Host activation verifies bridge startup. When restoring an older
+release, a bridge startup failure warns the operator and Host recovery continues.
 
 Use `--transcript-path` to select a full record outside the default app data
 directory. The pairing file authenticates only the selected ordinary home and

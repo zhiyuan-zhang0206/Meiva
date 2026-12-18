@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import os
+import shlex
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -53,6 +54,7 @@ from .fs_ops import (
 from .git_store import diff_release_paths
 from .launchd import (
     bootout_launchd_agent,
+    bridge_pid_matches,
     bridge_release_pid,
     is_launchd_service_running,
     reload_launchd_agent,
@@ -123,6 +125,7 @@ class _Activation:
         status_path: Path,
     ) -> None:
         self.spec = spec
+        self.restoring_older = spec.manual_rollback or spec.rollback_from is not None
         self.layout = HostLayout(Path(spec.host_home).resolve())
         self.clock, self.monotonic, self.sleep = clock, monotonic, sleep
         self.run, self.probe_health, self.probe_url = run_subprocess, probe_health, probe_url
@@ -327,18 +330,45 @@ class _Activation:
             self.sleep(0.25)
         return True
 
-    def restart(self, label: str, release: Path) -> None:
-        old_pid = reload_launchd_agent(
-            uid=self.spec.uid,
-            label=label,
-            plist_path=self.agents_dir() / f"{label}.plist",
-            run_subprocess=self.run,
-            sleep=self.sleep,
-            monotonic=self.monotonic,
-            phase=self.recorder.stage,
-        )
-        if label.startswith(BRIDGE_PLIST_PREFIX):
-            self.wait_bridge_ready(label, release, old_pid)
+    def restart(self, label: str, release: Path, *, tolerate_bridge_failure: bool = False) -> None:
+        bridge = label.startswith(BRIDGE_PLIST_PREFIX)
+        plist = self.agents_dir() / f"{label}.plist"
+        try:
+            old_pid = reload_launchd_agent(
+                uid=self.spec.uid,
+                label=label,
+                plist_path=plist,
+                run_subprocess=self.run,
+                sleep=self.sleep,
+                monotonic=self.monotonic,
+                phase=self.recorder.stage,
+            )
+            if bridge:
+                self.wait_bridge_ready(label, release, old_pid)
+        except Exception as error:
+            if not (bridge and tolerate_bridge_failure):
+                raise
+            domain = f"gui/{self.spec.uid}"
+            _log.warning(
+                "Bridge %s could not restart on rollback to %s (%s). "
+                "Restore the previous bridge plist at %s, then run "
+                "`launchctl bootout %s` and `launchctl bootstrap %s %s`.",
+                label,
+                release.name,
+                error,
+                plist,
+                shlex.quote(f"{domain}/{label}"),
+                domain,
+                shlex.quote(str(plist)),
+            )
+
+    def recheck_bridge_pid(self, target: str, pid: int) -> bool | None:
+        for delay in (_BRIDGE_PID_RECHECK_S, 0.25, 0.25):
+            self.sleep(delay)
+            result = bridge_pid_matches(target, pid, run_subprocess=self.run)
+            if result is not None:
+                return result
+        return None
 
     def wait_bridge_ready(self, label: str, release: Path, old_pid: int | None) -> None:
         target = f"gui/{self.spec.uid}/{label}"
@@ -370,14 +400,11 @@ class _Activation:
                 raise RuntimeError(
                     f"bridge {label} could not import from {release.name}: {output.strip()}"
                 )
-            self.sleep(_BRIDGE_PID_RECHECK_S)
-            if (
-                bridge_release_pid(
-                    target, release=release, old_pid=old_pid, run_subprocess=self.run
-                )
-                != pid
-            ):
+            rechecked = self.recheck_bridge_pid(target, pid)
+            if rechecked is False:
                 raise RuntimeError(f"bridge {label} exited during startup from {release.name}")
+            if rechecked is None:
+                _log.warning("Could not recheck the startup PID of bridge %s", label)
             meta["pid"] = pid
 
     def wait_sidecar(self, label: str) -> bool:
@@ -397,7 +424,7 @@ class _Activation:
         }
         for kind, label in installed.items():
             started = self.monotonic()
-            self.restart(label, release)
+            self.restart(label, release, tolerate_bridge_failure=self.restoring_older)
             if kind == "host":
                 with self.recorder.stage("healthz") as meta:
                     if not self.wait_host_healthy(self.spec.commit_sha):
@@ -438,7 +465,7 @@ class _Activation:
                         timeout_s=30.0,
                     )
                 else:
-                    self.restart(label, prior)
+                    self.restart(label, prior, tolerate_bridge_failure=not self.restoring_older)
             except Exception:
                 failures.append(kind)
                 _log.warning("Rollback restart of %s failed", kind, exc_info=True)
@@ -670,6 +697,8 @@ def write_activate_spec(spec_path: Path, spec: ActivateSpec) -> None:
     payload = asdict(spec)
     if spec.rollback_from is None:
         del payload["rollback_from"]
+    if not spec.manual_rollback:
+        del payload["manual_rollback"]
     write_text_atomic(spec_path, json.dumps(payload, indent=2) + "\n", mode=0o600)
 
 
