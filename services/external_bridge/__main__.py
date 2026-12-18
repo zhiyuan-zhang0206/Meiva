@@ -12,16 +12,6 @@ from pathlib import Path
 from .cli import BridgeCliContext, run_cli
 
 
-def _default_working_directory() -> Path:
-    cwd = Path.cwd()
-    if (cwd / "services" / "external_bridge").is_dir():
-        return cwd
-    pkg_root = Path(__file__).resolve().parents[2]
-    if (pkg_root / "services" / "external_bridge").is_dir():
-        return pkg_root
-    return cwd
-
-
 def _run_command(argv: Sequence[str]) -> tuple[int, str, str]:
     proc = subprocess.run(argv, capture_output=True, text=True, check=False)  # noqa: S603 — launchctl args constructed by LaunchAgent helper
     return proc.returncode, proc.stdout, proc.stderr
@@ -35,10 +25,11 @@ def main() -> int:
     ctx = BridgeCliContext(
         environ=dict(os.environ),
         home_dir=Path.home(),
-        python_executable=sys.executable,
+        # The interpreter behind this venv, not the venv: a LaunchAgent outlives the release
+        # that installed it, and node_entry.py needs only the stdlib.
+        python_executable=str(Path(sys.executable).resolve()),
         clock=lambda: datetime.now(UTC),
         make_uuid=lambda: uuid.uuid4().hex,
-        working_directory=_default_working_directory(),
         uid=os.getuid(),
         run_command=_run_command,
     )

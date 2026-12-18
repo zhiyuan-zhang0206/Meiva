@@ -9,6 +9,7 @@ from .launchd import (
     launchctl_activation_command,
     launchd_service_target,
     load_launchd_plist,
+    node_entry_script,
     plist_label,
     render_launchd_plist,
 )
@@ -41,6 +42,7 @@ __all__ = [
     "launchctl_activation_command",
     "launchd_service_target",
     "load_launchd_plist",
+    "node_entry_script",
     "plist_label",
     "read_eof_cursor",
     "render_launchd_plist",
