@@ -19,7 +19,6 @@ from scripts.host_ops.host_deploy.cluster_token import (
     plan_config_files,
     plan_host_config,
     read_held_token,
-    write_private,
 )
 from scripts.host_ops.host_deploy.cutover_bootstrap import (
     Ops,
@@ -32,6 +31,7 @@ from scripts.host_ops.host_deploy.cutover_bootstrap import (
     run_cutover,
 )
 from scripts.host_ops.host_deploy.fleet_config import FleetHostTarget
+from scripts.host_ops.host_deploy.owner_only import write_private
 from services.agent_runner.host_deploy.plist import sidecar_plist_label
 
 _LEGACY_CODE = (
@@ -472,10 +472,21 @@ def test_private_write_is_mode_0600_and_keeps_the_value_off_the_command_line(
         return real.sh(script, stdin)
 
     ops = Ops(target, runner=runner)
-    path = tmp_path / "home" / TOKEN_FILE_NAME
-    write_private(ops, str(path), _TOKEN.encode())
-    assert path.read_text(encoding="ascii") == _TOKEN
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    path = tmp_path / "home" / "private" / TOKEN_FILE_NAME
+    stale = path.with_name("stale")
+    old_umask = os.umask(0o022)  # the mode must not depend on the caller's umask
+    try:
+        write_private(ops, str(path), _TOKEN.encode())
+        _ = stale.write_bytes(b"old")
+        stale.chmod(0o644)
+        write_private(ops, str(stale), _TOKEN.encode())
+    finally:
+        _ = os.umask(old_umask)
+    assert path.read_text(encoding="ascii") == stale.read_text(encoding="ascii") == _TOKEN
+    # A world-readable file already there is replaced by a new owner-only one, not rewritten.
+    assert stat.S_IMODE(path.stat().st_mode) == stat.S_IMODE(stale.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert sorted(p.name for p in path.parent.iterdir()) == sorted([TOKEN_FILE_NAME, "stale"])
     assert all(_TOKEN not in script for script in scripts)
     assert read_held_token(ops, str(path)) == _TOKEN
     assert read_held_token(ops, str(tmp_path / "missing")) is None
@@ -509,11 +520,79 @@ def test_apply_sends_the_token_only_on_stdin_to_the_configured_path(tmp_path: Pa
     token_writes = [s for s, data in calls if data == _TOKEN.encode()]
     assert len(token_writes) == 1
     assert f"{home}/{TOKEN_FILE_NAME}" in token_writes[0]
-    assert "chmod 600" in token_writes[0]
     assert all(_TOKEN not in script for script, _ in calls)
     assert _TOKEN not in json.dumps(report)
     staged = [data for s, data in calls if "cutover-rel-new/host.json" in s]
     assert staged == [plan.host_config.rendered]
+
+
+def test_apply_stages_every_file_owner_only_in_owner_only_directories(tmp_path: Path) -> None:
+    """The staged plists carry the installed ones' environment, credentials included."""
+    target = _target(tmp_path)
+    agents = tmp_path / "Library" / "LaunchAgents"
+    _legacy_browser(agents)
+    home = Path(target.host_home)
+    entry = [f"{home}/bin/node_entry.py", "--home", str(home), "--config", f"{home}/host.json"]
+    host_env = {"CLAUDE_CODE_OAUTH_TOKEN": "t"}
+    host: dict[str, object] = {
+        "Label": target.host_label,
+        "ProgramArguments": [target.python_bin, *entry],
+        "EnvironmentVariables": host_env,
+    }
+    _ = _write_plist(agents, f"{target.host_label}.plist", host)
+    _ = _write_plist(agents, "io.meiva.web.mini.plist", {"Label": "io.meiva.web.mini"})
+    home.mkdir(parents=True)
+    _ = (home / "host.json").write_text(json.dumps(_CONFIG), encoding="utf-8")
+    plan = plan_target(_fake_ops(target, tmp_path), target)
+    assert plan.host.rendered is not None and plan.web_rendered is not None
+    assert [c.kind for c in plan.sidecars if c.changed] == ["browser"]
+    bundle = tmp_path / "rel.bundle"
+    _ = bundle.write_bytes(b"bundle")
+
+    def runner(script: str, stdin: bytes) -> tuple[int, bytes]:
+        """Every write runs for real; the release build, drain and cutover are stand-ins."""
+        if "private_copy" in script:
+            done = subprocess.run(  # noqa: S603
+                ["sh", "-c", script], input=stdin, capture_output=True, check=False
+            )
+            return done.returncode, done.stdout
+        return (0, str(tmp_path).encode()) if "getpwuid" in script else (0, b"")
+
+    old_umask = os.umask(0o022)  # the modes must not depend on the deployer's umask
+    try:
+        _ = apply_target(
+            Ops(target, runner=runner),
+            target,
+            plan,
+            sha="a" * 40,
+            rid="rel-new",
+            bundle=bundle,
+            detached_local=False,
+            cluster_token=_TOKEN,
+        )
+    finally:
+        _ = os.umask(old_umask)
+
+    stage = home / "state" / "deploy-staging" / "cutover-rel-new"
+    dirs = [stage.parent, stage, stage / "plists"]
+    assert {d: stat.S_IMODE(d.stat().st_mode) for d in dirs} == dict.fromkeys(dirs, 0o700)
+    files = sorted(p for p in stage.rglob("*") if p.is_file())
+    assert [p.relative_to(stage).as_posix() for p in files] == [
+        "cutover.sh",
+        "host.json",
+        "node_entry.py",
+        "plists/io.meiva.host.mini.plist",
+        "plists/io.meiva.host.mini.sidecar.browser.plist",
+        "plists/io.meiva.web.mini.plist",
+        "rel.bundle",
+        "web_entry.py",
+    ]
+    assert {p: stat.S_IMODE(p.stat().st_mode) for p in files} == dict.fromkeys(files, 0o600)
+    staged_host = _OBJ.validate_python(
+        plistlib.loads((stage / "plists" / "io.meiva.host.mini.plist").read_bytes())
+    )
+    assert _env(staged_host)["CLAUDE_CODE_OAUTH_TOKEN"] == host_env["CLAUDE_CODE_OAUTH_TOKEN"]
+    assert stat.S_IMODE((home / TOKEN_FILE_NAME).stat().st_mode) == 0o600
 
 
 def _backup_runner(calls: list[str], home: Path, backup_rc: int) -> ShellRunner:

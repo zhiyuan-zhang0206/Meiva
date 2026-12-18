@@ -30,6 +30,7 @@ from services.agent_runner.host_deploy.plist import (
 
 from .cutover_bootstrap import Ops
 from .fleet_config import FleetHostTarget, SingleOriginTarget, load_fleet_config
+from .owner_only import OWNER_ONLY_SH
 
 _FORBIDDEN_RETIRE_PREFIX: Final[str] = "io.meiva.host."
 
@@ -60,18 +61,19 @@ if [ -n "$CL" ] && ! launchctl print "gui/$U/$CL" >/dev/null 2>&1 && pgrep -x cl
   finish false "a cloudflared process is already running outside $CL; stop it first"
 fi
 for f in "$HL.plist" "$WL.plist" {cloudflared_file}; do
-  [ -f "$A/$f" ] && cp -p "$A/$f" "$B/$f"
+  [ -f "$A/$f" ] && private_copy "$A/$f" "$B/$f"
 done
-[ -f "$H/cloudflared/config.yml" ] && cp -p "$H/cloudflared/config.yml" "$B/cloudflared-config.yml"
+[ -f "$H/cloudflared/config.yml" ] && private_copy "$H/cloudflared/config.yml" "$B/cloudflared-config.yml"
 rollback() {{
-  for f in "$HL.plist" "$WL.plist"; do [ -f "$B/$f" ] && cp -p "$B/$f" "$A/$f"; done
+  for f in "$HL.plist" "$WL.plist"; do [ -f "$B/$f" ] && private_copy "$B/$f" "$A/$f"; done
   if [ -n "$CL" ]; then
     launchctl bootout "gui/$U/$CL" >/dev/null 2>&1 || true
-    if [ -f "$B/$CL.plist" ]; then cp -p "$B/$CL.plist" "$A/$CL.plist"; else rm -f "$A/$CL.plist"; fi
-    [ -f "$B/cloudflared-config.yml" ] && cp -p "$B/cloudflared-config.yml" "$H/cloudflared/config.yml"
+    if [ -f "$B/$CL.plist" ]; then private_copy "$B/$CL.plist" "$A/$CL.plist"; else rm -f "$A/$CL.plist"; fi
+    [ -f "$B/cloudflared-config.yml" ] \\
+    && private_copy "$B/cloudflared-config.yml" "$H/cloudflared/config.yml"
   fi
   reload "$WL"; restart_host; }}
-cp "$S/$HL.plist" "$A/$HL.plist"; cp "$S/$WL.plist" "$A/$WL.plist"
+private_copy "$S/$HL.plist" "$A/$HL.plist"; private_copy "$S/$WL.plist" "$A/$WL.plist"
 reload "$WL"; restart_host
 ok=false
 for _ in $(seq 1 {tries}); do
@@ -83,8 +85,9 @@ for _ in $(seq 1 {tries}); do
 done
 if [ "$ok" != true ]; then rollback; finish false "single origin did not answer; rolled back"; fi
 if [ -n "$CL" ]; then
-  mkdir -p "$H/cloudflared" "$H/logs"; cp "$S/cloudflared-config.yml" "$H/cloudflared/config.yml"
-  cp "$S/$CL.plist" "$A/$CL.plist"; reload "$CL"; sleep 3
+  mkdir -p "$H/cloudflared" "$H/logs"
+  private_copy "$S/cloudflared-config.yml" "$H/cloudflared/config.yml"
+  private_copy "$S/$CL.plist" "$A/$CL.plist"; reload "$CL"; sleep 3
   if ! launchctl list | awk -v l="$CL" '$3==l && $1!="-" {{f=1}} END {{exit !f}}'; then
     rollback; finish false "cloudflared did not stay up; rolled back"
   fi
@@ -230,7 +233,7 @@ def switch_script(
     target: FleetHostTarget, plan: SingleOriginPlan, *, agents: str, stage: str, rid: str
 ) -> str:
     q = shlex.quote
-    return _SWITCH_SH.format(
+    return OWNER_ONLY_SH + _SWITCH_SH.format(
         home=q(target.host_home),
         agents=q(agents),
         stage=q(stage),
@@ -249,7 +252,7 @@ def retire_script(
     target: FleetHostTarget, plan: SingleOriginPlan, *, agents: str, stage: str, rid: str
 ) -> str:
     q = shlex.quote
-    return _RETIRE_SH.format(
+    return OWNER_ONLY_SH + _RETIRE_SH.format(
         home=q(target.host_home),
         agents=q(agents),
         stage=q(stage),
