@@ -10,7 +10,7 @@ links that report from a single findings issue and closes the issue on a clean a
   advisory OSV cannot grade is listed as `unknown`.
 - Frontend: `pnpm audit` over `ui/web/pnpm-lock.yaml`.
 - Pinned binaries: the version constants Meiva downloads or installs outside the
-  lockfiles (zonky Postgres, pgvector, otelcol-contrib, uv, pnpm, Grafana)
+  lockfiles (zonky Postgres, pgvector, uv, pnpm)
   against their upstream's newest release. pgvector publishes tags, not GitHub
   releases, so its row reads tags; the zonky row compares only within the
   pinned Postgres major.

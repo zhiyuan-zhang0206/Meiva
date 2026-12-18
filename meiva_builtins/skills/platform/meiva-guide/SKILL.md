@@ -49,7 +49,7 @@ external reader uses the checkout they are operating.
 |---|---|
 | Install Meiva, initialize a home, or join a runner | [deploy](deploy/SKILL.md) |
 | Start, stop, update, or configure the cluster; manage releases | [ops](ops/SKILL.md) |
-| Troubleshoot: what happened to an agent, machine or service around a time; a stuck or misbehaving agent; follow a trace id (events, Loki, Tempo, metrics from any machine, then local logs) | [troubleshooting](troubleshooting/SKILL.md) |
+| Troubleshoot: what happened to an agent, machine or service around a time; a stuck or misbehaving agent; follow a trace id (agent timeline, then the host log on its host, then local files) | [troubleshooting](troubleshooting/SKILL.md) |
 | Check health, triage alerts, diagnose failures, or recover infrastructure | [operations](operations/SKILL.md) |
 | Decide where a change belongs and how it takes effect (L1–L4) | [modification-layers](modification-layers/SKILL.md) |
 | Understand skills or manage the skills load dir | [packages](packages/SKILL.md) |

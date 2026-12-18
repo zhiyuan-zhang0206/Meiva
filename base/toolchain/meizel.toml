@@ -1,4 +1,4 @@
-exports = ["collector", "editable_install.py", "git", "health", "python_lock.py"]
+exports = ["editable_install.py", "git", "python_lock.py"]
 
 [uses]
 "editable_install.py" = ["editable_layout.py", "editable_policy.py"]

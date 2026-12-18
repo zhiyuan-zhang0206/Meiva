@@ -99,15 +99,14 @@ are waiting for an event can idle until the event is delivered.
 
 → [All anti-RL-bias mechanisms](../agent/docs/anti-rl-bias.md)
 
-### 5. Observability — every turn is a trace
+### 5. Observability — local files on each host
 
-Each agent turn records an OTel trace — standard OpenTelemetry format, LLM
-content stripped at the source. One command starts a read-only Tempo + Loki +
-Prometheus + Grafana stack where traces, logs, and metrics share a single UI.
-Underneath, every signal is one unified event stream carrying a trace_id, so
-logs and traces correlate; alerts reach chat end to end.
+Each host writes one rotated JSON-lines log under its home
+(`<host home>/logs/host.jsonl`), with the agent and the turn's `trace_id` on every line
+that has them, and each agent keeps its own conversation record. Diagnosis reads those
+files on the host that runs the agent; there is no central log or metrics store.
 
-→ [How observability works](../base/telemetry/otlp/docs/telemetry-otlp/telemetry-otlp.md)
+→ [Troubleshooting](../meiva_builtins/skills/platform/meiva-guide/troubleshooting/SKILL.md)
 
 ### 6. Multi-Machine — a single box is the N=1 case
 
@@ -307,17 +306,12 @@ cluster; that has to come from outside Meiva today. Full policy and reporting:
 [Connection budget →](../base/db/docs/db.md)
 [Model registry →](../base/lm/registry.py)
 
-### Observability (OTel + LGTM)
+### Observability (local log files)
 
-Every agent turn records an OTel trace (metadata-only by default; LLM content is
-stripped at the source) that the local collector relays to Tempo; the unified event stream
-exports live over OTLP/HTTP to Loki (logs) and Prometheus (metrics). The
-LGTM backend (remote Tempo plus native Loki, Prometheus, and Grafana) serves
-Grafana at http://localhost:3003 — traces, logs, and metrics in one UI — and
-backs the gateway's /ops + inspect endpoints:
-[`deploy/lgtm/README.md`](../deploy/lgtm/README.md). See the
-[trace delivery topology](../base/telemetry/otlp/docs/telemetry-otlp/delivery-topology.md)
-node for the full design.
+Observability is the host's own log, `<host home>/logs/host.jsonl`, plus the per-process
+files under `$MEIVA_HOME/logs` that `meiva logs rotate` and `meiva logs retention` maintain
+([log maintenance](../cli/commands/observability/docs/log-maintenance.md)). The LGTM stack
+and the OpenTelemetry collector were removed on 2026-12-18.
 
 ## Key docs — read on demand
 

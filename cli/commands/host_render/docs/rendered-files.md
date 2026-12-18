@@ -15,16 +15,13 @@ surface**, named by `on_local_edit` in `rendered_file.write_rendered_guarded`
 - `overwrite` — a repository-owned surface. Converge restores the rendered
   content, emits `converge_file_overwritten`, and the record follows the restore.
 
-The Grafana provisioning tree is `overwrite`: rules are configuration as code, and
-a locally kept variant runs rules the checkout no longer declares. This is the
-same rule as the 2026-10-03 built-in schedule resync
+A repository-owned surface is `overwrite` by the same rule as the 2026-10-03
+built-in schedule resync
 (`docs/decisions/agents/scheduling/2026-10-03-builtin-schedules-resync-from-repo.md`):
 a copy derived from the repository converges to the repository, and a differing
-copy is replaced and reported. The generated dashboard already follows it; its
-render fallback and sidecar reconciliation are in
-[Dashboard provisioning cutover](../../observability/docs/lgtm/dashboard-provisioning.md).
+copy is replaced and reported.
 
-Every write is atomic and owner-only from creation (`write_text_atomic`): a reader such as Grafana's provisioning watcher never sees a torn render, and a config that carries a bearer is never exposed through the process umask. There is no caller-supplied writer.
+Every write is atomic and owner-only from creation (`write_text_atomic`): a reader that watches the file never sees a torn render, and a config that carries a bearer is never exposed through the process umask. There is no caller-supplied writer.
 
 Both outcomes are telemetry events, never only converge output: `converge_file_preserved`
 was added after a frozen dashboard survived three consecutive rollouts (task #3689),

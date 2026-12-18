@@ -41,8 +41,7 @@ class ThresholdStep(BaseModel):
     """One Grafana absolute-threshold step (``fieldConfig.defaults.thresholds``).
 
     ``value: None`` is the base step (covers everything below the next step);
-    a non-None value flips the color at that point. Mirrors the steps shape in
-    ``deploy/lgtm/config/grafana/provisioning/dashboards/meiva-ops-main.json``.
+    a non-None value flips the color at that point.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -53,7 +52,6 @@ class ThresholdStep(BaseModel):
 
 # meiva:note
 # One plugin or core metric over the Loki event stream or a static Prometheus series.
-# meiva:link deploy/lgtm/config/grafana/provisioning/dashboards/README.md
 class MetricSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
 
