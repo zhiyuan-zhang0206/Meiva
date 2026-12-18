@@ -18,7 +18,8 @@ machine running the external runtime.
     and normalizes them with shared `entries_to_work_steps`.
   - [`ExternalBridgeService`](core/service.py): Coordinates SSE wake delivery,
     inbox acknowledgements, L2 `report_work_steps` uploads, and final reply
-    fallback.
+    fallback. Inbox events trigger `get_inbox`, and the bridge submits each
+    returned `content` directly to the attached runtime.
   - [`BridgeStateStore`](core/bridge_state.py) & [`launchd`](core/launchd.py):
     Atomic JSON cursor state and the macOS `io.meiva.bridge.<provider>.<agent_id>`
     LaunchAgent, rendered by the one unit renderer `render_unit_plist`

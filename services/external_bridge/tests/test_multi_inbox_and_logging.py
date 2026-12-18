@@ -408,12 +408,13 @@ async def test_project_once_preserves_concurrent_wake_state_updates(tmp_path: Pa
         proj_task = asyncio.create_task(service.project_once())
         _ = await report_started.wait()
 
-        backend.inbox_items.append({"id": 302, "from_principal": "user", "content": "Wake 302"})
+        note = "<system_note>\nNotice from MMH:\n\nWake 302\n</system_note>"
+        backend.inbox_items.append({"id": 302, "from_principal": "system", "content": note})
         await service._handle_sse_event(
             9,
             {
                 "event_type": "inbox_message",
-                "payload": {"inbox_id": 302, "from_principal": "user", "content": "Wake 302"},
+                "payload": {"inbox_id": 302, "from_principal": "system", "content": "Wake 302"},
             },
         )
         allow_report_finish.set()
@@ -423,7 +424,7 @@ async def test_project_once_preserves_concurrent_wake_state_updates(tmp_path: Pa
         assert saved.last_sse_event_id == 9
         assert saved.last_acked_inbox_id == 302
         assert 302 in saved.processed_inbox_ids
-        assert dict(saved.pending_inbox_prompts) == {302: "Wake 302"}
+        assert dict(saved.pending_inbox_prompts) == {302: note}
 
 
 async def test_service_lifecycle_logging_milestones(
