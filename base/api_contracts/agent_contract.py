@@ -470,7 +470,7 @@ class CrossMachineGatewayUnavailable(MeivaAgentError):  # noqa: N818
 class AgentLaunchFailed(MeivaAgentError):  # noqa: N818
     """A committed agent exists but its runner launch was not acknowledged.
 
-    Retry by `agent_id` through `retry_launch_path`; never retry the create POST.
+    Never retry the create POST; the agent already exists under `agent_id`.
     The state is the gateway's latest read, or `unknown` if that read failed.
     """
 
@@ -483,12 +483,10 @@ class AgentLaunchFailed(MeivaAgentError):  # noqa: N818
         *,
         agent_id: int | None = None,
         state: dict[str, object] | None = None,
-        retry_launch_path: str | None = None,
     ) -> None:
         super().__init__(detail)
         self.agent_id = agent_id
         self.state = state
-        self.retry_launch_path = retry_launch_path
 
 
 class InvalidModelConfig(MeivaAgentError):  # noqa: N818 — state description, same style as AgentNotFound

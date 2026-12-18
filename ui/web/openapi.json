@@ -6484,51 +6484,6 @@
         "title": "ResourceSample",
         "type": "object"
       },
-      "RetryLaunchAccepted": {
-        "description": "Historical committed intent; neither a wake nor execution acknowledgement.",
-        "properties": {
-          "agent_id": {
-            "exclusiveMinimum": 0,
-            "title": "Agent Id",
-            "type": "integer"
-          },
-          "prior_attempt_id": {
-            "format": "uuid",
-            "title": "Prior Attempt Id",
-            "type": "string"
-          },
-          "launch_attempt_id": {
-            "format": "uuid",
-            "title": "Launch Attempt Id",
-            "type": "string"
-          },
-          "accepted_at": {
-            "format": "date-time",
-            "title": "Accepted At",
-            "type": "string"
-          },
-          "accepted": {
-            "const": true,
-            "default": true,
-            "title": "Accepted",
-            "type": "boolean"
-          },
-          "execution_observed": {
-            "const": false,
-            "default": false,
-            "title": "Execution Observed",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "agent_id",
-          "prior_attempt_id",
-          "launch_attempt_id",
-          "accepted_at"
-        ],
-        "title": "RetryLaunchAccepted",
-        "type": "object"
-      },
       "RosterNodeState": {
         "properties": {
           "watermark": {
