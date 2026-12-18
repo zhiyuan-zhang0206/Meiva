@@ -919,9 +919,6 @@ root = "services/agent_runner/host_deploy/tests"
 root = "services/agent_runner/pty_sessions/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "services/agent_runner/tailscale_keeper/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "services/derived/embeddinggemma/tests"
 
 [[tool.pyright.executionEnvironments]]

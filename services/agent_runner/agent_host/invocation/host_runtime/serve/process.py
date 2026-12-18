@@ -18,7 +18,6 @@ from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
     maybe_start_browser_server,
 )
-from services.agent_runner.tailscale_keeper.keeper import health_extra
 
 from ...agent_message_delivery import AgentMessageDelivery, ExternalInboxRoute
 from ...external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
@@ -601,7 +600,6 @@ async def _run_live_services(
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
             extra_routes=extra_routes,
-            extra=partial(health_extra, home, process.clock.now),
         )
         _ = listeners.push_async_callback(stop_health_server, server)
         browser = process.browser

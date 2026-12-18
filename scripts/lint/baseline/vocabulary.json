@@ -184,7 +184,6 @@
     "scripts/host_ops/host_deploy/fleet_config.py": 4,
     "scripts/host_ops/host_deploy/node_deploy.py": 7,
     "scripts/host_ops/host_deploy/single_origin.py": 2,
-    "scripts/host_ops/host_deploy/tailscale_keeper.py": 8,
     "services/agent_runner/host_deploy/__init__.py": 2,
     "services/agent_runner/host_deploy/contracts.py": 10,
     "services/agent_runner/host_deploy/launchd.py": 2,

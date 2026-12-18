@@ -113,7 +113,7 @@ def test_repo_policy_allowance_counts_are_pinned() -> None:
     policy = allowances.load(open_repository(ROOT))
     assert len(policy.external) == 14
     assert len(policy.dynamic_attrs) == 27
-    assert len(policy.loads) == 13
+    assert len(policy.loads) == 11
 
 
 # meiva:note
