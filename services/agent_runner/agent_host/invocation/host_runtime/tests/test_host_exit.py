@@ -39,26 +39,6 @@ def test_a_failed_host_exits_without_waiting_for_executor_work() -> None:
     assert "sqlite3.OperationalError: unable to open database file" in result.stderr
 
 
-def test_run_to_exit_code_returns_what_serving_returned_or_nothing_when_it_failed() -> None:
-    import asyncio
-    import sqlite3
-
-    from services.agent_runner.agent_host.invocation.host_runtime.__main__ import (
-        run_to_exit_code,
-    )
-
-    async def served() -> bool:
-        await asyncio.sleep(0)
-        return True
-
-    async def failed() -> bool:
-        await asyncio.sleep(0)
-        raise sqlite3.OperationalError("unable to open database file")
-
-    assert run_to_exit_code(served()) == (0, True)
-    assert run_to_exit_code(failed()) == (1, None)
-
-
 def _fail_beside_a_roster_read() -> None:
     """The child: a serving task fails while a roster read still runs in the default executor."""
     import asyncio
@@ -77,7 +57,7 @@ def _fail_beside_a_roster_read() -> None:
         raise sqlite3.OperationalError("unable to open database file")
 
     logging.basicConfig(level=logging.INFO)
-    code, _ = run_to_exit_code(serving())
+    code = run_to_exit_code(serving())
     hard_exit(code)
 
 

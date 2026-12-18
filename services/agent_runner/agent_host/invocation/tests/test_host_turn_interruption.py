@@ -71,31 +71,6 @@ from services.agent_runner.agent_host.invocation.provider.claude_record import (
 )
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
 
-_LEGACY_TURNS = """
-CREATE TABLE host_turns (
-    inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id),
-    inbox_operation_id TEXT NOT NULL UNIQUE CHECK (length(inbox_operation_id) = 64),
-    receipt_digest TEXT NOT NULL CHECK (length(receipt_digest) = 64),
-    generation INTEGER NOT NULL CHECK (generation >= 0),
-    status TEXT NOT NULL,
-    result_json TEXT,
-    publication_id INTEGER UNIQUE REFERENCES agent_publications (id),
-    publication_key BLOB UNIQUE CHECK (publication_key IS NULL OR length(publication_key) = 32),
-    failure_reason TEXT,
-    CHECK (inbox_id > 0),
-    CHECK ((publication_id IS NULL) = (publication_key IS NULL)),
-    CHECK (publication_id IS NULL OR status = 'completed'),
-    CHECK (
-        (status = 'running' AND result_json IS NULL AND failure_reason IS NULL)
-        OR (status = 'completed' AND result_json IS NOT NULL AND failure_reason IS NULL)
-        OR (status = 'failed' AND result_json IS NULL AND failure_reason IS 'not_submitted')
-        OR (
-            status = 'reconciliation_required' AND result_json IS NULL
-            AND (failure_reason IS 'execution_uncertain' OR failure_reason IS 'daemon_restart')
-        )
-    )
-) STRICT
-"""
 _SESSION = "00000000-0000-4000-b000-00000000f028"
 _EVIDENCE = "45" * 32
 _CONFIRMED = HostTurnResult(
@@ -276,16 +251,11 @@ async def test_cold_recovery_publishes_the_original_claude_reply_and_resumes_the
     assert await turns.run_next(AGENT) is None and attempts == [receipt, successor]
 
 
-async def _seed(
-    path: Path, *, legacy: bool = True
-) -> tuple[HostLocalWrites, AgyTurnInterruption, DeliveryReceipt]:
+async def _seed(path: Path) -> tuple[HostLocalWrites, AgyTurnInterruption, DeliveryReceipt]:
     writes = _host(path)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     record_local(writes.node.node_database, writes.node.local_node, AGENT)
-    if legacy:
-        with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            _ = conn.execute(_LEGACY_TURNS)
 
     first = writes.accept(_inbound("establish resident")).receipt
     writer = uuid5(AGENT, first.inbox_operation_id)
@@ -325,32 +295,17 @@ def _verify_isolation(interruption: AgyTurnInterruption) -> str:
     return _EVIDENCE
 
 
-@pytest.mark.parametrize("legacy", [True, False], ids=["legacy-journal", "new-journal"])
 async def test_offline_interruption_preserves_receipt_and_resumes_only_new_input(
-    tmp_path: Path, legacy: bool
+    tmp_path: Path,
 ) -> None:
-    writes, request, previous_receipt = await _seed(tmp_path, legacy=legacy)
+    writes, request, previous_receipt = await _seed(tmp_path)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute("CREATE INDEX turn_status_lookup ON host_turns(status)")
-        _ = conn.execute("""
-            CREATE TRIGGER preserve_completed_turn BEFORE UPDATE ON host_turns
-            WHEN OLD.status = 'completed' BEGIN SELECT RAISE(ABORT, 'completed turn is sealed'); END
-        """)
         _ = conn.execute("""
             CREATE TABLE host_turn_cancel_requests (
                 inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id)
             ) STRICT
         """)
         _ = conn.execute("INSERT INTO host_turn_cancel_requests VALUES (?)", (request.inbox_id,))
-        if legacy:
-            with pytest.raises(IntegrityError, match="CHECK"):
-                _ = conn.execute(
-                    """
-                    UPDATE host_turns SET status='failed', failure_reason='interrupted'
-                    WHERE inbox_id=?
-                """,
-                    (request.inbox_id,),
-                )
     resumed = writes.accept(_inbound("a distinct message")).receipt
     sent: list[HostTurnInput] = []
 
@@ -381,18 +336,11 @@ async def test_offline_interruption_preserves_receipt_and_resumes_only_new_input
     assert await cold.run_next(AGENT) is None
 
 
-@pytest.mark.parametrize("upgrade_blocked", [False, True])
-async def test_automatic_interruption_preserves_legacy_work_and_timing(
-    tmp_path: Path, upgrade_blocked: bool
-) -> None:
+async def test_automatic_interruption_preserves_work_and_timing(tmp_path: Path) -> None:
     writes = _host(tmp_path)
     writes.append_membership(signed_membership())
     writes.activate(AGENT, (signed_origin(),))
     record_local(writes.node.node_database, writes.node.local_node, AGENT)
-    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        _ = conn.execute(_LEGACY_TURNS)
-        if upgrade_blocked:
-            _ = conn.execute("CREATE VIEW turn_view AS SELECT inbox_id FROM host_turns")
     first = writes.accept(_inbound("previous sealed input")).receipt
     interrupted = writes.accept(_inbound("stop without projection")).receipt
     successor = writes.accept(_inbound("next input")).receipt
@@ -407,7 +355,7 @@ async def test_automatic_interruption_preserves_legacy_work_and_timing(
         assert turn.previous == _CONFIRMED
         if receipt == interrupted:
             with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-                assert write_work_step(conn, interrupted.inbox_id, step, now=_now())
+                assert write_work_step(conn, interrupted.inbox_id, step)
             raise HostAgyStopWithoutProjectionError("missing projection")
         return _CONFIRMED.model_copy(update={"reply_ref": None, "provider_turn_id": "agy:999"})
 
@@ -416,11 +364,7 @@ async def test_automatic_interruption_preserves_legacy_work_and_timing(
     assert proven is not None and proven.result == _CONFIRMED
     stopped = await turns.run_next(AGENT)
     assert stopped is not None and stopped.matches(interrupted) and stopped.result is None
-    _assert_preserved_work_and_timing(turns, interrupted.inbox_id, step, upgrade_blocked)
-    if upgrade_blocked:
-        assert stopped.status is HostTurnStatus.RECONCILIATION_REQUIRED
-        assert await turns.run_next(AGENT) is None and attempts == [first, interrupted]
-        return
+    _assert_preserved_work_and_timing(turns, interrupted.inbox_id, step)
     assert stopped.status is HostTurnStatus.FAILED
     assert stopped.failure_reason is HostTurnFailure.INTERRUPTED
     following = await turns.run_next(AGENT)
@@ -429,16 +373,14 @@ async def test_automatic_interruption_preserves_legacy_work_and_timing(
 
 
 def _assert_preserved_work_and_timing(
-    turns: HostTurnExecutor, inbox_id: int, step: TimelineItem, upgrade_blocked: bool
+    turns: HostTurnExecutor, inbox_id: int, step: TimelineItem
 ) -> None:
     (entry,) = turns.read_page(AGENT, after_id=inbox_id - 1, limit=1)
     assert entry.work_steps == (step,) and entry.timing is not None
-    assert (entry.timing[1] is None) == upgrade_blocked
+    assert entry.timing[1] is not None
     with turns.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert object_of(conn.execute("PRAGMA foreign_key_check").fetchall) == []
         assert object_of(conn.execute("SELECT count(*) FROM agent_publications").fetchone) == (1,)
-        if upgrade_blocked:
-            assert object_of(conn.execute("SELECT count(*) FROM turn_view").fetchone) == (2,)
 
 
 def _assert_reopened_journal(writes: HostLocalWrites) -> None:
@@ -446,12 +388,6 @@ def _assert_reopened_journal(writes: HostLocalWrites) -> None:
         assert not provider_writer_pending(conn)
         assert object_of(conn.execute("PRAGMA foreign_key_check").fetchall) == []
         assert object_of(conn.execute("PRAGMA integrity_check").fetchall) == [("ok",)]
-        assert object_of(
-            conn.execute("""
-            SELECT name FROM sqlite_schema
-            WHERE name IN ('turn_status_lookup', 'preserve_completed_turn') ORDER BY name
-        """).fetchall
-        ) == [("preserve_completed_turn",), ("turn_status_lookup",)]
         assert object_of(conn.execute("SELECT count(*) FROM agent_publications").fetchone) == (1,)
 
 
@@ -494,11 +430,6 @@ def _assert_original(writes: HostLocalWrites, request: AgyTurnInterruption) -> N
                 (request.inbox_id,),
             ).fetchone
         ) == ("reconciliation_required", "execution_uncertain")
-        assert object_of(
-            conn.execute("""
-            SELECT sql FROM sqlite_schema WHERE name='host_turns'
-        """).fetchone
-        ) == (_LEGACY_TURNS.lstrip(),)
 
 
 async def test_writer_isolation_and_the_exact_writer_are_required(tmp_path: Path) -> None:
@@ -517,7 +448,7 @@ async def test_writer_isolation_and_the_exact_writer_are_required(tmp_path: Path
     _assert_original(writes, request)
 
 
-async def test_interruption_rolls_back_settlement_and_schema_on_release_failure(
+async def test_interruption_rolls_back_settlement_on_release_failure(
     tmp_path: Path,
 ) -> None:
     writes, request, _ = await _seed(tmp_path)

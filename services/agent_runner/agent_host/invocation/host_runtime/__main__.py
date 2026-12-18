@@ -35,8 +35,7 @@ from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
 from services.agent_runner.host_deploy import default_run_subprocess, reap_stale_deploy_plists
 
-from ...lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot
-from ...lifecycle.host_lifecycle import StopReason, release_of, stop_reason
+from ...lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot, release_of
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
 from ...lifecycle.stdio import rotate_stderr_file
 from ..provider.host_turn import HOST_HARNESS_ENV_KEYS
@@ -48,8 +47,6 @@ from .config import (
     require_directory,
     validate_http_url,
 )
-from .host_db.lifecycle import HostLifecycleStore, run_heartbeat
-from .host_db.migrate import ensure_host_db
 from .peer.peer_worker import digest_local_token
 from .provider_settings import linked_file_policy
 from .registry.host_registry import HostRegistry
@@ -106,26 +103,20 @@ def apply_external_runtime_overrides(
     return config.model_copy(update=updates) if updates else config
 
 
-async def _run(
-    instance: HeldInstanceLock, process: HostProcess, lifecycle: HostLifecycleStore
-) -> bool:
+async def _run(instance: HeldInstanceLock, process: HostProcess) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
-    heartbeat = asyncio.create_task(run_heartbeat(lifecycle, stop))
     try:
-        return await serve_host(instance, process, stop)
+        await serve_host(instance, process, stop)
     finally:
-        _ = heartbeat.cancel()
         for sig in (signal.SIGINT, signal.SIGTERM):
             _ = loop.remove_signal_handler(sig)
 
 
-def run_to_exit_code[T](serving: Coroutine[object, object, T]) -> tuple[int, T | None]:
-    """Run the host's serving coroutine to its end; return the exit code and what it returned.
-
-    The value is None when serving raised.
+def run_to_exit_code(serving: Coroutine[object, object, None]) -> int:
+    """Run the host's serving coroutine to its end; return the code the process exits with.
 
     `asyncio.Runner`, not `asyncio.run`: closing the loop waits up to CPython's 300-second
     `THREAD_JOIN_TIMEOUT` for the default executor, and interpreter teardown then joins its
@@ -136,9 +127,8 @@ def run_to_exit_code[T](serving: Coroutine[object, object, T]) -> tuple[int, T |
     """
     runner = asyncio.Runner()
     code = 0
-    result: T | None = None
     try:
-        result = runner.run(serving)
+        runner.run(serving)
     except Exception:
         _log.exception("Agent Host serving failed")
         code = 1
@@ -146,7 +136,7 @@ def run_to_exit_code[T](serving: Coroutine[object, object, T]) -> tuple[int, T |
     if failures:
         _log.error("Agent Host loop tasks failed while draining: %r", failures)
         code = 1
-    return code, result
+    return code
 
 
 def _runner_provider_environment(
@@ -316,24 +306,6 @@ def _native_turn_graphs(
     )
 
 
-def _start_lifecycle(home: Path, clock: Clock, boot: HostBoot) -> HostLifecycleStore:
-    """Insert this process's `host_lifecycle` row under the `boot_id` its log lines carry."""
-    # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
-    darwin = sys.platform == "darwin"
-    lifecycle = HostLifecycleStore(
-        ensure_host_db(home / "state", darwin=darwin), boot.boot_id, clock.now, darwin
-    )
-    lifecycle.start(pid=os.getpid(), release=boot.release)
-    return lifecycle
-
-
-def _record_stop(lifecycle: HostLifecycleStore, reason: StopReason) -> None:
-    try:
-        lifecycle.stop(reason)
-    except (sqlite3.Error, OSError, LookupError):
-        _log.exception("Failed to record the host stop (%s) in host_lifecycle", reason.value)
-
-
 def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
     """The host command line; the deploy cutover derives and checks host plists with it."""
     parser = argparse.ArgumentParser(
@@ -382,18 +354,18 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
 # which keeps only crash output (an uncaught traceback, faulthandler). The file opens before the
 # first record, so no startup record needs buffering. `--check-managed-provider-credentials` is a
 # one-shot report for its caller, not a host start: it opens no host log and its records stay on
-# its stderr. `boot_id` is minted here once; the log lines and the `host_lifecycle` row carry it.
-def _start(args: _HostArguments, home: Path) -> tuple[LoadedCommit, HostBoot]:
+# its stderr.
+def _start(args: _HostArguments, home: Path) -> LoadedCommit:
     serving = not args.check_managed_provider_credentials
     rotated = None
     if serving:
         rotated = rotate_stderr_file(STDERR_ROTATE_BYTES)
     image = LoadedCommit.capture()
-    boot = HostBoot(uuid4().hex, release_of(image.source_root, image.sha))
     if not serving:
         guard_default_logging()
         logging.basicConfig(level=logging.INFO)
-        return image, boot
+        return image
+    boot = HostBoot(uuid4().hex, release_of(image.source_root, image.sha))
     prepare_process_logging()
     _ = add_flat_json_sink(
         logs_dir(home=home) / HOST_LOG_NAME,
@@ -405,14 +377,14 @@ def _start(args: _HostArguments, home: Path) -> tuple[LoadedCommit, HostBoot]:
     if rotated is not None:
         _log.info("Rotated the oversized stderr file to %s", rotated)
     _log.info("Open-file soft limit: %d", raise_fd_limit(DAEMON_FD_LIMIT))
-    return image, boot
+    return image
 
 
 def main() -> None:
     args = _HostArguments()
     _ = build_arg_parser().parse_args(namespace=args)
     home = require_directory(args.home)
-    image, boot = _start(args, home)
+    image = _start(args, home)
     clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
     system_timezone = system_timezone_of(
         os.environ, local_zone=clock.now().astimezone().tzinfo or UTC
@@ -443,9 +415,7 @@ def main() -> None:
         projection = _selected_provider_credentials(config, home, projection)
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = take_instance_lock(home)
-    lifecycle: HostLifecycleStore | None = None
     try:
-        lifecycle = _start_lifecycle(home, clock, boot)
         imported = import_legacy_registry(
             HostRegistry(home, darwin=sys.platform == "darwin", now=clock.now), args.config
         )
@@ -505,12 +475,7 @@ def main() -> None:
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
         )
-        code, quiesced = run_to_exit_code(_run(instance, process, lifecycle))
-        _record_stop(lifecycle, stop_reason(code, quiesced=quiesced))
-    except Exception:
-        if lifecycle is not None:
-            _record_stop(lifecycle, StopReason.FATAL)
-        raise
+        code = run_to_exit_code(_run(instance, process))
     finally:
         instance.close()
     hard_exit(code)

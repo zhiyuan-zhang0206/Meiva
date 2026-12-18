@@ -32,11 +32,8 @@ type AttachmentId = UUID4
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type AttachmentIds = Annotated[tuple[AttachmentId, ...], Field(max_length=16)]
 
-# `generation` is the retired placement generation: every row holds 0 and no read names it. It is
-# in a unique key, so dropping it needs a table rebuild, which the contract release does.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_chat_attachments (
-    generation INTEGER NOT NULL CHECK (generation >= 0),
     id TEXT NOT NULL,
     name TEXT NOT NULL,
     sha256 TEXT NOT NULL,
@@ -44,7 +41,7 @@ CREATE TABLE IF NOT EXISTS host_chat_attachments (
     received INTEGER NOT NULL CHECK (received >= 0 AND received <= size),
     data BLOB NOT NULL,
     claimed INTEGER NOT NULL DEFAULT 0 CHECK (claimed IN (0, 1)),
-    UNIQUE (generation, id)
+    UNIQUE (id)
 ) STRICT
 """
 
@@ -131,8 +128,8 @@ def _reserve(conn: Connection, part: AttachmentPart, name: str) -> _FileRow:
         case _:
             raise ValueError("Workspace upload quota exceeded")
     _ = conn.execute(
-        "INSERT INTO host_chat_attachments (generation, id, name, sha256, size, received, data) "
-        "VALUES (0, ?, ?, ?, ?, 0, zeroblob(?))",
+        "INSERT INTO host_chat_attachments (id, name, sha256, size, received, data) "
+        "VALUES (?, ?, ?, ?, 0, zeroblob(?))",
         (str(part.id), name, part.sha256, part.size, part.size),
     )
     row = _stored(conn, part.id)

@@ -1,11 +1,10 @@
 import asyncio
 import os
 import shlex
-import sqlite3
 import stat
 import sys
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
@@ -160,9 +159,6 @@ def _assert_two_starts_logged_to_the_host_log(home: Path) -> None:
     assert len({line["boot_id"] for line in starts}) == 2
     assert {line["home"] for line in lines} == {str(home.resolve())}
     assert len({line["boot_id"] for line in lines}) == 2
-    with closing(sqlite3.connect(f"file:{home / 'state' / 'host.db'}?mode=ro", uri=True)) as db:
-        rows = db.execute("SELECT boot_id, release FROM host_lifecycle").fetchall()
-    assert {(line["boot_id"], line["release"]) for line in starts} == set(rows)
     assert "Agent Host starting" not in (home / "host.log").read_text(errors="replace")
 
 

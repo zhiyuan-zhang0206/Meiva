@@ -739,7 +739,7 @@ def build_external_mcp_router(
     memory_search_uri: str | None = None,
     memory_semantic: SemanticMemory | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
-    host_db_path = ensure_host_db(state_dir, darwin=darwin, applied_at=format_utc(clock()))
+    host_db_path = ensure_host_db(state_dir, darwin=darwin)
     hub = EventHub(
         clock=clock, allow_fake_ip_webhooks=allow_fake_ip_webhooks, mint_secret=mint_secret
     )

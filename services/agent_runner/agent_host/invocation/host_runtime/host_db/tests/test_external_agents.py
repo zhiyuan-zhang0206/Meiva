@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -18,7 +17,6 @@ from base.api_contracts.question import (
     QuestionType,
     TextQuestion,
 )
-from base.db.sqlite.write import write_transaction
 from base.host.boundary.untyped import object_sequence
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.external_agents import (
     AmbiguousAgentAliasError,
@@ -31,10 +29,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.migrate im
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.outbox import (
     apply_peer_sync_batch,
     read_outbox_since,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.host_db.schema import (
-    HOST_SCHEMA_VERSION,
-    ensure_host_schema,
 )
 
 
@@ -214,85 +208,6 @@ def test_oauth_client_code_and_token_lifecycle(tmp_path: Path) -> None:
             )
             is None
         )
-
-
-def _create_legacy_v2_db(db_path: Path, agent_uuid: str) -> None:
-    with closing(sqlite3.connect(db_path)) as legacy:
-        _ = legacy.execute(
-            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT"
-        )
-        _ = legacy.execute(
-            """
-            CREATE TABLE external_agent_replies (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                agent_uuid TEXT NOT NULL,
-                inbox_id INTEGER,
-                content TEXT NOT NULL,
-                reply_key TEXT NOT NULL UNIQUE,
-                created_at TEXT NOT NULL
-            ) STRICT
-            """
-        )
-        _ = legacy.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (2, '2026-12-01T00:00:00Z')"
-        )
-        _ = legacy.execute(
-            """
-            INSERT INTO external_agent_replies (agent_uuid, inbox_id, content, reply_key, created_at)
-            VALUES (?, NULL, 'Legacy reply', 'legacy-key-1', '2026-12-01T00:01:00Z')
-            """,
-            (agent_uuid,),
-        )
-        legacy.commit()
-
-
-def _migration_versions(conn: sqlite3.Connection) -> list[int]:
-    return [
-        row[0]
-        for row in object_sequence(
-            conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
-        )
-        if isinstance(row, tuple) and row and isinstance(row[0], int)
-    ]
-
-
-def _table_names(conn: sqlite3.Connection) -> set[str]:
-    return {
-        row[0]
-        for row in object_sequence(
-            conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-        )
-        if isinstance(row, tuple) and row and isinstance(row[0], str)
-    }
-
-
-def test_v2_to_v3_migration_adds_reply_columns_and_question_tables(tmp_path: Path) -> None:
-    state_dir = tmp_path / "v2_state"
-    state_dir.mkdir()
-    db_path = state_dir / "host.db"
-    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009010"))
-    _create_legacy_v2_db(db_path, agent_uuid)
-
-    assert HOST_SCHEMA_VERSION == 16
-    assert ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z") == db_path
-    assert ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z") == db_path
-
-    store = ExternalAgentStore()
-    with host_db_connection(db_path) as conn:
-        assert _migration_versions(conn) == [2, HOST_SCHEMA_VERSION]
-        assert {
-            "external_agent_questions",
-            "external_question_operations",
-            "external_agent_work_steps",
-            "external_agent_steps",
-            "external_chat_view",
-            "external_chat_view_ops",
-        }.issubset(_table_names(conn))
-        displays = store.list_displays(conn, agent_uuid)
-        assert len(displays) == 1
-        assert displays[0].content == "Legacy reply"
-        assert displays[0].suggestions == ()
-        assert displays[0].read_at is None
 
 
 def test_update_label_validation_and_peer_sync(tmp_path: Path) -> None:
@@ -636,42 +551,10 @@ def test_claim_identity_allocates_smallest_unused_alias(tmp_path: Path) -> None:
         assert reclaimed.connected_host == "air"
 
 
-def _seed_legacy_v5_db(db_path: Path) -> None:
-    with closing(sqlite3.connect(db_path)) as legacy:
-        _ = legacy.execute(
-            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT"
-        )
-        _ = legacy.execute(
-            "CREATE TABLE external_agents (alias INTEGER PRIMARY KEY, uuid TEXT NOT NULL UNIQUE, "
-            "client_name TEXT NOT NULL UNIQUE, label TEXT NOT NULL, harness TEXT NOT NULL, "
-            "connected_host TEXT NOT NULL, status TEXT NOT NULL, last_seen_at TEXT NOT NULL, "
-            "created_at TEXT NOT NULL, metadata_json TEXT NOT NULL DEFAULT '{}') STRICT"
-        )
-        _ = legacy.execute(
-            "CREATE INDEX idx_external_agents_host ON external_agents(connected_host)"
-        )
-        _ = legacy.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (5, '2026-12-14T00:00:00Z')"
-        )
-        _ = legacy.execute(
-            "INSERT INTO external_agents (alias, uuid, client_name, label, harness, connected_host, "
-            "status, last_seen_at, created_at, metadata_json) VALUES (1, 'uuid-v5-1', 'legacy-client-1', "
-            "'Legacy One', 'claude', 'mini', 'online', '2026-12-14T00:01:00Z', '2026-12-14T00:00:00Z', '{}')"
-        )
-        legacy.commit()
-
-
-def test_v5_to_v6_migration_preserves_rows_and_allows_shared_alias(tmp_path: Path) -> None:
-    state_dir = tmp_path / "v5_state"
-    state_dir.mkdir()
-    db_path = state_dir / "host.db"
-    _seed_legacy_v5_db(db_path)
-    _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
-    _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z")
-
+def test_external_agents_allows_shared_alias(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
     store = ExternalAgentStore()
     with host_db_connection(db_path) as conn:
-        assert _migration_versions(conn) == [5, HOST_SCHEMA_VERSION]
         info: dict[str, int] = {}
         for row in object_sequence(conn.execute("PRAGMA table_info(external_agents)").fetchall()):
             match row:
@@ -682,20 +565,22 @@ def test_v5_to_v6_migration_preserves_rows_and_allows_shared_alias(tmp_path: Pat
                 case _:
                     pass
         assert (info["uuid"], info["alias"]) == (1, 0)
-        preserved = store.get_by_uuid(conn, "uuid-v5-1")
-        assert preserved is not None and preserved.alias == 1
-
         _ = conn.execute(
             "INSERT INTO external_agents (uuid, alias, client_name, label, harness, connected_host, "
-            "status, last_seen_at, created_at, metadata_json) VALUES ('uuid-v6-2', 1, 'peer-client-2', "
+            "status, last_seen_at, created_at) VALUES ('uuid-1', 1, 'client-1', "
+            "'One', 'codex', 'mini', 'online', '2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z')"
+        )
+        _ = conn.execute(
+            "INSERT INTO external_agents (uuid, alias, client_name, label, harness, connected_host, "
+            "status, last_seen_at, created_at, metadata_json) VALUES ('uuid-2', 1, 'peer-client-2', "
             "'Peer Two', 'codex', 'air', 'online', '2026-12-15T12:06:00Z', '2026-12-15T12:06:00Z', '{}')"
         )
-        assert [m.uuid for m in store.list_by_alias(conn, 1)] == ["uuid-v5-1", "uuid-v6-2"]
+        assert [m.uuid for m in store.list_by_alias(conn, 1)] == ["uuid-1", "uuid-2"]
         with pytest.raises(AmbiguousAgentAliasError) as exc_info:
             _ = store.get_by_alias(conn, 1)
         err = exc_info.value
         assert err.alias == 1 and len(err.candidates) == 2
-        assert "uuid-v5-1" in str(err) and "uuid-v6-2" in str(err) and "UUID" in str(err)
+        assert "uuid-1" in str(err) and "uuid-2" in str(err) and "UUID" in str(err)
 
 
 def test_principal_identity_binding_upsert_and_lookup(tmp_path: Path) -> None:
@@ -713,44 +598,9 @@ def test_principal_identity_binding_upsert_and_lookup(tmp_path: Path) -> None:
         assert store.get_principal_identity(conn, "oauth:client-1") == "uuid-2"
 
 
-def test_v11_to_v12_migration_adds_inbox_quote_json_and_syncs(tmp_path: Path) -> None:
-    db_a = tmp_path / "a.db"
+def test_external_inbox_quote_syncs(tmp_path: Path) -> None:
+    db_a = ensure_host_db(tmp_path / "a")
     db_b = ensure_host_db(tmp_path / "b")
-    with write_transaction(db_a, darwin=False, timeout_s=5.0) as conn:
-        _ = conn.execute(
-            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT"
-        )
-        _ = conn.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (11, '2026-12-15T00:00:00Z')"
-        )
-        _ = conn.execute(
-            """
-            CREATE TABLE external_agent_inbox (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                agent_uuid TEXT NOT NULL,
-                from_principal TEXT NOT NULL,
-                from_alias INTEGER,
-                content TEXT NOT NULL,
-                operation_key TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                acked_at TEXT,
-                UNIQUE(agent_uuid, operation_key)
-            ) STRICT
-            """
-        )
-        version = ensure_host_schema(conn, applied_at="2026-12-16T00:00:00Z")
-        assert version == HOST_SCHEMA_VERSION == 16
-        cols: set[str] = set()
-        for row in object_sequence(
-            conn.execute("SELECT name FROM pragma_table_info('external_agent_inbox')").fetchall()
-        ):
-            match row:
-                case (str() as name,):
-                    cols.add(name)
-                case _:
-                    pass
-        assert "quote_json" in cols
-
     store = ExternalAgentStore()
     quote_json = (
         '{"source_item_id":"host-live:ext-q-1:0:1:1","role":"assistant","text":"Earlier reply"}'

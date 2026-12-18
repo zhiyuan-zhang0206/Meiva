@@ -217,17 +217,20 @@ def test_committed_placement_evidence_is_consistent_with_the_bound_store(
         if damage == "payload":
             different = signed_handoff(first, "laptop-air")
             _ = conn.execute(
-                "UPDATE placement_link SET payload = ?, signature = ? WHERE generation = 1",
-                (different.signing_bytes(), different.signature),
+                "UPDATE placement_link SET payload = ?, signature = ? WHERE digest = ?",
+                (different.signing_bytes(), different.signature, handoff.digest()),
             )
         elif damage == "signature":
             _ = conn.execute(
-                "UPDATE placement_link SET signature = ? WHERE generation = 0", (b"\0" * 64,)
+                "UPDATE placement_link SET signature = ? WHERE digest = ?",
+                (b"\0" * 64, first.digest()),
             )
         elif damage == "owner":
-            _ = conn.execute("UPDATE placement_link SET host_node = 'laptop-air' WHERE generation = 1")
+            _ = conn.execute(
+                "UPDATE placement_link SET host_node = 'laptop-air' WHERE digest = ?", (handoff.digest(),)
+            )
         else:
-            _ = conn.execute("UPDATE host_authority SET generation = 0")
+            _ = conn.execute("UPDATE host_authority SET status = NULL")
     with (
         write_transaction(database, darwin=False, timeout_s=0) as conn,
         pytest.raises(PeerContractError, match=r"committed|accepted placement head"),

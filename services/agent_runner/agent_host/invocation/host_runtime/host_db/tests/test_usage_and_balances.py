@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -20,10 +18,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.migrate im
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.outbox import (
     apply_peer_sync_batch,
     read_outbox_since,
-)
-from services.agent_runner.agent_host.invocation.host_runtime.host_db.schema import (
-    HOST_SCHEMA_VERSION,
-    ensure_host_schema,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.summaries import (
     AgentSummaryInput,
@@ -234,56 +228,18 @@ def test_cluster_usage_and_turn_activity_sync_and_aggregate(tmp_path: Path) -> N
         assert read_peer_running_count(conn_air, local_host="laptop-air") == 1
 
 
-def test_v8_to_v9_migration_adds_usage_columns_and_turn_tables(tmp_path: Path) -> None:
-    db_path = tmp_path / "v8_host.db"
-    with closing(sqlite3.connect(db_path)) as conn:
+def test_usage_defaults_subscription_cost_to_zero(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    with host_db_connection(db_path) as conn:
         _ = conn.execute(
             """
-            CREATE TABLE local_usage_hourly (
-                host TEXT NOT NULL,
-                hour_utc TEXT NOT NULL,
-                provider TEXT NOT NULL,
-                model TEXT NOT NULL,
-                input_tokens INTEGER NOT NULL DEFAULT 0,
-                output_tokens INTEGER NOT NULL DEFAULT 0,
-                cache_read_tokens INTEGER NOT NULL DEFAULT 0,
-                cache_write_tokens INTEGER NOT NULL DEFAULT 0,
-                cost_usd REAL NOT NULL DEFAULT 0.0,
-                request_count INTEGER NOT NULL DEFAULT 0,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (host, hour_utc, provider, model)
-            ) STRICT
-            """
-        )
-        _ = conn.execute(
-            """
-            CREATE TABLE peer_usage_hourly_cache (
-                host TEXT NOT NULL,
-                hour_utc TEXT NOT NULL,
-                provider TEXT NOT NULL,
-                model TEXT NOT NULL,
-                input_tokens INTEGER NOT NULL DEFAULT 0,
-                output_tokens INTEGER NOT NULL DEFAULT 0,
-                cache_read_tokens INTEGER NOT NULL DEFAULT 0,
-                cache_write_tokens INTEGER NOT NULL DEFAULT 0,
-                cost_usd REAL NOT NULL DEFAULT 0.0,
-                request_count INTEGER NOT NULL DEFAULT 0,
-                updated_at TEXT NOT NULL,
-                synced_at TEXT NOT NULL,
-                PRIMARY KEY (host, hour_utc, provider, model)
-            ) STRICT
-            """
-        )
-        _ = conn.execute(
-            """
-            INSERT INTO local_usage_hourly VALUES (
-                'mini', '2026-12-15T10:00:00Z', 'openai', 'gpt-5',
-                100, 50, 25, 0, 0.05, 1, '2026-12-15T10:05:00Z'
+            INSERT INTO local_usage_hourly (
+                host, hour_utc, provider, model, input_tokens, cost_usd, updated_at
+            ) VALUES (
+                'mini', '2026-12-15T10:00:00Z', 'openai', 'gpt-5', 100, 0.05, '2026-12-15T10:05:00Z'
             )
             """
         )
-        version = ensure_host_schema(conn, applied_at="2026-12-15T18:00:00Z")
-        assert version == HOST_SCHEMA_VERSION == 16
         summary = read_cluster_usage_summary(
             conn,
             local_host="mini",

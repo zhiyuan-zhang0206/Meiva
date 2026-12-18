@@ -7,7 +7,7 @@ from pathlib import Path
 
 from base.db.sqlite.write import read_transaction, write_transaction
 
-from ...host_local import HOST_DB_BUSY_TIMEOUT_MS, migrate_node_db_to_host_db
+from ...host_local import HOST_DB_BUSY_TIMEOUT_MS, HOST_DB_FILENAME
 from .schema import ensure_host_schema
 
 
@@ -36,9 +36,10 @@ def ensure_host_db(
     *,
     darwin: bool = False,
     timeout_s: float = 5.0,
-    applied_at: str = "1970-01-01T00:00:00Z",
 ) -> Path:
-    host_db = migrate_node_db_to_host_db(state_dir, darwin=darwin, timeout_s=timeout_s)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    host_db = state_dir / HOST_DB_FILENAME
     with host_db_connection(host_db, darwin=darwin, timeout_s=timeout_s) as conn:
-        _ = ensure_host_schema(conn, applied_at=applied_at)
+        host_db.chmod(0o600)
+        ensure_host_schema(conn)
     return host_db

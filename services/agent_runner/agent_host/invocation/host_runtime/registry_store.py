@@ -18,7 +18,6 @@ from typing import Final, Literal
 
 from pydantic import TypeAdapter
 
-from base.cluster.authority.hosting import ensure_host_node_column
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
 
@@ -30,8 +29,6 @@ REGISTRY_DOCUMENTS: Final[tuple[str, ...]] = ("membership", "legacy_aliases")
 REGISTRY_FIELDS: Final[tuple[str, ...]] = ("agents", "routes", *REGISTRY_DOCUMENTS)
 _IMPORT_MARKER: Final[str] = "registry_import"
 
-# `host_agent_registry` also carries the nullable `host_node`, the agent's host, which
-# `ensure_host_node_column` adds (invocation/host_node.py owns it).
 _SCHEMA: Final[tuple[str, ...]] = (
     """
     CREATE TABLE IF NOT EXISTS host_agent_registry (
@@ -47,7 +44,8 @@ _SCHEMA: Final[tuple[str, ...]] = (
         entry_json TEXT NOT NULL,
         position INTEGER NOT NULL UNIQUE,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        host_node TEXT
     ) STRICT
     """,
     "CREATE INDEX IF NOT EXISTS idx_host_agent_registry_kind ON host_agent_registry(kind, position)",
@@ -172,7 +170,6 @@ def registry_database(home: Path) -> Path:
 def ensure_registry_schema(conn: sqlite3.Connection) -> None:
     for statement in _SCHEMA:
         _ = conn.execute(statement)
-    ensure_host_node_column(conn)
 
 
 def read_stored_registry(

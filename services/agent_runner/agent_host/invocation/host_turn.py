@@ -22,9 +22,6 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
     INBOX_PAGE_SIZE as _INBOX_PAGE_SIZE,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
-    allow_interruption as _allow_interruption,
-)
-from services.agent_runner.agent_host.invocation.host_turn_claims import (
     claim_input as _claim_input,
 )
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
@@ -36,14 +33,10 @@ from services.agent_runner.agent_host.invocation.host_turn_claims import (
 from services.agent_runner.agent_host.invocation.host_turn_claims import (
     require_running_claim as require_running_claim,
 )
-from services.agent_runner.agent_host.invocation.host_turn_claims import (
-    uncertain_turn as _uncertain,
-)
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     end_turn_timing,
     read_interrupt_result,
     record_interrupt_result,
-    record_turn_output,
     start_turn_timing,
 )
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -728,8 +721,6 @@ class HostTurnExecutor:
         self, conn: Connection, claim: HostTurnRecord, record: HostTurnRecord
     ) -> HostTurnRecord:
         now = self.now()
-        if record.failure_reason is HostTurnFailure.INTERRUPTED and not _allow_interruption(conn):
-            record = _uncertain(claim)
         if record.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
             end_turn_timing(conn, claim.inbox_id, now)
         record_directory_activity(conn, now)
@@ -741,7 +732,6 @@ class HostTurnExecutor:
                 mode=record.result.reply_mode or "naive",
                 created_at=now,
             )
-            record_turn_output(conn, claim.inbox_id, now)
             record = replace(record, publication_id=publication.id)
         return settle_turn(conn, claim, record)
 
