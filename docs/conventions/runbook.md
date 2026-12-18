@@ -236,7 +236,9 @@ deploy settings and discovers its installed units.
 Every host prepares while serving. It fetches and builds the release, checks that the
 host bootstrap and placement roster can be read, and runs the staged release's
 `host preflight` to derive and validate the host plist. Agent provider settings are checked
-by the host runtime. If any prepare fails, nothing switches. Then every host
+by the host runtime. An external Agent with an unavailable executable, workspace or
+provider home stays offline and logs the cause. If any prepare fails, nothing switches.
+Then every host
 activates, and each host's updater rolls itself back on failed health or when no commit
 arrives within its timeout (the slowest host's drain and health timeouts plus 120 s). The
 controller commits only when all hosts are healthy, otherwise it tells all hosts to roll

@@ -320,6 +320,10 @@ the token in memory for the Claude session launcher. The SDK's version probe,
 other providers, and scheduled processes inherit a credential-free environment.
 Supply the subscription token through the service's credential delivery.
 
+An external Agent validates its executable, workspace and provider home at its
+own startup. If validation fails, the host logs the Agent ID and the original
+error. That Agent stays offline while the Host serves its other Agents.
+
 ```bash
 MEIVA_HOME="$NODE_HOME" uv run --frozen --no-sync python \
   -m services.agent_runner.agent_host.invocation.host_runtime \

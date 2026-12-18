@@ -66,7 +66,8 @@ based on its installed units. The phases are not operator steps:
 
 1. **Prepare.** Every host stages the release while it keeps serving. Prepare reads the host
    bootstrap and placement roster and validates the derived host plist. The runtime validates
-   Agent provider settings. If any host fails to prepare, nothing switches.
+   Agent provider settings. An external Agent with unavailable launch files stays offline
+   and reports the cause in the Host log. If any host fails to prepare, nothing switches.
 2. **Activate.** Every host switches `current` to the release and restarts. Each host's
    updater waits for the controller's commit and rolls itself back if it sees failed health
    or gets no commit within its timeout.
