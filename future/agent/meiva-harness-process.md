@@ -53,7 +53,7 @@ not in it.
 | 21 | `HostedServiceResources`, `TurnCheckpoints`, `_GraphHooks`, `build_graph` (`native.py:71-100, 139, 189-214`) | harness-local, unchanged | Confirmed |
 | 22 | `CommandCatalog.system(skills=names_under(home))` (`native.py:157-167`) | harness-local, home path from the launch spec | Filesystem only |
 | 23 | Checkpoint schema and store (`agent/runtime/native/sqlite_checkpoint.py:44-60, 275`, `sqlite_saver.py:44-51`) in agent.db | same store on `meiva_harness.db`; `SQLiteCheckpointAccess` gets the harness's own connections and a `settle` that writes `consumed_inputs` | The access seam already fits |
-| 24 | `agent_migration.py:34-35, 66` legacy renames `owner_native_*` → `host_native_*` | stay (merged migrations are immutable); a forward migration drops the tables | |
+| 24 | The one-shot `owner_native_*` → `host_native_*` renames (the deleted `agent_migration.py`) | done on every agent.db and deleted; a forward migration drops the tables | |
 
 ## Gaps that block the plan as written
 

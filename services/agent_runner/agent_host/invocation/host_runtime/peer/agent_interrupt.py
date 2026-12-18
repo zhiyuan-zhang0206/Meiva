@@ -5,7 +5,6 @@ from uuid import UUID
 from base.agents.inbox.host_write import (
     OperationKeyConflictError,
 )
-from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.host.boundary.untyped import object_of
 
 from .agent_call_wire import Selection
@@ -16,6 +15,7 @@ def interrupt_intent(
 ) -> Selection | None:
     digest = sha256(message.encode()).hexdigest()
     if selection is not None:
+        # `generation` is the retired placement generation: written 0, never read.
         _ = conn.execute("""
             CREATE TABLE IF NOT EXISTS host_interrupt_intents (
                 operation_key TEXT PRIMARY KEY,
@@ -27,9 +27,9 @@ def interrupt_intent(
             """)
         _ = conn.execute(
             "INSERT INTO host_interrupt_intents "
-            "(operation_key, target, digest, generation, inbox_id) VALUES (?, ?, ?, ?, ?) "
+            "(operation_key, target, digest, generation, inbox_id) VALUES (?, ?, ?, 0, ?) "
             "ON CONFLICT(operation_key) DO NOTHING",
-            (key, str(target), digest, PLACEMENT_GENERATION, selection.inbox_id),
+            (key, str(target), digest, selection.inbox_id),
         )
     elif (
         conn.execute(
@@ -52,6 +52,6 @@ def interrupt_intent(
                 raise OperationKeyConflictError(
                     "Agent interruption operation has a different target or reason"
                 )
-            return Selection(generation=PLACEMENT_GENERATION, inbox_id=inbox_id)
+            return Selection(inbox_id=inbox_id)
         case _:
             raise ValueError("Agent interruption intent is invalid")

@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.cluster.authority.generation import PLACEMENT_GENERATION, require_generation_zero
 from base.cluster.authority.peer_contract.authority import AuthorityStatus
 
 __all__ = [
@@ -30,8 +29,6 @@ __all__ = [
     "OriginPrincipal",
     "PrincipalNotAuthorizedError",
     "Replay",
-    "StaleHostRouteError",
-    "UnprovenFutureHostError",
     "WrongTargetError",
     "accept_and_wake",
     "decide_inbound",
@@ -81,7 +78,6 @@ def machine_schedule_principal(node: str) -> OriginPrincipal:
 @dataclass(frozen=True, slots=True)
 class InboundRequest:
     agent: uuid.UUID
-    routed_generation: int
     principal: OriginPrincipal
     operation_key: OperationKey
     kind: str
@@ -90,8 +86,6 @@ class InboundRequest:
 
     def __post_init__(self) -> None:
         _ = parse_agent_uuid(self.agent)
-        if self.routed_generation < 0:
-            raise ValueError("host generation must not be negative")
         _ = _token("inbound kind", self.kind)
 
 
@@ -115,7 +109,6 @@ def inbox_operation_id(agent: uuid.UUID, principal: OriginPrincipal, key: Operat
 @dataclass(frozen=True, slots=True)
 class DeliveryReceipt:
     agent: uuid.UUID
-    generation: int
     principal: OriginPrincipal
     operation_key: OperationKey
     digest: str
@@ -136,22 +129,6 @@ class OperationKeyConflictError(ValueError): ...
 
 
 class LegacyOperatorRetryError(OperationKeyConflictError): ...
-
-
-class StaleHostRouteError(RuntimeError):
-    def __init__(self, requested: int, current: int) -> None:
-        self.requested = requested
-        self.current = current
-        super().__init__(f"route targets generation {requested}; host is at {current}")
-
-
-class UnprovenFutureHostError(RuntimeError):
-    def __init__(self, requested: int, current: int) -> None:
-        self.requested = requested
-        self.current = current
-        super().__init__(
-            f"route claims generation {requested} ahead of this host at {current}; reject and re-route"
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,7 +170,7 @@ class AgentFrozenError(RuntimeError): ...
 class PrincipalNotAuthorizedError(PermissionError): ...
 
 
-def require_inbound_authority(request: InboundRequest, *, facts: HostFacts) -> int:
+def require_inbound_authority(request: InboundRequest, *, facts: HostFacts) -> None:
     if request.agent != facts.agent:
         raise WrongTargetError(f"this database holds agent {facts.agent}, not {request.agent}")
     if facts.status is AuthorityStatus.FROZEN:
@@ -202,13 +179,9 @@ def require_inbound_authority(request: InboundRequest, *, facts: HostFacts) -> i
         raise NotCurrentHostError(f"agent {facts.agent} has no active host here; re-route")
     if not facts.principal_authorized:
         raise PrincipalNotAuthorizedError(request.principal.value)
-    require_generation_zero(request.routed_generation)
-    return PLACEMENT_GENERATION
 
 
-def decide_inbound(
-    existing: DeliveryReceipt | None, request: InboundRequest, *, host_generation: int
-) -> Insert | Replay:
+def decide_inbound(existing: DeliveryReceipt | None, request: InboundRequest) -> Insert | Replay:
     digest = request_digest(request)
     if existing is not None:
         if existing.digest != digest:
@@ -217,8 +190,6 @@ def decide_inbound(
                 f"{request.principal.value!r} already identifies a different inbound"
             )
         return Replay(existing)
-    if request.routed_generation < host_generation:
-        raise StaleHostRouteError(request.routed_generation, host_generation)
     return Insert(digest)
 
 

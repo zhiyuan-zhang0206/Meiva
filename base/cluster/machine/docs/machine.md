@@ -90,11 +90,6 @@ invariant.
 - Any endpoint returning or fanning out per-machine data must declare its
   role scope; the classification rule is in
   `docs/conventions/python-conventions.md`.
-- `gateway_auth_headers(access)` presents `gateway_bearer(access)`: this process's delivered machine
-  API token (`MEIVA_API_TOKEN`), else the human secret of an operator or gateway-profile
-  process; a process launched with the agent or runner profile, a set secret and no token raises
-  `GatewayApiTokenMissing` (a remote-managed plane delivers none, so it is exempt);
-  empty when open.
 
 ## Key Dependencies
 
@@ -102,10 +97,5 @@ invariant.
 - [`$MEIVA_HOME` Layout](../../../paths/docs/paths.md) — where the home's `.env` lives
 - [CLI](../../../../cli/docs/cli.md) — the `meiva` operator commands
 
-Gateway access is a value, `GatewayAccess(gateway_url, cluster_secret, remote_plane, machine_token,
-launcher_profile, gateway_home)`, built by a root from its configuration and its launch facts.
-`gateway_api_base(gateway_url)`, `gateway_bearer(access)` (in the strict `gateway_access.py`: a pure
-function of the value, token first), `gateway_auth_headers(access)` and
-`accepted_digests(access, *, home, unit, generation)` read neither settings nor the environment: the
-last decides from the digests its daemon read for it — the shell that reads them is
-`base/host/db_authority/admission.py:admission_inputs`.
+`gateway_api_base(gateway_url)` (in the strict `gateway_access.py`) is a pure function of the
+configured gateway URL and reads neither settings nor the environment.

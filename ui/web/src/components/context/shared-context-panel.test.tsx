@@ -48,7 +48,7 @@ function EmptyPanel({ agent = AGENT, mobile = false, onClose = vi.fn() }: {
   return (
     <CurrentSharedContextPanel
       metadata={{ node: "mini", harness: "codex" }}
-      conversation={{ agent, generation: 0, readDocument: emptyDocument }}
+      conversation={{ agent, readDocument: emptyDocument }}
       mobile={mobile}
       onClose={onClose}
       inspecting={false}
@@ -87,7 +87,6 @@ it("shows the document as the first file tab and keeps the inspector out of the 
 
 it.each([false, true])("renders current workspace document and separates absence from refusal (mobile=%s)", async (mobile) => {
   const agent = "0190a000-0000-7000-8000-000000000001";
-  const generation = 3;
   const node = "mini";
   const readDocument = vi.fn<NonNullable<LiveContinuationView["readDocument"]>>(() => Promise.resolve(
     { content: "# Current work\n[Private](/private/notes.md)", modified_at: "2026-12-13T08:00:00Z" },
@@ -96,7 +95,7 @@ it.each([false, true])("renders current workspace document and separates absence
     return (
       <CurrentSharedContextPanel
         metadata={{ node, harness: "codex" }}
-        conversation={{ agent, generation, readDocument }}
+        conversation={{ agent, readDocument }}
         mobile={mobile}
         onClose={vi.fn()}
         inspecting={false}
@@ -111,11 +110,11 @@ it.each([false, true])("renders current workspace document and separates absence
   expect(screen.getByTestId("path-bar").textContent).toContain("to_user.md");
   expect(readDocument.mock.calls.map(([kind]) => kind)).toEqual(["to-user"]);
   readDocument.mockRejectedValueOnce(new ApiError(403, "Denied"));
-  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node, generation), "to-user"] }));
+  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node), "to-user"] }));
   expect(await screen.findByTestId("document-failure")).toBeTruthy();
 
   readDocument.mockResolvedValueOnce({ content: "## New work", modified_at: "2026-12-13T09:00:00Z" });
-  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node, generation), "to-user"] }));
+  await act(() => qc.invalidateQueries({ queryKey: [...liveWorkspaceQueryKey(agent, node), "to-user"] }));
   expect(await screen.findByRole("heading", { name: "New work" })).toBeTruthy();
 });
 
@@ -196,11 +195,10 @@ it("attaches the overlay sheet header to the native title bar and reserves leadi
 
 it("opens Host document references, keeps tree folders and file tabs, and restores document scroll", async () => {
   const agent = "0190a000-0000-7000-8000-000000000001";
-  const generation = 3;
   const node = "mini";
   const modified_at = "2026-12-13T08:00:00Z";
   const root = { kind: "workspace", path: "", agent_id: null } as const;
-  const source = `host-doc:${agent}:${generation}:to-user`;
+  const source = `host-doc:${agent}:0:to-user`;
   const report = { path: "reports/a.md", name: "a.md", kind: "file", size: 11, modified_at } as const;
   const loadImage = vi.fn(() => Promise.resolve(new Blob(["image"], { type: "image/png" })));
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
@@ -219,7 +217,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
     const [active, select] = useState<LiveContinuationView["workspaceFile"]>();
     const [tabs, setTabs] = useState<NonNullable<LiveContinuationView["workspaceTabs"]>>([]);
     return <CurrentSharedContextPanel metadata={{ node, harness: "codex" }}
-      conversation={{ agent, generation, workspace, readDocument, workspaceFile: active, workspaceTabs: tabs,
+      conversation={{ agent, workspace, readDocument, workspaceFile: active, workspaceTabs: tabs,
         openWorkspaceFile: (path, lineRange, sourceItemId, via) => {
           open(path, lineRange, sourceItemId, via);
           const next = path ? { path, lineRange, sourceItemId, via } : undefined;
@@ -269,11 +267,10 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
 
 it.each([false, true])("renders CurrentInspector directly without shared-context toggle when workspace and readDocument are unavailable (mobile=%s)", (mobile) => {
   const agent = "0190a000-0000-7000-8000-000000000017";
-  const generation = 0;
   renderPanel(
     <CurrentSharedContextPanel
       metadata={{ node: "mac-mini", harness: "claude_duet" }}
-      conversation={{ agent, generation }}
+      conversation={{ agent }}
       mobile={mobile}
       onClose={vi.fn()}
       inspecting={false}

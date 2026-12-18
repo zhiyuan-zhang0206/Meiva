@@ -32,7 +32,7 @@ remain blank. The token stays in memory.
 The original sidebar and composer open conversations on any cluster host using
 the live roster row (called a grant in the client code) that host reports. Links
 can select a current UUID or a verified legacy number in `/?agent_id=`. Each live
-request carries the row's generation and the gateway relays it to the hosting Node. Empty rosters and empty live
+request names the row's Agent and the gateway relays it to the hosting Node. Empty rosters and empty live
 timelines work without an archive.
 
 A Host can include earlier completed messages at the end of its normal

@@ -1,11 +1,10 @@
 exports = ["check_worktree_remove.py", "host_deploy", "onboarding", "release"]
 
 [uses]
-"tests" = ["guard_editable_venv.py", "host_deploy", "run_with_token.py"]
+"tests" = ["guard_editable_venv.py", "host_deploy"]
 
 [external]
 
 [roots]
 "check_worktree_remove.py" = { kinds = ["home", "pid", "argv"], why = "Entry point of the pre-removal guard: it names itself by its pid and process group for the process scan and resolves the home whose pty-sessions socket it asks; it also reads its command line (argv) in `main()` (the argument count and the worktree path), as the process entry" }
 "guard_editable_venv.py" = { kinds = ["cwd", "environ", "home", "argv"], why = "Dependency-free pre-uv preflight entry: main() reads the inherited VIRTUAL_ENV, defaults to the current checkout directory before Settings can import, and expands the `~` the operator names in the checkout and VIRTUAL_ENV exactly once, then hands both values down; it also reads its command line (argv): the `__main__` guard reads argv[1:] once and hands it to main" }
-"run_with_token.py" = { kinds = ["environ", "home", "argv"], why = "Run-with-token CLI entry: it reads its own process environment to build the child's and resolves the home whose installed capability supplies the bearer, then execs the caller's command with that token in the child environment only; it also reads its command line (argv): the `__main__` guard reads argv[1:] once and hands it to main" }

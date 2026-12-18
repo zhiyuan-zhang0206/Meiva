@@ -67,7 +67,7 @@ def _host(path: Path) -> HostLocalWrites:
 
 def _inbound(text: str) -> InboundRequest:
     return InboundRequest(
-        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
     )
 
 

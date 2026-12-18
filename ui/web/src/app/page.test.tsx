@@ -67,7 +67,7 @@ it("automatically backs off and reloads the first live roster", async () => {
 it.each([200, 403])("keeps Chat mounted during roster outages until a definitive %i", async (status) => {
   const row = {
     agent: "018f4a49-52fd-7afd-8291-c1e0ec45a121", alias: "405", node: "macmini",
-    generation: 3, harness: "claude_code", capabilities: { submit: true, stop: true },
+    harness: "claude_code", capabilities: { submit: true, stop: true },
   };
   const roster = vi.fn<() => Promise<Response>>()
     .mockResolvedValueOnce(Response.json({ agents: [row] }))
@@ -77,7 +77,7 @@ it.each([200, 403])("keeps Chat mounted during roster outages until a definitive
   const opened = vi.fn();
   const closed = vi.fn();
   const api = liveRosterApi(roster, (path, { signal }) => {
-    if (path.includes("/stream?")) {
+    if (path.endsWith("/stream")) {
       opened();
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -90,7 +90,7 @@ it.each([200, 403])("keeps Chat mounted during roster outages until a definitive
       return Promise.resolve(new Response(body, { headers: { "content-type": "text/event-stream" } }));
     }
     if (path.includes("/timeline?")) return Promise.resolve(Response.json({ entries: [], next_before_id: null }));
-    if (path.includes("/questions?")) return Promise.resolve(Response.json({ questions: [] }));
+    if (path.endsWith("/questions")) return Promise.resolve(Response.json({ questions: [] }));
     return Promise.resolve(new Response(null, { status: 403 }));
   });
   await api.checkAuth();
@@ -152,7 +152,7 @@ it("opens a reply file from Inspector and remembers it when toggling Inspector",
   const agent = "018f4a49-52fd-7afd-8291-c1e0ec45a121";
   const openWorkspaceFile = vi.fn();
   const continuation: LiveContinuationView = {
-    agent, address: agent, generation: 3, label: "Fixture",
+    agent, address: agent, label: "Fixture",
     inspector: { node: "fixture-node", harness: "claude_code" },
     workspace: {
       list: vi.fn(), file: vi.fn(),
@@ -355,7 +355,6 @@ it("shows external agent label without header badges and passes display_to_user 
   const continuation: LiveContinuationView = {
     address: 9001,
     agent: externalUuid,
-    generation: 0,
     label: "Agent #9001 · Architect",
     available: true,
     loading: false,
@@ -395,7 +394,6 @@ function renderStepsHome(pending: boolean) {
   const continuation: LiveContinuationView = {
     address: 405,
     agent: "0190a000-0000-7000-8000-000000000405",
-    generation: 2,
     label: "Agent #405",
     available: true,
     loading: false,

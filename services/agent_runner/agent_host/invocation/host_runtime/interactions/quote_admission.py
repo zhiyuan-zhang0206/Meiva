@@ -18,6 +18,9 @@ from services.agent_runner.agent_host.invocation.host_turn_types import HostScop
 
 _PRIOR_PREFIX = "host-prior"
 _LIVE_PREFIX = "host-live"
+# A `host-live:` locator keeps a fixed `0` where the retired placement generation stood (see
+# `linked_reply`), so quotes already stored in messages stay valid.
+_SCOPE = "0"
 _USER_HISTORY_KINDS = frozenset({"input", "inbound_chat"})
 _NON_QUOTABLE_HISTORY_KINDS = frozenset({"turn_opened", "turn_ended", "compact", "attachment"})
 
@@ -33,7 +36,7 @@ def _table_exists(conn: Connection, name: str) -> bool:
 
 
 class _LiveRef(NamedTuple):
-    """A parsed `host-live:<agent>:<generation>:<inbox>:<side>[:<item>]` locator.
+    """A parsed `host-live:<agent>:0:<inbox>:<side>[:<item>]` locator.
 
     `side` is `"0"` (the input), `"1"` (the reply) or `"work"` (one work step, named by
     `work_item`); a malformed locator parses to no reference at all.
@@ -44,9 +47,9 @@ class _LiveRef(NamedTuple):
     work_item: str
 
 
-def _live_ref(source_item_id: str, agent: str, generation: str) -> _LiveRef | None:
+def _live_ref(source_item_id: str, agent: str) -> _LiveRef | None:
     parts = source_item_id.split(":", 5)
-    if len(parts) < 5 or parts[0] != _LIVE_PREFIX or parts[1:3] != [agent, generation]:
+    if len(parts) < 5 or parts[0] != _LIVE_PREFIX or parts[1:3] != [agent, _SCOPE]:
         return None
     raw_id = parts[3]
     if not raw_id.isascii() or not raw_id.isdecimal():
@@ -159,30 +162,24 @@ def _valid_imported_history_quote(conn: Connection, quote: HostChatQuote) -> boo
 def _valid_live_host_quote(
     writes: HostLocalWrites,
     agent: UUID,
-    generation: int,
     ref: _LiveRef,
     authorize: HostScopeCheck,
 ) -> bool:
-    with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (conn, state):
+    with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (conn, _):
         fact = read_inbound_fact(conn, agent, ref.inbox_id)
-        if (
-            state.placement.generation != generation
-            or fact is None
-            or fact.receipt.generation != generation
-        ):
+        if fact is None:
             return False
         if ref.side == "work":
-            return _has_work_step(conn, generation, ref.inbox_id, ref.work_item)
+            return _has_work_step(conn, ref.inbox_id, ref.work_item)
         if not fact.content:
             return False
-        return ref.side == "0" or has_published_reply(conn, fact, generation)
+        return ref.side == "0" or has_published_reply(conn, fact)
 
 
 async def valid_host_quote(
     writes: HostLocalWrites,
     operator: OriginPrincipal,
     agent: UUID,
-    generation: int,
     quote: HostChatQuote,
     authorize: HostScopeCheck,
 ) -> bool:
@@ -195,31 +192,27 @@ async def valid_host_quote(
                 conn,
                 _,
             ):
-                return read_prior_chat_role(conn, agent, generation, locator[2])
+                return read_prior_chat_role(conn, agent, locator[2])
 
         return await asyncio.to_thread(prior_role) == quote.role
 
     if locator[0] == _LIVE_PREFIX:
-        ref = _live_ref(quote.source_item_id, str(agent), str(generation))
+        ref = _live_ref(quote.source_item_id, str(agent))
         if ref is None or ref.inbox_id > MAX_SEQ or quote.role != _side_role(ref.side):
             return False
-        return await asyncio.to_thread(
-            _valid_live_host_quote, writes, agent, generation, ref, authorize
-        )
+        return await asyncio.to_thread(_valid_live_host_quote, writes, agent, ref, authorize)
 
     def imported_history() -> bool:
         with writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
             conn,
-            state,
+            _,
         ):
-            if state.placement.generation != generation:
-                return False
             return _valid_imported_history_quote(conn, quote)
 
     return await asyncio.to_thread(imported_history)
 
 
-def _has_work_step(conn: Connection, generation: int, inbox_id: int, item_id: str) -> bool:
+def _has_work_step(conn: Connection, inbox_id: int, item_id: str) -> bool:
     if not item_id or not _table_exists(conn, "host_turn_work_items"):
         return False
     return (
@@ -227,9 +220,9 @@ def _has_work_step(conn: Connection, generation: int, inbox_id: int, item_id: st
             conn.execute(
                 """
                 SELECT 1 FROM host_turn_work_items
-                WHERE generation = ? AND inbox_id = ? AND item_id = ?
+                WHERE inbox_id = ? AND item_id = ?
                 """,
-                (generation, inbox_id, item_id),
+                (inbox_id, item_id),
             ).fetchone
         )
         is not None
@@ -249,7 +242,7 @@ def format_external_inbox_content(content: str, quote_json: str | None) -> str:
 def valid_external_quote(
     entries: Sequence[Mapping[str, object]], agent_uuid: str, quote: HostChatQuote
 ) -> bool:
-    ref = _live_ref(quote.source_item_id, agent_uuid, "0")
+    ref = _live_ref(quote.source_item_id, agent_uuid)
     if ref is None or quote.role != _side_role(ref.side):
         return False
     target = next((row for row in entries if row.get("inbox_id") == ref.inbox_id), None)

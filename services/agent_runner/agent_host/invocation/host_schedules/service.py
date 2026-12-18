@@ -52,7 +52,6 @@ from .store import ScheduleRow
 _log = logging.getLogger(__name__)
 
 type _AgentDbStamp = tuple[int, int, int, int]
-type ImportFailures = Callable[[], Sequence[tuple[UUID, str]]]
 # By target: the count and, once dead-lettered, the reason (None while the outbox retries).
 type Undelivered = Callable[[ScheduleScope], Sequence[tuple[UUID, int, str | None]]]
 type _AgentCacheKey = tuple[_AgentDbStamp, int | None]
@@ -70,10 +69,6 @@ def _agent_db_stamp(agent_state_dir: Path, agent: UUID) -> _AgentDbStamp | None:
     except OSError:
         wal = (0, 0)
     return (db_stat.st_mtime_ns, db_stat.st_size, wal[0], wal[1])
-
-
-def _no_import_failures() -> Sequence[tuple[UUID, str]]:
-    return ()
 
 
 def _nothing_undelivered(_scope: ScheduleScope) -> Sequence[tuple[UUID, int, str | None]]:
@@ -104,7 +99,6 @@ class HostSchedulesService:
     agents: Callable[[], Sequence[UUID]]
     agent_alias: Callable[[UUID], int | None]
     peer: HostSchedulesPeer | None = None
-    import_failures: ImportFailures = _no_import_failures
     undelivered: Undelivered = _nothing_undelivered
     _agent_cache: dict[UUID, tuple[_AgentCacheKey, tuple[HostScheduleEntry, ...]]] = field(
         default_factory=dict, repr=False, compare=False
@@ -132,7 +126,6 @@ class HostSchedulesService:
             agents=self.agents,
             agent_alias=self.agent_alias,
             peer=peer,
-            import_failures=self.import_failures,
             undelivered=self.undelivered,
             _agent_cache=self._agent_cache,
             _cache_lock=self._cache_lock,
@@ -258,17 +251,13 @@ class HostSchedulesService:
         local = _Local()
         try:
             local.entries.extend(self._entries(None, None))
-            failures = tuple(self.import_failures())
             waiting = tuple(self.undelivered(None))
         except (SQLiteError, OSError, NotCurrentHostError) as exc:
             _log.warning("Node schedules are unreadable: %s", exc)
             local.issues.append(self._issue(None, f"node schedules are unreadable: {exc}"))
-            failures, waiting = (), ()
+            waiting = ()
         if waiting:
             local.issues.append(self._issue(None, self._undelivered_reason(None, waiting)))
-        for agent, error in failures:
-            reason = f"legacy schedules not imported: {error}; repair agent.db and restart the host"
-            local.issues.append(self._issue(agent, reason))
         self._read_local_agent_entries(local)
         self._read_agent_outboxes(local)
         return local

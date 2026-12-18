@@ -9,7 +9,6 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 _MAX_BYTES = 2 << 20
@@ -20,6 +19,8 @@ _CURSOR = re.compile(
 )
 _UTC_TEXT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)")
 
+# `generation` is the retired placement generation: every row holds 0 and no read names it. It is
+# in the key, so dropping it needs a table rebuild, which the contract release does.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_prior_chat_messages (
     agent TEXT NOT NULL,
@@ -34,7 +35,7 @@ CREATE TABLE IF NOT EXISTS host_prior_chat_messages (
 ) STRICT, WITHOUT ROWID
 """
 
-_SCOPE = "FROM host_prior_chat_messages WHERE agent = ? AND generation = ?"
+_SCOPE = "FROM host_prior_chat_messages WHERE agent = ?"
 _PROJECTION = ("position", "id", "role", "content", "created_at")
 
 
@@ -109,16 +110,15 @@ def _read_timestamp(value: object) -> datetime:
 
 
 def install_prior_chat_schema(conn: Connection) -> None:
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
 
 
-def _verify_bounds(conn: Connection, scope: tuple[str, int]) -> None:
+def _verify_bounds(conn: Connection, scope: tuple[str]) -> None:
     summary = object_of(
         conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(content_size), 0) FROM ("
             "SELECT length(CAST(content AS BLOB)) AS content_size "
-            "FROM host_prior_chat_messages WHERE agent = ? AND generation = ? LIMIT ?)",
+            "FROM host_prior_chat_messages WHERE agent = ? LIMIT ?)",
             (*scope, _MAX_MESSAGES + 1),
         ).fetchone
     )
@@ -165,10 +165,10 @@ def _has_prior_table(conn: Connection) -> bool:
     )
 
 
-def read_latest_prior_reply(conn: Connection, agent: UUID, generation: int) -> str | None:
+def read_latest_prior_reply(conn: Connection, agent: UUID) -> str | None:
     if not _has_prior_table(conn):
         return None
-    scope = (str(agent), generation)
+    scope = (str(agent),)
     rows = _ROWS.validate_python(
         conn.execute(
             "SELECT position, id, role, content, created_at "
@@ -185,9 +185,7 @@ def read_latest_prior_reply(conn: Connection, agent: UUID, generation: int) -> s
     return _verified_messages(rows, first_position=rows[0][0])[0]["content"]
 
 
-def read_prior_chat_reply(
-    conn: Connection, agent: UUID, generation: int, message_id: str
-) -> str | None:
+def read_prior_chat_reply(conn: Connection, agent: UUID, message_id: str) -> str | None:
     if not _has_prior_table(conn):
         return None
     row = object_of(
@@ -195,7 +193,7 @@ def read_prior_chat_reply(
             "SELECT content, created_at "
             + _SCOPE
             + " AND id=? AND role='assistant' AND length(CAST(content AS BLOB)) BETWEEN 1 AND ?",
-            (str(agent), generation, message_id, _MAX_BYTES),
+            (str(agent), message_id, _MAX_BYTES),
         ).fetchone
     )
     match row:
@@ -207,14 +205,14 @@ def read_prior_chat_reply(
 
 
 def read_prior_chat_role(
-    conn: Connection, agent: UUID, generation: int, message_id: str
+    conn: Connection, agent: UUID, message_id: str
 ) -> Literal["user", "assistant"] | None:
     if not _has_prior_table(conn):
         return None
     row = object_of(
         conn.execute(
             "SELECT role, created_at, length(CAST(content AS BLOB)) " + _SCOPE + " AND id=?",
-            (str(agent), generation, message_id),
+            (str(agent), message_id),
         ).fetchone
     )
     match row:
@@ -227,10 +225,10 @@ def read_prior_chat_role(
             return None
 
 
-def read_prior_chat(conn: Connection, agent: UUID, generation: int) -> list[dict[str, str]]:
+def read_prior_chat(conn: Connection, agent: UUID) -> list[dict[str, str]]:
     if not _has_prior_table(conn):
         return []
-    scope = (str(agent), generation)
+    scope = (str(agent),)
     _verify_bounds(conn, scope)
     rows = _ROWS.validate_python(
         conn.execute(
@@ -241,7 +239,7 @@ def read_prior_chat(conn: Connection, agent: UUID, generation: int) -> list[dict
     return _verified_messages(rows)
 
 
-def _read_tail(conn: Connection, scope: tuple[str, int]) -> _AnchorRow | None:
+def _read_tail(conn: Connection, scope: tuple[str]) -> _AnchorRow | None:
     if not _has_prior_table(conn):
         return None
     return _ANCHOR.validate_python(
@@ -253,7 +251,7 @@ def _read_tail(conn: Connection, scope: tuple[str, int]) -> _AnchorRow | None:
 
 
 def _before_edge(
-    conn: Connection, scope: tuple[str, int], scope_sha256: str, tail: _AnchorRow, cursor: _Cursor
+    conn: Connection, scope: tuple[str], scope_sha256: str, tail: _AnchorRow, cursor: _Cursor
 ) -> _AnchorRow:
     if cursor.scope_sha256 != scope_sha256 or cursor.tail != tail[:2]:
         raise PriorChatCursorStaleError("Prior message cursor no longer matches the import")
@@ -269,7 +267,7 @@ def _before_edge(
     return edge
 
 
-def _bounded_floor(conn: Connection, scope: tuple[str, int], ceiling: int) -> int:
+def _bounded_floor(conn: Connection, scope: tuple[str], ceiling: int) -> int:
     candidates = _WINDOW.validate_python(
         conn.execute(
             "SELECT position, length(CAST(content AS BLOB)) "
@@ -293,18 +291,16 @@ def _bounded_floor(conn: Connection, scope: tuple[str, int], ceiling: int) -> in
     return floor
 
 
-def read_prior_chat_page(
-    conn: Connection, agent: UUID, generation: int, before: str
-) -> PriorChatPage:
+def read_prior_chat_page(conn: Connection, agent: UUID, before: str) -> PriorChatPage:
     cursor = None if before == "latest" else _Cursor.parse(before)
-    scope = (str(agent), generation)
+    scope = (str(agent),)
     tail = _read_tail(conn, scope)
     if tail is None:
         if cursor is not None:
             raise PriorChatCursorStaleError("Prior message cursor has no matching import")
         return PriorChatPage(prior_messages=[], next_before_prior_id=None)
 
-    scope_sha256 = sha256(f"{agent}:{generation}".encode()).hexdigest()
+    scope_sha256 = sha256(str(agent).encode()).hexdigest()
     edge = None if cursor is None else _before_edge(conn, scope, scope_sha256, tail, cursor)
     ceiling = tail[0] if edge is None else edge[0] - 1
     floor = _bounded_floor(conn, scope, ceiling)

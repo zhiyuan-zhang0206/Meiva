@@ -6,7 +6,6 @@
           "cancel_requested": false,
           "cli_turns": [
             {
-              "generation": 0,
               "publication_id": 6,
               "publication_id_decimal": "6",
               "reply": "answer after three",
@@ -24,7 +23,6 @@
           "ended_at": "2026-12-13T00:00:00+00:00",
           "failure_detail": null,
           "failure_reason": null,
-          "generation": 0,
           "inbox_id": 3,
           "inbox_id_decimal": "3",
           "input": "three",
@@ -52,7 +50,6 @@
           "ended_at": "2026-12-13T00:00:00+00:00",
           "failure_detail": null,
           "failure_reason": null,
-          "generation": 0,
           "inbox_id": 2,
           "inbox_id_decimal": "2",
           "input": "two",
@@ -85,7 +82,6 @@
           "cancel_requested": false,
           "cli_turns": [
             {
-              "generation": 0,
               "publication_id": 3,
               "publication_id_decimal": "3",
               "reply": "answer after one",
@@ -103,7 +99,6 @@
           "ended_at": "2026-12-13T00:00:00+00:00",
           "failure_detail": null,
           "failure_reason": null,
-          "generation": 0,
           "inbox_id": 1,
           "inbox_id_decimal": "1",
           "input": "one",
@@ -129,7 +124,6 @@
       ],
       "leading_cli_turns": [
         {
-          "generation": 0,
           "publication_id": 1,
           "publication_id_decimal": "1",
           "reply": "answer before any input",

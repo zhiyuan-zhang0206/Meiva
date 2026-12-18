@@ -19,7 +19,7 @@ from base.agents.upload_delivery.host_attachments import (
     AttachmentId,
 )
 from base.api_contracts.ask import AnswerQuestions
-from base.api_contracts.runtime_event import MAX_SEQ, ConfirmedSeq
+from base.api_contracts.runtime_event import ConfirmedSeq
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAlias
@@ -32,7 +32,6 @@ from .status import live_node_status_router
 from .web_proxy import install_web_proxy
 
 type CallHost = Callable[[str, dict[str, object]], Awaitable[Response]]
-type RequestedGeneration = Annotated[int | None, Query(ge=0, le=MAX_SEQ)]
 # An agent by UUID or by its number: the host resolves the number (`interactions/operator_routing/agent_ref.py`).
 type AgentRef = UUID7 | LegacyAgentAlias
 # The Agent being opened, by alias or UUID: listed even when it is a hidden worker.
@@ -56,9 +55,7 @@ type InvokeAction = Literal[
     "commands",
     "label",
 ]
-type _InvokeFn = Callable[
-    [InvokeAction, AgentRef, int | None, dict[str, object]], Awaitable[Response]
-]
+type _InvokeFn = Callable[[InvokeAction, AgentRef, dict[str, object]], Awaitable[Response]]
 _FILE_VALUES = TypeAdapter(dict[str, JsonValue])
 
 
@@ -99,13 +96,6 @@ class LabelSubmission(BaseModel):
 
     # The operator's label for the Agent; the empty text clears it. The Agent's host validates it.
     label: str
-
-
-class CancelSubmission(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    # An open Chat view's pin; an operator who names only the turn leaves it to the host.
-    generation: Annotated[int, Field(ge=0, le=MAX_SEQ)] | None = None
 
 
 def read_gateway_token(home: Path, file: Path) -> str:
@@ -149,55 +139,34 @@ def _unwrap_commands_response(response: Response) -> Response:
     return response
 
 
-def _cancel_values(
-    inbox_id: ConfirmedSeq, submission: CancelSubmission, generation: int | None
-) -> dict[str, object]:
-    pinned = submission.generation
-    if generation is not None and pinned is not None and generation != pinned:
-        raise HTTPException(409, "Operator cancellation scope changed")
-    values: dict[str, object] = {"inbox_id": inbox_id}
-    return values if pinned is None else {**values, "generation": pinned}
-
-
 def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) -> None:
     @router.get("/{agent}/questions")
-    async def questions(agent: AgentRef, generation: RequestedGeneration = None) -> Response:
-        return await invoke("questions", agent, generation, {})
+    async def questions(agent: AgentRef) -> Response:
+        return await invoke("questions", agent, {})
 
     @router.get("/{agent}/steps")
-    async def steps(agent: AgentRef, generation: RequestedGeneration = None) -> Response:
-        return await invoke("steps", agent, generation, {})
+    async def steps(agent: AgentRef) -> Response:
+        return await invoke("steps", agent, {})
 
     @router.get("/{agent}/commands")
-    async def commands(agent: AgentRef, generation: RequestedGeneration = None) -> Response:
-        return _unwrap_commands_response(await invoke("commands", agent, generation, {}))
+    async def commands(agent: AgentRef) -> Response:
+        return _unwrap_commands_response(await invoke("commands", agent, {}))
 
     @router.post("/{agent}/questions/answers")
-    async def answer_questions(
-        agent: AgentRef,
-        submission: QuestionSubmission,
-        generation: RequestedGeneration = None,
-    ) -> Response:
-        return await invoke(
-            "answer_questions", agent, generation, submission.model_dump(mode="json")
-        )
+    async def answer_questions(agent: AgentRef, submission: QuestionSubmission) -> Response:
+        return await invoke("answer_questions", agent, submission.model_dump(mode="json"))
 
 
 def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
     router = APIRouter(prefix="/api/agents", dependencies=[Depends(sessions.authenticate)])
 
-    async def invoke(
-        action: InvokeAction,
-        agent: AgentRef,
-        generation: int | None,
-        values: dict[str, object],
-    ) -> Response:
+    # meiva:note
+    # Every per-Agent call is an operator call scoped to the Agent's host: the host that serves
+    # this gateway authorizes it there, or relays it to the host that does.
+    async def invoke(action: InvokeAction, agent: AgentRef, values: dict[str, object]) -> Response:
         payload = {**values, "agent": str(agent)}
-        if generation is None:
-            return await call_host("inbox" if action == "send" else action, payload)
         return await call_host(
-            "operator-scoped",
-            {"action": action, "agent": str(agent), "generation": generation, "values": payload},
+            "operator-scoped", {"action": action, "agent": str(agent), "values": payload}
         )
 
     @router.get("")
@@ -211,7 +180,6 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
         limit: int | None = None,
         before_id: int | None = None,
         order: Literal["asc", "desc"] | None = None,
-        generation: RequestedGeneration = None,
         before_prior_id: Annotated[str | None, Query(max_length=256)] = None,
     ) -> Response:
         payload: dict[str, object] = {}
@@ -225,38 +193,25 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
             payload["limit"] = limit
         if before_prior_id is not None:
             payload["before_prior_id"] = before_prior_id
-        if generation is not None:
-            payload["scope_generation"] = generation
-        return await invoke("timeline", agent, generation, payload)
+        return await invoke("timeline", agent, payload)
 
     @router.get("/{agent}/activity")
     async def activity(
         agent: AgentRef,
         hours: Annotated[StatsWindowHours | None, Query()] = None,
-        generation: RequestedGeneration = None,
     ) -> Response:
-        return await invoke(
-            "activity", agent, generation, {} if hours is None else {"hours": int(hours)}
-        )
+        return await invoke("activity", agent, {} if hours is None else {"hours": int(hours)})
 
     @router.get("/{agent}/stream")
-    async def live_stream(
-        request: Request,
-        agent: AgentRef,
-        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
-    ) -> Response:
-        return await stream_live_chat(request, call_host, agent, generation, sessions.authorized)
+    async def live_stream(request: Request, agent: AgentRef) -> Response:
+        return await stream_live_chat(request, call_host, agent, sessions.authorized)
 
     @router.get("/{agent}/workspace/{kind}")
     async def workspace_document(
-        request: Request,
         agent: AgentRef,
         kind: WorkspaceDocumentKind,
-        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
     ) -> Response:
-        if request.query_params.multi_items() != [("generation", str(generation))]:
-            raise HTTPException(400, "Workspace document takes only a placement generation")
-        reply = await invoke("workspace_document", agent, generation, {"kind": kind})
+        reply = await invoke("workspace_document", agent, {"kind": kind})
         if reply.status_code == 404:
             raise HTTPException(
                 403, "Workspace document read is not granted", headers={"Cache-Control": "no-store"}
@@ -269,7 +224,6 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
     async def workspace_files(
         agent: AgentRef,
         mode: Literal["list", "content", "raw"],
-        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
         path: Annotated[str, Query(max_length=2048)] = "",
         offset: Annotated[int, Query(ge=0, le=50 << 20)] = 0,
         version: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
@@ -284,7 +238,6 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
             invoke(
                 "workspace_files",
                 agent,
-                generation,
                 {
                     "mode": mode,
                     "path": path,
@@ -301,12 +254,10 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
         agent: AgentRef,
         attachment: AttachmentId,
         chunk: AttachmentChunk,
-        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
     ) -> Response:
         return await invoke(
             "attachment",
             agent,
-            generation,
             {
                 **chunk.model_dump(mode="json"),
                 "id": str(attachment),
@@ -318,25 +269,17 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
     async def read_attachment(
         agent: AgentRef,
         attachment: AttachmentId,
-        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
         offset: Annotated[int, Query(ge=0, le=50 << 20)] = 0,
     ) -> Response:
         return await invoke(
             "attachment",
             agent,
-            generation,
             {"id": str(attachment), "mode": "read", "offset": offset},
         )
 
     @router.post("/{agent}/attachments/{attachment}/discard")
-    async def discard_attachment(
-        agent: AgentRef,
-        attachment: AttachmentId,
-        generation: Annotated[int, Query(ge=0, le=MAX_SEQ)],
-    ) -> Response:
-        return await invoke(
-            "attachment", agent, generation, {"id": str(attachment), "mode": "discard"}
-        )
+    async def discard_attachment(agent: AgentRef, attachment: AttachmentId) -> Response:
+        return await invoke("attachment", agent, {"id": str(attachment), "mode": "discard"})
 
     @router.get("/{agent}/history")
     async def history(
@@ -352,31 +295,19 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
         return await call_host("history", payload)
 
     @router.post("/{agent}/turns/{inbox_id}/cancel")
-    async def cancel(
-        agent: AgentRef,
-        inbox_id: ConfirmedSeq,
-        submission: CancelSubmission,
-        generation: RequestedGeneration = None,
-    ) -> Response:
-        return await invoke(
-            "cancel", agent, generation, _cancel_values(inbox_id, submission, generation)
-        )
+    async def cancel(agent: AgentRef, inbox_id: ConfirmedSeq) -> Response:
+        return await invoke("cancel", agent, {"inbox_id": inbox_id})
 
     @router.post("/{agent}/label")
     async def label(agent: AgentRef, submission: LabelSubmission) -> Response:
-        return await invoke("label", agent, None, submission.model_dump(mode="json"))
+        return await invoke("label", agent, submission.model_dump(mode="json"))
 
     @router.post("/{agent}/inbox", name="agent_inbox")
-    async def inbox(
-        agent: AgentRef, submission: InboxSubmission, generation: RequestedGeneration = None
-    ) -> Response:
+    async def inbox(agent: AgentRef, submission: InboxSubmission) -> Response:
         if submission.attachment_ids:
-            if generation is None:
-                raise HTTPException(422, "Chat attachments require a current placement generation")
             return await invoke(
                 "attachment",
                 agent,
-                generation,
                 {
                     **submission.model_dump(mode="json", exclude_none=True),
                     "mode": "send",
@@ -385,7 +316,6 @@ def _agent_routes(sessions: NodeSessions, call_host: CallHost) -> APIRouter:
         return await invoke(
             "send",
             agent,
-            generation,
             submission.model_dump(mode="json", exclude={"attachment_ids"}, exclude_none=True),
         )
 

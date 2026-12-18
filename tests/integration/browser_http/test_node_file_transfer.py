@@ -78,7 +78,7 @@ async def _upload(
             "offset": offset,
             "data": base64.b64encode(data[offset:end]).decode(),
         }
-        path = f"{_AGENT}/attachments/{file_id}/parts?generation=0"
+        path = f"{_AGENT}/attachments/{file_id}/parts"
         reply = await client.post(path, json=payload)
         assert reply.status_code == 200, reply.text
         assert _Staged.model_validate_json(reply.content).received == end
@@ -93,27 +93,24 @@ async def _exercise_workspace(client: httpx.AsyncClient, directory: Path) -> Non
     (directory / "external.md").symlink_to(directory.parent / "outside.md")
     _ = (directory.parent / "outside.md").write_text("outside workspace")
     route = f"{_AGENT}/files"
-    docs = await get_when(client, f"{route}/list?generation=0", lambda r: r.status_code == 200)
+    docs = await get_when(client, f"{route}/list", lambda r: r.status_code == 200)
     assert [
         entry.name for entry in WorkspaceDirListing.model_validate_json(docs.content).entries
     ] == ["artifact.md"]
-    report = await client.get(
-        f"{route}/content", params={"generation": 0, "path": str(directory / "artifact.md")}
-    )
+    report = await client.get(f"{route}/content", params={"path": str(directory / "artifact.md")})
     inspected = WorkspaceFileResponse.model_validate_json(report.content)
     assert inspected.content == "# Agent report" and inspected.path == "artifact.md"
     for forbidden in ("../outside.md", ".internal", "external.md"):
-        refused = await client.get(f"{route}/content", params={"generation": 0, "path": forbidden})
+        refused = await client.get(f"{route}/content", params={"path": forbidden})
         assert refused.status_code == 403
         assert refused.json()["code"] == "file_outside_scope"
     data = b"report content\0" * 230_000
     _ = (directory / "download.bin").write_bytes(data)
     path = f"{route}/raw"
-    first = await client.get(path, params={"generation": 0, "path": "download.bin"})
+    first = await client.get(path, params={"path": "download.bin"})
     page = WorkspaceFileChunk.model_validate_json(first.content)
     assert page.next_offset == 3 << 20
     after = {
-        "generation": 0,
         "path": "download.bin",
         "offset": page.next_offset,
         "version": page.version,
@@ -139,7 +136,7 @@ async def _exercise_message(
         "attachment_ids": [str(_FILE)],
         **({"quote": quote.model_dump(mode="json")} if quote is not None else {}),
     }
-    path = f"{_AGENT}/inbox?generation=0"
+    path = f"{_AGENT}/inbox"
     if quote is not None:
         wrong_agent = quote.model_copy(
             update={"source_item_id": f"host-prior:{OTHER_AGENT}:{_PRIOR}"}
@@ -165,15 +162,13 @@ async def _exercise_message(
 
 
 async def _exercise_download(client: httpx.AsyncClient) -> None:
-    download = await client.get(f"{_BLOB}?generation=0")
+    download = await client.get(f"{_BLOB}")
     assert base64.b64decode(_Blob.model_validate_json(download.content).data) == _CONTENT
-    other = await client.get(f"/api/agents/{OTHER_AGENT}/attachments/{_FILE}?generation=0")
+    other = await client.get(f"/api/agents/{OTHER_AGENT}/attachments/{_FILE}")
     assert other.status_code == 404
-    wrong_generation = await client.get(f"{_BLOB}?generation=1")
-    assert wrong_generation.status_code == 409
-    discard = await client.post(f"{_BLOB}/discard?generation=0")
+    discard = await client.post(f"{_BLOB}/discard")
     assert discard.status_code == 200
-    assert (await client.get(f"{_BLOB}?generation=0")).status_code == 200
+    assert (await client.get(f"{_BLOB}")).status_code == 200
 
 
 def _has_completed_turn(response: httpx.Response) -> bool:
@@ -189,7 +184,7 @@ class _Rejection(BaseModel):
 
 
 async def _check_agent_reply(client: httpx.AsyncClient, quote: HostChatQuote | None) -> None:
-    timeline = f"{_AGENT}/timeline?generation=0&order=desc"
+    timeline = f"{_AGENT}/timeline?order=desc"
     done = await get_when(
         client,
         timeline,
@@ -204,7 +199,6 @@ async def _check_agent_reply(client: httpx.AsyncClient, quote: HostChatQuote | N
     response = await client.get(
         f"{_AGENT}/files/content",
         params={
-            "generation": 0,
             "path": "sent-report.md",
         },
     )
@@ -222,8 +216,8 @@ async def _exercise_image_and_resume(
     png = (target / "workspace" / "sent-image.png").read_bytes()
     await _upload(client, file_id=file_id, name="shot.png", data=png)
     await _upload(client, file_id=fake_id, name="not-an-image.png", data=b"File reference only")
-    href = f"{_AGENT}/inbox?generation=0"
-    timeline = f"{_AGENT}/timeline?generation=0&order=desc"
+    href = f"{_AGENT}/inbox"
+    timeline = f"{_AGENT}/timeline?order=desc"
     for key, prompt, ids in (
         ("with-image", "Look at the screenshot.", [str(file_id), str(fake_id)]),
         ("after-image", "Continue the conversation.", []),

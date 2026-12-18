@@ -252,7 +252,7 @@ function HomeContent({
   const contentColumnMaxWidth = isNarrow ? undefined : CONTENT_COLUMN_MAX_WIDTH_CSS;
 
   const resumed = continuation?.address === selectedAddress ? continuation : undefined;
-  const threadKey = resumed ? `node:${resumed.agent}:${resumed.generation}` : undefined;
+  const threadKey = resumed ? `node:${resumed.agent}` : undefined;
   const scrollMemoryKey = threadKey === undefined ? undefined : `${bfcacheId}:agent:${threadKey}`;
   const reloadRestore = useMemo<ReloadRestoreConfig>(
     () => ({ state: "enabled", session: browser.session, now: wallNow }),
@@ -377,7 +377,7 @@ function HomeContent({
               style={{ marginBottom: bottomOverlayHeight }}
             >
               <AgentStepsCard
-                key={`steps:${resumed.agent}:${resumed.generation}`}
+                key={`steps:${resumed.agent}`}
                 snapshot={resumed.steps}
                 maxWidthCss={contentColumnMaxWidth}
               />
@@ -403,8 +403,8 @@ function HomeContent({
                 {resumed?.status}
                 {resumed?.answerQuestions && resumed.replaceQuestions && resumed.refreshQuestions && (
                   <QuestionPanel
-                    key={`${resumed.agent}:${resumed.generation}`}
-                    agentId={`${resumed.agent}:${resumed.generation}`}
+                    key={resumed.agent}
+                    agentId={resumed.agent}
                     questions={resumed.pendingQuestions ?? []} failed={resumed.questionsFailed === true}
                     maxWidthCss={contentColumnMaxWidth} answer={resumed.answerQuestions}
                     onSettled={resumed.refreshQuestions} onChanged={resumed.replaceQuestions}
@@ -412,7 +412,7 @@ function HomeContent({
                   />
                 )}
                 <Composer
-                  key={resumed ? `${resumed.agent}:${resumed.generation}` : undefined}
+                  key={resumed?.agent}
                   draftAddress={resumed?.agent}
                   diagnostics={diagnostics}
                   quoteAddress={resumed?.agent}

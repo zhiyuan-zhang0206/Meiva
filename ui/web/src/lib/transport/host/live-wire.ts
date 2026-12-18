@@ -12,7 +12,6 @@ import { positiveInt64, record } from "./wire-values";
 export interface LiveChatAgent extends LiveConversationLink {
   readonly node: string;
   readonly harness: string;
-  readonly generation: number;
   readonly alias: string | null;
   readonly capabilities: LiveChatCapabilities & { readonly submit: boolean; readonly stop: boolean; readonly attachments?: true; readonly workspace_files?: true; readonly activity?: true };
 }
@@ -156,7 +155,7 @@ type LiveRosterRow = Omit<LiveChatAgent, "subagents"> & {
 };
 
 function agent(value: unknown): value is LiveRosterRow {
-  return record(value) && isAgentUuid(value.agent) && integer(value.generation, 0) &&
+  return record(value) && isAgentUuid(value.agent) &&
     typeof value.node === "string" && value.node.length > 0 &&
     typeof value.harness === "string" && value.harness.length > 0 &&
     (value.alias === null || positiveInt64(value.alias)) &&
@@ -335,9 +334,7 @@ export function readEarlierChatTimeline(
 
 export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operationKey: string) {
   if (!record(value) || value.agent !== agent.agent || value.operation_key !== operationKey ||
-      !integer(value.generation, 0) || value.generation > agent.generation ||
-      !integer(value.inbox_id, 1) || typeof value.inserted !== "boolean" ||
-      (value.inserted && value.generation !== agent.generation)) {
+      !integer(value.inbox_id, 1) || typeof value.inserted !== "boolean") {
     throw new Error("Invalid live Chat delivery receipt.");
   }
   let attachments: ChatAttachment[] | undefined;
@@ -353,7 +350,7 @@ export function checkLiveSubmission(value: unknown, agent: LiveChatAgent, operat
 
 export function readLiveCancellation(value: unknown, agent: LiveChatAgent, inbox: string) {
   if (!record(value) || value.agent !== agent.agent || value.inbox_id_decimal !== inbox ||
-      value.generation !== agent.generation || !status(value.status) || value.status === "received" ||
+      !status(value.status) || value.status === "received" ||
       typeof value.cancel_requested !== "boolean") {
     throw new Error("Invalid live Chat cancellation receipt.");
   }

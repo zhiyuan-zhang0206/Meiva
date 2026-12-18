@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
@@ -29,7 +29,6 @@ from base.agents.to_user.delivery.read_state import (
     initialize_read_state,
 )
 from base.agents.to_user.delivery.sqlite_store import ensure_publication_schema
-from base.cluster.authority.generation import PLACEMENT_GENERATION
 from base.cluster.authority.hosting import Hosting, preflight_host, read_hosting
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -37,11 +36,6 @@ from base.cluster.authority.peer_contract.placement import PlacementLink
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.trust import ClusterTrust, MembershipDocument
 from base.daemon.health import RouteHandler
-from base.db.sqlite.agent_migration import (
-    ensure_agent_db_migrated,
-    migrate_agent_db,
-    migrate_host_db_legacy_owner_schema,
-)
 from base.db.sqlite.write import backup_to, read_transaction, write_transaction
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
@@ -56,8 +50,6 @@ class HostRoute:
 
     agent: UUID
     host_node: str
-    # The legacy placement generation peers still exchange; always `PLACEMENT_GENERATION`.
-    generation: int = PLACEMENT_GENERATION
 
 
 # meiva:note
@@ -89,41 +81,6 @@ class HostLocalNode:
     darwin: bool
     timeout_s: float
     commit_gate: AbstractContextManager[object]
-    _migrated_dbs: dict[Path, tuple[int, int]] = field(
-        default_factory=dict, init=False, repr=False, compare=False
-    )
-    _migrated_lock: Lock = field(default_factory=Lock, init=False, repr=False, compare=False)
-
-    def ensure_agent_migrated(self, database: Path) -> None:
-        try:
-            st = database.stat()
-        except FileNotFoundError:
-            return
-        identity = (st.st_dev, st.st_ino)
-        with self._migrated_lock:
-            if self._migrated_dbs.get(database) == identity:
-                return
-        _ = ensure_agent_db_migrated(database, darwin=self.darwin, timeout_s=self.timeout_s)
-        with self._migrated_lock:
-            self._migrated_dbs[database] = identity
-
-    def is_agent_migrated(self, database: Path) -> bool:
-        try:
-            st = database.stat()
-        except FileNotFoundError:
-            return False
-        identity = (st.st_dev, st.st_ino)
-        with self._migrated_lock:
-            return self._migrated_dbs.get(database) == identity
-
-    def record_agent_migrated(self, database: Path) -> None:
-        try:
-            st = database.stat()
-        except FileNotFoundError:
-            return
-        identity = (st.st_dev, st.st_ino)
-        with self._migrated_lock:
-            self._migrated_dbs[database] = identity
 
 
 type _FileStamp = tuple[int, int, int]
@@ -177,12 +134,6 @@ class HostLocalWrites:
     node: HostLocalNode
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: HostWake
-
-    def ensure_agent_migrated(self, database: Path) -> None:
-        self.node.ensure_agent_migrated(database)
-
-    def _record_agent_migrated(self, database: Path) -> None:
-        self.node.record_agent_migrated(database)
 
     def append_membership(self, document: MembershipDocument) -> None:
         with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
@@ -334,17 +285,12 @@ class HostLocalWrites:
             trust, hosting = self._read_trust_and_hosting(agent)
             if not database.is_file():
                 raise NotHomeError(agent, None if hosting is None else hosting.host_node)
-            if not write:
-                self.ensure_agent_migrated(database)
             transaction = (
                 self._transaction(database)
                 if write
                 else read_transaction(database, timeout_s=self.node.timeout_s)
             )
             with transaction as conn:
-                if write and not self.node.is_agent_migrated(database):
-                    _ = migrate_agent_db(conn)
-                    self._record_agent_migrated(database)
                 state = hosted_authority(self._authority(agent).read(conn), hosting)
                 self._require_local_head(state)
                 if authorize is not None:
@@ -372,7 +318,6 @@ class HostLocalWrites:
             host_node = None if hosting is None else hosting.host_node
             if not database.is_file() or host_node != self.node.local_node:
                 raise NotHomeError(agent, host_node)
-            self.ensure_agent_migrated(database)
             with read_transaction(database, timeout_s=self.node.timeout_s) as conn:
                 _, chain = self._authority(agent).read_placement_evidence(conn)
                 if not chain:
@@ -385,15 +330,13 @@ class HostLocalWrites:
         state = self.authority(conn, target)
         self._require_local_head(state)
         facts = HostFacts(target, state.status, self.admit_inbound(request.principal, target))
-        generation = require_inbound_authority(request, facts=facts)
+        require_inbound_authority(request, facts=facts)
         receipt = sqlite_store.read_receipt(conn, target, request.principal, request.operation_key)
-        decision = decide_inbound(receipt, request, host_generation=generation)
+        decision = decide_inbound(receipt, request)
         if not isinstance(decision, Insert):
             return DeliveryResult(decision.receipt, inserted=False)
         return DeliveryResult(
-            sqlite_store.insert_inbound(
-                conn, request, generation=generation, digest=decision.digest
-            ),
+            sqlite_store.insert_inbound(conn, request, digest=decision.digest),
             inserted=True,
         )
 
@@ -411,7 +354,6 @@ class HostLocalWrites:
             _ = self._read_trust()
             hosting = self.read_hosting((agent,)).get(agent)
             with self._transaction(self._agent_database(agent)) as conn:
-                _ = migrate_agent_db(conn)
                 yield conn, hosted_authority(self._authority(agent).read(conn), hosting)
 
     def _read_trust(self) -> ClusterTrust:
@@ -484,7 +426,6 @@ def migrate_node_db_to_host_db(
 
     with write_transaction(host_db, darwin=darwin, timeout_s=effective_timeout_s) as conn:
         _ = conn.execute(f"PRAGMA busy_timeout={busy_timeout_ms}")
-        _ = migrate_host_db_legacy_owner_schema(conn)
     host_db.chmod(0o600)
     return host_db
 
@@ -507,9 +448,6 @@ class HostLocalBoot:
             raise ValueError("host-local databases must belong to the locked daemon home")
         agents.mkdir(parents=True, exist_ok=True)
         host_database = migrate_node_db_to_host_db(state, darwin=darwin, timeout_s=self.timeout_s)
-        migrated = [path for path in sorted(agents.glob("*/agent.db")) if path.resolve() == path]
-        for agent_db in migrated:
-            _ = ensure_agent_db_migrated(agent_db, darwin=darwin, timeout_s=self.timeout_s)
         preflight_host(host_database, agents, timeout_s=self.timeout_s)
         node = HostLocalNode(
             agents,
@@ -520,8 +458,6 @@ class HostLocalBoot:
             timeout_s=self.timeout_s,
             commit_gate=Lock(),
         )
-        for agent_db in migrated:  # a later write path need not migrate them again
-            node.record_agent_migrated(agent_db)
         return HostLocalWrites(node, self.admit_inbound, self.waker)
 
     def mount(

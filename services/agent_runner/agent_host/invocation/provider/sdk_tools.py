@@ -46,7 +46,7 @@ class HostToolLaunch:
 # meiva:note
 # The `meiva.*` SDK registration of one provider process. A provider calls `follow` before it
 # writes each input and `close` once the process is gone. The first `follow` registers the process
-# for the agent and generation its tools were made for; later inputs to the same process keep that
+# for the agent its tools were made for; later inputs to the same process keep that
 # registration, so a turn the CLI starts by itself, a background sub-agent and a background shell
 # keep the SDK between and after host turns. A process
 # that replaced an earlier one (Antigravity reopens its transport) gets a fresh registration.

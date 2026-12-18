@@ -76,7 +76,7 @@ def test_signed_origin_and_handoff_chain_verifies() -> None:
     origin = _origin()
     handoff = _handoff(origin, "air")
     verified = _verified(origin, handoff)
-    assert (verified.generation, verified.host_node) == (1, "air")
+    assert (len(verified.digests), verified.host_node) == (2, "air")
 
 
 def test_birth_is_attested_by_the_hosting_runner() -> None:
@@ -392,7 +392,7 @@ def test_observing_a_handoff_relinquishes_the_old_generation() -> None:
         observe_supersession(_trust(), current=current, chain=(origin, handoff))
     )
     assert after.status is AuthorityStatus.RELINQUISHED and not after.writable
-    assert (after.placement.generation, after.placement.host_node) == (1, "air")
+    assert (len(after.placement.digests), after.placement.host_node) == (2, "air")
     assert observe_supersession(_trust(), current=after, chain=(origin,)) is None
     assert observe_supersession(_trust(), current=after, chain=(origin, handoff)) is None
 
@@ -402,7 +402,7 @@ def test_handoff_back_to_local_requires_committing_the_new_activation() -> None:
     outbound = _handoff(origin, "air")
     chain = (origin, outbound, _handoff(outbound, "mini"))
     current = _read_committed(observe_supersession(_trust(), current=_active(origin), chain=chain))
-    assert (current.placement.generation, current.placement.host_node) == (2, "mini")
+    assert (len(current.placement.digests), current.placement.host_node) == (3, "mini")
     assert current.status is AuthorityStatus.RELINQUISHED
     with pytest.raises(PeerContractError, match="stale"):
         _ = activate_authority(_trust(), local_node="mini", current=current, chain=(origin,))
@@ -411,7 +411,7 @@ def test_handoff_back_to_local_requires_committing_the_new_activation() -> None:
     assert candidate is not None and not hasattr(candidate, "writable")
     assert not current.writable
     committed = _read_committed(candidate)
-    assert committed.writable and committed.placement.generation == 2
+    assert committed.writable and len(committed.placement.digests) == 3
     assert activate_authority(_trust(), local_node="mini", current=committed, chain=chain) is None
 
 

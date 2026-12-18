@@ -48,4 +48,3 @@ class HostProcess:
     user_home: Path = field(kw_only=True)
     config_path: Path | None = None
     system_timezone: str | tzinfo | None = None
-    legacy_schedule_workspace: Path | None = None
