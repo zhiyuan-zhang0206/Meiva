@@ -12,7 +12,7 @@ from typing import Final, Protocol
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     read_config,
@@ -20,10 +20,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
 )
 from services.agent_runner.host_deploy import PeerControllerConfig
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
-from services.agent_runner.host_deploy.plist import (
-    CloudflaredPathRule,
-    validate_cloudflared_path_rule,
-)
 
 from .fleet_services import FleetServices, parse_services
 
@@ -51,7 +47,6 @@ _ALLOWED_HOST_KEYS: Final[frozenset[str]] = frozenset(
         "drain_timeout_s",
         "force",
         "backup_host_db",
-        "single_origin",
         "extra_path",
         *_REQUIRED_STR_KEYS,
     }
@@ -62,41 +57,6 @@ class Runner(Protocol):
     def __call__(
         self, argv: Sequence[str], stdin: bytes | None = None, /
     ) -> tuple[int, str, str]: ...
-
-
-_LABEL_RE = re.compile(r"[A-Za-z0-9._-]+")
-
-
-@dataclass(frozen=True, slots=True)
-class CloudflaredTarget:
-    """The public tunnel a host runs; each hostname routes to the single-origin port.
-
-    `path_rules` restricts a hostname to an ordered allowlist of path rules (everything else on that
-    hostname is a 404); a hostname without an entry sends every path to the single-origin port.
-    """
-
-    bin: str
-    tunnel: str
-    credentials_file: str
-    hostnames: tuple[str, ...]
-    # Cloudflare Access enforced by the connector itself; both or neither.
-    access_team: str | None = None
-    access_aud: tuple[str, ...] = ()
-    protocol: str | None = None
-    path_rules: tuple[tuple[str, tuple[CloudflaredPathRule, ...]], ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class SingleOriginTarget:
-    """Opt-in single-origin front door: the Agent Host browser port serves web and API alike.
-
-    The web server stays on loopback at `web_port`; `cloudflared` (when set) is the only public
-    ingress and points at `browser_port`; `retire_labels` are launchd jobs of the old split
-    routing that the `retire` phase removes once the new ingress is confirmed.
-    """
-
-    cloudflared: CloudflaredTarget | None = None
-    retire_labels: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +80,6 @@ class FleetHostTarget:
     node_name: str | None = None
     drain_timeout_s: float = 120.0
     force: bool = False
-    single_origin: SingleOriginTarget | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,109 +169,6 @@ def _require_bool(value: object, *, field: str) -> bool:
     return value
 
 
-def _str_tuple(value: object, *, field: str) -> tuple[str, ...]:
-    if not is_object_list(value):
-        raise TypeError(f"{field} must be a list")
-    return tuple(_require_non_empty_str(v, field=field) for v in value)
-
-
-def _parse_path_rules(
-    raw: object, *, prefix: str
-) -> tuple[tuple[str, tuple[CloudflaredPathRule, ...]], ...]:
-    """`{hostname: [{"path": "^...", "port": 8280}, ...]}`, order kept, each rule validated."""
-    if not is_object_dict(raw):
-        raise ValueError(f"{prefix} must be a JSON object")
-    parsed: list[tuple[str, tuple[CloudflaredPathRule, ...]]] = []
-    for hostname, rules in raw.items():
-        if not is_object_list(rules):
-            raise ValueError(f"{prefix}[{hostname!r}] must be a list")
-        host_rules: list[CloudflaredPathRule] = []
-        for index, rule in enumerate(rules):
-            where = f"{prefix}[{hostname!r}][{index}]"
-            if not is_object_dict(rule):
-                raise ValueError(f"{where} must be a JSON object")
-            if unknown := sorted(set(rule) - {"path", "port"}):
-                raise ValueError(f"Unknown keys in {where}: {', '.join(unknown)}")
-            parsed_rule = CloudflaredPathRule(
-                path=_require_non_empty_str(rule.get("path"), field=f"{where}.path"),
-                port=_require_port(rule.get("port"), field=f"{where}.port"),
-            )
-            validate_cloudflared_path_rule(hostname, parsed_rule)
-            host_rules.append(parsed_rule)
-        parsed.append((hostname, tuple(host_rules)))
-    return tuple(parsed)
-
-
-def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
-    if not is_object_dict(cf):
-        raise ValueError(f"{prefix} must be a JSON object")
-    if unknown := sorted(
-        set(cf)
-        - {
-            "bin",
-            "tunnel",
-            "credentials_file",
-            "hostnames",
-            "access_team",
-            "access_aud",
-            "protocol",
-            "path_rules",
-        }
-    ):
-        raise ValueError(f"Unknown keys in {prefix}: {', '.join(unknown)}")
-    names = cf.get("hostnames")
-    if not is_object_list(names) or not names:
-        raise ValueError(f"{prefix}.hostnames must be a non-empty list")
-    parsed = CloudflaredTarget(
-        bin=_require_non_empty_str(cf.get("bin"), field=f"{prefix}.bin"),
-        tunnel=_require_non_empty_str(cf.get("tunnel"), field=f"{prefix}.tunnel"),
-        credentials_file=_require_non_empty_str(
-            cf.get("credentials_file"), field=f"{prefix}.credentials_file"
-        ),
-        hostnames=tuple(_require_non_empty_str(n, field=f"{prefix}.hostnames") for n in names),
-        access_team=_opt_str(cf.get("access_team"), field=f"{prefix}.access_team"),
-        access_aud=_str_tuple(cf.get("access_aud", []), field=f"{prefix}.access_aud"),
-        protocol=_opt_str(cf.get("protocol"), field=f"{prefix}.protocol"),
-        path_rules=_parse_path_rules(cf.get("path_rules", {}), prefix=f"{prefix}.path_rules"),
-    )
-    if unknown_hosts := sorted({name for name, _ in parsed.path_rules} - set(parsed.hostnames)):
-        raise ValueError(f"{prefix}.path_rules names unknown hostnames: {', '.join(unknown_hosts)}")
-    if (parsed.access_team is None) != (not parsed.access_aud):
-        raise ValueError(f"{prefix} access_team and access_aud must be set together")
-    unsafe = (
-        parsed.tunnel,
-        *parsed.hostnames,
-        *parsed.access_aud,
-        *([parsed.access_team] if parsed.access_team else []),
-    )
-    if bad := [v for v in unsafe if not _LABEL_RE.fullmatch(v)]:
-        raise ValueError(f"{prefix} has unsafe values: {', '.join(bad)}")
-    return parsed
-
-
-def _parse_retire_labels(labels: object, *, prefix: str) -> tuple[str, ...]:
-    if not is_object_list(labels):
-        raise TypeError(f"{prefix} must be a list")
-    retire = tuple(_require_non_empty_str(v, field=prefix) for v in labels)
-    if bad := [v for v in retire if not _LABEL_RE.fullmatch(v)]:
-        raise ValueError(f"{prefix} has unsafe labels: {', '.join(bad)}")
-    return retire
-
-
-def _parse_single_origin(raw: object, *, prefix: str) -> SingleOriginTarget:
-    if not is_object_dict(raw):
-        raise ValueError(f"{prefix} must be a JSON object")
-    if unknown := sorted(set(raw) - {"cloudflared", "retire_labels"}):
-        raise ValueError(f"Unknown keys in {prefix}: {', '.join(unknown)}")
-    cf = raw.get("cloudflared")
-    return SingleOriginTarget(
-        cloudflared=None if cf is None else _parse_cloudflared(cf, prefix=f"{prefix}.cloudflared"),
-        retire_labels=_parse_retire_labels(
-            raw.get("retire_labels", []), prefix=f"{prefix}.retire_labels"
-        ),
-    )
-
-
 def _parse_host_target(host_key: str, raw: object) -> FleetHostTarget:
     if not is_object_dict(raw):
         raise ValueError(f"hosts[{host_key!r}] must be a JSON object")
@@ -374,11 +230,6 @@ def _parse_host_target(host_key: str, raw: object) -> FleetHostTarget:
         node_name=_opt("node_name"),
         drain_timeout_s=_timeout("drain_timeout_s", 120.0),
         force=_require_bool(raw.get("force", False), field=f"{prefix}.force"),
-        single_origin=(
-            None
-            if raw.get("single_origin") is None
-            else _parse_single_origin(raw["single_origin"], prefix=f"{prefix}.single_origin")
-        ),
     )
 
 

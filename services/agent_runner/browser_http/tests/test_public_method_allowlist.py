@@ -1,10 +1,4 @@
-"""The single-origin front door rejects every method the retired httpd routers rejected.
-
-The public tunnels used to reach the host through httpd allowlists that filtered by method as well
-as by path. cloudflared path rules reproduce the path half; this test pins the method half on the
-host itself: for each allowlisted path, every method the httpd answered with 404/405 is answered
-with 404/405 here too, by routing alone, before any handler asks the host.
-"""
+"""The browser listener rejects unsupported methods before a request reaches a handler."""
 
 import socket
 from hashlib import sha256
