@@ -31,7 +31,6 @@ from base.lm.content import message_addl_kwargs
 from base.lm.pricing import CacheTokens, CostQuote, quote, rates_at, tally_tokens
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from base.telemetry import ambient_agent_id
-from base.telemetry.delivery.reporting import report_sink_failure
 
 
 def usage_model(msg: AIMessage, requested_model: str, *, catalog: ModelCatalog) -> str:
@@ -179,7 +178,6 @@ def log_usage_from_message(
             source=options.source,
             for_agent_id=options.for_agent_id,
             attribution=options.attribution,
-            emit_billing=complete,
             requested_model=model,
             call_id=options.call_id,
             provider_request_id=provider_request_id(msg.response_metadata),
@@ -294,7 +292,6 @@ class _UsageEvent:
     priced_at: datetime | None = None
     source: str | None = None
     for_agent_id: int | None = None
-    emit_billing: bool = True
     requested_model: str | None = None
     cache_write_5m: int = 0
     cache_write_1h: int = 0
@@ -349,9 +346,7 @@ def _log_usage(
         "attribution": event.attribution or _attribution(event.for_agent_id),
     }
     vendor = vendor_of_model(event.model, catalog=event.catalog)
-    observe = partial(
-        _emit_usage_observation, event, priced, vendor, record, cache_text, reason_pct
-    )
+    observe = partial(_emit_usage_observation, event, record, cache_text, reason_pct)
     booking = _freeze_booking(event, priced, vendor, record)
     emit_observation = booking is None or _dispatch_booking(booking, submit_receipt, observe)
     if record_out is not None:
@@ -453,13 +448,10 @@ def _dispatch_booking(
 
 def _emit_usage_observation(
     event: _UsageEvent,
-    priced: CostQuote | None,
-    vendor: str | None,
     record: dict[str, object],
     cache_text: str,
     reason_pct: str,
 ) -> None:
-    _emit_usage_span(event, priced, vendor)
     usage_logger = (
         logger.bind(agent_id=event.for_agent_id) if event.for_agent_id is not None else logger
     )
@@ -475,29 +467,6 @@ def _emit_usage_observation(
         **_optional_fields(event),
         **record,
     )
-
-
-def _emit_usage_span(event: _UsageEvent, priced: CostQuote | None, vendor: str | None) -> None:
-    if vendor is not None and event.emit_billing:
-        emit_billing_event(
-            BillingSpan(
-                vendor=vendor,
-                model=event.model,
-                tok_in=event.in_total,
-                tok_out=event.out_total,
-                tok_cached=event.cache_read,
-                cache_write_5m=event.cache_write_5m,
-                cache_write_1h=event.cache_write_1h,
-                cache_write_30m=event.cache_write_30m,
-                cost_usd=priced.cost_usd if priced is not None else 0.0,
-                usage_kind=event.usage_kind,
-                unpriced=priced is None,
-                start_time_ns=(_now_ns(event.now) - int(event.latency_ms * 1_000_000))
-                if event.latency_ms is not None
-                else None,
-            ),
-            now=event.now,
-        )
 
 
 def _utc_usage_time(now: datetime) -> datetime:
@@ -564,20 +533,6 @@ def _optional_fields(event: _UsageEvent) -> dict[str, object]:
     return fields
 
 
-MEIVA_BILLING_ATTR_LINE = "meiva.billing.line"
-MEIVA_BILLING_ATTR_VENDOR = "meiva.billing.vendor"
-MEIVA_BILLING_ATTR_MODEL = "meiva.billing.model"
-MEIVA_BILLING_ATTR_TOKENS_IN = "meiva.billing.tokens_in"
-MEIVA_BILLING_ATTR_TOKENS_OUT = "meiva.billing.tokens_out"
-MEIVA_BILLING_ATTR_COST = "meiva.billing.cost"
-MEIVA_BILLING_ATTR_USAGE_KIND = "meiva.billing.usage_kind"
-MEIVA_BILLING_ATTR_TS = "meiva.billing.ts"
-MEIVA_BILLING_ATTR_CACHE_READ_TOKENS = "meiva.billing.cache_read_tokens"
-MEIVA_BILLING_ATTR_CACHE_WRITE_5M_TOKENS = "meiva.billing.cache_write_5m_tokens"
-MEIVA_BILLING_ATTR_CACHE_WRITE_1H_TOKENS = "meiva.billing.cache_write_1h_tokens"
-MEIVA_BILLING_ATTR_CACHE_WRITE_30M_TOKENS = "meiva.billing.cache_write_30m_tokens"
-MEIVA_BILLING_ATTR_UNPRICED = "meiva.billing.unpriced"
-
 _CORE_VENDOR_PREFIXES: tuple[tuple[str, str], ...] = ()
 
 
@@ -606,145 +561,3 @@ def vendor_of_model(model: str, *, catalog: ModelCatalog) -> str | None:
         if model.startswith(prefix):
             return provider.display_name.lower()
     return None
-
-
-# meiva:note
-# Convert the caller's instant to epoch nanoseconds without float64 rounding drift on the
-# sub-second part; a naive datetime is UTC by contract.
-def _now_ns(now: datetime) -> int:
-    utc = now.replace(tzinfo=UTC) if now.tzinfo is None else now.astimezone(UTC)
-    return int(utc.timestamp()) * 1_000_000_000 + utc.microsecond * 1_000
-
-
-def _utc_timestamp(now: datetime) -> str:
-    return (
-        datetime.fromtimestamp(_now_ns(now) // 1_000_000_000, UTC)
-        .isoformat()
-        .replace("+00:00", "Z")
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class BillingSpan:
-    vendor: str
-    model: str
-    tok_in: int
-    tok_out: int
-    cost_usd: float
-    usage_kind: str
-    line: str = "meiva"
-    tok_cached: int | None = None
-    cache_write_5m: int = 0
-    cache_write_1h: int = 0
-    cache_write_30m: int = 0
-    unpriced: bool = False
-    start_time_ns: int | None = None
-
-
-def emit_billing_event(span_data: BillingSpan, *, now: datetime) -> None:
-    # meiva:note
-    # End one trace-safe billing span for a completed provider call.
-    #
-    # Billing must never affect the call it observes, including while tracing is initializing or an
-    # exporter is unavailable.
-    try:
-        from base.telemetry.otlp.trace_readiness import PROCESS_RECORDING, TRACE_INIT_WAIT_S
-
-        reading = PROCESS_RECORDING.read(timeout=TRACE_INIT_WAIT_S)
-        if reading.first_timeout:
-            logger.warning(
-                "trace init not resolved within timeout — proceeding without recording",
-                event="trace",
-                action="init_resolved_timeout",
-                timeout_s=TRACE_INIT_WAIT_S,
-            )
-        if not reading.ready:
-            return
-
-        from opentelemetry import trace as otel_trace
-
-        span = otel_trace.get_tracer("meiva.billing").start_span(
-            "meiva.billing.call",
-            start_time=span_data.start_time_ns,
-        )
-        span.set_attribute(MEIVA_BILLING_ATTR_LINE, span_data.line)
-        span.set_attribute(MEIVA_BILLING_ATTR_VENDOR, span_data.vendor)
-        span.set_attribute(MEIVA_BILLING_ATTR_MODEL, span_data.model)
-        span.set_attribute(MEIVA_BILLING_ATTR_TOKENS_IN, int(span_data.tok_in))
-        span.set_attribute(MEIVA_BILLING_ATTR_TOKENS_OUT, int(span_data.tok_out))
-        span.set_attribute(MEIVA_BILLING_ATTR_COST, round(float(span_data.cost_usd), 6))
-        span.set_attribute(MEIVA_BILLING_ATTR_USAGE_KIND, span_data.usage_kind)
-        span.set_attribute(MEIVA_BILLING_ATTR_TS, _utc_timestamp(now))
-        if span_data.tok_cached is not None:
-            span.set_attribute(MEIVA_BILLING_ATTR_CACHE_READ_TOKENS, int(span_data.tok_cached))
-        if span_data.cache_write_5m:
-            span.set_attribute(MEIVA_BILLING_ATTR_CACHE_WRITE_5M_TOKENS, span_data.cache_write_5m)
-        if span_data.cache_write_1h:
-            span.set_attribute(MEIVA_BILLING_ATTR_CACHE_WRITE_1H_TOKENS, span_data.cache_write_1h)
-        if span_data.cache_write_30m:
-            span.set_attribute(MEIVA_BILLING_ATTR_CACHE_WRITE_30M_TOKENS, span_data.cache_write_30m)
-        if span_data.unpriced:
-            span.set_attribute(MEIVA_BILLING_ATTR_UNPRICED, span_data.unpriced)
-        span.end()
-    except Exception as exc:
-        report_sink_failure("billing span emission (the span is dropped)", exc)
-
-
-def emit_billing_from_message(
-    msg: AIMessage,
-    *,
-    model: str,
-    usage_kind: str,
-    start_time_ns: int | None = None,
-    catalog: ModelCatalog,
-    now: datetime,
-) -> None:
-    # meiva:note
-    # Price a LangChain message and emit its billing span when usage is known.
-    try:
-        usage_metadata = msg.usage_metadata
-        if not usage_metadata:
-            return
-        tok_in, tok_out, tok_cached = tally_tokens([msg])
-        if tok_in is None or tok_out is None or tok_cached is None:
-            return
-        tok_cached = _metered_cache_read(usage_metadata, tok_cached)
-        model = usage_model(msg, model, catalog=catalog)
-        resolved_vendor = vendor_of_model(model, catalog=catalog)
-        if resolved_vendor is None:
-            return
-        write_5m, write_1h, write_30m = cache_write_tokens(
-            usage_metadata.get("input_token_details") or {},
-            default_ttl=_default_cache_write_ttl(model, catalog=catalog),
-        )
-        priced = quote(
-            model,
-            tok_in,
-            tok_out,
-            CacheTokens(
-                read=0 if tok_cached is None else tok_cached,
-                write_5m=write_5m,
-                write_1h=write_1h,
-                write_30m=write_30m,
-            ),
-            prices=catalog.prices,
-        )
-        emit_billing_event(
-            BillingSpan(
-                vendor=resolved_vendor,
-                model=model,
-                tok_in=tok_in,
-                tok_out=tok_out,
-                tok_cached=tok_cached,
-                cache_write_5m=write_5m,
-                cache_write_1h=write_1h,
-                cache_write_30m=write_30m,
-                cost_usd=priced.cost_usd if priced is not None else 0.0,
-                usage_kind=usage_kind,
-                unpriced=priced is None,
-                start_time_ns=start_time_ns,
-            ),
-            now=now,
-        )
-    except Exception as exc:
-        report_sink_failure("pricing a provider message for billing (its span is dropped)", exc)

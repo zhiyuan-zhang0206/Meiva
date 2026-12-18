@@ -3,16 +3,12 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Never
+from typing import Never
 
 from base.host.boundary.untyped import object_of
 from base.log import guard_default_logging, logger
 
 __all__ = ["ClientSet"]
-
-if TYPE_CHECKING:
-    from base.telemetry.delivery.pipeline import EventPipeline
-    from base.telemetry.delivery.receipts import DrainResult
 
 
 def _reject_builder_result(factory: type[object], client: object, *, already_cached: bool) -> Never:
@@ -35,7 +31,6 @@ class ClientSet:
         self,
         *,
         factories: Mapping[type[object], Callable[[], object]] | None = None,
-        pipeline_factory: Callable[[], EventPipeline] | None = None,
     ) -> None:
         """`factories` maps an SDK client class to its configured zero-argument builder.
         The builder must return an instance of that class."""
@@ -43,8 +38,6 @@ class ClientSet:
         self._lock = threading.RLock()
         self._factories = dict(factories) if factories is not None else {}
         self._made: dict[Callable[..., object], object] = {}
-        self._pipeline_factory = pipeline_factory
-        self._event_pipeline: EventPipeline | None = None
 
     # ── the SDK layer's own clients ──────────────────────────────────────
 
@@ -70,88 +63,13 @@ class ClientSet:
                 self._made[factory] = client
             return self._made[factory]  # type: ignore[return-value]
 
-    def event_pipeline(self) -> EventPipeline:
-        """Construct this owner's event writer only when its producer needs enqueue.
-
-        A constructed writer is returned without taking the set lock. This is the
-        producer behind the loguru event sink, which runs on whichever thread logs;
-        that thread can be the one building the eager config chain (the timezone
-        warning is logged from inside it) while the SDK thread holds the set lock in
-        `get`, waiting for that same build to finish. Taking the lock here would
-        make the two wait on each other until the config wait bound expired."""
-        pipeline = self._event_pipeline
-        if pipeline is not None:
-            return pipeline
-        with self._lock:
-            if self._event_pipeline is None:
-                if self._pipeline_factory is None:
-                    from base.telemetry.emitter import NoPipelineFactoryError
-
-                    raise NoPipelineFactoryError("this context has no event pipeline factory")
-                self._event_pipeline = self._pipeline_factory()
-            return self._event_pipeline
-
-    # meiva:note
-    # Return this set's lazy event-pipeline producer when no process pipeline is bound.
-    # meiva:link base/agents/context/docs/clients.md
-    def event_producer(self) -> Callable[[], EventPipeline] | None:
-        from base.telemetry.emitter import pipeline_bound
-
-        if pipeline_bound():
-            return None
-        if self._event_pipeline is not None or self._pipeline_factory is not None:
-            return self.event_pipeline
-        return None
-
-    def sync_events(self, timeout: float = 5.0) -> DrainResult:
-        """Observe this owner's constructed writer without creating one during flush."""
-        from base.telemetry.delivery.receipts import DrainPhase, DrainResult, DrainStatus
-
-        with self._lock:
-            pipeline = self._event_pipeline
-        if pipeline is None:
-            return DrainResult(DrainStatus.COMPLETED, DrainPhase.DRAIN)
-        return pipeline.sync(timeout=timeout)
-
-    def finalize_events(self) -> None:
-        """Finalize this owner's constructed exporter without creating a cold pipeline."""
-        with self._lock:
-            pipeline = self._event_pipeline
-        if pipeline is not None:
-            pipeline.finalize_exports()
-
-    def exports_deferred(self) -> bool | None:
-        """Read an existing pipeline's export posture; a cold owner stays cold."""
-        with self._lock:
-            pipeline = self._event_pipeline
-        return None if pipeline is None else bool(pipeline.exports_deferred())
-
     # ── release ──────────────────────────────────────────────────────────
 
-    def close(self, *, pipeline_timeout: float = 5.0) -> None:
-        """Close constructed resources; retain a writer with unfinished or failed stop.
-
-        Pipeline failure never prevents closing other clients. The original worker
-        error propagates after that cleanup and remains available to repeated stop.
-        A cold owner does not call its pipeline factory during close.
-        """
+    def close(self) -> None:
+        """Close every constructed client; one failing close does not stop the rest."""
         with self._lock:
             owned: list[object] = list(reversed(self._made.values()))
             self._made.clear()
-        primary: BaseException | None = None
-        with self._lock:
-            pipeline = self._event_pipeline
-        if pipeline is not None:
-            from base.telemetry.delivery.receipts import DrainStatus
-
-            try:
-                result = pipeline.stop(timeout=pipeline_timeout)
-                if result.status is DrainStatus.COMPLETED:
-                    with self._lock:
-                        if self._event_pipeline is pipeline:
-                            self._event_pipeline = None
-            except BaseException as exc:
-                primary = exc
         for client in owned:
             close = getattr(client, "close", None)
             if close is None:
@@ -162,6 +80,3 @@ class ClientSet:
                 logger.opt(exception=True).warning(
                     "[clients] closing {} failed; the rest are still closed", type(client).__name__
                 )
-
-        if primary is not None:
-            raise primary

@@ -1,4 +1,4 @@
-exports = ["agent_runtime.py", "metrics.py", "setup.py"]
+exports = ["agent_runtime.py", "setup.py"]
 
 [uses]
 "notes.py" = ["preparation"]

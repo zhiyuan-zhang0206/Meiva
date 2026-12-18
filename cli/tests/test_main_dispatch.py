@@ -21,7 +21,6 @@ from typing import cast
 
 import pytest
 
-from base.clock.tests.fakes import system_clock
 from base.host.env.dotenv_boot import LAUNCHER_PROFILE_ENV_KEY
 from base.paths.tests.homes import point_home
 from cli import main as _main
@@ -29,7 +28,6 @@ from cli import parsers as _parsers
 from cli.commands.agents import parsers as _agents
 from cli.commands.extensions.parsers import mcp as _mcp
 from cli.commands.extensions.parsers import skill as _skill
-from cli.database import OperatorEventPipeline
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 from cli.parsers import build_parser
 from cli.parsers import firewall as _firewall
@@ -156,19 +154,7 @@ def test_dispatch_invokes_per_subcommand_handler(
         return 42
 
     args.func = _fake
-    rc = _main.dispatch_parsed(
-        args,
-        declared=tmp_path,
-        producer_factory=lambda machine, home, command: OperatorEventPipeline.recording(
-            machine=machine,
-            home=home,
-            now=system_clock().now,
-            log_sinks=[],
-            otlp_enabled=command.otlp_enabled,
-            otlp_endpoint=command.otlp_endpoint,
-            rng=command.rng,
-        ),
-    )
+    rc = _main.dispatch_parsed(args, declared=tmp_path)
     assert rc == 42
     assert captured["args"] is args
 
@@ -283,8 +269,8 @@ def test_the_removed_wal_verbs_no_longer_parse(argv: list[str]) -> None:
 
 # meiva:note
 # The entry reads the home once and hands every owner the same resolved path: the command runtime
-# and the producer name the home behind a symlink, and the directory is created owner-only.
-def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime_and_the_producer(
+# names the home behind a symlink, and the directory is created owner-only.
+def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     real = tmp_path.resolve() / "real"
@@ -300,14 +286,7 @@ def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime_and_the_produc
 
     args = _main.parse_command_args(["pty", "status"])
     args.func = _fake
-    assert (
-        _main.dispatch_parsed(
-            args,
-            declared=declared,
-            producer_factory=_main.operator_producer,
-        )
-        == 0
-    )
+    assert _main.dispatch_parsed(args, declared=declared) == 0
 
     assert homes == [real / "home"]
     assert (real / "home").stat().st_mode & 0o777 == 0o700
@@ -330,11 +309,7 @@ def test_settings_load_failure_prints_env_template(
 
     args = _main.parse_command_args(["pty", "status"])
     args.func = _boom
-    rc = _main.dispatch_parsed(
-        args,
-        declared=tmp_path,
-        producer_factory=_main.operator_producer,
-    )
+    rc = _main.dispatch_parsed(args, declared=tmp_path)
     captured = capsys.readouterr()
     assert rc == 1
     assert "MEIVA_DB_URL" in captured.err

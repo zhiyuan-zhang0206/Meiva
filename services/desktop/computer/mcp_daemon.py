@@ -15,7 +15,6 @@ import asyncio
 import faulthandler
 import json
 import os
-import random
 import signal
 import socket
 import sys
@@ -46,7 +45,6 @@ from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import computer_mcp_socket, ensure_mcp_socket_parent, meiva_home
 from base.sessions.helperproc import helper_client
-from base.telemetry import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
 from services.desktop.remote import RemoteTransportRouter
 from services.desktop.sidecar_launch import add_launch_arguments, resolve_launch
@@ -615,7 +613,6 @@ class ComputerMcpArgs:
     home: Path | None = None
     socket: Path | None = None
     machine_name: str = ""
-    otlp_endpoint: str | None = None
 
 
 def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
@@ -628,7 +625,6 @@ def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
         home=ns["home"] if isinstance(ns["home"], Path) else None,
         socket=ns["socket"] if isinstance(ns["socket"], Path) else None,
         machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else "",
-        otlp_endpoint=ns["otlp_endpoint"] if isinstance(ns["otlp_endpoint"], str) else None,
     )
 
 
@@ -648,21 +644,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
     env, process_home = _boot_environment(args.home)
-    launch = resolve_launch(machine_name=args.machine_name, otlp_endpoint=args.otlp_endpoint)
+    launch = resolve_launch(machine_name=args.machine_name)
     machine = MachineFacts.of(name=launch.machine_name, role=())
     clock = system_clock(env)
-    pipeline = build_pipeline(
-        machine=machine,
-        home=process_home,
-        now=clock.now,
-        otlp_enabled=lambda: True,
-        otlp_endpoint=lambda: launch.otlp_endpoint,
-        otlp_endpoint_explicit=launch.otlp_endpoint_explicit,
-        rng=random.SystemRandom(),
-    )
     init_gateway_process(
         name="computer-mcp",
-        producer=lambda: pipeline,
         machine_reader=lambda: _safe_machine_name(machine),
         image=image,
         home=process_home,

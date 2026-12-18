@@ -48,14 +48,13 @@ def test_fresh_entry_prepares_before_dispatch_without_telemetry(tmp_path: Path) 
     assert observed == {"records": [], "result": 0, "otel": []}
 
 
-@pytest.mark.parametrize("role", ["gateway", "cli", "subprocess"])
+@pytest.mark.parametrize("role", ["gateway", "subprocess"])
 def test_role_initialization_keeps_caller_sink_and_first_attribution(
     role: str, tmp_path: Path
 ) -> None:
     observed = run_probe("role_initialization", tmp_path / "home", role)
     assert observed["marker_count"] == 1
     assert observed["agent"] == ("7" if role == "subprocess" else "-")
-    assert observed["drained"] == "completed"
 
 
 @pytest.mark.parametrize("executable", ["console", "cli", "cli.main"])

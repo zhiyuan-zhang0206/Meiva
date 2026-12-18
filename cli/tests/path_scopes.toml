@@ -5,7 +5,6 @@
     "test_lite_verbs.py",
     "test_logs_rotate.py",
     "test_main_dispatch.py",
-    "test_main_log_init.py",
     "test_pty_commands.py",
 ]
 "base.host.db_authority.tests.generation" = ["."]
@@ -20,7 +19,5 @@
     "test_lite_verbs.py",
     "test_logs_rotate.py",
     "test_main_dispatch.py",
-    "test_main_log_init.py",
-    "test_main_telemetry_exit.py",
     "test_pty_commands.py",
 ]

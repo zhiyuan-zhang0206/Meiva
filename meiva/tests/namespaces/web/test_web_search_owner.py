@@ -11,28 +11,22 @@ from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
 from base.agents.sdk.tests.sampling_owners import fixed_sampling_owner
 from base.clock.tests.seeded_rng import seeded_rng
-from base.telemetry.tests.capture.event_capture import EmittedEvents
-from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from meiva.sdk_surface import install, process_context
 from meiva.sdk_surface.installation import NO_SURFACE, installed
 from meiva.web import wiring
 
 
 @pytest.fixture
-def non_model_installation(emitted_events: EmittedEvents) -> Iterator[None]:
+def non_model_installation() -> Iterator[None]:
     """Install the real SDK with no model catalog in a context whose launch environment carries a
     search key, restored after the test."""
     sampling = fixed_sampling_owner()
     previous = getattr(meiva, "context", None)
-    clients = ClientSet(pipeline_factory=emitted_events.producer)
+    clients = ClientSet()
     process_context.bind_context(
         replace(previous or MeivaContext(), clients=clients, environ={"BRAVE_API_KEY": "owner-key"})
     )
-    install.install(
-        NO_SURFACE,
-        sampling=sampling,
-        clients=clients,
-    )
+    install.install(NO_SURFACE, sampling=sampling)
     try:
         yield
     finally:

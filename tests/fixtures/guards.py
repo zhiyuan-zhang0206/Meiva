@@ -115,11 +115,9 @@ def mcp_oauth_sdk_is_unpatched() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _otlp_export_off(request: pytest.FixtureRequest) -> None:
-    """Keep the test session hermetic: the OTLP dual-write (base.telemetry ->
-    base.telemetry.otlp.telemetry_otlp, default ON since the 2026-08-11 stack decision) would
-    otherwise fire real OTLP/HTTP requests at 127.0.0.1:4318 from every
-    event-emitting test. base/telemetry/tests/otlp/test_telemetry_otlp.py re-enables the
-    flag and installs in-memory providers where the OTLP path is under test.
+    """Keep the test session hermetic: `telemetry_otlp_enabled` (default ON) still turns on the
+    harness CLIs' own OTLP export, which would otherwise aim real OTLP/HTTP requests at
+    127.0.0.1:4318 from every test that launches a harness.
     """
     module = sys.modules.get("base.config")
     if module is not None and "Settings" in vars(module):
@@ -136,18 +134,6 @@ def _otlp_export_off(request: pytest.FixtureRequest) -> None:
                 module.set_field("permissions_helper_port", previous_port)
 
         request.addfinalizer(restore)
-
-
-@pytest.fixture(autouse=True)
-def _telemetry_drained() -> Iterator[None]:
-    """Drain any telemetry pipeline this test created before its access window closes.
-
-    Telemetry is looked up only when already loaded, so a pure test never loads it.
-    """
-    yield
-    sync = loaded_attribute("base.telemetry.emitter", "sync")
-    if sync is not None:
-        sync()
 
 
 @pytest.fixture
@@ -453,14 +439,12 @@ def _guard_process_exec(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_stdlib_telemetry_bridge() -> Iterator[None]:
-    """Keep stdlib logging off the loguru->telemetry bridge during tests.
+    """Keep stdlib logging off the stdlib->loguru bridge during tests.
 
     base/log/__init__.py's `install_stdlib_intercept()` (called by init_gateway_process
     and friends) installs a root-logger handler that forwards stdlib records
-    into loguru, whose `_event_sink` turns them into telemetry 'log' events.
-    Any test that monkeypatches `base.telemetry.emit` and triggers a log
-    record then sees the bridge's forwarded 'log' event in its captured events
-    (pgbouncer healthcheck tests, fixed 2026-08-09 via #2136). Tests that
+    into loguru, so a test that captures loguru records would see every stdlib
+    record a later test logs. Tests that
     exercise the bridge itself re-install it inside their body
     (test_uvicorn_stdlib_intercept.py): the fixture runs first, the body's
     install wins for the duration, and teardown restores the saved handlers and
@@ -480,11 +464,8 @@ def _no_stdlib_telemetry_bridge() -> Iterator[None]:
 # guard silently skips its own initialization. Which tests share a worker changes with every PR's
 # selected subset and with `--dist load`, so the victim is red only on some runs (2026-11-11: three
 # unrelated PRs, #8831). Releasing at teardown puts every worker back where it started, wherever the
-# opener lives; the event sink is released apart, because `add_event_sink` is also called directly
-# (the exec child pairs it with `init_subprocess_logger`) and a sink left live answers the next
-# `add_event_sink` with its own, stale producer (`test_request_envelope_transfers_emit_size_and_
-# serialize_time` read 0 events). The modules are read through `loaded_attribute`, so a test that
-# never loaded them pays one dict lookup, and a test that owns its sinks
+# opener lives. The module is read through `loaded_attribute`, so a test that
+# never loaded it pays one dict lookup, and a test that owns its sinks
 # (`release_process_logging`'s own) is unaffected.
 #
 # The same holds for the loguru `extra` the process binds (`logger.configure(extra={"agent_id": ...})`
@@ -502,9 +483,6 @@ def _release_process_logging() -> Iterator[None]:
     release = loaded_attribute("base.log.process", "release_process_logging")
     if release is not None:
         release()
-    release_event_sink = loaded_attribute("base.telemetry.process_logging", "release_event_sink")
-    if release_event_sink is not None:
-        release_event_sink()
 
 
 def _is_local_host(host: object) -> bool:

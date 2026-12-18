@@ -40,7 +40,7 @@ async def hosted_resources() -> AsyncGenerator[HostedTurnResources]:
 # Clients over a snapshot of the process configuration, for a pinned agent whose test supplied none.
 def snapshot_clients() -> ClientSet:
     config = snapshot_process_config()
-    return derived_clients(config, ConfiguredMachineIdentity(config))
+    return derived_clients(config)
 
 
 def pin_agent(
@@ -100,7 +100,7 @@ def exec_context(
         original_incarnation=incarnation,
         machine=machine,
         hosted_resources=resources,
-        clients=derived_clients(config, machine),
+        clients=derived_clients(config),
         clock_factory=lambda: system_clock(os.environ),
         user_home=Path.home(),
         environ=os.environ,

@@ -14,7 +14,6 @@ from collections.abc import Awaitable, Callable, Generator, Mapping
 
 from base.agents.sdk import SamplingPolicy, SamplingPolicyLike
 from base.agents.sdk.tally import SdkCall, SdkCallTally, sdk_calls_by_tool_call_id
-from base.api_contracts.agent_contract import EventSink
 
 # Event name written to events for each public SDK entry.
 SDK_CALL_EVENT = "sdk_call"
@@ -46,14 +45,11 @@ def emit(
     identity: Mapping[str, object],
     sampling_owner: SamplingPolicyLike,
     sampling_policy: SamplingPolicy | None = None,
-    producer: Callable[[], EventSink] | None = None,
-    machine_reader: Callable[[], str] | None = None,
 ) -> None:
     """Write one ``sdk_call`` event; invalid input and emitter errors propagate.
     ``detail`` is omitted from the payload when empty, so a plain call stays ``{fn}``;
     ``duration`` (seconds, measured by ``run_metered``) rides as a top-level payload
-    key — the registry declares it (``contract.SdkCall``), so a reader may reference
-    the ``duration`` attribute. Policy errors propagate before emission; metered
+    key. Policy errors propagate before emission; metered
     calls supply their entry snapshot so a refresh cannot mask the SDK outcome."""
     current = sampling_owner.read() if sampling_policy is None else sampling_policy
     every = current.sample_every if current.sampling_enabled else 1
@@ -74,8 +70,6 @@ def emit(
         agent_id=agent_id,
         source=source,
         target_agent_id=target_agent_id,
-        producer=producer,
-        machine_reader=machine_reader,
     )
 
 
@@ -97,8 +91,6 @@ def _measure(
     identity: Mapping[str, object],
     tally: SdkCallTally | None,
     sampling_owner: SamplingPolicyLike,
-    producer: Callable[[], EventSink] | None,
-    machine_reader: Callable[[], str] | None,
 ) -> Generator[None, None, None]:
     snapshot = sampling_owner.read()
     caller_identity = dict(identity)
@@ -120,8 +112,6 @@ def _measure(
                 identity=caller_identity,
                 sampling_owner=sampling_owner,
                 sampling_policy=snapshot,
-                producer=producer,
-                machine_reader=machine_reader,
             )
         except BaseException as secondary:
             if primary is None:
@@ -141,12 +131,10 @@ def run_metered[ResultT](
     identity: Mapping[str, object],
     sampling_owner: SamplingPolicyLike,
     tally: SdkCallTally | None = None,
-    producer: Callable[[], EventSink] | None = None,
-    machine_reader: Callable[[], str] | None = None,
 ) -> ResultT:
     """Validate each public entry before execution and retain its call-local snapshots."""
     target = _target_agent(fn, args, kwargs)
-    with _measure(fn, target, identity, tally, sampling_owner, producer, machine_reader):
+    with _measure(fn, target, identity, tally, sampling_owner):
         return original(*args, **kwargs)
 
 
@@ -159,12 +147,10 @@ async def run_metered_async[ResultT](
     identity: Mapping[str, object],
     sampling_owner: SamplingPolicyLike,
     tally: SdkCallTally | None = None,
-    producer: Callable[[], EventSink] | None = None,
-    machine_reader: Callable[[], str] | None = None,
 ) -> ResultT:
     """Validate when awaited, preserving cancellation."""
     target = _target_agent(fn, args, kwargs)
-    with _measure(fn, target, identity, tally, sampling_owner, producer, machine_reader):
+    with _measure(fn, target, identity, tally, sampling_owner):
         return await original(*args, **kwargs)
 
 

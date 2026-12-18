@@ -1,7 +1,7 @@
 # Context clients
 
-An exec child (or any process that runs as an agent) depends on a SQL connection, a Redis client,
-its event pipeline and whatever its SDK layer adds (the MCP clients). None of it persists
+An exec child (or any process that runs as an agent) depends on a SQL connection, a Redis client
+and whatever its SDK layer adds (the MCP clients). None of it persists
 and none of it is a graph-state fact, so `MeivaContext.clients` holds it as a `ClientSet`:
 
 - nothing is built at construction: importing psycopg / redis / httpx waits for the first call that
@@ -12,10 +12,6 @@ and none of it is a graph-state fact, so `MeivaContext.clients` holds it as a `C
 - `close()` releases everything the set built: a set's builders are its only source of clients.
   Constructor-specific factory builders remain configured after close, so a later use builds fresh
   clients;
-- `ClientSet.event_producer()` answers `self.event_pipeline` only when no process-wide pipeline is
-  bound and this set carries a pipeline or factory, so SDK operations inside quiet attachments and
-  launched children route direct telemetry/audit projections through their context's writer while
-  daemon/exec processes keep their bound process writer.
 
 A failure to build a client raises at the call that needed it; nothing here swallows one.
 The set calls a newly built, rejected result's `close()` when available before raising

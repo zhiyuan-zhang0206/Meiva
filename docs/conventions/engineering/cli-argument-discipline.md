@@ -67,7 +67,7 @@ which is a programming error that raises: argparse has already checked what the 
 typed, so a mismatch means the parser and its handler disagree, and it fails the first
 time the verb runs rather than being reported as a usage error.
 
-The entry binds a few values beside the flags (`args.runtime`, `args.producer`). Each has a class and an accessor next to it
+The entry binds a value beside the flags (`args.runtime`). It has a class and an accessor next to it
 (`cli.database.runtime.runtime_of`) that wraps
 `base.host.boundary.options.attribute`. A dataclass is declared in the parser module and uses only
 types that module can import without loading Settings; the accessor and the

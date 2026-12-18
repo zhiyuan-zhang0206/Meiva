@@ -11,7 +11,7 @@ def test_entry_wires_the_launch_flags_and_captured_image(tmp_path: Path) -> None
     repo = Path(__file__).resolve().parents[4]
     image = LoadedCommit(repo, None)
     home = tmp_path / "home"
-    launch = resolve_launch(machine_name="browser-entry", otlp_endpoint="http://127.0.0.1:4319")
+    launch = resolve_launch(machine_name="browser-entry")
     wiring = daemon.build_entry_wiring(
         env={},
         image=image,
@@ -36,8 +36,7 @@ def test_the_cdp_port_comes_from_the_flag_not_the_environment() -> None:
 
 def test_the_launch_flags_parse() -> None:
     args = daemon.parse_args(["--machine-name", "desk", "--otlp-endpoint", "http://h:4318"])
-    assert (args.machine_name, args.otlp_endpoint) == ("desk", "http://h:4318")
-    assert daemon.parse_args(["--machine-name", "desk"]).otlp_endpoint is None
+    assert args.machine_name == "desk"
 
 
 def test_a_unit_without_a_machine_name_does_not_start() -> None:

@@ -169,44 +169,13 @@ class CommandRuntime:
     # clone's parent) takes it here and passes it down, so no command reads where the host keeps
     # temporary space and a test can hand in a `FakeScratch` over its own directory.
     scratch: ScratchSpace
-    suppress_local_otlp: bool = False
 
     # meiva:note
     # The host as it answers once the configuration has been read: its environment is the booted
     # environment, `.env` included. `host` is built before any configuration read and keeps the
-    # environment the process started with, so a decision an `.env` entry can change (the
-    # observability collector's explicit endpoint) asks this host.
+    # environment the process started with, so a decision an `.env` entry can change asks this host.
     def host_after_config(self) -> Host:
         return replace(self.host, environ=self.environment())
-
-    # meiva:note
-    # The OTLP export posture this invocation's event writer exports under. Read when an export is
-    # attempted, not when the command is dispatched: a verb that emits nothing never asks, and a
-    # lite verb keeps its promise not to read the configuration. This owner is the root for that
-    # read (the process `settings`), so the command's writer takes the two answers as callables
-    # instead of reaching for the process singleton itself. When the command itself tears down the
-    # local `otel-collector` sidecar (`suppress_local_otlp`), loopback OTLP HTTP export is skipped
-    # so exit drain does not block retrying a collector the command just stopped; the events the
-    # command emits after that point are not stored anywhere (the collector is their only path to
-    # Loki), and an explicit external `MEIVA_TELEMETRY_OTLP_ENDPOINT` still exports.
-    def otlp_enabled(self) -> bool:
-        from base.config.domains.observability.settings import ObservabilitySettings
-
-        env = self.environment()
-        if not ObservabilitySettings.from_environment(dict(env)).telemetry_otlp_enabled:
-            return False
-        if not self.suppress_local_otlp:
-            return True
-        from base.telemetry.observability import endpoint_override_is_explicit
-
-        return endpoint_override_is_explicit("MEIVA_TELEMETRY_OTLP_ENDPOINT", env)
-
-    def otlp_endpoint(self) -> str:
-        from base.config.domains.observability.settings import ObservabilitySettings
-
-        return ObservabilitySettings.from_environment(
-            dict(self.environment())
-        ).telemetry_otlp_endpoint
 
     # meiva:note
     # A fresh identifier for one gateway request's idempotency key: the 32 lowercase hexadecimal
@@ -226,7 +195,7 @@ class CommandRuntime:
     # the helper's port when a macOS code path asks for one, and the host only answers when a step
     # asks it to find or run something.
     @classmethod
-    def create(cls, home: Path, *, suppress_local_otlp: bool = False) -> CommandRuntime:
+    def create(cls, home: Path) -> CommandRuntime:
         environment = BootedEnvironment(home)
         host = Host.system(environ=os.environ)
         session = UserSession.current()
@@ -251,7 +220,6 @@ class CommandRuntime:
             checkout=repo_root(),
             terminal=Terminal.current(),
             scratch=SYSTEM_SCRATCH,
-            suppress_local_otlp=suppress_local_otlp,
         )
 
 

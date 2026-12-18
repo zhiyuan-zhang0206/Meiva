@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import Protocol, TypedDict
+from typing import TypedDict
 
 from base.agents.sdk import (
     InertSamplingPolicy,
@@ -23,7 +23,6 @@ from base.agents.sdk import (
 from base.agents.sdk import (
     SamplingPolicyLike as SamplingPolicyOwner,
 )
-from base.api_contracts.agent_contract import EventSink
 from base.api_contracts.caller_identity import CallerIdentity
 from base.clock import Clock
 from base.lm.catalog import ModelCatalog
@@ -111,14 +110,6 @@ type Reversal = WrapAdded | ProviderAdded | SDKDisabled | MeteringAdded
 
 
 # meiva:note
-# What an installation needs of the client set it meters through: the lazily built event
-# pipeline. A `base.agents.context.clients.ClientSet` satisfies it; naming only the capability
-# keeps this module free of the client stack's imports.
-class EventPipelines(Protocol):
-    def event_pipeline(self) -> EventSink: ...
-
-
-# meiva:note
 # Optional root collaborator and disable-entry keyword arguments accepted by `install` and
 # forwarded by `load_extensions`. Each collaborator is named by the narrowest type this module
 # needs, and for one it only stores and hands back that is `object`: the shell able to say what
@@ -129,7 +120,6 @@ class InstallOptions(TypedDict, total=False):
     provider_keys: ProviderKeys | None
     authority: object | None
     clock: Clock | None
-    clients: EventPipelines | None
     external_caller: CallerIdentity | None
     disabled_entries: Sequence[str]
 
@@ -154,7 +144,6 @@ class Installation:
     provider_keys: ProviderKeys | None = None
     authority: object | None = None
     clock: Clock | None = None
-    clients: EventPipelines | None = None
     external_caller: CallerIdentity | None = None
 
     # meiva:note

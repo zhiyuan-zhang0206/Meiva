@@ -138,16 +138,15 @@ def compact(summary: str) -> NoReturn:
 
     _assert_native_self_action("compact")
     agent_identity.assert_self_action("compact")
-    from base.telemetry import emit_prepared
-    from base.telemetry.audit_events import prepare_event_log
+    from base import telemetry
+    from base.api_contracts.caller_identity import caller_payload
 
     notice = lifecycle_plans.compact_notice(summary)
-    ctx = process_context.current_context()
-    compact_event = prepare_event_log(
-        event_type="compact",
+    telemetry.emit(
+        "audit",
+        "compact",
         agent_id=agent_identity.agent_id(),
         source="self",
-        payload=dict(notice.audit_payload),
+        attributes=caller_payload("self", dict(notice.audit_payload)),
     )
-    emit_prepared(compact_event, producer=ctx.clients.event_producer())
     raise SystemHalt

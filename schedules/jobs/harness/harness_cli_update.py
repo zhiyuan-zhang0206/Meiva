@@ -9,13 +9,14 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
+from base import telemetry
 from base.daemon.schedules.inputs import ScheduleInputs
+from base.telemetry.process_logging import init_gateway_process
 from base.host.env.harness.convergence import (
     CommandResult,
     ShellRunner,
     converge_local_harness_clis,
 )
-from schedules.jobs.telemetry_event import emit_system_event
 from schedules.plans.harness.update_plan import decide_round
 
 PROCESS_NAME = "harness-cli-update"
@@ -64,14 +65,12 @@ def execute_round(
     )
     decision = decide_round(report)
     print(f"[{slot.isoformat()}] {PROCESS_NAME}: {decision.log_line}")
-    emit_system_event(
-        _EVENT_NAME,
-        decision.telemetry_payload,
-        process=PROCESS_NAME,
-        producer=inputs.producer,
+    init_gateway_process(
+        name=PROCESS_NAME,
         machine_reader=inputs.machine.name,
         image=inputs.image,
         home=inputs.home,
     )
+    telemetry.emit("telemetry", _EVENT_NAME, attributes=dict(decision.telemetry_payload))
     if decision.failure_message:
         raise RuntimeError(decision.failure_message)

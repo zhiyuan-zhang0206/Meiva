@@ -42,11 +42,10 @@ from typing import TypeGuard, assert_never
 
 from base.agents.sdk.tally import SdkCallTally
 from base.agents.sdk.telemetry import run_metered, run_metered_async
-from base.api_contracts.agent_contract import EventSink
 from base.host.boundary.untyped import object_of
 from meiva.sdk_surface import process_context
 from meiva.sdk_surface.discovery import agent_visible_names
-from meiva.sdk_surface.installation import EventPipelines, SamplingPolicyOwner, installed
+from meiva.sdk_surface.installation import SamplingPolicyOwner, installed
 from meiva.sdk_surface.pure.plans.metering.meter_plan import (
     MemberKind,
     call_identity,
@@ -73,14 +72,7 @@ def _check_sampling(fn: object, sampling: SamplingPolicyOwner) -> None:
         raise ValueError("SDK recorders already belong to another sampling owner")
 
 
-def _caller(
-    clients: EventPipelines | None,
-) -> tuple[
-    dict[str, object],
-    SdkCallTally | None,
-    Callable[[], EventSink] | None,
-    Callable[[], str] | None,
-]:
+def _caller() -> tuple[dict[str, object], SdkCallTally | None]:
     """Snapshot this call's provenance; invalid identity rejects admission."""
     bound = process_context.ambient_context()
     installation = installed()
@@ -88,14 +80,7 @@ def _caller(
         None if bound is None else bound.identity,
         None if installation is None else installation.external_caller,
     )
-    if bound is None:
-        return identity, None, None if clients is None else clients.event_pipeline, None
-    return (
-        identity,
-        bound.sdk_calls,
-        bound.clients.event_pipeline,
-        None if bound.machine is None else bound.machine.name,
-    )
+    return identity, None if bound is None else bound.sdk_calls
 
 
 # meiva:note
@@ -112,14 +97,13 @@ def make_recorder(
     original: Callable[..., object],
     fq: str,
     sampling: SamplingPolicyOwner,
-    clients: EventPipelines | None,
 ) -> Callable[..., object]:
     """Transparent proxy around ``original`` that meters the call as ``fq`` (the call /
     tally / emit logic lives in ``base.agents.sdk.telemetry.run_metered``)."""
 
     @functools.wraps(original)
     def recorder(*args: object, **kwargs: object) -> object:
-        identity, tally, call_producer, machine_reader = _caller(clients)
+        identity, tally = _caller()
         return run_metered(
             fq,
             original,
@@ -128,15 +112,13 @@ def make_recorder(
             identity=identity,
             tally=tally,
             sampling_owner=sampling,
-            producer=call_producer,
-            machine_reader=machine_reader,
         )
 
     if _coroutine_callable(original):
 
         @functools.wraps(original)
         async def async_recorder(*args: object, **kwargs: object) -> object:
-            identity, tally, call_producer, machine_reader = _caller(clients)
+            identity, tally = _caller()
             return await run_metered_async(
                 fq,
                 original,
@@ -145,8 +127,6 @@ def make_recorder(
                 identity=identity,
                 tally=tally,
                 sampling_owner=sampling,
-                producer=call_producer,
-                machine_reader=machine_reader,
             )
 
         return _recorder(async_recorder, sampling)
@@ -165,13 +145,12 @@ _MCP_CALL_FUNNEL = "call_raw"
 def make_mcp_recorder(
     original: Callable[..., object],
     sampling: SamplingPolicyOwner,
-    clients: EventPipelines | None,
 ) -> Callable[..., object]:
     """Recorder for the MCP call funnel — derives the fq from the runtime args."""
 
     @functools.wraps(original)
     def recorder(source: object, server: str, tool: str, *args: object, **kwargs: object) -> object:
-        identity, tally, call_producer, machine_reader = _caller(clients)
+        identity, tally = _caller()
         return run_metered(
             mcp_call_name(server, tool),
             original,
@@ -180,8 +159,6 @@ def make_mcp_recorder(
             identity=identity,
             tally=tally,
             sampling_owner=sampling,
-            producer=call_producer,
-            machine_reader=machine_reader,
         )
 
     return _recorder(recorder, sampling)
@@ -270,7 +247,7 @@ _MISSING = object()
 # Returns the restore ledger: the ``(parent, attr)`` pairs this call actually wrapped, in wrap
 # order. The installation carries it; ``uninstall(ledger)`` restores from it.
 def install(
-    sampling: SamplingPolicyOwner, *, clients: EventPipelines | None, surface: MeterSurface
+    sampling: SamplingPolicyOwner, *, surface: MeterSurface
 ) -> tuple[tuple[object, str], ...]:
     funnel_mod = surface.funnel_module
     funnel = None if funnel_mod is None else object_of(getattr, funnel_mod, _MCP_CALL_FUNNEL, None)
@@ -287,11 +264,11 @@ def install(
                 f"meiva.{fq} is no longer callable ({type(current).__name__}); "
                 "the surface changed since install() enumerated it"
             )
-        setattr(parent, attr, make_recorder(current, fq, sampling, clients))
+        setattr(parent, attr, make_recorder(current, fq, sampling))
         wrapped.append((parent, attr))
 
     if funnel_mod is not None and callable(funnel) and not is_recorder(funnel):
-        setattr(funnel_mod, _MCP_CALL_FUNNEL, make_mcp_recorder(funnel, sampling, clients))
+        setattr(funnel_mod, _MCP_CALL_FUNNEL, make_mcp_recorder(funnel, sampling))
         wrapped.append((funnel_mod, _MCP_CALL_FUNNEL))
     return tuple(wrapped)
 

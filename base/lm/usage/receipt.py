@@ -14,7 +14,6 @@ from sqlite3 import Error as SQLiteError
 from threading import Event, Lock, Thread
 
 from loguru import logger
-from opentelemetry import context as trace_context
 from pydantic import TypeAdapter
 
 from base.api_contracts.usage import (
@@ -429,7 +428,6 @@ class _StagingJob:
     write: UsageReceiptSubmitter
     observe: Callable[[], None]
     result: Future[None]
-    trace: trace_context.Context
     fallback: _FallbackOnce = field(default_factory=_FallbackOnce)
 
     def log_unconfirmed(self, *, stage: str) -> bool:
@@ -466,7 +464,7 @@ class UsageReceiptStaging:
             if scheduled:
                 raise RuntimeError("usage receipt slot was already scheduled")
             scheduled = True
-            job = _StagingJob(entry, write, observe, Future(), trace_context.get_current())
+            job = _StagingJob(entry, write, observe, Future())
             return self._schedule(job)
 
         try:
@@ -557,12 +555,8 @@ class UsageReceiptStaging:
         with self._lock:
             if job.result not in self._pending:
                 return
-        token = trace_context.attach(job.trace)
-        try:
-            self._write_receipt(job)
-            job.observe()
-        finally:
-            trace_context.detach(token)
+        self._write_receipt(job)
+        job.observe()
 
     def _write_receipt(self, job: _StagingJob) -> None:
         try:

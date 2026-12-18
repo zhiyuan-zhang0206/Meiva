@@ -25,7 +25,7 @@ def test_install_wraps_and_restores_mcp_call_funnel() -> None:
     # installation a test left behind, so the baseline here is bare.
     before = meiva.mcps.call_funnel.call_raw
     sampling = fixed_sampling_owner()
-    ledger = metering.install(sampling, clients=None, surface=metering.read_surface(meiva_module()))
+    ledger = metering.install(sampling, surface=metering.read_surface(meiva_module()))
     try:
         assert meiva.mcps.call_funnel.call_raw is not before
         assert is_recorder(meiva.mcps.call_funnel.call_raw)

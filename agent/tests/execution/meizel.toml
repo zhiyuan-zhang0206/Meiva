@@ -3,4 +3,3 @@
 "test_exec_child_signals.py" = ["test_exec_child.py"]
 "test_exec_slot.py" = ["test_exec_child.py"]
 "test_lazy_child_imports.py" = ["child_lazy_imports.py"]
-"test_lazy_child_telemetry.py" = ["child_lazy_telemetry.py"]

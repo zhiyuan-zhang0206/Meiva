@@ -56,7 +56,7 @@ def stateless_request() -> dict[str, object]:
                     "identity": {"agent_id": None, "owns_loop": True, "actor": None},
                 },
                 "timeout_s": 1.0,
-                "launch": {"machine": "probe-node", "otlp_endpoint": None, "settings": {}},
+                "launch": {"machine": "probe-node", "settings": {}},
             }
         ),
         encoding="utf-8",

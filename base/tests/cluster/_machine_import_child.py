@@ -25,7 +25,6 @@ def machine_value_imports() -> None:
         MachineRoleMissing,
         roles_from_flags,
     )
-    from base.telemetry import EventPipeline
 
     assert all(
         (
@@ -35,7 +34,6 @@ def machine_value_imports() -> None:
             MachineRoleInvalid,
             MachineRoleMissing,
             roles_from_flags,
-            EventPipeline,
         )
     )
     assert "base.config" not in sys.modules

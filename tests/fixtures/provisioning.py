@@ -15,7 +15,6 @@ from base.native_process.loaded_commit import LoadedCommit
 from tests.fixtures.env_bootstrap import (
     TEST_MEIVA_HOME,
 )
-from tests.fixtures.loaded_modules import loaded_attribute
 
 _PROCESS_IMAGE_KEY = pytest.StashKey[LoadedCommit]()
 
@@ -105,17 +104,6 @@ def pytest_configure(config: pytest.Config) -> None:
         pytest.exit(message, returncode=1)
     if _PROCESS_IMAGE_KEY not in config.stash:
         config.stash[_PROCESS_IMAGE_KEY] = LoadedCommit.capture(Path(__file__).resolve().parents[2])
-
-
-# meiva:note
-# Quiesce the telemetry this process has already loaded: drain the emitter. A process that never
-# imported telemetry has nothing running to quiesce, and importing it here would put the whole
-# telemetry package into every test's dependency set (the rule `_telemetry_drained` in
-# `guards.py` follows too).
-def quiesce_loaded_telemetry() -> None:
-    sync = loaded_attribute("base.telemetry.emitter", "sync")
-    if sync is not None:
-        sync()
 
 
 _PEAK_MEMORY_CEILING_MB = 6144

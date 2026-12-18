@@ -62,17 +62,3 @@ def test_emit_failure_is_swallowed() -> None:
         )
     finally:
         logger.remove(sink_id)
-
-
-def test_registered_event_name_is_on_contract() -> None:
-    from base.telemetry.events.contract import EVENTS, payload_keys
-
-    spec = EVENTS[activation.PLUGIN_ACTIVATION_EVENT]
-    assert spec.category == "telemetry"
-    assert set(payload_keys(activation.PLUGIN_ACTIVATION_EVENT)) == {
-        "plugin",
-        "surface",
-        "identifier",
-        "detail",
-        "model",
-    }

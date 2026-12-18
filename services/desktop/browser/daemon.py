@@ -8,7 +8,7 @@ localhost CDP through the chrome-devtools-mcp plugin (`--browserUrl`).
 
 Flags (from the launchd unit): `--cdp-port` (default 9222, the fixed `browser` port),
 `--chrome-binary` (else the platform default), `--chrome-profile`, and `--mcp-socket` with the
-`--machine-name` / `--otlp-endpoint` it hands on to the in-unit `browser-mcp`.
+`--machine-name` it hands on to the in-unit `browser-mcp`.
 
 The profile lives at `$MEIVA_HOME/chrome-profile/` — dedicated and persistent,
 separate from the user's daily Chrome profile (isolated cookie jar; the user
@@ -321,7 +321,6 @@ class BrowserDaemonArgs:
     chrome_binary: str | None = None
     mcp_socket: Path | None = None
     machine_name: str | None = None
-    otlp_endpoint: str | None = None
 
 
 def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
@@ -349,7 +348,6 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
         chrome_binary=ns["chrome_binary"] if isinstance(ns["chrome_binary"], str) else None,
         mcp_socket=ns["mcp_socket"] if isinstance(ns["mcp_socket"], Path) else None,
         machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else None,
-        otlp_endpoint=ns["otlp_endpoint"] if isinstance(ns["otlp_endpoint"], str) else None,
     )
 
 
@@ -376,7 +374,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         logs=logs_dir(home=home),
         clock=system_clock(env),
         mcp_socket=args.mcp_socket.expanduser().resolve() if args.mcp_socket is not None else None,
-        mcp_launch=launch_argv(machine_name=args.machine_name, otlp_endpoint=args.otlp_endpoint),
+        mcp_launch=launch_argv(machine_name=args.machine_name),
     )
 
 

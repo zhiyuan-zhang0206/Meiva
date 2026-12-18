@@ -84,8 +84,8 @@ acts on elements, the daemon formats the tree, judges `quality` and keeps ids
 stable across walks: [Computer-mcp — accessibility tools (ax_tree, ax_act)](ax-tree.md).
 
 ## Launch
-The `computer-mcp` launchd unit names `--home`, `--socket`, `--machine-name`
-and `--otlp-endpoint` on its command line
+The `computer-mcp` launchd unit names `--home`, `--socket` and `--machine-name`
+on its command line
 ([launch flags](../../../desktop/browser/docs/operations.md#launch-flags)); the
 lease, queue, idle, stall and drain windows below are the constants of
 `COMPUTER_USE_CONFIG` (`services/desktop/computer/config.py`), and the local

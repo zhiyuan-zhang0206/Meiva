@@ -1,6 +1,6 @@
 # meiva:note
 # What an SDK load and its rollback settle on, decided from values their callers collected: the
-# sampling owner, the clients and the clock a full load keeps from the installation it replaces
+# sampling owner and the clock a full load keeps from the installation it replaces
 # (and the refusal of a first load with no owner to retain), and the failure a rollback ends with.
 # The loader (`extensions.py`) and the installer (`install.py`) read the process and run the
 # effects; these functions only choose.
@@ -12,37 +12,33 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from base.clock import Clock
-from meiva.sdk_surface.installation import EventPipelines, Installation, SamplingPolicyOwner
+from meiva.sdk_surface.installation import Installation, SamplingPolicyOwner
 
 
 @dataclass(frozen=True, slots=True)
 class Carried:
     sampling: SamplingPolicyOwner
-    clients: EventPipelines | None
     clock: Clock | None
 
 
 # meiva:note
-# The owner, clients and clock one load runs with: each the caller named, else the replaced
+# The owner and clock one load runs with: each the caller named, else the replaced
 # installation's (`previous`, absent for a surface-only load and for a first load). A load with
 # no owner after that is refused, because the installation it builds must retain one.
 def carry_over(
     previous: Installation | None,
     *,
     sampling: SamplingPolicyOwner | None,
-    clients: EventPipelines | None,
     clock: Clock | None,
 ) -> Carried:
     if previous is not None:
         if sampling is None:
             sampling = previous.sampling
-        if clients is None:
-            clients = previous.clients
         if clock is None:
             clock = previous.clock
     if sampling is None:
         raise ValueError("the first SDK load needs the sampling owner its root retains")
-    return Carried(sampling=sampling, clients=clients, clock=clock)
+    return Carried(sampling=sampling, clock=clock)
 
 
 def _also_failed(exc: BaseException) -> str:

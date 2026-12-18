@@ -20,7 +20,6 @@ from agent.runtime.native.graph_hooks import CompleteAbort
 from agent.runtime.native.session import TurnCheckpoints
 from agent.runtime.native_contract import StallTiming
 from agent.turn.runloop import graph_config
-from agent.turn.trace_checkpoint import attach_trace_checkpoint_ref
 from base.agents.context import MeivaContext, NativeHostPrompt
 from base.agents.context.clients import ClientSet
 from base.agents.context.extensions import EMPTY
@@ -70,7 +69,6 @@ _LEGACY_SDK = (
 
 class _GraphHooks:
     flush_node_logs = staticmethod(flush_node_exit_aggregate)
-    link_trace = staticmethod(attach_trace_checkpoint_ref)
 
     def configure(self, agent_id: int, ctx: MeivaContext) -> RunnableConfig:
         return graph_config(

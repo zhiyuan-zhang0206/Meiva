@@ -234,7 +234,6 @@ class MeivaRuntimeSession:
             self._checkpoints.saver, self._agent_id, incarnation=self._ctx.original_incarnation
         )
         seed_latest_checkpoint_messages(self._checkpoints.reconstruction, result.get("messages"))
-        await self._hooks.link_trace(self._checkpoints.graph, self._ctx, self._agent_id)
 
     def interrupt(self, request: StopRequest) -> bool:
         turn = self._ctx.native_turn

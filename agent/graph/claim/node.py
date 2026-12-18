@@ -55,7 +55,6 @@ from agent.runtime.native_contract import RuntimeOwnershipLostError
 from base.agents.context import MeivaContext, agent_id_from_config
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
 from base.native_process.runtime_incarnation import ClaimAttempt, RowDisposition
-from base.telemetry.tracing import link_inbox_input
 
 from ._decide import decide
 from ._dispatch import (
@@ -170,8 +169,6 @@ async def settle_claimed_batch(
 ) -> Command[ClaimGoto]:
     require_native_harness(ctx.harness)
     _record_native_reservations(ctx, batch)
-    for item in batch:
-        link_inbox_input(item.trace_context)
     routing = resolve_routing(batch)
     st = BatchState()
     await dispatch_batch(ctx, state, agent_id, batch, routing, st)

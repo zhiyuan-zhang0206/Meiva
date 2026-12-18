@@ -38,7 +38,7 @@ def sdk_environment(
         previous = None
     context = MeivaContext(
         identity=AgentIdentity(agent_id=1, owns_loop=True),
-        clients=derived_clients(process_config, machine_identity),
+        clients=derived_clients(process_config),
         machine=machine_identity,
         clock_factory=lambda: system_clock(os.environ),
         user_home=Path.home(),

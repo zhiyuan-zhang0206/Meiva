@@ -12,10 +12,8 @@ from base.agents.context.identity import AgentIdentity
 from base.daemon.schedules.inputs import ScheduleInputs, schedule_entry
 from base.log import prepare_process_logging
 from base.native_process.loaded_commit import LoadedCommit
-from base.telemetry import bind_identity_if_unbound
 from meiva.boot import (
     ClientInputs,
-    deferred_clock_now,
     launched_clock,
     launched_machine,
     process_clients,
@@ -47,9 +45,7 @@ def fresh_schedule_entry(
     clock = launched_clock(process_env)
     prior = getattr(meiva, "context", None)
     rng = random.SystemRandom()
-    clients = process_clients(
-        inputs=ClientInputs.launched(clock), machine=machine, home=home, rng=rng
-    )
+    clients = process_clients(inputs=ClientInputs.launched(), home=home)
     schedule_raw = process_env.get("MEIVA_SCHEDULE_ID")
     owner_raw = process_env.get("MEIVA_AGENT_ID")
     identity = None
@@ -74,15 +70,15 @@ def fresh_schedule_entry(
         )
     )
     try:
-        yield ScheduleInputs(clients.event_pipeline, image, machine=machine, home=home)
+        yield ScheduleInputs(image, machine=machine, home=home)
     except BaseException as primary:
         try:
-            clients.close(pipeline_timeout=2)
+            clients.close()
         except BaseException as cleanup:
             primary.add_note(f"schedule entry cleanup failed: {cleanup!r}")
         raise
     else:
-        clients.close(pipeline_timeout=2)
+        clients.close()
     finally:
         if prior is None:
             process_context.unbind_context()
@@ -94,26 +90,9 @@ def fresh_schedule_entry(
 # A script's `__main__` hands over `MEIVA_SCHEDULE_INPUTS` (what the runner injected, or `None`
 # when the script is run by hand). Inputs from a runner are borrowed as they are; a hand run
 # opens process logging and owns a fresh entry for the image this process loaded.
-#
-# `process` is the schedule's telemetry process (`harness-cli-update`, `claude-auth-keepalive`), bound here
-# ahead of the first event the process writes. Left to the SDK, the process is labelled `sdk`, and
-# `sdk` is a loss-only process: the OTLP `MeterProvider` is then built once with a view that drops
-# every metric, and the later `init_gateway_process(name)` renames the logs but cannot rebuild it.
-# A launched schedule (`MEIVA_SCHEDULE_ID` in its environment, the production launch) is labelled
-# `sdk` already at its script's top-level `import meiva`, so the binding replaces that SDK label
-# as well as the unnamed state; it never renames any other name, so a runner-hosted entry keeps
-# the runner's.
 def open_schedule_entry(
-    borrowed: ScheduleInputs | None, *, home: Path, process: str | None = None
+    borrowed: ScheduleInputs | None, *, home: Path
 ) -> AbstractContextManager[ScheduleInputs]:
-    if process is not None:
-        image = process_context.loaded_code_image()
-        bind_identity_if_unbound(
-            process=process,
-            home=home,
-            now=deferred_clock_now,
-            deployed_sha=image.sha,
-        )
     if borrowed is not None:
         return schedule_entry(borrowed)
     prepare_process_logging()

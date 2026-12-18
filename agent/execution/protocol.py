@@ -72,21 +72,18 @@ def loads_typed(data: tuple[str, bytes]) -> object:
 
 # meiva:note
 # What the parent hands the child about the process it runs in, so the child reads no `.env` and
-# boots no configuration for these facts. `machine` is the node's name; `otlp_endpoint` is the
-# collector this launch exports to, `None` when the parent has export off; `settings` is the
+# boots no configuration for these facts. `machine` is the node's name; `settings` is the
 # agent's resolved overlay (framework pins and plugin pins), the map that used to ride the
 # `MEIVA_AGENT_CONFIG_OVERLAY` environment variable. Secrets never ride here: provider keys keep
 # arriving in the child's environment.
 @dataclass(frozen=True)
 class ExecLaunch:
     machine: str
-    otlp_endpoint: str | None
     settings: Mapping[str, object]
 
     def to_envelope(self) -> dict[str, object]:
         return {
             "machine": self.machine,
-            "otlp_endpoint": self.otlp_endpoint,
             "settings": dict(self.settings),
         }
 
@@ -97,7 +94,6 @@ class ExecLaunch:
             raise TypeError("exec request launch settings must be an object")
         return cls(
             machine=str_field(raw, "machine"),
-            otlp_endpoint=optional_str_field(raw, "otlp_endpoint"),
             settings=settings,
         )
 
