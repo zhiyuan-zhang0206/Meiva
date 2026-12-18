@@ -652,8 +652,8 @@ it("parses external MCP roster metadata, display_to_user timeline entries, and u
 it("parses live agent steps snapshots and degrades gracefully on 404 and 405", async () => {
   const snapshot = {
     steps: [
-      { title: "Inspect", status: "done", blocked_reason: null, status_changed_at: "2026-12-15T08:00:00Z" },
-      { title: "Wait", status: "blocked", blocked_reason: "CI check", status_changed_at: "2026-12-15T08:01:00+00:00" },
+      { title: "Inspect", status: "done", status_changed_at: "2026-12-15T08:00:00Z" },
+      { title: "Waiting for the CI check", status: "in_progress", status_changed_at: "2026-12-15T08:01:00+00:00" },
     ],
     updated_at: "2026-12-15T08:01:00Z",
     max_visible_items: 6,
@@ -688,7 +688,11 @@ it("parses live agent steps snapshots and degrades gracefully on 404 and 405", a
 
   expect(isAgentStepsSnapshot({ steps: [], updated_at: null, max_visible_items: 6 })).toBe(true);
   expect(isAgentStepsSnapshot({ steps: [], updated_at: null, max_visible_items: 0 })).toBe(false);
-  expect(isAgentStepsSnapshot({ steps: [{ title: "Step", status: "pending", blocked_reason: null, status_changed_at: "not-a-date" }], updated_at: null, max_visible_items: 6 })).toBe(false);
+  expect(isAgentStepsSnapshot({ steps: [{ title: "Step", status: "pending", status_changed_at: "not-a-date" }], updated_at: null, max_visible_items: 6 })).toBe(false);
+  expect(isAgentStepsSnapshot({
+    ...snapshot,
+    steps: [{ title: "Step", status: "blocked", status_changed_at: "2026-12-15T08:00:00Z" }],
+  })).toBe(false);
 });
 
 it("fetches unscoped host commands and scoped per-agent commands", async () => {

@@ -14,7 +14,6 @@
   "unreadable": "This file can't be shown here.",
   "filesSharedContext": "Shared context",
   "stepsLabel": "Progress steps",
-  "stepsBlockedPrefix": "Waiting:",
   "workspaceFiles": "Files",
   "downloadFile": "Download file",
   "filesClose": "Close {name}",

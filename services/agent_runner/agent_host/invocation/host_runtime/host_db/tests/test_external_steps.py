@@ -50,7 +50,7 @@ def test_external_steps_roundtrip(tmp_path: Path) -> None:
             items=[
                 StepItemIn(title="Inspect", status="done"),
                 StepItemIn(title="Verify", status="pending"),
-                StepItemIn(title="Wait sign-off", status="blocked", blocked_reason="Need review"),
+                StepItemIn(title="Waiting for review", status="in_progress"),
             ],
             now=_T1,
             max_visible_items=4,
@@ -99,7 +99,7 @@ def test_external_steps_validation_and_peer_sync_convergence(tmp_path: Path) -> 
             agent_uuid=agent_uuid,
             items=[
                 StepItemIn(title="Old step", status="done"),
-                StepItemIn(title="Blocked step", status="blocked", blocked_reason="Waiting CI"),
+                StepItemIn(title="Waiting for CI", status="in_progress"),
             ],
             now=_T1,
         )
@@ -126,7 +126,7 @@ def test_external_steps_validation_and_peer_sync_convergence(tmp_path: Path) -> 
         )
         synced = store.read_steps(conn_b, agent_uuid)
         assert synced.updated_at == _T1
-        assert [(s.title, s.status, s.blocked_reason) for s in synced.steps] == [
-            ("Old step", "done", None),
-            ("Blocked step", "blocked", "Waiting CI"),
+        assert [(s.title, s.status) for s in synced.steps] == [
+            ("Old step", "done"),
+            ("Waiting for CI", "in_progress"),
         ]

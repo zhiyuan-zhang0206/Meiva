@@ -576,6 +576,44 @@
         "title": "AgentStatus",
         "type": "string"
       },
+      "AgentStepsSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepItem"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "max_visible_items": {
+            "default": 6,
+            "maximum": 30,
+            "minimum": 1,
+            "title": "Max Visible Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "steps",
+          "updated_at",
+          "max_visible_items"
+        ],
+        "title": "AgentStepsSnapshot",
+        "type": "object"
+      },
       "AgentVisibilityResult": {
         "properties": {
           "display_to_user": {
@@ -7319,6 +7357,39 @@
         ],
         "title": "StatsWindowHours",
         "type": "integer"
+      },
+      "StepItem": {
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "in_progress",
+              "done",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_changed_at": {
+            "format": "date-time",
+            "title": "Status Changed At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "status",
+          "status_changed_at"
+        ],
+        "title": "StepItem",
+        "type": "object"
       },
       "SubscriptionAccountID": {
         "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$",

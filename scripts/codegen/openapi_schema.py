@@ -61,6 +61,7 @@ from base.api_contracts.status import (
     SubscriptionBalance,
     SubscriptionWindow,
 )
+from base.api_contracts.user_delivery import AgentStepsSnapshot
 from base.api_contracts.web.attention import AttentionFocusIn
 from base.api_contracts.web.commands import CommandItem
 from base.api_contracts.web.feedback import SuggestionFeedback
@@ -124,6 +125,7 @@ _RESPONSE_MODELS: tuple[type[object], ...] = (
     AgentMessageEnqueued,
     AgentRoster,
     AgentStatus,
+    AgentStepsSnapshot,
     AgentVisibilityResult,
     AnswerQuestions,
     AttentionCounts,

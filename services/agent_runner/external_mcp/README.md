@@ -64,7 +64,7 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
   - Withdraws an open question that is no longer needed.
 - `set_steps(caller, steps)`
   - Replaces (or clears with `[]`) the calling external agent's pinned user-facing progress checklist shown above the Meiva UI composer (`AgentStepsSnapshot`, up to 30 items).
-  - Each item requires `title` (1..200 chars) and `status` (`"pending"`, `"in_progress"`, `"done"`, `"blocked"`, `"skipped"`), plus `blocked_reason` (required iff `status == "blocked"`).
+  - Each item requires `title` (1..200 chars) and `status` (`"pending"`, `"in_progress"`, `"done"`, `"skipped"`). Describe waits in the title.
   - Update only at stage transitions, replans, completion, or external waits; strictly separate from `report_work_steps`.
 - `report_work_steps(caller, steps, turn_key?, inbox_id?, display_id?)`
   - Reports intermediate L2 work steps (`agent_reasoning`, `agent_code`, `code_output`) for the calling external agent turn so Meiva UI renders them inside collapsible Working blocks.

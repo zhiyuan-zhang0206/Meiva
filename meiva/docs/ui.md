@@ -41,6 +41,13 @@ authorization. Each ask sends a system notification, withdrawn when the
 question is answered or closed. Rewriting `to_user.md` cannot overwrite pending
 questions; it remains an editable overview.
 
+## Progress steps
+
+`set_steps(steps)` replaces the pinned progress checklist and returns its updated
+snapshot. Pass an empty list to clear it. Each item has a concise `title` and a
+`status` of `pending`, `in_progress`, `done`, or `skipped`. Describe a wait in the
+title, for example "Waiting for CI to finish".
+
 ## Delivery modes
 
 `naive` shows ordinary assistant text; `prefix` (the compatibility default)

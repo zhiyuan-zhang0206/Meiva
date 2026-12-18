@@ -29,7 +29,7 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 2. **Read and acknowledge the inbox:** Call `get_inbox(caller, unread_only=True)`, process each entry's `content`, and call `ack_inbox(caller, inbox_ids=[...])`.
 3. **Respond on the right channel:**
    - For status updates, answers, or results for a human user: call `display_to_user(caller, content=..., suggestions=[...], inbox_id=..., operation_key=...)`.
-   - For a high-level user-facing progress checklist above the composer: call `set_steps(caller, steps=[{"title": ..., "status": ...}])` at stage transitions, replans, completion, or external waits (`blocked` + `blocked_reason`).
+   - For a high-level user-facing progress checklist above the composer: call `set_steps(caller, steps=[{"title": ..., "status": ...}])` at stage transitions, replans, completion, or external waits. Describe waits in the title.
    - For structured decisions or clarifications from a human user: call `ask(caller, questions=[...], operation_key=...)`.
    - For delegating or coordinating with cluster or peer agents: call `send_message(caller, to=..., content=..., operation_key=...)`, `spawn_agent(caller, ...)`, `get_status(agent=...)`, `get_last_message(agent=...)`, or `interrupt_agent(agent=..., message=...)`.
 4. **Pass files by the handoff protocol:** A cloud client passes files through Google Drive with a size and SHA-256 check, never as message content; see [the file handoff protocol](../SKILL.md#cloud-personal-agent---cluster-file-handoff-protocol).
@@ -42,7 +42,7 @@ The human user's attention is often on Meiva Web/App UI. Replying solely in the 
 - `ack_inbox(caller, inbox_ids)` marks entries processed by their message IDs.
 - `display_to_user(caller, content, suggestions?, inbox_id?, operation_key?)`: `inbox_id` names the message being answered; `operation_key` makes a retry idempotent.
 - `ask(caller, questions, operation_key?)`: each question has `title`, optional `content`, `type` (`text` by default, `single_select`, `multi_select`), `options` (required, non-empty `{id, label, description?}` list for the select types), and optional `note_suggestion`.
-- `set_steps(caller, steps)`: at most 30 items; each needs `title` (1 to 200 characters) and `status` (`pending`, `in_progress`, `done`, `blocked`, `skipped`), with `blocked_reason` required when the status is `blocked` and refused otherwise.
+- `set_steps(caller, steps)`: at most 30 items; each needs `title` (1 to 200 characters) and `status` (`pending`, `in_progress`, `done`, `skipped`).
 - `report_work_steps(caller, steps, turn_key?, inbox_id?, display_id?)`: L2 work items (`agent_reasoning`, `agent_code`, `code_output`), upserted by `(agent_uuid, turn_key, item_id)`.
 
 ### Discovery and filtering (`list_agents`)

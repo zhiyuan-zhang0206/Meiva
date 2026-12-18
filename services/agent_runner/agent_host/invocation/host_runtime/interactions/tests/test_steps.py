@@ -88,7 +88,7 @@ def test_host_steps_read_write_and_apply_operator_steps(tmp_path: Path) -> None:
         _AGENT,
         [
             StepItemIn(title="Inspect", status="done"),
-            StepItemIn(title="Verify", status="blocked", blocked_reason="Waiting review"),
+            StepItemIn(title="Waiting for review before verification", status="in_progress"),
         ],
         lambda _conn: None,
     )
