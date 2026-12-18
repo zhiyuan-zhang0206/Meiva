@@ -28,7 +28,7 @@ record, at DEBUG, owner-only (`0700` directory, `0600` file) and through `add_si
 | `agent`, `inbox_id`, `trace_id` | only when the record has the `extra` binding `agent_id` (not the `-` sentinel), `inbox_id` or `trace_id` |
 | `exc` | only when an exception is attached: its traceback, formatted by stdlib `traceback` (no frame variables) |
 
-A field that reuses one of these keys is refused. loguru treats a callable format's result as a
+loguru treats a callable format's result as a
 template, so the line is escaped for it (`<` as `\u003c`, doubled braces); a JSON reader gets the
 message back unchanged.
 

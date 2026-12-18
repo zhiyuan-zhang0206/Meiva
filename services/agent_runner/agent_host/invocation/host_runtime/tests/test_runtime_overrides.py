@@ -3,7 +3,6 @@ import os
 import shlex
 import sqlite3
 import stat
-import subprocess
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, closing
@@ -396,34 +395,3 @@ async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_t
     assert admitted.status is HostTurnStatus.COMPLETED
     assert admitted.result is not None
     assert await adapter.read_reply(agent, admitted.result) == "reply 1: queued turn after crash"
-
-
-def test_a_host_whose_stderr_is_outside_its_home_refuses_to_start(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    foreign = tmp_path / "other" / "agent-host.err.log"
-    foreign.parent.mkdir()
-    with foreign.open("wb") as stderr:
-        done = subprocess.run(  # noqa: S603
-            [
-                sys.executable,
-                "-m",
-                _HOST,
-                "--home",
-                str(home),
-                "--config",
-                str(home / "host.json"),
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=stderr,
-            env={"PATH": os.defpath, "HOME": str(tmp_path)},
-            timeout=120,
-            check=False,
-        )
-    assert done.returncode == 2
-    message = foreign.read_text()
-    assert message.count("\n") == 1, message
-    assert str(foreign.resolve()) in message
-    assert str(home.resolve()) in message
-    assert not (home / "logs").exists()

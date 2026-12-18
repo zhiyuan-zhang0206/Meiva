@@ -39,7 +39,7 @@ from services.agent_runner.host_deploy import default_run_subprocess, reap_stale
 from ...lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot
 from ...lifecycle.host_lifecycle import StopReason, release_of, stop_reason
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
-from ...lifecycle.stdio import refuse_foreign_stdio, rotate_stderr_file
+from ...lifecycle.stdio import rotate_stderr_file
 from ..provider.host_turn import HOST_HARNESS_ENV_KEYS
 from .capabilities.schedule_engine import ScheduleLaunch
 from .config import (
@@ -379,8 +379,8 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
 
 
 # meiva:note
-# The start of this process, before anything else it does. A serving host refuses a stdout or
-# stderr that writes outside the home, rotates an oversized launchd stderr file, then opens
+# The start of this process, before anything else it does. A serving host rotates an oversized
+# launchd stderr file, then opens
 # `<host home>/logs/host.jsonl`: from then on every log record goes to that file and none to stderr,
 # which keeps only crash output (an uncaught traceback, faulthandler). The file opens before the
 # first record, so no startup record needs buffering. `--check-managed-provider-credentials` is a
@@ -390,7 +390,6 @@ def _start(args: _HostArguments, home: Path) -> tuple[LoadedCommit, HostBoot]:
     serving = not args.check_managed_provider_credentials
     rotated = None
     if serving:
-        refuse_foreign_stdio(home)
         rotated = rotate_stderr_file(STDERR_ROTATE_BYTES)
     image = LoadedCommit.capture()
     boot = HostBoot(uuid4().hex, release_of(image.source_root, image.sha))

@@ -146,20 +146,14 @@ written before the output columns existed keeps NULL there, meaning unknown.
 
 ### Logs and stdio
 
-A serving host start does three things before anything else
-([`lifecycle/stdio.py`](../stdio.py), decisions in [`lifecycle/boot.py`](../boot.py)):
+A serving host start does two things before anything else
+([`lifecycle/stdio.py`](../stdio.py)):
 
-1. **It refuses a foreign stdio.** When stdout or stderr is a regular file whose real path is
-   not inside the real path of `--home`, the host writes one line naming both paths to stderr
-   and exits 2. A stream that is not a regular file (a tty, pipe, socket, `/dev/null`, the
-   journal) is allowed. A staging host whose stderr was the production home's
-   `agent-host.err.log` once mixed its tracebacks into that file. The rendered plist sends
-   stdout and stderr to `<host home>/logs/agent-host.{out,err}.log`, inside the home.
-2. **It rotates launchd's stderr file.** launchd appends to `logs/agent-host.err.log` and never
+1. **It rotates launchd's stderr file.** launchd appends to `logs/agent-host.err.log` and never
    rotates it. When fd 2 is a regular file over 10 MB, the host renames it to
    `agent-host.err.log.1` (replacing an older one), opens a fresh file at the original path and
    `dup2`s it onto fd 2, and onto fd 1 when fd 1 is the same file.
-3. **It opens its log**, `<host home>/logs/host.jsonl`, a
+2. **It opens its log**, `<host home>/logs/host.jsonl`, a
    [flat JSON file](../../../../../base/log/docs/sinks.md#the-flat-json-file): 20 MB per file, ten
    rotated files, none older than fourteen days. Every line carries `boot_id`, `home` and
    `release`, the same `boot_id` and `release` as the start's

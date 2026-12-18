@@ -392,10 +392,6 @@ class RotationPolicy:
     keep: int
     max_age: datetime.timedelta
 
-    def __post_init__(self) -> None:
-        if self.size_bytes < 1 or self.keep < 0 or self.max_age <= datetime.timedelta(0):
-            raise ValueError(f"invalid rotation policy: {self!r}")
-
 
 def rotated_files_to_remove(mtimes: Mapping[str, float], *, policy: RotationPolicy) -> list[str]:
     """The rotated files `policy` removes, given each one's modification time.
@@ -430,12 +426,6 @@ def _retention(policy: RotationPolicy) -> Callable[[list[str]], None]:
 def _utc_timestamp(moment: datetime.datetime) -> str:
     utc = moment.astimezone(datetime.UTC)
     return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
-
-
-def _check_flat_fields(fields: Mapping[str, str | None]) -> None:
-    clash = (set(FLAT_JSON_RECORD_KEYS) | set(FLAT_JSON_OPTIONAL_KEYS) | {"exc"}) & set(fields)
-    if clash:
-        raise ValueError(f"flat JSON fields reuse record keys: {sorted(clash)}")
 
 
 def flat_json_line(record: loguru.Record, fields: Mapping[str, str | None]) -> str:
@@ -485,7 +475,6 @@ def add_flat_json_sink(
     another writer.
     """
     constant = dict(fields)
-    _check_flat_fields(constant)
 
     def template(record: loguru.Record) -> str:
         return _loguru_template(flat_json_line(record, constant))

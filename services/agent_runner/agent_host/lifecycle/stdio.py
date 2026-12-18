@@ -1,4 +1,4 @@
-"""The host start's stdio: refuse a stream that writes outside the home, rotate launchd's stderr."""
+"""The host start's stdio: rotate launchd's stderr file."""
 
 from __future__ import annotations
 
@@ -8,11 +8,8 @@ import stat
 import sys
 from pathlib import Path
 
-from .boot import foreign_stdio_refusal
+__all__ = ["regular_file_path", "rotate_stderr_file"]
 
-__all__ = ["refuse_foreign_stdio", "regular_file_path", "rotate_stderr_file"]
-
-_STDIO = {"stdout": 1, "stderr": 2}
 _PATH_MAX = 1024
 
 
@@ -33,17 +30,6 @@ def regular_file_path(fd: int) -> Path | None:
     else:
         opened = str(Path(f"/proc/self/fd/{fd}").readlink())
     return Path(os.path.realpath(opened))
-
-
-def refuse_foreign_stdio(home: Path) -> None:
-    """Exit 2 with one stderr line when stdout or stderr is a regular file outside `home`."""
-    refusal = foreign_stdio_refusal(
-        {name: regular_file_path(fd) for name, fd in _STDIO.items()}, home.resolve()
-    )
-    if refusal is not None:
-        _ = sys.stderr.write(refusal + "\n")
-        _ = sys.stderr.flush()
-        raise SystemExit(2)
 
 
 def rotate_stderr_file(limit_bytes: int) -> Path | None:

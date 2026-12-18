@@ -1,4 +1,4 @@
-"""A host start's boot identity and stdio: the foreign-stdio refusal and the stderr rotation."""
+"""A host start's stdio: the launchd stderr rotation."""
 
 from __future__ import annotations
 
@@ -9,9 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from services.agent_runner.agent_host.lifecycle.boot import (
-    foreign_stdio_refusal,
-)
 from services.agent_runner.agent_host.lifecycle.stdio import regular_file_path
 
 _CHILD = Path(__file__).with_name("stdio_child.py")
@@ -20,26 +17,6 @@ _SHA = "0" * 40
 
 def _env() -> dict[str, str]:
     return {"PATH": os.defpath, "HOME": os.environ.get("HOME", "/")}
-
-
-def test_a_regular_file_outside_the_home_is_refused() -> None:
-    home = Path("/srv/host")
-    inside = {"stdout": None, "stderr": home / "logs" / "agent-host.err.log"}
-    assert foreign_stdio_refusal(inside, home) is None
-    refusal = foreign_stdio_refusal(
-        {"stdout": None, "stderr": Path("/srv/other/logs/agent-host.err.log")}, home
-    )
-    assert refusal is not None
-    assert "/srv/other/logs/agent-host.err.log" in refusal
-    assert str(home) in refusal
-    assert foreign_stdio_refusal({"stdout": None, "stderr": None}, home) is None
-
-
-def test_a_sibling_whose_name_extends_the_home_is_outside_it() -> None:
-    refusal = foreign_stdio_refusal(
-        {"stderr": Path("/srv/host-staging/err.log")}, Path("/srv/host")
-    )
-    assert refusal is not None
 
 
 def test_only_a_regular_file_has_a_path(tmp_path: Path) -> None:

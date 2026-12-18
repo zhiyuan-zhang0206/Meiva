@@ -10,8 +10,6 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-import pytest
-
 from base.log import install_stdlib_intercept, logger
 from base.log.sinks import (
     HTTP_CLIENT_LOGGER_NAMES,
@@ -80,11 +78,6 @@ def test_bound_keys_and_an_exception_appear_only_when_present(tmp_path: Path) ->
     assert failed["level"] == "ERROR"
     assert "ZeroDivisionError" in str(failed["exc"])
     assert str(failed["exc"]).startswith("Traceback (most recent call last):")
-
-
-def test_fields_may_not_reuse_a_record_key(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="msg"):
-        _ = add_flat_json_sink(tmp_path / "host.jsonl", fields={"msg": "x"}, rotation=_WIDE)
 
 
 def test_the_file_rotates_at_its_size_and_keeps_the_count_bound(tmp_path: Path) -> None:

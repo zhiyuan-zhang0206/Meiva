@@ -1,15 +1,12 @@
-"""Facts and decisions a host start takes before it serves: its boot identity and its stdio."""
+"""Facts a host start fixes before it serves: its boot identity and its stderr rotation limit."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 
 __all__ = [
     "STDERR_ROTATE_BYTES",
     "HostBoot",
-    "foreign_stdio_refusal",
 ]
 
 # meiva:note
@@ -27,16 +24,3 @@ STDERR_ROTATE_BYTES = 10 * 1024 * 1024
 class HostBoot:
     boot_id: str
     release: str
-
-
-def foreign_stdio_refusal(streams: Mapping[str, Path | None], home: Path) -> str | None:
-    """The refusal line for a stdio stream that is a regular file outside `home`, or None.
-
-    `streams` maps a stream name to the real path of the regular file it writes, or None when it
-    is not a regular file (a tty, pipe, socket, `/dev/null` or the journal), which is allowed. A
-    host whose stderr lands in another home's log mixes two hosts' crash output in one file.
-    """
-    for name, path in streams.items():
-        if path is not None and not path.is_relative_to(home):
-            return f"refusing to start: {name} writes {path}, which is outside the host home {home}"
-    return None
