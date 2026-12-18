@@ -369,7 +369,6 @@ class HostAgyResident:
         self._identity: str | None = None
         self._ready = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
-        self._unconfirmed_background = 0
         self._unconfirmed_isolation = False
         self._registration = ProcessSDKRegistration()
         self._submitted = False
@@ -415,8 +414,8 @@ class HostAgyResident:
             )
             await self._publish(proof)
         except (AgyHostRecordError, OSError, ValueError):
-            self._unconfirmed_background += 1
-            logger.warning("Antigravity background outcome requires reconciliation")
+            # Our parser failing never blocks the agent: the turn stays in the CLI's record only.
+            logger.opt(exception=True).warning("Antigravity turn of its own could not be proved")
 
     def _admit(self) -> str | HostHarnessOutcome:
         """The session a new foreground input goes to, or why it cannot be submitted now."""
@@ -537,8 +536,8 @@ class HostAgyResident:
             self._unconfirmed_isolation = True
         return self._unconfirmed_isolation
 
-    async def close(self) -> tuple[bool, int]:
-        pending = len(self._session.background_work().items)
+    async def close(self) -> bool:
+        """Close the process; True when its writer isolation is confirmed."""
         _ = self._isolation_unconfirmed()
         try:
             await self._session.close()
@@ -551,8 +550,7 @@ class HostAgyResident:
             self._registration.close()
         if self._task is not None:
             await self._task
-        confirmed = self._session.close_isolated is True and not self._unconfirmed_isolation
-        return confirmed, pending + self._unconfirmed_background
+        return self._session.close_isolated is True and not self._unconfirmed_isolation
 
     def schedule_work(self) -> tuple[BackgroundItem, ...]:
         if self._task is None or self._task.done():

@@ -22,7 +22,10 @@ A Claude Code agent's CLI (`HostClaudeResident`) and a Codex agent's app-server
 selection in `external/resident_policy.py`. An Antigravity agent's ACP process (`HostAgyResident`)
 is kept the same way by `HostAgyResidents` (`external/host_agy_residents.py`), with the same
 policy, the same in-band interrupt (`session/cancel`) and the same stop note; it also holds the
-agent's provider writer, released once its close is confirmed.
+agent's provider writer (`external/host_agy_writer.py`), released once its close is confirmed.
+A turn Antigravity runs by itself over a finished task or a fired timer is proved from its record
+and recorded in `host_cli_turns`, like a Claude CLI's own turn. A turn the host cannot prove is
+logged and stays in the record only: it blocks neither the next input nor an interrupt.
 
 | Cause | Code |
 |---|---|
@@ -45,7 +48,7 @@ its CLI's stream in its own read loop for as long as the session lives, idle or 
 no turn of ours owns can be a turn the CLI began itself (below). For Codex, unowned reports go to the sink
 (`UnsolicitedOutput`) and wakes the agent as a `system:harness` inbound. Claude's background-task report
 is recorded in the event stream only and never goes to the sink: the CLI answers it in a turn of its own,
-which the host proves from the record and publishes as a host turn
+which the host proves from the record and records in `host_cli_turns`
 ([details](../claude/docs/background-tasks.md#outliving-a-host-turn)).
 
 ## Keeping a session that holds work

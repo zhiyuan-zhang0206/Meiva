@@ -18,6 +18,7 @@ from base.agents.runtime_events.host_provider_writer import (
     provider_writer_pending,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime_event import MAX_SEQ
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
@@ -31,9 +32,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     signed_origin,
     verify_document,
 )
-from services.agent_runner.agent_host.invocation.external.host_agy_background import (
-    HostAgyBackground,
-)
+from services.agent_runner.agent_host.invocation.external.host_agy_writer import HostAgyWriter
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.resident_policy import ResidentPolicy
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
@@ -50,6 +49,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.provider.codex_record import prove_codex_host_turn
 from services.agent_runner.agent_host.invocation.provider.host_turn import HostHarnessConfig
+from services.agent_runner.agent_host.invocation.settlement.cli_turns import read_cli_turns
 
 
 class _Wake:
@@ -154,8 +154,7 @@ async def test_antigravity_unsealed_stop_allows_the_next_input_in_the_same_sessi
     writes, config = _configured(home)
     (home / "multi-step").unlink()
     clock = clock_over(ManualTimers())
-    background = HostAgyBackground(writes, clock.now, {AGENT: home})
-    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock, background=background)
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
     executor = HostTurnExecutor(writes, adapter.run_turn, clock.now)
 
     def accept(text: str) -> int:
@@ -189,7 +188,7 @@ async def test_antigravity_unsealed_stop_allows_the_next_input_in_the_same_sessi
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert not provider_writer_pending(conn)
     if restart:
-        reopened = HostHarnessAdapter({AGENT: config}, writes, clock=clock, background=background)
+        reopened = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
         turns = HostTurnExecutor(writes, reopened.run_turn, clock.now)
         async with asyncio.timeout(10), reopened.resident_scope():
             await run_followup(turns)
@@ -508,7 +507,7 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
     _ = writes.accept(second_req).receipt
 
     async def crash_mid_turn(turn: HostTurnInput) -> HostTurnResult:
-        HostAgyBackground(writes, system_clock().now, {AGENT: home}).reserve(
+        HostAgyWriter(writes, system_clock().now).reserve(
             AGENT, 0, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
         )
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
@@ -531,7 +530,6 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
         {AGENT: config},
         writes,
         clock=system_clock(),
-        background=HostAgyBackground(writes, system_clock().now, {AGENT: home}),
     )
     executor = HostTurnExecutor(
         writes, restarted.run_turn, system_clock().now, restarted.read_reply
@@ -568,15 +566,12 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
 def test_startup_recovery_preserves_frozen_transfer_writer_fence(tmp_path: Path) -> None:
     home = tmp_path.resolve()
     writes, config = _configured(home)
-    HostAgyBackground(writes, system_clock().now, {AGENT: home}).reserve(
-        AGENT, 0, uuid5(AGENT, "before-handoff")
-    )
+    HostAgyWriter(writes, system_clock().now).reserve(AGENT, 0, uuid5(AGENT, "before-handoff"))
     writes.freeze_for_transfer(AGENT)
     restarted = HostHarnessAdapter(
         {AGENT: config},
         writes,
         clock=system_clock(),
-        background=HostAgyBackground(writes, system_clock().now, {AGENT: home}),
     )
     assert restarted.recover_startup(AGENT) is False
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
@@ -590,12 +585,10 @@ async def test_an_idle_antigravity_process_closes_after_its_ttl_and_releases_its
     writes, config = _configured(home)
     (home / "multi-step").unlink()
     clock = clock_over(ManualTimers())
-    background = HostAgyBackground(writes, clock.now, {AGENT: home})
     adapter = HostHarnessAdapter(
         {AGENT: config},
         writes,
         clock=clock,
-        background=background,
         resident_policy=ResidentPolicy(idle_ttl_seconds=0.0),
     )
     executor = HostTurnExecutor(writes, adapter.run_turn, clock.now)
@@ -617,3 +610,38 @@ async def test_an_idle_antigravity_process_closes_after_its_ttl_and_releases_its
         assert first.result is not None and second.result is not None
         assert second.result.session_id == first.result.session_id
     assert len((home / "launches").read_text().splitlines()) == 2, "the next input reopened it"
+
+
+async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox_row(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = _configured(home)
+    config = replace(config, user_delivery_mode="naive")
+    (home / "multi-step").unlink()
+    (home / "background").touch()
+    clock = system_clock()
+    observed: asyncio.Queue[tuple[HostTurnResult, int]] = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+
+    def observe(_agent: UUID, _generation: int, result: HostTurnResult, after: int) -> None:
+        _ = loop.call_soon_threadsafe(observed.put_nowait, (result, after))
+
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock, observe_cli_turn=observe)
+    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+    _ = writes.accept(
+        InboundRequest(
+            AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("one"), "chat", "one"
+        )
+    )
+    async with asyncio.timeout(10), adapter.resident_scope():
+        first = await executor.run_next(AGENT)
+        assert first is not None and first.status is HostTurnStatus.COMPLETED
+        (home / "release-background").touch()
+        result, after = await observed.get()
+    assert after == first.inbox_id
+    assert await adapter.read_reply(AGENT, result) == "detached fixture reply"
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        (turn,) = read_cli_turns(conn, low=0, high=MAX_SEQ)
+    assert (turn.after_inbox_id, turn.result) == (first.inbox_id, result)
+    assert executor.read_page(AGENT, after_id=0, limit=5)[-1].turn == first, "no inbox row"

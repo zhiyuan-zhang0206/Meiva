@@ -14,6 +14,7 @@ from base.lm.pricing import CacheTokens, PriceBook, quote
 from base.lm.pricing.cache_writes import cache_write_tokens, default_write_ttl
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnResult
 
+from .agy_background_record import AGY_BACKGROUND_TURN
 from .agy_record import AgyHostRecord, read_agy_sealed_planners
 from .claude_record import ClaudeHostRecord, read_claude_sealed_rows
 from .codex_record import CodexHostRecord, read_codex_sealed_rows
@@ -74,6 +75,8 @@ def extract_provider_turn_usage(
             fallback_time=fallback_time,
             prices=prices,
         )
+    if result.harness == "antigravity" and result.provider_turn_id.startswith(AGY_BACKGROUND_TURN):
+        return ()  # the proof of Antigravity's own turn names no planner rows to price
     if result.harness == "antigravity":
         evidence = AgyHostRecord.model_validate_json(result.evidence_ref)
         planners = read_agy_sealed_planners(home, evidence)

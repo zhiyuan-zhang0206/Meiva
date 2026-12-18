@@ -68,12 +68,6 @@ def _validate_interruption(
     if not writable or placement_generation != interruption.generation:
         raise ValueError("Antigravity interruption requires the current writable Host generation")
     current = _require_interruption_target(conn, interruption)
-    if (
-        _has_table(conn, "host_agy_background_uncertain")
-        and conn.execute("SELECT 1 FROM host_agy_background_uncertain LIMIT 1").fetchone()
-        is not None
-    ):
-        raise ValueError("Antigravity has unconfirmed background work")
     has_writer = provider_writer_pending(conn)
     if has_writer and not holds_provider_writer(
         conn, writer=interruption.writer, generation=interruption.generation
@@ -244,15 +238,6 @@ def _require_chat_receipt(conn: Connection, agent: UUID, turn: HostTurnRecord) -
         case _:
             pass
     raise ValueError("Antigravity interruption receipt does not match the committed inbox")
-
-
-def _has_table(conn: Connection, name: str) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (name,)
-        ).fetchone()
-        is not None
-    )
 
 
 def agy_isolation_digest(

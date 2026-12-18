@@ -19,6 +19,9 @@ from .agy_record import (
     read_agy_record_span,
 )
 
+# The turn id a result of Antigravity's own turn carries; a host turn's is `agy:<step>`.
+AGY_BACKGROUND_TURN = "agy-background:"
+
 
 def _omit_unset_mode(value: object) -> bool:
     return value is None
@@ -35,6 +38,10 @@ class AgyBackgroundRecord(BaseModel):
     end: int = Field(gt=0)
     digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     reply_mode: Literal["prefix"] | None = Field(default=None, exclude_if=_omit_unset_mode)
+
+    @property
+    def turn_id(self) -> str:
+        return f"{AGY_BACKGROUND_TURN}{self.start}"
 
     @model_validator(mode="after")
     def check_span(self) -> Self:
