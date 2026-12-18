@@ -15,7 +15,7 @@ The runtime does not end the turn when questions are asked. `meiva.ui.close_ques
 of the agent's own unanswered questions (`resolution='withdrawn'`); a question cannot be edited.
 
 The user answers all of an agent's open questions in one reply: each is answered or skipped, in
-question ID order. The reply is one inbound to the agent with a `Re: question #<id> "<title>"` block
+question ID order. The reply is one MMH system note to the agent with a `Re: question #<id> "<title>"` block
 per question; a skipped question reads `Skipped by the user.` and grants nothing. Reading a
 publication does not answer any question.
 

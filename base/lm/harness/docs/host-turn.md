@@ -263,7 +263,7 @@ either operation. Use a stable operation key to retry an ask after an
 uncertain result.
 
 The host stores the questions locally by Agent and generation. Browser
-answers and skips return as one ordinary chat input with a
+answers and skips return in one MMH system note in the user role, with a
 `Re: question #id` block for each question. The question panel updates on a
 live timeline signal and reads the host's committed state. Withdrawn questions
 do not enqueue an input.

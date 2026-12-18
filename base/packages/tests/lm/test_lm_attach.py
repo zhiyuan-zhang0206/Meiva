@@ -89,7 +89,7 @@ def test_blocks_interleave_each_caption_line_with_its_media(
     assert [b.get("type") for b in pack.blocks] == ["text", "text", "image_url", "text"]
     assert pack.blocks[0] == {
         "type": "text",
-        "text": "<system_note>\nFiles attached during this turn:\n</system_note>",
+        "text": "<system_note>\nFiles attached during this turn: (from MMH)\n</system_note>",
     }
     line1 = pack.blocks[1]["text"]
     assert isinstance(line1, str) and line1.startswith("- [1] example.png (image/png,")

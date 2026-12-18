@@ -18,7 +18,7 @@ from base.agents.history.native_source import (
     native_message_identity,
 )
 from base.agents.history.timeline_item import TimelineItem as TimelineItem
-from base.agents.messages.envelope import inbound_body
+from base.agents.messages.envelope import REPLY_SOURCE, inbound_body
 from base.agents.messages.image_dimensions import (
     ImageDimensions,
     dimensions_for_data_uris,
@@ -251,10 +251,9 @@ def _inbound_item(
     return TimelineItem(
         item_id=f"{msg_idx}.0",
         kind="inbound_chat",
-        source=kwargs.get("meiva_source"),
+        source="user" if kwargs.get("meiva_source") == REPLY_SOURCE else kwargs.get("meiva_source"),
         # meiva:note
-        # A system source's body sits inside the envelope's note tags; the card shows the
-        # text, not the framing (the source metadata classifies it).
+        # The card shows the original text and credits the person who answered a question.
         # meiva:link agent/messages/docs/message-format.md
         payload=kwargs.get("meiva_quote_body", _inbound_payload(raw_content, kwargs)),
         quote=Quote.model_validate(kwargs["meiva_quote"]) if "meiva_quote" in kwargs else None,

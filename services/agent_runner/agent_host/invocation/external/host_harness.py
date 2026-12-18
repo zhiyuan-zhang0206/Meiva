@@ -12,17 +12,19 @@ from uuid import UUID
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import AgentFrozenError, NotCurrentHostError
+from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RULE
+from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
 from base.agents.to_user.steps.host_store import read_agent_steps
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, steps_context_text
 from base.agents.upload_delivery.host_attachments import (
     WORKSPACE_REPLY_INSTRUCTION,
     AttachmentInfo,
+    attachment_notice,
     inbound_attachments,
     read_claimed_attachment,
-    with_attachment_note,
 )
 from base.api_contracts.agent_contract import Harness
 from base.lm.attach.files import image_dimensions_from_bytes
@@ -53,6 +55,10 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnOutcomeUnknownError,
     HostTurnRecord,
     HostTurnResult,
+    inbound_content,
+    inbound_peer,
+    inbound_received_at,
+    inbound_source,
 )
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyHostRecord,
@@ -137,10 +143,12 @@ class HostHarnessAdapter:
         fence: WriterFence | None = None,
         resident_policy: ResidentPolicy | None = None,
         observe_cli_turn: CliTurnObserver | None = None,
+        timestamps: TimestampSource | None = None,
     ) -> None:
         self._configs = dict(configs)
         self._writes = writes
         self._clock = clock
+        self._timestamps = timestamps
         self._register_tools = register_tools
         self._writer = HostAgyWriter(writes, clock.now)
         self._load_skills = load_skills
@@ -269,11 +277,21 @@ class HostHarnessAdapter:
         fresh_session: bool = False,
     ) -> HarnessInput:
         inbound = request.inbound
-        raw_content = await _expand_slash(inbound.content, inbound.kind, config, self._load_skills)
-        content = with_attachment_note(raw_content, inbound.payload_json)
-        if inbound.kind != "chat" or not content.strip():
-            raise HostTurnNotSubmittedError("Host harness accepts text chat input")
+        raw_content = await _expand_slash(
+            inbound_content(inbound), inbound.kind, config, self._load_skills
+        )
         files = inbound_attachments(inbound.payload_json)
+        if inbound.kind != "chat" or (not raw_content.strip() and not files):
+            raise HostTurnNotSubmittedError("Host harness accepts text chat input")
+        policy = TimestampPolicy.off() if self._timestamps is None else self._timestamps.policy()
+        content = await asyncio.to_thread(
+            self._render_inbound,
+            request,
+            quoted_context(raw_content, host_chat_quote(inbound.payload_json)),
+            policy,
+        )
+        if notice := attachment_notice(files):
+            content = f"{wrap_inbound(notice, 'system:attachments', inputs=policy)}\n\n{content}"
         images = await self._inline_images(request, config.harness, files)
         steps_context: str | None = None
         if (
@@ -286,10 +304,27 @@ class HostHarnessAdapter:
                 steps_context = f"{rendered}\n\n{STEPS_COMPACT_REMINDER}"
         return _host_input(
             inbound.receipt.inbox_operation_id,
-            quoted_context(content, host_chat_quote(inbound.payload_json)),
+            content,
+            policy=policy,
             images=images,
             handoff_context=handoff,
             steps_context=steps_context,
+        )
+
+    def _render_inbound(self, request: HostTurnInput, content: str, policy: TimestampPolicy) -> str:
+        inbound = request.inbound
+        source = inbound_source(inbound)
+        receipt = inbound.receipt
+        created_at = None
+        if policy.timestamps_enabled:
+            with self._writes.local_turn_transaction(receipt.agent, write=False) as (conn, _):
+                created_at = inbound_received_at(conn, receipt.inbox_id)
+        return wrap_inbound(
+            content,
+            source,
+            inputs=policy,
+            created_at=created_at,
+            peer=inbound_peer(source, request),
         )
 
     def _steering(
@@ -304,7 +339,9 @@ class HostHarnessAdapter:
             if entry is None:
                 return None
             try:
-                return await self._prepare_input(entry, config)
+                return await self._prepare_input(
+                    replace(entry, sender_lookup=request.sender_lookup), config
+                )
             except HostTurnNotSubmittedError:
                 steering.reject(entry.inbound.receipt.inbox_operation_id)
                 return None
@@ -616,15 +653,24 @@ def _host_input(
     content: str,
     *,
     images: tuple[ImageBlock, ...],
+    policy: TimestampPolicy,
     handoff_context: str | None = None,
     steps_context: str | None = None,
 ) -> HarnessInput:
     if steps_context is not None:
-        content = f"{steps_context}\n\n{content}"
+        steps_note = wrap_inbound(steps_context, "system:steps", inputs=policy)
+        content = f"{steps_note}\n\n{content}"
     if handoff_context is not None:
-        content = f"{handoff_context}\n\n{content}"
-    content = f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}\n\n{content}"
-    return HarnessInput.of(key, content, images)
+        handoff_note = wrap_inbound(handoff_context, "system:handoff", inputs=policy)
+        content = f"{handoff_note}\n\n{content}"
+    guidance = wrap_inbound(
+        "MMH delivers free human chat and system notes in the user role. Each note's first "
+        "line identifies its purpose and sender.\n"
+        f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}",
+        "system:turn_guidance",
+        inputs=policy,
+    )
+    return HarnessInput.of(key, f"{guidance}\n\n{content}", images)
 
 
 def _require_managed_subscription(config: HostHarnessConfig) -> None:

@@ -19,7 +19,8 @@ from growing. [Why these words](../../decisions/runtime/hosts/2026-12-18-cluster
 | The program that runs one agent's loop | **harness** | — |
 | Meiva's own harness under MMH (`harness="meiva"`) | **Meiva Harness (MH)** (`MeivaHarness*`, `meiva_harness_*`) | native |
 | An agent whose harness process a host supervises | **hosted agent** | native agent |
-| Framework-originated text the model must attribute to the platform. The envelope wraps the text in `<system_note>` and `</system_note>`, each on its own line. The model API receives the note inside a user-role message, separate from its system prompt and system role. MMH delivers lifecycle notes (stop, resume, interrupt) to any harness through the inbox with source `system` or `system:<subtype>`. MH produces in-loop notes such as compaction summaries, skill and memory recall, attachment notices, and reply-visibility corrections. See [Message Format](../../../agent/messages/docs/message-format.md#system-note-envelope). | **system note** | — |
+| Free chat typed by the human. MMH may prefix the text with a timestamp for the harness. The MMH timeline shows the original body and its own message time. | **MMH human message** | — |
+| An MMH message carrying peer messages, structured replies, schedules, watcher and shell notices, lifecycle notes, context blocks (memory recall, skill recall, startup guidelines, and attachment notices), or reply-visibility corrections. Its text begins with `<system_note>`, then a line identifying the message and sender, and ends with `</system_note>`. Every harness receives both MMH message kinds in the user role. A compaction summary belongs to the harness that manages that context. See [Message Format](../../../agent/messages/docs/message-format.md#system-note-envelope). | **MMH system note** | — |
 
 Other meanings of the same English words keep their standard names:
 

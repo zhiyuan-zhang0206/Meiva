@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 import httpx
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 from base.agents.to_user.steps.host_store import write_agent_steps
@@ -386,6 +386,14 @@ async def test_cross_node_questions_are_relayed_to_the_owning_node(
         }
         settled = await http.post(f"/api/agents/{_RELAY_AGENT}/questions/answers", json=submission)
         assert settled.status_code == 200, settled.content
+        timeline = await http.get(f"/api/agents/{_RELAY_AGENT}/timeline")
+        assert timeline.status_code == 200, timeline.content
+        entries = TypeAdapter(list[dict[str, JsonValue]]).validate_python(
+            _JSON_OBJ.validate_json(timeline.content)["entries"]
+        )
+        (reply,) = entries
+        assert reply["input_source"] == "operator"
+        assert reply["input"] == 'Re: question #1 "Ship it?"\n\nAnswer: yes'
         after = await http.get(f"/api/agents/{_RELAY_AGENT}/questions")
         assert _JSON_OBJ.validate_json(after.content)["open"] == []
 

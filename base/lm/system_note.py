@@ -1,7 +1,7 @@
 # meiva:note
-# The tags that frame a system note in the text the model reads. Framework text the model
-# must read as framework-originated — not as the human or a peer — is enclosed by one pair
-# of tags: the open tag on its own line, the body, the close tag on its own line.
+# The tags that frame a system note in the text the model reads. MMH uses a pair of tags
+# to enclose non-chat input, including peer messages and structured replies. The open and
+# close tags are on their own lines. MH compaction summaries use the same syntax.
 #
 # Both halves are built here and nowhere else, so they cannot drift apart: `wrap_system_note`
 # for a standalone note, and `SYSTEM_NOTE_LEAD` / `SYSTEM_NOTE_TRAIL` for a producer that has

@@ -141,12 +141,14 @@ def system_note_message(
     tag: NoteTag,
     picked_up_at: datetime,
     created_at: datetime | None = None,
+    heading: str | None = None,
 ) -> HumanMessage:
     """A framework-injected, system-styled note added to the conversation.
     Covers one-time guidance notes (SDK-primitive hints, the agent-reply
     pointer, the compact reminder, memory recall) and process-lifecycle
-    transitions (terminate / restart-complete / resurrect / fork identity) —
-    `tag` distinguishes which. Not tied to an inbound row.
+    transitions (terminate / restart-complete / resurrect / fork identity).
+    The tag identifies the note unless the caller supplies a more specific
+    heading, such as the path of a project instruction file.
 
     Distinguished from inbound_message by `meiva_msg_type='system_note'`; the
     timeline read side renders it as a system_marker keyed on `tag`. Carries no
@@ -165,8 +167,18 @@ def system_note_message(
         "meiva_msg_type": MeivaMsgType.SYSTEM_NOTE.value,
         "meiva_note_tag": tag.value,
     }
+    stamp = inputs.prefix(created_at or picked_up_at)
+    if heading is None:
+        topic = (
+            "Reply visibility correction"
+            if tag is NoteTag.REPLY_VISIBILITY
+            else tag.value.replace("_", " ").capitalize()
+        )
+        heading = f"{topic} from MMH {stamp}".rstrip()
+    else:
+        heading = f"{stamp}{heading}"
     return HumanMessage(
-        content=wrap_system_note(f"{inputs.prefix(created_at or picked_up_at)}{content}"),
+        content=wrap_system_note(f"{heading}:\n\n{content}"),
         additional_kwargs=_stamp_created_at(_stamp_picked_up(kwargs, picked_up_at), created_at),
     )
 

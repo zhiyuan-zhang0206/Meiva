@@ -310,9 +310,10 @@ records. An unverifiable or oversized segment remains indeterminate.
 
 All external harnesses read their timelines directly from the CLI's record
 ([harness turn](harness-turn.md#record-read-timeline-external-harnesses)). Settling an inbox row only updates
-`inbound_messages` (`commit_handed`); no database timeline rows are written. Synthetic
-inputs that no inbox row names (a context reset, a recovery note, a visibility correction) are sent to the CLI
-without appearing as standalone user rows on the timeline.
+`inbound_messages` (`commit_handed`); no database timeline rows are written.
+MMH context sent alongside an inbox input does not appear as a standalone user row
+on the timeline. The hosted external harnesses receive visibility guidance. The
+reply-visibility correction is currently delivered in MH.
 
 A hosted foreground reply covers the input cohort named by its opening turn
 and observed in context. An unanchored reply arriving after another input

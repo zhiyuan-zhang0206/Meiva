@@ -1,7 +1,7 @@
 exports = ["envelope.py", "external_caller.py", "guard.py", "harness_input_key.py", "identity.py", "image_dimensions.py", "inbound.py", "inbound_images.py", "kwargs.py", "lifecycle_text.py", "quote.py", "reply_intent.py", "timestamp_policy.py", "token_estimate.py"]
 
 [uses]
-"envelope.py" = ["timestamp_policy.py"]
+"envelope.py" = ["inbound.py", "timestamp_policy.py"]
 "guard.py" = ["identity.py"]
 "identity.py" = ["kwargs.py"]
 "inbound_images.py" = ["image_dimensions.py"]

@@ -15,8 +15,11 @@ def test_external_identity_round_trip(subject: str) -> None:
     assert CallerIdentity.from_source(caller.source()) == caller
     validate_source(caller.source())
     rendered = wrap_inbound("hello", caller.source(), inputs=_ENVELOPE_INPUTS)
-    assert rendered == f"External agent ({subject} / run-42; asserted provenance):\n\nhello"
-    assert not rendered.startswith(("Agent ", "["))
+    assert (
+        rendered
+        == "<system_note>\nPeer message from an unidentified agent:\n\nhello\n</system_note>"
+    )
+    assert subject not in rendered and "run-42" not in rendered
 
 
 def test_database_bigserial_client_id_fits_instance_and_wire_limit() -> None:
