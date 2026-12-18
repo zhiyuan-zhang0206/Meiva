@@ -364,7 +364,7 @@ def _apply_agent_summary(
     )
 
 
-def _parse_iso_utc(raw: str) -> datetime | None:
+def parse_utc_iso(raw: str) -> datetime | None:
     try:
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError:
@@ -373,8 +373,8 @@ def _parse_iso_utc(raw: str) -> datetime | None:
 
 
 def is_newer_or_equal_ts(candidate: str, existing: str) -> bool:
-    cand_dt = _parse_iso_utc(candidate)
-    exist_dt = _parse_iso_utc(existing)
+    cand_dt = parse_utc_iso(candidate)
+    exist_dt = parse_utc_iso(existing)
     if cand_dt is not None and exist_dt is not None:
         return cand_dt >= exist_dt
     return candidate >= existing

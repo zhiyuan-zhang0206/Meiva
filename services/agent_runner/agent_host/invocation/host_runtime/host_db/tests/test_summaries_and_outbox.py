@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import time
 from pathlib import Path
 
@@ -19,49 +18,37 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.outbox imp
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.summaries import (
     AgentSummaryInput,
-    RosterRevisionHub,
     read_cluster_agent_summaries,
     upsert_local_agent_summary,
 )
 
 
-def test_upsert_local_agent_summary_atomicity_and_roster_hub(tmp_path: Path) -> None:
+def test_upsert_local_agent_summary_writes_the_outbox_event(tmp_path: Path) -> None:
     host_db = ensure_host_db(tmp_path / "state")
-    hub = RosterRevisionHub()
-
-    async def _run() -> None:
-        waiter = asyncio.create_task(hub.wait_for_change(0, timeout_s=2.0))
-        await asyncio.sleep(0)
-        with host_db_connection(host_db) as conn:
-            seq = upsert_local_agent_summary(
-                conn,
-                AgentSummaryInput(
-                    agent_id=101,
-                    agent_uuid="uuid-101",
-                    host="main-mini",
-                    name="Coordinator",
-                    status="running",
-                    model="claude-sonnet",
-                    harness="claude",
-                    last_message_preview="Working on Wave 6",
-                    last_activity_at="2026-12-15T01:10:00Z",
-                    unread_count=2,
-                    updated_at="2026-12-15T01:10:00Z",
-                ),
-                hub=hub,
-            )
-            events, head_seq = read_outbox_since(conn, since_seq=0)
-            assert seq == 1
-            assert head_seq == 1
-            assert len(events) == 1
-            assert events[0].kind == "agent_summary"
-            assert events[0].entity_key == "101"
-            assert events[0].payload()["name"] == "Coordinator"
-
-        new_rev = await waiter
-        assert new_rev == 1
-
-    asyncio.run(_run())
+    with host_db_connection(host_db) as conn:
+        seq = upsert_local_agent_summary(
+            conn,
+            AgentSummaryInput(
+                agent_id=101,
+                agent_uuid="uuid-101",
+                host="main-mini",
+                name="Coordinator",
+                status="running",
+                model="claude-sonnet",
+                harness="claude",
+                last_message_preview="Working on Wave 6",
+                last_activity_at="2026-12-15T01:10:00Z",
+                unread_count=2,
+                updated_at="2026-12-15T01:10:00Z",
+            ),
+        )
+        events, head_seq = read_outbox_since(conn, since_seq=0)
+        assert seq == 1
+        assert head_seq == 1
+        assert len(events) == 1
+        assert events[0].kind == "agent_summary"
+        assert events[0].entity_key == "101"
+        assert events[0].payload()["name"] == "Coordinator"
 
 
 def test_read_cluster_agent_summaries_annotates_reachability_and_runs_fast(

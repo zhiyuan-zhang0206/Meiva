@@ -116,15 +116,6 @@ def read_cli_turns(conn: Connection, *, low: int, high: int) -> tuple[CliTurn, .
     return tuple(_cli_turn(row) for row in rows)
 
 
-def cli_turn_by_publication(conn: Connection, publication_id: int) -> CliTurn | None:
-    if not _has_table(conn):
-        return None
-    row = object_of(
-        conn.execute(_SELECT + "WHERE t.publication_id = ?", (publication_id,)).fetchone
-    )
-    return None if row is None else _cli_turn(row)
-
-
 def latest_cli_turn(conn: Connection) -> CliTurn | None:
     """The CLI turn with the newest publication."""
     if not _has_table(conn):

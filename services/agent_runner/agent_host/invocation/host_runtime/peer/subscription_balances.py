@@ -203,11 +203,6 @@ class LocalSubscriptionBalances:
             return mem
         return disk
 
-    def _cached_antigravity(
-        self, account: SubscriptionAccount, now: datetime
-    ) -> SubscriptionBalance:
-        return self._cached_reading(self._agy_cache, account, now)
-
     def _read_antigravity(self, account: SubscriptionAccount, now: datetime) -> SubscriptionBalance:
         cached = self._cached_reading(self._agy_cache, account, now)
         if not _is_recent(cached, now):

@@ -24,7 +24,6 @@ from .config import (
     require_executable,
     require_external_directory,
 )
-from .peer.operator_wire import LiveHostModel
 from .peer.subscription_balances import LocalSubscriptionBalances
 
 
@@ -116,14 +115,6 @@ def harness_configs_for(
         )
         for entry in config.agents
         if entry.agent in local and entry.native is None
-    }
-
-
-def live_handoff_models(profiles: Mapping[UUID, HostHarnessConfig]) -> dict[UUID, LiveHostModel]:
-    return {
-        agent: LiveHostModel(model=profile.model, reasoning_effort=profile.reasoning_effort)
-        for agent, profile in profiles.items()
-        if profile.external_handoff is not None and profile.model is not None
     }
 
 

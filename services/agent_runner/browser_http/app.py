@@ -173,7 +173,6 @@ def _register_question_and_display_routes(router: APIRouter, invoke: _InvokeFn) 
         return _unwrap_commands_response(await invoke("commands", agent, generation, {}))
 
     @router.post("/{agent}/questions/answers")
-    @router.post("/{agent}/questions/answer")
     async def answer_questions(
         agent: AgentRef,
         submission: QuestionSubmission,

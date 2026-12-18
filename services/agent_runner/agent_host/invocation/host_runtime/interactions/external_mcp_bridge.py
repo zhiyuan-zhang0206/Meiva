@@ -10,7 +10,6 @@ from sqlite3 import Connection
 from typing import Literal
 from uuid import UUID
 
-import httpx
 from fastapi import APIRouter
 
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
@@ -105,7 +104,6 @@ class HostExternalMcpBridge(
     available_harnesses: tuple[str, ...] = ("meiva", "claude_code", "codex", "antigravity")
     memory_root: Path | None = None
     memory_search_uri: str | None = None
-    memory_http_client: httpx.AsyncClient | None = None
     memory_semantic: SemanticMemory | None = None
     store: ExternalAgentStore = field(default_factory=ExternalAgentStore)
     external_watch: ExternalWatch = field(default_factory=lambda: ExternalWatch("ext-mcp-watch"))
@@ -125,12 +123,7 @@ class HostExternalMcpBridge(
             engine=self.schedule_engine,
             default_timezone=self.default_timezone,
             routing=CapabilityRouting(self.resolve_target, self._cluster_alias_for),
-            memory=MemoryAccess(
-                self.memory_root,
-                self.memory_search_uri,
-                self.memory_semantic,
-                self.memory_http_client,
-            ),
+            memory=MemoryAccess(self.memory_root, self.memory_search_uri, self.memory_semantic),
             births=self.managed_births,
             local_agents=self.provider_roster.keys(),
         )

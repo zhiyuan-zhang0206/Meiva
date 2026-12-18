@@ -12,7 +12,7 @@ from base.paths import run_dir
 
 _INSTANCE_LOCK = "agent_host.lock"
 
-__all__ = ["HeldInstanceLock", "host_serving", "take_instance_lock"]
+__all__ = ["HeldInstanceLock", "take_instance_lock"]
 
 
 class HeldInstanceLock:
@@ -60,15 +60,3 @@ def take_instance_lock(home: Path) -> HeldInstanceLock:
             error=str(exc),
         )
         sys.exit(1)
-
-
-# meiva:note
-# Whether an agent host serves `home` right now: its instance lock is held. A free lock is
-# taken and released at once, so asking never delays the host that starts next.
-def host_serving(home: Path) -> bool:
-    try:
-        fd = acquire_instance_lock(run_dir(home), _INSTANCE_LOCK)
-    except AlreadyRunningError:
-        return True
-    release_instance_lock(fd)
-    return False

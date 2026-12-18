@@ -28,7 +28,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.outbox imp
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.summaries import (
     AgentSummaryInput,
-    RosterRevisionHub,
     read_cluster_agent_summaries,
     upsert_local_agent_summary,
 )
@@ -351,7 +350,6 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
         )
 
     now = datetime(2026, 12, 15, 1, 25, 0, tzinfo=UTC)
-    hub_a, hub_b = RosterRevisionHub(), RosterRevisionHub()
     changes_a: list[tuple[str, int]] = []
     changes_b: list[tuple[str, int]] = []
 
@@ -365,7 +363,6 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
             client=http_client,
             clock=lambda: now,
             bearer_token=sample_token,
-            hub=hub_a,
             on_change=lambda peer, count: changes_a.append((peer, count)),
         )
         client_b = HostSyncClient(
@@ -377,7 +374,6 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
             client=http_client,
             clock=lambda: now,
             bearer_token=sample_token,
-            hub=hub_b,
             on_change=lambda peer, count: changes_b.append((peer, count)),
         )
 
@@ -399,7 +395,6 @@ async def test_two_host_partition_and_reconnect_convergence(tmp_path: Path) -> N
         assert elapsed_ms < 50.0
         assert res_a == {"host-b": 5} and res_b == {"host-a": 5}
         assert changes_a == [("host-b", 5)] and changes_b == [("host-a", 5)]
-        assert hub_a.revision == 1 and hub_b.revision == 1
         assert (f"Bearer {sample_token}", "host-a") in received_auth
         assert (f"Bearer {sample_token}", "host-b") in received_auth
 
