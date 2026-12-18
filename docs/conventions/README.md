@@ -7,6 +7,7 @@ behavior and domain contracts remain in component-local `docs/` and the
 
 - [Philosophy](philosophy.md) and [technology selection](technology-selection.md)
 - [Code placement, purity and dependency flow](architecture/code-placement-and-purity.md), [Python conventions](python-conventions.md) and [import layering](import-layering.md)
+- [Cluster vocabulary](architecture/vocabulary.md): one word per concept, retired names and their owners
 - [Development setup](dev-setup.md) and [testing](testing.md)
 - [Documentation maintenance](doc-maintenance.md) and [SDK docstrings](sdk-docstring-discipline.md)
 - [Technical-debt inspection](engineering/tech-debt.md) and [automated-check boundary](engineering/lint-vs-sweeper.md)

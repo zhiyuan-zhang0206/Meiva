@@ -230,6 +230,19 @@ repos:
         pass_filenames: false
         files: (\.py|^scripts/lint/baseline/config_plane\.json)$
 
+      # One word per cluster concept (docs/conventions/architecture/vocabulary.md): a cluster
+      # machine is a host, `node` means Node.js, `machine` is retired, and `native` means an
+      # OS-native process or app. Retired names in non-test Python are frozen in
+      # scripts/lint/baseline/vocabulary.json and no term's total may grow against the
+      # comparison commit.
+      - id: lint-vocabulary
+        name: lint vocabulary (retired names for a cluster host only shrink)
+        entry: .venv/bin/python scripts/lint/ratchets/vocabulary.py
+        language: system
+        stages: [manual]
+        pass_filenames: false
+        files: (\.py|^scripts/lint/baseline/vocabulary\.json)$
+
       # A fixture whose scope outlives the blast radius of the process global it
       # mutates. A session-scoped fixture in a SUBDIRECTORY conftest restores env in
       # a teardown that fires at end-of-session, so every test collected after that

@@ -27,7 +27,8 @@ permanent repository code. Do not bake transitional shims into the repository.
   contrib instrumentation to the same release as the existing locked components.
 - Source, comments, documentation, prompts and errors are English. Locale copy
   trees (`locales/`, `*.po`) are the only raw-CJK exception.
-- Keep one source of truth for shared facts and vocabulary. Respect the enforced import
+- Keep one source of truth for shared facts and
+  [vocabulary](docs/conventions/architecture/vocabulary.md). Respect the enforced import
   contracts and generate derived schema/types/constants from their sources.
 - A public SDK entry must guard an invariant or make a frequent operation
   shorter or harder to misuse; pure aliases are removed. See
