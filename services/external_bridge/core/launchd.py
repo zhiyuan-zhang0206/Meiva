@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import plistlib
 import re
 import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from services.agent_runner.host_deploy.plist import render_unit_plist
 
 CommandRunner = Callable[[Sequence[str]], tuple[int, str, str]]
 
@@ -85,22 +86,6 @@ def _build_program_args(options: LaunchdOptions) -> list[str]:
     return args
 
 
-def build_launchd_plist(options: LaunchdOptions) -> dict[str, object]:
-    label = plist_label(options.provider, options.agent_id)
-    log_dir = options.state_dir / "logs"
-    payload: dict[str, object] = {
-        "Label": label,
-        "ProgramArguments": _build_program_args(options),
-        "RunAtLoad": True,
-        "KeepAlive": True,
-        "StandardOutPath": str(log_dir / f"{label}.stdout.log"),
-        "StandardErrorPath": str(log_dir / f"{label}.stderr.log"),
-        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
-        "WorkingDirectory": str(options.host_home),
-    }
-    return payload
-
-
 def launchd_service_target(label: str, *, uid: int) -> str:
     return f"gui/{uid}/{label}"
 
@@ -140,7 +125,19 @@ def load_launchd_plist(
 
 
 def render_launchd_plist(options: LaunchdOptions) -> bytes:
-    return plistlib.dumps(build_launchd_plist(options), fmt=plistlib.FMT_XML, sort_keys=True)
+    label = plist_label(options.provider, options.agent_id)
+    log_dir = options.state_dir / "logs"
+    # The bridge unit has always been written with sorted keys; keeping them keeps its bytes.
+    return render_unit_plist(
+        label=label,
+        program_arguments=_build_program_args(options),
+        working_directory=options.host_home,
+        stdout_path=log_dir / f"{label}.stdout.log",
+        stderr_path=log_dir / f"{label}.stderr.log",
+        environment={"PYTHONUNBUFFERED": "1"},
+        lifecycle={"RunAtLoad": True, "KeepAlive": True},
+        sort_keys=True,
+    )
 
 
 def install_launchd_plist(options: LaunchdOptions, *, launch_agents_dir: Path) -> Path:
