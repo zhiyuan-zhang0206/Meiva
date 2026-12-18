@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
 
 from base.host.env.agent_env import session_child_env_keys
 
@@ -24,7 +23,6 @@ class AuthMode(StrEnum):
 @dataclass(frozen=True, slots=True)
 class AuthConfig:
     mode: AuthMode = AuthMode.OAUTH
-    config_dir: Path | None = None
     api_key_env: str = "ANTHROPIC_API_KEY"
     managed_subscription: bool = False
 
@@ -72,8 +70,6 @@ def build_env(
             env[OAUTH_TOKEN_ENV] = token
     else:
         raise ValueError(f"unknown auth mode: {auth.mode!r}")
-    if auth.config_dir is not None:
-        env["CLAUDE_CONFIG_DIR"] = str(auth.config_dir)
     if auth.managed_subscription:
         env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] = "1"
         env["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] = "1"

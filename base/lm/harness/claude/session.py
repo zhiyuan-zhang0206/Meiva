@@ -194,7 +194,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         evidence = await self._known_clone(resume)
         origin = None if evidence is not None else self._fork_origin(resume)
         if origin is not None:
-            home = claude_home(self.config.auth.config_dir, self._environ)
+            home = claude_home(self._environ)
             evidence = await clone_claude(self._clone_journal(origin), home, origin)
         if evidence is not None and resume is None:
             resume = await self._bind_clone(evidence)
@@ -320,7 +320,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             return None
         return await asyncio.to_thread(
             OpeningInputRecord.capture,
-            self.config.auth.config_dir,
             self._environ,
             self.config.cwd,
             session_id,
@@ -410,9 +409,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
     def _read_records(
         self, session_id: str, keys: Sequence[str]
     ) -> dict[str, Reconciliation] | None:
-        return reconcile_inputs(
-            claude_home(self.config.auth.config_dir, self._environ), session_id, keys
-        )
+        return reconcile_inputs(claude_home(self._environ), session_id, keys)
 
     def _build_options(self, resume: str | None) -> object:
         options = self._sdk.ClaudeAgentOptions
