@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import get_args
@@ -137,7 +136,3 @@ def parse_args(argv: Sequence[str]) -> ServerConfig:
         litert_path=ns.litert_path,
         require_api_key=ns.require_api_key,
     )
-
-
-def launch_command(config: ServerConfig, *, python: str) -> str:
-    return shlex.join([python, "-m", MODULE, *server_args(config)])

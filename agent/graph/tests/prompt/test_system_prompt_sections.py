@@ -14,12 +14,10 @@ from agent.preparation.prompt.live import LiveSdk, SectionInputs
 from agent.preparation.prompt.skill_selection import SkillView
 from agent.preparation.prompt.system_prompt import (
     FRAMEWORK_SECTIONS,
-    HARNESS_FRAMEWORK_SECTIONS,
     INVEST_IN_THE_FUTURE_SECTION,
     RANK_MEMORY_DISCIPLINE,
     FrameworkSection,
     agent_workspace_pointer,
-    build_harness_system_prompt,
     build_system_prompt,
     codeact_section,
     invest_in_the_future_section,
@@ -55,14 +53,8 @@ def _inputs(*, llm_model: str = "deepseek-flash", **changes: object) -> SectionI
     )
 
 
-@pytest.mark.parametrize(
-    "sections",
-    [FRAMEWORK_SECTIONS, HARNESS_FRAMEWORK_SECTIONS],
-    ids=["framework", "harness"],
-)
-def test_every_registered_section_renders_from_the_same_inputs(
-    sections: tuple[FrameworkSection, ...],
-) -> None:
+def test_every_registered_section_renders_from_the_same_inputs() -> None:
+    sections: tuple[FrameworkSection, ...] = FRAMEWORK_SECTIONS
     inputs = _inputs()
 
     rendered = [section.build(inputs) for section in sections]
@@ -600,23 +592,7 @@ def test_long_running_operation_without_fleet():
     assert "ongoing.md" not in prompt
 
 
-def test_harness_sdk_expand_section_exposes_identity() -> None:
-    from agent.preparation.prompt.system_prompt import harness_sdk_expand_section
-
-    rendered = harness_sdk_expand_section(_inputs(agent__sdk_expand_in_system_prompt=[]))
-    assert "## meiva.self" in rendered
-    assert "def terminate(" not in rendered
-    assert "AGENT_ID: int" in rendered
-    assert "MACHINE_SPEC: MachineSpec" in rendered
-    assert "def compact(summary: str)" not in rendered
-    assert "def restart(" not in rendered
-    assert "def attach(" not in rendered
-
-
-@pytest.mark.parametrize("builder", ["native", "harness"])
-def test_section_ordering_places_memory_after_keep_it_simple_and_capabilities_last(
-    builder: str,
-) -> None:
+def test_section_ordering_places_memory_after_keep_it_simple_and_capabilities_last() -> None:
     def custom_plugin_section(_slices: AgentSlices, *, catalog: ModelCatalog) -> str:
         del catalog
         return "# Custom plugin behavior\n\nAlways runs before capabilities."
@@ -645,14 +621,9 @@ def test_section_ordering_places_memory_after_keep_it_simple_and_capabilities_la
     )
     slices = _slices(llm_model="claude-sonnet-5")
     catalog = build_model_catalog(home=meiva_home())
-    if builder == "native":
-        prompt = build_system_prompt(
-            registry, slices, agent_id=1, catalog=catalog, home=meiva_home(), environ=ENVIRON
-        )
-    else:
-        prompt = build_harness_system_prompt(
-            registry, slices, agent_id=1, catalog=catalog, home=meiva_home(), environ=ENVIRON
-        )
+    prompt = build_system_prompt(
+        registry, slices, agent_id=1, catalog=catalog, home=meiva_home(), environ=ENVIRON
+    )
 
     headings = [line for line in prompt.splitlines() if line.startswith("# ")]
     keep_idx = headings.index("# Keep It Simple")

@@ -41,9 +41,6 @@ KIND_BODY = "body"
 # round-trips through the folded pk unambiguously.
 _SEP = "\x1f"
 
-_PK_MAX_LENGTH = 2048
-"""pk = path (≤1024) + sep + kind (≤16) + sep + chunk_idx — 2048 fits the worst case."""
-
 
 class ChunkHit(NamedTuple):
     """The best-scoring chunk row of one file in a top-k search.

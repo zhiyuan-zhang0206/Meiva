@@ -9,6 +9,8 @@ from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import cast
 
+import pytest
+
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
@@ -92,7 +94,9 @@ def _line_socket_server(
         thread.join(timeout=5.0)
 
 
-def test_codeact_meiva_mcps_chrome_and_computer_use_direct_calls() -> None:
+def test_codeact_meiva_mcps_chrome_and_computer_use_direct_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     with tempfile.TemporaryDirectory(prefix="mh-ca-", dir="/tmp") as td:
         run_dir = Path(td) / "run"
         chrome_sock = run_dir / "chrome-mcp.9222.sock"
@@ -124,10 +128,10 @@ def test_codeact_meiva_mcps_chrome_and_computer_use_direct_calls() -> None:
                 COMPUTER_MCP_SOCKET_ENV: str(computer_sock),
                 AGENT_ID_ENV: "405",
             }
-            chrome_proxy = mcps.direct_desktop_proxy("chrome", env)
-            computer_proxy = mcps.direct_desktop_proxy("computer_use", env)
-            assert chrome_proxy is not None
-            assert computer_proxy is not None
+            for key, value in env.items():
+                monkeypatch.setenv(key, value)
+            chrome_proxy = mcps.chrome
+            computer_proxy = mcps.computer_use
 
             assert chrome_proxy.list_pages() == "called list_pages by agent=405"
             assert computer_proxy.snapshot() == "called snapshot by agent=405"
@@ -145,9 +149,11 @@ def test_codeact_meiva_mcps_chrome_and_computer_use_direct_calls() -> None:
                 HOST_SDK_SOCKET_ENV: str(run_dir / "host-sdk.sock"),
                 AGENT_ID_ENV: "406",
             }
-            discovered_chrome = mcps.direct_desktop_proxy("chrome", discovered_env)
-            discovered_comp = mcps.direct_desktop_proxy("computer_use", discovered_env)
-            assert discovered_chrome is not None
-            assert discovered_comp is not None
+            for key in (CHROME_MCP_SOCKET_ENV, COMPUTER_MCP_SOCKET_ENV):
+                monkeypatch.delenv(key)
+            for key, value in discovered_env.items():
+                monkeypatch.setenv(key, value)
+            discovered_chrome = mcps.chrome
+            discovered_comp = mcps.computer_use
             assert discovered_chrome.list_pages() == "called list_pages by agent=406"
             assert discovered_comp.snapshot() == "called snapshot by agent=406"
