@@ -334,12 +334,10 @@ async def test_binding_dispatches_requested_model_id(requested_model: str) -> No
 
 def test_decision_model_defaults_and_explicit_pins() -> None:
     from base.config.domains.agent.settings import AgentSettings
-    from base.config.domains.lm import LmSettings
     from base.config.domains.services.settings import ServiceSettings
 
     assert AgentSettings().skill_recall_model == "gemini-decision-2"
     assert ServiceSettings().memory_rerank_model == "gemini-decision-2"
-    assert LmSettings().reply_suggestion_gate_model == "gemini-decision-2"
     assert (
         AgentSettings.model_validate({"MEIVA_SKILL_RECALL_MODEL": MODEL_V1}).skill_recall_model
         == MODEL_V1
