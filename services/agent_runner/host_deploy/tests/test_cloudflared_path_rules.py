@@ -300,11 +300,15 @@ def test_macbook_air_public_paths_match_the_retired_httpd_allowlist(path: str) -
 
 def test_macbook_air_keeps_its_tunnel_access_and_protocol() -> None:
     live, rendered = _doc(_MBA_LIVE), _doc(_mba_rendered())
-    for key in ("tunnel", "credentials-file", "originRequest", "protocol"):
+    for key in ("tunnel", "credentials-file", "protocol"):
         assert rendered[key] == live[key]
-    assert {r.get("hostname") for r in _ingress(_mba_rendered())} == {
-        r.get("hostname") for r in _ingress(_MBA_LIVE)
-    }
+    ingress = _ingress(_mba_rendered())
+    assert "originRequest" not in rendered
+    for rule in ingress:
+        assert rule.get("originRequest") == (
+            live["originRequest"] if rule.get("hostname") == _MBA_HOST else None
+        )
+    assert {r.get("hostname") for r in ingress} == {r.get("hostname") for r in _ingress(_MBA_LIVE)}
     assert sum(map(_mba_legacy, _MBA_PATHS)) > 40  # the sample exercises the allowlist
 
 

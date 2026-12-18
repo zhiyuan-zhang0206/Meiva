@@ -22,6 +22,7 @@ from services.agent_runner.host_deploy import PeerControllerConfig
 from services.agent_runner.host_deploy.contracts import resolve_host_config_path
 from services.agent_runner.host_deploy.plist import (
     CloudflaredPathRule,
+    validate_cloudflared_access,
     validate_cloudflared_path_rule,
 )
 
@@ -84,6 +85,7 @@ class CloudflaredTarget:
     access_aud: tuple[str, ...] = ()
     protocol: str | None = None
     path_rules: tuple[tuple[str, tuple[CloudflaredPathRule, ...]], ...] = ()
+    access_hostnames: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +257,7 @@ def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
             "hostnames",
             "access_team",
             "access_aud",
+            "access_hostnames",
             "protocol",
             "path_rules",
         }
@@ -272,20 +275,18 @@ def _parse_cloudflared(cf: object, *, prefix: str) -> CloudflaredTarget:
         hostnames=tuple(_require_non_empty_str(n, field=f"{prefix}.hostnames") for n in names),
         access_team=_opt_str(cf.get("access_team"), field=f"{prefix}.access_team"),
         access_aud=_str_tuple(cf.get("access_aud", []), field=f"{prefix}.access_aud"),
+        access_hostnames=_str_tuple(cf["access_hostnames"], field=f"{prefix}.access_hostnames")
+        if "access_hostnames" in cf
+        else None,
         protocol=_opt_str(cf.get("protocol"), field=f"{prefix}.protocol"),
         path_rules=_parse_path_rules(cf.get("path_rules", {}), prefix=f"{prefix}.path_rules"),
     )
     if unknown_hosts := sorted({name for name, _ in parsed.path_rules} - set(parsed.hostnames)):
         raise ValueError(f"{prefix}.path_rules names unknown hostnames: {', '.join(unknown_hosts)}")
-    if (parsed.access_team is None) != (not parsed.access_aud):
-        raise ValueError(f"{prefix} access_team and access_aud must be set together")
-    unsafe = (
-        parsed.tunnel,
-        *parsed.hostnames,
-        *parsed.access_aud,
-        *([parsed.access_team] if parsed.access_team else []),
+    validate_cloudflared_access(
+        parsed.hostnames, parsed.access_team, parsed.access_aud, parsed.access_hostnames
     )
-    if bad := [v for v in unsafe if not _LABEL_RE.fullmatch(v)]:
+    if bad := [v for v in (parsed.tunnel, *parsed.hostnames) if not _LABEL_RE.fullmatch(v)]:
         raise ValueError(f"{prefix} has unsafe values: {', '.join(bad)}")
     return parsed
 

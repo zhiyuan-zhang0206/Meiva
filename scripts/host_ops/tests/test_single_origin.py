@@ -12,8 +12,10 @@ import shlex
 import stat
 import subprocess
 from pathlib import Path
+from typing import cast
 
 import pytest
+import yaml
 
 from scripts.host_ops.host_deploy.cutover_bootstrap import Ops
 from scripts.host_ops.host_deploy.fleet_config import (
@@ -291,12 +293,58 @@ def test_fleet_config_keeps_path_rules_in_order(tmp_path: Path) -> None:
     )
 
 
+def test_fleet_plan_scopes_access_to_the_selected_hostname(tmp_path: Path) -> None:
+    _ = _install(tmp_path)
+    path = tmp_path / "fleet.json"
+    _ = path.write_text(
+        json.dumps(
+            _fleet_doc(
+                cloudflared={
+                    "hostnames": ["mcp.example.test", "app.example.test"],
+                    "path_rules": {
+                        "mcp.example.test": [{"path": "^/mcp$", "port": 8280}],
+                        "app.example.test": [{"path": "^/$", "port": 8280}],
+                    },
+                    "access_team": "team",
+                    "access_aud": ["aud"],
+                    "access_hostnames": ["app.example.test"],
+                }
+            )
+        )
+    )
+    target = load_fleet_config(path).hosts["mini"]
+    plan = plan_target(_local_ops(target, tmp_path, tmp_path), target)
+    assert plan.cloudflared_config is not None
+    rendered = cast("dict[str, object]", yaml.safe_load(plan.cloudflared_config))
+    access = {"access": {"required": True, "teamName": "team", "audTag": ["aud"]}}
+    assert "originRequest" not in rendered
+    assert rendered["ingress"] == [
+        {"hostname": "mcp.example.test", "path": "^/mcp$", "service": "http://127.0.0.1:8280"},
+        {"hostname": "mcp.example.test", "service": "http_status:404"},
+        {
+            "hostname": "app.example.test",
+            "path": "^/$",
+            "service": "http://127.0.0.1:8280",
+            "originRequest": access,
+        },
+        {"hostname": "app.example.test", "service": "http_status:404", "originRequest": access},
+        {"service": "http_status:404"},
+    ]
+
+
 @pytest.mark.parametrize(
     "doc",
     [
         _fleet_doc(extra=1),
         _fleet_doc(cloudflared={"hostnames": []}),
         _fleet_doc(cloudflared={"tunnel": "a b"}),
+        _fleet_doc(cloudflared={"access_hostnames": ["a.example.test"]}),
+        _fleet_doc(
+            cloudflared={"access_team": "team", "access_aud": ["aud"], "access_hostnames": []}
+        ),
+        _fleet_doc(
+            cloudflared={"access_team": "team", "access_aud": ["aud"], "access_hostnames": ["typo"]}
+        ),
         _fleet_doc(retire_labels=["x; rm -rf /"]),
         _fleet_doc(retire_labels="not-a-list"),
         _fleet_doc(cloudflared={"path_rules": {"b.example.test": []}}),

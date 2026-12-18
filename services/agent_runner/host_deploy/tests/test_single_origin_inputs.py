@@ -96,18 +96,29 @@ def test_cloudflared_config_keeps_access_enforcement_and_protocol() -> None:
         "tunnel: t-1",
         "credentials-file: /h/t-1.json",
         "protocol: http2",
-        "originRequest:",
-        "  access:",
-        "    required: true",
-        "    teamName: team",
-        "    audTag:",
-        "      - aud1",
+        "ingress:",
+        "  - hostname: a.example.test",
+        "    service: http://127.0.0.1:18280",
+        "    originRequest:",
+        "      access:",
+        "        required: true",
     ]
-    assert text.index("originRequest:") < text.index("ingress:")
+    assert text.endswith(
+        "        teamName: team\n        audTag:\n          - aud1\n          - aud2\n"
+        "  - service: http_status:404\n"
+    )
 
 
 @pytest.mark.parametrize(
-    "access", [{"access_team": "team"}, {"access_aud": ("aud",)}, {"protocol": "tcp"}]
+    "access",
+    [
+        {"access_team": "team"},
+        {"access_aud": ("aud",)},
+        {"protocol": "tcp"},
+        {"access_hostnames": ("a.test",)},
+        {"access_team": "team", "access_aud": ("aud",), "access_hostnames": ()},
+        {"access_team": "team", "access_aud": ("aud",), "access_hostnames": ("typo.test",)},
+    ],
 )
 def test_cloudflared_access_must_be_complete_and_protocol_known(access: dict[str, object]) -> None:
     with pytest.raises(ValueError):

@@ -17,10 +17,17 @@ Opt in per host with a `single_origin` block in the fleet config (the host's `br
 ```
 
 Optional `cloudflared.access_team` plus `cloudflared.access_aud` (both or neither) render
-`originRequest.access` (`required: true`, `teamName`, `audTag`) so the connector itself refuses any
-request without a valid Cloudflare Access JWT; `cloudflared.protocol` (`auto`, `http2`, `quic`) pins
-the transport. Copy both from the old tunnel config when migrating a Cloudflare Access protected
-hostname, or the new sidecar silently drops that enforcement.
+`originRequest.access` on each selected hostname's ingress rules. The connector checks the
+Cloudflare Access JWT before forwarding those requests. By default, the settings apply to every
+configured hostname. On a shared tunnel, set `cloudflared.access_hostnames` to a non-empty list
+of the configured hostnames that require Access, for example `["app.example.test"]`. Copy the
+team and audience from the old tunnel configuration when migrating a protected hostname.
+`cloudflared.protocol` (`auto`, `http2`, `quic`) pins the transport.
+
+Before routing a web hostname to a different host, check the target browser listener with
+`GET /api/auth/check` and `X-Meiva-Browser-Origin: https://app.example.test`. A fresh request
+should return HTTP 200 with `authenticated: false`; the listener needs that HTTPS origin in its
+`--browser-origin` arguments. Each host issues its own browser session.
 
 Optional `cloudflared.path_rules` restricts a hostname to a path allowlist:
 

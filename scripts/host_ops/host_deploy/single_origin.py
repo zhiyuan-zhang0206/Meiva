@@ -206,6 +206,7 @@ def plan_target(ops: Ops, target: FleetHostTarget) -> SingleOriginPlan:
             origin_port=target.browser_port,
             access_team=config.cloudflared.access_team,
             access_aud=config.cloudflared.access_aud,
+            access_hostnames=config.cloudflared.access_hostnames,
             protocol=config.cloudflared.protocol,
             path_rules=dict(config.cloudflared.path_rules),
         )

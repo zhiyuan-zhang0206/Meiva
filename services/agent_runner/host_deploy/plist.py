@@ -495,6 +495,7 @@ def render_cloudflared_config(
     origin_port: int,
     access_team: str | None = None,
     access_aud: Sequence[str] = (),
+    access_hostnames: Sequence[str] | None = None,
     protocol: str | None = None,
     path_rules: Mapping[str, Sequence[CloudflaredPathRule]] | None = None,
 ) -> str:
@@ -505,24 +506,26 @@ def render_cloudflared_config(
     rest; an empty rule list makes the hostname answer 404 for everything. A final catch-all 404
     ends the ingress.
 
-    With an Access team and audience tags the connector itself refuses any request without a valid
-    Cloudflare Access JWT, so the origin never sees an unauthenticated one even if the edge policy
-    is bypassed.
+    With an Access team and audience tags, the connector validates Cloudflare Access JWTs on
+    the ingress rules for the selected hostnames. Omit the selection to protect every hostname.
     """
     rules = dict(path_rules or {})
-    _check_cloudflared(tunnel, hostnames, origin_port, access_team, access_aud, protocol, rules)
+    _check_cloudflared(tunnel, hostnames, origin_port, protocol, rules)
+    validate_cloudflared_access(hostnames, access_team, access_aud, access_hostnames)
     lines = [f"tunnel: {tunnel}", f"credentials-file: {credentials_file}"]
     if protocol is not None:
         lines.append(f"protocol: {protocol}")
-    if access_team is not None:
-        lines += [
-            "originRequest:",
-            "  access:",
-            "    required: true",
-            f"    teamName: {access_team}",
-        ]
-        lines += ["    audTag:", *(f"      - {tag}" for tag in access_aud)]
-    lines += _cloudflared_ingress(hostnames, origin_port, rules)
+    rule_access = (
+        "    originRequest:",
+        "      access:",
+        "        required: true",
+        f"        teamName: {access_team}",
+        "        audTag:",
+        *(f"          - {tag}" for tag in access_aud),
+    )
+    protected = hostnames if access_hostnames is None else access_hostnames
+    access_by_host = dict.fromkeys(protected, rule_access) if access_team is not None else {}
+    lines += _cloudflared_ingress(hostnames, origin_port, rules, access_by_host)
     return "\n".join(lines) + "\n"
 
 
@@ -530,8 +533,6 @@ def _check_cloudflared(
     tunnel: str,
     hostnames: Sequence[str],
     origin_port: int,
-    access_team: str | None,
-    access_aud: Sequence[str],
     protocol: str | None,
     rules: Mapping[str, Sequence[CloudflaredPathRule]],
 ) -> None:
@@ -539,9 +540,7 @@ def _check_cloudflared(
         raise ValueError("cloudflared needs at least one hostname")
     if not (1 <= origin_port <= 65535):
         raise ValueError(f"Invalid origin_port: {origin_port}")
-    if (access_team is None) != (not access_aud):
-        raise ValueError("cloudflared access needs both a team name and audience tags")
-    for value in (tunnel, *hostnames, *([access_team] if access_team else []), *access_aud):
+    for value in (tunnel, *hostnames):
         if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
             raise ValueError(f"Unsafe cloudflared value: {value!r}")
     if protocol is not None and protocol not in {"auto", "http2", "quic"}:
@@ -553,23 +552,47 @@ def _check_cloudflared(
             validate_cloudflared_path_rule(hostname, rule)
 
 
+def validate_cloudflared_access(
+    hostnames: Sequence[str],
+    team: str | None,
+    audience: Sequence[str],
+    protected: Sequence[str] | None,
+) -> None:
+    """Reject incomplete Access settings or a selection outside the tunnel's hostnames."""
+    if (team is None) != (not audience):
+        raise ValueError("cloudflared access needs both a team name and audience tags")
+    if team is not None and any(
+        re.fullmatch(r"[A-Za-z0-9._-]+", value) is None for value in (team, *audience)
+    ):
+        raise ValueError("Unsafe cloudflared Access team or audience tag")
+    if protected is not None and (team is None or not protected or set(protected) - set(hostnames)):
+        raise ValueError("cloudflared access_hostnames needs Access settings and known hostnames")
+
+
 def _cloudflared_ingress(
     hostnames: Sequence[str],
     origin_port: int,
     rules: Mapping[str, Sequence[CloudflaredPathRule]],
+    access_by_host: Mapping[str, Sequence[str]],
 ) -> list[str]:
     lines = ["ingress:"]
     for hostname in hostnames:
+        access = access_by_host.get(hostname, ())
         if hostname not in rules:
-            lines += [f"  - hostname: {hostname}", f"    service: http://127.0.0.1:{origin_port}"]
+            lines += [
+                f"  - hostname: {hostname}",
+                f"    service: http://127.0.0.1:{origin_port}",
+                *access,
+            ]
             continue
         for rule in rules[hostname]:
             lines += [
                 f"  - hostname: {hostname}",
                 f"    path: '{rule.path}'",
                 f"    service: http://127.0.0.1:{rule.port}",
+                *access,
             ]
-        lines += [f"  - hostname: {hostname}", "    service: http_status:404"]
+        lines += [f"  - hostname: {hostname}", "    service: http_status:404", *access]
     return [*lines, "  - service: http_status:404"]
 
 
