@@ -158,7 +158,14 @@ async def _wait_processes_and_get(
         while True:
             for proc, log_path in watched:
                 if proc.returncode is not None:
-                    log_text = log_path.read_text(encoding="utf-8", errors="replace")
+                    # The host's own records go to its home's `logs/host.jsonl`; the captured
+                    # stderr keeps only crash output.
+                    host_log = log_path.parent / "logs" / "host.jsonl"
+                    log_text = "".join(
+                        path.read_text(encoding="utf-8", errors="replace")
+                        for path in (log_path, host_log)
+                        if path.is_file()
+                    )
                     if "address already in use" in log_text.lower():
                         raise _PortBindConflictError(log_text[-2000:])
                     raise RuntimeError(

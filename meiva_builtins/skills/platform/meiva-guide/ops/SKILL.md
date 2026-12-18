@@ -20,7 +20,8 @@ Hold this mental model once and the commands stop looking arbitrary.
 - The **host home** (default `~/.meiva/host`) is the deployer's layout:
   `releases/`, the `current` and `previous` release links, `host.json` (the host
   startup configuration), `state/` (`host.db`, `agents/<uuid>/agent.db`,
-  `deploy-runs/`) and `logs/` (`agent-host.err.log`). The agent host runs as a launchd
+  `deploy-runs/`) and `logs/` (`host.jsonl`, the host's log, and `agent-host.err.log`, its crash
+  output). The agent host runs as a launchd
   LaunchAgent whose plist the deployer renders.
 - A **machine** is a named box. Every agent records the machine it lives on
   (the machine column of `meiva agents ls`); when a task needs a capability your

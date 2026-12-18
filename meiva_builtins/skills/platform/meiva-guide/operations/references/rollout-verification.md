@@ -16,8 +16,8 @@ the code a running process loaded. After every rollout, verify:
    web unit.
 3. **Process start times match the deploy completion time**: `ps -eo pid,lstart,command |
    grep agent_host`. A process started before the rollout window runs stale code.
-4. **Logs are quiet.** `tail ~/.meiva/host/logs/agent-host.err.log` shows no repeating
-   errors after the restart timestamp.
+4. **Logs are quiet.** `tail ~/.meiva/host/logs/host.jsonl` shows no repeating errors after
+   the restart timestamp, and `agent-host.err.log` (crash output only) no new traceback.
 5. **Agents and schedules progress.** `meiva agents ls` shows the expected agents and
    machines; `meiva schedules ls` shows no new `error`; send one representative agent a
    message and confirm a turn completes. A merge or a skipped check is not proof of

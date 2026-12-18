@@ -8,7 +8,36 @@ interception; the event-pipeline sink stays in `base/log/process.py`.
 
 - **stderr**: human-readable colored format `_HUMAN_FORMAT` (`time level a=agent_id message`), aligned with terminal scrollback habits — **not logfmt**.
 - **File**: JSONL (`serialize=True` serializes the entire record as a single JSON line), rotated at 100MB / kept for 7 days (`_add_file_sink`). Without rotation `gateway.log` once grew to ~900MB.
+- **Flat JSON file** (`add_flat_json_sink`): one flat JSON object per line, for a process that owns its file alone; the agent host writes `<host home>/logs/host.jsonl` with it. See [the flat JSON file](#the-flat-json-file).
 - **Unified event pipeline**: `_event_sink` derives each INFO+ record to an event and enqueues it into `base/telemetry` (bounded queue + drain thread). The emitter exports each batch over OTLP (its only sink) (unified schema: `ts / trace_id / span_id / agent_id / machine / cluster / process / category / event_name / level / source / target_agent_id / attributes`), with `trace_id`/`span_id` captured from the active OTel span at enqueue time (turn_span correlation). `event` value priority: `extra["event"]` → `"log"` (`label=` is plain payload and never names an event). `payload` = extra minus dedicated columns + `msg` (original text); when `logger.opt(exception=True)` is used, automatically merges traceback / exception_type / exception_value into payload (with a guard to distinguish real exceptions from loguru's empty RecordException `NoneType: None`). `source` = `extra["source"]` (default `"system"`).
+
+## The flat JSON file
+
+`add_flat_json_sink(path, fields=..., rotation=...)` writes `flat_json_line(record, fields)` per
+record, at DEBUG, owner-only (`0700` directory, `0600` file) and through `add_sink`, so redaction and
+`diagnose=False` hold as for every sink. The keys, in order:
+
+| Key | Value |
+|---|---|
+| `ts` | the record's instant in UTC, RFC 3339 with milliseconds and `Z` (`2026-12-18T04:18:50.642Z`) |
+| `pid` | the writing process's PID |
+| *fields* | the process's constant keys; the host passes `boot_id`, `home`, `release` |
+| `level` | the level name (`INFO`, `WARNING`, ...) |
+| `logger` | the record's logger (module) name |
+| `msg` | the formatted message |
+| `agent`, `inbox_id`, `trace_id` | only when the record has the `extra` binding `agent_id` (not the `-` sentinel), `inbox_id` or `trace_id` |
+| `exc` | only when an exception is attached: its traceback, formatted by stdlib `traceback` (no frame variables) |
+
+A field that reuses one of these keys is refused. loguru treats a callable format's result as a
+template, so the line is escaped for it (`<` as `\u003c`, doubled braces); a JSON reader gets the
+message back unchanged.
+
+`RotationPolicy(size_bytes, keep, max_age)` rotates the file at `size_bytes` and, at each
+rotation, removes rotated files older than `max_age`, then all but the `keep` newest
+(`rotated_files_to_remove` is the decision). The host's policy is 20 MB, ten files, fourteen days.
+A quiet file keeps an old rotated sibling until its next rotation. One process writes the file:
+its rotation is not coordinated with another writer, unlike the `agent-{N}.log` the exec
+subprocesses share.
 
 ## Registration
 
@@ -50,7 +79,7 @@ interception; the event-pipeline sink stays in `base/log/process.py`.
 
 ## Stdlib interception
 
-`_StdlibInterceptHandler` routes records from stdlib `logging.getLogger(...)` into loguru sinks (many services historically used stdlib logging), otherwise their lines would only appear on stderr and not enter the event stream. Installed on the root logger; `psycopg.pool` recycling noise is gated to ERROR.
+`_StdlibInterceptHandler` routes records from stdlib `logging.getLogger(...)` into loguru sinks (many services historically used stdlib logging), otherwise their lines would only appear on stderr and not enter the event stream. Installed on the root logger; `psycopg.pool` recycling noise is gated to ERROR. `uvicorn.access`, `httpx` and `httpcore` (`HTTP_CLIENT_LOGGER_NAMES`) are gated to WARNING in every process that installs the intercept: httpx writes one INFO line per request, which was 93% of a host's stderr file before the gate.
 
 ## Logging fixture restoration
 

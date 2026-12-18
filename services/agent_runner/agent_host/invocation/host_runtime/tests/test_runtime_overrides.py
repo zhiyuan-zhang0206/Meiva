@@ -2,6 +2,7 @@ import asyncio
 import os
 import shlex
 import stat
+import subprocess
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.tests.hosting_fixture import record_local
@@ -19,6 +21,7 @@ from .birth_fixture import birth_fixture
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
 _RUNTIME = "/host-local/agents/runtime"
 _HOST = "services.agent_runner.agent_host.invocation.host_runtime"
+_HOST_LOG_LINE = TypeAdapter(dict[str, str | int | None])
 
 
 @asynccontextmanager
@@ -54,6 +57,8 @@ async def _host(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.Asy
                 yield client
         except BaseException as error:
             error.add_note((home / "host.log").read_text(errors="replace")[-8000:])
+            if (host_log := home / "logs" / "host.jsonl").is_file():
+                error.add_note(host_log.read_text(errors="replace")[-8000:])
             raise
         finally:
             if process.returncode is None:
@@ -142,6 +147,20 @@ async def test_host_runtime_changes_live_and_survives_restart(
         assert reply.status_code == 200, reply.text
         await _assert_roster(client, Harness.CLAUDE_CODE, "claude-fixture", None)
     assert request.config.read_text() == original
+    _assert_two_starts_logged_to_the_host_log(request.home)
+
+
+def _assert_two_starts_logged_to_the_host_log(home: Path) -> None:
+    lines = [
+        _HOST_LOG_LINE.validate_json(line)
+        for line in (home / "logs" / "host.jsonl").read_text().splitlines()
+    ]
+    starts = [line for line in lines if str(line["msg"]).startswith("Agent Host starting")]
+    assert len(starts) == 2
+    assert len({line["boot_id"] for line in starts}) == 2
+    assert {line["home"] for line in lines} == {str(home.resolve())}
+    assert len({line["boot_id"] for line in lines}) == 2
+    assert "Agent Host starting" not in (home / "host.log").read_text(errors="replace")
 
 
 async def _wait_for_launch(marker: Path) -> str:
@@ -373,3 +392,34 @@ async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_t
     assert admitted.status is HostTurnStatus.COMPLETED
     assert admitted.result is not None
     assert await adapter.read_reply(agent, admitted.result) == "reply 1: queued turn after crash"
+
+
+def test_a_host_whose_stderr_is_outside_its_home_refuses_to_start(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    foreign = tmp_path / "other" / "agent-host.err.log"
+    foreign.parent.mkdir()
+    with foreign.open("wb") as stderr:
+        done = subprocess.run(  # noqa: S603
+            [
+                sys.executable,
+                "-m",
+                _HOST,
+                "--home",
+                str(home),
+                "--config",
+                str(home / "host.json"),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            env={"PATH": os.defpath, "HOME": str(tmp_path)},
+            timeout=120,
+            check=False,
+        )
+    assert done.returncode == 2
+    message = foreign.read_text()
+    assert message.count("\n") == 1, message
+    assert str(foreign.resolve()) in message
+    assert str(home.resolve()) in message
+    assert not (home / "logs").exists()
