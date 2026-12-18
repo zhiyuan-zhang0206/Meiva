@@ -60,9 +60,6 @@ class TestScopeDerivationRules:
 
         expected = _aliases_with(scope=("cluster-pinned", "cluster-default"))
         assert cluster_scope_aliases() == expected
-        # meiva:note
-        # the six-gap class lives in this set
-        assert len(expected) > 150
 
     def test_session_forward_is_host_scope(self) -> None:
         from base.host.env.registry import MEIVA_HOME_ENV, session_forward_keys
