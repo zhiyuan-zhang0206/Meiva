@@ -39,10 +39,12 @@ class BirthWorkers:
     births: dict[UUID, ManagedBirthFacts]
     workers: dict[UUID, WorkerIdentity]
 
-    def start(self, agent: UUID) -> None:
+    def start_managed(self, agent: UUID) -> None:
         _ = self.tasks.create_task(
             self.harness.run_inbox(self.turns, agent, self.inbox.register(agent), self.stop)
         )
+
+    def start_sender(self, agent: UUID) -> None:
         self._start_outbox(agent)
 
     # The node's own outbox (`host.db`) carries what its node schedules send.
@@ -82,7 +84,8 @@ class BirthWorkers:
         if worker is not None:
             self.workers[entry.agent] = worker
         self.active.add(entry.agent)
-        self.start(entry.agent)
+        self.start_managed(entry.agent)
+        self.start_sender(entry.agent)
 
 
 async def start_birth_service(

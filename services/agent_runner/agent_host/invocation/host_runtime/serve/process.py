@@ -683,7 +683,8 @@ async def _run_live_services(
         )
         _log.info("Agent Host ready on 127.0.0.1:%s", config.port)
         for agent in active:
-            workers.start(agent)
+            workers.start_managed(agent)
+            workers.start_sender(agent)
         workers.start_node_outbox()
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
         _ = tasks.create_task(_warm_rosters(local_routes, op_relay))

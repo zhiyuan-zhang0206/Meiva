@@ -134,6 +134,7 @@ class HostLocalWrites:
     node: HostLocalNode
     admit_inbound: Callable[[OriginPrincipal, UUID], bool]
     waker: HostWake
+    hint_client: Callable[[UUID], None] | None = None
 
     def append_membership(self, document: MembershipDocument) -> None:
         with self.node.commit_gate, self._transaction(self.node.node_database) as conn:
@@ -250,8 +251,13 @@ class HostLocalWrites:
     def accept(self, request: InboundRequest) -> DeliveryResult:
         with self._local_agent_transaction(request.agent) as (conn, _):
             result = self.stage_inbound(conn, request, target=request.agent)
-        self.waker.wake(request.agent)
+        self.wake_committed_inbound(request.agent, inserted=result.inserted)
         return result
+
+    def wake_committed_inbound(self, agent: UUID, *, inserted: bool) -> None:
+        self.waker.wake(agent)
+        if inserted and self.hint_client is not None:
+            self.hint_client(agent)
 
     def authority(self, conn: Connection, agent: UUID) -> AuthorityState:
         """The agent's authority read in `conn`, its agent.db, against the registry's host."""
@@ -273,7 +279,7 @@ class HostLocalWrites:
             result = self.stage_inbound(conn, request, target=request.agent)
             if before_commit is not None and result.inserted:
                 before_commit(conn)
-        self.waker.wake(request.agent)
+        self.wake_committed_inbound(request.agent, inserted=result.inserted)
         return result
 
     @contextmanager
