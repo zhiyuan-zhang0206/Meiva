@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Mapping
+import logging
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Final
 
 import httpx
 
@@ -26,6 +28,13 @@ from base.lm.harness.antigravity.trajectory import (
 )
 
 from .agy_port import AgyConversationPort, AgyConversationState, AgySubagentInfo
+
+_log = logging.getLogger(__name__)
+
+# meiva:note
+# How often the bridge looks again for the language_server while the Antigravity app is not
+# running. A closed desktop app is a normal state: the bridge waits for it instead of exiting.
+DISCOVERY_RETRY_SECONDS: Final[float] = 30.0
 
 
 def _normalize_address(raw: str) -> str:
@@ -105,7 +114,9 @@ class HttpAgyConversationPort(AgyConversationPort):
     home_dir: Path | None = None
     app_data_dir: Path | None = None
     discover_server: Callable[[float], AntigravityServer] | None = None
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     _cached_server: AntigravityServer | None = field(default=None, init=False)
+    _discovery: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
 
     @classmethod
     def from_endpoint(
@@ -138,20 +149,39 @@ class HttpAgyConversationPort(AgyConversationPort):
     async def _resolve_server(self) -> AntigravityServer:
         if self.server is not None:
             return self.server
-        if self._cached_server is not None:
+        async with self._discovery:
+            if self._cached_server is None:
+                self._cached_server = (
+                    antigravity_server_from_environment(self.environ)
+                    or await self._wait_for_server()
+                )
             return self._cached_server
-        env_server = antigravity_server_from_environment(self.environ)
-        if env_server is not None:
-            self._cached_server = env_server
-            return env_server
+
+    async def _discover(self) -> AntigravityServer:
         if self.discover_server is not None:
-            discovered = await asyncio.to_thread(self.discover_server, self.timeout_s)
-        else:
-            discovered = await asyncio.to_thread(
-                discover_antigravity_server, timeout=self.timeout_s, home_dir=self.home_dir
-            )
-        self._cached_server = discovered
-        return discovered
+            return await asyncio.to_thread(self.discover_server, self.timeout_s)
+        return await asyncio.to_thread(
+            discover_antigravity_server, timeout=self.timeout_s, home_dir=self.home_dir
+        )
+
+    # Discovery raises RuntimeError only when no language_server answers: the app is closed.
+    async def _wait_for_server(self) -> AntigravityServer:
+        waiting = False
+        while True:
+            try:
+                server = await self._discover()
+            except RuntimeError as exc:
+                if not waiting:
+                    _log.info(
+                        "%s; waiting for the Antigravity app (retrying every %.0fs)",
+                        exc,
+                        DISCOVERY_RETRY_SECONDS,
+                    )
+                    waiting = True
+                await self.sleep(DISCOVERY_RETRY_SECONDS)
+                continue
+            _log.info("Connected to the Antigravity language_server at %s", server.address)
+            return server
 
     async def _rpc(self, method: str, payload: Mapping[str, object]) -> dict[str, object]:
         target = await self._resolve_server()

@@ -27,7 +27,10 @@ machine running the external runtime.
   - [`providers/antigravity/`](providers/antigravity/adapter.py): Delivers
     wakes via Antigravity local Connect RPC (`SendUserCascadeMessage`) and
     parses `transcript_full.jsonl` through
-    `base.lm.harness.antigravity.transcript.parse_row`.
+    `base.lm.harness.antigravity.transcript.parse_row`. A closed Antigravity
+    app is a normal state: the bridge logs once, looks for the app's
+    language_server again every 30 seconds, and delivers the waiting inbox
+    messages once it appears.
 
 ## Usage
 
@@ -43,10 +46,18 @@ python -m services.external_bridge \
   --from-end
 ```
 
-Install a macOS LaunchAgent (`io.meiva.bridge.<provider>.<agent_id>.plist`), setting `WorkingDirectory`, `PYTHONPATH`, and `PYTHONUNBUFFERED=1` automatically, and optionally bootstrap/kickstart it immediately with `--load`:
+Install a macOS LaunchAgent (`io.meiva.bridge.<provider>.<agent_id>.plist`) and
+optionally bootstrap/kickstart it immediately with `--load`. The unit starts like
+the host and its sidecars: the interpreter behind the installing venv runs
+`~/.meiva/host/bin/node_entry.py --module services.external_bridge`, which
+resolves the host's `current` release at every start, so the bridge follows
+deploys and never runs the checkout that installed it. Installing refuses a
+machine without a deployed Meiva host. On a host, run the install through that
+entry too:
 
 ```bash
-python -m services.external_bridge \
+~/.meiva/toolchains/python/bin/python3.12 ~/.meiva/host/bin/node_entry.py \
+  --home ~/.meiva/host --module services.external_bridge -- \
   --provider antigravity \
   --mcp-url https://meiva.example.com/mcp \
   --token-file ~/.config/meiva/mcp-token \

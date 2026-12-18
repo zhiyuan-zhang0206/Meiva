@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import http.server
 import json
+import logging
 import os
 import plistlib
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of
+from base.lm.harness.antigravity.rpc import AntigravityServer
 from base.lm.harness.session.transcript import RawRow
 from base.lm.harness.session.transcript.entries import Reasoning, ToolCall
 from services.external_bridge import (
@@ -33,10 +35,20 @@ from services.external_bridge.providers.antigravity import (
     FakeAgyConversationPort,
     HttpAgyConversationPort,
 )
+from services.external_bridge.providers.antigravity.agy_http import DISCOVERY_RETRY_SECONDS
 
 _CSRF_TOKEN = "csrf-" + hashlib.sha256(b"csrf-fixture").hexdigest()[:16]
 _MCP_TOKEN = "tok-" + hashlib.sha256(b"mcp-fixture").hexdigest()
 _OBJ = TypeAdapter(dict[str, object])
+_STRS = TypeAdapter(list[str])
+
+
+def _deployed_host(home: Path) -> Path:
+    host_home = home / ".meiva" / "host"
+    entry = host_home / "bin" / "node_entry.py"
+    entry.parent.mkdir(parents=True)
+    _ = entry.write_text("", encoding="utf-8")
+    return host_home
 
 
 async def test_http_agy_port_and_adapter_deliver_wake_nonblocking() -> None:
@@ -156,7 +168,82 @@ def test_registry_adapter_lookup_and_paths(tmp_path: Path) -> None:
     )
 
 
+_IDLE_TRAJECTORY: dict[str, object] = {
+    "status": "CASCADE_RUN_STATUS_IDLE",
+    "numTotalSteps": 1,
+    "trajectory": {"steps": []},
+}
+_APP_CLOSED = "No running Antigravity language_server with an HTTP Connect endpoint was found"
+
+
+def _discovery(found: list[AntigravityServer | None]) -> Callable[[float], AntigravityServer]:
+    def discover(timeout: float) -> AntigravityServer:
+        del timeout
+        server = found.pop(0)
+        if server is None:
+            raise RuntimeError(_APP_CLOSED)
+        return server
+
+    return discover
+
+
+async def test_agy_port_waits_for_a_closed_app_instead_of_failing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    server = AntigravityServer(address="127.0.0.1:7001", csrf_token=_CSRF_TOKEN)
+    delays: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        delays.append(seconds)
+
+    caplog.set_level(logging.INFO, logger="services.external_bridge.providers.antigravity")
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=_IDLE_TRAJECTORY))
+    async with httpx.AsyncClient(transport=transport) as client:
+        port = HttpAgyConversationPort(
+            http_client=client, discover_server=_discovery([None, None, server]), sleep=sleep
+        )
+        state = await AntigravityRuntimeAdapter(port=port, make_uuid=lambda: "u-1").bind("c-1")
+
+    assert state.run_state == "RUN_STATE_IDLE"
+    assert delays == [DISCOVERY_RETRY_SECONDS, DISCOVERY_RETRY_SECONDS]
+    messages = [record.getMessage() for record in caplog.records]
+    assert [m for m in messages if "waiting for the Antigravity app" in m] == [
+        f"{_APP_CLOSED}; waiting for the Antigravity app (retrying every 30s)"
+    ]
+    assert [m for m in messages if m.startswith("Connected")] == [
+        "Connected to the Antigravity language_server at 127.0.0.1:7001"
+    ]
+
+
+async def test_agy_port_waits_again_when_the_app_quits_and_follows_its_new_port() -> None:
+    before = AntigravityServer(address="127.0.0.1:7001", csrf_token=_CSRF_TOKEN)
+    after = AntigravityServer(address="127.0.0.1:7002", csrf_token=_CSRF_TOKEN)
+    ports: list[int | None] = []
+    delays: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        ports.append(request.url.port)
+        if request.url.port == 7001 and len(ports) > 1:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json=_IDLE_TRAJECTORY)
+
+    async def sleep(seconds: float) -> None:
+        delays.append(seconds)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        port = HttpAgyConversationPort(
+            http_client=client, discover_server=_discovery([before, None, after]), sleep=sleep
+        )
+        _ = await port.get_conversation("c-1")
+        state = await port.get_conversation("c-1")
+
+    assert state.running is False
+    assert ports == [7001, 7001, 7002]
+    assert delays == [DISCOVERY_RETRY_SECONDS]
+
+
 def test_launchd_cli_generation(tmp_path: Path) -> None:
+    host_home = _deployed_host(tmp_path)
     token_file = tmp_path / "token"
     _ = token_file.write_text(_MCP_TOKEN, encoding="utf-8")
     state_dir = tmp_path / "state"
@@ -199,8 +286,15 @@ def test_launchd_cli_generation(tmp_path: Path) -> None:
     assert loaded["Label"] == expected_label
     assert loaded["RunAtLoad"] is True
     assert loaded["KeepAlive"] is True
-    program_args = loaded["ProgramArguments"]
-    assert isinstance(program_args, list)
+    interpreter, entry, *program_args = _STRS.validate_python(loaded["ProgramArguments"])
+    assert (interpreter, entry) == (ctx.python_executable, str(host_home / "bin" / "node_entry.py"))
+    assert program_args[:5] == [
+        "--home",
+        str(host_home),
+        "--module",
+        "services.external_bridge",
+        "--",
+    ]
     assert "--provider" in program_args
     assert "antigravity" in program_args
     assert "--session-id" in program_args
@@ -234,6 +328,7 @@ def test_cli_from_end_flag_and_launchd_plist(tmp_path: Path) -> None:
     )
     assert object_of(getattr, ns_from_end, "from_end") is True
 
+    _ = _deployed_host(tmp_path)
     token_file = tmp_path / "token"
     _ = token_file.write_text(_MCP_TOKEN, encoding="utf-8")
     launch_dir = tmp_path / "LaunchAgents"
@@ -347,17 +442,16 @@ async def test_build_provider_adapter_discovers_daemon_hub_under_home_dir(tmp_pa
 def test_launchd_cli_preserves_client_name_label_from_end_and_env(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    host_home = _deployed_host(tmp_path)
     token_file = tmp_path / "token"
     _ = token_file.write_text(_MCP_TOKEN, encoding="utf-8")
     launch_dir = tmp_path / "LaunchAgents"
-    repo_root = Path(__file__).resolve().parents[3]
     ctx = BridgeCliContext(
-        environ={},
+        environ={"PYTHONPATH": "/Users/x/checkout"},
         home_dir=tmp_path,
         python_executable="/usr/bin/python3",
         clock=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
         make_uuid=lambda: "u-1",
-        working_directory=repo_root,
         uid=501,
     )
     code = run_cli(
@@ -394,63 +488,52 @@ def test_launchd_cli_preserves_client_name_label_from_end_and_env(
     assert f"launchctl kickstart -k gui/501/{expected_label}" in out
 
     loaded = _OBJ.validate_python(object_of(plistlib.loads, plist_file.read_bytes()))
-    program_args = TypeAdapter(list[str]).validate_python(loaded["ProgramArguments"])
+    program_args = _STRS.validate_python(loaded["ProgramArguments"])
     assert program_args[program_args.index("--agent-alias") + 1] == "18"
     assert program_args[program_args.index("--client-name") + 1] == "agy-18"
     assert program_args[program_args.index("--label") + 1] == "AGY #18"
     assert "--from-end" in program_args
-    assert loaded["WorkingDirectory"] == str(repo_root)
-    env_vars = loaded["EnvironmentVariables"]
-    assert env_vars == {"PYTHONUNBUFFERED": "1", "PYTHONPATH": str(repo_root)}
+    assert loaded["WorkingDirectory"] == str(host_home)
+    assert loaded["EnvironmentVariables"] == {"PYTHONUNBUFFERED": "1"}
 
 
-def test_launchd_cli_custom_working_dir_keeps_repo_pythonpath(tmp_path: Path) -> None:
+def test_launchd_cli_refuses_a_machine_without_a_deployed_host(tmp_path: Path) -> None:
     token_file = tmp_path / "token"
     _ = token_file.write_text(_MCP_TOKEN, encoding="utf-8")
-    custom_dir = tmp_path / "custom-cwd"
-    custom_dir.mkdir()
     launch_dir = tmp_path / "LaunchAgents"
-    repo_root = Path(__file__).resolve().parents[3]
     ctx = BridgeCliContext(
-        environ={"PYTHONPATH": "/opt/extra-lib"},
+        environ={},
         home_dir=tmp_path,
         python_executable="/usr/bin/python3",
         clock=lambda: datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
         make_uuid=lambda: "u-1",
     )
-    code = run_cli(
-        [
-            "--mcp-url",
-            "https://meiva.example/mcp",
-            "--token-file",
-            str(token_file),
-            "--client-name",
-            "agy-custom",
-            "--session-id",
-            "conv-custom",
-            "--state-dir",
-            str(tmp_path / "state"),
-            "--working-directory",
-            str(custom_dir),
-            "--install-launchd",
-            "--launch-agents-dir",
-            str(launch_dir),
-        ],
-        ctx=ctx,
-    )
-    assert code == 0
-    plist_file = launch_dir / f"{plist_label('antigravity', 'agy-custom')}.plist"
-    loaded = _OBJ.validate_python(object_of(plistlib.loads, plist_file.read_bytes()))
-    assert loaded["WorkingDirectory"] == str(custom_dir)
-    assert loaded["EnvironmentVariables"] == {
-        "PYTHONUNBUFFERED": "1",
-        "PYTHONPATH": f"{repo_root}{os.pathsep}/opt/extra-lib",
-    }
+    with pytest.raises(ValueError, match="deploy a Meiva host on this machine first"):
+        _ = run_cli(
+            [
+                "--mcp-url",
+                "https://meiva.example/mcp",
+                "--token-file",
+                str(token_file),
+                "--client-name",
+                "agy-custom",
+                "--session-id",
+                "conv-custom",
+                "--state-dir",
+                str(tmp_path / "state"),
+                "--install-launchd",
+                "--launch-agents-dir",
+                str(launch_dir),
+            ],
+            ctx=ctx,
+        )
+    assert not launch_dir.exists()
 
 
 def test_launchd_cli_load_flag_bootouts_bootstraps_and_kickstarts(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    _ = _deployed_host(tmp_path)
     token_file = tmp_path / "token"
     _ = token_file.write_text(_MCP_TOKEN, encoding="utf-8")
     launch_dir = tmp_path / "LaunchAgents"

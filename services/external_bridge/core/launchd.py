@@ -22,9 +22,18 @@ def plist_label(provider: str, agent_id: int | str) -> str:
     )
 
 
+# meiva:note
+# The deployed host's launchd entry. A bridge unit starts like the host and its sidecars: a bare
+# interpreter runs this stdlib-only script, which resolves `<host_home>/current` at every start, so
+# the bridge runs the deployed release and never the checkout that installed it.
+def node_entry_script(host_home: Path) -> Path:
+    return host_home / "bin" / "node_entry.py"
+
+
 @dataclass(frozen=True, slots=True)
 class LaunchdOptions:
     python_executable: str
+    host_home: Path
     provider: str
     mcp_url: str
     token_file: Path
@@ -35,16 +44,18 @@ class LaunchdOptions:
     label: str | None = None
     transcript_path: Path | None = None
     endpoint: str | None = None
-    working_directory: Path | None = None
-    pythonpath: str | None = None
     start_from_end: bool = False
 
 
 def _build_program_args(options: LaunchdOptions) -> list[str]:
     args = [
         options.python_executable,
-        "-m",
+        str(node_entry_script(options.host_home)),
+        "--home",
+        str(options.host_home),
+        "--module",
         "services.external_bridge",
+        "--",
         "--provider",
         options.provider,
         "--mcp-url",
@@ -74,16 +85,6 @@ def _build_program_args(options: LaunchdOptions) -> list[str]:
     return args
 
 
-def _build_env_vars(options: LaunchdOptions) -> dict[str, str]:
-    env_vars: dict[str, str] = {"PYTHONUNBUFFERED": "1"}
-    pythonpath = options.pythonpath.strip() if options.pythonpath else ""
-    if not pythonpath and options.working_directory is not None:
-        pythonpath = str(options.working_directory)
-    if pythonpath:
-        env_vars["PYTHONPATH"] = pythonpath
-    return env_vars
-
-
 def build_launchd_plist(options: LaunchdOptions) -> dict[str, object]:
     label = plist_label(options.provider, options.agent_id)
     log_dir = options.state_dir / "logs"
@@ -94,10 +95,9 @@ def build_launchd_plist(options: LaunchdOptions) -> dict[str, object]:
         "KeepAlive": True,
         "StandardOutPath": str(log_dir / f"{label}.stdout.log"),
         "StandardErrorPath": str(log_dir / f"{label}.stderr.log"),
-        "EnvironmentVariables": _build_env_vars(options),
+        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+        "WorkingDirectory": str(options.host_home),
     }
-    if options.working_directory is not None:
-        payload["WorkingDirectory"] = str(options.working_directory)
     return payload
 
 
