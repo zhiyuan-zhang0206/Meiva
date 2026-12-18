@@ -33,6 +33,12 @@ class RunStatus(StrEnum):
             raise AgyInterfaceError(f"{source} returned an unknown status {raw_status!r}")
         return status
 
+    @staticmethod
+    def summary_is_active(raw_status: object) -> bool:
+        return (
+            isinstance(raw_status, str) and raw_status.strip().upper() in _ACTIVE_SUMMARY_STATUSES
+        )
+
 
 _STATUS = {
     "CASCADE_RUN_STATUS_RUNNING": RunStatus.RUNNING,
@@ -168,8 +174,7 @@ def descendant_ids(
 def _is_active_summary(summary: object) -> bool:
     if not is_object_dict(summary):
         return False
-    status = summary.get("status")
-    return isinstance(status, str) and status.strip().upper() in _ACTIVE_SUMMARY_STATUSES
+    return RunStatus.summary_is_active(summary.get("status"))
 
 
 def direct_child_descendants(summaries: Mapping[str, object], parent: str) -> DescendantSnapshot:

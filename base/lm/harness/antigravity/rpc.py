@@ -486,9 +486,10 @@ async def read_cascade_running(
     summary = summaries.get(cascade)
     if not is_object_dict(summary):
         raise AgyInterfaceError("The selected Cascade is absent from trajectory summaries")
-    state = RunStatus.from_wire(summary.get("status"), source="GetAllCascadeTrajectories")
-    if state is RunStatus.RUNNING:
+    raw_status = summary.get("status")
+    if RunStatus.summary_is_active(raw_status):
         return True
+    _ = RunStatus.from_wire(raw_status, source="GetAllCascadeTrajectories")
     unfinished = summary.get("notFullyIdle", False)
     if not isinstance(unfinished, bool):
         raise AgyInterfaceError("Cascade summary has invalid notFullyIdle")

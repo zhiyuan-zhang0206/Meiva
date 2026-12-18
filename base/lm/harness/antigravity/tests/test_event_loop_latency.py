@@ -553,6 +553,7 @@ async def test_trajectory_response_budget_is_opt_in() -> None:
     [
         ("IDLE", False, "DONE", False),
         ("RUNNING", True, "DONE", True),
+        ("WAITING_FOR_DEPENDENTS", True, "DONE", True),
         ("IDLE", True, "RUNNING", True),
         ("IDLE", True, "GENERATING", True),
         ("IDLE", True, "WAITING", False),
@@ -596,4 +597,4 @@ async def test_long_cascade_status_uses_summary_and_only_needs_steps_when_idle_a
         assert sum(responses) < len(legacy) // 70
     else:
         assert responses == [len(summary_wire)]
-        assert sum(responses) < 150
+        assert sum(responses) < 170
