@@ -45,13 +45,14 @@ export function readSession(session: BrowserStorage, key: string): string | null
   }
 }
 
-export function writeSession(session: BrowserStorage, key: string, value: string): void {
+export function writeSession(session: BrowserStorage, key: string, value: string): boolean {
   const written = session.write(key, value);
   if (written === "stored") {
     memorySession.delete(key);
-    return;
+    return true;
   }
   memorySession.set(key, value);
+  return false;
 }
 
 export function removeSession(session: BrowserStorage, key: string): void {

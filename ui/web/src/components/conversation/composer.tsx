@@ -117,10 +117,7 @@ export function Composer({
     return readSession(session, draftKey(draftId)) ?? "";
   });
   const deploy = useDeployState();
-  useLayoutEffect(() => {
-    deploy?.setDraft(Boolean(value.trim()));
-  }, [deploy, value]);
-  useLayoutEffect(() => () => deploy?.setDraft(false), [deploy]);
+  useLayoutEffect(() => () => deploy?.setDraft("empty"), [deploy]);
   const quoteId = quoteAddress;
   const [quote, setQuote] = useState<ChatQuote | null>(() => quoteId === undefined ? null : readQuote(session, quoteId));
   const quoteRef = useRef(quote);
@@ -226,15 +223,13 @@ export function Composer({
     ta.setSelectionRange(pos, pos);
   }, [value, caret]);
 
+  const hasAttachments = attachments.length > 0;
   useLayoutEffect(() => {
-    if (draftId === undefined) return;
-    const trimmed = value.trim();
-    if (trimmed) {
-      writeSession(session, draftKey(draftId), value);
-    } else {
-      removeSession(session, draftKey(draftId));
-    }
-  }, [value, draftId, session]);
+    const hasText = Boolean(value.trim());
+    const saved = hasText && draftId !== undefined && writeSession(session, draftKey(draftId), value);
+    if (!hasText && draftId !== undefined) removeSession(session, draftKey(draftId));
+    deploy?.setDraft(hasAttachments ? "attachments" : !hasText ? "empty" : saved ? "saved" : "unsaved");
+  }, [deploy, hasAttachments, value, draftId, session]);
 
   const send = async (content: string, fileIds: string[]) => {
     if (sendingRef.current) return;
