@@ -2,19 +2,11 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import Field, JsonValue, field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import NoDecode
 
 from base.config.base import EnvSettings
 from base.host.net.browser_origins import parse_browser_origins, split_browser_origins
-
-_SCHEDULE_RESTART_METADATA: dict[str, JsonValue] = {
-    "capability": "common",
-    "restart_required": "schedule",
-    "writable": True,
-    "sensitive": False,
-    "scope": "cluster-pinned",
-}
 
 
 class GatewaySettings(EnvSettings):

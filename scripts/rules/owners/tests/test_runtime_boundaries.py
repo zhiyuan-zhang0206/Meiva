@@ -133,16 +133,6 @@ def test_forbidden_dependencies_point_to_the_replacement(
             (),
         ),
         ("gateway/app.py", "base/db/usage_ledger.py", ("bind_usage_ledger",)),
-        (
-            "gateway/agents/reply_suggestion/service.py",
-            _USAGE + "__init__.py",
-            ("log_usage_from_message",),
-        ),
-        (
-            _EXTERNAL + "harness_activity.py",
-            _USAGE + "receipt.py",
-            ("log_receipted_usage_fields",),
-        ),
     ],
 )
 def test_boundary_contracts_remain_available(src: str, dst: str, names: tuple[str, ...]) -> None:

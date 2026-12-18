@@ -36,11 +36,6 @@ _SCHEME = "Bearer "
 _COOKIE_NAME = "meiva_session"
 _DEFAULT_SESSION_TTL_SECONDS = 24 * 3600
 
-# User-Agent the managed-browser daemon sends on its gateway login, so the
-# sessions list can label its session rows and users can tell them apart from
-# their own browser sessions (and avoid revoking the wrong one).
-MANAGED_BROWSER_USER_AGENT = "meiva-managed-browser"
-
 
 def verify_bearer(authorization: str | None, secret: str) -> bool:
     """True iff `authorization` carries exactly `Bearer <secret>`, compared in
@@ -77,11 +72,6 @@ def new_session_id(rng: random.Random) -> str:
     return urlsafe_b64encode(rng.randbytes(32)).rstrip(b"=").decode("ascii")
 
 
-def cookie_name() -> str:
-    """The session cookie name."""
-    return _COOKIE_NAME
-
-
 def session_cookie_header(
     token: str,
     *,
@@ -101,18 +91,3 @@ def session_cookie_header(
     if secure:
         flags += "; Secure"
     return {"Set-Cookie": f"{_COOKIE_NAME}={token}; {flags}"}
-
-
-def clear_cookie_header() -> dict[str, str]:
-    """Build a Set-Cookie header that clears the session cookie."""
-    return {
-        "Set-Cookie": (
-            f"{_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; "
-            "Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
-        )
-    }
-
-
-def is_managed_browser_user_agent(user_agent: str) -> bool:
-    """True when ``user_agent`` identifies the managed-browser daemon's login."""
-    return user_agent == MANAGED_BROWSER_USER_AGENT

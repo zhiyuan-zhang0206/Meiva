@@ -51,16 +51,6 @@ NATIVE_CHECKPOINT_CHANNEL = "native_checkpoint"
 NATIVE_CHECKPOINT_METADATA = "native_checkpoint"
 
 
-NATIVE_STOP_TARGET = "native_stop_target"
-
-
-class NativeInterruptTarget(BaseModel):
-    model_config = ConfigDict(frozen=True)
-    generation: UUID
-    lease_id: UUID
-    admission_at: datetime
-
-
 class InterruptReason(StrEnum):
     USER = "user"
     SYSTEM = "system"

@@ -256,9 +256,8 @@ def test_skip_agent_profile_selects_deferred_authority_for_other_domains(
         )
     assert builds == 0
     assert not owner.is_full()
-    value = authority.service_field_value("provider_guard_balance_enabled")
-    assert isinstance(value, bool)
+    value = authority.service_field_value("grafana_admin_password")
     assert builds == 1
-    assert authority.service_field_value("provider_guard_balance_enabled") == value
+    assert authority.service_field_value("grafana_admin_password") == value
     assert builds == 1
     assert not owner.is_full()

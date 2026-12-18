@@ -37,7 +37,6 @@ __all__ = [
     "antigravity_server_from_environment",
     "discover_antigravity_server",
     "discover_process_antigravity_server",
-    "get_cascade_trajectory",
 ]
 
 _ANTIGRAVITY_SERVICE_PREFIX = "/exa.language_server_pb.LanguageServerService/"
@@ -270,17 +269,6 @@ async def find_process_rpc_server(pid: int, csrf_token: str) -> AntigravityServe
 # The private trajectory reply is used for native timing and live background state.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 AGY_VERSION_PREMISE = "1.5.14"
-
-
-def get_cascade_trajectory(
-    conversation_id: str,
-    *,
-    server: AntigravityServer,
-    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
-) -> dict[str, object]:
-    return antigravity_rpc(
-        "GetCascadeTrajectory", {"cascadeId": conversation_id}, server=server, timeout=timeout
-    )
 
 
 def _read_body(

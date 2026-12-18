@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import shlex
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import TypeGuard
 from urllib.parse import urlsplit, urlunsplit
@@ -22,7 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 from base.cluster.machine import MachineIdentityReader, MachineNameMissing
 from base.cluster.record import ClusterRecord
 from base.host.env.registry import REDIS_PASSWORD_ENV, health_port_env_aliases
-from base.host.net.url_secret import redacted_url, url_with_userinfo
+from base.host.net.url_secret import redacted_url
 
 # The db / Postgres-role / redis-ACL identifier a newly-born cluster uses. Fixed:
 # every cluster owns its instance (exactly one tenant), so the identifier carries
@@ -239,43 +239,6 @@ def redis_password_from_env(home: Path) -> str:
     from dotenv import dotenv_values
 
     return (dotenv_values(home / ".env").get(REDIS_PASSWORD_ENV) or "").strip()
-
-
-# meiva:note
-# The provider runner login for agents on a remote-managed gateway plane.
-#
-# A remote-managed (provider) plane has no write generation: its agents dial
-# the provider-provisioned `meiva_runner` with the gateway `.env`'s recorded
-# provider credential, read with its URL from one current file snapshot, never
-# a cached URL combined with a newly rotated password. Only a gateway-config
-# unit projects this.
-#
-# `env` is the process environment and `env_file` one snapshot of the gateway
-# home's `.env` values (`dotenv_file.read_env_aliases`); the CLI roots that
-# start the data plane (`cli/commands/data_plane/bringup.py`,
-# `cli/commands/lifecycle/root_driver.py`) read both.
-def runner_db_url_projection(env: Mapping[str, str], *, env_file: Mapping[str, str]) -> str:
-    from base.host.env.bootstrap import config_source_is_local
-
-    if not config_source_is_local(env, env_file=env_file):
-        raise RuntimeError(
-            "a pure agent-runner never projects a runner login; its services receive the "
-            "installed unit capability"
-        )
-    snapshot_url = env_file.get("MEIVA_DB_URL")
-    if not snapshot_url:
-        raise RuntimeError("MEIVA_DB_URL is missing from the gateway config snapshot")
-    return project_runner_db_url(snapshot_url, env_file.get(RUNNER_DB_PASSWORD_ENV) or "")
-
-
-def project_runner_db_url(db_url: str, runner_password: str) -> str:
-    """Pure credential projection; both inputs must belong to one config snapshot."""
-    if not runner_password:
-        raise RuntimeError(
-            "MEIVA_RUNNER_DB_PASSWORD is missing from the gateway initialization; "
-            "restore its recorded credential before starting services or agents."
-        )
-    return url_with_userinfo(db_url, RUNNER_ROLE, runner_password)
 
 
 def _is_port_map(value: object) -> TypeGuard[dict[str, int]]:

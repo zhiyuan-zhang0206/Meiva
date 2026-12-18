@@ -1,4 +1,4 @@
-exports = ["antigravity", "base_session.py", "claude", "codex", "delivery", "engine.py", "events.py", "faults.py", "process.py", "registry.py", "session", "tests", "wiring.py"]
+exports = ["antigravity", "base_session.py", "claude", "codex", "delivery", "events.py", "faults.py", "process.py", "registry.py", "session", "tests", "wiring.py"]
 
 [uses]
 "__init__.py" = ["delivery", "engine.py", "events.py", "faults.py", "registry.py", "session"]

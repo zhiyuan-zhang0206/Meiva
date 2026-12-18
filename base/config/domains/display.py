@@ -25,26 +25,6 @@ from base.config.base import EnvSettings
 class DisplaySettings(EnvSettings):
     """User-facing listing/window defaults (see the module docstring)."""
 
-    messages_default_limit: int = Field(
-        title="Default message history page size",
-        default=100,
-        ge=1,
-        le=10000,
-        alias="MEIVA_MESSAGES_DEFAULT_LIMIT",
-        description=(
-            "Default tail window (items) of GET /api/agents/{id}/messages when the caller "
-            "passes no limit. 100 covers the recent slice an implicit read usually wants "
-            "(tens of turns once each turn's reasoning/code/output blocks are counted) "
-            "without shipping a whole long conversation; callers that need more pass an "
-            "explicit limit (1..10000)."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
     timeline_default_limit: int = Field(
         title="Default timeline page size",
         default=50,
@@ -57,26 +37,6 @@ class DisplaySettings(EnvSettings):
         ),
         json_schema_extra={
             "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    questions_open_default_limit: int = Field(
-        title="Default open questions limit",
-        default=200,
-        ge=1,
-        le=500,
-        alias="MEIVA_QUESTIONS_OPEN_DEFAULT_LIMIT",
-        description=(
-            "Default cap on one unresolved-questions read (GET /api/questions/open and the "
-            "awaiting slice of GET /api/questions) when the caller passes no limit. "
-            "200 covers a large fleet backlog in one request while bounding the CLI's "
-            "fleet-wide listing; the protective ceiling (500) stays a constant."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
             "writable": True,
             "sensitive": False,
             "scope": "cluster-pinned",
@@ -99,92 +59,6 @@ class DisplaySettings(EnvSettings):
         ),
         json_schema_extra={
             "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    events_default_limit: int = Field(
-        title="Default event history page size",
-        default=100,
-        alias="MEIVA_EVENTS_DEFAULT_LIMIT",
-        description=(
-            "Default page (events) of the event-history read — GET "
-            "/api/events — when the caller passes no "
-            "limit. 100 rows covers a debugging glance over the recent activity without "
-            "having the gateway parse a long Loki slice; callers that need more pass an "
-            "explicit limit (1..1000)."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    schedules_runs_default_limit: int = Field(
-        title="Default schedule run history page size",
-        default=50,
-        alias="MEIVA_SCHEDULES_RUNS_DEFAULT_LIMIT",
-        description=(
-            "Default page (run rows) of GET /api/schedules/{id}/runs when the caller "
-            "passes no limit. 50 rows spans a month of daily runs (a few days of "
-            "frequent ones) - the recent-pattern glance the runs view opens with; the "
-            "CLI passes its own explicit limit and is unaffected."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-    config_audit_default_last: int = Field(
-        title="Default configuration audit history size",
-        default=20,
-        alias="MEIVA_CONFIG_AUDIT_DEFAULT_LAST",
-        description=(
-            "Default `last` (records) of GET /api/config/audit when omitted. 20 recent "
-            "config writes is the recent-activity glance the audit view opens with; the "
-            "1..200 range and its 200 ceiling stay protective constants."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
-    cluster_events_default_limit: int = Field(
-        title="Default cluster events page size",
-        default=200,
-        alias="MEIVA_CLUSTER_EVENTS_DEFAULT_LIMIT",
-        description=(
-            "Default page (rows) of GET /api/cluster/admin/events when the caller "
-            "passes no limit. 200 rows is the ops-debugging glance over the unified "
-            "stream; the handler's [1, 1000] range stays a protective constant."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-    metrics_default_window_days: int = Field(
-        title="Default metrics window (days)",
-        default=1,
-        alias="MEIVA_METRICS_DEFAULT_WINDOW_DAYS",
-        description=(
-            "Default window (days) of GET /api/metrics/agents when "
-            "the caller passes none. 1 day is the `meiva metrics agents` default read; the "
-            "30-day cap stays a protective constant (it bounds the Loki scan)."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
             "writable": True,
             "sensitive": False,
             "scope": "cluster-pinned",

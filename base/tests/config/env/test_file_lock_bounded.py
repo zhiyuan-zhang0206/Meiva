@@ -104,14 +104,12 @@ def test_env_locking_never_touches_the_env_file_itself(tmp_path: Path) -> None:
     # Every door must lock a SIBLING. `file_lock`'s POSIX branch opens its path with
     # "w", which truncates — pointed at the real `.env` it would empty a cluster's
     # secrets outright, which is the accident this guard exists for.
-    import base.config.runtime_config as rc
     from base.host.env.dotenv_file import upsert_env
 
     env = tmp_path / ".env"
     env.write_text("MEIVA_KEEP=1\n")
 
     assert env_lock_path(env) != env
-    rc.write_fields({}, set(), path=env)
     upsert_env(env, {"MEIVA_NEW": "2"})
 
     body = env.read_text()
@@ -140,14 +138,9 @@ def test_the_unbounded_default_is_unchanged(tmp_path: Path) -> None:
 
 def test_every_env_write_door_takes_the_lock(tmp_path: Path) -> None:
     # meiva:note
-    # All THREE doors, not just the one this started with.
-    #
-    # The first version of this change locked `write_fields` alone and claimed the
-    # CLI-converge / gateway-PUT / ops-daemon race was closed. It was not: converge
-    # writes `.env` through `upsert_env` on **every `meiva start`**, and `remove_env`
-    # is another rewrite. First start uses the same upsert_env writer. A lock on
-    # one door orders nothing.
-    import base.config.runtime_config as rc
+    # Both doors, not just the one this started with: converge writes `.env`
+    # through `upsert_env` on **every `meiva start`**, and `remove_env` is another
+    # rewrite. A lock on one door orders nothing.
     import base.host.env.dotenv_file as dotenv_file_mod
 
     env = tmp_path / ".env"
@@ -155,10 +148,6 @@ def test_every_env_write_door_takes_the_lock(tmp_path: Path) -> None:
     expected = env_lock_path(env)
 
     expected.unlink(missing_ok=True)
-    rc.write_fields({}, set(), path=env)
-    assert expected.exists(), "write_fields wrote .env without creating the lock"
-
-    expected.unlink()
     dotenv_file_mod.upsert_env(env, {"MEIVA_NEW": "2"})
     assert expected.exists(), "upsert_env wrote .env without creating the lock"
 
@@ -175,13 +164,11 @@ def test_the_write_doors_are_leaves(tmp_path: Path) -> None:
     # Asserted on the sources so the invariant survives a future edit.
     import inspect
 
-    import base.config.runtime_config as rc
     import base.host.env.dotenv_file as dotenv_file_mod
 
     doors = {
         "upsert_env": dotenv_file_mod.upsert_env,
         "remove_env": dotenv_file_mod.remove_env,
-        "write_fields": rc.write_fields,
     }
     for name, fn in doors.items():
         body = inspect.getsource(fn)

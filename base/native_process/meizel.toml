@@ -8,7 +8,6 @@ exports = ["child_env.py", "code_version.py", "evidence.py", "exec_domain.py", "
 "os_platform.py" = ["untyped.py"]
 "ownership.py" = ["kernel_identity.py", "os_platform.py", "pidfd.py", "untyped.py"]
 "pidfd.py" = ["os_platform.py", "untyped.py"]
-"process_control.py" = ["os_platform.py", "pidfd.py"]
 "root_control" = ["kernel_identity.py", "os_platform.py", "ownership.py", "untyped.py"]
 "tests" = ["child_env.py", "code_version.py", "evidence.py", "kernel_identity.py", "loaded_commit.py", "os_platform.py", "ownership.py", "pidfd.py", "process_control.py", "runtime_incarnation.py", "turn_identity.py"]
 "turn_identity.py" = ["runtime_incarnation.py", "stop_timing.py"]
