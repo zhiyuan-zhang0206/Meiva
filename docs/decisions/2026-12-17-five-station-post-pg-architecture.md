@@ -91,6 +91,10 @@ boundary with a process isolation story).
 - Telemetry stays slim: `host_telemetry` (OTLP) to `otel-collector` to LGTM. The legacy
   `base/events` PG bus is dropped.
 
+Superseded in part (2026-12-18): the telemetry line is replaced by
+[observability is local log files](observability/2026-12-18-local-logs-no-central-telemetry.md);
+`host_telemetry`, the OTLP export, the otel-collector and LGTM are deleted.
+
 Rejected: retiring semantic memory with the PG stack (agents use it every turn); keeping
 `ConfigBoot` for secrets (the host already owns credential delivery).
 

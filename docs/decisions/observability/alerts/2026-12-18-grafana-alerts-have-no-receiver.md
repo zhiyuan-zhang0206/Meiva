@@ -47,3 +47,5 @@ A feature with no use is deleted rather than kept configurable.
   strip list and the test bootstrap's scrub list, as other retired secrets do.
 
 <!-- Supersedes: the receiver parts of 2026-11-24-alertmanager-agent-receiver.md and 2026-11-24-alerts-have-one-owner-grafana.md, and the Alerts bullet of ../2026-12-17-lgtm-collector-under-host-deploy.md -->
+
+Superseded by: [../2026-12-18-local-logs-no-central-telemetry.md](../2026-12-18-local-logs-no-central-telemetry.md) — Grafana and its alert rules are deleted; Meiva has no alert pipeline.

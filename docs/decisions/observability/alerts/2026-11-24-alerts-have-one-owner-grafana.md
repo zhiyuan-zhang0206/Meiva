@@ -63,3 +63,5 @@ Grafana.
 <!-- Supersedes: 2026-08-23-alert-ingest-reconciliation.md, 2026-10-14-native-recovery-and-event-statistics.md (the badge and list), and the gateway-side store of 2026-10-04-alerting-on-grafana-alerting.md and 2026-10-04-one-im-per-alert-group.md -->
 
 Partly superseded by: [2026-12-18-grafana-alerts-have-no-receiver.md](2026-12-18-grafana-alerts-have-no-receiver.md) — the built-in contact point, the `POST /api/alerts` route, the watchdog heartbeat path and the `GET /api/alerts/firing` read are gone; Grafana remains the only owner of alert state.
+
+Superseded by: [../2026-12-18-local-logs-no-central-telemetry.md](../2026-12-18-local-logs-no-central-telemetry.md) — Grafana and its alert rules are deleted; Meiva has no alert pipeline.

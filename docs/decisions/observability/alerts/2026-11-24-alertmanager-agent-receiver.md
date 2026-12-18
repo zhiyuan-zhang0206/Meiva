@@ -40,3 +40,5 @@ again under the configured policy, with no delivery guarantee for an individual 
 Partly superseded by: [2026-11-24-alerts-have-one-owner-grafana.md](2026-11-24-alerts-have-one-owner-grafana.md) — the gateway no longer stores or reconciles alert instances; the agent receiver is unchanged.
 
 Superseded by: [2026-12-18-grafana-alerts-have-no-receiver.md](2026-12-18-grafana-alerts-have-no-receiver.md) — the agent receiver, its site policy and the `/api/alerts/agents/{agent_id}` route are removed; Grafana alerts have no receiver.
+
+Superseded by: [../2026-12-18-local-logs-no-central-telemetry.md](../2026-12-18-local-logs-no-central-telemetry.md) — Grafana and its alert rules are deleted; Meiva has no alert pipeline.
