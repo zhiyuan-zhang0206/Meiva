@@ -219,10 +219,21 @@ host and web releases.
 
 ### Updating a networked cluster
 
-Hosts are deployed by the agent-host deployer in `scripts/host_ops/host_deploy/`
-(`python -m scripts.host_ops.host_deploy --help`): `host stage` / `host activate` /
-`host rollback` on one host, `fleet` across the hosts named in the fleet deploy config. Merging a PR
-does not deploy it.
+Hosts are deployed by the agent-host deployer in `scripts/host_ops/host_deploy/`.
+One command, run on the controller (macmini), deploys every host named in the fleet deploy
+config in parallel through each host's peer API:
+
+```bash
+python -m scripts.host_ops.host_deploy fleet --ref <sha>
+```
+
+Every host prepares while serving; if any prepare fails nothing switches. Then every host
+activates, and each host's updater rolls itself back on failed health or when no commit
+arrives within its timeout. The controller commits only when all hosts are healthy,
+otherwise it tells all hosts to roll back. Read the per-host result (`ok`, `rolled back`,
+`failed`); fix a failure and re-run, or run `host rollback` on a host to point `current`
+back at `previous`. `host stage` / `host activate` / `host rollback` remain for one host
+(`python -m scripts.host_ops.host_deploy --help`). Merging a PR does not deploy it.
 
 `python -m scripts.host_ops.host_deploy fleet --ref <sha>` (config `~/.meiva/fleet-deploy.json`,
 whose `controller_home` names the controller's own host home) deploys every configured host through

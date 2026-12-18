@@ -50,9 +50,10 @@ python -m scripts.host_ops.host_deploy host rollback
               # point `current` back at `previous`, restart and health-check
 python -m scripts.host_ops.host_deploy host prune --keep 5
               # releases beyond the newest 5 (a dry run; --apply deletes them)
-python -m scripts.host_ops.host_deploy fleet --transport peer --ref origin/main --dry-run
-              # plan a rollout of the ref across the hosts in ~/.meiva/fleet-deploy.json
-              # over signed peer deploy (--transport peer|ssh|auto)
+python -m scripts.host_ops.host_deploy fleet --ref <sha>
+              # run on the controller: deploy the ref to every host in
+              # ~/.meiva/fleet-deploy.json in parallel over the peer API; nothing switches
+              # unless every host prepares, and all hosts roll back unless all are healthy
 python -m scripts.host_ops.host_deploy inspect <release_id>
               # per-stage timing of a recorded release (--json for the raw record)
 ```
@@ -80,17 +81,15 @@ to update a host.
 
 ## Update safety discipline
 
-- **Merge is not runtime health.** Unless the user directs otherwise, use a fixed
-  target, verified recovery evidence and user authorization for production.
-  Verify the selected service roster and representative agent progress after
-  activation. Skipped checks are not successful checks.
+- **Merge is not runtime health.** Unless the user directs otherwise, deploy a
+  fixed SHA with user authorization for production. The `fleet` result per host
+  is the verdict.
 - **Retain executing code.** Never change the checkout, interpreter or libraries
   underneath a serving process: stage a new release and activate it, which
   restarts the host onto it.
-- **Recover by rerunning the step.** After a failure, fix the cause and rerun the
-  failed step; an activation whose health check fails has already restored the
-  previous release. Unknown custody or a host whose last activation did not finish
-  needs diagnosis, not raw signals or hand-edited state.
+- **Recover by rerunning.** After a failure, fix the cause and rerun `fleet`; a host
+  whose health check fails has already rolled itself back. Otherwise point `current`
+  back at `previous` with `host rollback`. Do not use raw signals or hand-edited state.
 - **Inspect the running implementation first.** A new mechanism cannot protect
   the deployment that introduces it. Respect any explicit CI-only or
   no-local-run constraint.

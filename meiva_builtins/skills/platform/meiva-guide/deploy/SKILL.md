@@ -8,8 +8,8 @@ description: "Sets up a Meiva agent host on a new machine and deploys, updates o
 Each machine runs an agent host: `services/agent_runner/agent_host/`, configured by its
 host home's `host.json` (legacy fallback: node.json), with `state/host.db` and one SQLite
 `agent.db` per agent. The process is `services.agent_runner.agent_host` (`invocation.host_runtime`).
-Hosts are deployed by `python -m scripts.host_ops.host_deploy` (`inspect`, `host`, `web`,
-`fleet --transport peer`), run from the source checkout.
+Hosts are deployed by `python -m scripts.host_ops.host_deploy` (`fleet`, `host`, `status`,
+`inspect`), run from the source checkout.
 
 The `docs/conventions/runbook.md` in the Meiva source checkout describes the runtime contract.
 Use [secrets](references/secrets.md) for credential handling.
@@ -51,34 +51,45 @@ environment input, not shell history, command arguments, or logs.
 
 ## Deploy, update and roll back
 
-From the checkout, `.venv/bin/python -m scripts.host_ops.host_deploy --help` lists the
-subcommands; each one's `--help` owns its flags.
+Deploy every host with one command, run on the controller (macmini) from a source
+checkout that contains the target commit:
 
-- `host render-plist` prints the host's LaunchAgent plist.
-- `host stage --source <checkout>` stages a release under the host home and prints the
-  result as JSON, including its `release_id`.
-- `host activate --release <release_id>` points `current` at that release, restarts
-  the host service and waits for its health probe; a failed probe rolls back to the
-  prior release.
-- `host rollback` returns `current` to the previous release; `host prune` lists old
-  releases to remove and removes them only with `--apply`.
-- `host token-file migrate` copies a pre-rename host-local token file to its current name before
-  activation; `host token-file finalize` removes the old file after the health check (see
-  "Cutover steps" in `services/agent_runner/agent_host/lifecycle/docs/host-registry.md` in the
-  source checkout). No deploy command writes `state/host.db`: the host imports its Agent registry
-  from a legacy `host.json` when it starts.
-- `web render-plist`, `web stage`, `web activate`, `web rollback` and `web prune` do the
-  same for the web UI.
-- `adopt --node <name>` adopts a legacy layout and renders the LaunchAgents; it is a
-  dry run unless given `--apply`.
-- `fleet --transport peer` deploys the backend and/or the web UI across the hosts named in
-  the fleet deploy config (`--config`, default `~/.meiva/fleet-deploy.json`) over signed
-  peer deploy (`:18282`); `--dry-run` plans without deploying.
-- `inspect <release_id>` shows the per-stage timing recorded for a release.
+```bash
+.venv/bin/python -m scripts.host_ops.host_deploy fleet --ref <sha>
+```
 
-Merging a PR does not deploy it. Explicit user instructions and user-authorized
-maintenance or hotfix windows take precedence over generic cautions; a one-off operation
-the user authorized needs no PR or CI roundtrip.
+It reads the fleet deploy config (`--config`, default `~/.meiva/fleet-deploy.json`) and
+deploys all hosts named there in parallel through each host's peer API (`:18282`), with
+no ssh. The phases are not operator steps:
+
+1. **Prepare.** Every host stages the release while it keeps serving. If any host fails to
+   prepare, nothing switches.
+2. **Activate.** Every host switches `current` to the release and restarts. Each host's
+   updater waits for the controller's commit and rolls itself back if it sees failed health
+   or gets no commit within its timeout.
+3. **Commit.** The controller commits only when all hosts are healthy; otherwise it tells
+   all hosts to roll back.
+
+Read the per-host result the command prints: `ok`, `rolled back` or `failed`. Merging a
+PR does not deploy it.
+
+If a host did not end `ok`, read its error, fix the cause and re-run the command. To undo
+a host by hand, point `current` back at `previous` and restart it:
+`.venv/bin/python -m scripts.host_ops.host_deploy host rollback` on that host. `status`
+shows a host's current and previous releases; `inspect <release_id>` shows the per-stage
+timing of a release; `host prune` lists old releases to remove and removes them only with
+`--apply`.
+
+`fleet --help` and `host --help` own the flags. The single-host commands `host stage`
+(`--source <checkout>`), `host activate --release <release_id>`, `host render-plist` and
+`host token-file migrate|finalize` remain for one host; see "Cutover steps" in
+`services/agent_runner/agent_host/lifecycle/docs/host-registry.md` in the source checkout
+for the token-file steps. No deploy command writes `state/host.db`: the host imports its
+Agent registry from a legacy `host.json` when it starts.
+
+Explicit user instructions and user-authorized maintenance or hotfix windows take
+precedence over generic cautions; a one-off operation the user authorized needs no PR or
+CI roundtrip.
 
 ## Dev worktrees
 
@@ -87,8 +98,5 @@ verify with selected tests and CI (`docs/conventions/dev-setup.md#development-in
 
 ## Verify the result
 
-Check the JSON each deployer command prints (`status` of `active` after
-`host activate`) and `.venv/bin/python -m scripts.host_ops.host_deploy status`, which
-shows the host home's current and previous releases. Request a small agent task only
-after the host is healthy. Passing a package installation or a mocked test is not
-evidence that a host is serving.
+The `fleet` result is the verdict: every host `ok` means every host passed its health
+check on the new release. `status` on a host shows its current and previous releases.

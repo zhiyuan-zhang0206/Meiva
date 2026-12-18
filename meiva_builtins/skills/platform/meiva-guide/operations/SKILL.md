@@ -81,11 +81,10 @@ discipline** below.
 Read only the matching [diagnosis playbook](references/diagnosis.md) for disk,
 memory, connectivity, process, schedule, or delivery symptoms.
 
-## Post-rollout verification checklist (accumulated from real rollouts)
+## After a rollout
 
-After an authorized rollout, read [rollout verification](references/rollout-verification.md)
-and check the actual running generation, service roster, and representative
-agent progress. A merge or skipped check is not proof of runtime health.
+The `fleet` command's per-host result is the verdict. For a host that did not end `ok`,
+read [rollout verification](references/rollout-verification.md).
 
 ## Response discipline
 
