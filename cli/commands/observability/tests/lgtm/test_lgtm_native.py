@@ -82,7 +82,6 @@ def ensure(
         settings=settings or lgtm_settings(),
         storage_dir=storage_dir or unit.native / "data",
         producer=unit.producer,
-        machine=unit.machine,
         host=host_on(host_platform),
         scratch=unit.scratch,
     )

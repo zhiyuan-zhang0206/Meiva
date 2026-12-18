@@ -99,7 +99,6 @@ class LgtmUnit:
             storage_dir=storage_dir or self.native / "data",
             dashboard=dashboard,
             producer=producer or self.producer,
-            machine=self.machine,
         )
 
     # meiva:note

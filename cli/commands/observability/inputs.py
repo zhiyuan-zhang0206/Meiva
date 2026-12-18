@@ -10,13 +10,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from base.config.domains.gateway import GatewaySettings
 from base.config.domains.observability.alerts import AlertsSettings
 from base.config.domains.observability.settings import ObservabilitySettings
 from base.toolchain.collector import plan as collector_plan
 from cli.commands.observability.plans.lgtm.download_retry import DownloadLimits
 from cli.commands.observability.plans.observability_config import (
-    AlertWebhookInputs,
     GrafanaCredentials,
     ObservabilityConfig,
 )
@@ -31,12 +29,11 @@ __all__ = [
 
 
 # meiva:note
-# Everything the native LGTM renderer reads from configuration: the telemetry values, where the
-# alert webhook dials, the Grafana credentials and the archive download bounds.
+# Everything the native LGTM renderer reads from configuration: the telemetry values, the Grafana
+# credentials and the archive download bounds.
 @dataclass(frozen=True)
 class LgtmSettings:
     observability: ObservabilityConfig
-    webhook: AlertWebhookInputs
     credentials: GrafanaCredentials
     download: DownloadLimits
 
@@ -103,20 +100,12 @@ def _collector_download_limits(domain: ObservabilitySettings) -> collector_plan.
 
 
 # meiva:note
-# The gateway base URL and bind port the Grafana alert webhook dials.
-def _alert_webhook_inputs(domain: GatewaySettings) -> AlertWebhookInputs:
-    return AlertWebhookInputs(gateway_url=domain.gateway_url, gateway_port=domain.gateway_port)
-
-
-# meiva:note
-# The Grafana admin password (when configured, read out of its secret wrapper here and nowhere
-# else) and its alert webhook token.
+# The Grafana admin password, when configured, read out of its secret wrapper here and nowhere
+# else.
 def _grafana_credentials(alerts: AlertsSettings) -> GrafanaCredentials:
     password = alerts.grafana_admin_password
-    webhook = alerts.webhook_token
     return GrafanaCredentials(
         admin_password=None if password is None else password.get_secret_value(),
-        webhook_token="" if webhook is None else webhook.get_secret_value(),
     )
 
 
@@ -126,7 +115,6 @@ def lgtm_settings_from_environment(env: Mapping[str, str]) -> LgtmSettings:
     values = dict(env)
     return LgtmSettings(
         observability=observability_config_from_environment(values),
-        webhook=_alert_webhook_inputs(GatewaySettings.from_environment(values)),
         credentials=_grafana_credentials(AlertsSettings.from_environment(values)),
         download=_lgtm_download_limits(ObservabilitySettings.from_environment(values)),
     )

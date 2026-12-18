@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 __all__ = [
-    "AlertWebhookInputs",
     "GrafanaCredentials",
     "ObservabilityConfig",
 ]
@@ -43,17 +42,8 @@ class ObservabilityConfig:
 
 
 # meiva:note
-# Where Grafana's alert webhook can reach this cluster's gateway.
-@dataclass(frozen=True)
-class AlertWebhookInputs:
-    gateway_url: str
-    gateway_port: int
-
-
-# meiva:note
-# The credentials the rendered Grafana tree carries: the admin password when one is set and the
-# webhook token. Neither credential reaches a repr.
+# The credential the rendered Grafana tree carries: the admin password when one is set. It never
+# reaches a repr.
 @dataclass(frozen=True)
 class GrafanaCredentials:
     admin_password: str | None = field(repr=False)
-    webhook_token: str = field(default="", repr=False)

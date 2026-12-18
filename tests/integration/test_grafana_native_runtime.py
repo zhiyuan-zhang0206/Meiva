@@ -33,11 +33,53 @@ VERSIONS_PATH = NATIVE_DIR / "versions.yml"
 DASHBOARD_DIR = REPO_ROOT / "deploy/lgtm/config/grafana/provisioning/dashboards"
 PROVISIONING_DIR = REPO_ROOT / "deploy/lgtm/config/grafana/provisioning"
 ALERT_RULES_PATH = PROVISIONING_DIR / "alerting/rules.yml"
+CONTACT_PATH = PROVISIONING_DIR / "alerting/contact.yml"
 TRACE_ID = "70d53b9c44efa6d116f9b26a950e3309"
 # meiva:note
-# The webhook credential this disposable Grafana sends: a literal so the contact point is
-# configured, not a real secret, which is what the secrets rule is flagging.
-WEBHOOK_TOKEN = "test-webhook-token"  # noqa: S105
+# The contact file a station provisioned before 2026-12-18, as it still sits rendered on one: the
+# gateway webhook as the only receiver, the root policy on it and the retired watchdog route. The
+# shipped `contact.yml` must remove all of it from the Grafana database on the next start.
+RETIRED_CONTACT_YML = """\
+apiVersion: 1
+contactPoints:
+- orgId: 1
+  name: meiva-alerts-webhook
+  receivers:
+  - uid: meiva-alerts-webhook
+    type: webhook
+    disableResolveMessage: false
+    settings:
+      url: $__env{MEIVA_ALERTS_WEBHOOK_URL}
+      httpMethod: POST
+      authorization_scheme: Bearer
+      authorization_credentials: $__env{MEIVA_ALERTS_WEBHOOK_TOKEN}
+policies:
+- orgId: 1
+  receiver: meiva-alerts-webhook
+  group_by:
+  - alertname
+  matchers: []
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+  - receiver: meiva-alerts-webhook
+    object_matchers:
+    - - metric
+      - '='
+      - alert_pipeline_watchdog
+    continue: false
+    group_wait: 0s
+    group_interval: 1m
+    repeat_interval: 5m
+deleteContactPoints:
+- orgId: 1
+  uid: meiva-alerts-telegram
+"""
+# meiva:note
+# The receiver Grafana 13's own default notification policy names, a contact point with no
+# integration: a fresh instance, and one whose policy tree was reset, routes to it.
+GRAFANA_DEFAULT_RECEIVER = "empty"
 
 
 def _grafana_distribution() -> tuple[Path, Path]:
@@ -65,11 +107,9 @@ _NATIVE_ENVIRONMENT = {
     "GF_ANALYTICS_REPORTING_ENABLED": "false",
     "GF_ANALYTICS_CHECK_FOR_UPDATES": "false",
     "GF_PLUGINS_PREINSTALL_DISABLED": "true",
-    "MEIVA_ALERTS_WEBHOOK_TOKEN": "",
 }
 # meiva:note
-# The values the disposable Grafana runs on: one box, loopback services, the gateway's alert
-# endpoint. They are values, not a placeholder table -- `render_config` decides which placeholders
+# The values the disposable Grafana runs on: one box, loopback services. They are values, not a placeholder table -- `render_config` decides which placeholders
 # exist, so a template that gains one fails here instead of being silently left as `{{NAME}}` in a
 # service's environment.
 _RENDER_VALUES = NativeRenderValues(
@@ -84,8 +124,6 @@ _RENDER_VALUES = NativeRenderValues(
     tempo_retention_hours=168,
     loki_url="http://127.0.0.1:3100",
     prometheus_url="http://127.0.0.1:9090",
-    alerts_webhook_url="http://127.0.0.1:8000/api/alerts",
-    alerts_webhook_token=WEBHOOK_TOKEN,
     telemetry_loki_url="http://127.0.0.1:3100",
     telemetry_prometheus_url="http://127.0.0.1:9090",
     telemetry_grafana_url="http://127.0.0.1:3003",
@@ -251,6 +289,36 @@ def _stop_grafana(process: subprocess.Popen[str]) -> None:
         process.wait(timeout=10)
 
 
+def _admin_get(base_url: str, path: str, admin_headers: dict[str, str]) -> Any:
+    status, _, body = _request(f"{base_url}{path}", headers=admin_headers)
+    assert status == 200, (path, status, body[:500])
+    return json.loads(body)
+
+
+def _assert_rules_provisioned(base_url: str, admin_headers: dict[str, str]) -> None:
+    provisioned_rules: list[dict[str, Any]] = _admin_get(
+        base_url, "/api/v1/provisioning/alert-rules", admin_headers
+    )
+    assert {rule["uid"] for rule in provisioned_rules} == _shipped_alert_rule_uids()
+
+
+def _contact_point_uids(base_url: str, admin_headers: dict[str, str]) -> set[str]:
+    contacts: list[dict[str, Any]] = _admin_get(
+        base_url, "/api/v1/provisioning/contact-points", admin_headers
+    )
+    return {contact["uid"] for contact in contacts}
+
+
+# meiva:note
+# What the shipped tree leaves in Grafana: the rules, no Meiva receiver, and Grafana's own
+# default notification policy.
+def _assert_no_meiva_receiver(base_url: str, admin_headers: dict[str, str]) -> None:
+    assert not {uid for uid in _contact_point_uids(base_url, admin_headers) if "meiva" in uid}
+    policy: dict[str, Any] = _admin_get(base_url, "/api/v1/provisioning/policies", admin_headers)
+    assert policy["receiver"] == GRAFANA_DEFAULT_RECEIVER
+    assert not policy.get("routes")
+
+
 def _assert_viewer_settings_and_retries(base_url: str, admin_headers: dict[str, str]) -> None:
     settings_status, _, settings_body = _request(f"{base_url}/api/frontend/settings")
     assert settings_status == 200
@@ -357,7 +425,6 @@ def test_shipped_alert_rules_provision_against_native_grafana(tmp_path: Path) ->
     admin_user = "native-alert-contract-admin"
     admin_password = f"native-alert-contract-{TRACE_ID}"
     admin_headers = _basic_auth_headers(admin_user, admin_password)
-    expected_uids = _shipped_alert_rule_uids()
     shutil.copytree(PROVISIONING_DIR, tmp_path / "provisioning")
 
     env = _native_grafana_env(
@@ -373,13 +440,60 @@ def test_shipped_alert_rules_provision_against_native_grafana(tmp_path: Path) ->
     process = _start_grafana(binary, home, env)
     try:
         _wait_until_healthy(base_url, process, _shipped_grafana_version())
-        status, _, body = _request(
-            f"{base_url}/api/v1/provisioning/alert-rules",
-            headers=admin_headers,
-        )
-        assert status == 200, (status, body[:500])
-        provisioned_rules: list[dict[str, Any]] = json.loads(body)
-        assert {rule["uid"] for rule in provisioned_rules} == expected_uids
+        _assert_rules_provisioned(base_url, admin_headers)
+        _assert_no_meiva_receiver(base_url, admin_headers)
+    finally:
+        _stop_grafana(process)
+
+
+def test_a_station_provisioned_with_the_retired_webhook_loses_it_on_restart(
+    tmp_path: Path,
+) -> None:
+    """A station's Grafana database keeps a file-provisioned contact point and policy tree after the
+    file stops naming them; the shipped `contact.yml` resets the policy and deletes the receiver.
+
+    The first start provisions the contact file a station ran before 2026-12-18; the second start
+    reuses the same database with the shipped tree.
+    """
+    binary, home = _grafana_distribution()
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}/grafana"
+    admin_user = "native-contact-migration-admin"
+    admin_password = f"native-contact-migration-{TRACE_ID}"
+    admin_headers = _basic_auth_headers(admin_user, admin_password)
+    provisioning = tmp_path / "provisioning"
+    shutil.copytree(PROVISIONING_DIR, provisioning)
+    (provisioning / "alerting/contact.yml").write_text(RETIRED_CONTACT_YML, encoding="utf-8")
+    env = _native_grafana_env(
+        port=port,
+        base_url=base_url,
+        tmp_path=tmp_path,
+        admin_user=admin_user,
+        admin_password=admin_password,
+    )
+    for directory in ("data", "logs", "plugins"):
+        (tmp_path / directory).mkdir()
+
+    retired_env = {
+        **env,
+        "MEIVA_ALERTS_WEBHOOK_URL": "http://127.0.0.1:9/retired",
+        "MEIVA_ALERTS_WEBHOOK_TOKEN": "retired",
+    }
+    process = _start_grafana(binary, home, retired_env)
+    try:
+        _wait_until_healthy(base_url, process, _shipped_grafana_version())
+        assert "meiva-alerts-webhook" in _contact_point_uids(base_url, admin_headers)
+        policy = _admin_get(base_url, "/api/v1/provisioning/policies", admin_headers)
+        assert policy["receiver"] == "meiva-alerts-webhook"
+    finally:
+        _stop_grafana(process)
+
+    shutil.copyfile(CONTACT_PATH, provisioning / "alerting/contact.yml")
+    process = _start_grafana(binary, home, env)
+    try:
+        _wait_until_healthy(base_url, process, _shipped_grafana_version())
+        _assert_rules_provisioned(base_url, admin_headers)
+        _assert_no_meiva_receiver(base_url, admin_headers)
     finally:
         _stop_grafana(process)
 

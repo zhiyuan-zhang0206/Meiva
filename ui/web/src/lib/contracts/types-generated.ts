@@ -345,13 +345,6 @@ export interface components {
             path: string;
             agent_id: number | null;
         };
-        FiringAlerts: {
-            state: "ok" | "unavailable" | "not_configured";
-            firing?: number | null;
-            critical?: number | null;
-            error?: number | null;
-            warning?: number | null;
-        };
         Harness: "meiva" | "claude_code" | "codex" | "antigravity";
         HarnessAvailability: {
             harness: components["schemas"]["Harness"];
@@ -1006,7 +999,6 @@ export interface components {
             openai_cost_usd?: number | null;
             anthropic_cost_usd?: number | null;
             google_cost_usd?: number | null;
-            alerts: components["schemas"]["FiringAlerts"];
             attention: components["schemas"]["StatsAttention"];
             as_of?: string | null;
         };

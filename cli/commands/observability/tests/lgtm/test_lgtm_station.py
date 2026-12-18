@@ -157,7 +157,6 @@ def test_the_native_data_volume_is_the_home_by_default_and_the_configured_direct
         settings=lgtm_settings(),
         storage_dir=storage,
         producer=lgtm_unit.producer,
-        machine=lgtm_unit.machine,
         host=host_on(DARWIN_ARM64),
         scratch=lgtm_unit.scratch,
     )

@@ -1,28 +1,15 @@
-# Alert state lives in Grafana. The one receiver here is the webhook of MEIVA_ALERTS_WEBHOOK_URL;
-# unset, it is the not-configured discard target and every delivery fails visibly. To notify an agent, add the agent receiver of
-# `contact.agent.example.yml` as a site policy. Retired direct receivers are tombstoned.
+# Meiva ships no alert receiver: rules evaluate here and are read in the Grafana UI (decision
+# docs/decisions/observability/alerts/2026-12-18-grafana-alerts-have-no-receiver.md). Grafana keeps a
+# file-provisioned contact point and policy tree in its database after the file stops naming them,
+# so this file only removes what earlier releases provisioned. Grafana resets the policies before
+# it deletes contact points, so the root policy no longer names a receiver deleted here.
 apiVersion: 1
-contactPoints:
-- orgId: 1
-  name: meiva-alerts-webhook
-  receivers:
-  - uid: meiva-alerts-webhook
-    type: webhook
-    disableResolveMessage: false
-    settings:
-      url: $__env{MEIVA_ALERTS_WEBHOOK_URL}
-      httpMethod: POST
-      authorization_scheme: Bearer
-      authorization_credentials: $__env{MEIVA_ALERTS_WEBHOOK_TOKEN}
-policies:
-- orgId: 1
-  receiver: meiva-alerts-webhook
-  group_by:
-  - alertname
-  matchers: []
-  group_wait: 30s
-  group_interval: 5m
-  repeat_interval: 4h
+resetPolicies:
+- 1
 deleteContactPoints:
+- orgId: 1
+  uid: meiva-alerts-webhook
+- orgId: 1
+  uid: meiva-agent-webhook
 - orgId: 1
   uid: meiva-alerts-telegram

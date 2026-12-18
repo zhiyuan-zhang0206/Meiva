@@ -45,16 +45,12 @@ def test_importing_the_readers_does_not_build_the_eager_configuration(tmp_path: 
 def test_the_native_lgtm_settings_are_read_from_one_environment() -> None:
     env = {
         "GRAFANA_ADMIN_PASSWORD": PASSWORD,
-        "MEIVA_GATEWAY_URL": "https://gateway.example",
-        "MEIVA_GATEWAY_PORT": "8123",
         "MEIVA_LGTM_NATIVE_DOWNLOAD_ATTEMPTS": "7",
     }
 
     settings = lgtm_settings_from_environment(env)
 
     assert settings.observability == observability_config_from_environment(env)
-    assert settings.webhook.gateway_url == "https://gateway.example"
-    assert settings.webhook.gateway_port == 8123
     assert settings.credentials == GrafanaCredentials(PASSWORD)
     assert settings.download.attempts == 7
 

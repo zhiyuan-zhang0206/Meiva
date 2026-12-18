@@ -18,7 +18,6 @@ from base.host.private_storage import write_private_bytes
 from cli.commands.observability.inputs import CollectorSettings, LgtmSettings
 from cli.commands.observability.plans.lgtm.download_retry import DownloadLimits
 from cli.commands.observability.plans.observability_config import (
-    AlertWebhookInputs,
     GrafanaCredentials,
     ObservabilityConfig,
 )
@@ -86,13 +85,11 @@ def observability(**changes: Any) -> ObservabilityConfig:
 
 
 # meiva:note
-# Native LGTM settings: default observability values, a gateway on 8000 with no base URL, no Grafana
-# password, and fast downloads.
+# Native LGTM settings: default observability values, no Grafana password, and fast downloads.
 def lgtm_settings(**changes: Any) -> LgtmSettings:
     return replace(
         LgtmSettings(
             observability=observability(),
-            webhook=AlertWebhookInputs(gateway_url="", gateway_port=8000),
             credentials=GrafanaCredentials(admin_password=None),
             download=FAST_DOWNLOADS,
         ),

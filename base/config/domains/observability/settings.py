@@ -419,9 +419,7 @@ class ObservabilitySettings(TempoSettings):
             "Loki/Prometheus/PG datasource URLs (deploy/lgtm provisioning "
             "datasources.yml) and the gateway otel-collector's LGTM fan-out "
             "endpoints. Each consumer appends its own port (:3100 / :9090 / "
-            ":5433) to this base. NOT used for the alert webhook target — that "
-            "always points at this gateway's own reachable address (reachable_host), "
-            "loopback 127.0.0.1 when the station is local."
+            ":5433) to this base."
         ),
         json_schema_extra={
             "help_text": "Leave empty to use local observability services; omit the port and trailing slash.",
