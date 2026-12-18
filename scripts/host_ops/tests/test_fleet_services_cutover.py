@@ -83,6 +83,8 @@ def _ops(target: FleetHostTarget, home: Path, *, present: bool = True) -> Ops:
             return (0, p.read_bytes()) if p.is_file() else (1, b"")
         if words[:2] == ["test", "-e"]:
             return (0 if present else 1), b""
+        if words[:2] == ["launchctl", "print"]:
+            return 1, b""
         raise AssertionError(f"unexpected shell call: {script}")
 
     return Ops(target, runner=runner)

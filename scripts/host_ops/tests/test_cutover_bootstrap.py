@@ -61,6 +61,8 @@ def _fake_ops(target: FleetHostTarget, home: Path) -> Ops:
         if words[:1] == ["cat"] and len(words) == 2:
             p = Path(words[1])
             return (0, p.read_bytes()) if p.is_file() else (1, b"")
+        if words[:2] == ["launchctl", "print"]:
+            return 1, b""
         raise AssertionError(f"unexpected shell call: {script}")
 
     return Ops(target, runner=runner)
@@ -224,10 +226,16 @@ def test_web_working_directory_and_host_check(tmp_path: Path) -> None:
         "EnvironmentVariables": {"KEEP": "1"},
     }
     _ = _write_plist(agents, "io.meiva.web.mini.plist", web_payload)
+    home = target.host_home
+    entry = [f"{home}/bin/node_entry.py", "--home", home, "--config", f"{home}/host.json"]
     _ = _write_plist(
         agents,
         "io.meiva.host.mini.plist",
-        {"Label": "io.meiva.host.mini", "EnvironmentVariables": {"CLAUDE_CODE_OAUTH_TOKEN": "t"}},
+        {
+            "Label": "io.meiva.host.mini",
+            "ProgramArguments": [target.python_bin, *entry],
+            "EnvironmentVariables": {"CLAUDE_CODE_OAUTH_TOKEN": "t"},
+        },
     )
     plan = plan_target(_fake_ops(target, tmp_path), target)
     assert plan.web_rendered is not None
@@ -235,7 +243,8 @@ def test_web_working_directory_and_host_check(tmp_path: Path) -> None:
     assert web["WorkingDirectory"] == target.host_home
     assert web["ProgramArguments"] == ["/py", "/e.py", "--flag"]
     assert web["EnvironmentVariables"] == {"KEEP": "1"}
-    assert plan.host_clean is True
+    assert plan.host.error is None and plan.host.rendered is not None
+    assert _env(_OBJ.validate_python(plistlib.loads(plan.host.rendered)))["CLAUDE_CODE_OAUTH_TOKEN"]
 
 
 def test_dry_run_reports_full_plan_without_mutation(tmp_path: Path) -> None:
@@ -499,11 +508,10 @@ def test_drain_snippet_reports_a_stopped_host_and_refuses_a_broken_config(tmp_pa
         _ = drain_host(Ops(target), target, release)
 
 
-def testcutover_script_stops_the_host_gracefully_never_with_kickstart_k(tmp_path: Path) -> None:
+def test_cutover_reloads_the_host_through_bootout_never_with_kickstart_k(tmp_path: Path) -> None:
     _unused, script, _agents = _staged_cutover(tmp_path, install_web=False)
-    assert "launchctl kill SIGTERM" in script
-    host_kicks = [line for line in script.splitlines() if "kickstart -k" in line and "host" in line]
-    assert all("kill -0" in line for line in host_kicks)
+    assert 'launchctl bootout "gui/$U/io.meiva.host.mini"' in script
+    assert not [line for line in script.splitlines() if "kickstart -k" in line and "host" in line]
 
 
 _TOKEN = "c" * 43

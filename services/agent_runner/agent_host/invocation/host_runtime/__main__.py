@@ -276,8 +276,11 @@ def _reap_stale_deploys(*, home: Path, user_home: Path, node: str, uid: int) -> 
         _log.warning("Failed to reap stale deploy launchd plists", exc_info=True)
 
 
-def build_arg_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run a MetaHarness Agent Host.")
+def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
+    """The host command line; the deploy cutover derives and checks host plists with it."""
+    parser = argparse.ArgumentParser(
+        description="Run a MetaHarness Agent Host.", exit_on_error=exit_on_error
+    )
     _ = parser.add_argument("--home", type=Path, required=True, help="Absolute node home")
     _ = parser.add_argument(
         "--config", type=Path, required=True, help="Node JSON config in the node home"

@@ -676,6 +676,22 @@ them to their `base.host.host_bootstrap` conventions. The drain fails closed: it
 when the host drained (exit 0), will settle its remaining turns on SIGTERM (3), or has no
 listener on its local port (4). Any other exit refuses the cutover with nothing activated.
 
+The host LaunchAgent's `ProgramArguments` are derived state, never carried from an older release.
+The plan re-renders the installed host plist with the target release's `render_host_plist` and
+its host command line (`build_arg_parser` in `host_runtime/__main__.py`). It keeps the config path,
+the environment and every per-host flag that command line accepts. It drops and reports the flags
+it no longer knows (`host_plist.dropped_args`) and parses the result, parse only. A value the
+target rejects, or an installed plist that is not the `node_entry.py --home --config` form, refuses
+the dry run (exit 1, `refused`) and the apply, on every target, before anything changes. Staging
+parses the staged plist once more with the staged release's own parser.
+
+launchd runs a job with the arguments it loaded, not those in the plist file, so a restart by
+signal keeps stale ones. The cutover therefore installs the derived host plist and reloads the host
+through `launchctl bootout`, a wait for the old process, and `bootstrap`; a rollback restores the
+backed-up plist and reloads it the same way. The dry run reports `loaded_differs_from_disk` for the
+host, the web unit and every sidecar (from `launchctl print`). A web unit or sidecar whose loaded
+arguments differ from its plist is installed and reloaded even when its file did not change.
+
 ## Imported legacy Agent numbers
 
 Run the [offline authority conversion](../../../../../docs/future/runner-local-authority.md)
