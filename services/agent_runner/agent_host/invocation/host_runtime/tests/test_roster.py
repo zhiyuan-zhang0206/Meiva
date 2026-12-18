@@ -9,8 +9,9 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
+from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
-from base.cluster.authority.peer_contract.placement import LinkKind
+from base.cluster.authority.peer_contract.placement import LinkKind, PlacementPrefix
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
@@ -23,7 +24,11 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.db.sqlite.write import write_transaction
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalNode,
+    HostLocalWrites,
+    RosterCache,
+)
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnInput,
@@ -244,3 +249,29 @@ async def test_operator_label_overrides_the_birth_label_in_the_roster(tmp_path: 
     status, refused = await label(9759, "two\nlines")
     assert status == 400, refused
     assert await roster_label() is None
+
+
+def test_a_cached_roster_opens_only_the_agent_databases_that_changed(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    writes = _seed_roster(home, 3, darwin=False)
+    agents = [_agent(index) for index in range(3)]
+    opened: list[UUID] = []
+
+    def project(agent: UUID, _conn: object, state: AuthorityState) -> PlacementPrefix:
+        opened.append(agent)
+        return state.placement
+
+    cache = RosterCache[PlacementPrefix]()
+
+    def read() -> list[PlacementPrefix]:
+        return list(writes.read_roster_snapshots(agents, project, cache=cache))
+
+    first = read()
+    _ = read()  # a read may checkpoint the WAL once; the stamps settle after it
+    opened.clear()
+    assert read() == first
+    assert opened == []
+    with write_transaction(home / str(agents[1]) / "agent.db", darwin=False, timeout_s=0) as conn:
+        _ = conn.execute("CREATE TABLE roster_probe (x INTEGER)")
+    assert read() == first
+    assert opened == [agents[1]]

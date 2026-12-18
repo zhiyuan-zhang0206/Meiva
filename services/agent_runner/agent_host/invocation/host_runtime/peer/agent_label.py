@@ -77,14 +77,16 @@ def birth_labels(
     return label
 
 
+type LabelledPlacement = tuple[PlacementPrefix, str | None]
+
+
 def labelled_placement(
     birth_labels: Callable[[UUID], str | None],
-) -> Callable[[UUID, Connection, AuthorityState], tuple[PlacementPrefix, str | None]]:
-    """A roster projection: the Agent's placement and the label it shows."""
+) -> Callable[[UUID, Connection, AuthorityState], LabelledPlacement]:
+    """A roster projection: the Agent's placement and the label it shows (a birth label is fixed
+    for the Agent, so a roster may cache the row until the Agent's database changes)."""
 
-    def project(
-        agent: UUID, conn: Connection, state: AuthorityState
-    ) -> tuple[PlacementPrefix, str | None]:
+    def project(agent: UUID, conn: Connection, state: AuthorityState) -> LabelledPlacement:
         return state.placement, effective_label(conn, birth_labels(agent))
 
     return project

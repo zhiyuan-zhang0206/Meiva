@@ -13,6 +13,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.cluster.authority.peer_contract.authority import AuthorityState
+from base.cluster.authority.peer_contract.placement import PlacementPrefix
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
     PeerContractError,
@@ -24,7 +25,7 @@ from base.host.boundary.untyped import object_of
 from base.host.net.peer_exchange import PeerHTTPStatusError
 from base.telemetry.host_telemetry import record_peer_rpc, record_roster_fanout
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, RosterCache
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
 from ..config import NodeConfig
@@ -146,6 +147,9 @@ class OperatorRelay:
     external_rows: ReadExternalRosterRows | None = None
     directory: PeerDirectory | None = None
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
+    placements: RosterCache[PlacementPrefix] = field(
+        default_factory=RosterCache[PlacementPrefix], init=False
+    )
 
     def __post_init__(self) -> None:
         if self.directory is None and self.exchange is not None:
@@ -350,11 +354,15 @@ class OperatorRelay:
             payload["incomplete_nodes"] = sorted(incomplete)
         return 200, canonical_json(payload), _JSON_CONTENT
 
+    async def warm(self) -> None:
+        """Read every local placement once, so the first roster after a start is cheap too."""
+        _ = await self._local_routes()
+
     async def _local_routes(self) -> list[AgentRoute]:
         local = self.writes.node.local_node
         agents = tuple(self.local_agents())
         placements = await asyncio.to_thread(
-            lambda: list(self.writes.read_roster_placements(agents))
+            lambda: list(self.writes.read_roster_placements(agents, self.placements))
         )
         return [
             AgentRoute(p.agent, local, p.generation) for p in placements if p.host_node == local
