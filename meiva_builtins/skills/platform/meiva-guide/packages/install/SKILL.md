@@ -190,8 +190,8 @@ tid = meiva.agents.spawn(prompt=(
 ), config_overlay={"llm_model": model, "reasoning_effort": effort})
 ```
 
-Poll `meiva.agents.get_status(tid)` and read the verdict with
-`meiva.agents.get_last_message(tid)`. A good probe is a **real end-to-end task**
+Poll `meiva.agents.get_status(tid).status` and read the verdict with
+`meiva.agents.get_last_message(tid).text`. A good probe is a **real end-to-end task**
 ("fetch issue #1 of this repo and print its title"), never "confirm the skill is
 listed" — listing proves the scan ran, not that the package works.
 
@@ -245,7 +245,6 @@ meiva.agents.spawn(machine="<machine-name>", prompt=(
 ), config_overlay={"llm_model": model, "reasoning_effort": effort})
 ```
 
-Each row of `meiva.agents.list_agents().agents` names its agent's `machine`, which
-shows the hosts that run agents. That agent runs this same skill on
-its own box — including the confirm gate, which it will bring to the user in its
-own session.
+Use the node column in the operator's `meiva agents ls` when choosing a machine.
+The spawned agent runs this skill on that machine and brings the confirm gate to
+the user in its own session.

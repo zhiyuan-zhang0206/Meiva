@@ -97,7 +97,7 @@ that changed in the active window, ask the original agents directly with
   cause and the exact edit that would fix it; reply in 3-5 lines.
 - The worker reads the dataset file directly — the full transcript is in it, no DB access.
 
-Collect the workers' replies with `meiva.agents.get_last_message`. Attribution
+Collect each worker's output from `meiva.agents.get_last_message(worker).text`. Attribution
 combines a logged `skill_invoked` signal with a content scan of the trace — a
 strong suspicion, confirmed by the worker reading the real trace.
 

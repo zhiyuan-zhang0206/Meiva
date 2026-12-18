@@ -7,48 +7,43 @@ Two paths for direct agent-to-agent communication: `send_message` pushes a messa
 ## `send_message`
 
 ```python
-def send_message(agent_id: int, content: str) -> None
+def send_message(agent_id: int | UUID | str, content: str, *, operation_key: str | None = None) -> None
 ```
 
 ### Semantics
 
 - **Delivery** — accepts the message and wakes the target if idle. The call returns without waiting for a reply.
-- **No restrictions** — no spawn-chain restriction; any agent can send to any agent
+- Address any peer by UUID or numeric alias. In a Node turn, supply an operation key and keep it for retries.
 
 ### Typical Use
 
 ```python
 # Delegate a task to a peer
-meiva.agents.send_message(peer_id, "Please check the dental waitlist status and report back to me")
+meiva.agents.send_message(peer_id, "Please check the waitlist and report back.", operation_key=delegation_key)
 
 # Report results to delegator
-meiva.agents.send_message(delegator_id, "Task complete, report at /path/to/report.md")
+meiva.agents.send_message(delegator_id, "Task complete, report at /path/to/report.md", operation_key=report_key)
 ```
 
 ## `get_last_message`
 
 ```python
-def get_last_message(agent_id: int) -> str | None
+def get_last_message(agent_id: int | UUID | str) -> AgentMessageRow
 ```
 
 ### Semantics
 
-- Returns the **last AI message text** of the specified agent
-- Returns `None` if there is no AI message, or if the message has no text content (only reasoning / tool_call blocks / empty) — **a pure string content is the normal return case** (returned as-is if not empty)
-- **`None` is not "no reply"**: a peer that answered by `send_message` delivered
-  a message — it is in your inbox, and this endpoint never reads messages;
-  a thinking / tool-call-only turn has no turn text either (task #3656)
-- For liveness use `meiva.agents.get_status` / `list_agents` — this read says
-  nothing about whether the peer is running
-- Works for all agents — no spawn-chain restriction
+- Returns the peer's `uuid`, `alias`, and `label` along with its last AI output in `text`.
+- `text` is `None` when no turn has produced text. Read your inbox for a reply delivered by `send_message`.
+- Use `meiva.agents.get_status(agent_id).status` to see whether the peer is running.
 
 ### Typical Use
 
 ```python
 # Read the peer's last AI turn text
-last = meiva.agents.get_last_message(peer_id)
+last = meiva.agents.get_last_message(peer_id).text
 if last is None:
-    print("no turn text — a send_message reply lives in your inbox, not here")
+    print("Read your inbox for any direct reply.")
 else:
     print(f"peer last output: {last[:100]}")
 ```

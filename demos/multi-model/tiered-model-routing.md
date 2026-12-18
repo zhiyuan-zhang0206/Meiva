@@ -21,7 +21,7 @@ planner_id = meiva.agents.spawn(
 )
 ```
 
-Wait for the planner, then read its plan via `meiva.agents.get_last_message(planner_id)`.
+Wait for the planner, then read its plan via `meiva.agents.get_last_message(planner_id).text`.
 
 Phase 2 — Execute (cheap models, parallel):
 Based on the plan, spawn 2-3 worker agents in parallel, each responsible for a different file or module. Use a cheap model — the work is straightforward implementation from a clear spec.

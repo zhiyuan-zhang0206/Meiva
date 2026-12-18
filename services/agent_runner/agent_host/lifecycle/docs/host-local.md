@@ -607,10 +607,9 @@ is the SHA-256 of the canonical JSON object with `agents` and `agents_meta` keys
 respective row digests as values. The current host reads activity from the committed turn
 journal.
 
-Peer signatures identify the custodian. The SDK retains the original machine
-name in the existing `AgentRow` when the directory facts record one.
-
-`meiva.agents.list_agents()` retains the legacy filters and numeric cursor.
+Peer signatures identify the custodian. `meiva.agents.list_agents()` returns
+peer UUIDs, aliases, and labels. Filter by visibility or search by label, UUID,
+or alias. Pass `next_cursor` as `before_alias` for the next page.
 
 ### Live operator relay between host nodes
 

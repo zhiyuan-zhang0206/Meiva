@@ -92,7 +92,7 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
 
 ### Steering, supervising, and switching harnesses
 
-- **Message and steer normally:** Call `meiva.agents.send_message(agent_id, content)`
+- **Message and steer normally:** Call `meiva.agents.send_message(agent_id, content, operation_key=key)`
   from an agent, or, as the operator, `meiva agents send <id> "<text>" --new-operation`
   from a shell.
   The Meiva Meta-Harness (MMH) submits free human chat and system notes in the
@@ -101,7 +101,7 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
   and `</system_note>`, with the purpose and sender on the first line inside
   the tags. Identify peer agents by UUID, alias, and label. Chat inputs can
   steer an active harness session or wake an idle agent for its next turn.
-- **Inspect progress on the timeline:** Read `meiva.agents.get_last_message(agent_id)`
+- **Inspect progress on the timeline:** Read `meiva.agents.get_last_message(agent_id).text`
   or `meiva agents timeline <id> [--limit N]`.
 - **Switch an existing agent's harness:** An idle agent can
   switch harnesses bidirectionally (`meiva` <-> external or external <-> external)
