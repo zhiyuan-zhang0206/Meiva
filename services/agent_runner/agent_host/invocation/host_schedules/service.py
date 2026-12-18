@@ -53,7 +53,7 @@ _log = logging.getLogger(__name__)
 
 type _AgentDbStamp = tuple[int, int, int, int]
 type ImportFailures = Callable[[], Sequence[tuple[UUID, str]]]
-type Undelivered = Callable[[], Sequence[tuple[UUID, int]]]
+type Undelivered = Callable[[ScheduleScope], Sequence[tuple[UUID, int]]]
 type _AgentCacheKey = tuple[_AgentDbStamp, int | None]
 
 
@@ -75,7 +75,7 @@ def _no_import_failures() -> Sequence[tuple[UUID, str]]:
     return ()
 
 
-def _nothing_undelivered() -> Sequence[tuple[UUID, int]]:
+def _nothing_undelivered(_scope: ScheduleScope) -> Sequence[tuple[UUID, int]]:
     return ()
 
 
@@ -258,27 +258,45 @@ class HostSchedulesService:
         try:
             local.entries.extend(self._entries(None, None))
             failures = tuple(self.import_failures())
-            waiting = tuple(self.undelivered())
+            waiting = tuple(self.undelivered(None))
         except (SQLiteError, OSError, NotCurrentHostError) as exc:
             _log.warning("Node schedules are unreadable: %s", exc)
             local.issues.append(self._issue(None, f"node schedules are unreadable: {exc}"))
             failures, waiting = (), ()
         if waiting:
-            local.issues.append(self._issue(None, self._undelivered_reason(waiting)))
+            local.issues.append(self._issue(None, self._undelivered_reason(None, waiting)))
         for agent, error in failures:
             reason = f"legacy schedules not imported: {error}; repair agent.db and restart the host"
             local.issues.append(self._issue(agent, reason))
         self._read_local_agent_entries(local)
+        self._read_agent_outboxes(local)
         return local
 
     # meiva:note
-    # Node schedule messages the node outbox has not delivered yet (a target host down, or an
-    # agent no host reports): listed so a message that never arrives is not silent.
-    def _undelivered_reason(self, waiting: Sequence[tuple[UUID, int]]) -> str:
+    # Messages an outbox has not delivered yet (a target host down, or an agent no host
+    # reports): the node outbox for node schedules, and each local agent's outbox for its
+    # schedules and its own sends. Listed so a message that never arrives is not silent.
+    def _undelivered_reason(self, scope: ScheduleScope, waiting: Sequence[tuple[UUID, int]]) -> str:
         parts = [
             f"{count} to agent {self.agent_alias(target) or target}" for target, count in waiting
         ]
-        return "node messages not delivered yet (the node outbox retries): " + ", ".join(parts)
+        sender = "node" if scope is None else "agent"
+        return f"{sender} messages not delivered yet (the {sender} outbox retries): " + ", ".join(
+            parts
+        )
+
+    def _read_agent_outboxes(self, local: _Local) -> None:
+        for agent in sorted(self.agents(), key=str):
+            if _agent_db_stamp(self.agent_state_dir, agent) is None:
+                continue
+            try:
+                waiting = tuple(self.undelivered(agent))
+            except (NotCurrentHostError, SQLiteError, OSError) as exc:
+                _log.warning("The outbox of agent %s is unreadable: %s", agent, exc)
+                local.issues.append(self._issue(agent, f"outbox is unreadable: {exc}"))
+                continue
+            if waiting:
+                local.issues.append(self._issue(agent, self._undelivered_reason(agent, waiting)))
 
     def _issue(self, scope: ScheduleScope, reason: str) -> HostScheduleScopeIssue:
         if scope is None:
