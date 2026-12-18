@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +17,7 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.packages.skills import project_skill_roots
+from base.packages.skills.tree import identifier, target
 from meiva.skills import skills_in
 
 from .compose import note
@@ -42,11 +43,18 @@ class ComposerSettings:
 
 
 def project_skills_note(
-    workspace: Path, harness: Harness, *, now: datetime, inputs: TimestampPolicy
+    workspace: Path,
+    harness: Harness,
+    *,
+    now: datetime,
+    inputs: TimestampPolicy,
+    indexed: Set[str] = frozenset(),
 ) -> HumanMessage | None:
-    from base.packages.skills.tree import target
-
-    skills = skills_in(project_skill_roots(workspace))
+    skills = [
+        skill
+        for skill in skills_in(project_skill_roots(workspace))
+        if identifier(skill) not in indexed
+    ]
     if not skills:
         return None
     entries = [
