@@ -58,6 +58,15 @@ resolve_base() {
 }
 
 if [[ "${1:-}" == --run-push-checks ]]; then
+    # meiva:note
+    # `prepush-branch-checks` is a manual-stage hook whose entry runs the whole manual stage, so
+    # that run selects this same hook again: every level started the next one (about 400 nested
+
+    # selection a no-op, so the stage can never re-enter itself, however it was started.
+    if [[ -n "${_MEIVA_PREPUSH_DISPATCHING:-}" ]]; then
+        exit 0
+    fi
+    export _MEIVA_PREPUSH_DISPATCHING=1
     # Keep an unknown range visible to each hook: freshness still checks every
     # deletion-sensitive artifact, while selectors with no safe fallback fail.
     _MEIVA_PREPUSH_BASE="$(resolve_base)" || _MEIVA_PREPUSH_BASE=
