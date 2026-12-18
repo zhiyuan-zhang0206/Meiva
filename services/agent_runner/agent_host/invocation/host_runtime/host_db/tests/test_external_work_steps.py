@@ -5,8 +5,6 @@ from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
-from pydantic import TypeAdapter
-
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.external_agents import (
     ExternalAgentStore,
 )
@@ -237,41 +235,3 @@ def test_runtime_state_and_subagents_peer_sync_convergence(tmp_path: Path) -> No
         assert has_after is True
         assert after_subs == []
         assert cleared.status == "online"
-
-
-_PAYLOAD = TypeAdapter(dict[str, object])
-
-
-# meiva:note
-# The 2026-12-18 leak, through the external agent's door: a reported `code_output` step carrying a
-# `launchctl print` line must reach host.db and the peer sync outbox without the token's body.
-# The body is a repeated fixture word, built here so no credential-shaped literal is in the source.
-def test_a_reported_work_step_is_stored_and_synced_without_its_credential(tmp_path: Path) -> None:
-    db_path = ensure_host_db(tmp_path / "state")
-    store = ExternalAgentStore()
-    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009041"))
-    body = "fixtureFAKE0" * 8
-    output = f'\t\t"CLAUDE_CODE_OAUTH_TOKEN" => "sk-ant-oat01-{body}"\n\t\t"PATH" => "/usr/bin"'
-    masked = '\t\t"CLAUDE_CODE_OAUTH_TOKEN" => "***"\n\t\t"PATH" => "/usr/bin"'
-
-    with host_db_connection(db_path) as conn:
-        stored = store.upsert_work_steps(
-            conn,
-            agent_uuid=agent_uuid,
-            turn_key="inbox:1",
-            inbox_id=1,
-            steps=[WorkStepInput(item_id="call:0:output", kind="code_output", payload=output)],
-            now="2026-12-18T10:00:00Z",
-        )
-        listed = store.list_work_steps(conn, agent_uuid, turn_key="inbox:1")
-        events, _ = read_outbox_since(conn, since_seq=0)
-
-    assert [step.payload for step in stored] == [masked]
-    assert [step.payload for step in listed] == [masked]
-    synced = [
-        _PAYLOAD.validate_json(event.payload_json)["payload"]
-        for event in events
-        if event.kind == "external_work_step"
-    ]
-    assert synced == [masked]
-    assert all(body not in event.payload_json for event in events)

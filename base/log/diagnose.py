@@ -10,9 +10,10 @@
 # that imports the SDK. That handler writes to whatever stderr is, which for a supervised unit is
 # `<home>/run/*/logs/<unit>/output.log`.
 #
-# `base.log.redaction` masks what it can recognise by shape. `diagnose` renders values under names
-# nothing can interpret -- a password held in a variable called `x` matches no rule -- so the quantity
-# has to close too: not "mostly masked", but "no handler renders frame variables at all".
+# `base.log.redaction` masks a value by the name of the structured field that carries it. `diagnose`
+# renders values under names nothing can interpret -- a password held in a variable called `x`
+# matches no rule -- so the quantity has to close too: not "mostly masked", but "no handler renders
+# frame variables at all".
 #
 # It is installed through `base.log.sinks.guard_default_logging` at both kinds of seams: `add_sink`
 # disables frame-variable rendering on every handler registered before the sink it is opening, and

@@ -21,7 +21,6 @@ from base.lm.harness import (
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from base.lm.harness.session.transcript.entries import Order
 from base.lm.harness.session.transcript.record_file import scrub
-from base.log.secret_text import redact_text
 
 _BODY_LIMIT = 32_768
 
@@ -34,7 +33,6 @@ def bounded_work_item(item: TimelineItem) -> TimelineItem:
     clean = scrub(item.payload)
     if not isinstance(clean, str):
         raise TypeError("Timeline work payload must be text")
-    clean = redact_text(clean)
     payload = clean if len(clean) <= _BODY_LIMIT else clean[:_BODY_LIMIT] + "\n[Truncated]"
     return item.model_copy(update={"payload": payload})
 

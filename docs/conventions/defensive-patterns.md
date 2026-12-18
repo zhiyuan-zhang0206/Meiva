@@ -46,23 +46,6 @@ from the current code structure, and audit every mechanism against that target. 
 runtime behavior with a small real probe before concluding; a theory about a CLI or a host is a
 hypothesis until a probe confirms it.
 
-### A credential is masked where text is persisted, by its shape as well as its name
-
-A path that writes tool output or agent-authored text to disk for a reader — a log record, a Chat
-work item, an external agent's reported step or display, a turn's error summary — masks it with
-`redact_text` ([`base/log/secret_text.py`](../../base/log/secret_text.py)) before the write, never
-with a masker of its own. The rule recognises a credential by the key it is assigned to, in each
-form a tool prints (`KEY=value`, `"KEY": "value"`, `launchctl print`'s `"KEY" => "value"`, a
-plist's `<key>KEY</key><string>value</string>`), and by the provider prefix the value itself
-carries (`sk-ant-oat01-`, `sk-proj-`, `ghp_`, `xoxb-`, `AIza`, a long JWT), keeping only that
-prefix.
-
-Why: a name rule alone fails open on the first output format it was not written for, and on every
-credential printed without a key. On 2026-12-18 an agent's `launchctl print` stored a Claude OAuth
-token in `host_turn_work_items`: the assignment rule read `=>` as `=` and masked `>`, and nothing
-knew the token by its own prefix. A hash or id without a prefix (a git SHA, a sha256, a UUID) keeps
-its value; see [log sinks](../../base/log/docs/sinks.md#redaction-before-the-handlers).
-
 ## Release and long-lived processes
 
 ### A rollout cannot deliver its own protection
@@ -428,10 +411,10 @@ occurrence of it. On 2026-11-06 a 401-byte fragment of a `unit.json`-shaped obje
 `output.log`, key order alphabetical, surrounded by one-byte lines: a pretty-printed read, not a
 model dump (those fields are pydantic `Secret` and render masked).
 
-Boundary: masking at the sink (`base/log/secret_text.py`, mask-on-the-way-to-disk only) is the
-backstop; this rule is the primary control, because redaction recognises named and prefixed
-shapes — a URL's userinfo password, a secret-named key in its printed forms, a provider key such as
-`sk-ant-oat01-…` — and a file printed whole passes through it only where those shapes appear.
+Boundary: masking at the sink (`base/log/redaction.py`, mask-on-the-way-to-disk only) covers a
+value logged as a structured field under a secret-named key, and nothing else. Printed text — a
+message, an exec output, a file read whole — reaches disk as written, so this rule is the only
+control for it.
 
 The same constraint binds a scanner: the string a diagnostic searches for ends up in its own
 output, so a leak report quotes counts, positions and hashes, never the match.
