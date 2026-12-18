@@ -286,10 +286,9 @@ def test_launchd_cli_generation(tmp_path: Path) -> None:
     assert loaded["Label"] == expected_label
     assert loaded["RunAtLoad"] is True
     assert loaded["KeepAlive"] is True
-    program_args = _STRS.validate_python(loaded["ProgramArguments"])
-    assert program_args[:7] == [
-        "/usr/bin/python3",
-        str(host_home / "bin" / "node_entry.py"),
+    interpreter, entry, *program_args = _STRS.validate_python(loaded["ProgramArguments"])
+    assert (interpreter, entry) == (ctx.python_executable, str(host_home / "bin" / "node_entry.py"))
+    assert program_args[:5] == [
         "--home",
         str(host_home),
         "--module",
