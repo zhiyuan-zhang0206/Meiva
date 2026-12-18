@@ -221,50 +221,28 @@ host and web releases.
 
 Hosts are deployed by the agent-host deployer in `scripts/host_ops/host_deploy/`.
 One command, run on the controller (macmini), deploys every host named in the fleet deploy
-config in parallel through each host's peer API:
+config (`~/.meiva/fleet-deploy.json`) in parallel through each host's peer API, the
+controller's own host included. No host is reached over ssh:
 
 ```bash
 python -m scripts.host_ops.host_deploy fleet --ref <sha>
 ```
 
-Every host prepares while serving; if any prepare fails nothing switches. Then every host
+Every host prepares while serving (it fetches the release, builds, and runs the staged
+release's own `host preflight`); if any prepare fails nothing switches. Then every host
 activates, and each host's updater rolls itself back on failed health or when no commit
-arrives within its timeout. The controller commits only when all hosts are healthy,
-otherwise it tells all hosts to roll back. Read the per-host result (`ok`, `rolled back`,
-`failed`); fix a failure and re-run, or run `host rollback` on a host to point `current`
-back at `previous`. `host stage` / `host activate` / `host rollback` remain for one host
+arrives within its timeout (the slowest host's drain and health timeouts plus 120 s). The
+controller commits only when all hosts are healthy, otherwise it tells all hosts to roll
+back. Rollback restores code, units and the host plist, not databases. Old releases are
+pruned only after commit. The rollout runs in its own session and writes
+its output to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`, which the command
+relays; it survives the controller's host restarting.
+
+Read the per-host result (`ok`, `rolled back`, `failed`). Fix a failure and re-run, or run
+`host rollback` on a host to point `current` back at `previous`. A host whose serving
+release predates the fleet command first needs the one-time `cutover_bootstrap`. `host stage` /
+`host activate` / `host rollback` remain for one host
 (`python -m scripts.host_ops.host_deploy --help`). Merging a PR does not deploy it.
-
-`python -m scripts.host_ops.host_deploy fleet --ref <sha>` (config `~/.meiva/fleet-deploy.json`,
-whose `controller_home` names the controller's own host home) deploys every configured host through
-its peer API, the controller's own host included: the controller reaches itself at its own
-`peer.host:peer.port`, and its host copies the bundle from its own `deploy-artifacts` instead of
-fetching it. No host is reached over ssh. The rollout runs in its own session and writes its whole
-output to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`; the command relays that log
-while it runs, so an operator shell living under the controller's host may die with that host's
-restart without stopping the rollout.
-
-Phase one prepares every host at once while it keeps serving: the target pulls the git bundle
-(delta over its current release when it has it), reuses the pooled venv, `node_modules` and web
-build when their inputs did not change, compiles bytecode, and runs the staged release's own
-`host preflight`. That preflight derives the host plist with the release's host command line
-(flags it no longer knows are dropped, `CLAUDE_CODE_OAUTH_TOKEN` is never carried) and, on a host
-with an active Claude Code agent, runs `claude auth status` with that plist's environment; without
-a login prepare fails with "the user must run `claude` once in <host>'s GUI Terminal". Only when
-every host prepared does phase two activate them all at once: each host's transient updater
-installs the release's `node_entry.py`/`web_entry.py`, restarts the services the release diff
-touches, and reloads the host job from the derived plist (`launchctl bootout`, then `bootstrap`),
-so launchd never keeps stale arguments. A failed health check flips that host back.
-
-The fleet switches as a whole. A host that passed its health checks keeps the new release only
-while it waits for the controller's decision (status `activating`, phase `awaiting_commit`).
-Phase three sends `commit` to every host only when every host is healthy and waiting, and
-otherwise sends `rollback` to every host it can reach. A host that hears neither within the commit
-timeout (the slowest host's drain, health and web health timeouts plus 120 s), or whose health
-fails three probes in a row while it waits, flips back to its previous release on its own.
-Rollback restores code, units and the host plist, not databases. Old releases are pruned only
-after a host commits. The report gives each host as `ok`, `rolled back` or `failed`, with its
-prepare, activate and commit (or rollback) seconds.
 
 ### Remote loops and deleting archives
 
