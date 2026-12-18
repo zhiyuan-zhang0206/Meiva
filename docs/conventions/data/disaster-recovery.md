@@ -32,5 +32,6 @@ For restoring `host.db` and `agent.db` from a SQLite backup, see
 `host activate` also restores the previous release automatically when the new
 release fails its health probe ([graceful maintenance](../operations/graceful-maintenance.md)),
 and `host rollback` returns to the previous release by hand.
-There is no point-in-time recovery. There is no automatic migration rollback: a bad
-migration is fixed forward with a new one, or recovered from the newest backup.
+A schema-changing release requires its matching database backup for rollback.
+Follow the [schema transition guide](schema-transitions.md) to restore both code
+and databases with the host stopped. There is no point-in-time recovery.

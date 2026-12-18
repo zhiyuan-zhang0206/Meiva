@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -21,42 +19,17 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.outbox imp
     apply_peer_sync_batch,
     read_outbox_since,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_db.schema import (
-    HOST_SCHEMA_VERSION,
-)
 
 _T0 = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 _T1 = _T0 + timedelta(minutes=2)
 _T2 = _T1 + timedelta(minutes=2)
 
 
-def _seed_v10_db(db_path: Path) -> None:
-    with closing(sqlite3.connect(db_path)) as conn:
-        _ = conn.execute(
-            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT"
-        )
-        _ = conn.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (10, '2026-12-15T10:00:00Z')"
-        )
-        conn.commit()
-
-
-def test_v10_to_v11_migration_and_external_steps_roundtrip(tmp_path: Path) -> None:
-    state_dir = tmp_path / "v10_state"
-    state_dir.mkdir()
-    db_path = state_dir / "host.db"
-    _seed_v10_db(db_path)
-
-    assert HOST_SCHEMA_VERSION == 16
-    _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
-    _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:05:00Z")
-
+def test_external_steps_roundtrip(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009050"))
     store = ExternalAgentStore()
     with host_db_connection(db_path) as conn:
-        assert conn.execute(
-            "SELECT version FROM schema_migrations ORDER BY version"
-        ).fetchall() == [(10,), (HOST_SCHEMA_VERSION,)]
         assert store.read_steps(conn, agent_uuid) == EMPTY_STEPS
 
         snap1 = store.write_steps(

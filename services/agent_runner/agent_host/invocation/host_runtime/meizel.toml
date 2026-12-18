@@ -1,7 +1,7 @@
 exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "registry"]
 
 [uses]
-"__main__.py" = ["capabilities", "config.py", "host_db", "native.py", "peer", "serve", "provider_settings.py", "registry"]
+"__main__.py" = ["capabilities", "config.py", "native.py", "peer", "serve", "provider_settings.py", "registry"]
 "birth.py" = ["config.py", "provider_settings.py", "provision.py", "registry"]
 "config.py" = ["host_json.py", "registry_store.py"]
 "host_json.py" = ["registry_store.py"]

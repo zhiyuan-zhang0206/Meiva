@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
-from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
@@ -23,45 +21,10 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_db.outbox imp
     apply_peer_sync_batch,
     read_outbox_since,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.host_db.schema import (
-    HOST_SCHEMA_VERSION,
-)
 
 
-def _seed_v4_db(db_path: Path) -> None:
-    with closing(sqlite3.connect(db_path)) as conn:
-        _ = conn.execute(
-            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL) STRICT"
-        )
-        _ = conn.execute(
-            """
-            CREATE TABLE external_agent_replies (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                agent_uuid TEXT NOT NULL,
-                inbox_id INTEGER,
-                content TEXT NOT NULL,
-                reply_key TEXT NOT NULL UNIQUE,
-                created_at TEXT NOT NULL,
-                suggestions_json TEXT NOT NULL DEFAULT '[]',
-                read_at TEXT
-            ) STRICT
-            """
-        )
-        _ = conn.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (4, '2026-12-10T00:00:00Z')"
-        )
-        conn.commit()
-
-
-def test_v4_to_v5_migration_and_work_steps_upsert_idempotent(tmp_path: Path) -> None:
-    state_dir = tmp_path / "v4_state"
-    state_dir.mkdir()
-    db_path = state_dir / "host.db"
-    _seed_v4_db(db_path)
-
-    assert HOST_SCHEMA_VERSION == 16
-    _ = ensure_host_db(state_dir, applied_at="2026-12-15T12:00:00Z")
-
+def test_work_steps_upsert_is_idempotent(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
     agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009040"))
     store = ExternalAgentStore()
     with host_db_connection(db_path) as conn:

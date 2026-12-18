@@ -15,19 +15,17 @@ def interrupt_intent(
 ) -> Selection | None:
     digest = sha256(message.encode()).hexdigest()
     if selection is not None:
-        # `generation` is the retired placement generation: written 0, never read.
         _ = conn.execute("""
             CREATE TABLE IF NOT EXISTS host_interrupt_intents (
                 operation_key TEXT PRIMARY KEY,
                 target TEXT NOT NULL,
                 digest TEXT NOT NULL,
-                generation INTEGER NOT NULL,
                 inbox_id INTEGER
             ) STRICT
             """)
         _ = conn.execute(
             "INSERT INTO host_interrupt_intents "
-            "(operation_key, target, digest, generation, inbox_id) VALUES (?, ?, ?, 0, ?) "
+            "(operation_key, target, digest, inbox_id) VALUES (?, ?, ?, ?) "
             "ON CONFLICT(operation_key) DO NOTHING",
             (key, str(target), digest, selection.inbox_id),
         )

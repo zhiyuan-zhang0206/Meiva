@@ -32,14 +32,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from .operator_contracts import OperatorAgentTarget, OperatorAnswerQuestions, operator_json
 
 _MAX_OPEN = 32
-# meiva:note
-# `generation` in both tables is the retired placement generation: always 0, never read. It stays
-# in the schema because `host_question_operations` keys on it, and dropping it there needs a table
-# rebuild in every agent.db; inserts write the literal 0.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_questions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    generation INTEGER NOT NULL,
     item TEXT NOT NULL,
     resolution TEXT CHECK (resolution IN ('answered', 'skipped', 'withdrawn')),
     answer TEXT
@@ -47,12 +42,11 @@ CREATE TABLE IF NOT EXISTS host_questions (
 """
 _OPERATIONS = """
 CREATE TABLE IF NOT EXISTS host_question_operations (
-    generation INTEGER NOT NULL,
     action TEXT NOT NULL,
     operation_key TEXT NOT NULL,
     digest TEXT NOT NULL,
     result TEXT NOT NULL,
-    PRIMARY KEY (generation, action, operation_key)
+    PRIMARY KEY (action, operation_key)
 ) STRICT, WITHOUT ROWID
 """
 
@@ -118,7 +112,7 @@ def _receipt(conn: Connection, action: str, key: OperationKey, digest: str) -> s
 def _record(conn: Connection, action: str, key: OperationKey, digest: str, result: bytes) -> None:
     _ = conn.execute(
         "INSERT INTO host_question_operations "
-        "(generation, action, operation_key, digest, result) VALUES (0, ?, ?, ?, ?)",
+        "(action, operation_key, digest, result) VALUES (?, ?, ?, ?)",
         (action, key.value, digest, result.decode()),
     )
 
@@ -169,7 +163,7 @@ class HostQuestions:
             ids: list[int] = []
             created_at = self.now()
             for item in body.questions:
-                insert = conn.execute("INSERT INTO host_questions(generation, item) VALUES(0, '')")
+                insert = conn.execute("INSERT INTO host_questions(item) VALUES('')")
                 identifier = insert.lastrowid
                 if identifier is None:
                     raise RuntimeError("Host question did not receive an id")

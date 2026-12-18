@@ -102,47 +102,6 @@ closed does not stay alive. At start the host raises its open-file soft limit fr
 launchd's 256 to `DAEMON_FD_LIMIT` (10240, or the hard limit when lower) and logs
 the limit in force; the plist sets no resource limit.
 
-### Host lifecycle record
-
-The host records its own starts and stops in the `host_lifecycle` table of `state/host.db`
-(`host_runtime/host_db/lifecycle.py`); it is the table's only writer. Right after it takes the
-instance lock, `main()` inserts one row under the `boot_id` (UUID4 hex) it minted at start, which
-every line of its [log](#logs-and-stdio) carries, with its pid, its
-`release` (the `releases/<release_id>` directory name it runs from, else the loaded commit, else
-`unknown`) and `started_at`, after deleting rows that started more than 90 days ago. A host task
-advances `heartbeat_at` every 60 seconds; a failed heartbeat write is logged, not fatal. At an
-orderly end the host sets `stopped_at` and `stop_reason`:
-
-| `stop_reason` | When |
-|---|---|
-| `quiesced` | a `/host-local/quiesce` drain began before the stop signal (a deploy's restart) |
-| `signal` | SIGTERM or SIGINT arrived without a quiesce |
-| `fatal` | serving or startup after the row's insert ended with an error (exit 1) |
-
-A hard kill or power loss leaves `stopped_at` NULL, which is the evidence of an unplanned stop;
-the last `heartbeat_at` bounds when it happened. A row carries no deploy-run id: join it to the
-deploy-run record (`state/deploy-runs/<release>.json`) by `release`. `summarize_lifecycle`
-(`agent_host/lifecycle/host_lifecycle.py`) derives a window's figures from the rows: restarts are
-the rows started in the window, a restart is unplanned when its predecessor has no stop or a stop
-other than `quiesced`, and downtime adds each start's gap since its predecessor's stop, else its
-predecessor's last heartbeat. The table is additive (host.db schema version 16), so an older
-release ignores it and a rollback needs no migration.
-
-### Turn timing
-
-`host_turn_timing` in `agent.db` holds the stage times of each claimed turn by
-the host clock: `started_at` when the host claims the input (or accepts a
-steered input), `first_output_at` and `last_output_at` for the turn's projected
-output, and `ended_at` when the turn settles (`reconciliation_required` leaves
-it NULL). Output is a work item that changed (`write_work_step`, for the
-external harnesses) or the reply's publication (every harness, the Native one
-included, whose output reaches the journal only with its reply). The first
-output write sets `first_output_at` once; every output write moves
-`last_output_at`, in the same transaction. Claim wait is `started_at -
-host_inbox_received.received_at`; a running turn whose `last_output_at` (or
-`started_at`, before any output) is old has made no progress since. A row
-written before the output columns existed keeps NULL there, meaning unknown.
-
 ### Logs and stdio
 
 A serving host start does two things before anything else
@@ -155,9 +114,8 @@ A serving host start does two things before anything else
 2. **It opens its log**, `<host home>/logs/host.jsonl`, a
    [flat JSON file](../../../../../base/log/docs/sinks.md#the-flat-json-file): 20 MB per file, ten
    rotated files, none older than fourteen days. Every line carries `boot_id`, `home` and
-   `release`, the same `boot_id` and `release` as the start's
-   [lifecycle record](#host-lifecycle-record). The first line of a
-   start is `Agent Host starting: boot <boot_id>, release <release>`.
+   `release`. The first line of a start is
+   `Agent Host starting: boot <boot_id>, release <release>`.
 
 From then on stdlib and loguru records go to `host.jsonl` only (httpx and httpcore at WARNING);
 stderr receives only crash output, such as an uncaught traceback or faulthandler.
@@ -410,9 +368,8 @@ The Node gateway uses this token on its internal requests.
 | `/host-local/label` | `agent`, `label` (`""` clears it) | The label the Agent now shows, stored by the host that runs it |
 
 The roster is a best-effort discovery view. Agents without a readable local
-placement are omitted. A roster read never migrates an `agent.db` (the host migrates every one
-at start) and keeps each Agent's row until that database or its WAL changes on disk
-(`RosterCache` in `host_local.py`), so a host with thousands of finished workers answers `ls`
+placement are omitted. A roster read keeps each Agent's row until that database or its WAL
+changes on disk (`RosterCache` in `host_local.py`), so a host with thousands of finished workers answers `ls`
 and the live roster from file stats rather than opening every database per request. The host
 fills these caches in the background right after it starts. Each returned placement reflects the committed state of
 that Agent when read, and operator commands resolve current custody independently.
@@ -726,6 +683,9 @@ niced `compileall` of the source tree) while the old release still serves, so th
 first start does not compile every module it imports. Before the restart the transient updater
 quiesces the running host through `/host-local/quiesce` on its local port.
 
+For a [manual schema change](../../../../../docs/conventions/data/schema-transitions.md),
+the operator backs up the host and agent databases during downtime.
+
 The host LaunchAgent's `ProgramArguments` are derived state, never carried from an older release.
 The target release re-renders the installed host plist with its `render_host_plist` and its host
 command line (`build_arg_parser` in `host_runtime/__main__.py`). It keeps the config path, the
@@ -1007,9 +967,8 @@ recheck the old process and writer scope while exclusive custody is held.
 The internal `interrupt_unknown_agy_turn` function requires the writable Agent,
 the exact inbox operation and receipt, writer reservation, and previously
 confirmed Antigravity session. Unconfirmed background work blocks this action.
-The function upgrades a legacy turn journal in the selected Agent database as
-needed, verifies SQLite integrity, and records `failed / interrupted` while
-releasing that writer in the same transaction. The interruption describes the
+The function records `failed / interrupted` and releases that writer in the
+same transaction. The interruption describes the
 host-side execution and preserves the provider record and original inbox
 receipt. The next input uses the usual previous completed session and inbox
 cursor. Reusing the original operation key still returns its original receipt.

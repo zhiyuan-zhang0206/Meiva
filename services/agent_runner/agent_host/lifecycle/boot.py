@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 __all__ = [
     "STDERR_ROTATE_BYTES",
     "HostBoot",
+    "release_of",
 ]
 
 # meiva:note
@@ -17,10 +19,15 @@ STDERR_ROTATE_BYTES = 10 * 1024 * 1024
 
 # meiva:note
 # One host process start. `boot_id` is minted once per start (`uuid4().hex`); every line of the host
-# log and the start's `host_lifecycle` row carry it, so a reader tells two starts apart without
-# guessing from timestamps. `release` is `host_lifecycle.release_of`: the `releases/<release_id>`
-# the start runs from, else the loaded commit, else `unknown`.
+# log carries it. `release` identifies the deployed release or the loaded commit.
 @dataclass(frozen=True, slots=True)
 class HostBoot:
     boot_id: str
     release: str
+
+
+def release_of(source_root: Path, commit: str | None) -> str:
+    """Identify the deployed release by its directory, or a checkout by its commit."""
+    if source_root.parent.name == "releases":
+        return source_root.name
+    return commit if commit is not None else "unknown"

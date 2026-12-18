@@ -93,15 +93,6 @@ class AgentMessage:
         )
 
 
-# meiva:note
-# When a message entered its outbox and when the target's host acknowledged it, by the sending
-# host's SQLite clock (the clock `host_inbox_received` uses). An outbox created before the columns
-# gains them in place; its older rows keep NULL ("unknown"), and an older release ignores them.
-_OUTBOX_ADDED_COLUMNS = ("enqueued_at", "delivered_at")
-
-
-# `receipt_generation` is the retired placement generation: written 0 on delivery so the table
-# CHECKs hold, never read. Dropping it needs a table rebuild, left to the contract release.
 def install_outbox(conn: Connection) -> None:
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS agent_message_outbox (
@@ -113,26 +104,11 @@ def install_outbox(conn: Connection) -> None:
             payload_json TEXT,
             digest TEXT NOT NULL,
             last_attempt INTEGER NOT NULL DEFAULT 0,
-            receipt_generation INTEGER CHECK (receipt_generation >= 0),
             inbox_id INTEGER CHECK (inbox_id > 0),
             ack_digest TEXT,
-            enqueued_at TEXT,
-            delivered_at TEXT,
-            CHECK ((receipt_generation IS NULL) = (inbox_id IS NULL)),
-            CHECK ((receipt_generation IS NULL) = (ack_digest IS NULL))
+            CHECK ((inbox_id IS NULL) = (ack_digest IS NULL))
         ) STRICT
     """)
-    for column in _OUTBOX_ADDED_COLUMNS:
-        if (
-            object_of(
-                conn.execute(
-                    "SELECT 1 FROM pragma_table_info('agent_message_outbox') WHERE name = ?",
-                    (column,),
-                ).fetchone
-            )
-            is None
-        ):
-            _ = conn.execute(f"ALTER TABLE agent_message_outbox ADD COLUMN {column} TEXT")
     _ = conn.execute("""
         CREATE INDEX IF NOT EXISTS agent_message_outbox_pending
         ON agent_message_outbox (last_attempt, queue_id) WHERE inbox_id IS NULL
@@ -157,10 +133,8 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
     digest = request_digest(request)
     _ = conn.execute(
         """
-        INSERT INTO agent_message_outbox
-            (operation_key, target, kind, content, payload_json, digest, enqueued_at)
-        VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))
-        ON CONFLICT(operation_key) DO NOTHING
+        INSERT INTO agent_message_outbox (operation_key, target, kind, content, payload_json, digest)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(operation_key) DO NOTHING
         """,
         (
             message.operation_key.value,
@@ -266,8 +240,7 @@ def settle_message(
 ) -> bool:
     result = conn.execute(
         """
-        UPDATE agent_message_outbox SET receipt_generation = 0, inbox_id = ?, ack_digest = ?,
-            delivered_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
+        UPDATE agent_message_outbox SET inbox_id = ?, ack_digest = ?
         WHERE operation_key = ? AND digest = ? AND inbox_id IS NULL
         """,
         (

@@ -15,7 +15,7 @@ exports = ["agent_message_delivery.py", "agent_message_http.py", "external", "ho
 "host_turn_store.py" = ["host_turn_facts.py", "host_turn_types.py"]
 "host_turn_facts.py" = ["host_turn_types.py"]
 "provider" = ["host_turn_types.py"]
-"tests" = ["agent_message_delivery.py", "agent_message_http.py", "agent_message_wire.py", "external", "host_local.py", "host_runtime", "host_turn.py", "host_turn_facts.py", "host_turn_settle.py", "host_turn_store.py", "host_turn_types.py", "provider", "settlement"]
+"tests" = ["agent_message_delivery.py", "agent_message_http.py", "agent_message_wire.py", "external", "host_local.py", "host_runtime", "host_turn.py", "host_turn_settle.py", "host_turn_store.py", "host_turn_types.py", "provider", "settlement"]
 
 [purity]
 "agent_message_wire.py" = "strict"

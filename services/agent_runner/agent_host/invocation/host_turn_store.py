@@ -11,7 +11,6 @@ from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     read_turn_timings,
     record_failure_detail,
-    record_turn_output,
     with_failure_detail,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -22,15 +21,11 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 
-# The `generation` columns of `host_turns` and `host_turn_work_items` are the retired placement
-# generation: every row holds 0 and no code reads them. Dropping them needs a table rebuild, which
-# the contract release does (docs/decisions/runtime/2026-12-18-target-process-topology.md).
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_turns (
     inbox_id INTEGER PRIMARY KEY REFERENCES host_inbox (id),
     inbox_operation_id TEXT NOT NULL UNIQUE CHECK (length(inbox_operation_id) = 64),
     receipt_digest TEXT NOT NULL CHECK (length(receipt_digest) = 64),
-    generation INTEGER NOT NULL CHECK (generation >= 0),
     status TEXT NOT NULL,
     result_json TEXT,
     publication_id INTEGER UNIQUE REFERENCES agent_publications (id),
@@ -51,16 +46,6 @@ CREATE TABLE IF NOT EXISTS host_turns (
     )
 ) STRICT
 """
-_PRE_INTERRUPTION_SCHEMA = _SCHEMA.replace(
-    "OR (status = 'failed' AND result_json IS NULL\n"
-    "            AND (failure_reason IS 'not_submitted' OR failure_reason IS 'interrupted'))",
-    "OR (status = 'failed' AND result_json IS NULL AND failure_reason IS 'not_submitted')",
-    1,
-)
-_COLUMNS = (
-    "inbox_id, inbox_operation_id, receipt_digest, generation, status, "
-    "result_json, publication_id, publication_key, failure_reason"
-)
 _SELECT = (
     "SELECT inbox_id, inbox_operation_id, receipt_digest, status, "
     "result_json, publication_id, failure_reason FROM host_turns"
@@ -70,29 +55,12 @@ _SELECT = (
 _WORK_SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_turn_work_items (
     inbox_id INTEGER NOT NULL REFERENCES host_turns(inbox_id),
-    generation INTEGER NOT NULL,
     item_id TEXT NOT NULL,
     item_json TEXT NOT NULL,
     ordinal INTEGER,
-    UNIQUE (generation, inbox_id, item_id)
+    UNIQUE (inbox_id, item_id)
 ) STRICT
 """
-
-
-def _has_column(conn: Connection, table: str, column: str) -> bool:
-    return (
-        conn.execute(
-            "SELECT 1 FROM pragma_table_info(?) WHERE name = ?", (table, column)
-        ).fetchone()
-        is not None
-    )
-
-
-def _ensure_work_schema(conn: Connection) -> None:
-    if not _table_exists(conn, "host_turn_work_items"):
-        _ = conn.execute(_WORK_SCHEMA)
-    if not _has_column(conn, "host_turn_work_items", "ordinal"):
-        _ = conn.execute("ALTER TABLE host_turn_work_items ADD COLUMN ordinal INTEGER")
 
 
 def write_work_step(
@@ -100,18 +68,16 @@ def write_work_step(
     inbox_id: int,
     item: TimelineItem,
     *,
-    now: datetime,
     ordinal: int | None = None,
 ) -> bool:
-    """Project one work item of a running turn; a changed item is turn output at `now`."""
     if not conn.in_transaction:
         raise ValueError("A Chat work item requires the current turn transaction")
-    _ensure_work_schema(conn)
+    _ = conn.execute(_WORK_SCHEMA)
     cursor = conn.execute(
         """
-        INSERT INTO host_turn_work_items (inbox_id, generation, item_id, item_json, ordinal)
-        VALUES (?, 0, ?, ?, ?)
-        ON CONFLICT (generation, inbox_id, item_id) DO UPDATE SET
+        INSERT INTO host_turn_work_items (inbox_id, item_id, item_json, ordinal)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT (inbox_id, item_id) DO UPDATE SET
             item_json = excluded.item_json,
             ordinal = COALESCE(host_turn_work_items.ordinal, excluded.ordinal)
         WHERE host_turn_work_items.item_json <> excluded.item_json
@@ -119,10 +85,7 @@ def write_work_step(
         """,
         (inbox_id, item.item_id, item.model_dump_json(exclude_none=True), ordinal),
     )
-    if cursor.rowcount != 1:
-        return False
-    record_turn_output(conn, inbox_id, now)
-    return True
+    return cursor.rowcount == 1
 
 
 def read_work_steps(
@@ -130,18 +93,13 @@ def read_work_steps(
 ) -> dict[int, tuple[TimelineItem, ...]]:
     if not inbox_ids or not _table_exists(conn, "host_turn_work_items"):
         return {}
-    order_clause = (
-        "ORDER BY inbox_id, COALESCE(ordinal, rowid), rowid"
-        if _has_column(conn, "host_turn_work_items", "ordinal")
-        else "ORDER BY inbox_id, rowid"
-    )
     rows = object_sequence(
         conn.execute(
-            f"""
+            """
         SELECT inbox_id, item_json FROM host_turn_work_items
         WHERE inbox_id IN (SELECT value FROM json_each(?))
-        {order_clause}
-        """,  # noqa: S608
+        ORDER BY inbox_id, COALESCE(ordinal, rowid), rowid
+        """,
             (json.dumps(tuple(inbox_ids)),),
         ).fetchall()
     )
@@ -199,72 +157,6 @@ def read_directory_activity(conn: Connection) -> tuple[int, datetime] | None:
 
 def ensure_turn_schema(conn: Connection) -> None:
     _ = conn.execute(_SCHEMA)
-
-
-def upgrade_turn_schema_for_interruption(conn: Connection) -> None:
-    if not conn.in_transaction:
-        raise ValueError("turn journal upgrade requires a Host write transaction")
-    actual = object_of(
-        conn.execute(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'host_turns'"
-        ).fetchone
-    )
-    match actual:
-        case (str() as sql,):
-            schema = (
-                sql.strip()
-                .replace('CREATE TABLE "host_turns"', "CREATE TABLE host_turns", 1)
-                .replace('REFERENCES "host_inbox"', "REFERENCES host_inbox", 1)
-            )
-        case _:
-            raise ValueError("turn journal does not have a valid table definition")
-    if schema == _stored_turn_schema(_SCHEMA):
-        return
-    if schema != _stored_turn_schema(_PRE_INTERRUPTION_SCHEMA):
-        raise ValueError("turn journal does not match the supported legacy schema")
-    if object_of(conn.execute("PRAGMA foreign_keys").fetchone) != (0,):
-        raise ValueError(
-            "turn journal upgrade requires a Host connection with foreign keys disabled"
-        )
-    _rebuild_turn_journal(conn)
-    if object_of(conn.execute("PRAGMA foreign_key_check").fetchone) is not None or object_of(
-        conn.execute("PRAGMA integrity_check").fetchall
-    ) != [("ok",)]:
-        raise ValueError("turn journal upgrade failed SQLite integrity checks")
-
-
-def _stored_turn_schema(statement: str) -> str:
-    return statement.strip().replace("IF NOT EXISTS host_turns", "host_turns", 1)
-
-
-def _rebuild_turn_journal(conn: Connection) -> None:
-    objects = object_sequence(
-        conn.execute(
-            "SELECT sql FROM sqlite_schema WHERE tbl_name = 'host_turns' "
-            "AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name"
-        ).fetchall()
-    )
-    _ = conn.execute(_SCHEMA.replace("IF NOT EXISTS host_turns", "host_turns_upgrade", 1))
-    _ = conn.execute(
-        f"INSERT INTO host_turns_upgrade ({_COLUMNS}) SELECT {_COLUMNS} FROM host_turns"  # noqa: S608
-    )
-    if (
-        object_of(
-            conn.execute(
-                f"SELECT {_COLUMNS} FROM host_turns EXCEPT SELECT {_COLUMNS} FROM host_turns_upgrade"  # noqa: S608
-            ).fetchone
-        )
-        is not None
-    ):
-        raise ValueError("turn journal upgrade changed existing turn rows")
-    _ = conn.execute("DROP TABLE host_turns")
-    _ = conn.execute("ALTER TABLE host_turns_upgrade RENAME TO host_turns")
-    for row in objects:
-        match row:
-            case (str() as sql,):
-                _ = conn.execute(sql)
-            case _:
-                raise ValueError("turn journal has an invalid schema object")
 
 
 def has_turn_schema(conn: Connection) -> bool:
@@ -346,8 +238,8 @@ def set_running(conn: Connection, inbound: HostInboundFact) -> HostTurnRecord:
     )
     _ = conn.execute(
         """
-        INSERT INTO host_turns (inbox_id, inbox_operation_id, receipt_digest, generation, status)
-        VALUES (?, ?, ?, 0, ?)
+        INSERT INTO host_turns (inbox_id, inbox_operation_id, receipt_digest, status)
+        VALUES (?, ?, ?, ?)
         """,
         (
             record.inbox_id,

@@ -1,24 +1,15 @@
 from __future__ import annotations
 
 import sqlite3
-from typing import Final, TypeGuard
+from typing import Final
 
-from base.host.boundary.untyped import object_sequence
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     install_node_schedule_schema,
 )
 
 from ..registry_store import ensure_registry_schema
 
-HOST_SCHEMA_VERSION: Final[int] = 16
-
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
-    """
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-        version INTEGER PRIMARY KEY,
-        applied_at TEXT NOT NULL
-    ) STRICT
-    """,
     """
     CREATE TABLE IF NOT EXISTS local_agent_summary (
         agent_id INTEGER PRIMARY KEY,
@@ -337,18 +328,6 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     ) STRICT
     """,
     """
-    CREATE TABLE IF NOT EXISTS host_lifecycle (
-        boot_id TEXT PRIMARY KEY,
-        pid INTEGER NOT NULL,
-        release TEXT NOT NULL,
-        started_at TEXT NOT NULL,
-        heartbeat_at TEXT NOT NULL,
-        stopped_at TEXT,
-        stop_reason TEXT CHECK (stop_reason IN ('quiesced', 'signal', 'fatal')),
-        CHECK ((stopped_at IS NULL) = (stop_reason IS NULL))
-    ) STRICT
-    """,
-    """
     CREATE TABLE IF NOT EXISTS external_agent_steps (
         agent_uuid TEXT PRIMARY KEY,
         steps_json TEXT NOT NULL,
@@ -358,115 +337,8 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
 )
 
 
-def _is_row_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
-    return isinstance(value, tuple)
-
-
-def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
-    rows = object_sequence(conn.execute(f"PRAGMA table_info({table_name})").fetchall())
-    columns: set[str] = set()
-    for row in rows:
-        if _is_row_tuple(row) and len(row) >= 2 and isinstance(row[1], str):
-            columns.add(row[1])
-    return columns
-
-
-def _table_pk_columns(conn: sqlite3.Connection, table_name: str) -> dict[str, int]:
-    rows = object_sequence(conn.execute(f"PRAGMA table_info({table_name})").fetchall())
-    pks: dict[str, int] = {}
-    for row in rows:
-        if (
-            _is_row_tuple(row)
-            and len(row) >= 6
-            and isinstance(row[1], str)
-            and isinstance(row[5], int)
-            and not isinstance(row[5], bool)
-        ):
-            pks[row[1]] = row[5]
-    return pks
-
-
-def _migrate_external_agents_v5_to_v6(conn: sqlite3.Connection) -> None:
-    _ = conn.execute("DROP TABLE IF EXISTS external_agents_v6")
-    _ = conn.execute(
-        """
-        CREATE TABLE external_agents_v6 (
-            uuid TEXT PRIMARY KEY,
-            alias INTEGER NOT NULL,
-            client_name TEXT NOT NULL UNIQUE,
-            label TEXT NOT NULL,
-            harness TEXT NOT NULL,
-            connected_host TEXT NOT NULL,
-            status TEXT NOT NULL,
-            last_seen_at TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            metadata_json TEXT NOT NULL DEFAULT '{}'
-        ) STRICT
-        """
-    )
-    _ = conn.execute(
-        """
-        INSERT INTO external_agents_v6 (
-            uuid, alias, client_name, label, harness, connected_host,
-            status, last_seen_at, created_at, metadata_json
-        )
-        SELECT
-            uuid, alias, client_name, label, harness, connected_host,
-            status, last_seen_at, created_at, metadata_json
-        FROM external_agents
-        """
-    )
-    _ = conn.execute("DROP TABLE external_agents")
-    _ = conn.execute("ALTER TABLE external_agents_v6 RENAME TO external_agents")
-    _ = conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_external_agents_host ON external_agents(connected_host)"
-    )
-    _ = conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_external_agents_alias ON external_agents(alias)"
-    )
-
-
-def ensure_host_schema(
-    conn: sqlite3.Connection, *, applied_at: str = "1970-01-01T00:00:00Z"
-) -> int:
+def ensure_host_schema(conn: sqlite3.Connection) -> None:
     for statement in _SCHEMA_STATEMENTS:
         _ = conn.execute(statement)
-    # Fix forward: the never-written `host_agents` table predates the Agent registry.
-    _ = conn.execute("DROP TABLE IF EXISTS host_agents")
     ensure_registry_schema(conn)
     install_node_schedule_schema(conn)
-    ext_pks = _table_pk_columns(conn, "external_agents")
-    if ext_pks.get("alias") == 1 or ext_pks.get("uuid") == 0:
-        _migrate_external_agents_v5_to_v6(conn)
-    inbox_cols = _table_columns(conn, "external_agent_inbox")
-    if "quote_json" not in inbox_cols:
-        _ = conn.execute("ALTER TABLE external_agent_inbox ADD COLUMN quote_json TEXT")
-    reply_cols = _table_columns(conn, "external_agent_replies")
-    if "suggestions_json" not in reply_cols:
-        _ = conn.execute(
-            "ALTER TABLE external_agent_replies "
-            "ADD COLUMN suggestions_json TEXT NOT NULL DEFAULT '[]'"
-        )
-    if "read_at" not in reply_cols:
-        _ = conn.execute("ALTER TABLE external_agent_replies ADD COLUMN read_at TEXT")
-    sub_cols = _table_columns(conn, "external_event_subscriptions")
-    for col_name in ("expires_at", "prev_hmac_secret", "prev_secret_until"):
-        if col_name not in sub_cols:
-            _ = conn.execute(f"ALTER TABLE external_event_subscriptions ADD COLUMN {col_name} TEXT")
-    for usage_table in ("local_usage_hourly", "peer_usage_hourly_cache"):
-        usage_cols = _table_columns(conn, usage_table)
-        if "cache_metered_input_tokens" not in usage_cols:
-            _ = conn.execute(
-                f"ALTER TABLE {usage_table} "
-                "ADD COLUMN cache_metered_input_tokens INTEGER NOT NULL DEFAULT 0"
-            )
-        if "subscription_cost_usd" not in usage_cols:
-            _ = conn.execute(
-                f"ALTER TABLE {usage_table} "
-                "ADD COLUMN subscription_cost_usd REAL NOT NULL DEFAULT 0.0"
-            )
-    _ = conn.execute(
-        "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-        (HOST_SCHEMA_VERSION, applied_at),
-    )
-    return HOST_SCHEMA_VERSION

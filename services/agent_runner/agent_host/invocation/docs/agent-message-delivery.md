@@ -21,14 +21,6 @@ scope, and each local Agent's outbox (its schedules' messages and its own
 sends) as an issue of that Agent's scope. A message that never arrives is
 visible, not a silent stall.
 
-Each outbox row records when the message entered the outbox (`enqueued_at`, set
-by the first enqueue; a repeated enqueue of the same operation key keeps it) and
-when the target's host acknowledged it (`delivered_at`, set in the transaction
-that records the receipt and `inbox_id`), both by the sending host's SQLite
-clock. The age of the oldest undelivered message is `now - enqueued_at` over
-the rows whose `inbox_id` is NULL. An outbox created before the two columns
-gains them in place; its older rows keep NULL there, meaning unknown.
-
 The daemon wakes a source's outbox after it commits a pending delivery. A
 dispatch takes a bounded batch from durable storage. Pending rows get an
 initial dispatch on startup and retry at the configured interval when a

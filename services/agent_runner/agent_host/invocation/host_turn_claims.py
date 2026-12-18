@@ -2,11 +2,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 from sqlite3 import Connection
-from sqlite3 import Error as SQLiteError
 from typing import TypeGuard
 from uuid import UUID
-
-from loguru import logger
 
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.inbox.sqlite_store import (
@@ -19,7 +16,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     latest_completed,
     latest_turn,
     read_turn,
-    upgrade_turn_schema_for_interruption,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
@@ -45,22 +41,6 @@ def require_running_claim(conn: Connection, request: HostTurnInput) -> HostTurnR
     ):
         raise NotCurrentHostError("No matching host turn claim")
     return claim
-
-
-def allow_interruption(conn: Connection) -> bool:
-    """Upgrade the per-agent turn journal schema in-place for interruption rows."""
-    _ = conn.execute("SAVEPOINT host_turn_interruption")
-    try:
-        upgrade_turn_schema_for_interruption(conn)
-    except (SQLiteError, ValueError):
-        _ = conn.execute("ROLLBACK TO host_turn_interruption")
-        logger.opt(exception=True).warning(
-            "Could not upgrade the host turn journal for interruption"
-        )
-        return False
-    finally:
-        _ = conn.execute("RELEASE host_turn_interruption")
-    return True
 
 
 def uncertain_turn(running: HostTurnRecord) -> HostTurnRecord:

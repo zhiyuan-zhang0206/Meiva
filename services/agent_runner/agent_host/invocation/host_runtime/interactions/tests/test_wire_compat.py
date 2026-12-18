@@ -76,8 +76,8 @@ async def _seed_prior_and_live(tmp_path: Path) -> tuple[HostLocalWrites, Path, i
         _ = conn.execute(
             """
             INSERT INTO host_prior_chat_messages (
-                agent, generation, position, id, role, content, created_at
-            ) VALUES (?, 0, 1, ?, 'assistant', 'prior reply text', '2026-12-15T00:00:00Z')
+                agent, position, id, role, content, created_at
+            ) VALUES (?, 1, ?, 'assistant', 'prior reply text', '2026-12-15T00:00:00Z')
             """,
             (str(AGENT), _PRIOR_DIGEST),
         )
@@ -198,7 +198,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
                 payload="Public progress reply",
                 user_facing=True,
             ),
-            now=_NOW,
         )
         _ = write_work_step(
             conn,
@@ -208,7 +207,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
                 kind="agent_code",
                 payload="pytest -q",
             ),
-            now=_NOW,
         )
         _ = conn.execute(
             "INSERT INTO agent_publications "

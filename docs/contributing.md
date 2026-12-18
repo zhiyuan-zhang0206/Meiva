@@ -156,8 +156,8 @@ conflicts by regenerating from the source, not editing derived output.
 
 Run affected test files and relevant contract consumers. The [testing guide](conventions/testing.md)
 has Python, frontend and e2e commands, environment details and cleanup guidance.
-Full suites run in CI. The migration guide covers
-schema changes, immutable migration history and baseline verification.
+Full suites run in CI. The [schema transition guide](conventions/data/schema-transitions.md)
+describes fresh database schemas and one-off maintenance procedures.
 
 ### Locality gate (meizel)
 

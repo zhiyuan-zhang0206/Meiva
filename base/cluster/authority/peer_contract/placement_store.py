@@ -35,8 +35,7 @@ class AgentAuthorityStore:
         self._require_transaction(connection)
         _ = connection.execute("""
             CREATE TABLE IF NOT EXISTS placement_link (
-                generation INTEGER PRIMARY KEY CHECK (generation >= 0),
-                digest TEXT NOT NULL,
+                digest TEXT PRIMARY KEY,
                 host_node TEXT NOT NULL,
                 payload BLOB NOT NULL,
                 signature BLOB NOT NULL,
@@ -48,9 +47,7 @@ class AgentAuthorityStore:
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                 cluster_id TEXT NOT NULL,
                 agent TEXT NOT NULL,
-                generation INTEGER REFERENCES placement_link(generation),
-                status TEXT,
-                CHECK ((generation IS NULL) = (status IS NULL))
+                status TEXT
             ) STRICT
         """)
         _ = connection.execute(
@@ -62,13 +59,12 @@ class AgentAuthorityStore:
     def read(self, connection: Connection) -> AuthorityState:
         self._require_transaction(connection)
         row = connection.execute(
-            "SELECT cluster_id, agent, generation, status FROM host_authority WHERE singleton = 1"
+            "SELECT cluster_id, agent, status FROM host_authority WHERE singleton = 1"
         )
         match object_of(row.fetchone):
             case (
                 str() as cluster_id,
                 str() as agent,
-                (int() | None) as generation,
                 (str() | None) as status,
             ):
                 if (cluster_id, agent) != (self.cluster_id, str(self.agent)):
@@ -78,13 +74,9 @@ class AgentAuthorityStore:
 
         host_node, digests = self._read_prefix(connection)
         prefix = PlacementPrefix(self.cluster_id, self.agent, host_node, digests)
-        if generation is None and status is None and not digests:
+        if status is None and not digests:
             return AuthorityState(prefix, local_node=self.local_node)
-        if (
-            type(generation) is not int
-            or generation != len(digests) - 1
-            or not isinstance(status, str)
-        ):
+        if not isinstance(status, str) or not digests:
             raise PeerContractError("authority row does not match the accepted placement head")
         return AuthorityState(
             prefix, AuthorityStatus(status), local_node=self.local_node, host_node=host_node
@@ -95,7 +87,7 @@ class AgentAuthorityStore:
     ) -> tuple[AuthorityState, tuple[PlacementLink, ...]]:
         state = self.read(connection)
         rows = connection.execute(
-            "SELECT payload, signature, evidence_digest FROM placement_link ORDER BY generation"
+            "SELECT payload, signature, evidence_digest FROM placement_link ORDER BY rowid"
         )
         chain: list[PlacementLink] = []
         for index, row in enumerate(object_sequence(rows.fetchall())):
@@ -148,22 +140,16 @@ class AgentAuthorityStore:
         self._write_update(connection, current, freeze_authority(current), ())
 
     def _read_prefix(self, connection: Connection) -> tuple[str | None, tuple[str, ...]]:
-        rows = connection.execute(
-            "SELECT generation, digest, host_node FROM placement_link ORDER BY generation"
-        )
+        rows = connection.execute("SELECT digest, host_node FROM placement_link ORDER BY rowid")
         digests: list[str] = []
         head_host: str | None = None
-        for expected, row in enumerate(object_sequence(rows.fetchall())):
+        for row in object_sequence(rows.fetchall()):
             match row:
-                case (int() as generation, str() as digest, str() as host) if (
-                    generation == expected
-                ):
+                case (str() as digest, str() as host):
                     digests.append(digest)
                     head_host = host
                 case _:
-                    raise PeerContractError(
-                        "accepted placement is missing a generation or is malformed"
-                    )
+                    raise PeerContractError("accepted placement is malformed")
         return head_host, tuple(digests)
 
     def _write_update(
@@ -180,10 +166,9 @@ class AgentAuthorityStore:
                 payload = link.signing_bytes()
                 _ = connection.execute(
                     "INSERT INTO placement_link "
-                    "(generation, digest, host_node, payload, signature, evidence_digest) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    "(digest, host_node, payload, signature, evidence_digest) "
+                    "VALUES (?, ?, ?, ?, ?)",
                     (
-                        link.generation,
                         link.digest(),
                         link.host_node,
                         payload,
@@ -192,8 +177,8 @@ class AgentAuthorityStore:
                     ),
                 )
             _ = connection.execute(
-                "UPDATE host_authority SET generation = ?, status = ? WHERE singleton = 1",
-                (len(update.placement.digests) - 1, update.status.value),
+                "UPDATE host_authority SET status = ? WHERE singleton = 1",
+                (update.status.value,),
             )
 
     def _require_transaction(self, connection: Connection) -> None:

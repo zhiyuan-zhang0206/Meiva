@@ -28,7 +28,6 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     latest_turn,
     read_turn,
     settle_turn,
-    upgrade_turn_schema_for_interruption,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnFailure,
@@ -109,7 +108,6 @@ def interrupt_unknown_agy_turn(
             interruption=interruption,
             verify_isolation=verify_isolation,
         )
-        upgrade_turn_schema_for_interruption(conn)
         terminal = finish_steered_group(
             conn,
             current,

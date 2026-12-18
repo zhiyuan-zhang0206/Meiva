@@ -56,8 +56,10 @@ permanent repository code. Do not bake transitional shims into the repository.
   ([load limit](docs/contributing.md#a-host-that-also-serves-production)); decide
   from these principles and ask the user only for value, money or authority choices
   ([team rules](docs/contributing.md#work-as-a-team-of-agents)).
-- Merged migrations are immutable. Fix forward, synchronize `db/schema.sql`,
-  and use expand-contract for lossy changes. See the migration guide.
+- The repo carries only the target database schema. During rapid iteration,
+  run schema transitions as one-off manual migrations during downtime, outside
+  the repo. Keep transitional migration code and shims out of the runtime.
+  See the [schema transition guide](docs/conventions/data/schema-transitions.md).
 
 ## Code and documentation boundaries
 
@@ -93,7 +95,7 @@ permanent repository code. Do not bake transitional shims into the repository.
 | Inject dependencies or remove test monkeypatches | [Data in, decisions out](docs/conventions/python-conventions.md#data-in-decisions-out-the-forms-in-order) |
 | Run relevant tests | [Testing](docs/conventions/testing.md) |
 | Review this contribution | [review-contribution](.agents/skills/review-contribution/SKILL.md) |
-| Change the database | Migration guide |
+| Change the database | [Schema transitions](docs/conventions/data/schema-transitions.md) |
 | Maintain SDK docstrings | [SDK docstrings](docs/conventions/sdk-docstring-discipline.md) |
 | Understand runtime operations | [Runbook](docs/conventions/runbook.md) |
 | Look up Meiva's shared Memory (read-only; write only with user approval) | [meiva-guide memory](.agents/skills/meiva-guide/memory/SKILL.md) |

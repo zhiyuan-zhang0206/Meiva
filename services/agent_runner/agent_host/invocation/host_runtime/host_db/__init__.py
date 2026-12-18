@@ -44,7 +44,6 @@ from .outbox import (
     read_outbox_since,
     read_peer_cursor,
 )
-from .schema import HOST_SCHEMA_VERSION, ensure_host_schema
 from .summaries import (
     AgentSummaryInput,
     ClusterAgentSummary,
@@ -79,7 +78,6 @@ from .usage_balances import (
 
 __all__ = [
     "DEFAULT_OUTBOX_BATCH_LIMIT",
-    "HOST_SCHEMA_VERSION",
     "HOST_SYNC_MAX_REQUEST_BYTES",
     "HOST_SYNC_MAX_RESPONSE_BYTES",
     "HOST_SYNC_PATH",
@@ -116,7 +114,6 @@ __all__ = [
     "compact_outbox",
     "ensure_external_agent_outbox_seeded",
     "ensure_host_db",
-    "ensure_host_schema",
     "format_utc_us",
     "get_principal_identity",
     "host_db_connection",
