@@ -39,6 +39,7 @@ from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostHarnessConfig,
 )
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
+from services.agent_runner.agent_host.invocation.provider.usage_record import HostUsageRow
 
 from ..config import AgentConfig, NodeConfig
 from ..peer.operator_activity import WorkerIdentity
@@ -455,9 +456,9 @@ async def open_runtime_harnesses(
     writes = runtime.writes
     observers: list[CliTurnObserver] = []
 
-    def observe(agent: UUID, generation: int, result: HostTurnResult, after: int) -> None:
+    def observe(agent: UUID, generation: int, after: int, usage: tuple[HostUsageRow, ...]) -> None:
         for observer in observers:
-            observer(agent, generation, result, after)
+            observer(agent, generation, after, usage)
 
     def adapter(settings: Mapping[UUID, HostHarnessConfig]) -> HostHarnessAdapter:
         return HostHarnessAdapter(
