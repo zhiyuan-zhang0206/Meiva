@@ -209,6 +209,8 @@ Antigravity running on a cluster machine) can.
 The `send_message` that announces a Drive file carries only these fields:
 
 - `drive_file_id`: the Google Drive file id (not a share link)
+- `drive_path`: the file's path relative to `My Drive` in the cluster host's
+  synced Google Drive folder
 - `size_bytes`: the exact byte size of the uploaded file
 - `sha256`: the lowercase hex SHA-256 of exactly those bytes
 - for a git patch only: `base_commit` (the full 40-character commit the patch
@@ -217,6 +219,7 @@ The `send_message` that announces a Drive file carries only these fields:
 ```text
 file handoff
 drive_file_id: <file id>
+drive_path: <path relative to My Drive>
 size_bytes: <exact byte count>
 sha256: <64 lowercase hex characters>
 base_commit: <40-character commit>   # git patch only
@@ -230,8 +233,9 @@ target_branch: <branch name>         # git patch only
 2. Upload it to Drive as an ordinary file. Do not convert it to a Google Docs,
    Sheets, or Slides format: a converted file has no fixed bytes, so its hash
    cannot match.
-3. Make sure the account behind the cluster host's Drive remote can read the
-   file, then send the message above to the receiver.
+3. Place the file in a folder that syncs under `My Drive` for the cluster
+   host's signed-in Google account. Send the message above with the path as
+   it appears under that account's `My Drive`.
 4. Keep the file in Drive until the receiver acks a matching hash.
 
 For a git patch, produce it with `git format-patch` (or `git diff` for a plain
@@ -239,9 +243,11 @@ diff) against `base_commit`, and hash the patch file itself.
 
 ### Receiver
 
-1. Download on the cluster host by file id, for example with rclone:
-   `rclone backend copyid gdrive: <drive_file_id> <dest>`, where `gdrive:` is the
-   host's configured Drive remote.
+1. On a macOS cluster host, find the file at
+   `~/Library/CloudStorage/GoogleDrive-<account>/My Drive/<drive_path>`. After
+   it appears in Google Drive for desktop, copy it to a local working path
+   with `cp "$drive_root/$drive_path" "$dest"`, where `drive_root` is the
+   signed-in account's `My Drive` directory.
 2. Measure the downloaded file: `wc -c < <dest>` and `sha256sum <dest>`.
 3. Reply with `send_message` carrying the measured `size_bytes` and `sha256`.
    - Both match: ack, then use the file.
