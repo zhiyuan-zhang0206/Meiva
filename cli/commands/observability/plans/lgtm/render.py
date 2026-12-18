@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import json
-import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -22,7 +21,6 @@ from cli.commands.observability.plans.url_parts import UrlParts
 
 __all__ = [
     "CONFIG_TEMPLATES",
-    "FALLBACK_ALERTS_WEBHOOK_URL",
     "NativeRenderValues",
     "ReadSurface",
     "env_divergences",
@@ -57,8 +55,6 @@ class NativeRenderValues:
     tempo_retention_hours: int
     loki_url: str
     prometheus_url: str
-    alerts_webhook_url: str
-    alerts_webhook_token: str
     telemetry_loki_url: str
     telemetry_prometheus_url: str
     telemetry_grafana_url: str
@@ -69,18 +65,7 @@ class NativeRenderValues:
     grafana_port: int
 
 
-# meiva:note
-# Grafana refuses to provision a webhook contact point whose url is empty, and then restarts in a
-# loop. An unset webhook URL therefore renders as this explicit "no receiver configured" target:
-# the discard port on loopback, where nothing listens. Alerts are not delivered anywhere, and
-# every attempt fails loudly - the `meiva-alerts-webhook` contact point shows the delivery error
-# in Grafana and `grafana_alerting_notifications_failed_total` counts it - instead of being
-# acknowledged by a receiver that does not exist.
-FALLBACK_ALERTS_WEBHOOK_URL = "http://127.0.0.1:9/alerts-receiver-not-configured"
-
-
 def _substitutions(values: NativeRenderValues) -> dict[str, str]:
-    webhook_url = values.alerts_webhook_url.strip() or FALLBACK_ALERTS_WEBHOOK_URL
     return {
         "MEIVA_HOME": values.meiva_home,
         "LGTM_STORAGE_DIR": values.storage_dir,
@@ -97,8 +82,6 @@ def _substitutions(values: NativeRenderValues) -> dict[str, str]:
         "TEMPO_DATA_PATH": json.dumps(f"{values.storage_dir}/tempo", ensure_ascii=False)[1:-1],
         "LOKI_URL": values.loki_url,
         "PROMETHEUS_URL": values.prometheus_url,
-        "ALERTS_WEBHOOK_URL": shlex.quote(webhook_url),
-        "ALERTS_WEBHOOK_TOKEN": shlex.quote(values.alerts_webhook_token),
         "REPO": values.repo,
         "lgtm_grafana_listen_host": values.grafana_listen_host,
         "LGTM_GRAFANA_PORT": str(values.grafana_port),

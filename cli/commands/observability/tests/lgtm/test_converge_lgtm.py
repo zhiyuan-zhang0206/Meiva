@@ -2,7 +2,7 @@
 # The native LGTM renderer over the checkout's real templates and provisioning tree.
 #
 # Every case renders into real files under `tmp_path` from values the test passes: the settings,
-# the direct database URL, the dashboard outcome and the machine. What the URLs, the substitutions
+# the direct database URL and the dashboard outcome. What the URLs, the substitutions
 # and the warnings are is decided under `plans/` and tested there; these cases prove the shell reads
 # the templates, writes the tree, restores drifted files and prints what the plans say.
 
@@ -10,19 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import subprocess
-import sys
-from dataclasses import replace
-from pathlib import Path
 
 import pytest
 import yaml
 
 from cli.commands.observability import lgtm_native
 from cli.commands.observability.inputs import LgtmSettings
-from cli.commands.observability.plans.lgtm.render import FALLBACK_ALERTS_WEBHOOK_URL
-from cli.commands.observability.plans.observability_config import AlertWebhookInputs
 from cli.commands.observability.tests.lgtm.lgtm_harness import (
     STUB_DASHBOARD,
     LgtmUnit,
@@ -124,17 +117,12 @@ def test_the_loki_and_grafana_ports_follow_the_settings_not_the_read_urls(
     assert "GRAFANA_ROOT_URL:-http://localhost:53003}" in run_script
 
 
-def test_a_remote_observatory_is_rendered_into_the_datasources_and_the_webhook(
-    lgtm_unit: LgtmUnit,
-) -> None:
-    lgtm_unit.machine.set(host="10.0.0.10")
-
+def test_a_remote_observatory_is_rendered_into_the_datasources(lgtm_unit: LgtmUnit) -> None:
     lgtm_unit.render(settings=settings_with(observability_url="http://10.0.0.46"))
 
     env = lgtm_unit.runtime_env()
     assert env["MEIVA_TELEMETRY_LOKI_URL"] == "http://10.0.0.46:3100"
     assert env["MEIVA_TELEMETRY_PROMETHEUS_URL"] == "http://10.0.0.46:9090"
-    assert env["MEIVA_ALERTS_WEBHOOK_URL"] == "http://10.0.0.10:8000/api/alerts"
     by_uid = datasources(lgtm_unit)
     assert by_uid["loki"] == "$__env{MEIVA_TELEMETRY_LOKI_URL}"
     assert by_uid["prometheus"] == "$__env{MEIVA_TELEMETRY_PROMETHEUS_URL}"
@@ -156,56 +144,25 @@ def test_the_retired_cluster_datasource_is_deleted_from_a_provisioned_grafana(
     assert "postgres" not in {entry["type"] for entry in rendered["datasources"]}
 
 
-def test_without_an_observatory_the_webhook_is_explicitly_not_configured_even_for_a_routable_machine(
-    lgtm_unit: LgtmUnit,
+# meiva:note
+# Grafana alerts have no receiver (2026-12-18): the rendered tree names no webhook, and its contact
+# file only removes what earlier releases provisioned.
+@pytest.mark.parametrize("observatory", ["", "http://10.0.0.46"])
+def test_the_rendered_tree_provisions_no_alert_receiver(
+    lgtm_unit: LgtmUnit, observatory: str
 ) -> None:
-    lgtm_unit.machine.set(host="10.0.0.10")
+    lgtm_unit.render(settings=settings_with(observability_url=observatory))
 
-    lgtm_unit.render()
-
-    env = lgtm_unit.runtime_env()
-    assert env["MEIVA_ALERTS_WEBHOOK_URL"] == FALLBACK_ALERTS_WEBHOOK_URL
-    assert "10.0.0.10" not in (lgtm_unit.native / "config/runtime.env").read_text(encoding="utf-8")
-    contact = (lgtm_unit.native / "config/provisioning/alerting/contact.yml").read_text(
-        encoding="utf-8"
-    )
-    assert "$__env{MEIVA_ALERTS_WEBHOOK_URL}" in contact
-    assert "{{" not in contact
-
-
-@pytest.mark.parametrize("path", ["$MEIVA_REVIEW_LITERAL", "$(touch${IFS}webhook-command-ran)"])
-def test_the_real_grafana_launcher_receives_a_webhook_url_with_shell_syntax_as_literal_text(
-    lgtm_unit: LgtmUnit, tmp_path: Path, path: str
-) -> None:
-    base = f"https://gateway.test:20016/tenant/{path}"
-    lgtm_unit.render(
-        settings=replace(
-            settings_with(observability_url="http://observatory.test"),
-            webhook=AlertWebhookInputs(gateway_url=base, gateway_port=8000),
-        )
-    )
-    executable = lgtm_unit.native / "grafana-home/bin/grafana"
-    executable.parent.mkdir(parents=True)
-    executable.write_text(
-        f"#!{sys.executable}\nimport json, os\n"
-        "print(json.dumps(os.environ['MEIVA_ALERTS_WEBHOOK_URL']))\n",
-        encoding="utf-8",
-    )
-    executable.chmod(0o755)
-
-    result = subprocess.run(
-        ["bash", str(lgtm_unit.native / "grafana/run.sh")],
-        cwd=tmp_path,
-        env={**os.environ, "MEIVA_REVIEW_LITERAL": "expanded"},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=10,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert not (tmp_path / "webhook-command-ran").exists()
-    assert json.loads(result.stdout) == f"{base}/api/alerts"
+    assert not [key for key in lgtm_unit.runtime_env() if "ALERTS_WEBHOOK" in key]
+    config = lgtm_unit.native / "config"
+    for path in [*config.rglob("*"), lgtm_unit.native / "grafana/run.sh"]:
+        if path.is_file():
+            assert "ALERTS_WEBHOOK" not in path.read_text(encoding="utf-8"), path
+    contact = yaml.safe_load((config / "provisioning/alerting/contact.yml").read_text("utf-8"))
+    assert "contactPoints" not in contact
+    assert "policies" not in contact
+    assert {"orgId": 1, "uid": "meiva-alerts-webhook"} in contact["deleteContactPoints"]
+    assert contact["resetPolicies"] == [1]
 
 
 def test_a_malformed_observability_url_warns_and_falls_back_to_loopback(
@@ -299,7 +256,6 @@ def test_a_rendered_loki_config_that_breaks_the_deploy_invariants_writes_nothing
             storage_dir=lgtm_unit.native / "data",
             dashboard=STUB_DASHBOARD,
             producer=lgtm_unit.producer,
-            machine=lgtm_unit.machine,
         )
 
     assert not (lgtm_unit.native / "config").exists()

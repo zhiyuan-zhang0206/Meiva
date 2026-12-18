@@ -323,7 +323,6 @@ Copy `.env.example` to `.env` only when an override is needed.
 | `GRAFANA_ROOT_URL` | `http://localhost:3003` | Grafana redirect URL |
 | `GRAFANA_PROVISIONING_PATH` | checkout provisioning directory | Rendered by converge for native Grafana; do not set it in `.env` |
 | `MEIVA_TELEMETRY_LOKI_URL` / `MEIVA_TELEMETRY_PROMETHEUS_URL` | `http://127.0.0.1:3100` / `http://127.0.0.1:9090` | Datasource URLs, expanded by Grafana from `$__env{}` references in the provisioning files. Native converge renders the two-state values (observatory base when `MEIVA_OBSERVABILITY_URL` is set) |
-| `MEIVA_ALERTS_WEBHOOK_URL` | none: renders the not-configured target `http://127.0.0.1:9/alerts-receiver-not-configured` | No receiver is built in. With `MEIVA_OBSERVABILITY_URL` set, converge points it at `MEIVA_GATEWAY_URL`'s `/api/alerts`; otherwise nothing is guessed from the gateway port. Grafana refuses a webhook contact point without a url and restarts in a loop, so a blank value renders as the discard-port target: alerts are not delivered, and every attempt fails visibly (`meiva-alerts-webhook` shows the delivery error in Grafana, `grafana_alerting_notifications_failed_total` counts it). |
 | `MEIVA_TELEMETRY_TEMPO_ENDPOINT` | `http://127.0.0.1:14318` | Tempo OTLP intake URL for trace export and the source of the station listener port |
 | `MEIVA_TELEMETRY_TEMPO_QUERY_URL` | `http://127.0.0.1:3200` | Tempo query/metrics URL for Grafana and Prometheus and the source of the station HTTP port |
 | `MEIVA_LGTM_LISTEN_HOST` | `127.0.0.1` | Listen host for native Loki, Prometheus, and Tempo. When using a specific non-loopback address, point their consumer URLs to that address. |
@@ -349,10 +348,10 @@ When the observatory moves to a remote station (stage C of the observatory
 migration, `MEIVA_OBSERVABILITY_URL` set), the *rendered* Grafana is what
 migrates: point `GRAFANA_ROOT_URL` at the station's browser-reachable URL
 (e.g. the gateway proxy base or the station's tailnet address, keeping
-`serve_from_sub_path` semantics) so redirects survive the move. The alert webhook
-and datasource URLs are separate settings (`MEIVA_ALERTS_WEBHOOK_URL` /
-`MEIVA_TELEMETRY_LOKI_URL` / `MEIVA_TELEMETRY_PROMETHEUS_URL`) — they follow the
-observatory independently, per the two-state rules above.
+`serve_from_sub_path` semantics) so redirects survive the move. The datasource
+URLs are separate settings (`MEIVA_TELEMETRY_LOKI_URL` /
+`MEIVA_TELEMETRY_PROMETHEUS_URL`) — they follow the observatory independently, per
+the two-state rules above.
 
 ### Localhost-assumption inventory (task #1945, WP3)
 

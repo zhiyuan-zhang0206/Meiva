@@ -23,26 +23,6 @@ class AlertsSettings(EnvSettings):
         },
     )
 
-    webhook_token: SecretStr | None = Field(
-        title="Grafana alert webhook token",
-        default=None,
-        alias="MEIVA_ALERTS_WEBHOOK_TOKEN",
-        description=(
-            "Shared secret the Grafana alert webhook contact points send as "
-            "`X-Alerts-Token` (or a Bearer credential) on POST /api/alerts and "
-            "POST /api/alerts/agents/{agent_id}. Empty = those endpoints trust loopback "
-            "callers only (Grafana is co-located); set it when the gateway is "
-            "reachable from another host. It admits callers to this gateway, so "
-            "the config API never writes it: edit the gateway `.env` on its host."
-        ),
-        json_schema_extra={
-            "restart_required": "gateway",
-            "writable": False,
-            "sensitive": True,
-            "scope": "cluster-pinned",
-        },
-    )
-
     provider_guard_balance_enabled: bool = Field(
         title="Check provider account balance",
         default=True,

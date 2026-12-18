@@ -44,3 +44,5 @@ always on while macbook-air is a laptop.
   }
 }
 ```
+
+Partly superseded by: [alerts/2026-12-18-grafana-alerts-have-no-receiver.md](alerts/2026-12-18-grafana-alerts-have-no-receiver.md) — the Alerts bullet: the not-configured webhook target and `MEIVA_ALERTS_WEBHOOK_URL` are removed, and Grafana provisions no receiver.

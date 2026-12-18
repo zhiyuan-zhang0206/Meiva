@@ -5,7 +5,6 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 
 from base.api_contracts.status import MachineStatus
-from base.api_contracts.web.alerts import FiringAlerts
 from base.api_contracts.web.statistics import StatsTokens, StatsWindowHours
 
 
@@ -93,11 +92,8 @@ class StatsDashboard(BaseModel):
         json_schema_extra={
             "description": (
                 "GET /api/stats/dashboard response — the sidebar Status popover's data pulled in one shot.\n\n"
-                "Point-in-time fields (`working_count`, `alerts`) report live cluster state.\n"
-                "Windowed fields (`tokens`, cost slices, `attention`) aggregate over `applied_window_hours`.\n\n"
-                "- `alerts`: alerts Grafana reports firing now (excluding the synthetic watchdog heartbeat "
-                "and silenced or inhibited instances), the same answer as `/api/alerts/firing`; "
-                "`state` says whether the counts are known."
+                "The point-in-time field `working_count` reports live cluster state.\n"
+                "Windowed fields (`tokens`, cost slices, `attention`) aggregate over `applied_window_hours`."
             )
         },
     )
@@ -113,6 +109,5 @@ class StatsDashboard(BaseModel):
     openai_cost_usd: float | None = Field(default=None, ge=0)
     anthropic_cost_usd: float | None = Field(default=None, ge=0)
     google_cost_usd: float | None = Field(default=None, ge=0)
-    alerts: FiringAlerts
     attention: StatsAttention
     as_of: datetime | None = None

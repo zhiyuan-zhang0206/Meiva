@@ -16,14 +16,12 @@ import tarfile
 import time
 import zipfile
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import TypeGuard, assert_never
 
 import yaml
 from dotenv import dotenv_values
 
-from base.cluster.machine import MachineIdentityReader
 from base.host.boundary.process import stderr_text
 from base.host.boundary.untyped import object_of
 from base.host.net.ports import SYSTEM_URL_OPENER
@@ -48,10 +46,6 @@ from cli.commands.observability._grafana_release import (
     publish_grafana_release,
     recover_grafana_release,
     seal_grafana_release,
-)
-from cli.commands.observability._lgtm_alert_contact import (
-    AlertContactOverride,
-    read_alert_contact_override,
 )
 from cli.commands.observability._lgtm_assets import NATIVE_CONSTANTS, load_versions
 from cli.commands.observability._lgtm_provisioning import render_dashboard, render_provisioning
@@ -91,7 +85,6 @@ from cli.commands.observability.plans.lgtm.install import (
 )
 from cli.commands.observability.plans.lgtm.render import (
     CONFIG_TEMPLATES,
-    FALLBACK_ALERTS_WEBHOOK_URL,
     NativeRenderValues,
     ReadSurface,
     env_divergences,
@@ -100,12 +93,7 @@ from cli.commands.observability.plans.lgtm.render import (
     render_run_script,
     tempo_topology_warning,
 )
-from cli.commands.observability.plans.lgtm.urls import (
-    AlertWebhook,
-    alerts_webhook,
-    datasource_urls,
-    normalize_gateway_base,
-)
+from cli.commands.observability.plans.lgtm.urls import datasource_urls
 from cli.commands.observability.url_split import split_url
 
 
@@ -427,44 +415,13 @@ def _render_warnings(settings: LgtmSettings, *, render_tempo: bool) -> tuple[str
 
 
 # meiva:note
-# The datasource and webhook URLs Grafana's provisioning reads, resolved from the settings and the
-# machine; the stderr notice the webhook raises is printed here.
-def _grafana_endpoints(
-    settings: LgtmSettings, *, machine: MachineIdentityReader
-) -> tuple[str, str, str]:
+# The Loki and Prometheus datasource URLs Grafana's provisioning reads, resolved from the settings.
+def _grafana_datasources(settings: LgtmSettings) -> tuple[str, str]:
     obs = settings.observability
-    base = validated_observability_base(obs.observability_url)
-    loki_url, prometheus_url = datasource_urls(
-        observatory_base=base,
+    return datasource_urls(
+        observatory_base=validated_observability_base(obs.observability_url),
         loki_url=obs.telemetry_loki_url,
         prometheus_url=obs.telemetry_prometheus_url,
-    )
-    webhook = _grafana_webhook(settings, machine)
-    if webhook.notice is not None:
-        print(webhook.notice, file=sys.stderr)
-    return loki_url, prometheus_url, webhook.url
-
-
-def _grafana_webhook(settings: LgtmSettings, machine: MachineIdentityReader) -> AlertWebhook:
-    gateway_base = normalize_gateway_base(settings.webhook.gateway_url)
-    derived = alerts_webhook(
-        remote_observatory=bool(settings.observability.observability_url),
-        gateway_base=gateway_base,
-        gateway=split_url(gateway_base),
-        gateway_port=settings.webhook.gateway_port,
-        machine_host=machine.host(),
-    )
-    # No receiver: Grafana still needs a non-empty url, so it gets the explicit not-configured target.
-    return derived if derived.url else replace(derived, url=FALLBACK_ALERTS_WEBHOOK_URL)
-
-
-def _station_alert_contact(
-    home: Path, settings: LgtmSettings, machine: MachineIdentityReader
-) -> AlertContactOverride:
-    return read_alert_contact_override(
-        home,
-        webhook_url=_grafana_webhook(settings, machine).url,
-        webhook_token=settings.credentials.webhook_token,
     )
 
 
@@ -472,7 +429,7 @@ def _station_alert_contact(
 # Render the native templates from this checkout and the settings into `native_dir`.
 #
 # `dashboard` is the outcome of the `meiva-ops` render, an effect the caller already performed. Grafana provisioning is converge-rendered
-# (`datasources.yml` and `contact.yml` carry settings-baked URLs); Grafana reads the rendered tree,
+# (`datasources.yml` carries settings-baked URLs); Grafana reads the rendered tree,
 # never the source checkout. The Loki config is checked against the deploy invariants before any
 # file is written.
 def render_configs(
@@ -484,12 +441,8 @@ def render_configs(
     storage_dir: Path,
     dashboard: DashboardOutcome,
     producer: Callable[[], EventPipeline],
-    machine: MachineIdentityReader,
     render_tempo: bool = True,
-    alert_contact: AlertContactOverride | None = None,
 ) -> tuple[Path, ...]:
-    if alert_contact is None:
-        alert_contact = _station_alert_contact(meiva_home, settings, machine)
     source_dir = repo / "deploy/lgtm/native/config"
     obs = settings.observability
     tempo_query_url = obs.telemetry_tempo_query_url.rstrip("/")
@@ -510,7 +463,7 @@ def render_configs(
             "MEIVA_LGTM_GRAFANA_PORT": str(obs.lgtm_grafana_port),
         },
     )
-    loki_url, prometheus_url, webhook_url = _grafana_endpoints(settings, machine=machine)
+    loki_url, prometheus_url = _grafana_datasources(settings)
     tempo = (
         TempoListeners.from_urls(
             query_url=tempo_query_url,
@@ -532,8 +485,6 @@ def render_configs(
         tempo_retention_hours=obs.lgtm_tempo_retention_hours,
         loki_url=loki_url,
         prometheus_url=prometheus_url,
-        alerts_webhook_url=webhook_url,
-        alerts_webhook_token=settings.credentials.webhook_token,
         telemetry_loki_url=obs.telemetry_loki_url,
         telemetry_prometheus_url=obs.telemetry_prometheus_url,
         telemetry_grafana_url=obs.telemetry_grafana_url,
@@ -569,7 +520,6 @@ def render_configs(
         native_dir,
         dashboard=dashboard,
         producer=producer,
-        site_contact=alert_contact.content,
     )
 
 
@@ -672,7 +622,6 @@ def ensure_lgtm_native(
     settings: LgtmSettings,
     storage_dir: Path,
     producer: Callable[[], EventPipeline],
-    machine: MachineIdentityReader,
     host: Host,
     scratch: ScratchSpace,
 ) -> None:
@@ -680,7 +629,6 @@ def ensure_lgtm_native(
     tag = platform_tag(host.platform.system, host.platform.machine)
     if tag is None:
         raise RuntimeError("Native LGTM has no pinned binaries for this platform")
-    alert_contact = _station_alert_contact(meiva_home, settings, machine)
     native_dir = meiva_home / "lgtm/native"
     for directory in ("bin", "config", "logs"):
         (native_dir / directory).mkdir(parents=True, exist_ok=True)
@@ -699,9 +647,7 @@ def ensure_lgtm_native(
             storage_dir=storage_dir,
             dashboard=render_dashboard(),
             producer=producer,
-            machine=machine,
             render_tempo="tempo" in services,
-            alert_contact=alert_contact,
         )
     )
     if "grafana" in services:
@@ -761,7 +707,6 @@ def ensure_lgtm_native_step(ctx: ConvergeCtx) -> None:
         settings=settings,
         storage_dir=storage_dir,
         producer=ctx.producer,
-        machine=ctx.machine,
         host=ctx.host,
         scratch=ctx.scratch,
     )

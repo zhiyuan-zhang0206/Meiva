@@ -7,38 +7,29 @@ import yaml
 
 _ALERTING = Path(__file__).resolve().parents[2] / "deploy/lgtm/config/grafana"
 _CONTACT = _ALERTING / "provisioning/alerting/contact.yml"
+_RETIRED_RECEIVERS = ["meiva-alerts-webhook", "meiva-agent-webhook", "meiva-alerts-telegram"]
 
 
 def _document() -> dict[str, Any]:
     return yaml.safe_load(_CONTACT.read_text(encoding="utf-8"))
 
 
-def _policy() -> dict[str, Any]:
-    (policy,) = _document()["policies"]
-    return policy
+# meiva:note
+# Grafana alerts have no receiver (2026-12-18): the shipped tree provisions no contact point and no
+# policy, so Grafana's own default policy applies.
+def test_no_receiver_or_policy_is_provisioned() -> None:
+    document = _document()
+    assert "contactPoints" not in document
+    assert "policies" not in document
 
 
-def test_the_only_receiver_is_the_gateway_webhook() -> None:
-    contacts = {c["name"]: c for c in _document()["contactPoints"]}
-    assert list(contacts) == ["meiva-alerts-webhook"]
-    (receiver,) = contacts["meiva-alerts-webhook"]["receivers"]
-    assert receiver["type"] == "webhook"
-    assert receiver["disableResolveMessage"] is False
-    policy = _policy()
-    assert policy["receiver"] == "meiva-alerts-webhook"
-    assert policy["matchers"] == []
-    assert "routes" not in policy
-
-
-def test_instances_of_one_rule_are_merged_into_one_notification_group() -> None:
-    policy = _policy()
-    assert policy["group_by"] == ["alertname"]
-    assert (policy["group_wait"], policy["group_interval"], policy["repeat_interval"]) == (
-        "30s",
-        "5m",
-        "4h",
-    )
-
-
-def test_retired_receivers_are_removed() -> None:
-    assert _document()["deleteContactPoints"] == [{"orgId": 1, "uid": "meiva-alerts-telegram"}]
+# meiva:note
+# A station provisioned by an earlier release keeps that receiver and the policy tree that routes
+# to it until a file deletes them; the reset comes first in Grafana's order, so the delete is not
+# refused as a receiver still in use.
+def test_the_retired_receivers_are_deleted_and_the_policy_tree_reset() -> None:
+    document = _document()
+    assert document["resetPolicies"] == [1]
+    assert document["deleteContactPoints"] == [
+        {"orgId": 1, "uid": uid} for uid in _RETIRED_RECEIVERS
+    ]
