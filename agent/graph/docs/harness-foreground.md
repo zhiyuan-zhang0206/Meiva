@@ -231,10 +231,9 @@ is not detected; the facts above are the whole protection, and no process regist
 
 ## Halted turns
 
-A harness turn that runs out of quota or stalls halts the agent. The foreground
-watchdog measures `harness_turn_stall_seconds` (default 900 seconds) from the last
-harness event or input handover. Events being written or waiting to be read count
-as progress. The external foreground driver owns this deadline independently of the native graph's node stall probe.
+A harness turn that runs out of quota halts the agent. A host turn whose CLI
+goes silent has no stall deadline: the CLI owns its turn, and stopping it is the
+operator's interrupt.
 
 The live adapter can suspend the stall clock when every open turn has delivered
 an `AssistantText` reply and the foreground planner is idle
@@ -261,8 +260,8 @@ proof of refusal or non-delivery. Verified context or output retains the origina
 attempt. Indeterminate input stays claimed for reconciliation. The compatibility
 Graph path retains its former bounded transcript lookup and handback semantics.
 A handback preserves the previous key and gives the next attempt a new one.
-The turn's Error event and the harness anomaly (`harness_quota_exhausted` /
-`harness_turn_stalled`) carry the failure details. Operator
+The turn's Error event and the harness anomaly (`harness_quota_exhausted`)
+carry the failure details. Operator
 recovery and new user input enter through the recovery breaker. An adapter can
 give the stall watchdog a per-turn monotonic silence floor through
 the session's `silence_floor_monotonic()`. Antigravity exposes this floor when a

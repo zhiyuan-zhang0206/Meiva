@@ -19,9 +19,6 @@ from base.db.sqlite.write import read_transaction, write_transaction
 from base.host.boundary.untyped import object_of
 from base.host.private_storage import open_private_file
 from base.lm.harness.session import BackgroundItem
-from services.agent_runner.agent_host.invocation.external.host_agy_background import (
-    HostAgyBackground,
-)
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.external.host_record import consumed_record_inputs
 from services.agent_runner.agent_host.invocation.external.host_residents import CliTurnObserver
@@ -198,15 +195,12 @@ class RuntimeHarnesses:
         initial: HostHarnessAdapter,
         settings: dict[UUID, HostHarnessConfig],
         make_settings: Callable[[AgentConfig], HostHarnessConfig],
-        make_adapter: Callable[
-            [Mapping[UUID, HostHarnessConfig], HostAgyBackground | None], HostHarnessAdapter
-        ],
-        background: HostAgyBackground,
+        make_adapter: Callable[[Mapping[UUID, HostHarnessConfig]], HostHarnessAdapter],
         tasks: asyncio.TaskGroup,
     ) -> None:
         self.store, self.initial, self.settings = store, initial, settings
         self.make_settings, self.make_adapter = make_settings, make_adapter
-        self.background, self.tasks = background, tasks
+        self.tasks = tasks
         self.revisions: dict[UUID, _Revision] = {}
         # Told of each turn a CLI ran by itself once it is on the timeline (`HostResidents`).
         self.cli_turn_observers: list[CliTurnObserver] = []
@@ -243,7 +237,7 @@ class RuntimeHarnesses:
         original = self.make_settings(base)
         if original.record_provider_home(result.harness) is None:
             original = self.make_settings(_entry(self.store.config, base, Harness(result.harness)))
-        return self.make_adapter({agent: original}, None)
+        return self.make_adapter({agent: original})
 
     async def read_reply(self, agent: UUID, result: HostTurnResult) -> str:
         return await self._reader(agent, result).read_reply(agent, result)
@@ -352,7 +346,7 @@ class RuntimeHarnesses:
         ):
             request = replace(request, previous=None)
             if profile.external_handoff is not None:
-                adapter = self.make_adapter({agent: replace(profile, external_handoff=None)}, None)
+                adapter = self.make_adapter({agent: replace(profile, external_handoff=None)})
                 return await adapter.run_turn(request, draft=draft, on_work_step=on_work_step)
         return await self._adapter(agent).run_turn(request, draft=draft, on_work_step=on_work_step)
 
@@ -379,7 +373,7 @@ class RuntimeHarnesses:
         )
         profile = self.make_settings(self.store.effective(agent, pin))
         self.store.check_idle(agent)
-        new_adapter = self.make_adapter({agent: profile}, self.background)
+        new_adapter = self.make_adapter({agent: profile})
         await self._adapter(agent).retire(agent)
         self.store.check_idle(agent, check_writer=True)
         self.store.save(agent, pin, switched=profile.harness != old.harness)
@@ -395,8 +389,6 @@ class RuntimeHarnesses:
 
         self.revisions[agent] = _Revision(new_adapter, stop, ready)
         _ = self.tasks.create_task(serve())
-        if profile.harness is Harness.ANTIGRAVITY:
-            self.background.homes[agent] = profile.provider_home
         self.settings[agent] = profile
         return profile
 
@@ -461,35 +453,26 @@ async def open_runtime_harnesses(
     register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None,
     serving: AsyncExitStack,
 ) -> RuntimeHarnesses:
-    homes = {
-        agent: entry.provider_home
-        for agent, entry in configs.items()
-        if entry.harness is Harness.ANTIGRAVITY
-    }
     writes = runtime.writes
-    background = HostAgyBackground(writes, clock.now, homes)
     observers: list[CliTurnObserver] = []
 
     def observe(agent: UUID, generation: int, result: HostTurnResult, after: int) -> None:
         for observer in observers:
             observer(agent, generation, result, after)
 
-    def adapter(
-        settings: Mapping[UUID, HostHarnessConfig], agy: HostAgyBackground | None
-    ) -> HostHarnessAdapter:
+    def adapter(settings: Mapping[UUID, HostHarnessConfig]) -> HostHarnessAdapter:
         return HostHarnessAdapter(
             settings,
             writes,
             clock=clock,
-            background=agy,
             register_tools=register_tools,
             observe_cli_turn=observe,
         )
 
-    initial = adapter(configs, background)
+    initial = adapter(configs)
     _ = await serving.enter_async_context(initial.resident_scope())
     tasks = await serving.enter_async_context(asyncio.TaskGroup())
-    live = RuntimeHarnesses(runtime, initial, configs, settings, adapter, background, tasks)
+    live = RuntimeHarnesses(runtime, initial, configs, settings, adapter, tasks)
     live.cli_turn_observers = observers
     _ = serving.push_async_callback(live.close)
     return live

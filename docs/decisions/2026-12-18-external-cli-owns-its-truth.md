@@ -186,6 +186,9 @@ it only as a `queued_command` attachment.
   cursor; it is placed on the timeline after the inbox id of the latest host turn when it was
   recorded. Unread, the last message and the read bound follow the `agent_publications`
   sequence. Old `harness_turn` rows stay in `host_inbox` and are hidden from the timeline.
+- Step 8 records a turn Antigravity runs by itself the same way (`host_cli_turns`). An unproved
+  turn is logged and blocks nothing; the `host_agy_background` tables, their unconfirmed count and
+  its interrupt refusal, and the unused `harness_turn_stall_seconds` setting are gone.
 - Existing quarantined external turns settle from the record, so `meiva agents settle` stops being
   needed for them.
 - The record format is an internal, unpublished CLI interface. The defence is version pinning plus

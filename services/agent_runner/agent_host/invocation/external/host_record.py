@@ -8,6 +8,11 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostProviderStatus,
     HostTurnResult,
 )
+from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
+    AGY_BACKGROUND_TURN,
+    AgyBackgroundRecord,
+    read_agy_background_reply,
+)
 from services.agent_runner.agent_host.invocation.provider.agy_record import (
     AgyHostRecord,
     prove_agy_host_turn,
@@ -149,6 +154,20 @@ def cli_turn_result(config: HostHarnessConfig, claude: ClaudeHostRecord) -> Host
     )
 
 
+def agy_turn_result(home: Path, own: AgyBackgroundRecord) -> HostTurnResult:
+    """The result of a turn Antigravity ran by itself, from its record proof."""
+    body = public_reply_blocks((read_agy_background_reply(home, own),), own.reply_mode or "naive")
+    ref = own.model_dump_json()
+    return HostTurnResult(
+        harness="antigravity",
+        session_id=own.session_id,
+        provider_turn_id=own.turn_id,
+        evidence_ref=ref,
+        reply_ref=ref if body is not None else None,
+        reply_mode=own.reply_mode,
+    )
+
+
 def read_external_reply_blocks(
     provider_home: Path, workspace: Path, result: HostTurnResult
 ) -> tuple[str, ...]:
@@ -156,6 +175,10 @@ def read_external_reply_blocks(
         codex = CodexHostRecord.model_validate_json(result.evidence_ref)
         check_identity(result, codex.session_id, codex.turn_id)
         return (read_codex_host_reply(provider_home, codex),)
+    if result.harness == "antigravity" and result.provider_turn_id.startswith(AGY_BACKGROUND_TURN):
+        own = AgyBackgroundRecord.model_validate_json(result.evidence_ref)
+        check_identity(result, own.session_id, own.turn_id)
+        return (read_agy_background_reply(provider_home, own),)
     if result.harness == "antigravity":
         agy = AgyHostRecord.model_validate_json(result.evidence_ref)
         check_identity(result, agy.session_id, agy.turn_id)

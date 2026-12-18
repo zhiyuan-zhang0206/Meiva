@@ -233,8 +233,8 @@ async def _seed_reconcile_agy_routes(
         signed_origin,
         verify_document,
     )
-    from services.agent_runner.agent_host.invocation.external.host_agy_background import (
-        HostAgyBackground,
+    from services.agent_runner.agent_host.invocation.external.host_agy_writer import (
+        HostAgyWriter,
     )
     from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
     from services.agent_runner.agent_host.invocation.host_local import (
@@ -306,7 +306,7 @@ async def _seed_reconcile_agy_routes(
         return datetime(2026, 12, 13, tzinfo=UTC)
 
     async def reserve_and_crash(turn: HostTurnInput) -> HostTurnResult:
-        HostAgyBackground(writes, now, {AGENT: home}).reserve(
+        HostAgyWriter(writes, now).reserve(
             AGENT, 0, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
         )
         raise asyncio.CancelledError
