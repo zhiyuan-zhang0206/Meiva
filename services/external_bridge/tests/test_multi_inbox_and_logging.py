@@ -16,6 +16,7 @@ from pydantic import TypeAdapter
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from services.external_bridge.core import (
+    BridgeState,
     BridgeStateStore,
     ExternalBridgeConfig,
     ExternalBridgeService,
@@ -53,24 +54,37 @@ class _FakeMcpBackend:
     sse_queue: asyncio.Queue[bytes | None] = field(default_factory=asyncio.Queue)
     inbox_items: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     acked_ids: list[int] = field(default_factory=list[int])
+    inbox_reads: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
     reported_batches: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     reported_runtime_states: list[dict[str, object]] = field(
         default_factory=list[dict[str, object]]
     )
     displayed_replies: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
 
+    def _unread_inbox(self, args: dict[str, object]) -> list[dict[str, object]]:
+        assert args["unread_only"] is True
+        after_id, limit = args["after_id"], args["limit"]
+        assert isinstance(after_id, int) and isinstance(limit, int)
+        self.inbox_reads.append((after_id, limit))
+        rows: dict[int, dict[str, object]] = {}
+        for item in self.inbox_items:
+            inbox_id = item["id"]
+            assert isinstance(inbox_id, int)
+            if inbox_id > after_id and inbox_id not in self.acked_ids:
+                rows[inbox_id] = item
+        return [rows[inbox_id] for inbox_id in sorted(rows)[:limit]]
+
     def _tool_result(self, tool: str, args: dict[str, object]) -> dict[str, object]:
         if tool == "get_status":
             return {"alias": 12, "uuid": "agent-uuid-12"}
         if tool == "get_inbox":
-            return {"messages": list(self.inbox_items)}
+            return {"messages": self._unread_inbox(args)}
         if tool == "ack_inbox":
             raw_ids = args.get("inbox_ids")
             if is_object_list(raw_ids):
                 self.acked_ids.extend(
                     x for x in raw_ids if isinstance(x, int) and not isinstance(x, bool)
                 )
-            self.inbox_items.clear()
             return {"acked": len(self.acked_ids)}
         if tool == "report_work_steps":
             self.reported_batches.append(args)
@@ -157,6 +171,91 @@ def _make_service(
 def _append_turn_rows(path: Path, rows: list[dict[str, object]]) -> None:
     for row in rows:
         _append_jsonl(path, row)
+
+
+@pytest.mark.parametrize(
+    ("inbox_id", "already_acked"),
+    [
+        pytest.param(41, False, id="below-cursor"),
+        pytest.param(42, False, id="at-cursor"),
+        pytest.param(44, False, id="above-cursor"),
+        pytest.param(41, True, id="acked-below-cursor"),
+    ],
+)
+async def test_named_wake_delivers_only_the_named_unread_item(
+    tmp_path: Path, inbox_id: int, already_acked: bool
+) -> None:
+    state_store = BridgeStateStore(tmp_path / "bridge_state.json")
+    state_store.save(BridgeState(last_acked_inbox_id=42))
+    composed = "<system_note>\nNotice from MMH:\n\nComposed task\n</system_note>"
+    initial_acks = [inbox_id] if already_acked else []
+    backend = _FakeMcpBackend(
+        inbox_items=[
+            {"id": 40, "content": "An earlier unread item"},
+            {"id": inbox_id, "content": composed},
+            {"id": 43, "content": "A different unread item"},
+            {"id": 45, "content": "Another unread item"},
+        ],
+        acked_ids=list(initial_acks),
+    )
+    port = FakeAgyConversationPort()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handle)) as http:
+        service = _make_service(
+            transcript_path=tmp_path / "transcript.jsonl",
+            state_store=state_store,
+            port=port,
+            http_client=http,
+        )
+        _ = await service.bootstrap()
+        await service._handle_sse_event(
+            1,
+            {
+                "event_type": "inbox_message",
+                "payload": {"inbox_id": inbox_id, "content": "Raw event text"},
+            },
+        )
+
+    assert backend.inbox_reads == [(inbox_id - 1, 1)]
+    if already_acked:
+        assert backend.acked_ids == initial_acks
+        assert port.sent_messages == []
+        assert state_store.load().last_acked_inbox_id == 42
+    else:
+        assert backend.acked_ids == [inbox_id]
+        assert [(sent.client_message_id, sent.text) for sent in port.sent_messages] == [
+            (f"meiva-inbox-{inbox_id}-id-1", composed)
+        ]
+        assert state_store.load().last_acked_inbox_id == max(42, inbox_id)
+
+
+@pytest.mark.parametrize("at_startup", [True, False], ids=["startup", "unnamed-wake"])
+async def test_inbox_sweep_keeps_the_persisted_ack_cursor(tmp_path: Path, at_startup: bool) -> None:
+    state_store = BridgeStateStore(tmp_path / "bridge_state.json")
+    state_store.save(BridgeState(last_acked_inbox_id=42))
+    backend = _FakeMcpBackend(
+        inbox_items=[{"id": 41, "content": "Older unread"}, {"id": 43, "content": "New unread"}]
+    )
+    port = FakeAgyConversationPort()
+    stop = asyncio.Event()
+    stop.set()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(backend.handle)) as http:
+        service = _make_service(
+            transcript_path=tmp_path / "transcript.jsonl",
+            state_store=state_store,
+            port=port,
+            http_client=http,
+        )
+        if at_startup:
+            await service.run(stop)
+        else:
+            _ = await service.bootstrap()
+            await service._handle_sse_event(1, {"event_type": "inbox_message"})
+
+    assert backend.inbox_reads == [(42, 50)]
+    assert backend.acked_ids == [43]
+    assert [sent.text for sent in port.sent_messages] == ["New unread"]
 
 
 async def test_two_inbox_messages_arriving_closely_while_turn_running_attribute_accurately(
