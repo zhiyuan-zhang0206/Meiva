@@ -10,22 +10,28 @@ does not deploy it ([runbook](../runbook.md)).
 
 ## Restart into a release, or back out of one
 
-- `host stage --source <checkout>` stages a release and runs its preflight.
+- `host stage --source <checkout>` stages a standalone Agent Host release and runs its
+  preflight. Use `fleet --targets <host>` to prepare and build a fleet release for one host.
 - `host activate --release <id>` waits until the home has no running turn (up to
   `--drain-timeout-s`, default 120 seconds; `--force` skips the wait), backs up the host's
   configuration and state databases under `state/backups/<id>`, points `current` at the
   release and restarts the agent host's launchd job. If the health probe does not pass within
   `--health-timeout-s`, it restores the previous release and restarts that.
-- `host rollback` points `current` back at the previous release and restarts the job the
-  same way.
+- `host rollback` activates the previous release. A prepared fleet release uses the same
+  transactional cutover for both commands. It reloads Agent Host, Web and the installed
+  release sidecars and checks the host commit, sidecar processes and Web. Web must own
+  the loopback listener from the target release's `ui/web` directory and return HTTP 200
+  on `/login`. A failure restores the prior release and reloads its jobs.
 - `status` reports the host layout.
 
 When the host job has been unloaded, activation and rollback bootstrap it after switching
 `current`. They use the selected release's prepared host plist when present, otherwise the
 installed LaunchAgent plist used by local staging. Both commands still wait for health.
 
-A restart sends the job SIGTERM and waits 30 seconds for the old process to exit before it
-falls back to `launchctl kickstart -k`.
+Standalone host restarts send the job SIGTERM and wait 30 seconds for exit before
+falling back to `launchctl kickstart -k`. Fleet releases unload each job, wait for its
+old process to exit, and load the installed plist again. Fleet release pruning runs
+after a successful cutover, while prepare can reclaim staging space and old backups.
 
 ## What the agent host does on SIGTERM
 

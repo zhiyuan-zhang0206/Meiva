@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import os
 import plistlib
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -57,8 +57,9 @@ def discover_installed_services(
     found: dict[str, str] = {}
     if (agents_dir / f"{host_label}.plist").is_file():
         found["host"] = host_label
-    if web_label is not None and (agents_dir / f"{web_label}.plist").is_file():
-        found["web"] = web_label
+    web = web_label if web_label is not None else web_plist_label(node_name)
+    if (agents_dir / f"{web}.plist").is_file():
+        found["web"] = web
     for kind in SIDECAR_MODULES:
         label = sidecar_plist_label(node_name, kind)
         if (agents_dir / f"{label}.plist").is_file():
@@ -405,86 +406,4 @@ def render_deploy_plist(
         environment=env_vars,
         lifecycle={"KeepAlive": False, "RunAtLoad": True},
         allowed_roots=(resolved_home,),
-    )
-
-
-# The release marker differs on every commit; counting it would restart everything each time.
-RELEASE_MARKER: Final[str] = ".meiva-release.json"
-
-_SHARED_BACKEND: Final[tuple[str, ...]] = (
-    "base/",
-    "pyproject.toml",
-    "uv.lock",
-    "scripts/host_ops/host_deploy/node_entry.py",
-)
-
-
-@dataclass(frozen=True)
-class ManagedService:
-    """One repo-backed LaunchAgent and the release paths whose change requires its restart."""
-
-    kind: str
-    watch: tuple[str, ...]
-    excluded: tuple[str, ...] = ()
-
-    def affected_by(self, path: str) -> bool:
-        if any(path.startswith(prefix) for prefix in self.excluded):
-            return False
-        return any(
-            path == rule or (rule.endswith("/") and path.startswith(rule)) for rule in self.watch
-        )
-
-
-MANAGED_SERVICES: Final[tuple[ManagedService, ...]] = (
-    ManagedService(
-        "host",
-        (
-            "services/agent_runner/",
-            "meiva/",
-            "meiva_builtins/",
-            *_SHARED_BACKEND,
-        ),
-        excluded=("services/agent_runner/pty_sessions/",),
-    ),
-    ManagedService("web", ("ui/web/", "scripts/host_ops/host_deploy/web_entry.py")),
-    ManagedService("browser", ("services/desktop/browser/", *_SHARED_BACKEND)),
-    ManagedService("browser-mcp", ("services/desktop/browser/", *_SHARED_BACKEND)),
-    ManagedService("computer-mcp", ("services/desktop/computer/", *_SHARED_BACKEND)),
-    ManagedService("embeddinggemma", ("services/derived/embeddinggemma/", *_SHARED_BACKEND)),
-    # meiva:note
-    # The memory indexer and search service import the embedding provider modules, so a change
-    # there restarts them too.
-    ManagedService(
-        "memory-indexer",
-        ("services/derived/memory_indexer/", "services/derived/embeddinggemma/", *_SHARED_BACKEND),
-    ),
-    ManagedService(
-        "memory-search",
-        (
-            "services/derived/memory_search/",
-            "services/derived/memory_indexer/embeddings/",
-            "services/derived/embeddinggemma/",
-            *_SHARED_BACKEND,
-        ),
-    ),
-    ManagedService("pty-sessions", ("services/agent_runner/pty_sessions/", *_SHARED_BACKEND)),
-)
-
-
-def affected_services(
-    changed_paths: Iterable[str] | None,
-    installed: Collection[str],
-    *,
-    force_restart_all: bool = False,
-) -> tuple[str, ...]:
-    """Installed service kinds to restart, in `MANAGED_SERVICES` order.
-
-    `changed_paths=None` means there is no previous release to diff against.
-    """
-    candidates = [service for service in MANAGED_SERVICES if service.kind in installed]
-    if force_restart_all or changed_paths is None:
-        return tuple(service.kind for service in candidates)
-    paths = [path for path in changed_paths if path != RELEASE_MARKER]
-    return tuple(
-        service.kind for service in candidates if any(service.affected_by(path) for path in paths)
     )

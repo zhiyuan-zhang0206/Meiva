@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from typing import Final, Literal
 
-from .contracts import Monotonic, Sleep, SubprocessRunner, validate_node_name
+from .contracts import Monotonic, Sleep, SubprocessRunner, UrlProbe, validate_node_name
 from .fs_ops import read_deploy_status
 from .plist import DEPLOY_PLIST_PREFIX
 
@@ -99,6 +99,27 @@ def query_launchctl_pid(target: str, run_subprocess: SubprocessRunner) -> int | 
 
 def is_launchd_service_running(target: str, *, run_subprocess: SubprocessRunner) -> bool:
     return query_launchctl_pid(target, run_subprocess) is not None
+
+
+def web_serves_release(
+    target: str, *, port: int, release: Path, run_subprocess: SubprocessRunner, probe_url: UrlProbe
+) -> bool:
+    """Require the launchd job to own the local listener and run in the release's web tree."""
+    pid = query_launchctl_pid(target, run_subprocess)
+    if pid is None:
+        return False
+    lsof = ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid)]
+    code, output = run_subprocess([*lsof, "-d", "cwd", "-Fn"], None)
+    expected_cwd = (release / "ui" / "web").resolve()
+    if code != 0 or f"n{expected_cwd}" not in output.splitlines():
+        return False
+    code, output = run_subprocess([*lsof, f"-iTCP:{port}", "-sTCP:LISTEN", "-Fn"], None)
+    binds = {f"n127.0.0.1:{port}", f"n*:{port}"}
+    return (
+        code == 0
+        and bool(binds.intersection(output.splitlines()))
+        and probe_url(f"http://127.0.0.1:{port}/login", 2.0)
+    )
 
 
 def _run_kickstart(target: str, run_subprocess: SubprocessRunner, *, kill: bool) -> None:
@@ -243,8 +264,7 @@ def reload_launchd_agent(
         deadline = monotonic() + max(0.0, exit_timeout_s)
         while old_pid is not None and run_subprocess(["kill", "-0", str(old_pid)], None)[0] == 0:
             if monotonic() >= deadline:
-                _log.warning("%s (pid=%d) still runs after bootout", target, old_pid)
-                break
+                raise TimeoutError(f"{target} (pid={old_pid}) still runs after bootout")
             sleep(_DEFAULT_POLL_S)
     with phase("bootstrap"):
         output = ""

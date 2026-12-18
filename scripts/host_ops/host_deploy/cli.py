@@ -22,7 +22,7 @@ from .contracts import DeployResult, HostLayout, PruneResult
 from .deploy_report import inspect_release, render_fleet_timings
 from .fleet import default_runner, deploy_fleet, load_fleet_config
 from .fs_ops import read_symlink_target
-from .node_deploy import build_default_deployer
+from .node_deploy import NodeDeployer, activate_prepared_release, build_default_deployer
 from .plist import run_host_preflight
 
 
@@ -48,7 +48,7 @@ def _add_host_flags(sub: argparse.ArgumentParser, default_home: Path) -> None:
     _ = sub.add_argument("--home", "--host-home", dest="home", type=Path, default=default_home)
     _ = sub.add_argument("--config", type=Path, default=None)
     _ = sub.add_argument("--user-home", type=Path, default=None)
-    _ = sub.add_argument("--port", type=int, default=18281)
+    _ = sub.add_argument("--port", type=int, default=None)
     _ = sub.add_argument("--browser-port", type=int, default=8280)
     _ = sub.add_argument("--label", default=None)
     _ = sub.add_argument("--node", dest="node_name", default=None)
@@ -180,7 +180,7 @@ class _CliArgs(argparse.Namespace):
     config: Path | None
     user_home: Path | None
     launch_agents_dir: Path | None
-    port: int
+    port: int | None
     browser_port: int | None
     label: str | None
     node_name: str | None
@@ -225,7 +225,7 @@ def _run_token_file_command(args: _CliArgs) -> int:
     return 0
 
 
-def _run_host_command(args: _CliArgs, user_home: Path) -> int:
+def _run_host_command(args: _CliArgs, user_home: Path, argv: Sequence[str]) -> int:
     if args.subcommand == "token-file":
         return _run_token_file_command(args)
     if args.subcommand == "preflight":
@@ -241,7 +241,7 @@ def _run_host_command(args: _CliArgs, user_home: Path) -> int:
         home=args.home,
         config=args.config,
         user_home=user_home if args.user_home is None else args.user_home,
-        port=args.port,
+        port=18281 if args.port is None else args.port,
         browser_port=args.browser_port,
         label=args.label,
         node_name=args.node_name,
@@ -269,20 +269,53 @@ def _run_host_command(args: _CliArgs, user_home: Path) -> int:
             venv_path=args.venv,
             copy_source=args.copy_source,
         )
-    elif args.subcommand == "activate":
+    else:
+        return _switch_host_release(args, deployer, argv)
+    _emit_deploy_result(res)
+    return 0
+
+
+def _switch_host_release(args: _CliArgs, deployer: NodeDeployer, argv: Sequence[str]) -> int:
+    rollback = args.subcommand == "rollback"
+    if rollback:
+        release = read_symlink_target(deployer.previous_link)
+        if release is None or not release.is_dir():
+            raise FileNotFoundError(f"Previous release is missing: {deployer.previous_link}")
+        release_id = release.name
+    else:
         if args.release is None:
             raise ValueError("--release is required")
-        res = deployer.activate(
-            args.release,
+        release_id = args.release
+
+    detached_command = None
+    if not rollback and args.detached:
+        detached_command = [
+            sys.executable,
+            "-m",
+            "scripts.host_ops.host_deploy.cli",
+            *(arg for arg in argv if arg != "--detached"),
+        ]
+    result = activate_prepared_release(
+        deployer,
+        release_id,
+        drain_timeout_s=120.0 if rollback else args.drain_timeout_s,
+        health_timeout_s=args.health_timeout_s,
+        force=False if rollback else args.force,
+        detached_command=detached_command,
+        port=args.port,
+    )
+    if result is None and rollback:
+        result = deployer.rollback(health_timeout_s=args.health_timeout_s)
+    elif result is None:
+        result = deployer.activate(
+            release_id,
             drain_timeout_s=args.drain_timeout_s,
             health_timeout_s=args.health_timeout_s,
             force=args.force,
             detached=args.detached,
         )
-    else:
-        res = deployer.rollback(health_timeout_s=args.health_timeout_s)
-    _emit_deploy_result(res)
-    return 0
+    _emit_deploy_result(result)
+    return int(result.status in {"failed", "rolled_back"})
 
 
 def _run_status_command(host_home: Path) -> int:
@@ -417,7 +450,7 @@ def main(argv: Sequence[str]) -> int:
     if args.command == "fleet":
         return _run_fleet_command(args, owner_uid=os.geteuid(), argv=argv)
     if args.command == "host":
-        return _run_host_command(args, user_home)
+        return _run_host_command(args, user_home, argv)
     raise ValueError(f"unknown command {args.command}")
 
 
