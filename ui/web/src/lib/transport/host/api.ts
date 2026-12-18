@@ -1,5 +1,6 @@
 import type { AgentUuid, AttentionFocusIn, LiveHostUsage, LiveSubscriptionBalances, NodeSystemStatus } from "../../contracts/types";
 import { ApiError } from "../api-error";
+import type { DeployState } from "../deploy-state";
 import type { HttpTransport } from "../transport";
 
 import { readNodeBalances, readNodeUsage, readNodeStatus } from "./status";
@@ -102,10 +103,13 @@ export interface Api {
   recordAttentionFocus(body: AttentionFocusIn, options?: { keepalive?: boolean }): Promise<void>;
   login(password: string): Promise<void>;
   logout(): Promise<void>;
-  checkAuth(): Promise<{ authenticated: boolean }>;
+  checkAuth: (signal?: AbortSignal) => Promise<{ authenticated: boolean }>;
 }
 
-export function createHostApi(transport: HttpTransport, sessionInvalid: () => void, browserOrigin: () => string): Api {
+export function createHostApi(
+  http: HttpTransport, sessionInvalid: () => void, browserOrigin: () => string, deploy?: DeployState,
+): Api {
+  const transport = deploy?.observe(http) ?? http;
   let session: NodeSession | null = null;
   let sessionRevision = 0;
 
@@ -139,14 +143,28 @@ export function createHostApi(transport: HttpTransport, sessionInvalid: () => vo
       session = null;
       sessionInvalid();
     }
-    await readLiveChatStream(response, emit);
+    const connection = { opened: false, announced: false };
+    try {
+      await readLiveChatStream(response, (frame) => {
+        if (signal.aborted) return;
+        if (!connection.opened && !connection.announced) deploy?.connected();
+        connection.opened = true;
+        emit(frame);
+      }, undefined, () => {
+        if (signal.aborted) return;
+        connection.announced = true;
+        deploy?.updating();
+      });
+    } finally {
+      if (connection.announced || (connection.opened && !signal.aborted)) deploy?.disconnected();
+    }
   }
 
   const liveChat = createLiveChatClient(authorized, requestLive, watchLive);
   const nodeSchedules = createNodeSchedulesClient(requestLive);
 
-  async function resumeSession(origin: string, revision: number): Promise<NodeSession | null> {
-    const reply = await readSigned(transport, `${AUTH}/check`, origin);
+  async function resumeSession(origin: string, revision: number, signal?: AbortSignal): Promise<NodeSession | null> {
+    const reply = await readSigned(transport, `${AUTH}/check`, origin, signal);
     if (revision !== sessionRevision) throw new DOMException("Chat session changed", "AbortError");
     if (typeof reply !== "object" || reply === null || !("authenticated" in reply) ||
         typeof reply.authenticated !== "boolean") throw new ApiError(502, "The node returned an invalid session response.");
@@ -201,8 +219,8 @@ export function createHostApi(transport: HttpTransport, sessionInvalid: () => vo
       session = null;
       await readSigned(transport, `${AUTH}/logout`, browserOrigin(), undefined, {});
     },
-    async checkAuth() {
-      await resumeSession(browserOrigin(), sessionRevision);
+    async checkAuth(signal) {
+      await resumeSession(browserOrigin(), sessionRevision, signal);
       return { authenticated: session !== null };
     },
   };

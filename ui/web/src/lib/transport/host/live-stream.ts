@@ -55,6 +55,7 @@ export async function readLiveChatStream(
   response: Response,
   emit: (frame: LiveChatFrame) => void,
   idleTimeoutMs = 45_000,
+  onUpdating?: () => void,
 ): Promise<void> {
   if (!response.ok) throw new ApiError(response.status, "The live Chat stream is unavailable.");
   if (response.headers.get("content-type")?.split(";")[0] !== "text/event-stream" || !response.body) {
@@ -73,6 +74,7 @@ export async function readLiveChatStream(
         const raw = tail.slice(0, end);
         tail = tail.slice(end + 2);
         if (raw.length > 32_768) throw new Error("Oversized live Chat event.");
+        if (raw === ": updating") onUpdating?.();
         const frame = frameOf(raw);
         if (frame) emit(frame);
         end = tail.indexOf("\n\n");
