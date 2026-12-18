@@ -117,21 +117,6 @@ class DaemonSettings(
         },
     )
 
-    harness_registration_ttl_seconds: float = Field(
-        title="External harness registration lifetime (seconds)",
-        default=3600.0,
-        gt=0,
-        alias="MEIVA_HARNESS_REGISTRATION_TTL_SECONDS",
-        description="Hosted agent-runner: how long a provider harness registration stays usable after its last renewal. The bridge refreshes it throughout a running turn, including periods without provider output. An abandoned registration expires so a reused controller pid cannot inherit its attachment.",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     chrome_page_default_ttl_seconds: float = Field(
         title="Browser page default lifetime (seconds)",
         default=86400.0,
