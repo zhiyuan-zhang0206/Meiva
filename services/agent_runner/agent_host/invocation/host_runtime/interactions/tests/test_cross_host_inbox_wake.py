@@ -5,32 +5,48 @@ import base64
 import hashlib
 import json
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
 import httpx
+import pytest
 from fastapi import FastAPI
 from pydantic import TypeAdapter
 
-from base.agents.inbox.host_write import OperationKey, OriginPrincipal
+from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from base.agents.inbox.sqlite_store import read_inbound_facts
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
+from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
     CLUSTER,
     KEYS,
+    OTHER_AGENT,
     public_key,
+    signed_link,
     signed_membership,
     signed_origin,
 )
-from base.cluster.authority.peer_contract.trust import body_digest
+from base.cluster.authority.peer_contract.trust import OPERATOR, body_digest
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from base.lm.harness.antigravity.rpc import AntigravityServer, HttpAgyConversationPort
+from services.agent_runner.agent_host.invocation.agent_message_delivery import (
+    AgentHome,
+    AgentMessageDelivery,
+)
+from services.agent_runner.agent_host.invocation.agent_message_wire import AgentMessagePacket
+from services.agent_runner.agent_host.invocation.host_local import (
+    ClientOwnedError,
+    HostLocalNode,
+    HostLocalWrites,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     recorded_schedule_engine,
 )
@@ -44,6 +60,9 @@ from services.agent_runner.agent_host.invocation.host_runtime.interactions.exter
 )
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.external_mcp_bridge import (
     HostExternalMcpBridge,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_inbox import (
+    AttachedInbox,
 )
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -76,6 +95,7 @@ def _make_bridge(
     node: str,
     now: datetime,
     webhook_transport: httpx.MockTransport | None = None,
+    attached: bool = False,
 ) -> tuple[HostExternalMcpBridge, FastAPI]:
     agents_dir = root / "agents"
     (agents_dir / str(AGENT)).mkdir(parents=True, exist_ok=True)
@@ -120,6 +140,15 @@ def _make_bridge(
         retry_base_s=0.01,
         mint_secret=lambda: next(secrets),
     )
+    client_inbox = AttachedInbox(writes, {AGENT}, hub) if attached else None
+    if client_inbox is not None:
+        _install_binding(writes)
+        loop = asyncio.get_running_loop()
+
+        def hint_client(agent: UUID) -> None:
+            client_inbox.hint(agent, loop)
+
+        writes = replace(writes, hint_client=hint_client)
     bridge = HostExternalMcpBridge(
         host_db_path=ensure_host_db(root / "state"),
         schedule_engine=recorded_schedule_engine(
@@ -151,6 +180,7 @@ def _make_bridge(
             McpService(
                 bridge,
                 hub=hub,
+                client_inbox=client_inbox,
                 allow_loopback_webhooks=True,
                 resolve_host=lambda _h: ("93.184.216.34",),
             ),
@@ -462,3 +492,167 @@ def test_an_outbox_message_for_an_external_agent_lands_in_its_inbox(tmp_path: Pa
         items = bridge.store.read_inbox(conn, ext.uuid)
     assert [(i.id, i.content, i.from_alias) for i in items] == [(inbox_id, "from the outbox", 405)]
     assert bridge.deliver_to_external(UUID(int=9), sender, "nobody", key) is None
+
+
+_PAIRING = "isolated-client-pairing-capability"
+_BINDING = "a" * 32
+_CASCADE = "fixture-cascade"
+
+
+def _install_binding(writes: HostLocalWrites) -> None:
+    schema = Path(__file__).resolve().parents[7] / "db" / "schema.sql"
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        for ddl in schema.read_text(encoding="utf-8").split(";"):
+            if ddl.strip():
+                _ = conn.execute(ddl)
+        _ = conn.execute(
+            "INSERT INTO host_client_binding VALUES (1, ?, ?, ?, ?)",
+            (
+                _BINDING,
+                hashlib.sha256(_PAIRING.encode()).digest(),
+                _CASCADE,
+                "/fixture/transcript_full.jsonl",
+            ),
+        )
+
+
+class _Homes:
+    async def locate(self, agent: UUID) -> AgentHome:
+        return AgentHome("mini" if agent == AGENT else "air")
+
+    def forget(self, agent: UUID) -> None:
+        del agent
+
+    async def refresh(self) -> set[str]:
+        return set()
+
+
+async def _client_call(
+    http: httpx.AsyncClient, name: str, args: dict[str, object], *, pairing: str | None = _PAIRING
+) -> dict[str, object]:
+    headers = {} if pairing is None else {"X-Meiva-Client-Pairing": pairing}
+    result = await http.post(
+        "/mcp",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": {"caller": str(AGENT), **args}},
+        },
+    )
+    assert result.status_code == 200
+    return _OBJ.validate_python(_OBJ.validate_json(result.content)["result"])
+
+
+async def test_attached_home_round_trip_and_scoped_ack(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 19, tzinfo=UTC)
+    mini, app = _make_bridge(tmp_path / "mini", node="mini", now=now, attached=True)
+    air, _ = _make_bridge(tmp_path / "air", node="air", now=now)
+    origin = signed_link(
+        index=0, host="air", kind=LinkKind.ORIGIN, previous=None, signer=OPERATOR, agent=OTHER_AGENT
+    )
+    (air.writes.node.agent_state_dir / str(OTHER_AGENT)).mkdir()
+    air.writes.activate(OTHER_AGENT, (origin,))
+    record_local(air.writes.node.node_database, "air", OTHER_AGENT)
+    sender = AgentMessageDelivery(air.writes, locator=_Homes())
+    attached = AgentMessageDelivery(mini.writes, locator=_Homes())
+    key = OperationKey("cross-peer")
+    sent: list[str] = []
+
+    async def exchange(packet: AgentMessagePacket) -> AgentMessagePacket:
+        return (attached if packet.audience == "mini" else sender).receive(packet)
+
+    def fake_app(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/SendUserCascadeMessage")
+        payload = _OBJ.validate_json(request.content)
+        assert payload["cascadeId"] == _CASCADE
+        sent.append(str(payload["items"]))
+        return httpx.Response(200, json={})
+
+    stream_key, queue = mini.hub.subscribe_stream(f"{AGENT}:{_BINDING}", coalesce=True)
+    _ = sender.enqueue(OTHER_AGENT, AGENT, key, "first")
+    assert await sender.dispatch_pending(OTHER_AGENT, exchange) == 1
+    hint = await asyncio.wait_for(queue.get(), timeout=2)
+    assert hint.event_type == "inbox_hint" and hint.payload == {}
+    assert not mini.hub.poll_since(None)
+    mini.hub.unsubscribe_stream(stream_key, queue)
+    assert await mini.turns.run_next(AGENT) is None
+    with pytest.raises(ClientOwnedError):
+        _ = mini.turns.request_cancel(AGENT, 1)
+    _assert_rejects_attachment(mini.writes)
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": f"Bearer {_TOKEN}"},
+        ) as mcp,
+        httpx.AsyncClient(transport=httpx.MockTransport(fake_app)) as app_http,
+    ):
+        scope: dict[str, object] = {"binding_id": _BINDING, "cascade_id": _CASCADE}
+        assert (await _client_call(mcp, "get_inbox", {}, pairing=None))["isError"] is True
+        assert (await _client_call(mcp, "get_inbox", scope, pairing="wrong"))["isError"] is True
+        pulled = _OBJ.validate_python(
+            (await _client_call(mcp, "get_inbox", scope))["structuredContent"]
+        )
+        (item,) = TypeAdapter(list[dict[str, str | int]]).validate_python(pulled["messages"])
+        text = str(item["content"])
+        assert "first" in text
+        port = HttpAgyConversationPort(
+            server=AntigravityServer("app:1234", "csrf"), http_client=app_http
+        )
+        _ = await port.send_user_message(
+            _CASCADE, text, client_message_id=str(item["operation_id"])
+        )
+        assert sent == [str([{"text": text}])]
+        await _assert_scoped_ack(mcp, mini.writes, scope, int(item["id"]))
+
+    _ = attached.enqueue(AGENT, OTHER_AGENT, key, "return")
+    assert await attached.dispatch_pending(AGENT, exchange) == 1
+    with air.writes.local_turn_transaction(OTHER_AGENT, write=False) as (conn, _):
+        (reply,) = read_inbound_facts(conn, OTHER_AGENT, after_id=0, limit=10)
+    assert (reply.content, reply.receipt.principal.value) == ("return", f"agent:{AGENT}")
+
+
+async def _assert_scoped_ack(
+    mcp: httpx.AsyncClient, writes: HostLocalWrites, scope: dict[str, object], inbox_id: int
+) -> None:
+    ack = {**scope, "inbox_ids": [inbox_id]}
+    for expected in (1, 0):
+        result = _OBJ.validate_python(
+            (await _client_call(mcp, "ack_inbox", ack))["structuredContent"]
+        )
+        assert result["acked"] == expected
+        assert result["already_acked"] is (expected == 0)
+    stream = await mcp.get(
+        "/mcp",
+        params={"agent_uuid": str(AGENT), "binding_id": _BINDING, "once": "1"},
+        headers={"X-Meiva-Client-Pairing": _PAIRING},
+    )
+    assert (stream.status_code, stream.text) == (200, ": subscribed\n\n")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        for replacement in ("b" * 32, "c" * 32):
+            _ = conn.execute("UPDATE host_client_binding SET binding_id=?", (replacement,))
+    assert (await _client_call(mcp, "get_inbox", scope))["isError"] is True
+    assert (await _client_call(mcp, "ack_inbox", ack))["isError"] is True
+    gone = await mcp.get(
+        "/mcp",
+        params={"agent_uuid": str(AGENT), "binding_id": _BINDING},
+        headers={"X-Meiva-Client-Pairing": _PAIRING},
+    )
+    assert gone.status_code == 403
+
+
+def _assert_rejects_attachment(writes: HostLocalWrites) -> None:
+    with pytest.raises(ValueError, match="text chat only"):
+        _ = writes.accept(
+            InboundRequest(
+                AGENT,
+                OriginPrincipal(f"agent:{OTHER_AGENT}"),
+                OperationKey("file"),
+                "chat",
+                "attachment",
+                '{"attachments":[{}]}',
+            )
+        )

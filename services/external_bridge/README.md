@@ -90,3 +90,21 @@ Without `--load`, `--install-launchd` writes the plist and prints the exact
 
 See [External MCP README](../agent_runner/external_mcp/README.md) for server
 endpoints and the `report_work_steps` contract.
+
+### Ordinary attached Antigravity home
+
+An ordinary attached home uses the target extension in `db/schema.sql`. Apply
+the operator's migration with the old consumer and its supervisor stopped.
+Register the verified ordinary identity, Cascade, full record, and pairing
+verifier in the agent's database. Each replacement requires a new pairing
+capability and binding ID. Store the pairing capability in a private file on
+the app host. Keep the sender state directory when restarting the sender.
+
+Run the bridge under the approved local supervisor with `--agent-uuid`,
+`--binding-id`, `--pairing-file`, `--session-id`, `--transcript-path`,
+`--ls-address`, `--state-dir` and the normal `--mcp-url` and bearer token.
+Use the CSRF token of the exact app endpoint. This sender waits for native
+admission evidence, records acceptance, and ACKs the same ordinary inbox
+item. If the app admission is uncertain, stop and reconcile the send slot
+against the selected Cascade before any manual repair. Replacing a binding
+requires the previous consumer and its in-flight app sends to be quiescent.

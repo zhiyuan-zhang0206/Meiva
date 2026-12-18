@@ -45,7 +45,11 @@ from services.agent_runner.agent_host.invocation.external.host_commands import (
     read_host_commands,
     wrap_scoped_commands,
 )
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites, RosterCache
+from services.agent_runner.agent_host.invocation.host_local import (
+    ClientOwnedError,
+    HostLocalWrites,
+    RosterCache,
+)
 from services.agent_runner.agent_host.invocation.host_turn import (
     HostTurnExecutor,
     HostTurnNotFoundError,
@@ -128,6 +132,7 @@ type OperatorForward = Callable[[OperatorAction, UUID, bytes], Awaitable[JSONAns
 _ERROR_RESPONSES: tuple[tuple[type[Exception], int, dict[str, object]], ...] = (
     (ValidationError, 400, {"error": "invalid request payload"}),
     (PrincipalNotAuthorizedError, 404, {"error": "agent is not registered on this host"}),
+    (ClientOwnedError, 409, {"error": "the current session is owned by the attached client"}),
     (AgentFrozenError, 503, {"error": "local host is unavailable"}),
     (NotCurrentHostError, 503, {"error": "local host is unavailable"}),
     (

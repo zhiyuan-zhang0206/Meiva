@@ -4,8 +4,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from sqlite3 import Connection
+from typing import Literal
 from uuid import UUID
 
+from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.authority import AuthorityState, AuthorityStatus
 from base.cluster.authority.peer_contract.ed25519 import verify_ed25519
 from base.cluster.authority.peer_contract.legacy_aliases import (
@@ -29,7 +31,10 @@ from base.cluster.authority.peer_contract.trust import (
 from base.cluster.authority.peer_contract.wire import decode_membership_document
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.paths import memory_dir
-from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalWrites,
+    read_client_binding,
+)
 
 from .config import AgentConfig, LegacyAliasConfig, NodeConfig
 from .history.resume import ResumeEvidenceError, verify_startup_session
@@ -55,10 +60,11 @@ class _ConfiguredPlacement:
 
 
 @dataclass(frozen=True, slots=True)
-class ProvisionedNode:
+class ProvisionedHost:
     trust: ClusterTrust
     local_agents: frozenset[UUID]
     aliases: LegacyAgentAliases | None = None
+    attached_agents: frozenset[UUID] = frozenset()
 
 
 def provision(
@@ -69,7 +75,7 @@ def provision(
     user_home: Path,
     euid: int | None = None,
     prepare_agent: Callable[[AgentConfig], None] | None = None,
-) -> ProvisionedNode:
+) -> ProvisionedHost:
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     placements = [
         _ConfiguredPlacement(entry.agent, entry.chain(), local=True, activate=entry.activate)
@@ -86,13 +92,14 @@ def provision(
     trust = _install_membership(writes, documents)
     aliases = _install_legacy_aliases(writes, trust, config.legacy_aliases)
     active: set[UUID] = set()
+    attached: set[UUID] = set()
     entries = {entry.agent: entry for entry in config.agents}
     for placement in placements:
         _ = ensure_placement_directory(writes, placement.agent)
         if not placement.activate:
             _observe_if_changed(writes, trust, placement)
             continue
-        if _open_local_placement(
+        ownership = _open_local_placement(
             writes,
             trust,
             placement,
@@ -103,9 +110,12 @@ def provision(
             user_home=user_home,
             euid=euid,
             prepare_agent=prepare_agent,
-        ):
+        )
+        if ownership is not None:
             active.add(placement.agent)
-    return ProvisionedNode(trust, frozenset(active), aliases)
+        if ownership == "attached":
+            attached.add(placement.agent)
+    return ProvisionedHost(trust, frozenset(active), aliases, frozenset(attached))
 
 
 def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
@@ -187,11 +197,11 @@ def _open_local_placement(
     user_home: Path,
     euid: int | None,
     prepare_agent: Callable[[AgentConfig], None] | None,
-) -> bool:
+) -> Literal["managed", "attached"] | None:
     with _agent_snapshot(writes, placement.agent) as conn:
         current = _stored_authority(writes, placement.agent, conn)
         if not _allows_start(trust, placement, current):
-            return False
+            return None
         already_active = (
             conn is not None
             and _has_tables(conn, *_ACTIVE_TABLES)
@@ -199,6 +209,8 @@ def _open_local_placement(
         )
         try:
             _verify_local_alias(entry, placement.chain[0], aliases)
+            if _has_client(conn):
+                return _attached_ownership(entry, already_active=already_active)
             verify_startup_session(
                 conn,
                 entry,
@@ -214,11 +226,11 @@ def _open_local_placement(
                 entry.agent,
                 exc,
             )
-            return False
+            return None
         native_import = entry.native is not None and entry.migration_receipt_sha256 is not None
         if native_import and (current is None or not current.placement.digests):
             _log.error("Agent %s cannot resume an import without committed placement", entry.agent)
-            return False
+            return None
     if prepare_agent is not None:
         try:
             prepare_agent(entry)
@@ -226,10 +238,20 @@ def _open_local_placement(
             _log.error(
                 "Agent %s stays inactive because its provider could not start: %s", entry.agent, exc
             )
-            return False
+            return None
     if placement.chain[-1].generation == 0 and not already_active:
         writes.activate(placement.agent, placement.chain)
-    return True
+    return "managed"
+
+
+def _has_client(conn: Connection | None) -> bool:
+    return conn is not None and read_client_binding(conn) is not None
+
+
+def _attached_ownership(entry: AgentConfig, *, already_active: bool) -> Literal["attached"]:
+    if entry.harness is not Harness.ANTIGRAVITY or not already_active:
+        raise ResumeEvidenceError("Attached session requires an active Antigravity home")
+    return "attached"
 
 
 def _is_current(

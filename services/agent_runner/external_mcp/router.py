@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import Final
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -12,6 +12,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 from .auth import McpAuthService
+from .client_inbox import PAIRING_HEADER, ClientInbox, ClientScope, client_stream_key
 from .protocol import McpService
 from .webhooks import EventHub
 
@@ -33,6 +34,7 @@ def _sse_stream_response(
     *,
     resolved_uuid: str,
     session_id: str | None,
+    current: Callable[[], Awaitable[bool]] | None = None,
 ) -> StreamingResponse:
     once = request.query_params.get("once") in {"1", "true"}
     last_id_hdr = request.headers.get("last-event-id")
@@ -44,19 +46,31 @@ def _sse_stream_response(
     }
 
     async def event_generator() -> AsyncGenerator[str]:
-        key, queue = hub.subscribe_stream(resolved_uuid)
+        key, queue = hub.subscribe_stream(resolved_uuid, coalesce=current is not None)
         try:
-            for item in hub.poll_since(resolved_uuid, after_id=after_id):
-                yield _format_sse(item.id, item.to_wire())
+            if current is None:
+                for item in hub.poll_since(resolved_uuid, after_id=after_id):
+                    yield _format_sse(item.id, item.to_wire())
+            elif await current():
+                yield ": subscribed\n\n"
+            else:
+                return
             if once:
                 return
             while not await request.is_disconnected():
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=_SSE_KEEPALIVE_S)
                 except TimeoutError:
+                    if current is not None and not await current():
+                        return
                     yield ": keepalive\n\n"
                     continue
-                yield _format_sse(event.id, event.to_wire())
+                if current is not None:
+                    if not await current():
+                        return
+                    yield 'data: {"event_type":"inbox_hint"}\n\n'
+                else:
+                    yield _format_sse(event.id, event.to_wire())
         finally:
             hub.unsubscribe_stream(key, queue)
 
@@ -65,6 +79,42 @@ def _sse_stream_response(
         media_type="text/event-stream",
         headers=headers,
     )
+
+
+async def _client_stream(
+    request: Request,
+    hub: EventHub,
+    inbox: ClientInbox | None,
+    *,
+    resolved_uuid: str,
+    binding_id: str | None,
+    session_id: str | None,
+) -> Response | None:
+    pairing = request.headers.get(PAIRING_HEADER)
+    if binding_id is not None or pairing is not None:
+        if inbox is None or not binding_id or not pairing:
+            raise HTTPException(403, "Client binding unavailable")
+        scope = ClientScope(resolved_uuid, binding_id, pairing)
+
+        async def current() -> bool:
+            try:
+                await inbox.check(scope)
+            except (PermissionError, RuntimeError, ValueError):
+                return False
+            return True
+
+        if not await current():
+            raise HTTPException(403, "Client binding unavailable")
+        return _sse_stream_response(
+            request,
+            hub,
+            resolved_uuid=client_stream_key(scope.agent_uuid, scope.binding_id),
+            session_id=session_id,
+            current=current,
+        )
+    if inbox is not None and await inbox.selected(resolved_uuid):
+        raise HTTPException(403, "The client inbox requires its current binding")
+    return None
 
 
 def create_external_mcp_router(
@@ -99,7 +149,7 @@ def create_external_mcp_router(
                 "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
                 "Access-Control-Allow-Headers": (
                     "Authorization, Content-Type, Accept, Mcp-Session-Id, Last-Event-Id, "
-                    "X-Meiva-Agent-UUID"
+                    f"X-Meiva-Agent-UUID, {PAIRING_HEADER}"
                 ),
                 "Access-Control-Expose-Headers": "Mcp-Session-Id",
             },
@@ -133,6 +183,7 @@ def create_external_mcp_router(
             parsed,
             principal=principal,
             caller_header=caller_header,
+            client_pairing=request.headers.get(PAIRING_HEADER),
         )
         headers = _session_headers(session_id)
         if reply is None:
@@ -143,6 +194,7 @@ def create_external_mcp_router(
     async def mcp_stream(
         request: Request,
         agent_uuid: str | None = Query(None),
+        binding_id: str | None = Query(None),
     ) -> Response:
         _ = _require_auth(request)
         session_id = request.headers.get("mcp-session-id")
@@ -152,6 +204,16 @@ def create_external_mcp_router(
         resolved_uuid = (caller or agent_uuid or "").strip()
         if not resolved_uuid:
             raise HTTPException(400, "Provide agent_uuid or X-Meiva-Agent-UUID.")
+        scoped = await _client_stream(
+            request,
+            hub,
+            service.client_inbox,
+            resolved_uuid=resolved_uuid,
+            binding_id=binding_id,
+            session_id=session_id,
+        )
+        if scoped is not None:
+            return scoped
         if not await service.backend.has_mcp_inbox(resolved_uuid):
             raise HTTPException(403, "Unknown agent UUID. Reuse your UUID or call register_agent.")
         return _sse_stream_response(

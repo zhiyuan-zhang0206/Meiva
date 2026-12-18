@@ -100,6 +100,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "type": "object",
             "properties": {
                 "caller": _CALLER_SCHEMA,
+                "binding_id": {"type": "string"},
+                "cascade_id": {"type": "string"},
                 "unread_only": {"type": "boolean", "default": True},
                 "after_id": {"type": "integer", "default": 0},
                 "limit": {"type": "integer", "default": 50},
@@ -114,6 +116,8 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "type": "object",
             "properties": {
                 "caller": _CALLER_SCHEMA,
+                "binding_id": {"type": "string"},
+                "cascade_id": {"type": "string"},
                 "inbox_ids": {"type": "array", "items": {"type": "integer"}},
             },
             "required": ["caller", "inbox_ids"],

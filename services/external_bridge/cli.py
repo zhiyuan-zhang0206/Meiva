@@ -6,11 +6,14 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict
+
+from base.lm.harness.antigravity.rpc import HttpAgyConversationPort, read_trajectory
 
 from .core import (
     BridgeStateStore,
@@ -25,6 +28,7 @@ from .core import (
     node_entry_script,
     plist_label,
 )
+from .core.attached_sender import AttachedSender
 from .providers import (
     SUPPORTED_PROVIDERS,
     ProviderBuildOptions,
@@ -60,6 +64,8 @@ class _ParsedBridgeArgs(BaseModel):
     state_dir: Path
     ls_address: str | None = None
     csrf_token: str | None = None
+    binding_id: str | None = None
+    pairing_file: Path | None = None
     ack_timing: Literal["before", "after"] = "after"
     poll_interval: float = 0.5
     no_auto_display: bool = False
@@ -104,6 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument("--state-dir", type=Path, required=True, help="Bridge state directory.")
     _ = parser.add_argument("--ls-address", help="Provider local RPC address (host:port).")
     _ = parser.add_argument("--csrf-token", help="Provider local RPC CSRF token.")
+    _ = parser.add_argument(
+        "--binding-id", help="Current binding ID for an ordinary attached home."
+    )
+    _ = parser.add_argument("--pairing-file", type=Path, help="Opaque pairing capability file.")
     _ = parser.add_argument(
         "--ack-timing",
         choices=("before", "after"),
@@ -248,6 +258,63 @@ async def _run_service_async(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
         await service.run()
 
 
+async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
+    if (
+        args.provider != "antigravity"
+        or not args.agent_uuid
+        or not args.ls_address
+        or not args.binding_id
+        or args.pairing_file is None
+    ):
+        raise ValueError("The attached sender requires AGY, UUID, endpoint, binding and pairing")
+    record = _resolve_transcript_path(args, ctx).resolve(strict=True)
+    if record.name != "transcript_full.jsonl" or record.parents[2].name != args.session_id:
+        raise ValueError("The full record must belong to the selected Cascade")
+    pairing = args.pairing_file.read_text(encoding="utf-8").strip()
+    if not pairing:
+        raise ValueError("Pairing capability file is empty")
+    async with httpx.AsyncClient(trust_env=False) as http:
+        port = HttpAgyConversationPort.from_endpoint(
+            ls_address=args.ls_address,
+            csrf_token=args.csrf_token,
+            environ=ctx.environ,
+            http_client=http,
+            timeout_s=8,
+        )
+        server = port.server
+        if server is None or not server.csrf_token:
+            raise ValueError("The attached sender requires an authenticated fixed app endpoint")
+
+        async def send(text: str, key: str) -> object:
+            return await port.send_user_message(args.session_id, text, client_message_id=key)
+
+        async def witnessed(key: str) -> bool:
+            async with asyncio.timeout(8):
+                trajectory = await read_trajectory(
+                    server, args.session_id, timeout=8, client=http, max_bytes=32 * 1024 * 1024
+                )
+            return trajectory.client_message_ids().count(key) == 1
+
+        mcp = McpStreamableClient(
+            args.mcp_url,
+            _make_token_provider(args, ctx.environ),
+            http,
+            agent_uuid=args.agent_uuid,
+            binding_id=args.binding_id,
+            cascade_id=args.session_id,
+            client_pairing=pairing,
+        )
+        scope = sha256(f"{server.address}\0{args.session_id}\0{record}".encode()).hexdigest()
+        await AttachedSender(
+            mcp,
+            scope,
+            args.state_dir / "send-slot.json",
+            record.with_name(".meiva-attached-sender.lock"),
+            send,
+            witnessed,
+        ).run()
+
+
 def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:
     ns = build_parser().parse_args(list(argv))
     args = _ParsedBridgeArgs.model_validate(vars(ns))
@@ -255,6 +322,13 @@ def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:
         raise ValueError("Choose --agent-uuid or --agent-alias")
     if args.load and not args.install_launchd:
         raise ValueError("--load requires --install-launchd")
+    if args.binding_id is not None or args.pairing_file is not None:
+        if args.install_launchd or args.ack_timing != "after":
+            raise ValueError(
+                "The attached sender requires an operator-owned supervisor and app-first ACK"
+            )
+        asyncio.run(_run_attached(args, ctx))
+        return 0
     if args.install_launchd:
         target, label = _install_launchd(args, ctx)
         if args.load:

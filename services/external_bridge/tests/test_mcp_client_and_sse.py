@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from pydantic import TypeAdapter
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from services.external_bridge.core import McpRpcError, McpStreamableClient
+from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
 
 _TEST_BEARER = "bridge-" + hashlib.sha256(b"bridge-client-test").hexdigest()
 _OBJ = TypeAdapter(dict[str, object])
@@ -262,3 +264,84 @@ async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
 
     assert seen_last_ids == [None, "10"]
     assert seen_agent_uuids == ["ext-uuid-1", "ext-uuid-1"]
+
+
+class _ClientHome:
+    def __init__(self) -> None:
+        self.pending = True
+        self.lose_ack = True
+        self.sent: list[str] = []
+        self.accepted: set[str] = set()
+
+    def wire(self, req: httpx.Request) -> httpx.Response:
+        assert req.headers["x-meiva-client-pairing"] == "test-pairing"
+        if req.method == "GET":
+            assert req.url.params["binding_id"] == "a" * 32
+            return httpx.Response(
+                200,
+                stream=_FakeSseStream(
+                    [b": subscribed\n\n", b'data: {"event_type":"inbox_hint"}\n']
+                ),
+            )
+        call = _OBJ.validate_json(req.content)
+        params = _OBJ.validate_python(call["params"])
+        args = _OBJ.validate_python(params["arguments"])
+        assert args["binding_id"] == "a" * 32 and args["cascade_id"] == "cascade"
+        result: dict[str, object]
+        if params["name"] == "get_inbox":
+            assert args["after_id"] == 0
+            result = {
+                "messages": [{"id": 1, "operation_id": "c" * 64, "content": "input"}]
+                if self.pending
+                else []
+            }
+        else:
+            assert args["inbox_ids"] == [1]
+            already = not self.pending
+            self.pending = False
+            if self.lose_ack:
+                self.lose_ack = False
+                raise httpx.ReadError("ACK committed before the response was lost")
+            result = {"acked": int(not already), "already_acked": already}
+        return httpx.Response(200, json={"result": {"structuredContent": result}})
+
+    async def send(self, text: str, key: str) -> None:
+        assert text == "input"
+        self.sent.append(key)
+        raise httpx.ReadError("App response lost")
+
+    async def witnessed(self, key: str) -> bool:
+        return key in self.accepted
+
+
+async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
+    tmp_path: Path,
+) -> None:
+    home = _ClientHome()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(home.wire)) as http:
+        mcp = McpStreamableClient(
+            mcp_url="https://meiva.example/mcp",
+            token_provider=lambda: _TEST_BEARER,
+            http_client=http,
+            agent_uuid="fixture-agent",
+            binding_id="a" * 32,
+            cascade_id="cascade",
+            client_pairing="test-pairing",
+        )
+        slot = tmp_path / "send-slot.json"
+        lock = tmp_path / "app.lock"
+        sender = AttachedSender(mcp, "scope", slot, lock, home.send, home.witnessed)
+        with pytest.raises(AdmissionUncertainError):
+            await sender.sweep()
+        assert home.pending and slot.exists()
+        (key,) = home.sent
+        home.accepted.add(key)
+        with pytest.raises(httpx.ReadError):
+            await sender.sweep()
+        assert not home.pending and slot.exists()
+        restarted = AttachedSender(mcp, "scope", slot, lock, home.send, home.witnessed)
+        await restarted.sweep()
+        assert home.sent == [key]
+        assert not slot.exists()
+        (ready,) = [event async for event in mcp.iter_sse_events("fixture-agent")]
+        assert ready.event == "keepalive"

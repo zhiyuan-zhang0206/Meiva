@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -37,11 +38,64 @@ from base.cluster.authority.peer_contract.placement_store import AgentAuthorityS
 from base.cluster.authority.peer_contract.trust import ClusterTrust, MembershipDocument
 from base.daemon.health import RouteHandler
 from base.db.sqlite.write import read_transaction, write_transaction
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 
 from .host_turn_types import HostScopeCheck
 
 _log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class ClientBinding:
+    binding_id: str
+    verifier: bytes
+    cascade_id: str
+    record_path: Path
+
+
+def read_client_binding(conn: Connection) -> ClientBinding | None:
+    # The target extension belongs only to homes with a selected client.
+    if (
+        conn.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='host_client_binding'"
+        ).fetchone()
+        is None
+    ):
+        return None
+    row = object_of(
+        conn.execute(
+            "SELECT binding_id, verifier, cascade_id, record_path FROM host_client_binding "
+            "WHERE singleton=1"
+        ).fetchone
+    )
+    match row:
+        case (str() as binding_id, bytes() as verifier, str() as cascade_id, str() as path):
+            return ClientBinding(binding_id, verifier, cascade_id, Path(path))
+        case _:
+            raise ValueError("Client home is missing its binding")
+
+
+class ClientOwnedError(PermissionError): ...
+
+
+def require_managed(conn: Connection) -> None:
+    if read_client_binding(conn) is not None:
+        raise ClientOwnedError("The current session is owned by the attached client")
+
+
+def validate_client_input(request: InboundRequest) -> None:
+    payload: object = (
+        {} if request.payload_json is None else object_of(json.loads, request.payload_json)
+    )
+    if (
+        request.kind not in {"chat", "message"}
+        or not request.content.strip()
+        or not is_object_dict(payload)
+        or payload.keys() - {"quote", "source"}
+    ):
+        raise ValueError("An attached Antigravity session accepts text chat only")
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,6 +313,10 @@ class HostLocalWrites:
         if inserted and self.hint_client is not None:
             self.hint_client(agent)
 
+    def client_binding(self, agent: UUID) -> ClientBinding | None:
+        with self.local_turn_transaction(agent, write=False) as (conn, _):
+            return read_client_binding(conn)
+
     def authority(self, conn: Connection, agent: UUID) -> AuthorityState:
         """The agent's authority read in `conn`, its agent.db, against the registry's host."""
         hosting = self.read_hosting((agent,)).get(agent)
@@ -341,6 +399,8 @@ class HostLocalWrites:
         decision = decide_inbound(receipt, request)
         if not isinstance(decision, Insert):
             return DeliveryResult(decision.receipt, inserted=False)
+        if read_client_binding(conn) is not None:
+            validate_client_input(request)
         return DeliveryResult(
             sqlite_store.insert_inbound(conn, request, digest=decision.digest),
             inserted=True,

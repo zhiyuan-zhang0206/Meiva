@@ -1,4 +1,4 @@
-exports = ["external_mcp_ops.py", "external_oauth.py"]
+exports = ["attached_inbox.py", "external_mcp_ops.py", "external_oauth.py"]
 
 [purity]
 "__init__.py" = "strict"

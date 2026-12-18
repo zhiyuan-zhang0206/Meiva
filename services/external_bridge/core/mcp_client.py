@@ -8,6 +8,7 @@ import httpx
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from services.agent_runner.external_mcp.client_inbox import PAIRING_HEADER
 
 
 class McpRpcError(RuntimeError):
@@ -75,18 +76,28 @@ def _parse_sse_frame(lines: Sequence[str]) -> McpSseEvent | None:
     return _parse_sse_data(data_parts, event_id, event_name)
 
 
-async def _read_sse_events(resp: httpx.Response) -> AsyncGenerator[McpSseEvent]:
+async def _read_sse_events(resp: httpx.Response, *, paired: bool) -> AsyncGenerator[McpSseEvent]:
     frame: list[str] = []
     async for line in resp.aiter_lines():
         if line == "":
             if frame:
                 parsed = _parse_sse_frame(frame)
+                if (
+                    parsed is None
+                    and paired
+                    and frame
+                    in (
+                        [": keepalive"],
+                        [": subscribed"],
+                    )
+                ):
+                    parsed = McpSseEvent(id=None, event="keepalive", data={})
                 frame.clear()
                 if parsed is not None:
                     yield parsed
         else:
             frame.append(line)
-    if frame:
+    if frame and not paired:
         parsed = _parse_sse_frame(frame)
         if parsed is not None:
             yield parsed
@@ -101,6 +112,16 @@ class McpStreamableClient:
     next_rpc_id: Callable[[], int] = field(default_factory=_default_id_counter)
     session_id: str | None = None
     agent_uuid: str | None = None
+    binding_id: str | None = None
+    cascade_id: str | None = None
+    client_pairing: str | None = field(default=None, repr=False)
+
+    def _binding_args(self) -> dict[str, object]:
+        if self.binding_id is None:
+            return {}
+        if not self.cascade_id or not self.client_pairing:
+            raise McpRpcError("Client inbox requires a Cascade and pairing")
+        return {"binding_id": self.binding_id, "cascade_id": self.cascade_id}
 
     def _headers(self, *, accept: str = "application/json") -> dict[str, str]:
         token = self.token_provider().strip()
@@ -115,6 +136,8 @@ class McpStreamableClient:
             headers["Mcp-Session-Id"] = self.session_id
         if self.agent_uuid and self.agent_uuid.strip():
             headers["X-Meiva-Agent-UUID"] = self.agent_uuid.strip()
+        if self.client_pairing:
+            headers[PAIRING_HEADER] = self.client_pairing
         return headers
 
     async def rpc(
@@ -209,6 +232,7 @@ class McpStreamableClient:
                 "unread_only": unread_only,
                 "after_id": after_id,
                 "limit": limit,
+                **self._binding_args(),
             },
         )
         return _as_list(res.get("messages", []), "get_inbox.messages")
@@ -217,6 +241,18 @@ class McpStreamableClient:
         res = await self._call_as_self("ack_inbox", {"inbox_ids": list(inbox_ids)})
         acked = res.get("acked", 0)
         return acked if isinstance(acked, int) and not isinstance(acked, bool) else 0
+
+    async def ack_client_inbox(self, inbox_id: int) -> None:
+        binding = self._binding_args()
+        if not binding:
+            raise McpRpcError("Client inbox ACK requires a binding")
+        result = await self._call_as_self("ack_inbox", {"inbox_ids": [inbox_id], **binding})
+        acked = result.get("acked")
+        if type(acked) is int and (
+            acked == 1 or (acked == 0 and result.get("already_acked") is True)
+        ):
+            return
+        raise McpRpcError("The home did not confirm ACK for this client inbox item")
 
     async def display_to_user(
         self,
@@ -300,6 +336,8 @@ class McpStreamableClient:
         if last_event_id > 0:
             headers["Last-Event-ID"] = str(last_event_id)
         params: dict[str, str] = {"agent_uuid": agent_uuid}
+        if self.binding_id is not None:
+            params["binding_id"] = self.binding_id
         if once:
             params["once"] = "1"
         async with self.http_client.stream(
@@ -307,12 +345,12 @@ class McpStreamableClient:
             self.mcp_url,
             params=params,
             headers=headers,
-            timeout=None,
+            timeout=None if self.binding_id is None else 35.0,
         ) as resp:
             if resp.status_code >= 400:
                 body = await resp.aread()
                 raise McpRpcError(
                     f"MCP SSE stream HTTP {resp.status_code}: {body.decode('utf-8', errors='replace')}"
                 )
-            async for event in _read_sse_events(resp):
+            async for event in _read_sse_events(resp, paired=self.binding_id is not None):
                 yield event

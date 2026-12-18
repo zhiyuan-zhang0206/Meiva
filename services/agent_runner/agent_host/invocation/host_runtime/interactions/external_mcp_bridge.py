@@ -33,6 +33,7 @@ from services.agent_runner.external_mcp import (
     McpService,
     create_external_mcp_router,
 )
+from services.agent_runner.external_mcp.client_inbox import ClientInbox
 
 from ..birth import ManagedBirthService
 from ..capabilities.memory import SemanticMemory
@@ -739,9 +740,11 @@ def build_external_mcp_router(
     memory_root: Path | None = None,
     memory_search_uri: str | None = None,
     memory_semantic: SemanticMemory | None = None,
+    hub: EventHub | None = None,
+    client_inbox: ClientInbox | None = None,
 ) -> tuple[HostExternalMcpBridge, APIRouter]:
     host_db_path = ensure_host_db(state_dir, darwin=darwin)
-    hub = EventHub(
+    hub = hub or EventHub(
         clock=clock, allow_fake_ip_webhooks=allow_fake_ip_webhooks, mint_secret=mint_secret
     )
     bridge = HostExternalMcpBridge(
@@ -778,5 +781,7 @@ def build_external_mcp_router(
     )
     auth = McpAuthService(cfg, bridge)
     hub.on_gone = bridge.delete_subscription
-    mcp_service = McpService(bridge, hub=hub, allow_fake_ip_webhooks=allow_fake_ip_webhooks)
+    mcp_service = McpService(
+        bridge, hub=hub, allow_fake_ip_webhooks=allow_fake_ip_webhooks, client_inbox=client_inbox
+    )
     return bridge, create_external_mcp_router(auth, mcp_service, hub)

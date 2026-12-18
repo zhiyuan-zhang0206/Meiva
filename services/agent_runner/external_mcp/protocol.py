@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Final, Protocol
 
@@ -19,6 +19,7 @@ from ._validation import (
     validate_set_steps,
     validate_work_steps,
 )
+from .client_inbox import ClientInbox, ClientScope
 from .webhooks import CallbackEndpointError, EventHub, safe_url_host, validate_webhook_url
 
 _log = logging.getLogger(__name__)
@@ -198,6 +199,7 @@ def _rpc_ok(rpc_id: object, result: object) -> dict[str, object]:
 class _CallerContext:
     principal: str | None = None
     caller_header: str | None = None
+    client_pairing: str | None = field(default=None, repr=False)
 
 
 @dataclass(slots=True)
@@ -207,6 +209,8 @@ class McpService:
     allow_loopback_webhooks: bool = False
     allow_fake_ip_webhooks: bool = False
     resolve_host: Callable[[str], Sequence[str]] | None = None
+
+    client_inbox: ClientInbox | None = None
 
     async def _require_caller_uuid(self, args: Mapping[str, object], ctx: _CallerContext) -> str:
         caller = args.get("caller")
@@ -226,10 +230,12 @@ class McpService:
         *,
         principal: str | None = None,
         caller_header: str | None = None,
+        client_pairing: str | None = None,
     ) -> dict[str, object] | None:
         ctx = _CallerContext(
             principal=principal,
             caller_header=caller_header,
+            client_pairing=client_pairing,
         )
         method = payload.get("method")
         rpc_id = payload.get("id")
@@ -302,6 +308,32 @@ class McpService:
                 "isError": False,
             },
         )
+
+    async def _dispatch_client_inbox(
+        self, name: str, args: Mapping[str, object], caller: str, ctx: _CallerContext
+    ) -> dict[str, object] | None:
+        inbox = self.client_inbox
+        if "binding_id" not in args and ctx.client_pairing is None:
+            if inbox is not None and await inbox.selected(caller):
+                raise PermissionError("The client inbox requires its current binding")
+            return None
+        if inbox is None or ctx.principal is None or not ctx.client_pairing:
+            raise PermissionError("The client inbox requires an authenticated pairing")
+        scope = ClientScope(caller, McpArgs.req_str(args, "binding_id"), ctx.client_pairing)
+        cascade = McpArgs.req_str(args, "cascade_id")
+        if name == "get_inbox":
+            after, limit = McpArgs.opt_int(args, "after_id"), McpArgs.opt_int(args, "limit")
+            items = await inbox.pull(
+                scope,
+                cascade,
+                after_id=0 if after is None else after,
+                limit=50 if limit is None else limit,
+            )
+            return {"agent_uuid": caller, "messages": items}
+        ids = args.get("inbox_ids")
+        if not is_object_list(ids) or len(ids) != 1 or type(ids[0]) is not int:
+            raise ValueError("Client inbox ACK requires exactly one integer inbox ID")
+        return {"agent_uuid": caller, **await inbox.ack(scope, cascade, ids[0])}
 
     async def _dispatch_self_inbox(
         self, name: str, args: Mapping[str, object], caller_uuid: str
@@ -523,6 +555,10 @@ class McpService:
             return await self.backend.register_agent(McpArgs.req_str(args, "label"))
         if name in _SELF_SCOPED_TOOLS:
             caller_uuid = await self._require_caller_uuid(args, ctx)
+            if name in {"get_inbox", "ack_inbox"}:
+                result = await self._dispatch_client_inbox(name, args, caller_uuid, ctx)
+                if result is not None:
+                    return result
             if not await self.backend.has_mcp_inbox(caller_uuid):
                 raise ValueError("This caller's own tools are available through its own runtime.")
             self_args = {key: value for key, value in args.items() if key != "caller"}
