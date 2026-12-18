@@ -58,9 +58,9 @@ host opens `host.db` or `agent.db`.
 
 - **One per machine.** It is the only spawner of `execute_code` children and schedule runners.
   The host's local spawn path and its schedule spawner are deleted. Exactly one path remains.
-- **Shape.** The recommended shape is a direct child of the host, connected by an inherited
-  socketpair. **This is awaiting the user's confirmation, and E1, E2 and S1 are blocked on it.**
-  The alternative is a launchd or systemd service of its own.
+- **Shape.** The Execution Host is a sidecar process that the host spawns and supervises, connected
+  to it by an inherited socketpair. It is not a launchd or systemd service of its own. The user
+  confirmed this shape on 2026-12-18.
   - With the child shape, units cannot reach the control channel, because there is no
     filesystem socket.
   - The release and the TCC identity are always the host's.
@@ -200,8 +200,7 @@ rewrites nothing.
   - **G1 → G2 → G3:** placement releases R1 → R2 → R3. Each waits until the previous one is
     live on all four hosts.
   - **E1:** the Execution Host, which deletes the local spawn path. **E2:** macOS budgets and the
-    guard. **S1:** schedules run through the Execution Host. All three wait for the shape
-    confirmation.
+    guard. **S1:** schedules run through the Execution Host.
   - **N1:** `meiva_harness` and the checkpoint move.
   - **T0:** the Antigravity relocation probe.
   - **T1:** transfer, after G1 and N1.
