@@ -1,6 +1,4 @@
-"""Which fleet host runs which memory sidecar, and the arguments each one gets.
-
-The fleet config's optional top-level `services` object is the single place that decides it:
+"""The fleet config's optional top-level `services` object: which host runs which memory sidecar.
 
     "services": {
       "memory": {
@@ -9,8 +7,8 @@ The fleet config's optional top-level `services` object is the single place that
       }
     }
 
-Without `services` nothing new is managed. Everything here is pure: it parses and derives, it
-never touches a machine.
+It is parsed and validated so a fleet config that carries it still loads; no deploy step acts on
+it. Everything here is pure: it parses, it never touches a host.
 """
 
 from __future__ import annotations
@@ -18,21 +16,16 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Final
 
 from base.host.boundary.json_values import is_object_dict
-from services.derived.embeddinggemma.config import ServerConfig, server_args
+from services.derived.embeddinggemma.config import ServerConfig
 from services.derived.embeddinggemma.contract import (
     DEFAULT_MODEL,
     DEFAULT_PORT,
-    EMBEDDINGS_PATH,
     parse_device,
     require_artifact_sha256,
 )
-from services.derived.memory_search.cli import DEFAULT_PORT as SEARCH_PORT
 
-MEMORY_KINDS: Final[tuple[str, ...]] = ("memory-search", "memory-indexer", "embeddinggemma")
 _ADDRESS = re.compile(r"[A-Za-z0-9._-]+")
 
 
@@ -55,11 +48,6 @@ class MemoryPlacement:
 @dataclass(frozen=True, slots=True)
 class FleetServices:
     memory: MemoryPlacement | None = None
-
-    @property
-    def enabled(self) -> bool:
-        """False when the fleet config has no `services` block: nothing here then takes effect."""
-        return self.memory is not None
 
 
 def _text(raw: Mapping[str, object], key: str, where: str) -> str:
@@ -152,41 +140,3 @@ def parse_services(raw: object, hosts: Collection[str]) -> FleetServices:
         _text(memory_raw, "memory_dir", where) if "memory_dir" in memory_raw else None,
     )
     return FleetServices(memory)
-
-
-def wanted_kinds(services: FleetServices, host: str) -> tuple[str, ...]:
-    """The managed sidecar kinds `host` should run, beyond the ones it already has."""
-    kinds: list[str] = []
-    memory = services.memory
-    if memory is not None:
-        if memory.search_host == host:
-            kinds.append("memory-search")
-        if memory.indexer_host == host:
-            kinds.append("memory-indexer")
-        if memory.embeddinggemma.host == host:
-            kinds.append("embeddinggemma")
-    return tuple(kinds)
-
-
-def memory_args(kind: str, home: Path, memory: MemoryPlacement) -> list[str]:
-    """The explicit launch arguments of one memory sidecar (no ConfigBoot on the other side)."""
-    gemma = memory.embeddinggemma
-    if kind == "embeddinggemma":
-        return server_args(gemma.server)
-    if kind == "memory-search":
-        return [
-            "--home", str(home), "--port", str(SEARCH_PORT),
-            "--embedding-backend", "embeddinggemma",
-            "--embedding-revision", gemma.server.revision,
-        ]  # fmt: skip
-    if kind == "memory-indexer":
-        notes = [] if memory.memory_dir is None else ["--memory-dir", memory.memory_dir]
-        return [*notes,
-            "--home", str(home),
-            "--search-uri", f"http://{memory.search_address}:{SEARCH_PORT}",
-            "--embedding-backend", "embeddinggemma",
-            "--embedding-url", f"http://{gemma.address}:{gemma.server.port}{EMBEDDINGS_PATH}",
-            "--embedding-model", gemma.server.model,
-            "--embedding-revision", gemma.server.revision,
-        ]  # fmt: skip
-    raise ValueError(f"{kind} is not a memory sidecar")

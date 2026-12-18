@@ -274,7 +274,7 @@ class PeerConfig(StrictJSON):
         if isinstance(fields, dict) and "cluster_token_file" not in fields:
             raise ValueError(
                 "peer.cluster_token_file is required: every peer Node authenticates with the "
-                "cluster token, which scripts.host_ops.host_deploy.cutover_bootstrap provisions"
+                "cluster token, the same file on every fleet host"
             )
         return data
 

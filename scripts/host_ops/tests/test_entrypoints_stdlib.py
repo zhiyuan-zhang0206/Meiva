@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -119,88 +118,3 @@ def test_node_entry_module_and_web_entry_current_tree(tmp_path: Path) -> None:
     assert web_root == web.resolve() and build_id == "abc"
     with pytest.raises(FileNotFoundError):
         _ = node_entry.resolve_entry_target(home, module="services.missing.daemon")
-
-
-def _unit_home(tmp_path: Path, units: list[dict[str, object]], *, fmt: int = 1) -> Path:
-    home = tmp_path / "home"
-    release = home / "releases" / "r1"
-    rendered = release / ".meiva-units.d" / "d1"
-    rendered.mkdir(parents=True)
-    _ = (rendered / "units.json").write_text(json.dumps({"format": fmt, "units": units}))
-    (release / ".meiva-units").symlink_to(rendered)
-    (home / "current").symlink_to(release)
-    return home
-
-
-def _spec(unit: str, instance: str | None = None, **fields: object) -> dict[str, object]:
-    return {
-        "unit": unit,
-        "instance": instance,
-        "argv": ["/bin/echo", "probe", "{release}", "{units}/f.yml"],
-        "env": {"PYTHONPATH": "{release}", "X": "1"},
-        "cwd": "{release}",
-        **fields,
-    }
-
-
-def test_node_entry_unit_resolves_placeholders_from_one_release(tmp_path: Path) -> None:
-    home = _unit_home(tmp_path, [_spec("host"), _spec("bridge", "agy.18", cwd="/")])
-    release = (home / "releases" / "r1").resolve()
-    argv, env, cwd = node_entry.resolve_unit(home, "host", None)
-    assert argv[2:] == [str(release), f"{release}/.meiva-units.d/d1/f.yml"]
-    assert env == {"PYTHONPATH": str(release), "X": "1"} and cwd == release
-    assert node_entry.resolve_unit(home, "bridge", "agy.18")[2] == Path("/")
-
-
-@pytest.mark.parametrize(
-    ("unit", "instance", "error"),
-    [("web", None, LookupError), ("bridge", None, LookupError), ("host", "x", LookupError)],
-)
-def test_node_entry_unit_fails_fast_on_a_missing_unit(
-    tmp_path: Path, unit: str, instance: str | None, error: type[Exception]
-) -> None:
-    home = _unit_home(tmp_path, [_spec("host"), _spec("bridge", "agy.18")])
-    with pytest.raises(error):
-        _ = node_entry.resolve_unit(home, unit, instance)
-
-
-@pytest.mark.parametrize(
-    "spec",
-    [
-        _spec("host", argv=["echo", "probe"]),
-        _spec("host", argv=[]),
-        _spec("host", env={"X": 1}),
-        _spec("host", cwd=None),
-    ],
-)
-def test_node_entry_unit_refuses_a_malformed_spec(tmp_path: Path, spec: dict[str, object]) -> None:
-    with pytest.raises(ValueError, match="unit"):
-        _ = node_entry.resolve_unit(_unit_home(tmp_path, [spec]), "host", None)
-
-
-def test_node_entry_unit_refuses_another_format_or_no_units(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="format"):
-        _ = node_entry.resolve_unit(_unit_home(tmp_path, [_spec("host")], fmt=2), "host", None)
-    bare = tmp_path / "bare"
-    (bare / "releases" / "r1").mkdir(parents=True)
-    (bare / "current").symlink_to(bare / "releases" / "r1")
-    with pytest.raises(FileNotFoundError):
-        _ = node_entry.resolve_unit(bare, "host", None)
-
-
-def test_node_entry_unit_execs_isolated(tmp_path: Path) -> None:
-    probe = tmp_path / "probe.sh"
-    _ = probe.write_text('pwd -P; printf "%s\\n%s\\n" "$X" "$1"\n')
-    spec = _spec("host", argv=["/bin/sh", str(probe), "{release}"])
-    home = _unit_home(tmp_path, [spec])
-    done = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", str(_NODE_ENTRY), "--unit", "host", "--home", str(home)],
-        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
-    release = str((home / "releases" / "r1").resolve())
-    assert done.stdout.splitlines() == [release, "1", release]
