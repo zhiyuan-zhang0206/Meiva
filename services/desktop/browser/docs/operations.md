@@ -188,22 +188,19 @@ Each client socket serializes requests. A request may reconnect when
 connection setup fails, when its writer was closed before the first write,
 or when the daemon explicitly rejects it before forwarding. A failure
 after write starts leaves the outcome unknown and surfaces to the caller.
-The authenticated runner RPC and the Chrome stdio wrapper use this framing.
-The target obtains its caller ID by redeeming a 30-second single-use proof
-against the source agent-host. The trusted launcher gives native execution
-children a dedicated caller credential and registers external harness handles
-while their session is active. The shared runner bearer authenticates the
-transport. The browser RPC and proof redemption have separate bounded
-admission, acquired before request body buffering.
+The Chrome stdio wrapper and the SSH route use this framing.
 
-The MCP daemon discovers peer endpoints from the gateway's registered runner
-endpoints using the launcher-provided machine API token. The directory read
-excludes administratively paused and intentionally stopped runners and
-does not probe any machine. The browser executor
-exports telemetry through its configured OTLP exporter.
+No desktop sidecar presents a credential to the host. The browser daemon keeps no
+console session in the managed Chrome (the gateway-session cookie injector read a
+gateway URL and cluster secret that no host unit carries, against a login the host
+does not serve, and was deleted), and remote Chrome resolves only `ssh://<alias>`
+targets from `remote_hosts.toml`: `meiva://<machine>` is refused, as computer-use
+refuses it, because no host serves the old gateway's runner directory or
+`/browser/rpc`. A desktop surface that needs the host calls its local listener with
+the host-local token that `host.json` names as `local_token_file`.
 
 Remote uploads stay staged while Chrome can still read the selected file.
-The runner gives an upload a ten-minute retention window and retains up to
+The target gives an upload a ten-minute retention window and retains up to
 32 outstanding uploads to cap disk consumption at 256 MiB. Each RPC
 carries up to 8 MiB of file bytes. This limit bounds base64 transfer and the
 authenticated request body. The target browser executor manages upload

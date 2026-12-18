@@ -103,9 +103,7 @@ invariant.
 - [CLI](../../../../cli/docs/cli.md) — the `meiva` operator commands
 
 Gateway access is a value, `GatewayAccess(gateway_url, cluster_secret, remote_plane, machine_token,
-launcher_profile, gateway_home)`, built by a root from its configuration and its launch facts
-(`base/cluster/machine/boot.py`: `gateway_access_from_environment(env, home=...)` from a booted
-environment).
+launcher_profile, gateway_home)`, built by a root from its configuration and its launch facts.
 `gateway_api_base(gateway_url)`, `gateway_bearer(access)` (in the strict `gateway_access.py`: a pure
 function of the value, token first), `gateway_auth_headers(access)` and
 `accepted_digests(access, *, home, unit, generation)` read neither settings nor the environment: the

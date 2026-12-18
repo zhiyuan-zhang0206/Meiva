@@ -20,8 +20,8 @@ then builds the domain values it needs with `<Domain>Settings.from_environment(e
 (`ServiceSettings`, `SandboxSettings`, `GeneralSettings`, ...) and hands components the values.
 The desktop daemons and wrappers (`services/desktop`) start this way, and a CLI command reads
 the invocation's `CommandRuntime.environment()`, which boots the home at its first ask. Shared values have
-environment forms: `ConfiguredMachineIdentity(general)` and
-`gateway_access_from_environment(env, home=home)`; the clock is `system_clock(env)` (`base.clock.system_zone`).
+environment forms: `ConfiguredMachineIdentity(general)`; the clock is `system_clock(env)`
+(`base.clock.system_zone`).
 
 ## Shape of a component config
 

@@ -20,14 +20,8 @@ agent's shared MCP daemon (services.entrypoints.mcp_daemon)
 
 ## Remote Targets
 
-`host="meiva://<machine>"` routes through the registered runner's authenticated
-`/browser/rpc` endpoint, which forwards to its private browser-mcp Unix socket.
-The source agent-host issues a single-use credential for the agent, target, and
-Chrome tool-call purpose. The target redeems it through the registered source
-runner and derives the calling agent from the verified response. The target
-daemon validates that identity's Tab ownership, including explicit `pageId`
-arguments. The local Chrome service and its Tab registry remain the
-owners of the existing page selection and TTL.
+`host="meiva://<machine>"` is refused: register the machine in
+`$MEIVA_HOME/remote_hosts.toml` and use `ssh://<alias>`.
 
 `host="ssh://<alias>"` uses a configured SSH target in `$MEIVA_HOME/remote_hosts.toml`:
 
