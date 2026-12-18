@@ -328,7 +328,7 @@ def test_pre_commit_and_workflows_wire_domain_owner_gate() -> None:
             local_hooks.extend(_as_dict(h) for h in _as_list(mapping["hooks"]))
     hook = next(h for h in local_hooks if h.get("id") == "lint-no-domain-owner")
     assert hook["entry"] == ".venv/bin/python scripts/content_lint/lint_no_domain_owner.py --only"
-    assert hook["stages"] == ["manual"]
+    assert hook["stages"] == ["pre-push", "manual"]
 
     ci = _load_yaml_dict(root / ".github/workflows/ci.yml")
     jobs = _as_dict(ci["jobs"])

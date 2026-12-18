@@ -34,7 +34,6 @@ def _guard_env(repo: Path, **overrides: str) -> dict[str, str]:
     return {
         **_clean_git_env(),
         "MEIVA_PREPUSH_LOCK_DIR": str(repo.parent / "locks"),
-        "MEIVA_PREPUSH_MAX_LOAD_PER_CORE": "1000000",
         "MEIVA_PREPUSH_LOCK_WAIT_SECONDS": "2",
         **overrides,
     }
@@ -123,7 +122,7 @@ def test_pyright_hook_scoped_to_branch_diff() -> None:
     config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text())
     hooks = {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
     pyright = hooks["pyright"]
-    assert pyright["stages"] == ["manual"]
+    assert pyright["stages"] == ["pre-push", "manual"]
     assert pyright["verbose"] is True
     assert pyright["always_run"] is True
     assert pyright["pass_filenames"] is False
@@ -265,7 +264,6 @@ def test_pyright_files_scopes_to_changed_existing_python_files(tmp_path: Path) -
     env = {
         **os.environ,
         "MEIVA_PREPUSH_LOCK_DIR": str(tmp_path / "locks"),
-        "MEIVA_PREPUSH_MAX_LOAD_PER_CORE": "1000000",
         "MEIVA_PREPUSH_LOCK_WAIT_SECONDS": "2",
     }
     result = subprocess.run(
@@ -421,29 +419,6 @@ def test_concurrent_guards_serialize_never_run_in_parallel(checkout: Path, tmp_p
         # skip is correct too (never a silent pass, never a parallel run).
         assert second.returncode == 0
         assert "PRE-PUSH SKIPPED [pyright]: lock wait timed out" in err_b
-
-
-def test_load_skip(checkout: Path) -> None:
-    # Fix the measured load in the probe, then force its threshold via env.
-    probe_dir = checkout / "probe"
-    probe_dir.mkdir()
-    probe = probe_dir / "python3"
-    probe.write_text(
-        f"#!{sys.executable}\nimport os, sys\n"
-        "os.getloadavg = lambda: (100.0, 0.0, 0.0)\nsys.argv = sys.argv[1:]\nexec(sys.stdin.read())\n"
-    )
-    probe.chmod(0o755)
-    result = run_guard(
-        checkout,
-        env_overrides={
-            "PATH": str(probe_dir) + os.pathsep + os.environ["PATH"],
-            "MEIVA_PREPUSH_MAX_LOAD_PER_CORE": "0",
-        },
-    )
-    assert result.returncode == 0
-    assert "PRE-PUSH SKIPPED [pyright]" in result.stderr
-    assert "load/core" in result.stderr and "threshold 0" in result.stderr
-    assert "executed" not in result.stdout
 
 
 def test_lock_wait_proceeds(checkout: Path, tmp_path: Path) -> None:

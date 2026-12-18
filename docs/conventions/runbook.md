@@ -472,121 +472,47 @@ installations pass. It prints the repair commands and passes: v1 is warn-only so
 hook rollout does not block commits; CI independently enforces the checks.
 Review any `core.hooksPath` override before removing it and installing.
 
-A commit hook's cost follows the change, not the repository. The per-file
-Python and content lints take the changed files (`--only FILE...`; the contract,
-and what widens the run to a full scan, is the
-[changed-files mode](../../scripts/lint/docs/changed-files-mode.md)). The
-code-generation freshness hooks, whose check needs the whole project, run only
-when one of the inputs in their `files:` filter changed. ESLint lints the changed
-frontend files (`scripts/hooks/precommit-eslint.sh`) and the whole project when the
-lint setup itself changed. A hook that scans the whole repository on every
-commit regardless of the diff is a design error, not a price of the check; CI's
-`pre-commit run --all-files` is the full scan of every hook and the merge gate.
-Pre-push refreshes `origin/main` once for the branch-check group in
-`scripts/hooks/prepush-base.sh`. The checks share the merge base and evaluate
-the contribution `merge-base(origin/main, HEAD)..HEAD`. A failed refresh uses
-the local tracking ref with a warning. A missing ref or merge base leaves the
-scope unknown and the affected checks report their existing errors or
-conservative fallbacks. Frontend hooks always enter the selector, so deletions
-and renames cannot disappear behind pre-commit's file filter. Upstream-only UI
-changes inherited by rebase invoke no frontend tool.
+Local hooks are split by cost, and the split is the whole budget mechanism:
+the commit stage should take at most about 5 seconds and the pre-push stage at
+most about a minute on a typical change. Nothing enforces those numbers in code
+(no timeout, no load probe, no skip); if a stage grows past them, a change moves
+or speeds up the slow hook.
 
-Preflight and pre-push share a successful full Meizel report when the checkout
-is clean and the tree and toolchain match. Scoped preflight checks still leave
-the full graph for push to verify. Push reuse also requires the actual pushed
-commit to be the checkout's HEAD.
+- **Commit stage** (`git commit`): the cheap per-file hooks only — the
+  production-checkout refusal, ruff, ruff format, the whitespace/YAML/TOML/merge
+  marker/large-file hygiene hooks and gitleaks.
+- **Pre-push stage** (`git push`): the hooks scoped to the files the push
+  changes. pre-commit hands each hook the push's changed files; the per-file
+  Python and content lints take them (`--only FILE...`; the contract, and what
+  widens a run to a full scan, is the
+  [changed-files mode](../../scripts/lint/docs/changed-files-mode.md)), the
+  code-generation freshness hooks run only when an input in their `files:`
+  filter changed, `meizel-check-changed` judges the changed paths, ESLint lints
+  the changed frontend files (`scripts/hooks/precommit-eslint.sh`), and pyright
+  checks the branch's surviving changed `.py` paths
+  (`scripts/hooks/prepush-pyright-files.sh`).
+- **CI only** (the `manual` stage, which CI's structure job runs with
+  `--hook-stage manual`): the whole-tree checks — full `meizel check`
+  (`meizel-check-full`), `frontend-tsc`, `frontend-eslint-full`,
+  `frontend-vitest`, `lint-tests-location-full`, the committed merge-marker scan,
+  the hooks-install check, `lint-prepush-branch-diff` and the
+  `prepush-branch-checks` dispatcher. CI also runs full basedpyright, ESLint,
+  `tsc` and Vitest directly.
 
-`frontend-tsc` retains project typecheck and route generation for owned frontend
-changes. `frontend-eslint-full` keeps its ID for CI compatibility but now checks
-only surviving branch code paths through the existing warning gate. CI checks
-whole-project lint effects. `frontend-vitest` runs changed tests and dependency-
-related runtime source paths, plus known filesystem consumers (source-policy scan,
-CSS/layout, messages, package binding, backend login HTML, event fixtures, plugin
-vocabularies and app-UI locales). This is useful affected verification, not a
-claim that an import graph proves dynamic or filesystem closure. Deleted inputs
-and global configuration report the remaining CI-only verification explicitly;
-no full-suite fallback runs locally. Empty related collection fails, including
-Vitest's otherwise passing default for `related`. Diagnose a missing consumer
-and run explicit affected tests; do not turn on `passWithNoTests` to certify
-an empty collection.
-
-Pyright checks the branch's surviving changed `.py` paths only
-(`scripts/hooks/prepush-pyright-files.sh`); full-repository pyright and test suites
-remain CI-only. Tool availability/load/lock skips still report missing evidence
-through the existing guard; they are not proof that a check ran.
-Other local hooks default to pre-commit; upstream hooks may also declare
-pre-push hygiene checks. Run either stage explicitly with the worktree's own
-environment:
+Run either stage explicitly with the worktree's own environment:
 
 ```bash
-.venv/bin/pre-commit run --all-files
-.venv/bin/pre-commit run --all-files --hook-stage pre-push
+.venv/bin/pre-commit run --files <changed files>
+.venv/bin/pre-commit run --hook-stage pre-push --from-ref origin/main --to-ref HEAD
 ```
 
-The [testing guide](testing.md) describes explicit local test paths. The
-[historical Vitest placement decision](../decisions/engineering/tooling/2026-09-24-vitest-prepush-selection.md)
-retains its measurements and selection limitations; its full-local-suite policy
-is superseded by the current scoped-local rule.
-
-Three more pre-push-only hooks close gaps: two that `git rebase` / `cherry-pick` /
-`merge` leave open (they never invoke the pre-commit hook for the commits they
-create), and one that a per-file verdict cannot see:
-
-- `lint-prepush-branch-diff` re-runs the whole pre-commit stage, filters and
-  all, over `git merge-base origin/main HEAD`..`HEAD` instead of whatever two
-  endpoints pre-commit's own push-time selection would use — so a
-  conflict-resolution or cherry-picked commit gets checked before it can
-  reach `git push` unchecked. The commit-stage hooks judge only the files they
-  are handed, so this costs about what one commit over the same files costs;
-  that is why it takes no load threshold and no lock (a load-dependent skip
-  would leave rebased commits unchecked at random). Missing scope is an error;
-  missing `.venv/bin/pre-commit` still reports unverified local execution.
-- `meizel-check-full` runs the whole `python -m meizel check` when the branch touches any `.py` or
-  `meizel.toml` path, deleted ones included (`scripts/hooks/prepush-meizel.sh`). Other `.sh`, `.toml`,
-  `.yaml` and `.yml` changes run `check --changed` with the actual branch paths, including deleted
-  paths and both sides of renames. This keeps global role-list freshness and copy checks without
-  scanning the whole Python fact graph for metadata-only changes. The commit-time
-  `meizel-check-changed` judges staged facts, every manifest and global role lists. A full push
-  also finds the effect of a manifest edit on unchanged facts and stale graph declarations;
-  CI runs the whole check too. An unknown contribution range fails before either mode runs.
-- `lint-tests-location-full` runs the tests-location check over every tracked
-  top-level test at every push, unwrapped (paths only, under 0.1 s, so there is nothing
-  to skip). A deleted or renamed test is never passed to the commit-time
-  `lint-tests-location`, so its stale registry entry is found here; CI's structure job
-  checks everything too.
-
-`scripts/hooks/prepush-guard.sh` holds a separate lock for each of `pyright`,
-`tsc`, `eslint` (the whole-project run), and `vitest` across all worktrees on the host.
-The lock is `fcntl.flock(2)` on the fd bash opens via `exec 9<lock_file`, run
-from a fresh `python3 -c` subprocess per attempt — not the `flock(1)` binary,
-which stock macOS does not ship — bound to the *open file description* fd 9
-refers to, so it stays held after that python3 process exits, until the
-guarded command (exec'd in the same shell process, inheriting fd 9) itself
-finishes. A wait-with-timeout is `LOCK_NB` polled in a loop, since `fcntl` has
-no built-in timed blocking wait. Locks live in `/tmp/meiva-prepush-locks`,
-independent of clone, user, and `TMPDIR`; never delete live lock files.
-`MEIVA_PREPUSH_LOCK_DIR` may override this for tests or a host policy, but every
-checkout on that host must use the same local directory. Missing
-tools/dependencies, unavailable load probes, excessive load, or a lock
-timeout print **WARNING: PRE-PUSH SKIPPED** with the tool and reason, then
-exit 0. Hook verbosity makes these successful skips visible. Install frontend
-dependencies with `(cd ui/web && pnpm install --frozen-lockfile)`; Python dependencies use
-`env -u VIRTUAL_ENV uv sync` after the worktree venv preflight above.
-
-`MEIVA_PREPUSH_LOCK_WAIT_SECONDS` bounds how long a contended push waits for a
-tool's lock before it skips; waiting prints the tool name.
-`MEIVA_PREPUSH_MAX_LOAD_PER_CORE` is the one-minute load average per logical CPU
-above which a heavy tool skips rather than add work to a sustained CPU queue;
-load is checked before and after acquiring the lock. Both exist for the heavy
-tools only: a hook light enough to run every time takes neither (the nested
-branch-diff run), because a skip that depends on host load makes a check present
-on some pushes and absent on others. The tool's actual failure status propagates
-unchanged; a local skip is never
-evidence that the check ran. CI bypasses the wrapper: `backend-static` runs
-`uv run pyright` (full repository — CI is where the complete strict pass
-lives); `frontend` runs `pnpm exec next typegen`, `pnpm exec tsc --noEmit`, `pnpm run lint`
-and `pnpm exec vitest run --config tests/vitest.config.mts --coverage`. These independent runners retain
-enforcement; the structural CI job already skips the four duplicate hooks.
+`scripts/hooks/prepush-guard.sh` holds a separate lock for each heavy tool
+(`pyright`, `tsc`, `eslint`, `vitest`) across all worktrees on the host, in
+`/tmp/meiva-prepush-locks` (`MEIVA_PREPUSH_LOCK_DIR` overrides it; every checkout
+on a host must use the same directory). `MEIVA_PREPUSH_LOCK_WAIT_SECONDS` bounds
+how long a contended run waits for a lock. A missing tool or a lock it cannot
+take prints **WARNING: PRE-PUSH SKIPPED** with the reason and exits 0; a local
+skip is never evidence that the check ran, and CI re-runs every check.
 
 ## CI (Continuous Integration)
 
