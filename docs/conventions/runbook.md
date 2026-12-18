@@ -224,6 +224,28 @@ Hosts are deployed by the agent-host deployer in `scripts/host_ops/host_deploy/`
 `host rollback` on one host, `fleet` across the hosts named in the fleet deploy config. Merging a PR
 does not deploy it.
 
+`python -m scripts.host_ops.host_deploy fleet --ref <sha>` (config `~/.meiva/fleet-deploy.json`,
+whose `controller_home` names the controller's own host home) deploys every configured host through
+its peer API, the controller's own host included: the controller reaches itself at its own
+`peer.host:peer.port`, and its host copies the bundle from its own `deploy-artifacts` instead of
+fetching it. No host is reached over ssh. The rollout runs in its own session and writes its whole
+output to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`; the command relays that log
+while it runs, so an operator shell living under the controller's host may die with that host's
+restart without stopping the rollout.
+
+Phase one prepares every host at once while it keeps serving: the target pulls the git bundle
+(delta over its current release when it has it), reuses the pooled venv, `node_modules` and web
+build when their inputs did not change, compiles bytecode, and runs the staged release's own
+`host preflight`. That preflight derives the host plist with the release's host command line
+(flags it no longer knows are dropped, `CLAUDE_CODE_OAUTH_TOKEN` is never carried) and, on a host
+with an active Claude Code agent, runs `claude auth status` with that plist's environment; without
+a login prepare fails with "the user must run `claude` once in <host>'s GUI Terminal". Only when
+every host prepared does phase two activate them all at once: each host's transient updater
+installs the release's `node_entry.py`/`web_entry.py`, restarts the services the release diff
+touches, and reloads the host job from the derived plist (`launchctl bootout`, then `bootstrap`),
+so launchd never keeps stale arguments. A failed health check flips that host back. Old releases
+are pruned only after the host is active.
+
 ### Remote loops and deleting archives
 
 `ssh` reads stdin and swallows the rest of a pipeline's input: in a `while read` loop or any

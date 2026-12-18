@@ -149,6 +149,40 @@ async def stream_bundle_to_disk(
         raise
 
 
+def copy_local_bundle(
+    source: Path, dest_tar: Path, *, expected_sha256: str, expected_bytes: int
+) -> None:
+    """Copy a bundle this host staged as the controller, checked like a streamed one.
+
+    A controller deploying its own host has no peer endpoint for itself; the bundle is already in
+    its own `deploy-artifacts`.
+    """
+    if not source.is_file():
+        raise FileNotFoundError(f"bundle artifact not found: {source}")
+    dest_tar.parent.mkdir(parents=True, exist_ok=True)
+    part_path = dest_tar.with_name(dest_tar.name + ".part")
+    digest = hashlib.sha256()
+    received = 0
+    try:
+        with source.open("rb") as src, part_path.open("wb") as handle:
+            while chunk := src.read(STREAM_CHUNK_BYTES):
+                received += len(chunk)
+                digest.update(chunk)
+                _ = handle.write(chunk)
+    except Exception:
+        part_path.unlink(missing_ok=True)
+        raise
+    actual = digest.hexdigest()
+    if received != expected_bytes or actual != expected_sha256:
+        part_path.unlink(missing_ok=True)
+        if received != expected_bytes:
+            raise ValueError(
+                f"Bundle byte count mismatch: got {received}, expected {expected_bytes}"
+            )
+        raise ValueError(f"Bundle sha256 mismatch: got {actual}, expected {expected_sha256}")
+    _ = part_path.replace(dest_tar)
+
+
 async def _prepare(
     *,
     staging_dir: Path,
