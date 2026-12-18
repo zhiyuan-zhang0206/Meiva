@@ -22,10 +22,17 @@ REPLY_VISIBILITY_RULE = (
     f"Text under {DISPLAY_TO_USER} is shown to the user directly in the main conversation. "
     f"Text under {HIDE_FROM_USER} is folded into Details, which the user can expand and read."
 )
-REPLY_VISIBILITY_CORRECTION = (
+_REPLY_VISIBILITY_FAILURE = (
     "Your final reply to the user's message had a missing or invalid visibility prefix. "
-    "That text was folded into Details. "
-    f"{REPLY_VISIBILITY_RULE} If it was meant for the user, resend it with the display prefix."
+    "That text was folded into Details."
+)
+REPLY_VISIBILITY_RESEND = (
+    f"{_REPLY_VISIBILITY_FAILURE} If it was meant for the user, resend it "
+    f"with {DISPLAY_TO_USER} on its own first line."
+)
+REPLY_VISIBILITY_CORRECTION = (
+    f"{_REPLY_VISIBILITY_FAILURE} {REPLY_VISIBILITY_RULE} "
+    "If it was meant for the user, resend it with the display prefix."
 )
 EMPTY_REPLY_CORRECTION = (
     "Your previous response had no text body (it was empty or whitespace-only, such as thinking "

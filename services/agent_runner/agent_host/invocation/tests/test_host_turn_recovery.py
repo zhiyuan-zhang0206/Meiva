@@ -35,6 +35,7 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalNode
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_settle import settle_unresolved
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_HANDOFF_KIND,
     HostTurnContractError,
     HostTurnFailure,
     HostTurnInput,
@@ -307,11 +308,13 @@ async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_ch
     queued = _accept(writes, "already queued")
     later = _accept(writes, "queued later")
     calls: list[tuple[str, str | None, str]] = []
+    notes: list[str | None] = []
 
     async def execute(request: HostTurnInput) -> HostTurnResult:
         previous = None if request.previous is None else request.previous.provider_turn_id
         key = request.inbound.receipt.inbox_operation_id
         calls.append((request.inbound.content, previous, key))
+        notes.append(None if request.handoff is None else request.handoff.content)
         if request.inbound.receipt.inbox_id == original:
             raise HarnessQuotaExhaustedError("Account window exhausted", replayable=True)
         return _result(request.inbound.content)
@@ -320,12 +323,25 @@ async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_ch
     faulted = await turns.run_next(AGENT)
     assert faulted is not None and faulted.status is HostTurnStatus.FAILED
     assert faulted.failure_detail == "Quota exhausted: Account window exhausted"
+    handoff = (None, False)
     if replay:
-        repeated = await turns.run_next(AGENT)
+        note = writes.accept(
+            InboundRequest(
+                AGENT,
+                OriginPrincipal("system"),
+                OperationKey("handoff"),
+                HARNESS_HANDOFF_KIND,
+                "Previous harness reached its quota",
+            )
+        )
+        handoff = (note.receipt.inbox_id, False)
+        repeated = await turns.run_next(AGENT, handoff=handoff)
         assert repeated is not None and repeated.inbox_id > later
         assert calls[0][0] == calls[1][0] and calls[0][2] != calls[1][2]
         assert turns.read(AGENT, original) == faulted
-    second = await turns.run_next(AGENT)
+        assert notes == [None, "Previous harness reached its quota"]
+    second = await turns.run_next(AGENT, handoff=handoff)
+    assert notes[-1] is None
     assert second is not None and second.inbox_id == queued
     assert calls[-1][:2] == ("already queued", "original" if replay else None)
     third = await turns.run_next(AGENT)

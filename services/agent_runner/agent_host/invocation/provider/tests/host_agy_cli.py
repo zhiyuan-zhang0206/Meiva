@@ -162,12 +162,18 @@ def _background(record: Path, release: Path) -> None:
             _ = stream.write(json.dumps(row) + "\n")
 
 
+def _visibility_prefix(text: str, rows: list[str]) -> str:
+    # Restore the fixture model's standing rule from the retained session transcript.
+    ruled = "MEIVA_DISPLAY_TO_USER" in text or any(
+        "Notice from MMH (turn guidance)" in row for row in rows
+    )
+    return "MEIVA_DISPLAY_TO_USER\n" if ruled else ""
+
+
 def _prompt(record: Path, req: int, text: str, home: Path, images: int) -> None:
     rows = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
     step = len(rows)
-    # A model that was given the visibility rule follows it.
-    marker = "MEIVA_DISPLAY_TO_USER\n" if "MEIVA_DISPLAY_TO_USER" in text else ""
-    answer = f"{marker}reply {step // 2 + 1}: {text}"
+    answer = f"{_visibility_prefix(text, rows)}reply {step // 2 + 1}: {text}"
     intermediate = "intermediate planner step"
     blocks = home / "reply-blocks.json"
     if blocks.exists():

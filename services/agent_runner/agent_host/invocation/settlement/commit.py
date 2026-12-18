@@ -13,8 +13,19 @@ from ..host_turn_store import (
     record_directory_activity,
     settle_turn,
 )
-from ..host_turn_types import HostTurnRecord, HostTurnStatus
+from ..host_turn_types import HostTurnInput, HostTurnRecord, HostTurnStatus
 from .recovery import stage_reply_correction
+
+
+def with_delivered_handoff(record: HostTurnRecord, request: HostTurnInput) -> HostTurnRecord:
+    if record.result is None or request.handoff is None:
+        return record
+    return replace(
+        record,
+        result=record.result.model_copy(
+            update={"handoff_inbox_id": request.handoff.receipt.inbox_id}
+        ),
+    )
 
 
 def finish_turn(

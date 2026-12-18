@@ -3,8 +3,6 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
-from langchain_core.messages import HumanMessage
-
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.agent_contract import Harness
@@ -13,7 +11,8 @@ from .profile import INPUT_PROFILES
 from .prompt.capabilities import recall_candidates
 from .prompt.live import skill_view
 from .recall.query import recall_query
-from .recall.skill_recall import peer_gate_passes, recall_skills
+from .recall.skill_recall import SkillRecall, peer_gate_passes, recall_skills
+from .recall.skills import peer_gate_needed, retained_candidates
 from .startup import ComposerSettings
 
 
@@ -37,6 +36,7 @@ async def external_skill_recall(
     source: str,
     *,
     history: tuple[str, ...],
+    prompted: set[str],
     agent_id: int | None,
     harness: Harness,
     settings: ComposerSettings,
@@ -44,19 +44,19 @@ async def external_skill_recall(
     environ: Mapping[str, str],
     now: datetime,
     inputs: TimestampPolicy,
-) -> HumanMessage | None:
+) -> SkillRecall | None:
     slices = settings.slices
     config = slices.skill_recall
     if not _can_recall(source, settings):
         return None
     peer = sender_class(source) == "agent"
     view = await asyncio.to_thread(skill_view, slices.prompt, home=home, environ=environ)
-    candidates = recall_candidates(view)
+    candidates = retained_candidates(recall_candidates(view), prompted)
     if not candidates:
         return None
     if (
         peer
-        and history
+        and peer_gate_needed(has_recorded_skills=bool(prompted), has_assistant_reply=bool(history))
         and not await peer_gate_passes(
             text,
             agent=slices,
@@ -84,4 +84,4 @@ async def external_skill_recall(
             )
     except TimeoutError:
         return None
-    return None if recall is None else recall.note
+    return recall
