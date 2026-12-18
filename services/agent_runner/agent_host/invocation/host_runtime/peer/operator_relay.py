@@ -8,7 +8,7 @@ from sqlite3 import Error as SQLiteError
 from typing import Protocol
 from uuid import UUID
 
-from pydantic import JsonValue, TypeAdapter
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from base.agents.inbox.host_write import (
     NotCurrentHostError,
@@ -348,14 +348,25 @@ class OperatorRelay:
             try:
                 async with asyncio.timeout(self.roster_deadline):
                     raw = await self._post(node, OPERATOR_ROSTER_PATH, request)
-                reply = PeerRosterReply.model_validate_json(raw)
+                reply = PeerRosterReply[object].model_validate_json(raw)
             except (OSError, ValueError, TimeoutError):
                 failed.add(node)
                 return
-            if reply.node == node and all(row.node == node for row in reply.agents):
-                rosters[node] = reply.agents
-            else:
+            if reply.node != node:
                 failed.add(node)
+                return
+            rows: list[LiveOperatorAgent] = []
+            for index, raw_row in enumerate(reply.agents, start=1):
+                try:
+                    row = LiveOperatorAgent.model_validate_json(json.dumps(raw_row))
+                except ValidationError as error:
+                    _RELAY_LOG.warning("Peer %s skipped live roster row %d: %s", node, index, error)
+                    continue
+                if row.node != node:
+                    failed.add(node)
+                    return
+                rows.append(row)
+            rosters[node] = tuple(rows)
 
         if self.exchange is not None:
             async with asyncio.TaskGroup() as tasks:
@@ -478,7 +489,7 @@ class OperatorRelay:
             )
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
-        reply = PeerRosterReply(
+        reply = PeerRosterReply[LiveOperatorAgent](
             node=self.writes.node.local_node, agents=tuple(row for row in rows if row is not None)
         ).wire()
         if len(reply) > MAX_OPERATOR_REPLY:

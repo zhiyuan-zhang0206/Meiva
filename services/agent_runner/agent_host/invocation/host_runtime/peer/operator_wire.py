@@ -145,9 +145,9 @@ class PeerAgentsReply[Row](_Wire):
     agents: tuple[Row, ...]
 
 
-class PeerRosterReply(_Wire):
+class PeerRosterReply[Row](_Wire):
     node: NodeID
-    agents: tuple[LiveOperatorAgent, ...]
+    agents: tuple[Row, ...]
 
 
 class ScopedOperatorCall(_Wire):
