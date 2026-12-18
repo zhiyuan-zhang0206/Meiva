@@ -524,3 +524,39 @@ def test_a_failing_artifact_hook_fails_the_push(freshness_repo: tuple[Path, Path
     )
     _commit_all(repo, "delete codegen input")
     assert _run_freshness(repo).returncode == 1
+
+
+# meiva:note
+# The dispatcher is a manual-stage hook whose entry runs the manual stage, so that stage selects it
+# again. The stand-in `pre-commit` below re-enters the dispatcher the way the real nested run does;
+# a dispatcher that cannot refuse to re-enter would start it forever, so the stand-in stops after a
+# few levels and the count shows whether the first nested call was already refused.
+def test_dispatcher_never_reenters_its_own_stage(tmp_path: Path) -> None:
+    repo = tmp_path / "checkout"
+    init_repo_with_origin_main(repo)
+    script = repo / "scripts/hooks/prepush-base.sh"
+    script.parent.mkdir(parents=True)
+    shutil.copy(ROOT / "scripts/hooks/prepush-base.sh", script)
+    calls = tmp_path / "calls"
+    stand_in = repo / ".venv/bin/pre-commit"
+    stand_in.parent.mkdir(parents=True)
+    stand_in.write_text(
+        f'#!/bin/bash\necho x >> "{calls}"\n'
+        f'[ "$(wc -l < "{calls}")" -lt 5 ] && bash scripts/hooks/prepush-base.sh --run-push-checks\n'
+        "exit 0\n"
+    )
+    stand_in.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("_MEIVA_PREPUSH")}
+
+    result = subprocess.run(
+        ["bash", str(script), "--run-push-checks"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert len(calls.read_text().splitlines()) == 1
