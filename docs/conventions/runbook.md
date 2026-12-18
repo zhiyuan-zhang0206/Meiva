@@ -261,8 +261,8 @@ host and browser health endpoints. Both commands leave sidecars running.
 When rolling back to `ed5521a3b3` or an earlier release with the same pin and turn-result
 schema, stop the host and take SQLite backups before editing its state. Strip the new
 JSON keys before starting the old release. Ordinary rows with a readable model pin
-retain their stored bytes. Run this on `state/runtime-overrides.sqlite3` if present to cover applied pins and
-queued restarts. The old pin reader also requires an explicit model. When a pin used
+retain their stored bytes. Run this on `state/runtime-overrides.sqlite3` if present to
+cover applied pins and queued restarts. The old pin reader also requires an explicit model. When a pin used
 the harness default (JSON `model: null`), clear that pin so the old host can use its
 configured model. A queued restart keeps its own explicit target model.
 
@@ -294,9 +294,11 @@ WHERE json_type(pin, '$.model') = 'null'
 COMMIT;
 ```
 
-Run this on each `state/agents/<uuid>/agent.db` that has a `host_turns` table. The old
-result reader also rejects populated skill recall and visibility correction keys, which
-can occur independently of a switch.
+Run this on each `state/agents/<uuid>/agent.db` that has a `host_turns` table. The SQL
+removes the handoff ID from results that carry one and cleans up skill recommendation
+and visibility flags in rows written by earlier builds. Current ordinary turn results
+omit both flags. The visibility correction is queued in the settlement transaction,
+and the host keeps skill recommendations in the live external session's state.
 
 ```sql
 UPDATE host_turns

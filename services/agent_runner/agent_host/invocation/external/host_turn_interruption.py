@@ -97,7 +97,6 @@ def interrupt_unknown_agy_turn(
     interruption: AgyTurnInterruption,
     *,
     verify_isolation: Callable[[AgyTurnInterruption], str],
-    handoff_id: int | None = None,
 ) -> HostTurnRecord:
     with writes.local_turn_transaction(
         interruption.agent,
@@ -123,7 +122,6 @@ def interrupt_unknown_agy_turn(
                 writes=writes,
                 agent=interruption.agent,
                 now=interruption.decided_at,
-                handoff_id=handoff_id,
             ),
         )
         if has_writer:
