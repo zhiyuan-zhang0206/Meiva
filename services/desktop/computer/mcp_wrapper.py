@@ -9,8 +9,8 @@ audit stream carries the acting agent.
 
 Wired in meiva_builtins/mcps/computer_use/.mcp.json as the compatibility command for older daemons
 (the MCP daemon's primary path dials the service directly — see
-meiva/mcps/_computer.py). Takes no arguments (the socket path is derived from
-settings, matching the daemon). The MCP daemon spawns it with cwd pinned to the
+meiva/mcps/_computer.py). Takes no arguments (the socket path is derived from its
+launch environment, matching the daemon). The MCP daemon spawns it with cwd pinned to the
 repo root (`meiva/mcps/config.py:server_cwd`), so the relative interpreter path
 resolves there:
 
@@ -23,7 +23,6 @@ import argparse
 import asyncio
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,7 +30,6 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from base.config.domains.sandbox import SandboxSettings
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
@@ -39,10 +37,10 @@ from base.host.env.agent_env import (
     MEIVA_HOME_ENV,
     host_sdk_socket_from,
 )
-from base.host.env.boot_actions import boot_process_environment
 from base.host.net.resilience import retry_asleep
 from base.paths import computer_mcp_socket, meiva_home
 from services.desktop.browser.routing.mcp_socket_bridge import (
+    CONNECT_TIMEOUT_S,
     ReconnectingLink,
     SocketLink,
     dial_unix_socket,
@@ -162,26 +160,11 @@ def direct_socket_path(
     return None if home is None else computer_mcp_socket(home)
 
 
-def _timeout_from_env() -> float:
-    raw = os.environ.get("MEIVA_MCP_CONNECT_TIMEOUT_SECONDS")
-    if raw:
-        with suppress(ValueError):
-            return float(raw)
-    return 60.0
-
-
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     direct_sock = direct_socket_path(args)
-    if direct_sock is not None:
-        timeout_s = _timeout_from_env()
-        asyncio.run(_serve(sock=str(direct_sock), timeout_reader=lambda: timeout_s))
-        return
-    home = meiva_home()
-    timeout_s = SandboxSettings.from_environment(
-        boot_process_environment(home)
-    ).mcp_connect_timeout_seconds
-    asyncio.run(_serve(sock=str(computer_mcp_socket(home)), timeout_reader=lambda: timeout_s))
+    sock = direct_sock if direct_sock is not None else computer_mcp_socket(meiva_home())
+    asyncio.run(_serve(sock=str(sock), timeout_reader=lambda: CONNECT_TIMEOUT_S))
 
 
 if __name__ == "__main__":

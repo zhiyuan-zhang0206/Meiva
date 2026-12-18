@@ -29,14 +29,10 @@ from pydantic import TypeAdapter
 
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
-from base.cluster.machine import MachineNameMissing
-from base.cluster.machine.configured import ConfiguredMachineIdentity
-from base.config.domains.daemon.settings import DaemonSettings
-from base.config.domains.general import GeneralSettings
-from base.config.domains.observability.settings import ObservabilitySettings
-from base.config.domains.services.settings import ServiceSettings
+from base.cluster.machine import MachineFacts, MachineNameMissing
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.boot_actions import boot_process_environment
+from base.host.env.port_table import FIXED_PORTS
 from base.host.permissions_helper.client import PermissionsHelperError
 from base.host.remote_hosts import (
     RemoteHostConfig,
@@ -53,14 +49,15 @@ from base.sessions.helperproc import helper_client
 from base.telemetry import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
 from services.desktop.remote import RemoteTransportRouter
+from services.desktop.sidecar_launch import add_launch_arguments, resolve_launch
 
 from . import session
 from .config import (
+    COMPUTER_USE_CONFIG,
     NO_LOCAL_DESKTOP_ERR,
     ComputerUseConfig,
     beat_interval_s,
     effective_stall_s,
-    from_daemon_settings,
     loop_is_silent,
 )
 from .execute import TOOLS, DesktopHelper, mcp_result, priority
@@ -617,16 +614,21 @@ async def run(
 class ComputerMcpArgs:
     home: Path | None = None
     socket: Path | None = None
+    machine_name: str | None = None
+    otlp_endpoint: str | None = None
 
 
 def parse_args(argv: Sequence[str] | None = None) -> ComputerMcpArgs:
     parser = argparse.ArgumentParser(description="Shared computer-use MCP daemon")
     _ = parser.add_argument("--home", type=Path, default=None)
     _ = parser.add_argument("--socket", type=Path, default=None)
+    add_launch_arguments(parser)
     ns = vars(parser.parse_args(argv))
     return ComputerMcpArgs(
         home=ns["home"] if isinstance(ns["home"], Path) else None,
         socket=ns["socket"] if isinstance(ns["socket"], Path) else None,
+        machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else None,
+        otlp_endpoint=ns["otlp_endpoint"] if isinstance(ns["otlp_endpoint"], str) else None,
     )
 
 
@@ -635,7 +637,7 @@ def _boot_environment(home: Path | None) -> tuple[dict[str, str], Path]:
     return boot_process_environment(resolved), resolved
 
 
-def _safe_machine_name(machine: ConfiguredMachineIdentity) -> str:
+def _safe_machine_name(machine: MachineFacts) -> str:
     try:
         return machine.name()
     except MachineNameMissing:
@@ -646,16 +648,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
     env, process_home = _boot_environment(args.home)
-    general = GeneralSettings.from_environment(env)
-    observability = ObservabilitySettings.from_environment(env)
-    machine = ConfiguredMachineIdentity(general)
+    launch = resolve_launch(
+        machine_name=args.machine_name, otlp_endpoint=args.otlp_endpoint, environ=env
+    )
+    machine = MachineFacts.of(name=launch.machine_name, role=())
     clock = system_clock(env)
     pipeline = build_pipeline(
         machine=machine,
         home=process_home,
         now=clock.now,
-        otlp_enabled=lambda: observability.telemetry_otlp_enabled,
-        otlp_endpoint=lambda: observability.telemetry_otlp_endpoint,
+        otlp_enabled=lambda: True,
+        otlp_endpoint=lambda: launch.otlp_endpoint,
+        otlp_endpoint_explicit=launch.otlp_endpoint_explicit,
         rng=random.SystemRandom(),
     )
     init_gateway_process(
@@ -666,11 +670,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         home=process_home,
     )
     host = Host.system(environ=env)
-    services = ServiceSettings.from_environment(env)
     local_helper: DesktopHelper | None = (
-        helper_client(home=process_home, port=services.permissions_helper_port)
-        if services.permissions_helper_enabled
-        and permissions_helper_incapability(host=host) is None
+        helper_client(home=process_home, port=FIXED_PORTS["permissions_helper"])
+        if permissions_helper_incapability(host=host) is None
         else None
     )
     sock = str(
@@ -685,7 +687,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             local_machine=_safe_machine_name(machine),
             user_home=Path.home(),
             source_sha=image.sha,
-            config=from_daemon_settings(DaemonSettings.from_environment(env)),
+            config=COMPUTER_USE_CONFIG,
             darwin_sqlite=host.platform.system == "darwin",
         )
     )

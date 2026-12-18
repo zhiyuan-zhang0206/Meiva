@@ -162,7 +162,7 @@ def test_capability_assignment_is_pinned_for_load_bearing_fields(
         "exec_timeout_seconds": "agent-runner",
         "ops_concurrency": "agent-runner",  # services domain (default gateway) override
         "host_max_concurrent_turns": "agent-runner",  # daemon domain (default gateway) override
-        "browser_enabled": "agent-runner",
+        "chrome_binary": "agent-runner",
         "machine_host": "common",  # shared host identity
         "trace_strip_content": "common",  # observability domain default
     }
@@ -257,15 +257,9 @@ def test_host_fields_declare_remote_writable_bool() -> None:
 # carries the agents.
 _REMOTE_WRITABLE_ALLOWLIST = frozenset(
     {
-        "browser_enabled",
         "browser_reach_probe_interval_s",
         "browser_reach_timeout_s",
         "chrome_binary",
-        "computer_use_lease_s",
-        "computer_use_loop_stall_s",
-        "computer_use_queue_timeout_s",
-        "computer_use_shutdown_drain_s",
-        "computer_use_session_idle_s",
         "machine_description",
         "permissions_helper_enabled",
         "permissions_helper_spawn",

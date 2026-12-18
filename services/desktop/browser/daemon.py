@@ -6,11 +6,9 @@ dedicated persistent profile. Same entry pattern as the other meiva daemons
 process become Chrome. Agents reach the browser over
 localhost CDP through the chrome-devtools-mcp plugin (`--browserUrl`).
 
-env overrides (the process environment and `$MEIVA_HOME/.env`, read once at entry):
-- `MEIVA_BROWSER_ENABLED` — gate (the meiva-browser session only starts when true)
-- `MEIVA_CHROME_BINARY` — explicit Chrome path; else the platform default
-
-The CDP port is `MEIVA_BROWSER_CDP_PORT` (default 9222).
+Flags (from the launchd unit): `--cdp-port` (default 9222, the fixed `browser` port),
+`--chrome-binary` (else the platform default), `--chrome-profile`, and `--mcp-socket` with the
+`--machine-name` / `--otlp-endpoint` it hands on to the in-unit `browser-mcp`.
 
 The profile lives at `$MEIVA_HOME/chrome-profile/` — dedicated and persistent,
 separate from the user's daily Chrome profile (isolated cookie jar; the user
@@ -37,11 +35,12 @@ from loguru import logger
 
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
-from base.config.domains.services.settings import ServiceSettings
 from base.host.env.boot_actions import boot_process_environment
+from base.host.env.port_table import FIXED_PORTS
 from base.host.system.hostport import Host
 from base.host.system.probes import browser_incapability, resolve_chrome_binary
 from base.paths import logs_dir, meiva_home
+from services.desktop.sidecar_launch import add_launch_arguments, launch_argv
 
 from . import macos_readiness, session_restore
 from . import profile as browser_profile
@@ -229,10 +228,17 @@ def run_browser_daemon(
     readiness_sequence: Iterable[macos_readiness.StartupReadiness] = (),
     poll_interval_s: float = _WATCH_POLL_S,
     mcp_socket: Path | None = None,
+    mcp_launch: Sequence[str] = (),
 ) -> None:
     companion = (
         McpCompanion(
-            companion_argv(python=sys.executable, home=home, cdp_port=cdp_port, socket=mcp_socket)
+            companion_argv(
+                python=sys.executable,
+                home=home,
+                cdp_port=cdp_port,
+                socket=mcp_socket,
+                launch=mcp_launch,
+            )
         )
         if mcp_socket is not None
         else None
@@ -314,6 +320,8 @@ class BrowserDaemonArgs:
     chrome_profile: Path | None = None
     chrome_binary: str | None = None
     mcp_socket: Path | None = None
+    machine_name: str | None = None
+    otlp_endpoint: str | None = None
 
 
 def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
@@ -332,6 +340,7 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
         default=None,
         help="Also host the Chrome MCP Unix socket service at this path inside this unit",
     )
+    add_launch_arguments(parser)
     ns = vars(parser.parse_args(argv))
     return BrowserDaemonArgs(
         home=ns["home"] if isinstance(ns["home"], Path) else None,
@@ -339,6 +348,8 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserDaemonArgs:
         chrome_profile=ns["chrome_profile"] if isinstance(ns["chrome_profile"], Path) else None,
         chrome_binary=ns["chrome_binary"] if isinstance(ns["chrome_binary"], str) else None,
         mcp_socket=ns["mcp_socket"] if isinstance(ns["mcp_socket"], Path) else None,
+        machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else None,
+        otlp_endpoint=ns["otlp_endpoint"] if isinstance(ns["otlp_endpoint"], str) else None,
     )
 
 
@@ -350,9 +361,7 @@ def _boot_environment(home: Path | None) -> tuple[dict[str, str], Path]:
 def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     env, home = _boot_environment(args.home)
-    services = ServiceSettings.from_environment(env)
-    cdp_port = args.cdp_port if args.cdp_port is not None else services.browser_cdp_port
-    chrome_binary = args.chrome_binary if args.chrome_binary is not None else services.chrome_binary
+    cdp_port = args.cdp_port if args.cdp_port is not None else FIXED_PORTS["browser"]
     profile = (
         args.chrome_profile.expanduser().resolve()
         if args.chrome_profile is not None
@@ -361,12 +370,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     run_browser_daemon(
         host=Host.system(environ=env),
         cdp_port=cdp_port,
-        chrome_binary=chrome_binary,
+        chrome_binary=args.chrome_binary,
         home=home,
         profile=profile,
         logs=logs_dir(home=home),
         clock=system_clock(env),
         mcp_socket=args.mcp_socket.expanduser().resolve() if args.mcp_socket is not None else None,
+        mcp_launch=launch_argv(machine_name=args.machine_name, otlp_endpoint=args.otlp_endpoint),
     )
 
 

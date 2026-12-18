@@ -11,10 +11,9 @@ from starlette.routing import Route
 
 from base.api_contracts.contracts import MACHINE_ENDPOINTS_PATH
 from base.clock.tests.fakes import system_clock
-from base.host.env.dotenv_boot import load_meiva_env
 from base.host.net.tests.local_http import serve_asgi
 from base.host.system.tests.fake_commands import fake_host
-from services.desktop.browser.routing.boot import browser_routes_from_environment
+from services.desktop.browser.routing.boot import browser_routes
 from services.desktop.browser.routing.session import BrowserRoutes
 
 _BEARER = "Bearer fixture-runner-token"
@@ -34,21 +33,14 @@ def _runner(
 
     app = Starlette(routes=[Route(MACHINE_ENDPOINTS_PATH, endpoints)])
     with serve_asgi(app) as gateway:
-        _ = (home / ".env").write_text(
-            "MEIVA_MACHINE_NAME=main-mini\n"
-            "MEIVA_MACHINE_SERVE_AGENT_RUNNER=true\n"
-            "MEIVA_BROWSER_ENABLED=false\n",
-            encoding="utf-8",
-        )
         env = {
             "MEIVA_HOME": str(home),
             "MEIVA_PROCESS_PROFILE": "runner",
             "MEIVA_GATEWAY_URL": gateway,
             "MEIVA_API_TOKEN": "fixture-runner-token",
         }
-        _ = load_meiva_env(env, home=home)
-        yield browser_routes_from_environment(
-            env, home=home, timers=system_clock(), host=fake_host()
+        yield browser_routes(
+            env, home=home, machine_name="main-mini", timers=system_clock(), host=fake_host()
         )
 
 
@@ -70,3 +62,13 @@ def test_peer_directory_reports_remote_failures(
         pytest.raises(error, match=match),
     ):
         _ = routes.peers()
+
+
+@pytest.mark.parametrize(("name", "local"), [("main-mini", "main-mini"), (" ", None), (None, None)])
+def test_the_launcher_names_the_local_machine(
+    tmp_path: Path, name: str | None, local: str | None
+) -> None:
+    routes = browser_routes(
+        {}, home=tmp_path, machine_name=name, timers=system_clock(), host=fake_host()
+    )
+    assert routes.local_machine == local

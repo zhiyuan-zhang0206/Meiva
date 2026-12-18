@@ -122,11 +122,6 @@ def _fake_bin(tmp_path: Path, mode: str) -> tuple[Path, Path]:
 
 def _daemon_env(home: Path, bin_dir: Path, chrome: _ChromeFake, mode: str) -> dict[str, str]:
     home.mkdir(parents=True, exist_ok=True)
-    (home / ".env").write_text(
-        f"MEIVA_BROWSER_CDP_PORT={chrome.port}\nMEIVA_MCP_CONNECT_TIMEOUT_SECONDS=120\n"
-        "MEIVA_MACHINE_NAME=browser-mcp-test\n",
-        encoding="utf-8",
-    )
     env = dict(os.environ)
     env.update(
         {
@@ -157,8 +152,17 @@ def _spawn(
     )
     log = log_path.open("wb")
     return (
-        subprocess.Popen(
-            [sys.executable, "-u", "-m", "services.desktop.browser.mcp_daemon"],
+        subprocess.Popen(  # noqa: S603 - the test interpreter and its own flags
+            [
+                sys.executable,
+                "-u",
+                "-m",
+                "services.desktop.browser.mcp_daemon",
+                "--cdp-port",
+                str(chrome.port),
+                "--machine-name",
+                "browser-mcp-test",
+            ],
             env=env,
             cwd=Path(__file__).resolve().parents[4],
             stdout=log,

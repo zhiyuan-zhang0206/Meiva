@@ -1,7 +1,7 @@
 """Machine-wide screen ownership and audit emission for the computer-use daemon.
 
 Coordinates holder + renewable lease + FIFO queue + release_control/operator kick
-(`MEIVA_COMPUTER_LEASE_S`, `MEIVA_COMPUTER_QUEUE_TIMEOUT_S`).
+(`config.COMPUTER_USE_CONFIG`: lease and queue timeout).
 """
 
 from __future__ import annotations

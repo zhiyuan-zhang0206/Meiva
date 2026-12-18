@@ -117,21 +117,6 @@ class DaemonSettings(
         },
     )
 
-    chrome_page_default_ttl_seconds: float = Field(
-        title="Browser page default lifetime (seconds)",
-        default=86400.0,
-        gt=0,
-        alias="MEIVA_CHROME_PAGE_DEFAULT_TTL_SECONDS",
-        description="Default lifetime in seconds for a Chrome page created through the shared browser (an explicit new_page call, or the auto-created page on a page-less first navigation). The browser-mcp daemon closes the page when the deadline passes; an agent extends it with the renew_page tool, at most 24h per renewal. Mirrors the persistent-shell TTL ruling: a page is a bounded resource, never extended by activity alone.",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "all",
-            "writable": True,
-            "sensitive": False,
-            "scope": "cluster-pinned",
-        },
-    )
-
     health_probe_agent_min: int = Field(
         title="Minimum active agents for health check",
         default=1,
@@ -156,80 +141,5 @@ class DaemonSettings(
             "writable": True,
             "sensitive": False,
             "scope": "cluster-pinned",
-        },
-    )
-
-    computer_use_lease_s: float = Field(
-        title="Computer screen ownership timeout (seconds)",
-        default=600.0,
-        alias="MEIVA_COMPUTER_LEASE_S",
-        description="Default computer-use screen-ownership lease duration in seconds (default 600s; renewable via acquire_control).",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "",
-            "writable": False,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": True,
-        },
-    )
-
-    computer_use_queue_timeout_s: float = Field(
-        title="Computer action queue timeout (seconds)",
-        default=30.0,
-        alias="MEIVA_COMPUTER_QUEUE_TIMEOUT_S",
-        description="How long a computer-use action waits in the FIFO queue before failing with 'screen busy' (Phase 2, an earlier task).",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "",
-            "writable": False,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": True,
-        },
-    )
-
-    computer_use_session_idle_s: float = Field(
-        title="Computer session idle timeout (seconds)",
-        default=600.0,
-        alias="MEIVA_COMPUTER_SESSION_IDLE_S",
-        description="Computer-use task-session idle threshold: a task_id with no action for this long emits computer_session_end (Phase 2, an earlier task).",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "",
-            "writable": False,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": True,
-        },
-    )
-
-    computer_use_loop_stall_s: float = Field(
-        title="Computer service stall timeout (seconds)",
-        default=180.0,
-        alias="MEIVA_COMPUTER_LOOP_STALL_S",
-        description="Computer-use daemon loop-liveness window (seconds): a run loop that has not ticked for this long dumps all thread stacks and exits for a supervisor restart (2026-10-04: a wedged loop left the unit unstoppable for ~15 minutes).",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "",
-            "writable": False,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": True,
-        },
-    )
-
-    computer_use_shutdown_drain_s: float = Field(
-        title="Computer service shutdown drain timeout (seconds)",
-        default=5.0,
-        alias="MEIVA_COMPUTER_SHUTDOWN_DRAIN_S",
-        description="Computer-use daemon shutdown drain window (seconds): on stop, the daemon cancels its client handlers and waits at most this long for the listener to finish, then dumps all thread stacks and exits for a supervisor restart (2026-10-04: an unbounded drain left the process half-down — listener closed, stop signal consumed). Keep it below the supervisor's stop window (10s) so the drain reports first.",
-        json_schema_extra={
-            "capability": "agent-runner",
-            "restart_required": "",
-            "writable": False,
-            "sensitive": False,
-            "scope": "host",
-            "remote_writable": True,
         },
     )

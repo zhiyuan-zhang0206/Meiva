@@ -8,7 +8,7 @@ the heavy upstream + the page-affinity / cold-start logic live in the daemon, so
 one Chrome client is shared instead of one per agent.
 
 Wired in meiva_builtins/mcps/chrome/.mcp.json; takes no arguments (the socket path is derived
-from the home's configuration, matching the daemon). The MCP daemon spawns it with cwd pinned to
+from its launch environment and the fixed CDP port, matching the daemon). The MCP daemon spawns it with cwd pinned to
 the repo root (`meiva/mcps/config.py:server_cwd`), so the relative interpreter path
 resolves there — launched directly rather than through `uv run`, which would hang
 one resident wrapper process per agent:
@@ -22,7 +22,6 @@ import argparse
 import asyncio
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,26 +31,25 @@ from mcp.server.stdio import stdio_server
 
 from base.agents.context.browser_identity import BROWSER_CALLER_ENV
 from base.clock import SYSTEM_TIMERS
-from base.config.domains.sandbox import SandboxSettings
-from base.config.domains.services.settings import ServiceSettings
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
     MEIVA_HOME_ENV,
     host_sdk_socket_from,
 )
-from base.host.env.boot_actions import boot_process_environment
+from base.host.env.port_table import FIXED_PORTS
 from base.host.net.resilience import retry_asleep
 from base.host.system.hostport import Host
 from base.paths import chrome_mcp_socket, chrome_mcp_socket_candidates, meiva_home
 from services.desktop.browser.routing.mcp_socket_bridge import (
+    CONNECT_TIMEOUT_S,
     ReconnectingLink,
     SocketLink,
     dial_unix_socket,
     is_transport_error,
 )
 
-from .routing.boot import browser_routes_from_environment
+from .routing.boot import browser_routes
 from .routing.session import BrowserRoutes, RoutedBrowserSession
 
 # meiva:note
@@ -189,15 +187,7 @@ def direct_socket_path(
     matches = chrome_mcp_socket_candidates(home)
     if matches:
         return matches[0]
-    return chrome_mcp_socket(home, int(env.get("MEIVA_BROWSER_CDP_PORT", "9222")))
-
-
-def _timeout_from_env() -> float:
-    raw = os.environ.get("MEIVA_MCP_CONNECT_TIMEOUT_SECONDS")
-    if raw:
-        with suppress(ValueError):
-            return float(raw)
-    return 60.0
+    return chrome_mcp_socket(home, FIXED_PORTS["browser"])
 
 
 def _local_only_routes(socket_path: Path, *, home: Path, timeout_s: float) -> BrowserRoutes:
@@ -219,7 +209,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     caller = os.environ.get(BROWSER_CALLER_ENV)
     direct_sock = direct_socket_path(args)
     if direct_sock is not None:
-        timeout_s = _timeout_from_env()
         home = (
             Path(args.home).expanduser().resolve()
             if args.home is not None
@@ -232,24 +221,25 @@ def main(argv: Sequence[str] | None = None) -> None:
         asyncio.run(
             _serve(
                 socket_path=direct_sock,
-                timeout_reader=lambda: timeout_s,
-                routes=_local_only_routes(direct_sock, home=home, timeout_s=timeout_s),
+                timeout_reader=lambda: CONNECT_TIMEOUT_S,
+                routes=_local_only_routes(direct_sock, home=home, timeout_s=CONNECT_TIMEOUT_S),
                 agent_id=agent_id,
                 caller=caller,
             )
         )
         return
     home = meiva_home()
-    env = boot_process_environment(home)
-    timeout_s = SandboxSettings.from_environment(env).mcp_connect_timeout_seconds
+    env = dict(os.environ)
     asyncio.run(
         _serve(
-            socket_path=chrome_mcp_socket(
-                home, ServiceSettings.from_environment(env).browser_cdp_port
-            ),
-            timeout_reader=lambda: timeout_s,
-            routes=browser_routes_from_environment(
-                env, home=home, timers=SYSTEM_TIMERS, host=Host.system(environ=env)
+            socket_path=chrome_mcp_socket(home, FIXED_PORTS["browser"]),
+            timeout_reader=lambda: CONNECT_TIMEOUT_S,
+            routes=browser_routes(
+                env,
+                home=home,
+                machine_name=env.get("MEIVA_MACHINE_NAME"),
+                timers=SYSTEM_TIMERS,
+                host=Host.system(environ=env),
             ),
             agent_id=agent_id,
             caller=caller,

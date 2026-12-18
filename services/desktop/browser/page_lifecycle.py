@@ -14,7 +14,7 @@
 #   only safety net: every page this stack CREATES (an
 #   explicit new_page, the auto-created page on a page-less first navigate, an
 #   isolated-context page too) gets a record with a deadline of
-#   ``now + MEIVA_CHROME_PAGE_DEFAULT_TTL_SECONDS`` (24h default), and the sweep
+#   ``now + DEFAULT_PAGE_TTL_SECONDS`` (24h), and the sweep
 #   closes the page once that deadline passes. Activity never extends the
 #   deadline; ``renew_agent_page`` (the ``renew_page`` tool) moves it to
 #   ``now + ttl`` explicitly, at most 24h per call. It is the only cleanup for the
@@ -113,7 +113,7 @@ STARTUP_SWEEP_DELAY_S = 30.0
 # meiva:note
 # Hard cap on one renewal grant — at most 24h, the same cap persistent shell
 # sessions live under. The initial (creation) deadline
-# is the configured default, `chrome_page_default_ttl_seconds`.
+# is `DEFAULT_PAGE_TTL_SECONDS`.
 DEFAULT_PAGE_TTL_SECONDS = 86_400.0
 _MAX_TTL_SECONDS = MAX_GRANT_SECONDS
 

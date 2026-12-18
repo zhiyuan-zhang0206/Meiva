@@ -345,9 +345,10 @@ family-modules = [
 "base/telemetry/events/contract.py::DELIVERY_STALLED_KEYS" = "payload key names of the delivery_stalled event, not a clock"
 "base/host/proc.py::_REAP_TIMEOUT_S" = "independent: single wait_procs bound when reaping a process tree, no lattice neighbour"
 "base/host/proc.py::_TERMINATE_GRACE_S" = "independent: TERM->KILL ladder wait in the terminate step, no lattice neighbour"
+"services/desktop/computer/config.py::computer_use_loop_stall_s" = "independent: the computer-use daemon's own run-loop watchdog window (floored by effective_stall_s), no lattice neighbour"
 "base/lm/registry.py::claude_thinking_budget_tokens" = "token/character budget, not a time value"
 "base/native_process/exec_domain.py::KILL_GRACE_S" = "independent: SIGINT/SIGTERM -> SIGKILL grace ladder for the exec child, no lattice neighbour"
-"services/desktop/computer/config.py::_MIN_STALL_S" = "not a clock: a sanity floor on the operator-configured loop-stall window (settings.daemon.computer_use_loop_stall_s) — it only keeps a below-floor misconfiguration from restart-looping a healthy daemon, no lattice neighbour"
+"services/desktop/computer/config.py::_MIN_STALL_S" = "not a clock: a sanity floor on the loop-stall window (COMPUTER_USE_CONFIG.computer_use_loop_stall_s) — it only keeps a below-floor window from restart-looping a healthy daemon, no lattice neighbour"
 
 # single-owner (scripts.rules.owners.decisions): modules that bypass a decision's one owner, per decision.
 [single-owner]
