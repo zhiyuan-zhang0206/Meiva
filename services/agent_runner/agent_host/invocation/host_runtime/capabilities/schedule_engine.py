@@ -134,6 +134,12 @@ def reconcile_builtins_at_start(
         write_transaction(node.node_database, darwin=node.darwin, timeout_s=node.timeout_s) as conn,
     ):
         done = reconcile_builtins(conn, declared, timezone=timezone, now=now)
+    if done.kept:
+        _log.warning(
+            "Built-in schedules no longer in the release were kept because they are enabled or "
+            "have run; stop and delete them: %s",
+            list(done.kept),
+        )
     if done.created or done.resynced or done.deleted:
         _log.info(
             "Built-in schedules: created %s (disabled), resynced %s, deleted %s",
