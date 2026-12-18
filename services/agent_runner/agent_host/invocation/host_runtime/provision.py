@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -69,6 +69,7 @@ def provision(
     home: Path,
     user_home: Path,
     euid: int | None = None,
+    prepare_agent: Callable[[AgentConfig], None] | None = None,
 ) -> ProvisionedNode:
     documents = tuple(decode_membership_document(*item.evidence()) for item in config.membership)
     placements = [
@@ -102,6 +103,7 @@ def provision(
             home=home,
             user_home=user_home,
             euid=euid,
+            prepare_agent=prepare_agent,
         ):
             active.add(placement.agent)
     node = writes.node
@@ -193,6 +195,7 @@ def _open_local_placement(
     home: Path,
     user_home: Path,
     euid: int | None,
+    prepare_agent: Callable[[AgentConfig], None] | None,
 ) -> bool:
     with _agent_snapshot(writes, placement.agent) as conn:
         current = _stored_authority(writes, placement.agent, conn)
@@ -224,6 +227,14 @@ def _open_local_placement(
         native_import = entry.native is not None and entry.migration_receipt_sha256 is not None
         if native_import and (current is None or not current.placement.digests):
             _log.error("Agent %s cannot resume an import without committed placement", entry.agent)
+            return False
+    if prepare_agent is not None:
+        try:
+            prepare_agent(entry)
+        except (OSError, RuntimeError, ValueError) as exc:
+            _log.error(
+                "Agent %s stays inactive because its provider could not start: %s", entry.agent, exc
+            )
             return False
     if placement.chain[-1].generation == 0 and not already_active:
         writes.activate(placement.agent, placement.chain)

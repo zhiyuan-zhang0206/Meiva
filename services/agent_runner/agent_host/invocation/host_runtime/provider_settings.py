@@ -4,7 +4,6 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Literal
-from uuid import UUID
 
 from base.agents.inbox.host_write import OriginPrincipal, machine_schedule_principal
 from base.agents.incarnation.host_sdk import SpawnAgent
@@ -87,35 +86,6 @@ def resolved_external_handoff(
             )
         }
     )
-
-
-def harness_configs_for(
-    config: NodeConfig,
-    home: Path,
-    environ: Mapping[str, str],
-    local: Set[UUID],
-    *,
-    user_home: Path,
-    clock: Callable[[], datetime],
-    managed_claude_credentials: bool,
-    on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
-    prepare_home: Callable[[Harness, Path], None] | None = None,
-) -> dict[UUID, HostHarnessConfig]:
-    return {
-        entry.agent: harness_config(
-            config,
-            home,
-            entry,
-            environ,
-            user_home=user_home,
-            clock=clock,
-            managed_claude_credentials=managed_claude_credentials,
-            on_persist_balance=on_persist_balance,
-            prepare_home=prepare_home,
-        )
-        for entry in config.agents
-        if entry.agent in local and entry.native is None
-    }
 
 
 def _claude_observer(
@@ -210,7 +180,7 @@ def build_local_birth_profiles(
         profiles.append(
             ChatBirthConfig(
                 harness=harness,
-                executable=require_executable(executable),
+                executable=executable,
                 workspace_root=verified_root,
                 node_key_file=key_file,
                 model=None,

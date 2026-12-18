@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import logging
 import os
 import secrets
 import stat
@@ -63,6 +64,7 @@ from .config import (
     read_config,
     read_node_key,
     require_directory,
+    require_executable,
     require_external_directory,
 )
 from .provider_settings import (
@@ -79,6 +81,8 @@ from .registry.host_registry import (
     managed_birth_scope,
 )
 from .registry.registry_import import import_legacy_registry
+
+_log = logging.getLogger(__name__)
 
 
 class BirthReceipt(StrictJSON):
@@ -338,25 +342,13 @@ def _fresh_workspace(root: Path, agent: UUID) -> Path:
     return Path(tempfile.mkdtemp(prefix=f"{agent}-", dir=root))
 
 
-def _read_managed_children(
-    config: NodeConfig,
-    state: Path,
-    profiles: Mapping[Harness, ChatBirthConfig],
-    registry: HostRegistry,
-) -> tuple[AgentConfig, ...]:
-    children = registry.managed_children()
-    for entry in children:
-        _require_managed_reservation(config, state, profiles, registry, entry)
-    return children
-
-
-def _require_managed_reservation(
+def _managed_child_can_start(
     config: NodeConfig,
     state: Path,
     profiles: Mapping[Harness, ChatBirthConfig],
     registry: HostRegistry,
     entry: AgentConfig,
-) -> None:
+) -> bool:
     facts = entry.managed_birth
     if facts is None:
         raise PeerContractError("Managed birth facts are absent")
@@ -367,14 +359,23 @@ def _require_managed_reservation(
     profile = profiles.get(entry.harness)
     if profile is None:
         raise PeerContractError("Managed child harness is not configured on this node")
+    workspace = reservation.workspace
     if (
-        body_digest(intent.operation_key.encode()) != facts.receipt
+        workspace is None
+        or body_digest(intent.operation_key.encode()) != facts.receipt
         or (intent.cluster, intent.node, intent.config) != (config.cluster, config.node, state)
-        or reservation.workspace
-        != _workspace_evidence(entry.workspace, root=profile.workspace_root)
         or _new_agent(reservation, profile) != entry
     ):
         raise PeerContractError("Managed birth differs from its durable reservation")
+    try:
+        if workspace != _workspace_evidence(entry.workspace, root=profile.workspace_root):
+            raise PeerContractError("Managed birth differs from its durable reservation")
+    except (OSError, RuntimeError, ValueError) as exc:
+        _log.error(
+            "Agent %s stays inactive because its workspace could not open: %s", entry.agent, exc
+        )
+        return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,7 +419,11 @@ def prepare_managed_birth(
     state = managed_birth_scope(home)
     if state.resolve() != state:
         raise PeerContractError("Managed birth state must be local to the Host")
-    children = _read_managed_children(config, state, by_harness, registry)
+    children = [
+        entry
+        for entry in registry.managed_children()
+        if _managed_child_can_start(config, state, by_harness, registry, entry)
+    ]
     combined = NodeConfig.model_validate(
         {**config.model_dump(exclude_unset=True), "agents": [*config.agents, *children]}
     )
@@ -549,6 +554,7 @@ class ManagedBirthService:
         state, numbers = self._state, self._numbers
         with scope():
             profile = self._select_profile(parent, request, remote=remote)
+            _ = require_executable(profile.executable)
             if numbers is None:
                 raise PeerContractError("Managed birth has no Agent number slot")
             caller_key = OperationKey(

@@ -220,6 +220,20 @@ async def test_managed_birth_writes_only_host_db(
     facts = child.managed_birth
     assert facts is not None and facts.alias == alias
 
+    child.workspace.rmdir()
+    resumed = prepare_managed_birth(
+        config, registry=registry, uid=os.geteuid(), user_home=request.home
+    )
+    assert resumed is not None
+    resumed_agents = provision(
+        writes,
+        resumed.config,
+        home=request.home,
+        user_home=request.home,
+    ).local_agents
+    assert resumed_agents == {parent}
+    assert registry.managed_children() == (child,)
+
 
 def test_bootstrap_without_an_imported_registry_fails_fast(tmp_path: Path) -> None:
     request, _ = legacy_home(tmp_path, agents=1, routes=0)
