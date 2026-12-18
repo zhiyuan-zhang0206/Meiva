@@ -3,4 +3,3 @@ exports = ["agent_host", "browser_http", "external_mcp", "host_deploy", "pty_ses
 [uses]
 "agent_host" = ["browser_http", "external_mcp", "host_deploy", "tailscale_keeper"]
 "agent_host/invocation/host_runtime/tests/test_host_shells.py" = ["pty_sessions/daemon.py"]
-"host_deploy/tests" = ["browser_http"]

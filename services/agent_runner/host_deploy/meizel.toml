@@ -7,7 +7,7 @@ exports = ["__init__.py", "contracts.py", "fs_ops.py", "git_store.py", "meiva_en
 "node_deploy.py" = ["fs_ops.py"]
 "plist.py" = ["contracts.py"]
 "shared_pools.py" = ["contracts.py", "deploy_inputs.py"]
-"tests" = ["contracts.py", "fs_ops.py", "git_store.py", "meiva_entry.py", "node_deploy.py", "plist.py", "shared_pools.py"]
+"tests" = ["contracts.py", "git_store.py", "meiva_entry.py", "node_deploy.py", "plist.py", "shared_pools.py"]
 
 [roots]
 "git_store.py" = { kinds = ["environ"], why = "git needs the process environment plus an alternate-object path and a throwaway index to build a release commit without touching the source checkout" }
