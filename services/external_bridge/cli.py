@@ -10,20 +10,23 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.live_chat import AttachedRunStatus
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     HttpAgyConversationPort,
     antigravity_rpc,
+    antigravity_rpc_async,
     discover_antigravity_server,
     read_cascade_running,
-    read_trajectory,
     wait_for_antigravity_server,
 )
-from base.lm.harness.antigravity.trajectory import AgyInterfaceError
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
 
 from .core.attached_sender import AttachedSender
 from .core.mcp_client import McpStreamableClient
+
+_WITNESS_TAIL_STEPS = 128
+_WITNESS_TAIL_BYTES = 4 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,8 +91,9 @@ def _resolve_transcript_path(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> 
     return transcript_paths(args.session_id, home=ctx.home_dir)[0]
 
 
-def _make_token_provider(args: _ParsedBridgeArgs, environ: Mapping[str, str]) -> Callable[[], str]:
-    token_file = args.token_file
+def make_token_provider(
+    token_file: Path | None, token: str | None, environ: Mapping[str, str]
+) -> Callable[[], str]:
     if token_file is not None:
 
         def _from_file() -> str:
@@ -101,7 +105,7 @@ def _make_token_provider(args: _ParsedBridgeArgs, environ: Mapping[str, str]) ->
         _ = _from_file()
         return _from_file
 
-    literal = (args.token or environ.get("MEIVA_MCP_TOKEN") or "").strip()
+    literal = (token or environ.get("MEIVA_MCP_TOKEN") or "").strip()
     if literal:
         return lambda: literal
     raise ValueError("One of --token-file, --token, or MEIVA_MCP_TOKEN is required")
@@ -136,6 +140,56 @@ async def _app_server(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Antigra
     return server
 
 
+def _scan_witness(steps: object, expected: int, key: str) -> bool | None:
+    if not is_object_list(steps) or len(steps) < expected:
+        return None
+    found = False
+    for step in steps:
+        if not is_object_dict(step):
+            return None
+        user_input = step.get("userInput")
+        if is_object_dict(user_input) and user_input.get("clientMessageId") == key:
+            found = True
+    return found
+
+
+async def read_recent_witness(
+    server: AntigravityServer, cascade: str, key: str, http: httpx.AsyncClient
+) -> bool | None:
+    metadata = await antigravity_rpc_async(
+        "GetConversationMetadata",
+        {"conversationId": cascade},
+        server=server,
+        timeout=8,
+        client=http,
+        max_bytes=64 * 1024,
+    )
+    total = metadata.get("numSteps", 0)
+    trajectory_id = metadata.get("trajectoryId")
+    if (
+        type(total) is not int
+        or total < 0
+        or not isinstance(trajectory_id, str)
+        or not trajectory_id
+    ):
+        return None
+    offset = max(0, total - _WITNESS_TAIL_STEPS)
+    tail = await antigravity_rpc_async(
+        "GetCascadeTrajectorySteps",
+        {
+            "cascadeId": cascade,
+            "stepOffset": offset,
+            "trajectoryVerbosity": "CLIENT_TRAJECTORY_VERBOSITY_FULL",
+            "disableRehydration": True,
+        },
+        server=server,
+        timeout=8,
+        client=http,
+        max_bytes=_WITNESS_TAIL_BYTES,
+    )
+    return _scan_witness(tail.get("steps", []), total - offset, key)
+
+
 @dataclass(slots=True)
 class _CascadeConnection:
     cascade: str
@@ -159,19 +213,13 @@ class _CascadeConnection:
         )
         return await port.send_user_message(self.cascade, text, client_message_id=key)
 
-    async def witnessed(self, key: str) -> bool:
+    async def witnessed(self, key: str) -> bool | None:
         server = await self._endpoint()
         try:
-            trajectory = await read_trajectory(
-                server, self.cascade, timeout=8, client=self.http, max_bytes=32 * 1024 * 1024
-            )
+            return await read_recent_witness(server, self.cascade, key, self.http)
         except (OSError, httpx.HTTPError, RuntimeError, ValueError):
             self.server = None
             raise
-        count = trajectory.client_message_ids().count(key)
-        if count > 1:
-            raise AgyInterfaceError("App admission key is ambiguous")
-        return count == 1
 
     async def read_status(self) -> AttachedRunStatus:
         server = await self._endpoint()
@@ -203,7 +251,7 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
         status = _CascadeConnection(args.session_id, http, resolve, server)
         mcp = McpStreamableClient(
             args.mcp_url,
-            _make_token_provider(args, ctx.environ),
+            make_token_provider(args.token_file, args.token, ctx.environ),
             http,
             agent_uuid=args.agent_uuid,
             binding_id=args.binding_id,

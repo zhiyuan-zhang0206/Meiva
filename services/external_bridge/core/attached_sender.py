@@ -15,14 +15,16 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.atomic_io import fsync_parent, write_text_atomic
+from base.lm.harness.antigravity.rpc import AgyPreSubmitError
 
-from .mcp_client import McpRpcError, McpStreamableClient
+from .mcp_client import McpStreamableClient
 
 _log = logging.getLogger(__name__)
 _PAGE_SIZE = 50
 _ADMISSION_WAIT_S = 55
 _ADMISSION_POLL_S = 1
 _APP_ERRORS = (OSError, RuntimeError, ValueError, httpx.HTTPError)
+_PRE_SUBMIT_ERRORS = (AgyPreSubmitError, httpx.ConnectError, httpx.ConnectTimeout)
 type ReadStatus = Callable[[], Awaitable[AttachedRunStatus]]
 
 
@@ -61,7 +63,7 @@ class AttachedSender:
     slot_path: Path
     lock_path: Path
     send: Callable[[str, str], Awaitable[object]]
-    witnessed: Callable[[str], Awaitable[bool]]
+    witnessed: Callable[[str], Awaitable[bool | None]]
     rediscover: Callable[[], Awaitable[None]]
     admission_wait_s: float = field(default=_ADMISSION_WAIT_S, kw_only=True)
 
@@ -89,7 +91,7 @@ class AttachedSender:
                     except _APP_ERRORS as error:
                         _log.debug("App admission read failed (%s)", type(error).__name__)
                     else:
-                        if found or allow_absence:
+                        if found is not None and (found or allow_absence):
                             return found
                     await asyncio.sleep(_ADMISSION_POLL_S)
         except TimeoutError as error:
@@ -113,13 +115,21 @@ class AttachedSender:
     async def _send_wake(self, text: str, slot: SendSlot) -> None:
         try:
             _ = await self.send(text, slot.native_key)
-        except _APP_ERRORS:
+        except _APP_ERRORS as first_error:
+            before_submit = isinstance(first_error, _PRE_SUBMIT_ERRORS)
+            if before_submit:
+                # The home still has the head. Its operation deterministically yields this key.
+                self._clear_slot()
             await self.rediscover()
             if await self._observe_admission(slot, allow_absence=True):
                 return
+            if before_submit:
+                self._save(slot)
             try:
                 _ = await self.send(text, slot.native_key)
             except _APP_ERRORS as error:
+                if before_submit and isinstance(error, _PRE_SUBMIT_ERRORS):
+                    self._clear_slot()
                 raise AdmissionUncertainError(
                     f"App wake exhausted for inbox ID {slot.inbox_id}"
                 ) from error
@@ -169,23 +179,25 @@ class AttachedSender:
 
     async def _report_status(self, read_status: ReadStatus) -> None:
         while True:
-            status: AttachedRunStatus = "unavailable"
+            failure: Exception | None = None
             try:
-                status = await read_status()
-            except _APP_ERRORS as error:
-                _log.debug("Attached status read failed (%s)", type(error).__name__)
+                status: AttachedRunStatus = await read_status()
             except Exception as error:
-                # Keep the stack for diagnosis without logging provider response text.
-                diagnostic = RuntimeError(type(error).__name__)
-                _log.warning(
-                    "Unexpected attached status read failure",
-                    exc_info=(type(diagnostic), diagnostic, error.__traceback__),
-                )
+                failure = error
+                status = "unavailable"
             try:
                 await self.mcp.report_runtime_state(status)
-            except (McpRpcError, OSError, httpx.HTTPError) as error:
-                # A failed report expires at the home. Inbox delivery remains independent.
-                _log.debug("Attached status report failed (%s)", type(error).__name__)
+            except Exception as error:
+                failure = error
+            if isinstance(failure, _APP_ERRORS):
+                _log.debug("Attached status cycle failed (%s)", type(failure).__name__)
+            elif failure is not None:
+                # Keep the stack for diagnosis without logging provider response text.
+                diagnostic = RuntimeError(type(failure).__name__)
+                _log.warning(
+                    "Unexpected attached status cycle failure",
+                    exc_info=(type(diagnostic), diagnostic, failure.__traceback__),
+                )
             await asyncio.sleep(2)
 
     async def _serve_inbox(self, agent: str) -> None:

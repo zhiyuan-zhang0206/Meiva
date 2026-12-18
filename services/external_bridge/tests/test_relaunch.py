@@ -58,6 +58,8 @@ class _App:
         self.on_send: Callable[[], None] | None = None
         self.witness_errors = 0
         self.witness_misses = 0
+        self.incomplete_reads = 0
+        self.witness_copies = 1
         self.witness_reads = 0
         self.sent: list[str] = []
         self.witness: str | None = None
@@ -67,7 +69,7 @@ class _App:
         assert headers.get("x-codeium-csrf-token") == self.ticket
         if path.endswith("/GetConversationMetadata"):
             assert body == {"conversationId": _CASCADE}
-            return 200, {"trajectoryId": "fixture-trajectory"}
+            return 200, {"trajectoryId": "fixture-trajectory", "numSteps": 4}
         if path.endswith("/SendUserCascadeMessage"):
             key = body["clientMessageId"]
             assert isinstance(key, str)
@@ -80,18 +82,23 @@ class _App:
             return self.send_status, {}
         if path.endswith("/GetAllCascadeTrajectories"):
             return 200, {"trajectorySummaries": {_CASCADE: {"status": "CASCADE_RUN_STATUS_IDLE"}}}
-        assert path.endswith("/GetCascadeTrajectory")
+        assert path.endswith("/GetCascadeTrajectorySteps")
+        assert body["stepOffset"] == 0
+        return self.steps_response()
+
+    def steps_response(self) -> Reply:
         self.witness_reads += 1
         if self.witness_reads <= self.witness_errors:
             return 503, {}
-        if self.witness_reads <= self.witness_errors + self.witness_misses:
-            return 200, {"status": "CASCADE_RUN_STATUS_IDLE", "trajectory": {}}
-        steps = (
-            [{"userInput": {"clientMessageId": self.witness}}]
-            if self.witness and self.reveal
-            else []
-        )
-        return 200, {"status": "CASCADE_RUN_STATUS_IDLE", "trajectory": {"steps": steps}}
+        if self.witness_reads <= self.witness_errors + self.incomplete_reads:
+            return 200, {"steps": [{}]}
+        steps: list[dict[str, object]] = [{}, {}, {}, {}]
+        misses = self.witness_errors + self.incomplete_reads + self.witness_misses
+        if self.witness and self.reveal and self.witness_reads > misses:
+            steps[-self.witness_copies :] = [
+                {"userInput": {"clientMessageId": self.witness}} for _ in range(self.witness_copies)
+            ]
+        return 200, {"steps": steps}
 
 
 class _Home:
@@ -260,6 +267,8 @@ async def test_wake_rediscovery_checks_and_reuses_the_original_key(
             _register_endpoint(tmp_path, after, second.ticket)
             if already_admitted:
                 second.witness = first.sent[0]
+                second.witness_copies = 2
+                second.incomplete_reads = 1
 
         first.on_send = rotate
         async with _bridge(tmp_path, mcp_port, record) as bridge:
@@ -271,7 +280,7 @@ async def test_wake_rediscovery_checks_and_reuses_the_original_key(
 
     (key,) = first.sent
     assert second.sent == ([] if already_admitted else [key])
-    assert second.witness_reads == (2 if retry_status == 200 and not already_admitted else 1)
+    assert second.witness_reads == (2 if retry_status == 200 else 1)
     assert home.ack_keys == ([key] if retry_status == 200 else [])
     assert slot.exists() is (retry_status == 503)
 

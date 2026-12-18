@@ -15,9 +15,11 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import (
     AgyPreSubmitError,
+    AntigravityServer,
     HttpAgyConversationPort,
     read_trajectory,
 )
+from services.external_bridge.cli import make_token_provider, read_recent_witness
 from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
 from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
 
@@ -417,14 +419,72 @@ async def test_advisory_status_failure_does_not_cancel_inbox_send(
         assert private_response not in caplog.text
 
 
-async def test_connection_refusal_exhausts_same_key_after_one_retry(tmp_path: Path) -> None:
+async def test_empty_status_token_does_not_cancel_inbox_send(tmp_path: Path) -> None:
     home = _ClientHome()
-    attempted: list[str] = []
-    discovery = 0
+    home.lose_ack = False
+    started = asyncio.Event()
+    status_failed = asyncio.Event()
+    bearer_file = tmp_path / "bearer"
+    _ = bearer_file.write_text(_TEST_BEARER)
+    read_token = make_token_provider(bearer_file, None, {})
+
+    def token_provider() -> str:
+        try:
+            return read_token()
+        except ValueError:
+            status_failed.set()
+            raise
 
     async def send(_text: str, key: str) -> None:
+        started.set()
+        _ = await status_failed.wait()
+        _ = bearer_file.write_text(_TEST_BEARER)
+        home.accepted.add(key)
+
+    async def read_status() -> AttachedRunStatus:
+        _ = await started.wait()
+        _ = bearer_file.write_text("")
+        return "running"
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(home.wire)) as http:
+        mcp = McpStreamableClient(
+            "https://meiva.example/mcp",
+            token_provider,
+            http,
+            agent_uuid="fixture-agent",
+            binding_id="a" * 32,
+            cascade_id="cascade",
+            client_pairing="test-pairing",
+        )
+        slot = tmp_path / "send-slot.json"
+        sender = AttachedSender(
+            mcp, slot, tmp_path / "app.lock", send, home.witnessed, _same_endpoint
+        )
+        async with asyncio.TaskGroup() as tasks:
+            task = tasks.create_task(sender.run(read_status=read_status))
+            _ = await asyncio.wait_for(home.acked.wait(), 5)
+            _ = task.cancel()
+    assert not slot.exists()
+    assert len(home.ack_keys) == 1 and home.ack_keys == list(home.accepted)
+
+
+@pytest.mark.parametrize("failure", [AgyPreSubmitError, httpx.ConnectError])
+async def test_healthy_restart_sends_head_after_two_pre_submit_failures(
+    tmp_path: Path, failure: type[Exception]
+) -> None:
+    home = _ClientHome()
+    home.lose_ack = False
+    attempted: list[str] = []
+    recovered: list[str] = []
+    discovery = 0
+
+    async def fail_send(_text: str, key: str) -> None:
         attempted.append(key)
-        raise AgyPreSubmitError("Test connection refused before the app write")
+        raise failure("Test connection refused before the app write")
+
+    async def healthy_send(_text: str, key: str) -> None:
+        recovered.append(key)
+        home.accepted.add(key)
 
     async def rediscover() -> None:
         nonlocal discovery
@@ -441,14 +501,58 @@ async def test_connection_refusal_exhausts_same_key_after_one_retry(tmp_path: Pa
             client_pairing="test-pairing",
         )
         path = tmp_path / "slot.json"
-        sender = AttachedSender(mcp, path, tmp_path / "lock", send, home.witnessed, rediscover)
+        lock = tmp_path / "lock"
+        sender = AttachedSender(mcp, path, lock, fail_send, home.witnessed, rediscover)
         with pytest.RaisesGroup(pytest.RaisesExc(AdmissionUncertainError, match="wake exhausted")):
             await asyncio.wait_for(sender.run(read_status=_running), 4)
-    first, second = attempted
-    assert first == second
-    assert discovery == 1
-    assert path.exists()
-    assert not home.ack_keys
+        first, second = attempted
+        assert first == second
+        assert discovery == 1
+        assert not path.exists() and not home.ack_keys and home.pending
+
+        restarted = AttachedSender(mcp, path, lock, healthy_send, home.witnessed, rediscover)
+        await restarted.sweep()
+    assert recovered == [first]
+    assert home.ack_keys == [first]
+    assert not path.exists()
+
+
+async def test_witness_reads_only_a_bounded_recent_tail_of_a_long_session() -> None:
+    count, recent = 6_300, 128
+    steps = [
+        {"userInput": {"clientMessageId": f"item-{idx}", "items": [{"text": "x" * 3_800}]}}
+        for idx in range(count)
+    ]
+    full_wire = json.dumps({"trajectory": {"steps": steps}, "numTotalSteps": count}).encode()
+    tail_wire = json.dumps({"steps": steps[-recent:]}).encode()
+    metadata_wire = json.dumps({"trajectoryId": "fixture-trajectory", "numSteps": count}).encode()
+    reads: list[int] = []
+
+    def wire(request: httpx.Request) -> httpx.Response:
+        args = _OBJ.validate_json(request.content)
+        if request.url.path.endswith("/GetConversationMetadata"):
+            assert args == {"conversationId": "cascade"}
+            reads.append(len(metadata_wire))
+            return httpx.Response(200, content=metadata_wire)
+        assert request.url.path.endswith("/GetCascadeTrajectorySteps")
+        assert args == {
+            "cascadeId": "cascade",
+            "stepOffset": count - recent,
+            "trajectoryVerbosity": "CLIENT_TRAJECTORY_VERBOSITY_FULL",
+            "disableRehydration": True,
+        }
+        reads.append(len(tail_wire))
+        return httpx.Response(200, content=tail_wire)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
+        assert await read_recent_witness(
+            AntigravityServer("127.0.0.1:8200", "fixture-ticket"),
+            "cascade",
+            f"item-{count - 1}",
+            http,
+        )
+    assert reads == [len(metadata_wire), len(tail_wire)]
+    assert len(full_wire) > 24_000_000 and sum(reads) < 500_000
 
 
 class _DelayedAdmission:

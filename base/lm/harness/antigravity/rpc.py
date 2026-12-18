@@ -386,8 +386,11 @@ async def antigravity_rpc_async(
     server: AntigravityServer,
     timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
     client: httpx.AsyncClient | None = None,
+    max_bytes: int | None = None,
 ) -> dict[str, object]:
-    raw = await _post_rpc_bytes(method, payload, server=server, timeout=timeout, client=client)
+    raw = await _post_rpc_bytes(
+        method, payload, server=server, timeout=timeout, client=client, max_bytes=max_bytes
+    )
     return await asyncio.to_thread(_rpc_object, method, raw)
 
 
