@@ -16,7 +16,11 @@ from base.agents.history.runtime_locators import (
 )
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.history.transcript_timeline.items import ReplyPolicy, format_tool_use
-from base.agents.history.transcript_timeline.record.harness import reply_key
+from base.agents.history.transcript_timeline.record.harness import (
+    record_location,
+    reply_key,
+    session_file,
+)
 from base.agents.history.transcript_timeline.record.read import read_sealed_record_bodies
 from base.agents.history.transcript_timeline.tests.support import window, write
 from base.lm.harness.antigravity.transcript.file import AntigravityRecordFile
@@ -68,6 +72,21 @@ def rows() -> list[dict[str, object]]:
         row("ERROR_MESSAGE", error="synthetic failure"),
         row("CHECKPOINT", content="hidden summary"),
     ]
+
+
+def test_antigravity_locator_uses_the_selected_record_root(tmp_path: Path) -> None:
+    root = tmp_path / "selected" / "brain"
+    logs = root / "conversation" / ".system_generated" / "logs"
+    logs.mkdir(parents=True)
+    _ = (logs / "transcript.jsonl").write_text("")
+    env = {"HOME": str(tmp_path / "other-home")}
+
+    assert record_location("antigravity", env, tmp_path, agy_record_root=root) == str(root)
+    assert session_file("antigravity", env, tmp_path, "conversation", agy_record_root=root) is None
+
+    full = logs / "transcript_full.jsonl"
+    _ = full.write_text("")
+    assert session_file("antigravity", env, tmp_path, "conversation", agy_record_root=root) == full
 
 
 def test_offsets_pairing_and_append_reads_agree_with_duplicate_steps() -> None:

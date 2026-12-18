@@ -16,9 +16,13 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.rpc import AntigravityServer
+from base.lm.harness.antigravity.rpc import (
+    DISCOVERY_RETRY_SECONDS,
+    AntigravityServer,
+    HttpAgyConversationPort,
+)
 from base.lm.harness.session.transcript import RawRow
-from base.lm.harness.session.transcript.entries import Reasoning, ToolCall
+from base.lm.harness.session.transcript.entries import Anomaly, AnomalyKind, Reasoning, ToolCall
 from services.external_bridge import (
     PLANNED_PROVIDERS,
     SUPPORTED_PROVIDERS,
@@ -33,9 +37,7 @@ from services.external_bridge import (
 from services.external_bridge.providers.antigravity import (
     AntigravityRuntimeAdapter,
     FakeAgyConversationPort,
-    HttpAgyConversationPort,
 )
-from services.external_bridge.providers.antigravity.agy_http import DISCOVERY_RETRY_SECONDS
 
 _CSRF_TOKEN = "csrf-" + hashlib.sha256(b"csrf-fixture").hexdigest()[:16]
 _MCP_TOKEN = "tok-" + hashlib.sha256(b"mcp-fixture").hexdigest()
@@ -69,7 +71,7 @@ async def test_http_agy_port_and_adapter_deliver_wake_nonblocking() -> None:
                 },
             )
         if method == "SendUserCascadeMessage":
-            return httpx.Response(200, json={})
+            return httpx.Response(200, json={"result": {"stepIndex": 3}})
         raise AssertionError(f"unexpected method {method}")
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
@@ -87,6 +89,7 @@ async def test_http_agy_port_and_adapter_deliver_wake_nonblocking() -> None:
         assert receipt.session_id == "conv-99"
         assert receipt.client_message_id == "msg-uuid-1"
         assert receipt.accepted is True
+        assert receipt.rpc_result == {"result": {"stepIndex": 3}}
         assert await adapter.interrupt("conv-99") is None
 
     assert seen == [
@@ -123,6 +126,14 @@ def test_adapter_parse_transcript_rows_reuses_antigravity_parser() -> None:
     assert next_cursor is not None
     assert isinstance(entries[0], Reasoning)
     assert isinstance(entries[1], ToolCall)
+    _, bad = adapter.parse_transcript_rows([RawRow(100, 110, None, "not_json")], next_cursor)
+    assert len(bad) == 1
+    assert isinstance(bad[0], Anomaly)
+    assert (bad[0].key, bad[0].anomaly, bad[0].detail) == (
+        "agy:100:bad",
+        AnomalyKind.BAD_ROW,
+        "not_json",
+    )
 
 
 def test_registry_adapter_lookup_and_paths(tmp_path: Path) -> None:
@@ -196,7 +207,7 @@ async def test_agy_port_waits_for_a_closed_app_instead_of_failing(
     async def sleep(seconds: float) -> None:
         delays.append(seconds)
 
-    caplog.set_level(logging.INFO, logger="services.external_bridge.providers.antigravity")
+    caplog.set_level(logging.INFO, logger="base.lm.harness.antigravity.rpc")
     transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=_IDLE_TRAJECTORY))
     async with httpx.AsyncClient(transport=transport) as client:
         port = HttpAgyConversationPort(
@@ -240,6 +251,56 @@ async def test_agy_port_waits_again_when_the_app_quits_and_follows_its_new_port(
     assert state.running is False
     assert ports == [7001, 7001, 7002]
     assert delays == [DISCOVERY_RETRY_SECONDS]
+
+
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ConnectTimeout])
+async def test_agy_send_follows_reopened_app_after_connection_failure(
+    failure: type[httpx.RequestError],
+) -> None:
+    before = AntigravityServer(address="127.0.0.1:7001", csrf_token=_CSRF_TOKEN)
+    after = AntigravityServer(address="127.0.0.1:7002", csrf_token=_CSRF_TOKEN)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.port == 7001:
+            raise failure("failed to connect", request=request)
+        return httpx.Response(200, json={"stepIndex": 17})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        port = HttpAgyConversationPort(
+            http_client=client, discover_server=_discovery([before, after])
+        )
+        assert await port.send_user_message("c-1", "hello", client_message_id="m-1") == {
+            "stepIndex": 17
+        }
+
+    assert [request.url.port for request in requests] == [7001, 7002]
+    assert requests[0].content == requests[1].content
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [httpx.ReadError, httpx.ReadTimeout, httpx.WriteError, None],
+)
+async def test_agy_send_does_not_retry_after_possible_submission(
+    failure: type[httpx.RequestError] | None,
+) -> None:
+    server = AntigravityServer(address="127.0.0.1:7001", csrf_token=_CSRF_TOKEN)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if failure is not None:
+            raise failure("request may have been submitted", request=request)
+        return httpx.Response(503)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        port = HttpAgyConversationPort(http_client=client, discover_server=_discovery([server]))
+        with pytest.raises(RuntimeError, match="SendUserCascadeMessage HTTP request failed"):
+            _ = await port.send_user_message("c-1", "hello", client_message_id="m-1")
+
+    assert len(requests) == 1
 
 
 def test_launchd_cli_generation(tmp_path: Path) -> None:

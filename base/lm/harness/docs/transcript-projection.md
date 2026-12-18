@@ -21,8 +21,11 @@ working directory, a search of every project directory for the session id as the
 finds `<codex home>/sessions/YYYY/MM/DD/rollout-*<thread id>.jsonl` (the home the session's environment names: `CODEX_HOME`,
 else `$HOME/.codex`). Both name which rows are a person's input and the id our input was sent with: Claude's row `uuid`
 (derived from the input key), Codex's `client_id` on the `UserMessage` item, which is the input key itself.
+Antigravity's `EntryParser` and desktop bridge share the parser that advances over complete rows in file order. A
+caller supplies the Antigravity record root and session ID to locate `transcript_full.jsonl`. Managed CLI records
+use the CLI's brain directory and the desktop bridge uses the app's brain directory.
 `base/agents/history/transcript_timeline/record/harness.py` is where the harness is chosen, by enum, for these functions and for the reply's publication
-key (`harness:claude:<row uuid>`, `harness:codex:<message id>`). Sub-agent files are not read: a CLI sub-agent is one tool
+key (`harness:claude:<row uuid>`, `harness:codex:<message id>`, `harness:antigravity:<session id>:<entry id>`). Sub-agent files are not read: a CLI sub-agent is one tool
 call and its result in the main record. [What the Codex rollout holds](../codex/docs/rollout.md) is stated beside the adapter.
 
 `base/agents/history/transcript_timeline/` is the shared half: `RecordProjector` runs the one `Projector` over those
