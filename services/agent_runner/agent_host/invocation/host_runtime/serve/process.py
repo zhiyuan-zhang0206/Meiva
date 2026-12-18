@@ -23,8 +23,7 @@ from services.agent_runner.tailscale_keeper.keeper import health_extra
 from ...agent_message_delivery import AgentMessageDelivery, ExternalInboxRoute
 from ...external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
 from ...external.host_residents import CliTurnObserver
-from ...host_boot import HostLocalBoot
-from ...host_local import HostLocalWrites
+from ...host_local import HostLocalBoot, HostLocalWrites
 from ...host_schedules import HostScheduleEngine
 from ...host_turn import HostTurnExecutor
 from ...host_turn_types import HostTurnInput, HostTurnResult

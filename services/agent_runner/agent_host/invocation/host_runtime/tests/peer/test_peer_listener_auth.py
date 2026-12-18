@@ -29,8 +29,11 @@ from base.cluster.authority.peer_contract.trust import NodeKey
 from base.cluster.authority.tests.hosting_fixture import record_local
 from base.native_process.loaded_commit import LoadedCommit
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
-from services.agent_runner.agent_host.invocation.host_boot import HostLocalBoot
-from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_local import (
+    HostLocalBoot,
+    HostLocalNode,
+    HostLocalWrites,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
     PeerConfig,
