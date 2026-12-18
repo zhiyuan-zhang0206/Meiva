@@ -1,7 +1,7 @@
 # Nightly run of the whole backend suite on `main` under a shifted wall clock.
 #
-# A pull request re-runs its own backend tests once under the next Los Angeles 00:30
-# (`ci.yml`, tests/fixtures/docs/clock-shift.md). This run is the wide net behind it: the full
+# Pull request CI runs the backend tests once, on the real clock; the shifted-clock coverage lives
+# only here (tests/fixtures/docs/clock-shift.md). This run covers the full
 # suite, every night, at six clock points -- UTC, Asia/Shanghai and America/Los_Angeles, each at
 # 23:30 (the evening before local midnight) and at 00:30 (just after it) -- so a behaviour that
 # only appears at some zone's night, or at a date rollover, shows up the morning after it lands

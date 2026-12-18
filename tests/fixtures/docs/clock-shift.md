@@ -34,12 +34,14 @@ the file.
 
 ## Where it runs
 
-`.github/workflows/ci.yml` repeats, inside the jobs that already ran a pull request's backend tests
-(`backend-static-tests`, `backend shard`, `backend-selected`), the same population under
-`--clock-at=next:America/Los_Angeles@00:30 --clock-baseline=tests/clock_shift_baseline.txt`. A pull
-request therefore gets the same selection as its normal run (the full suite or the selected subset),
-and the failures of each job are uploaded as `clock-shift-failed-*` or inside `test-results-*`
-artifacts. To regenerate the baseline, run the step with `--clock-at=in:24h`, no `--clock-baseline`,
+Only `.github/workflows/clock-shift.yml` runs it: nightly on `main` (and on `workflow_dispatch`),
+the full suite at six clock points, including Los Angeles 00:30
+(`--clock-at=<instant> --clock-baseline=tests/clock_shift_baseline.txt`). `ci.yml` does not rerun
+a pull request's tests under the shifted clock: the second pass took about 46% of the static
+shards' pytest time on the critical path, so a clock-dependent regression now surfaces the morning
+after it merges, through the nightly issue, instead of on the pull request. The `backend structure`
+ratchet still runs on every pull request. To reproduce a nightly failure locally, run the test id with
+`--clock-at=next:America/Los_Angeles@00:30`. To regenerate the baseline, run the step with `--clock-at=in:24h`, no `--clock-baseline`,
 and merge the uploaded reports (`sort -u`).
 
 ## What it does not see

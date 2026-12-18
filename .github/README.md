@@ -38,8 +38,9 @@ updates an issue. The run summary lists the failed tests and the seed to reprodu
 Runs the native shards and static groups of the full suite at six wall-clock points (UTC,
 Asia/Shanghai and America/Los_Angeles, each at 23:30 and 00:30, `pytest --clock-at`), judged by
 `tests/clock_shift_baseline.txt`: a failure outside the baseline turns the job red. It finds
-behaviour that depends on the time of day and was not in a pull request's own shifted rerun
-(`tests/fixtures/docs/clock-shift.md`). The nightly result updates a GitHub issue.
+behaviour that depends on the time of day. It is the only place the shifted clock runs: `ci.yml`
+does not rerun a pull request's tests under it (`tests/fixtures/docs/clock-shift.md`). The nightly
+result updates a GitHub issue; `workflow_dispatch` runs it on demand.
 
 ### `workflows/ci-app.yml` — path-filtered native app gate
 
