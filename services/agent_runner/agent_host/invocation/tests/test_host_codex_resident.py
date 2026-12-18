@@ -19,7 +19,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.tests.hosting_fixture import record_local
-from base.host.boundary.json_values import is_object_list
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness import HarnessInput
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.codex import CodexConfig
@@ -125,7 +125,7 @@ class _Codex:
         self.probe.spawn(_WORKER, "sleep 3917")
         await self.plain()
 
-    def write_rollout(self) -> None:
+    def write_rollout(self, *rows: dict[str, object]) -> Path:
         day = self.config.provider_home / "sessions" / "2026" / "12" / "18"
         day.mkdir(parents=True, exist_ok=True)
         row = {
@@ -134,7 +134,11 @@ class _Codex:
             "payload": {"id": _THREAD},
         }
         name = f"rollout-2026-12-18T00-00-00-{_THREAD}.jsonl"
-        _ = (day / name).write_text(json.dumps(row) + "\n", encoding="utf-8")
+        path = day / name
+        _ = path.write_text(
+            "".join(json.dumps(item) + "\n" for item in (row, *rows)), encoding="utf-8"
+        )
+        return path
 
     def inbounds(self) -> list[tuple[str, str]]:
         page = self.executor.read_page(AGENT, limit=64)
@@ -190,7 +194,7 @@ async def test_a_codex_app_server_outlives_its_turn_while_it_holds_background_wo
         await host.residents.sweep()
         assert not host.server.closed, "background work exempts the app-server from the TTL"
 
-        host.write_rollout()
+        _ = host.write_rollout()
         second = await host.turn("second", _THREAD, host.plain)
         assert (second.status, second.session_id) == ("completed", _THREAD), second
         assert second.codex_floor is not None, "a later turn is proved from a floor"
@@ -233,7 +237,7 @@ async def test_a_codex_app_server_that_died_reopens_on_the_same_thread(tmp_path:
         while host.residents.resident_pid(AGENT) is not None:
             await asyncio.sleep(0.01)
         host.server = _fresh_server(host)
-        host.write_rollout()
+        _ = host.write_rollout()
         second = await host.turn("second", _THREAD, host.plain)
         assert (second.status, second.session_id) == ("completed", _THREAD), second
         assert ("thread/resume", _THREAD) in [
@@ -262,7 +266,7 @@ async def test_an_interrupt_ends_the_codex_turn_in_band_and_keeps_its_background
         host.residents.bind(tasks)
         _ = await host.turn("first", None, host.starting_work)
         host.server.on_interrupt = lambda: host.server.complete(status="interrupted")
-        host.write_rollout()
+        _ = host.write_rollout()
 
         async def interrupt() -> None:
             assert host.residents.interrupt(AGENT), "the resident takes the interrupt in band"
@@ -323,7 +327,7 @@ async def test_codex_steers_window_context_without_reserving_an_inbox_input(tmp_
         window = WindowRequest(render, prefilled=False)
         first = await host.turn("first", None, compact, window=window)
         assert first.input_keys == ("first",)
-        host.write_rollout()
+        _ = host.write_rollout()
         followup = await host.turn("follow-up", _THREAD, host.plain, window=window)
         assert followup.input_keys == ("follow-up",)
         starts = [
@@ -332,5 +336,59 @@ async def test_codex_steers_window_context_without_reserving_an_inbox_input(tmp_
         assert "Standing guidance." in str(starts[0])
         assert "Standing" not in str(starts[1])
         assert host.server.methods().count("turn/steer") == 2
+        await host.residents.close()
+        host.residents.bind(None)
+
+
+async def test_codex_recovers_pending_standing_context_from_rollout(tmp_path: Path) -> None:
+    host = _host(tmp_path)
+    boundary: dict[str, object] = {
+        "type": "compacted",
+        "timestamp": "2026-12-18T00:00:00Z",
+        "payload": {"message": "compaction summary"},
+    }
+    path = host.write_rollout(boundary, boundary)
+
+    async def render(revision: int) -> str:
+        assert revision > 0
+        return context_window_note(revision, "Standing memory and visibility.")
+
+    async with asyncio.timeout(10), host.residents.closing(), asyncio.TaskGroup() as tasks:
+        host.residents.bind(tasks)
+        window = WindowRequest(render, prefilled=False)
+        resumed = await host.turn("after-restart", _THREAD, host.plain, window=window)
+        assert resumed.input_keys == ("after-restart",)
+        starts = [
+            params["input"] for method, params in host.server.requests if method == "turn/start"
+        ]
+        assert is_object_list(starts[0])
+        first = starts[0][0]
+        assert is_object_dict(first)
+        assert "Standing memory and visibility." in str(first)
+        delivered = {
+            "type": "event_msg",
+            "timestamp": "2026-12-18T00:00:00Z",
+            "payload": {
+                "type": "item_completed",
+                "turn_id": host.server.current_turn,
+                "started_at_ms": 1797033600000,
+                "completed_at_ms": 1797033600001,
+                "item": {
+                    "type": "UserMessage",
+                    "id": "after-restart-input",
+                    "client_id": "after-restart",
+                    "content": [first],
+                },
+            },
+        }
+        with path.open("a", encoding="utf-8") as record:
+            _ = record.write(json.dumps(delivered) + "\n")
+        await host.residents.retire(AGENT)
+        following = await host.turn("ordinary", _THREAD, host.plain, window=window)
+        assert following.input_keys == ("ordinary",)
+        starts = [
+            params["input"] for method, params in host.server.requests if method == "turn/start"
+        ]
+        assert "Standing memory and visibility." not in str(starts[1])
         await host.residents.close()
         host.residents.bind(None)

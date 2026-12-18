@@ -13,7 +13,7 @@
 "services/agent_runner/agent_host/invocation/tests/test_host_steps_prompt.py" = ["meiva_builtins/features/registry.py"]
 "services/agent_runner/agent_host" = ["agent/checkpoint.py", "agent/graph/__init__.py", "agent/runtime/native_contract.py", "agent/turn/runloop.py"]
 "services/agent_runner/agent_host/invocation/host_native.py" = ["agent/runtime/native/sqlite_checkpoint.py", "agent/runtime/native/sqlite_saver.py"]
-"services/agent_runner/agent_host/invocation/host_runtime/native.py" = ["agent/execution/parent_facts.py", "agent/graph/node_log/__init__.py", "agent/runtime/native/graph_hooks.py", "agent/runtime/native/session.py"]
+"services/agent_runner/agent_host/invocation/host_runtime/native.py" = ["agent/execution/parent_facts.py", "agent/graph/node_log/__init__.py", "agent/runtime/native/graph_hooks.py", "agent/runtime/native/session.py", "meiva_builtins/features/registry.py"]
 "tests" = ["agent", "meiva", "meiva_builtins", "base", "cli", "scripts", "services", "ui"]
 [roles]
 # The shipped packages: the wheel, the framework scans.

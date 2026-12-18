@@ -29,6 +29,7 @@ from .host_turn import (
 )
 from .reply_stream import ProviderReplyDrafts
 from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
+from .window_record import WindowRecord
 from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/host-turn.md
@@ -67,6 +68,7 @@ class HostCodexResident:
         self._changed = asyncio.Event()
         self._registration = ProcessSDKRegistration()
         self._window = ContextWindow(resumed=session_id is not None)
+        self._window_record = WindowRecord()
         self._ended = False
         self._closing = False
         self._submitted = False
@@ -196,7 +198,12 @@ class HostCodexResident:
                 except CodexHostRecordError as error:
                     return HostHarnessOutcome("not_submitted", session_id, str(error))
             self._recorded = True
-            prepared = await self._window.prepare(input, window)
+            due = (
+                await asyncio.to_thread(self._window_record.codex_due, self._home, session_id)
+                if window is not None and floor is not None
+                else None
+            )
+            prepared = await self._window.prepare(input, window, compaction_due=due)
             outcome = await self._deliver(
                 prepared, events, session_id, tools, drafts, work, steering, prepare_input
             )

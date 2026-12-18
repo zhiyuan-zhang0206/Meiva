@@ -29,7 +29,11 @@ def standing_context(
 
     def context(agent: UUID) -> HostedContext:
         return HostedContext(
-            entries[agent].workspace, shared_memory, partial(ancestors, agent), extensions
+            entries[agent].workspace,
+            bridge.local_node,
+            shared_memory,
+            partial(ancestors, agent),
+            extensions,
         )
 
     return context

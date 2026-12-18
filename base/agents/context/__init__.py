@@ -136,6 +136,7 @@ class NativeHostPrompt:
 @dataclass(frozen=True, slots=True)
 class HostedContext:
     workspace: Path
+    local_machine: str
     shared_memory: Path
     ancestors: Callable[[], tuple[tuple[BornAncestor, Path | None], ...]]
     extensions: ExtensionRegistry

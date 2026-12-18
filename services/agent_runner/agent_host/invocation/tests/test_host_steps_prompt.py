@@ -320,6 +320,7 @@ async def test_external_startup_delivers_ranked_meiva_memory(
     )
     standing = HostedContext(
         workspace,
+        "mini",
         shared,
         lambda: ((BornAncestor(agent_id=42, label="Parent", machine="mini", depth=1), ancestor),),
         builtin_registry().hosted_prompt(),

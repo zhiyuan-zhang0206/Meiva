@@ -53,6 +53,7 @@ from .foreground import (
 )
 from .reply_stream import REPLY_DRAFT_INSTRUCTION, ProviderReplyDrafts
 from .sdk_tools import HostToolLaunch, ProcessSDKRegistration
+from .window_record import WindowRecord
 from .work_steps import ProviderWorkSteps
 
 # meiva:link base/lm/harness/docs/host-turn.md
@@ -351,8 +352,6 @@ class HostAgyResident:
         clock: SessionClock,
         publish: Callable[[AgyBackgroundRecord], Awaitable[None]],
         tasks: asyncio.TaskGroup,
-        *,
-        previous_input_offset: int | None = None,
     ) -> None:
         self._session = _agy(config, clock)
         self._home, self._resume, self._publish = config.provider_home, resume, publish
@@ -366,8 +365,7 @@ class HostAgyResident:
         self._resume_mismatch = False
         self._registration = ProcessSDKRegistration()
         self._window = ContextWindow(resumed=resume is not None)
-        self._compaction: tuple[tuple[int, int] | None, int] | None = None
-        self._window_floor = previous_input_offset
+        self._window_record = WindowRecord()
         self._submitted = False
         # Set by an in-band interrupt the CLI confirmed: the turn settles interrupted and the
         # process keeps its background work.
@@ -494,15 +492,12 @@ class HostAgyResident:
     async def _prepare_window(
         self, entry: HarnessInput, window: WindowRequest | None
     ) -> HarnessInput:
-        if window is not None:
-            snapshot = await asyncio.to_thread(self._session.transcript)
-            marker = snapshot.latest_compaction()
-            if marker is not None and marker != self._compaction:
-                if self._window_floor is not None and marker[1] > self._window_floor:
-                    self._window.compacted()
-                self._compaction = marker
-            self._window_floor = -1
-        return await self._window.prepare(entry, window)
+        due = (
+            await asyncio.to_thread(self._window_record.agy_due, self._home, self._identity)
+            if window is not None and self._identity is not None
+            else None
+        )
+        return await self._window.prepare(entry, window, compaction_due=due)
 
     @property
     def in_turn(self) -> bool:

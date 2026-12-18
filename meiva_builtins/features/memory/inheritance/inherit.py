@@ -91,6 +91,7 @@ def inherited_memory_note(ctx: MeivaContext) -> HumanMessage | None:
 
     aid = agent_id(ctx)
     if ctx.hosted_context is not None:
+        this_machine = ctx.hosted_context.local_machine
         rows = ctx.hosted_context.ancestors()
         chain = tuple(
             Ancestor(agent_id=row.agent_id, label=row.label, machine=row.machine) for row, _ in rows
@@ -101,14 +102,14 @@ def inherited_memory_note(ctx: MeivaContext) -> HumanMessage | None:
             return None
         home = ctx.require_meiva_home()
         workspaces = {row.agent_id: workspace_path(home, row.agent_id) for row in chain}
-    try:
-        this_machine = ctx.require_machine().name()
-    except MachineNameMissing:
-        logger.warning(
-            "[inherited-memory] this host has no machine name — inheritance skipped",
-            agent_id=aid,
-        )
-        return None
+        try:
+            this_machine = ctx.require_machine().name()
+        except MachineNameMissing:
+            logger.warning(
+                "[inherited-memory] this host has no machine name — inheritance skipped",
+                agent_id=aid,
+            )
+            return None
     split = split_ancestors(chain, depth=depth, this_machine=this_machine)
     rendered = render_inherited(
         _read_entries(split.local, workspaces),

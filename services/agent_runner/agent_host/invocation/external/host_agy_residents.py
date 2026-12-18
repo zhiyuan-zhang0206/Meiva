@@ -23,7 +23,6 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
 )
-from services.agent_runner.agent_host.invocation.provider.agy_record import AgyHostRecord
 from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostAgyResident,
@@ -141,20 +140,7 @@ class HostAgyResidents:
             proof = proof.model_copy(update={"reply_mode": "prefix"})
             await self._report(agent, writer, config.provider_home, proof)
 
-        previous = request.previous
-        previous_input_offset = (
-            AgyHostRecord.model_validate_json(previous.evidence_ref).start
-            if previous is not None and previous.session_id == resume
-            else None
-        )
-        process = HostAgyResident(
-            config,
-            resume,
-            self._clock,
-            publish,
-            self._tasks,
-            previous_input_offset=previous_input_offset,
-        )
+        process = HostAgyResident(config, resume, self._clock, publish, self._tasks)
         await self._reserve_writer(agent, writer)
         resident = self._live[agent] = _Resident(writer, process)
         self._used[agent] = self._monotonic()

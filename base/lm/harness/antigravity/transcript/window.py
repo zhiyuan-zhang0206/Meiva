@@ -10,6 +10,8 @@ from base.lm.harness.session.transcript import stamp_of
 from base.lm.harness.session.transcript.entries import (
     Anomaly,
     AnyEntry,
+    Compaction,
+    HumanInput,
     InputRow,
 )
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
@@ -28,6 +30,17 @@ def session_file(environ: Mapping[str, str], conversation_id: str) -> Path | Non
         / ".system_generated/logs/transcript_full.jsonl"
     )
     return path if path.is_file() else None
+
+
+def standing_context_entry(row: FileRow) -> tuple[int, Compaction | HumanInput] | None:
+    # Checkpoints and user inputs share their native step index across both transcript views.
+    step = row.row.get("step_index")
+    if type(step) is not int or step < 0 or row.row.get("type") not in ("CHECKPOINT", "USER_INPUT"):
+        return None
+    _, entries = parse_row(ParseState(), row.row, offset=row.offset)
+    return next(
+        ((step, entry) for entry in entries if isinstance(entry, (Compaction, HumanInput))), None
+    )
 
 
 # meiva:note
