@@ -21,6 +21,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     NodeConfig,
     config_from_host_json,
     read_config,
+    read_deploy_config,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.host_json import (
     HOST_BOOTSTRAP_FIELDS,
@@ -93,6 +94,31 @@ def test_unknown_and_roster_keys_of_a_bootstrap_fail_fast(tmp_path: Path) -> Non
     _ = config.write_text(bootstrap.replace('"node"', '"owner": 1,\n  "node"', 1))
     with pytest.raises(ValueError, match="'owner' is not a node bootstrap field"):
         _ = read_config(config, home=request.home)
+
+
+def test_deploy_reads_imported_roster_structure_without_agent_settings(tmp_path: Path) -> None:
+    request, expected = legacy_home(tmp_path, agents=1, routes=1)
+    home, path = request.home, request.config
+    _ = keep_only_the_bootstrap(fixture_registry(home), path)
+
+    with closing(sqlite3.connect(home / "state" / "host.db")) as conn, conn:
+        _ = conn.execute(
+            "UPDATE host_agent_registry SET entry_json = "
+            "json_set(entry_json, '$.reasoning_effort', 'retired') WHERE kind = 'configured'"
+        )
+    assert [entry.agent for entry in read_deploy_config(path, home=home).agents] == [
+        entry.agent for entry in expected.agents
+    ]
+    with pytest.raises(ValueError, match="unknown host harness reasoning effort"):
+        _ = read_config(path, home=home)
+
+    with closing(sqlite3.connect(home / "state" / "host.db")) as conn, conn:
+        _ = conn.execute(
+            "UPDATE host_agent_registry SET entry_json = "
+            "json_remove(entry_json, '$.placement') WHERE kind = 'configured'"
+        )
+    with pytest.raises(ValueError, match="placement"):
+        _ = read_deploy_config(path, home=home)
 
 
 def test_a_bootstrap_with_the_retired_schedule_section_loads_and_the_first_start_drops_it(

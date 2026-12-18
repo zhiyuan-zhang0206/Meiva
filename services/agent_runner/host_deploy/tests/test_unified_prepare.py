@@ -216,6 +216,6 @@ async def test_prepare_full_then_delta_reuses_pools_and_reports_diff(tmp_path: P
     assert doc2 is not None
     assert doc2["bundle_kind"] == "delta"
     assert doc2["cache_hits"] == ["venv", "node_modules", "web_build"]
-    assert doc2["changed_paths_count"] == 2
+    assert "changed_paths_count" not in doc2
     venv = (layout.releases_dir / "rel-v2" / ".venv").resolve()
     assert venv == (layout.releases_dir / "rel-v1" / ".venv").resolve()

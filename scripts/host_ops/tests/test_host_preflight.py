@@ -6,6 +6,7 @@ import json
 import plistlib
 from pathlib import Path
 
+import pytest
 from pydantic import TypeAdapter
 
 from scripts.host_ops.host_deploy.plist import plan_installed_host, run_host_preflight
@@ -49,7 +50,6 @@ def test_the_derived_host_plist_keeps_the_installed_unit_but_not_the_oauth_token
         user_home,
         _deploy(),
         read=lambda path: raw if path == plist_path else None,
-        run=lambda _script: (1, b""),
     )
     assert plan.error is None and plan.rendered is not None
     assert plan.dropped == ("--live-chat-labels-file", "gone.json")
@@ -63,10 +63,7 @@ def test_the_derived_host_plist_keeps_the_installed_unit_but_not_the_oauth_token
     assert missing.error is not None and "no host plist" in missing.error
 
 
-def test_host_preflight_succeeds_with_a_logged_out_claude_agent(tmp_path: Path) -> None:
-    claude = tmp_path / "claude"
-    _ = claude.write_text("#!/bin/sh\nprintf '%s\\n' '{\"loggedIn\":false}'\n", encoding="utf-8")
-    claude.chmod(0o700)
+def test_host_preflight_reads_the_roster_without_loading_agent_settings(tmp_path: Path) -> None:
     config = tmp_path / "host.json"
     document = {"payload": "{}", "signature": "0" * 128}
     _ = config.write_text(
@@ -83,10 +80,12 @@ def test_host_preflight_succeeds_with_a_logged_out_claude_agent(tmp_path: Path) 
                         "placement": [document],
                         "workspace": str(tmp_path / "workspace"),
                         "activate": True,
-                        "harness": "claude_code",
+                        "harness": "unknown-harness",
+                        "reasoning_effort": "unknown-effort",
+                        "native": {"model_credentials_from_runner": True},
                     },
                 ],
-                "claude": str(claude),
+                "claude_balance_source": "old-settings",
                 "port": 8280,
                 "local_token_file": str(tmp_path / "local-token"),
                 "deploy": _deploy().model_dump(mode="json"),
@@ -108,7 +107,10 @@ def test_host_preflight_succeeds_with_a_logged_out_claude_agent(tmp_path: Path) 
         }
     )
     out = tmp_path / "staged.plist"
-    _ = run_host_preflight(
-        tmp_path, out, user_home=tmp_path, read=lambda _path: plist, run=lambda _s: (1, b"")
-    )
+    _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)
     assert _OBJ.validate_python(plistlib.loads(out.read_bytes()))["Label"] == _HOST
+
+    invalid_port = config.read_text().replace('"port": 8280', '"port": 70000')
+    _ = config.write_text(invalid_port, encoding="utf-8")
+    with pytest.raises(ValueError, match="port"):
+        _ = run_host_preflight(tmp_path, out, user_home=tmp_path, read=lambda _path: plist)

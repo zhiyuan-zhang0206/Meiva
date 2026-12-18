@@ -24,26 +24,8 @@ from services.agent_runner.host_deploy.git_store import BundleInfo, StagedBundle
 _SAMPLE_SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
 
 
-def _sample_host_dict(
-    *,
-    ssh_target: str | None = "main-mini",
-    web_label: str | None = "io.meiva.web.main-mini",
-) -> dict[str, object]:
-    return {
-        "ssh_target": ssh_target,
-        "host_home": "/Users/test/.meiva/host",
-        "python_bin": "/opt/homebrew/bin/python3.12",
-        "uv_bin": "/opt/homebrew/bin/uv",
-        "node_bin": "/opt/homebrew/bin/node",
-        "pnpm_bin": "/opt/homebrew/bin/pnpm",
-        "host_label": "io.meiva.host.main-mini",
-        "web_label": web_label,
-        "browser_port": 8280,
-        "web_port": 8290,
-        "health_timeout_s": 15.0,
-        "web_health_timeout_s": 20.0,
-        "backup_host_db": True,
-    }
+def _sample_host_dict() -> dict[str, object]:
+    return {"health_timeout_s": 15.0, "web_health_timeout_s": 20.0}
 
 
 def test_load_fleet_config_validates_strictly(tmp_path: Path) -> None:
@@ -51,19 +33,21 @@ def test_load_fleet_config_validates_strictly(tmp_path: Path) -> None:
     _ = cfg_path.write_text(
         json.dumps(
             {
+                "controller_home": "/srv/meiva/host",
                 "hosts": {
-                    "local": _sample_host_dict(ssh_target=None, web_label=None),
-                    "main-mini": _sample_host_dict(ssh_target="main-mini"),
-                }
+                    "local": {},
+                    "main-mini": _sample_host_dict(),
+                },
             }
         ),
         encoding="utf-8",
     )
     cfg = load_fleet_config(cfg_path)
     assert list(cfg.hosts) == ["local", "main-mini"]
-    assert cfg.hosts["local"].ssh_target is None
-    assert cfg.hosts["local"].web_label is None
-    assert cfg.hosts["main-mini"].browser_port == 8280
+    assert cfg.controller_home == "/srv/meiva/host"
+    assert cfg.hosts["local"].health_timeout_s == 30.0
+    assert cfg.hosts["main-mini"].health_timeout_s == 15.0
+    assert cfg.hosts["main-mini"].web_health_timeout_s == 20.0
 
     bad_payloads: list[tuple[object, type[Exception], str]] = [
         ([], ValueError, "JSON object"),
@@ -76,20 +60,15 @@ def test_load_fleet_config_validates_strictly(tmp_path: Path) -> None:
             ValueError,
             "must match host key",
         ),
-        ({"hosts": {"a": {**_sample_host_dict(), "browser_port": 70000}}}, ValueError, "1..65535"),
-        ({"hosts": {"a": {**_sample_host_dict(), "web_port": True}}}, TypeError, "integer port"),
         (
             {"hosts": {"a": {**_sample_host_dict(), "health_timeout_s": 0}}},
             ValueError,
             "finite and > 0",
         ),
-        ({"hosts": {"a": {**_sample_host_dict(), "backup_host_db": "yes"}}}, TypeError, "boolean"),
-        ({"hosts": {"a": {**_sample_host_dict(), "host_home": "   "}}}, ValueError, "non-empty"),
-        (
-            {"hosts": {"a": {**_sample_host_dict(), "ssh_target": "mini; rm -rf /"}}},
-            ValueError,
-            "unsafe characters",
-        ),
+        ({"hosts": {"a": {"force": "yes"}}}, TypeError, "boolean"),
+        ({"hosts": {"a": {"peer_url": "   "}}}, ValueError, "non-empty"),
+        ({"hosts": {"a": {"ssh_target": "mini"}}}, ValueError, "Unknown keys"),
+        ({"hosts": {"a": {}}, "services": {}}, ValueError, "Unknown top-level"),
     ]
     for payload, exc_type, match in bad_payloads:
         _ = cfg_path.write_text(json.dumps(payload), encoding="utf-8")
@@ -97,19 +76,8 @@ def test_load_fleet_config_validates_strictly(tmp_path: Path) -> None:
             _ = load_fleet_config(cfg_path)
 
 
-def _target(name: str, *, web_label: str | None = "io.meiva.web.x") -> FleetHostTarget:
-    return FleetHostTarget(
-        name=name,
-        ssh_target=None,
-        host_home=f"/Users/test/{name}/host",
-        python_bin="/usr/bin/python3",
-        uv_bin="/opt/homebrew/bin/uv",
-        node_bin="/opt/homebrew/bin/node",
-        pnpm_bin="/opt/homebrew/bin/pnpm",
-        host_label=f"io.meiva.host.{name}",
-        web_label=web_label,
-        peer_url=f"http://127.0.0.1:1/{name}",
-    )
+def _target(name: str) -> FleetHostTarget:
+    return FleetHostTarget(name=name, peer_url=f"http://127.0.0.1:1/{name}")
 
 
 def _config(*names: str) -> FleetConfig:

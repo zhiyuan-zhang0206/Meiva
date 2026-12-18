@@ -190,9 +190,8 @@ def _plan_host(
     via = f" via peer ({peer_url})" if peer_url is not None else ""
     return HostRolloutResult(
         target.name,
-        target.ssh_target,
         ok=True,
-        message=f"Would deploy {release_id} to {target.host_home} ({target.host_label}){via}",
+        message=f"Would deploy {release_id} to {target.name}{via}",
     )
 
 
@@ -205,7 +204,6 @@ def _failed(
     stages = [] if rec is None else rec.stages()
     return HostRolloutResult(
         target.name,
-        target.ssh_target,
         ok=False,
         message=message,
         stages=tuple(stages),
@@ -603,7 +601,6 @@ def _host_result(run: _HostRun) -> HostRolloutResult:
     outcome = _outcome(doc)
     return HostRolloutResult(
         run.target.name,
-        run.target.ssh_target,
         ok=outcome == "ok",
         message=str(doc.get("message", "ok" if outcome == "ok" else "peer deploy failed")),
         restarted_services=_str_tuple(doc.get("restarted_services")),

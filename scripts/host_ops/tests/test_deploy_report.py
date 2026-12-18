@@ -47,7 +47,7 @@ def test_stage_table_orders_by_start_and_marks_slowest() -> None:
 
 
 def test_fleet_timings_lists_controller_totals_and_each_host() -> None:
-    host = HostRolloutResult("mini", None, ok=False, stages=tuple(_STAGES))
+    host = HostRolloutResult("mini", ok=False, stages=tuple(_STAGES))
     result = FleetRolloutResult(
         "main",
         "a" * 40,

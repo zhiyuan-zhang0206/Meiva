@@ -478,9 +478,7 @@ def _timing_summary(doc: dict[str, object] | None) -> dict[str, object]:
     if doc is None:
         return {}
     return {
-        key: doc[key]
-        for key in ("stages", "timings", "cache_hits", "bundle_kind", "changed_paths_count")
-        if key in doc
+        key: doc[key] for key in ("stages", "timings", "cache_hits", "bundle_kind") if key in doc
     }
 
 

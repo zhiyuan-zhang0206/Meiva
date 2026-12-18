@@ -137,9 +137,12 @@ class ChatBirthConfig(StrictJSON):
         return self
 
 
-class AgentConfig(RouteConfig):
+class _ConfiguredRoute(RouteConfig):
     workspace: Path
     activate: bool
+
+
+class AgentConfig(_ConfiguredRoute):
     harness: Literal[Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] = (
         Harness.CLAUDE_CODE
     )
@@ -292,17 +295,14 @@ class ClaudeBalanceSource(StrictJSON):
     agent: UUID
 
 
-class NodeConfig(StrictJSON):
+class _HostBootstrap[AgentT: RouteConfig](StrictJSON):
     node: str
     cluster: str
     operator_key: HexKey
     genesis_digest: HexKey
     membership: Annotated[list[SignedDocument], Field(min_length=1)]
-    agents: list[AgentConfig]
+    agents: list[AgentT]
     routes: list[RouteConfig] = Field(default_factory=list)
-    claude: Path | None = None
-    codex: Path | None = None
-    antigravity: Path | None = None
     port: Port
     local_token_file: Path
     workspace_root: Path | None = None
@@ -310,10 +310,7 @@ class NodeConfig(StrictJSON):
     peer: PeerConfig | None = None
     legacy_aliases: LegacyAliasConfig | None = None
     cluster_read: object | None = Field(default=None, exclude=True)
-    subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
-    claude_balance_source: ClaudeBalanceSource | None = None
     enable_sdk: bool = False
-    harness_skip_permissions: bool = False
     poll_s: PositiveSeconds = 1.0
     external_mcp_issuer_url: str | None = None
     external_mcp_allow_fake_ip_webhooks: bool = False
@@ -325,6 +322,34 @@ class NodeConfig(StrictJSON):
     @classmethod
     def _validate_http_url(cls, value: str | None) -> str | None:
         return validate_http_url(value)
+
+    @model_validator(mode="after")
+    def validate_roster(self) -> Self:
+        ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
+        if len(set(ids)) != len(ids):
+            raise ValueError("agent IDs in agents and routes must be unique")
+        if self.peer is not None and self.peer.port == self.port:
+            raise ValueError("local and peer listeners must have distinct ports")
+        return self
+
+
+class _DeployAgent(_ConfiguredRoute):
+    model_config = ConfigDict(extra="ignore")
+
+
+class DeployHostConfig(_HostBootstrap[_DeployAgent]):
+    """The host bootstrap and placement roster read by deployment."""
+
+    model_config = ConfigDict(extra="ignore")
+
+
+class NodeConfig(_HostBootstrap[AgentConfig]):
+    claude: Path | None = None
+    codex: Path | None = None
+    antigravity: Path | None = None
+    subscription_balances: Annotated[tuple[SubscriptionAccount, ...], Field(max_length=16)] = ()
+    claude_balance_source: ClaudeBalanceSource | None = None
+    harness_skip_permissions: bool = False
 
     def effective_node_key_file(self) -> Path | None:
         return self.node_key_file or (None if self.peer is None else self.peer.node_key_file)
@@ -344,14 +369,10 @@ class NodeConfig(StrictJSON):
         )
 
     @model_validator(mode="after")
-    def validate_roster(self) -> Self:
-        ids = [parse_agent_uuid(entry.agent) for entry in (*self.agents, *self.routes)]
-        if len(set(ids)) != len(ids):
-            raise ValueError("agent IDs in agents and routes must be unique")
+    def validate_native_threads(self) -> Self:
         native_threads = [entry.native.thread_id for entry in self.agents if entry.native]
         if len(set(native_threads)) != len(native_threads):
             raise ValueError("Native thread IDs on this node must be unique")
-        self._validate_peer()
         return self
 
     @model_validator(mode="after")
@@ -385,10 +406,6 @@ class NodeConfig(StrictJSON):
             for entry in self.agents
         ):
             raise ValueError("The Claude balance source requires an active local Claude Code Agent")
-
-    def _validate_peer(self) -> None:
-        if self.peer is not None and self.peer.port == self.port:
-            raise ValueError("local and peer listeners must have distinct ports")
 
     @model_validator(mode="after")
     def validate_blocked_history_aliases(self) -> Self:
@@ -453,13 +470,28 @@ def read_config(path: Path, *, home: Path) -> NodeConfig:
     return config_from_host_json(raw, read_stored_registry(registry_database(home)), home=home)
 
 
+def read_deploy_config(path: Path, *, home: Path) -> DeployHostConfig:
+    """Read the host bootstrap and roster structure without loading Agent provider settings."""
+    raw = read_host_json(path, home=home)
+    stored = read_stored_registry(registry_database(home), normalize_agents=False)
+    return DeployHostConfig.model_validate_json(
+        _host_config_json(raw, stored, home=home, normalize_agents=False)
+    )
+
+
 def config_from_host_json(raw: bytes, stored: StoredRegistry | None, *, home: Path) -> NodeConfig:
-    document = host_json_document(raw, home=home)
+    return NodeConfig.model_validate_json(_host_config_json(raw, stored, home=home))
+
+
+def _host_config_json(
+    raw: bytes, stored: StoredRegistry | None, *, home: Path, normalize_agents: bool = True
+) -> str:
+    document = host_json_document(raw, home=home, normalize_agents=normalize_agents)
     if stored is None:
         if "agents" not in document:
             raise ValueError("host.json is a node bootstrap but host.db has no Agent registry")
-        return NodeConfig.model_validate_json(json.dumps(document))
-    return NodeConfig.model_validate_json(compose_node_json(node_bootstrap(document), stored))
+        return json.dumps(document)
+    return compose_node_json(node_bootstrap(document), stored)
 
 
 def read_host_json(path: Path, *, home: Path) -> bytes:
