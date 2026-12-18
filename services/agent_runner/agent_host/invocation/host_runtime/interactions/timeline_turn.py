@@ -582,6 +582,8 @@ async def reconcile_operator_turn(
     prove: Callable[[UUID, str, str | None, str], HostTurnResult] | None,
     interrupt: Callable[..., Awaitable[tuple[HostTurnRecord, str]]] | None,
 ) -> JSONAnswer:
+    if await asyncio.to_thread(turns.writes.client_binding, agent) is not None:
+        return operator_json(409, {"error": "the current session is owned by the attached client"})
     if harness is Harness.ANTIGRAVITY:
         return await _reconcile_agy(turns, agent, operator, query, interrupt)
     if prove is None or harness not in (Harness.CODEX, Harness.CLAUDE_CODE):

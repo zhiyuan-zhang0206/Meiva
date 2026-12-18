@@ -775,6 +775,11 @@ async def test_attached_home_boot_and_restart_keep_managed_runtime_disabled(
                 "/host-local/cancel", json={"agent": agent, "inbox_id": "1"}
             )
             assert cancelled.status_code == 409, cancelled.text
+            for route in ("reconcile", "settle"):
+                response = await client.post(
+                    f"/host-local/{route}", json={"agent": agent, "inbox_id": 1, "dry_run": False}
+                )
+                assert response.status_code == 409, response.text
     assert not launched.exists()
     with writes.local_turn_transaction(entry.agent, write=False) as (conn, _):
         assert (

@@ -449,6 +449,7 @@ class HostTurnExecutor:
         proven_outcome: HostTurnResult | Literal[HostTurnFailure.NOT_SUBMITTED],
     ) -> HostTurnRecord:
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
+            require_managed(conn)
             if not state.writable:
                 raise AgentFrozenError(f"agent {agent} is frozen for transfer; retry later")
             current = latest_turn(conn) if has_turn_schema(conn) else None
@@ -651,11 +652,7 @@ class HostTurnExecutor:
         handoff_id, wake = self.active_handoff(agent)
         admit = partial(claim_input, handoff_id=handoff_id, handoff_wake=wake)
         with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
-            if (
-                not state.writable
-                or read_client_binding(conn) is not None
-                or admit(conn, agent) is None
-            ):
+            if not state.writable or admit(conn, agent) is None:
                 return None
         with self.writes.local_turn_transaction(agent, write=True) as (conn, state):
             if not state.writable or read_client_binding(conn) is not None:
@@ -680,6 +677,7 @@ class HostTurnExecutor:
     ) -> HostTurnRecord:
         terminal = outcome.record
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+            require_managed(conn)
             _require_claim_receipt(conn, agent, running)
             committed = read_turn(conn, running.inbox_id)
             if (
