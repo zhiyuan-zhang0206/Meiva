@@ -47,7 +47,10 @@ async def compose_external_context(
         else []
     )
     if fresh_session:
-        notes.insert(0, turn_guidance(now=now, inputs=inputs))
+        notes.insert(
+            0,
+            turn_guidance(now=now, inputs=inputs, include_visibility=config.input_settings is None),
+        )
     if prompted is not None and config.input_settings is not None and config.meiva_home is not None:
         recall = await external_skill_recall(
             raw,

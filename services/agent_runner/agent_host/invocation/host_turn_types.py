@@ -31,6 +31,7 @@ from base.lm.system_note import unwrap_system_note
 from base.log import logger
 
 HARNESS_HANDOFF_KIND = "harness_handoff"
+HARNESS_HANDOFF_DELIVERED_KIND = "harness_handoff_delivered"
 QUOTA_WARNING_KIND = "quota_warning"
 QUOTA_WARNING_PREFIX = "quota-warning:"
 QUOTA_RETRY_KIND = "quota_retry"

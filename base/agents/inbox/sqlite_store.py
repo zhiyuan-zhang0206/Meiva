@@ -196,6 +196,7 @@ def read_inbound_facts(
     limit: int,
     before_id: int | None = None,
     descending: bool = False,
+    exclude_kind: str | None = None,
 ) -> list[HostInboundFact]:
     if (
         type(after_id) is not int
@@ -216,6 +217,7 @@ def read_inbound_facts(
         through_id=MAX_SEQ if before_id is None else before_id - 1,
         limit=limit,
         descending=descending,
+        exclude_kind=exclude_kind,
     )
 
 
@@ -229,10 +231,14 @@ def read_inbound_fact(conn: Connection, agent: UUID, inbox_id: int) -> HostInbou
 _INBOX_FACT_QUERY = """
 WITH input_ids(id) AS (
     SELECT id FROM host_inbox
-    WHERE id > ? AND id <= ? ORDER BY id {order} LIMIT ?
+    WHERE id > ? AND id <= ? AND (? IS NULL OR kind <> ?) ORDER BY id {order} LIMIT ?
 ), receipt_ids(id) AS (
     SELECT inbox_id FROM host_inbox_receipts
-    WHERE inbox_id > ? AND inbox_id <= ? ORDER BY inbox_id {order} LIMIT ?
+    WHERE inbox_id > ? AND inbox_id <= ?
+      AND (? IS NULL OR NOT EXISTS (
+          SELECT 1 FROM host_inbox WHERE id = inbox_id AND kind = ?
+      ))
+    ORDER BY inbox_id {order} LIMIT ?
 ), inbox_ids(id) AS (
     SELECT id FROM input_ids
     UNION
@@ -261,12 +267,13 @@ def _read_inbound_facts(
     through_id: int,
     limit: int,
     descending: bool = False,
+    exclude_kind: str | None = None,
 ) -> list[HostInboundFact]:
     if not conn.in_transaction:
         raise RuntimeError("inbox facts must share the owner snapshot transaction")
-    cursor = (after_id, through_id)
+    cursor = (after_id, through_id, exclude_kind, exclude_kind, limit)
     query = _INBOX_FACT_DESC if descending else _INBOX_FACT_ASC
-    rows = conn.execute(query, (*cursor, limit, *cursor, limit, limit))
+    rows = conn.execute(query, (*cursor, *cursor, limit))
     return [_inbound_fact(agent, row) for row in object_sequence(rows.fetchall())]
 
 
