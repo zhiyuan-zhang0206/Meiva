@@ -666,3 +666,37 @@ async def test_a_turn_antigravity_runs_by_itself_is_one_cli_turn_after_its_inbox
     assert turn.after_inbox_id == first.inbox_id
     assert await adapter.read_reply(AGENT, turn.result) == "detached fixture reply"
     assert executor.read_page(AGENT, after_id=0, limit=5)[-1].turn == first, "no inbox row"
+
+
+@pytest.mark.parametrize("reopen", [False, True])
+async def test_antigravity_checkpoint_refreshes_the_next_input(
+    tmp_path: Path, reopen: bool
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = _configured(home)
+    clock = system_clock()
+    adapter = HostHarnessAdapter({AGENT: config}, writes, clock=clock)
+    executor = HostTurnExecutor(writes, adapter.run_turn, clock.now, adapter.read_reply)
+
+    async def send(text: str) -> None:
+        _ = writes.accept(
+            InboundRequest(
+                AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+            )
+        )
+        result = await executor.run_next(AGENT)
+        assert result is not None and result.status is HostTurnStatus.COMPLETED
+
+    async with asyncio.timeout(10), adapter.resident_scope():
+        await send("first")
+        path = next(home.glob("**/transcript_full.jsonl"))
+        with path.open("a", encoding="utf-8") as stream:
+            _ = stream.write(json.dumps({"type": "CHECKPOINT", "status": "DONE"}) + "\n")
+        if reopen:
+            await adapter.retire(AGENT)
+        await send("after checkpoint")
+        await send("ordinary follow-up")
+
+    inputs = [line for line in path.read_text().splitlines() if '"type": "USER_INPUT"' in line]
+    assert [line.count("Notice from MMH (turn guidance)") for line in inputs] == [1, 1, 0]
+    assert "The harness compacted its context." in inputs[1]

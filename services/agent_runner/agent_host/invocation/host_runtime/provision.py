@@ -394,10 +394,4 @@ def _install_membership(
 
 
 def vault_memory_root(home: Path, user_home: Path) -> Path:
-    local_mem = home / "vault" / "memory"
-    if local_mem.is_dir():
-        return local_mem
-    user_mem = user_home / ".meiva" / "vault" / "memory"
-    if user_mem.is_dir():
-        return user_mem
-    return memory_dir(home=home)
+    return memory_dir(home=home, fallback_home=user_home / ".meiva")

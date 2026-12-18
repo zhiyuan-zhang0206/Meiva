@@ -28,7 +28,7 @@ from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolicy
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.delivery import InputPreparation
-from base.lm.harness.session import BackgroundItem
+from base.lm.harness.session import BackgroundItem, ResumeIdentityMismatchError
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.lm.system_note import wrap_system_note
 from base.log import logger
@@ -37,6 +37,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import External
 
 from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
 from .agy_record import AgyHostRecordError
+from .context_window import ContextWindow, WindowRequest
 from .desktop_mcps import desktop_mcp_environment, desktop_mcp_scopes
 from .foreground import (
     ClaudeRateLimitObserver as ClaudeRateLimitObserver,
@@ -350,6 +351,8 @@ class HostAgyResident:
         clock: SessionClock,
         publish: Callable[[AgyBackgroundRecord], Awaitable[None]],
         tasks: asyncio.TaskGroup,
+        *,
+        previous_input_offset: int | None = None,
     ) -> None:
         self._session = _agy(config, clock)
         self._home, self._resume, self._publish = config.provider_home, resume, publish
@@ -360,7 +363,11 @@ class HostAgyResident:
         self._ready = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._unconfirmed_isolation = False
+        self._resume_mismatch = False
         self._registration = ProcessSDKRegistration()
+        self._window = ContextWindow(resumed=resume is not None)
+        self._compaction: tuple[tuple[int, int] | None, int] | None = None
+        self._window_floor = previous_input_offset
         self._submitted = False
         # Set by an in-band interrupt the CLI confirmed: the turn settles interrupted and the
         # process keeps its background work.
@@ -373,6 +380,7 @@ class HostAgyResident:
             self._identity = opened_identity(self._session, self._resume)
             self._ready.set()
             async for event in self._session.events():
+                await self._window.observe(event)
                 if isinstance(event, SessionFailed):
                     self._unconfirmed_isolation = True
                 if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS:
@@ -386,6 +394,8 @@ class HostAgyResident:
                     background = None
                 elif self._wanted is not None:
                     self._wanted.put_nowait(event)
+        except ResumeIdentityMismatchError:
+            self._resume_mismatch = True
         except Exception:
             logger.opt(exception=True).warning("Resident Antigravity provider stopped")
         finally:
@@ -409,6 +419,8 @@ class HostAgyResident:
 
     def _admit(self) -> str | HostHarnessOutcome:
         """The session a new foreground input goes to, or why it cannot be submitted now."""
+        if self._resume_mismatch:
+            return HostHarnessOutcome("resume_mismatch", self._resume)
         if self._identity is None or self._task is None or self._task.done():
             return HostHarnessOutcome(
                 "not_submitted", self._resume, "Antigravity process unavailable"
@@ -434,6 +446,7 @@ class HostAgyResident:
         work: ProviderWorkSteps | None = None,
         steering: ProviderChatSteering | None = None,
         prepare_input: InputPreparation | None = None,
+        window: WindowRequest | None = None,
     ) -> HostHarnessOutcome:
         observed = ObservedHostTurn(drafts=drafts, work=work, steering=steering)
         submitted = foreground_settled = False
@@ -452,7 +465,8 @@ class HostAgyResident:
                 return identity
             events = asyncio.Queue[BridgeEvent]()
             self._wanted, self._submitted, self._interrupted = events, False, None
-            await self._session.deliver_with_opening((input,), prepare=prepare)
+            entry = await self._prepare_window(input, window)
+            await self._session.deliver_with_opening((entry,), prepare=prepare)
             outcome = await observed.wait(
                 self._session, input.key, identity, events=queued_events(events)
             )
@@ -471,10 +485,24 @@ class HostAgyResident:
                 "unknown" if submitted else "not_submitted", self._identity, type(error).__name__
             )
         finally:
+            self._window.finish()
             if submitted and not foreground_settled:
                 self._unconfirmed_isolation = True
             if events is not None:
                 self._wanted = None
+
+    async def _prepare_window(
+        self, entry: HarnessInput, window: WindowRequest | None
+    ) -> HarnessInput:
+        if window is not None:
+            snapshot = await asyncio.to_thread(self._session.transcript)
+            marker = snapshot.latest_compaction()
+            if marker is not None and marker != self._compaction:
+                if self._window_floor is not None and marker[1] > self._window_floor:
+                    self._window.compacted()
+                self._compaction = marker
+            self._window_floor = -1
+        return await self._window.prepare(entry, window)
 
     @property
     def in_turn(self) -> bool:
@@ -582,7 +610,7 @@ def opened_identity(session: _Session, expected: str | None) -> str:
     opened = session.session_id
     if opened is not None:
         if expected is not None and opened != expected:
-            raise RuntimeError("Provider opened a different session")
+            raise ResumeIdentityMismatchError("Provider opened a different session")
         return _require_session_id(opened)
     if isinstance(session, ClaudeSession) and expected is not None:
         return expected

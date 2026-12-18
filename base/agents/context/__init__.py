@@ -67,6 +67,7 @@ from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.native_process.turn_identity import HostedTurnResources, NativeTurn
 
 __all__ = [
+    "HostedContext",
     "MeivaContext",
     "NativeHostPrompt",
     "agent_id_from_config",
@@ -80,6 +81,7 @@ if TYPE_CHECKING:
     from langchain_core.runnables import RunnableConfig
 
     from base.agents.context.extensions import ExtensionRegistry
+    from base.agents.incarnation.host_capability_wire import BornAncestor
     from base.agents.questions.model import OpenQuestion
     from base.host.env.agent_slices import AgentSlices
     from base.packages.composer_commands import CommandCatalog
@@ -129,6 +131,14 @@ class NativeHostPrompt:
     def __post_init__(self) -> None:
         if not self.workspace.is_absolute():
             raise ValueError("Native host prompt requires an absolute workspace")
+
+
+@dataclass(frozen=True, slots=True)
+class HostedContext:
+    workspace: Path
+    shared_memory: Path
+    ancestors: Callable[[], tuple[tuple[BornAncestor, Path | None], ...]]
+    extensions: ExtensionRegistry
 
 
 @dataclass(frozen=True)
@@ -289,6 +299,7 @@ class MeivaContext:
 
     claim_native_inbox: Callable[[], Awaitable[list[ClaimedInbound]]] | None = None
     native_host_prompt: NativeHostPrompt | None = None
+    hosted_context: HostedContext | None = None
 
     def builds_standing_context(self) -> bool:
         if self.native_host_prompt is None:
@@ -305,6 +316,8 @@ class MeivaContext:
             if self.require_identity().agent_id != agent_id:
                 raise ValueError("Native host workspace belongs to a different agent")
             return prompt.workspace
+        if self.hosted_context is not None and self.require_identity().agent_id == agent_id:
+            return self.hosted_context.workspace
         from base.paths import workspace_dir
 
         return workspace_dir(agent_id, home=self.require_meiva_home())

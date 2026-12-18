@@ -58,6 +58,7 @@ from base.lm.harness.claude.transcript.window import OpeningInputRecord
 from base.lm.harness.delivery import HarnessInput, InputPhase, Reconciliation, validated_batch
 from base.lm.harness.events import (
     AckSignal,
+    ContextCompacted,
     HarnessCause,
     InterruptConfirmed,
     SessionFailed,
@@ -472,6 +473,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
 
     async def _handle_session_message(self, message: object) -> None:
         for event in map_message(message, turn_id=None):
+            if isinstance(event, ContextCompacted):
+                self._emit(replace(event, turn_id=self._open_id()))
+                continue
             if isinstance(event, SessionStarted):
                 identity = started_identity(event, session_id=self._session_id, model=self._model)
                 self._session_id = identity.session_id

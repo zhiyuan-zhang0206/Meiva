@@ -12,6 +12,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 
+from base.agents.context import HostedContext
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.host_write import AgentFrozenError, InboundRequest, NotCurrentHostError
 from base.agents.messages.timestamp_policy import TimestampSource
@@ -295,6 +296,7 @@ class RuntimeHarnesses:
         self.turns: HostTurnExecutor | None = None
         self.notify_handoff: Callable[[UUID], None] | None = None
         self.sender_lookup: SenderLookup | None = None
+        self.standing_context: Callable[[UUID], HostedContext] | None = None
         self.quota: RuntimeQuota | None = None
         self._warning_claims: dict[UUID, tuple[Harness, int]] = {}
         self.revisions: dict[UUID, _Revision] = {}

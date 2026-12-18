@@ -75,8 +75,20 @@ def fork_notes(extensions: ExtensionRegistry, ctx: MeivaContext) -> list[HumanMe
     return _rendered(_ordered(extensions, fork_only=True), ctx)
 
 
-def _rendered(entries: list[ContextNote], ctx: MeivaContext) -> list[HumanMessage]:
-    built: list[tuple[int, HumanMessage]] = []
+def external_context_notes(
+    ctx: MeivaContext, framework: list[tuple[int, HumanMessage]]
+) -> list[HumanMessage]:
+    entries = [entry for _, entry in ctx.feature_registry().context_notes()]
+    return _rendered(entries, ctx, framework=framework)
+
+
+def _rendered(
+    entries: list[ContextNote],
+    ctx: MeivaContext,
+    *,
+    framework: Sequence[tuple[int, HumanMessage]] = (),
+) -> list[HumanMessage]:
+    built = list(framework)
     for entry in entries:
         note = entry.build(ctx)
         if note is None:

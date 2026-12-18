@@ -86,6 +86,7 @@ from base.lm.harness.session import (
     EVENT_STREAM_END,
     BackgroundItem,
     BackgroundWork,
+    ResumeIdentityMismatchError,
     SessionClock,
     SessionClosedError,
     SessionTotals,
@@ -254,9 +255,12 @@ class CodexSession(BaseHarnessSession[CodexConfig]):
         if policy is not None:
             policy.verify_configuration(await self._call("config/read", {"cwd": cwd}))
         result = await self._call(*open_thread_request(resume, self.config))
+        opened = OpenedThread.of(result, resume=resume, model=self.config.model, cwd=cwd)
         if policy is not None:
+            if resume is not None and opened.session_id != resume:
+                raise ResumeIdentityMismatchError("Codex opened another thread")
             policy.verify_thread(result, resume=resume, model=self.config.model)
-        return OpenedThread.of(result, resume=resume, model=self.config.model, cwd=cwd)
+        return opened
 
     async def close(self, *, reason: str = "closed") -> None:
         if self._closed:

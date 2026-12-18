@@ -27,7 +27,10 @@ from base.lm.harness.antigravity.transcript.input_store import (
     verified_bound_inputs,
 )
 from base.lm.harness.events import ProviderRecordProjection
+from base.lm.harness.session.transcript.entries import Compaction
 from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, RecordPrefix
+
+from .parse import ParseState, parse_row
 
 PrefixReader = Callable[[str, Path | None, Event], RecordPrefix | None]
 
@@ -86,6 +89,14 @@ class TranscriptSnapshot:
     fresh: FreshInputBindings | None = None
     file_id: tuple[int, int] | None = None
     matches_prefix: bool = False
+
+    def latest_compaction(self) -> tuple[tuple[int, int] | None, int] | None:
+        for row, offset in zip(reversed(self.rows), reversed(self.offsets), strict=True):
+            if row.get("type") == "CHECKPOINT":
+                _, entries = parse_row(ParseState(), row, offset=offset)
+                if any(isinstance(entry, Compaction) for entry in entries):
+                    return self.file_id, offset
+        return None
 
     def persist_bindings(self) -> None:
         if self.fresh is not None:

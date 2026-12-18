@@ -10,8 +10,10 @@ from uuid import UUID
 
 import pytest
 
+from base.agents.context import HostedContext
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
+from base.agents.incarnation.host_capability_wire import BornAncestor
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
 from base.agents.to_user.steps.host_store import write_agent_steps
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
@@ -35,6 +37,7 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.providers.registry import build_model_catalog
 from meiva.input_composer.startup import ComposerSettings
+from meiva_builtins.features.registry import builtin_registry
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
@@ -274,3 +277,70 @@ async def _assert_session_guidance_is_not_repeated(
     prompt_correction = await adapter._prepare_input(correction, config)
     assert REPLY_VISIBILITY_RESEND in prompt_correction.text
     assert REPLY_VISIBILITY_RULE not in prompt_correction.text
+
+
+@pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
+async def test_external_startup_delivers_ranked_meiva_memory(
+    tmp_path: Path, harness: Harness
+) -> None:
+    home = tmp_path.resolve()
+    writes = _setup_writes(home)
+    shared = home / "vault" / "memory"
+    workspace = home / "configured-agent"
+    ancestor = home / "configured-parent"
+    for path, content in (
+        (shared / "MEMORY.md", "shared index fixture"),
+        (workspace / "memory" / "MEMORY.md", "personal index fixture"),
+        (ancestor / "memory" / "INHERIT.md", "inheritance fixture"),
+    ):
+        path.parent.mkdir(parents=True)
+        _ = path.write_text(content, encoding="utf-8")
+    environ = {"HOME": str(home)}
+    settings = ComposerSettings(
+        AgentSlices.resolve(
+            {"llm_model": "fixture"}, default_reader=environment_field_reader(environ)
+        ),
+        build_model_catalog(home=home),
+        ProviderKeys({}),
+    )
+    config = HostHarnessConfig(
+        harness,
+        workspace,
+        environ,
+        Path(sys.executable),
+        home,
+        meiva_home=home,
+        input_settings=settings,
+    )
+    host = HostHarnessAdapter({AGENT: config}, writes, clock=system_clock())
+    delivery = writes.accept(
+        InboundRequest(
+            AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey("task"), "chat", "Continue"
+        )
+    )
+    standing = HostedContext(
+        workspace,
+        shared,
+        lambda: ((BornAncestor(agent_id=42, label="Parent", machine="mini", depth=1), ancestor),),
+        builtin_registry().hosted_prompt(),
+    )
+    turn = HostTurnInput(
+        HostInboundFact(delivery.receipt, "chat", "Continue", None), None, hosted_context=standing
+    )
+    prompt = (await host._prepare_input(turn, config, fresh_session=True)).text
+    markers = (
+        "Use Meiva memory",
+        "meiva.memory.SHARED_PATH",
+        "Conversation timezone",
+        "shared index fixture",
+        "Your Agent ID",
+        "personal index fixture",
+        "inheritance fixture",
+    )
+    assert [prompt.index(marker) for marker in markers] == sorted(
+        prompt.index(marker) for marker in markers
+    )
+    assert str(shared) in prompt and str(workspace / "memory") in prompt
+    assert prompt.count(REPLY_VISIBILITY_RULE) == 1
+    resumed = (await host._prepare_input(turn, config)).text
+    assert not any(marker in resumed for marker in (*markers, REPLY_VISIBILITY_RULE))

@@ -24,10 +24,11 @@ from base.lm.harness.claude.transcript.output_evidence import (
 )
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.delivery import InputPreparation
-from base.lm.harness.session import BackgroundItem
+from base.lm.harness.session import BackgroundItem, ResumeIdentityMismatchError
 from base.log import logger
 
 from .claude_record import ClaudeHostRecord, ClaudeHostRecordError, prove_cli_turns
+from .context_window import ContextWindow, WindowRequest
 from .foreground import (
     ClaudeRateLimitObserver,
     HostHarnessOutcome,
@@ -98,6 +99,7 @@ class HostClaudeResident:
         self._reported: set[str] = set()
         self._changed = asyncio.Event()
         self._registration = ProcessSDKRegistration()
+        self._window = ContextWindow(resumed=not fresh)
         self._ended = False
         self._closing = False
         self._submitted = False
@@ -110,9 +112,12 @@ class HostClaudeResident:
         """Start the CLI and its reader; an outcome says why no input could be submitted."""
         try:
             await self._session.start(resume=None if self._fresh else self.session_id)
-            _ = opened_identity(self._session, self.session_id)
             await self._settle_floor()
+            _ = opened_identity(self._session, self.session_id)
             self._since = 0 if self._idle_floor is None else self._idle_floor.offset
+        except ResumeIdentityMismatchError:
+            self._ended = True
+            return HostHarnessOutcome("resume_mismatch", self.session_id)
         except Exception as error:
             logger.opt(exception=error).warning("Claude resident CLI did not start")
             self._ended = True
@@ -195,6 +200,7 @@ class HostClaudeResident:
                 self._on_end(self)
 
     async def _route(self, event: BridgeEvent) -> None:
+        await self._window.observe(event, self._session.steer)
         if isinstance(event, TurnStarted) and event.origin is TurnOrigin.HARNESS and not event.keys:
             self._own_turns[event.turn_id] = self._idle_floor
             return
@@ -253,6 +259,7 @@ class HostClaudeResident:
         steering: ProviderChatSteering | None = None,
         observe_claude_rate_limit: ClaudeRateLimitObserver | None = None,
         prepare_input: InputPreparation | None = None,
+        window: WindowRequest | None = None,
     ) -> HostHarnessOutcome:
         unavailable = HostHarnessOutcome("not_submitted", self.session_id, RESIDENT_UNAVAILABLE)
         if not self.usable:
@@ -271,8 +278,10 @@ class HostClaudeResident:
                     return HostHarnessOutcome("not_submitted", self.session_id, detail)
                 floor = read
             self._fresh = False
+            prepared = await self._window.prepare(input, window)
+            _ = opened_identity(self._session, self.session_id)
             outcome = await self._deliver(
-                input,
+                prepared,
                 events,
                 tools,
                 drafts,
@@ -281,7 +290,10 @@ class HostClaudeResident:
                 observe_claude_rate_limit,
                 prepare_input,
             )
+        except ResumeIdentityMismatchError:
+            return HostHarnessOutcome("resume_mismatch", self.session_id)
         finally:
+            self._window.finish()
             self._wanted = self._wanted_key = None
             self._changed.set()
         if self._interrupted is not None and outcome.status != "completed":

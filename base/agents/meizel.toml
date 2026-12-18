@@ -3,7 +3,7 @@ exports = ["birth", "context", "epochs", "history", "inbox", "incarnation", "lif
 [uses]
 "birth" = ["model"]
 "epochs" = ["history"]
-"context" = ["history", "messages", "observation", "questions", "sdk"]
+"context" = ["history", "incarnation", "messages", "observation", "questions", "sdk"]
 "history" = ["messages", "sdk", "upload_delivery"]
 "incarnation" = ["history"]
 "inbox" = ["incarnation"]

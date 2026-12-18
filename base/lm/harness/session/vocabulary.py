@@ -14,6 +14,7 @@ from typing import Protocol
 __all__ = [
     "EVENT_STREAM_END",
     "InputsNotWrittenError",
+    "ResumeIdentityMismatchError",
     "SessionClock",
     "SessionClosedError",
     "SessionConfig",
@@ -24,6 +25,10 @@ EVENT_STREAM_END = object()
 
 class SessionClosedError(RuntimeError):
     pass
+
+
+class ResumeIdentityMismatchError(RuntimeError):
+    """The provider answered a resume request with a different session id."""
 
 
 class InputsNotWrittenError(SessionClosedError):

@@ -83,6 +83,7 @@ def test_the_child_environment_is_the_allowlist_built_from_what_the_caller_hands
     assert env["OPENAI_API_KEY"] == ""
     assert env["ANTHROPIC_API_KEY"] == ""
     assert env["CLAUDE_CODE_ENABLE_TELEMETRY"] == "0"
+    assert env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
 
 
 def test_the_two_conditional_options_ride_only_when_they_are_supported(tmp_path: Path) -> None:

@@ -74,6 +74,7 @@ def option_values(
     values.update(_tool_options(config, option_fields))
     env = build_env(environ, config.auth, host=environ)
     env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     system_prompt = {"type": "preset", "preset": "claude_code"}
     if config.system_prompt_append is not None:
         system_prompt["append"] = config.system_prompt_append

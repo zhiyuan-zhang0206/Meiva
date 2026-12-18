@@ -11,7 +11,7 @@ from uuid import UUID
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
-from base.lm.harness.claude.transcript.parse import ParseState, parse_row
+from base.lm.harness.claude.transcript.parse import ParseState, next_submitted_input, parse_row
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.session.evidence.entries import output_key
 from base.lm.harness.session.evidence.model import (
@@ -75,7 +75,7 @@ class ClaudeTurnRecord:
 @dataclass(frozen=True, slots=True)
 class _Input:
     position: int
-    uuid: str
+    opening_key: str
     ref: RowRef
     joined: bool
     prompt_id: str | None
@@ -111,7 +111,8 @@ def inspect_claude_rows(
         return ClaudeTurnRecord(
             ReconciledInput(attempt, "unknown", Indeterminate("ambiguous")), None, None, None, end
         )
-    attribution = VerifiedInputBinding("provider_key", attempt.input_key, f"claude:{anchor.uuid}")
+    uuid = anchor.ref.uuid
+    attribution = VerifiedInputBinding("provider_key", attempt.input_key, f"claude:{uuid}")
     if anchor.joined:
         joined = ReconciledInput(attempt, "in_context", Indeterminate("ambiguous"), attribution)
         return ClaudeTurnRecord(joined, anchor.ref, None, None, end)
@@ -128,7 +129,7 @@ def inspect_claude_rows(
     if isinstance(segment, Indeterminate):
         undecided = ReconciledInput(attempt, "in_context", segment, attribution)
         return ClaudeTurnRecord(undecided, anchor.ref, None, None, end)
-    proof = SegmentProof(attempt.binding, anchor.uuid, anchor.uuid, attribution)
+    proof = SegmentProof(attempt.binding, uuid, uuid, attribution)
     reconciled = in_segment(attempt, proof, segment.output, segment.seal)
     cut = segment.seal_ref if segment.output is None else None
     return ClaudeTurnRecord(
@@ -161,7 +162,7 @@ def _input(rows: Sequence[RecordRow], attempt: InputAttempt) -> _Input | None:
             found.append(
                 _Input(
                     position,
-                    uuid,
+                    attempt.input_key,
                     _row_ref(row, uuid),
                     fields.get("type") == "attachment",
                     prompt if isinstance(prompt, str) else None,
@@ -194,14 +195,12 @@ class _ParentChain:
 def _segment(
     rows: Sequence[RecordRow], anchor: _Input, session: str, steered: tuple[str, ...]
 ) -> _Segment | Indeterminate:
-    chain = _ParentChain(anchor.uuid, {anchor.uuid})
+    chain = _ParentChain(anchor.ref.uuid, {anchor.ref.uuid})
     accepted: list[str] = []
     for position, row in enumerate(rows):
         fields = row.fields
         _, entries = parse_row(ParseState(), fields, line=row.offset)
-        successor = next(
-            (e for e in entries if isinstance(e, HumanInput) and not e.absorbed_report), None
-        )
+        successor = next_submitted_input(entries, anchor.opening_key)
         if successor is not None and successor.joined_running_turn and chain.seal is None:
             key = successor.wire_id
             if key is None or steered[len(accepted) : len(accepted) + 1] != (key,):

@@ -7,7 +7,7 @@ from langchain_core.messages import HumanMessage
 from agent.messages import NoteTag, system_note_message
 from base.agents.context import MeivaContext
 from base.log import logger
-from base.paths import memory_dir, workspace_dir
+from base.paths import memory_dir
 
 from .preparation.indexes import (
     MEMORY_INDEX_FILE,
@@ -32,7 +32,11 @@ def memory_index_note(ctx: MeivaContext) -> HumanMessage | None:
     slices = ctx.require_agent()
     if not slices.read("agent", "memory_index_inject_enabled"):
         return None
-    shared = memory_dir(home=ctx.require_meiva_home())
+    shared = (
+        memory_dir(home=ctx.require_meiva_home())
+        if ctx.hosted_context is None
+        else ctx.hosted_context.shared_memory
+    )
     text = read_shared_memory_index(shared)
     if text is None:
         return None
@@ -62,10 +66,13 @@ def per_agent_memory_note(ctx: MeivaContext) -> HumanMessage | None:
     from meiva.sdk_surface.agent_identity import agent_id
 
     aid = agent_id(ctx)
-    if aid is None:
+    if ctx.hosted_context is not None:
+        ws = ctx.hosted_context.workspace
+    elif aid is not None:
+        ws = ctx.agent_workspace(aid)
+    else:
         logger.debug("[per-agent-memory] agent id not yet established, skipping")
         return None
-    ws = workspace_dir(aid, home=ctx.require_meiva_home())
     mem_dir = personal_memory_dir(ws)
     index = read_personal_memory_index(
         mem_dir,

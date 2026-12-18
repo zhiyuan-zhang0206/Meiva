@@ -22,6 +22,7 @@ from base.lm.harness.session.evidence.model import (
 )
 from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.harness.session.transcript.entries import MAIN_RECORD
+from base.lm.system_note import context_window_key, context_window_note
 
 _THREAD = "0190a000-0000-725d-8802-9bacdb0afceb"
 _TURN = "00000000-0000-7000-8000-000000000029"
@@ -147,3 +148,24 @@ def test_the_record_projection_reads_the_turn_as_completed_with_its_answer() -> 
     assert [(item.turn, item.reason) for item in projection.turns_closed] == [(_TURN, "completed")]
     replies = [draft for draft in projection.drafts if draft.kind.value == "agent_chat"]
     assert replies, "the final answer is on the timeline"
+
+
+def test_window_note_is_context_evidence_without_an_inbox_receipt() -> None:
+    initial, steer = _STEER_KEYS
+    text = context_window_note(1, "Standing guidance.")
+    key = context_window_key(initial, 1)
+    lines = load_lines("steer/rollout.jsonl")
+    for line in lines:
+        payload = line.get("payload")
+        if not is_object_dict(payload):
+            continue
+        item = payload.get("item")
+        if is_object_dict(item) and item.get("client_id") == steer:
+            item["client_id"] = key
+            item["content"] = [{"type": "text", "text": text}]
+        if line.get("ordinal") == 17:
+            payload["content"] = [{"type": "input_text", "text": text}]
+
+    result = _prove(lines, _STEER_THREAD, (initial,))
+    assert isinstance(result.output, ConfirmedOutput)
+    assert _prove(lines, _STEER_THREAD, _STEER_KEYS).output == Indeterminate("ambiguous")

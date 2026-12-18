@@ -1,10 +1,16 @@
 import asyncio
 from datetime import datetime
+from pathlib import Path
 
 from langchain_core.messages import HumanMessage
 
+from base.agents.context import MeivaContext
+from base.agents.context.identity import AgentIdentity
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from meiva.input_composer.compose import turn_guidance
+from base.clock import Clock
+from base.cluster.machine import MachineFacts
+from base.lm.system_note import context_window_note, unwrap_system_note
+from meiva.input_composer.compose import text_input, turn_guidance
 from meiva.input_composer.prompt.note_text import RuntimeSelection
 from meiva.input_composer.skill_context import external_skill_recall
 from meiva.input_composer.startup import external_startup
@@ -18,7 +24,8 @@ async def compose_external_context(
     raw: str,
     source: str,
     *,
-    machine: str,
+    host_name: str,
+    clock: Clock,
     fresh_session: bool,
     history: tuple[str, ...],
     prompted: set[str] | None,
@@ -26,31 +33,14 @@ async def compose_external_context(
     inputs: TimestampPolicy,
 ) -> list[HumanMessage]:
     agent = request.inbound.receipt.agent
-    label, alias = (None, None) if request.sender_lookup is None else request.sender_lookup(agent)
+    _, alias = (None, None) if request.sender_lookup is None else request.sender_lookup(agent)
     notes = (
-        await asyncio.to_thread(
-            external_startup,
-            agent=agent,
-            label=label or config.label,
-            machine=machine,
-            runtime=RuntimeSelection(
-                config.harness.value, config.model or "provider default", config.reasoning_effort
-            ),
-            workspace=config.workspace,
-            home=config.meiva_home,
-            environ=config.environ,
-            settings=config.input_settings,
-            now=now,
-            inputs=inputs,
+        await compose_external_window(
+            request, config, host_name=host_name, clock=clock, inputs=inputs
         )
         if fresh_session
         else []
     )
-    if fresh_session:
-        notes.insert(
-            0,
-            turn_guidance(now=now, inputs=inputs, include_visibility=config.input_settings is None),
-        )
     if prompted is not None and config.input_settings is not None and config.meiva_home is not None:
         recall = await external_skill_recall(
             raw,
@@ -69,3 +59,74 @@ async def compose_external_context(
             notes.append(recall.note)
             prompted.update(recall.identifiers)
     return notes
+
+
+async def compose_external_window(
+    request: HostTurnInput,
+    config: HostHarnessConfig,
+    *,
+    host_name: str,
+    clock: Clock,
+    inputs: TimestampPolicy,
+) -> list[HumanMessage]:
+    agent = request.inbound.receipt.agent
+    label, alias = (None, None) if request.sender_lookup is None else request.sender_lookup(agent)
+    context = None
+    hosted = request.hosted_context
+    settings = config.input_settings
+    if hosted is not None and settings is not None:
+        context = MeivaContext(
+            agent=settings.slices,
+            catalog=settings.catalog,
+            provider_keys=settings.keys,
+            clock_factory=lambda: clock,
+            identity=AgentIdentity(alias, owns_loop=True),
+            machine=MachineFacts.of(name=host_name, role="agent-runner"),
+            meiva_home=config.meiva_home,
+            user_home=Path(config.environ["HOME"]),
+            environ=config.environ,
+            harness=config.harness,
+            hosted_context=hosted,
+            extensions=hosted.extensions,
+        )
+    now = clock.now()
+    notes = await asyncio.to_thread(
+        external_startup,
+        agent=agent,
+        label=label or config.label,
+        machine=host_name,
+        runtime=RuntimeSelection(
+            config.harness.value, config.model or "provider default", config.reasoning_effort
+        ),
+        workspace=config.workspace,
+        home=config.meiva_home,
+        environ=config.environ,
+        settings=settings,
+        now=now,
+        inputs=inputs,
+        context=context,
+    )
+    framing = turn_guidance(now=now, inputs=inputs, include_visibility=settings is None)
+    return [framing, *notes]
+
+
+async def render_external_window(
+    request: HostTurnInput,
+    config: HostHarnessConfig,
+    revision: int,
+    *,
+    host_name: str,
+    clock: Clock,
+    inputs: TimestampPolicy,
+) -> str:
+    notes = await compose_external_window(
+        request, config, host_name=host_name, clock=clock, inputs=inputs
+    )
+    if not revision:
+        return text_input(notes, "")
+    standing = "\n\n".join(unwrap_system_note(message.text) for message in notes)
+    return context_window_note(
+        revision,
+        "The harness compacted its context. The following is your standing MMH context "
+        "for the new window. Continue your current work.\n\n" + standing,
+    )

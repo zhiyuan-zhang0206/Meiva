@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 from langchain_core.messages import HumanMessage
 
+from base.agents.context import MeivaContext
+from base.agents.context.extensions import EMPTY
 from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user import to_user_limits_from_agent
@@ -19,7 +21,14 @@ from meiva.skills import skills_in
 
 from .compose import note
 from .profile import INPUT_PROFILES
-from .prompt.context_notes import configured_skills_note, workspace_facts
+from .prompt.context_notes import (
+    RANK_AGENT_ID,
+    RANK_PRELOADED_SKILLS,
+    RANK_TIMEZONE,
+    configured_skills_note,
+    external_context_notes,
+    workspace_facts,
+)
 from .prompt.note_text import RuntimeSelection, Workspace, agent_id_text, timezone_text
 from .prompt.system_prompt import portable_startup_guidelines
 from .recall.skill_questions import index_entry
@@ -70,6 +79,7 @@ def external_startup(
     settings: ComposerSettings | None,
     now: datetime,
     inputs: TimestampPolicy,
+    context: MeivaContext | None = None,
 ) -> list[HumanMessage]:
     harness = Harness(runtime.harness)
     facts = Workspace(str(workspace), None, None)
@@ -77,23 +87,35 @@ def external_startup(
         facts = workspace_facts(
             workspace, Path(environ["HOME"]), limits=to_user_limits_from_agent(settings.slices)
         )
-    result = [
-        note(
-            timezone_text(inputs.timezone, now.astimezone(ZoneInfo(inputs.timezone))),
-            NoteTag.TIMEZONE,
-            now=now,
-            inputs=inputs,
+    framework = [
+        (
+            RANK_TIMEZONE,
+            note(
+                timezone_text(inputs.timezone, now.astimezone(ZoneInfo(inputs.timezone))),
+                NoteTag.TIMEZONE,
+                now=now,
+                inputs=inputs,
+            ),
         ),
-        note(
-            agent_id_text(agent, label=label, machine=machine, workspace=facts, runtime=runtime),
-            NoteTag.AGENT_ID,
-            now=now,
-            inputs=inputs,
+        (
+            RANK_AGENT_ID,
+            note(
+                agent_id_text(
+                    agent, label=label, machine=machine, workspace=facts, runtime=runtime
+                ),
+                NoteTag.AGENT_ID,
+                now=now,
+                inputs=inputs,
+            ),
         ),
     ]
+    result: list[HumanMessage] = []
     if settings is not None:
-        guidance = portable_startup_guidelines(settings.slices, settings.catalog, harness)
-        result.insert(0, note(guidance, NoteTag.CONTEXT, now=now, inputs=inputs))
+        extensions = EMPTY if context is None else context.feature_registry()
+        guidance = portable_startup_guidelines(
+            settings.slices, settings.catalog, harness, extensions
+        )
+        result.append(note(guidance, NoteTag.CONTEXT, now=now, inputs=inputs))
         if home is not None:
             preloaded = configured_skills_note(
                 settings.slices.prompt,
@@ -104,7 +126,12 @@ def external_startup(
                 created_at=now,
             )
             if preloaded is not None:
-                result.append(preloaded)
+                framework.append((RANK_PRELOADED_SKILLS, preloaded))
+    result.extend(
+        (message for _, message in framework)
+        if context is None
+        else external_context_notes(context, framework)
+    )
     project = project_skills_note(workspace, harness, now=now, inputs=inputs)
     if project is not None:
         result.append(project)

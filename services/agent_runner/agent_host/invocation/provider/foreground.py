@@ -41,6 +41,7 @@ type HostHarnessStatus = Literal[
     "completed",
     "unsealed_stop",
     "not_submitted",
+    "resume_mismatch",
     "auth_failed",
     "interrupted",
     "unknown",

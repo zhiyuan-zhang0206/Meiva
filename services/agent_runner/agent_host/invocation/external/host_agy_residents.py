@@ -23,6 +23,8 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 from services.agent_runner.agent_host.invocation.provider.agy_background_record import (
     AgyBackgroundRecord,
 )
+from services.agent_runner.agent_host.invocation.provider.agy_record import AgyHostRecord
+from services.agent_runner.agent_host.invocation.provider.context_window import WindowRequest
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     HostAgyResident,
     HostHarnessConfig,
@@ -95,6 +97,7 @@ class HostAgyResidents:
         work: ProviderWorkSteps,
         steering: ProviderChatSteering | None,
         prepare_input: InputPreparation | None = None,
+        window: WindowRequest | None = None,
     ) -> HostHarnessOutcome:
         agent = request.inbound.receipt.agent
         resident = self._live.get(agent) or await self._open(request, config, resume)
@@ -110,6 +113,7 @@ class HostAgyResidents:
                 work=work,
                 steering=steering,
                 prepare_input=prepare_input,
+                window=window,
             )
         except asyncio.CancelledError:
             if resident.process.submitted:
@@ -120,7 +124,7 @@ class HostAgyResidents:
             raise
         finally:
             self._used[agent] = self._monotonic()
-        if result.status in ("not_submitted", "auth_failed"):
+        if result.status in ("not_submitted", "auth_failed", "resume_mismatch"):
             _ = await self.retire(agent)
         return result
 
@@ -137,7 +141,20 @@ class HostAgyResidents:
             proof = proof.model_copy(update={"reply_mode": "prefix"})
             await self._report(agent, writer, config.provider_home, proof)
 
-        process = HostAgyResident(config, resume, self._clock, publish, self._tasks)
+        previous = request.previous
+        previous_input_offset = (
+            AgyHostRecord.model_validate_json(previous.evidence_ref).start
+            if previous is not None and previous.session_id == resume
+            else None
+        )
+        process = HostAgyResident(
+            config,
+            resume,
+            self._clock,
+            publish,
+            self._tasks,
+            previous_input_offset=previous_input_offset,
+        )
         await self._reserve_writer(agent, writer)
         resident = self._live[agent] = _Resident(writer, process)
         self._used[agent] = self._monotonic()

@@ -152,10 +152,14 @@ def vault_dir(*, home: Path) -> Path:
     return _root(home) / "vault"
 
 
-def memory_dir(*, home: Path) -> Path:
-    # meiva:note
-    # Shared Markdown notes inside the authoring Vault checkout.
-    return vault_dir(home=home) / "memory"
+def memory_dir(*, home: Path, fallback_home: Path | None = None) -> Path:
+    """Shared Markdown notes in the authoring Vault checkout."""
+    primary = vault_dir(home=home) / "memory"
+    if fallback_home is not None and not primary.is_dir():
+        fallback = fallback_home / "vault" / "memory"
+        if fallback.is_dir():
+            return fallback
+    return primary
 
 
 def skills_dir(home: Path) -> Path:

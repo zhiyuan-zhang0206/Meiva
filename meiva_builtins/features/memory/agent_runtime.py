@@ -47,6 +47,7 @@ from .preparation.recall import recall_delta, recall_exclusions
 # this does not.
 _DISCIPLINE = (
     "# Remembering across sessions\n\n"
+    "Use Meiva memory for durable notes. Do not read or write the harness's built-in memory.\n\n"
     "- **Three scopes.** Shared memory (meiva.memory.SHARED_PATH) holds reusable rules "
     "and rule for the cluster. Personal memory (meiva.memory.PERSONAL_PATH) "
     "holds your own durable context across sessions and compactions. Put domain rules "
@@ -190,7 +191,7 @@ def contribute() -> FeatureContributions:
     """What this feature declares for the agent runtime."""
     return FeatureContributions(
         system_prompt_sections=(
-            PromptSection(memory_discipline_section, rank=RANK_MEMORY_DISCIPLINE),
+            PromptSection(memory_discipline_section, rank=RANK_MEMORY_DISCIPLINE, portable=True),
         ),
         before_turn=(passive_memory_recall_before_llm,),
         context_notes=(

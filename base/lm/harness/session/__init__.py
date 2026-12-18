@@ -26,6 +26,7 @@ from base.lm.harness.session.turn import SessionTotals
 from base.lm.harness.session.vocabulary import (
     EVENT_STREAM_END,
     InputsNotWrittenError,
+    ResumeIdentityMismatchError,
     SessionClock,
     SessionClosedError,
     SessionConfig,
@@ -41,6 +42,7 @@ __all__ = [
     "BackgroundWork",
     "InputsNotWrittenError",
     "ProjectedWorkStep",
+    "ResumeIdentityMismatchError",
     "SessionClock",
     "SessionClosedError",
     "SessionConfig",
