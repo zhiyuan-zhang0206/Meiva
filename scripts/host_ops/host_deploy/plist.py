@@ -30,7 +30,7 @@ from typing import Final
 from base.agents.birth.harness_cli_login import CliRunner, cli_environment, cli_login
 from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.invocation.host_runtime.__main__ import build_arg_parser
-from services.agent_runner.agent_host.invocation.host_runtime.config import NodeConfig, read_config
+from services.agent_runner.agent_host.invocation.host_runtime.config import AgentConfig, read_config
 from services.agent_runner.host_deploy import (
     LEGACY_STAGING_MARKERS as LEGACY_STAGING_MARKERS,
 )
@@ -242,8 +242,8 @@ def plan_installed_host(
     return plan_host(read, run, target, user_home, build_arg_parser(exit_on_error=False))
 
 
-def has_active_claude_agent(config: NodeConfig) -> bool:
-    return any(a.activate and a.harness is Harness.CLAUDE_CODE for a in config.agents)
+def has_active_claude_agent(agents: list[AgentConfig]) -> bool:
+    return any(a.activate and a.harness is Harness.CLAUDE_CODE for a in agents)
 
 
 def claude_login_refusal(
@@ -287,7 +287,7 @@ def run_host_preflight(
     plan = plan_installed_host(resolved, user_home, config.deploy, read=read, run=run)
     if plan.error is not None or plan.rendered is None:
         raise ValueError(f"host plist refused: {plan.error}")
-    if has_active_claude_agent(config):
+    if has_active_claude_agent(config.agents):
         # launchd gives a gui agent its account name; the macOS Claude Code CLI finds its Keychain
         # login by it, so the check runs with it too.
         account = pwd.getpwuid(os.getuid()).pw_name

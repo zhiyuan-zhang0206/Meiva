@@ -73,7 +73,6 @@ _log = logging.getLogger(__name__)
 DiffFn = Callable[..., tuple[str, ...] | None]
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
-_ENTRYPOINTS = ("node_entry.py", "web_entry.py")
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
 
 
@@ -164,10 +163,8 @@ class _Activation:
 
     def install_units(self, release_dir: Path, host_plist: bytes | None) -> None:
         """Install the release's entrypoints and, when the host reloads, its derived host plist."""
-        for name in _ENTRYPOINTS:
-            source = release_dir / _ENTRYPOINT_SOURCE / name
-            if source.is_file():
-                self._replace(self.layout.bin_dir / name, source.read_bytes(), mode=0o755)
+        for source in sorted((release_dir / _ENTRYPOINT_SOURCE).glob("*_entry.py")):
+            self._replace(self.layout.bin_dir / source.name, source.read_bytes(), mode=0o755)
         if host_plist is not None and self.host_plist is not None:
             self._replace(self.host_plist, host_plist, mode=0o600)
 
