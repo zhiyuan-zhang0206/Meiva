@@ -674,29 +674,31 @@ class LocalRoutes:
             current_generation_only=authorize is not None and query.scope_generation is not None,
         )
         more, cursor = len(page) > query.limit, query.before_id if descending else query.after_id
-        rows = await asyncio.to_thread(
+        placement = await asyncio.to_thread(
             with_cli_turns,
             self.turns,
             agent,
             page[: query.limit],
             cursor=cursor,
+            beyond=page[-1].fact.receipt.inbox_id if more else None,
             descending=descending,
-            more=more,
             authorize=authorize,
         )
-        entries = await render_timeline_entries(
+        rendered = await render_timeline_entries(
             self.turns,
             agent,
-            rows,
+            placement,
             self.local_principal,
             authorize,
             sender_lookup=self.sender_lookup,
             bounded=authorize is not None and descending and query.before_prior_id == "latest",
         )
-        next_id = timeline_cursor(rows, len(entries), more=more)
+        next_id = timeline_cursor(placement.rows, len(rendered.entries), more=more)
         cursor = "next_before_id" if descending else "next_after_id"
         prior = await prior_timeline_fields(self.writes, agent, query, next_id, authorize)
-        payload: dict[str, object] = {"entries": entries, cursor: next_id, **prior}
+        payload: dict[str, object] = {"entries": rendered.entries, cursor: next_id, **prior}
+        if rendered.leading_cli_turns:
+            payload["leading_cli_turns"] = rendered.leading_cli_turns
         if query.before_prior_id == "latest" and query.before_id is None:
             payload["server_now"] = self.turns.now().astimezone(UTC).isoformat()
         return _json(200, payload)

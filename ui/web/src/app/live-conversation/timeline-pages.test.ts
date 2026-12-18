@@ -1,0 +1,53 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { readLiveTimeline, type LiveTimelinePage } from "@/lib/transport/host/live-wire";
+
+import producer from "./fixtures/live-timeline-cli-turns.json";
+import { currentTimelineItems, liveEntries } from "./timeline";
+
+// The fixture is the host's own timeline output (`test_cli_turn_timeline.py` keeps it current): rows
+// one, two, three; a CLI turn before any input, one after row one and one after row three; read newest
+// first two rows a page, so the first page boundary lands right after row three's CLI turn.
+const [newest, oldest] = producer.pages;
+const agent = "0190a000-0000-7eea-84ea-97c355b164a5";
+
+function readBoth(report = vi.fn()): LiveTimelinePage[] {
+  const first = readLiveTimeline(newest, null, report);
+  return [first, readLiveTimeline(oldest, first.next_before_id, report)];
+}
+
+function said(pages: readonly LiveTimelinePage[]): string[] {
+  return liveEntries(pages).map((entry) => entry.entry_kind === "cli_turn" ? entry.reply ?? "" : entry.input);
+}
+
+describe("live Chat timeline pages from the host", () => {
+  it("shows each CLI turn once, right after the row it follows, across a page boundary", () => {
+    const report = vi.fn();
+    const pages = readBoth(report);
+    expect(report).not.toHaveBeenCalled();
+    expect(pages.map((page) => page.next_before_id)).toEqual([2, null]);
+    expect(said(pages)).toEqual([
+      "answer before any input", "one", "answer after one", "two", "three", "answer after three",
+    ]);
+    const items = currentTimelineItems(pages, liveEntries(pages), "unavailable", agent);
+    expect(new Set(items.map((item) => item.item_id)).size).toBe(items.length);
+    expect(items.filter((item) => item.kind === "agent_chat").map((item) => item.payload))
+      .toEqual(expect.arrayContaining(["answer before any input", "answer after one", "answer after three"]));
+  });
+
+  it("skips and reports a row it cannot read instead of failing the conversation", () => {
+    const [three, two] = newest.entries;
+    // The shape that blanked an agent: a CLI turn that borrowed the inbox id of the row it follows.
+    const borrowed = { entry_kind: "cli_turn", inbox_id: three.inbox_id, generation: 0, status: "completed", input: "", reply: "x" };
+    const unknown = { ...two, inbox_id: 9, entry_kind: "future_kind" };
+    const report = vi.fn();
+    const page = readLiveTimeline({ ...newest, entries: [unknown, three, borrowed, two] }, null, report);
+    expect(said([page])).toEqual(["two", "three", "answer after three"]);
+    expect(report).toHaveBeenCalledTimes(2);
+
+    const badTurn = { ...three, cli_turns: (three.cli_turns ?? []).map((cli) => ({ ...cli, reply_created_at: "later" })) };
+    const kept = readLiveTimeline({ ...newest, entries: [badTurn, two] }, null, report);
+    expect(said([kept])).toEqual(["two", "three"]);
+    expect(report).toHaveBeenCalledTimes(3);
+  });
+});
