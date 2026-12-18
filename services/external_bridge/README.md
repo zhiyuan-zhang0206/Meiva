@@ -33,9 +33,9 @@ machine running the external runtime.
     discovery, status reads, and the Connect send payload. When the app is
     closed, discovery checks again every 30 seconds. On a Connect RPC
     failure, the bridge can rediscover a dynamic endpoint and retry the
-    same payload once with the same client message ID. With ACK after
-    delivery, a failed wake leaves the item unread. The bridge processes the
-    rest of the inbox batch and keeps its read cursor before the failed item.
+    same payload once with the same client message ID. If both sends fail,
+    the bridge exits before submitting later inbox items. With ACK after
+    delivery, the failed item remains unread for the next bridge run.
 
 ## Usage
 
