@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import plistlib
 import re
 import threading
 from collections.abc import Sequence
@@ -12,14 +13,24 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from base.native_process.loaded_commit import RELEASE_RECORD
+from base.cluster.authority.peer_contract.tests.signing import (
+    CLUSTER,
+    KEYS,
+    public_key,
+    signed_membership,
+    verify_document,
+)
+from base.cluster.authority.peer_contract.trust import NodeKey
+from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from services.agent_runner.host_deploy import deploy_prune, deploy_timings
+from services.agent_runner.host_deploy.config import LocalDeployConfig
 from services.agent_runner.host_deploy.contracts import (
     ActivateSpec,
     DeployResult,
     HostLayout,
     SubprocessRunner,
     deploy_decision_path,
+    rollback_run_id,
 )
 from services.agent_runner.host_deploy.deploy_inputs import (
     backend_lock_digest,
@@ -42,8 +53,10 @@ from services.agent_runner.host_deploy.launchd import (
     graceful_restart_launchd_service,
     reap_stale_deploy_plists,
 )
+from services.agent_runner.host_deploy.peer_routes import PeerDeployService
 from services.agent_runner.host_deploy.plist import deploy_plist_label
-from services.agent_runner.host_deploy.updater import run_transient_update
+from services.agent_runner.host_deploy.updater import load_activate_spec, run_transient_update
+from services.agent_runner.host_deploy.wire import DeployActionRequest, sign_deploy_action
 
 # A legacy host.json roster: the deployer reads the active Agents from it before the import.
 _NODE_JSON = '{"node":"mini","agents":[{"agent":"0190a000-0000-7000-8000-000000000001"}]}'
@@ -310,6 +323,119 @@ def _launchd_run(
         return 0, ""
 
     return run
+
+
+@pytest.mark.parametrize("previous_web_healthy", [True, False])
+async def test_peer_rollback_uses_committed_updater_and_verifies_previous_web(
+    tmp_path: Path, previous_web_healthy: bool
+) -> None:
+    layout = _activate_env(tmp_path)
+    spec = _spec(tmp_path)
+    current = layout.releases_dir / "rel-new"
+    previous = layout.releases_dir / "rel-prev"
+    (current / "services").mkdir()
+    (current / ".venv" / "bin").mkdir()
+    (current / ".venv" / "bin" / "python").touch()
+    for release, digit in ((current, "2"), (previous, "1")):
+        record = ReleaseRecord(
+            commit=digit * 40, code_version=int(digit), committed_at=_NOW.isoformat()
+        )
+        _ = (release / RELEASE_RECORD).write_text(record.to_json())
+    atomic_symlink(layout.current_link, current)
+    atomic_symlink(layout.previous_link, previous)
+    status_path = layout.deploy_runs_dir / "rel-new.json"
+    write_deploy_status(
+        status_path,
+        DeployResult("rel-new", "active", str(current), str(previous), None, "committed"),
+        now=_NOW,
+        extra={"ok": True},
+    )
+    trust = verify_document(
+        signed_membership(
+            nodes=(
+                NodeKey("air", public_key(KEYS["air"])),
+                NodeKey("mini", public_key(KEYS["mini"])),
+            )
+        )
+    )
+    calls: list[list[str]] = []
+    run = _launchd_run(calls, layout)
+    peer = PeerDeployService(
+        host_home=layout.host_home,
+        config_path=Path(spec.config_path),
+        user_home=Path(spec.user_home),
+        local_node=spec.node_name,
+        port=spec.port,
+        uid=spec.uid,
+        darwin=False,
+        deploy_config=LocalDeployConfig(
+            python_bin=Path("/usr/local/bin/python3.12"),
+            uv_bin=Path("/usr/local/bin/uv"),
+            node_bin=Path("/usr/local/bin/node"),
+            pnpm_bin=Path("/usr/local/bin/pnpm"),
+            host_label=spec.host_label,
+            web_label=spec.web_label,
+            keep_releases=1,
+            controller_nodes=("air",),
+        ),
+        read_trust=lambda: trust,
+        clock=lambda: _NOW,
+        mint_nonce=lambda: "unused-nonce",
+        run_subprocess=run,
+    )
+    req = DeployActionRequest(
+        cluster=CLUSTER,
+        target_node="mini",
+        action="rollback_committed",
+        release_id="rel-new",
+        source_node="air",
+        issued_at_ms=int(_NOW.timestamp() * 1000),
+        nonce="rollback-test-1",
+        force=True,
+        health_timeout_s=0.5,
+        web_health_timeout_s=0.5,
+    )
+    signed = sign_deploy_action(req, KEYS["air"].sign, signer_kind="node", signer_node="air")
+    reply = await peer.handle_decide(signed.model_dump_json().encode())
+    assert reply[0] == 200, reply[1]
+    run_id = rollback_run_id("rel-new")
+    label = deploy_plist_label("mini", run_id)
+    agents_dir = Path(spec.user_home) / "Library" / "LaunchAgents"
+    plist_path = agents_dir / f"{label}.plist"
+    plist = _OBJ.validate_python(plistlib.loads(plist_path.read_bytes()))
+    assert _OBJ.validate_python(plist["EnvironmentVariables"])["PYTHONPATH"] == str(current)
+    scheduled = load_activate_spec(layout.deploy_runs_dir / f"{run_id}.spec.json")
+    assert scheduled.rollback_from == "rel-new" and scheduled.release_id == "rel-prev"
+    assert (
+        reap_stale_deploy_plists(
+            host_home=layout.host_home,
+            user_home=Path(spec.user_home),
+            node="mini",
+            uid=501,
+            run_subprocess=run,
+        )
+        == ()
+    )
+
+    def probe_web(url: str, _timeout: float) -> bool:
+        assert url == "http://127.0.0.1:8290/login"
+        return previous_web_healthy or layout.current_link.resolve() == current
+
+    result = run_transient_update(
+        scheduled,
+        clock=lambda: _NOW,
+        monotonic=_Ticker(),
+        sleep=lambda _s: None,
+        run_subprocess=run,
+        probe_health=lambda _u, _t: (True, "1" * 40),
+        probe_url=probe_web,
+    )
+    doc = read_deploy_status(layout.deploy_runs_dir / f"{run_id}.json")
+    assert doc is not None and not doc["prune_pending"] and doc["status"] == result.status
+    assert result.release_id == run_id
+    assert result.status == ("rolled_back" if previous_web_healthy else "failed")
+    assert layout.current_link.resolve() == (previous if previous_web_healthy else current)
+    assert (layout.releases_dir / "rel-old").is_dir()
 
 
 def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path: Path) -> None:

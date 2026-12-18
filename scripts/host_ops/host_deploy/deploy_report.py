@@ -77,7 +77,8 @@ def render_stage_table(stages: Sequence[Mapping[str, object]], *, title: str) ->
 
 def render_fleet_timings(result: FleetRolloutResult) -> str:
     """Timing summary for a finished fleet rollout: controller totals, then one table per host."""
-    blocks: list[str] = [result.message] if result.fleet_split else []
+    show_recovery = result.fleet_split or result.rolled_back_after_split
+    blocks: list[str] = [result.message] if show_recovery else []
     if result.controller_timings:
         summary = ", ".join(f"{k}={v:g}" for k, v in sorted(result.controller_timings.items()))
         blocks.append(f"Controller {result.release_id}: {summary}")
@@ -87,7 +88,7 @@ def render_fleet_timings(result: FleetRolloutResult) -> str:
         title = f"Host {host.name} ({verdict}{', ' + phases if phases else ''})"
         table = render_stage_table(host.stages, title=title)
         blocks.append(table + "\n" + _host_summary(host))
-        if result.fleet_split:
+        if show_recovery:
             blocks.append(f"  {host.name}: {host.message}")
             blocks.extend(f"  {command}" for command in host.recovery_commands)
     return "\n\n".join(blocks)

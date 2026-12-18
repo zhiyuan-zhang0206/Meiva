@@ -181,6 +181,8 @@ class ActivateSpec:
     darwin: bool = True
     # Once healthy, wait this long for the controller's commit before flipping back; None: no wait.
     commit_timeout_s: float | None = None
+    # A fleet recovery uses the failed rollout's release as its starting point.
+    rollback_from: str | None = None
 
 
 def validate_node_name(node_name: str) -> str:
@@ -193,6 +195,11 @@ def validate_release_id(release_id: str) -> str:
     if not _SHA_RE.fullmatch(release_id) or ".." in release_id:
         raise ValueError(f"Invalid release_id: {release_id!r}")
     return release_id
+
+
+def rollback_run_id(release_id: str) -> str:
+    """Give fleet rollback its own launchd job and status record."""
+    return validate_release_id(f"{release_id}.rollback")
 
 
 def format_release_id(

@@ -92,6 +92,7 @@ class FleetRolloutResult:
     # delta_bytes.
     controller_timings: dict[str, float] = field(default_factory=dict)
     fleet_split: bool = False
+    rolled_back_after_split: bool = False
 
 
 def default_runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int, str, str]:
