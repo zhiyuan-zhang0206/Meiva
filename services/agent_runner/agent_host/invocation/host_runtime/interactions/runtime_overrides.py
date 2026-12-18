@@ -237,7 +237,7 @@ class RuntimeHarnesses:
         original = self.make_settings(base)
         if original.record_provider_home(result.harness) is None:
             original = self.make_settings(_entry(self.store.config, base, Harness(result.harness)))
-        return self.make_adapter({agent: original}, None)
+        return self.make_adapter({agent: original})
 
     async def read_reply(self, agent: UUID, result: HostTurnResult) -> str:
         return await self._reader(agent, result).read_reply(agent, result)
@@ -346,7 +346,7 @@ class RuntimeHarnesses:
         ):
             request = replace(request, previous=None)
             if profile.external_handoff is not None:
-                adapter = self.make_adapter({agent: replace(profile, external_handoff=None)}, None)
+                adapter = self.make_adapter({agent: replace(profile, external_handoff=None)})
                 return await adapter.run_turn(request, draft=draft, on_work_step=on_work_step)
         return await self._adapter(agent).run_turn(request, draft=draft, on_work_step=on_work_step)
 
