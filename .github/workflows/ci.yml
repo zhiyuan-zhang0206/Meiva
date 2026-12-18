@@ -88,7 +88,7 @@ jobs:
       frontend: ${{ steps.decide.outputs.frontend }}
       backend: ${{ steps.decide.outputs.backend }}
       durations_key: ${{ steps.durations.outputs.key }}
-      skip_e2e: ${{ steps.e2e.outputs.skip }}
+      node_gateway: ${{ steps.node_gateway.outputs.run }}
       selector: ${{ steps.selector.outcome }}
       mode: ${{ steps.selector.outputs.mode }}
       decision: ${{ steps.selector.outputs.decision }}
@@ -343,30 +343,19 @@ jobs:
               handle.write("\n".join(lines) + "\n")
           PY
 
-      - name: Decide whether e2e can be skipped
-        id: e2e
-        if: ${{ github.event_name == 'pull_request' && (steps.decide.outputs.frontend == 'true' || steps.decide.outputs.backend == 'true') }}
+      - name: Decide whether the Node gateway tests run
+        id: node_gateway
+        if: ${{ github.event_name == 'pull_request' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BACKEND: ${{ steps.decide.outputs.backend }}
           MODE: ${{ steps.selector.outputs.mode }}
           DECISION: ${{ steps.selector.outputs.decision }}
         run: |
-          SCOPE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/meiva-e2e-scope.XXXXXX")"
-          trap 'rm -rf "$SCOPE_TMP"' EXIT
-          BASE_MERGE="$(git merge-base "$BASE_SHA" HEAD)"
-          git diff --name-only "$BASE_MERGE"...HEAD > "$SCOPE_TMP/changed.txt"
-          effective_mode="$MODE"
-          effective_decision="$DECISION"
-          if [ "$BACKEND" != "true" ]; then
-            effective_mode="$TEST_SELECTION_MODE"
-            effective_decision="FRONTEND_ONLY"
-          fi
-          python3 scripts/ci/e2e_scope.py \
-            --changed-files "$SCOPE_TMP/changed.txt" \
-            --event pull_request \
-            --mode "$effective_mode" \
-            --decision "$effective_decision" | tee -a "$GITHUB_OUTPUT"
+          python3 scripts/ci/node_gateway_scope.py \
+            --backend "$BACKEND" \
+            --mode "$MODE" \
+            --decision "$DECISION" \
+            --tests-file "$RUNNER_TEMP/selected-tests/tests.txt" | tee -a "$GITHUB_OUTPUT"
 
 
   repo-language:
@@ -2656,7 +2645,9 @@ jobs:
         shell: bash
     timeout-minutes: 25
     needs: [classify]
-    if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.classify.outputs.frontend == 'true' || needs.classify.outputs.backend == 'true') && needs.classify.outputs.skip_e2e != 'true' }}
+    # A pull request runs it when its selected subset reaches these tests (scripts/ci/node_gateway_scope.py);
+    # a push, a schedule or a manual run always runs it.
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' && needs.classify.outputs.node_gateway == 'true' || github.event_name != 'pull_request' && (needs.classify.outputs.frontend == 'true' || needs.classify.outputs.backend == 'true')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/uv-sync
