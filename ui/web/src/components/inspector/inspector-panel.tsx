@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import type { LiveInspectorMetadata } from "@/lib/contracts/types";
+import type { AgentUuid, LiveInspectorMetadata } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
 import { HARNESSES } from "@/lib/harness/harness";
 import { FLEX_1, MIN_H_0 } from "@/lib/layout/layout";
@@ -22,9 +22,10 @@ export interface CurrentInspectorProps {
   metadata: LiveInspectorMetadata;
   focusSection?: InspectorActivitySection;
   onSectionFocused?: () => void;
+  onInspectSubagentActivity?: (agent: AgentUuid, section: InspectorActivitySection) => void;
 }
 
-export function CurrentInspector({ metadata, focusSection, onSectionFocused }: CurrentInspectorProps) {
+export function CurrentInspector({ metadata, focusSection, onSectionFocused, onInspectSubagentActivity }: CurrentInspectorProps) {
   const harness = HARNESSES.find((value) => value === metadata.harness);
   const schedules = metadata.active_schedules?.map((schedule) => ({
     ...schedule, enabled: true, harness, machine: metadata.node,
@@ -44,7 +45,7 @@ export function CurrentInspector({ metadata, focusSection, onSectionFocused }: C
     <ScrollArea viewportRef={scrollRef} data-testid="shared-inspector" className={cn("text-[11.5px]", MIN_H_0, FLEX_1)}>
       <div className="space-y-3.5 px-4 py-3">
         <ShellsSection shells={metadata.shells} />
-        <SubagentsSection workers={metadata.subagents} />
+        <SubagentsSection workers={metadata.subagents} onInspectActivity={onInspectSubagentActivity} />
         <SchedulesSection schedules={schedules} />
         <ConfigurationSection
           machine={metadata.node}

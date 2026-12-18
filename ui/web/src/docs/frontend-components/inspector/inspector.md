@@ -11,6 +11,7 @@ except the Activity section, which has its own node
 
 **Section order.** Background Shells, Sub-Agents, Schedules,
 Liveness, configuration, context, and activity appear in that order.
+Sub-Agents uses the [sidebar's live conversation row and hover card](../agent-sidebar.md).
 
 The Context section is shown only for a Meiva harness, as reported by the shared
 roster or the already-selected detail cache when the agent is outside the roster.

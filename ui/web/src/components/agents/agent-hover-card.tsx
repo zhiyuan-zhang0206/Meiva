@@ -43,6 +43,9 @@ interface HoverWarmupCoordinator {
 const AgentHoverGroupContext =
   createContext<RefObject<HoverWarmupCoordinator> | null>(null);
 
+const AgentHoverDetailsContext = createContext<ReactNode>(null);
+export const AgentHoverDetails = AgentHoverDetailsContext.Provider;
+
 export function AgentHoverGroup({ children }: { children: ReactNode }) {
   const coordinatorRef = useRef<HoverWarmupCoordinator>({
     isWarm: false,
@@ -215,6 +218,7 @@ const LIVE_STATUS_LABEL_KEY: Record<LiveAgentStatus, AgentRowKey> = {
 
 export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConversationLink; displayLabel: string }) {
   const t = useTranslations("agentRow");
+  const details = useContext(AgentHoverDetailsContext);
   const now = useWallDate();
   const activeTime = agent.last_seen_at ? formatRelative(agent.last_seen_at, now) : null;
   return (
@@ -243,6 +247,7 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
           <p className="tabular-nums text-muted-foreground">{t("hoverActive", { time: activeTime })}</p>
         )}
         <AgentModelDetails model={agent.llm_model} effort={agent.reasoning_effort} />
+        {details}
         {agent.chat_view?.unread && (
           <p className={cn("items-center gap-1.5 text-[10.5px]", FLEX)}>
             <UnreadMark />

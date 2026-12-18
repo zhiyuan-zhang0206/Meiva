@@ -134,15 +134,11 @@ personal or external agent the newest `external_agent_replies` id that its MCP
 `display_to_user` wrote. The browser moves it, marks a row unread and clears a
 manual mark only through `POST /api/agents/{agent}/view` (`live-tree.tsx`,
 `app/live-conversation`).
-Rows keep timestamps in the hover card. Labels truncate with a single-line
-ellipsis (`truncate`) so long names and deep
-tree indents never wrap or vary row height. On fine pointers (`!useCoarsePointer()`),
-hovering a row for 400 ms opens a read-only peek card (`agent-hover-card.tsx`) to
-the right of the sidebar with the full untruncated `#ID · label`, lifecycle status,
-harness, machine, the `Model` and `Effort` the agent's calls actually run with
-(each on its own row, resolved from the roster: the agent's pin, else the model's
-own default, else the selection a subscription harness settled at launch — a
-sub-catalog model id a harness brought keeps its own name), relative `Active` and
-`Spawned` timestamps, and any active lineage or anomaly signals; moving to another row within a 300 ms warm-up window
-switches the card immediately (0 ms), and leaving closes it at once (coarse
-pointers suppress synthetic hover tooltips).
+The sidebar and the [Inspector's Sub-Agents section](inspector/section-details/section-details.md)
+render agent conversations through the same live row and hover card. UUID identifies
+a row, and the alias and label form its title. Labels truncate on one line.
+On fine pointers, hovering for 400 ms opens the read-only card
+(`agent-hover-card.tsx`) with the full title, lifecycle status, harness, machine,
+client name, relative `Active` time, model, reasoning effort and unread state
+when available. Moving to another row within 300 ms opens that card immediately.
+Leaving closes it, and coarse pointers suppress synthetic hover.
