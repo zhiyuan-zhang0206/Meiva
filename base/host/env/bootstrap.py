@@ -8,7 +8,6 @@ caller.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import TypeGuard
 
 from base.host.env.boot_policy import serve_flag
@@ -24,16 +23,6 @@ def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
 
 
 LAUNCHER_PROFILE_ENV_KEY = "MEIVA_LAUNCHER_PROFILE"
-
-
-# meiva:note
-# Authority facts from one environment delivery, retained by its boot owner.
-#
-# A refusal is reported only when that owner's credential-free DB URL is
-# dialed. Later environment deliveries cannot change this result.
-@dataclass(frozen=True, slots=True)
-class EnvBootResult:
-    db_authority_refusal: str | None = None
 
 
 # meiva:note

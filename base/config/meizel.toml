@@ -18,7 +18,7 @@ exports = ["admin", "base.py", "config_registry.py", "domains", "environment_rea
 [uses]
 "__init__.py" = ["_full.py", "_lite.py", "admin", "config_registry.py", "profiles.py", "service_read.py"]
 "_full.py" = ["admin", "base.py", "config_registry.py", "domains", "profiles.py", "service_read.py"]
-"_lite.py" = ["_full.py", "boot_delivery.py", "config_registry.py", "domain_shape.py", "lite_access.py", "lite_parse.py", "profiles.py"]
+"_lite.py" = ["_full.py", "config_registry.py", "domain_shape.py", "lite_access.py", "lite_parse.py", "profiles.py"]
 "admin" = ["config_registry.py"]
 "config_registry.py" = ["domains", "profiles.py"]
 "domain_shape.py" = ["_full.py"]

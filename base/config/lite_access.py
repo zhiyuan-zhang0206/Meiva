@@ -12,8 +12,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Protocol, TypedDict, TypeGuard
 
-from base.host.env.dotenv_boot import EnvBootResult
-
 __all__ = [
     "BootState",
     "EagerSettings",
@@ -26,8 +24,6 @@ __all__ = [
 class EagerSettings(Protocol):
     @property
     def profile(self) -> str | None: ...
-
-    env_boot: EnvBootResult
 
     def has_domain(self, name: str) -> bool: ...
 
@@ -67,4 +63,4 @@ def explicitly_provided(model_fields_set: object, name: str) -> bool:
 # Whether `value` carries the surface of a constructed eager aggregate. The facade holds the lite
 # view under `settings` until the upgrade installs the real object.
 def is_eager_settings(value: object) -> TypeGuard[EagerSettings]:
-    return hasattr(value, "has_domain") and hasattr(value, "env_boot")
+    return hasattr(value, "has_domain") and hasattr(value, "model_fields_set")

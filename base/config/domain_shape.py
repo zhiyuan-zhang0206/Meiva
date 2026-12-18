@@ -18,7 +18,6 @@ if TYPE_CHECKING:
         ToUserSettings,
         WebSettings,
     )
-    from base.host.env.dotenv_boot import EnvBootResult
 
 
 # meiva:note
@@ -30,7 +29,6 @@ if TYPE_CHECKING:
 class SettingsDomains:
     __slots__ = ()
 
-    env_boot: EnvBootResult
     lm: LmSettings
     alerts: AlertsSettings
     sandbox: SandboxSettings

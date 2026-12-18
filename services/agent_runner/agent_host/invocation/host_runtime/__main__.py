@@ -169,7 +169,7 @@ def _managed_provider_projection(
         raise ValueError("managed provider credentials require the installed configuration home")
     local = {"MEIVA_PROCESS_PROFILE": "agent"}
     try:
-        _ = load_meiva_env(local, home=config_home)
+        load_meiva_env(local, home=config_home)
     except (ValueError, OSError):
         raise ValueError("the installed local configuration is unavailable") from None
     host = local.get("MEIVA_MACHINE_HOST")
