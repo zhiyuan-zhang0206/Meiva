@@ -77,9 +77,9 @@ deleteContactPoints:
   uid: meiva-alerts-telegram
 """
 # meiva:note
-# The receiver Grafana's own default notification policy names: a fresh instance, and one whose
-# policy tree was reset, routes to it.
-GRAFANA_DEFAULT_RECEIVER = "grafana-default-email"
+# The receiver Grafana 13's own default notification policy names, a contact point with no
+# integration: a fresh instance, and one whose policy tree was reset, routes to it.
+GRAFANA_DEFAULT_RECEIVER = "empty"
 
 
 def _grafana_distribution() -> tuple[Path, Path]:

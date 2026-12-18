@@ -33,8 +33,9 @@ A feature with no use is deleted rather than kept configurable.
   on a schedule, against a contact point that names a receiver nobody intends to build.
 - **Delete `contact.yml` outright.** A station that provisioned the webhook would keep it in its
   Grafana database, as a provisioned (read-only) contact point the root policy routes every alert to.
-- **Provision an explicit policy on Grafana's default email receiver.** It pins a policy Meiva has no
-  reason to own; a reset leaves Grafana's default in place, as on a fresh instance.
+- **Provision an explicit policy on Grafana's default receiver.** It pins a policy Meiva has no
+  reason to own; a reset leaves Grafana's default in place, as on a fresh instance (Grafana 13.2.3
+  routes it to its built-in `empty` contact point, which has no integration).
 
 ## Consequences
 
