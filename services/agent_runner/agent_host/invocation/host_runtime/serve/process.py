@@ -194,6 +194,7 @@ def _host_turns(
         interrupt=harness.interrupt,
         stopped_work=harness.stopped_work,
         consumed_inputs=harness.consumed_inputs,
+        active_handoff=harness.active_handoff,
         quota_retry=harness.quota_retry,
         admit_steering=harness.quota_steering_allowed,
         isolate_writer=harness.isolate_writer,

@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+from operator import not_
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -54,8 +55,9 @@ class QuotaFallbackEntry(StrictJSON):
 type _RuntimeModel = Annotated[str, Field(pattern=r"\S", max_length=256)]
 
 
-class _RuntimeSettings(StrictJSON):
+class _RuntimeSettings[Model: str | None](StrictJSON):
     harness: Harness | None = None
+    model: Model
     reasoning_effort: str | None = None
     quota_fallback: Annotated[tuple[QuotaFallbackEntry, ...], Field(max_length=4)] | None = None
 
@@ -69,8 +71,8 @@ class _RuntimeSettings(StrictJSON):
         return self
 
 
-class RuntimePin(_RuntimeSettings):
-    model: _RuntimeModel
+class RuntimePin(_RuntimeSettings[_RuntimeModel]):
+    pass
 
 
 class QuotaTransition(StrictJSON):
@@ -78,8 +80,8 @@ class QuotaTransition(StrictJSON):
     to_harness: Harness
     reason: str
     decided_at: datetime
-    inbox_id: InboxID | None = None
-    wake: bool = False
+    inbox_id: InboxID | None = Field(default=None, exclude_if=not_)
+    wake: bool | None = Field(default=None, exclude_if=not_)
     letter: str | None = Field(default=None, exclude=True)
 
 
@@ -88,8 +90,7 @@ class PendingHarnessRestart(StrictJSON):
     transition: QuotaTransition
 
 
-class StoredRuntimePin(_RuntimeSettings):
-    model: _RuntimeModel | None
+class StoredRuntimePin(_RuntimeSettings[_RuntimeModel | None]):
     quota_transition: QuotaTransition | None = None
 
 

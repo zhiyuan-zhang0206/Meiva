@@ -256,6 +256,61 @@ Use `meiva stop` to unload the local host job and wait for it to exit.
 `meiva start` loads the installed job for the current release and checks the
 host and browser health endpoints. Both commands leave sidecars running.
 
+#### Rolling back before durable harness handoffs
+
+When rolling back to `ed5521a3b3` or an earlier release with the same pin and turn-result
+schema, stop the host and take SQLite backups before editing its state. Strip the new
+JSON keys before starting the old release. Ordinary rows with a readable model pin
+retain their stored bytes. Run this on `state/runtime-overrides.sqlite3` if present to cover applied pins and
+queued restarts. The old pin reader also requires an explicit model. When a pin used
+the harness default (JSON `model: null`), clear that pin so the old host can use its
+configured model. A queued restart keeps its own explicit target model.
+
+```sql
+BEGIN IMMEDIATE;
+
+UPDATE host_runtime_overrides
+SET pin = json_remove(
+    pin,
+    '$.quota_transition.inbox_id', '$.quota_transition.wake',
+    '$.pin.quota_transition.inbox_id', '$.pin.quota_transition.wake',
+    '$.restart.transition.inbox_id', '$.restart.transition.wake'
+)
+WHERE json_type(pin, '$.quota_transition.inbox_id') IS NOT NULL
+   OR json_type(pin, '$.quota_transition.wake') IS NOT NULL
+   OR json_type(pin, '$.pin.quota_transition.inbox_id') IS NOT NULL
+   OR json_type(pin, '$.pin.quota_transition.wake') IS NOT NULL
+   OR json_type(pin, '$.restart.transition.inbox_id') IS NOT NULL
+   OR json_type(pin, '$.restart.transition.wake') IS NOT NULL;
+
+UPDATE host_runtime_overrides
+SET pin = CASE
+    WHEN json_type(pin, '$.model') = 'null' THEN NULL
+    ELSE json_set(pin, '$.pin', NULL)
+END
+WHERE json_type(pin, '$.model') = 'null'
+   OR json_type(pin, '$.pin.model') = 'null';
+
+COMMIT;
+```
+
+Run this on each `state/agents/<uuid>/agent.db` that has a `host_turns` table. The old
+result reader also rejects populated skill recall and visibility correction keys, which
+can occur independently of a switch.
+
+```sql
+UPDATE host_turns
+SET result_json = json_remove(
+    result_json, '$.handoff_inbox_id', '$.recommended_skills', '$.invalid_visibility'
+)
+WHERE json_type(result_json, '$.handoff_inbox_id') IS NOT NULL
+   OR json_type(result_json, '$.recommended_skills') IS NOT NULL
+   OR json_type(result_json, '$.invalid_visibility') IS NOT NULL;
+```
+
+The inbox retains the predecessor's letter. The rolled-back release resumes its own
+harness behavior using the remaining pin and turn data.
+
 ### Remote loops and deleting archives
 
 `ssh` reads stdin and swallows the rest of a pipeline's input: in a `while read` loop or any

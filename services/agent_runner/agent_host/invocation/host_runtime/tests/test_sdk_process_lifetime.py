@@ -348,19 +348,21 @@ async def _verify_successor_delivery(
             evidence_ref="sealed:successor",
         )
 
-    executor = HostTurnExecutor(writes, verify_successor, lambda: _NOW)
     assert transition is not None and transition.inbox_id is not None
-    handoff = (transition.inbox_id, transition.wake)
-    failure = await executor.run_next(AGENT, handoff=handoff)
+    handoff = (transition.inbox_id, transition.wake is True)
+    executor = HostTurnExecutor(
+        writes, verify_successor, lambda: _NOW, active_handoff=lambda _: handoff
+    )
+    failure = await executor.run_next(AGENT)
     assert failure is not None and failure.failure_reason is HostTurnFailure.NOT_SUBMITTED
-    assert await executor.run_next(AGENT, handoff=handoff) is None
+    assert await executor.run_next(AGENT) is None
 
     _ = writes.accept(
         InboundRequest(AGENT, OriginPrincipal("system"), OperationKey("next"), "chat", "Next input")
     )
-    assert await executor.run_next(AGENT, handoff=handoff) is not None
+    assert await executor.run_next(AGENT) is not None
     assert delivered[0] == delivered[1]
-    assert await executor.run_next(AGENT, handoff=handoff) is None
+    assert await executor.run_next(AGENT) is None
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert conn.execute(
             "SELECT count(*) FROM host_inbox WHERE payload_json LIKE '%Goal: transfer this turn.%'"
