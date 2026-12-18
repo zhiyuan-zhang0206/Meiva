@@ -78,12 +78,14 @@ def test_ls_says_how_many_agents_a_limit_left_out(capsys: pytest.CaptureFixture[
     assert err == "2 more agent(s); raise --limit or narrow --query\n"
 
 
-def test_timeline_sends_a_codex_worker_number_as_typed(
+@pytest.mark.parametrize("alias", [9759, 18], ids=["cluster", "external"])
+def test_timeline_sends_peer_alias_to_the_host(
     capsys: pytest.CaptureFixture[str],
+    alias: int,
 ) -> None:
     seen: list[str] = []
-    print_timeline(_client(seen), TimelineOptions(agent_id=9759, after_id=None, limit=None))
-    assert seen == ["/api/agents/9759/timeline"]
+    print_timeline(_client(seen), TimelineOptions(agent_id=alias, after_id=None, limit=None))
+    assert seen == [f"/api/agents/{alias}/timeline"]
     assert json.loads(capsys.readouterr().out) == {"entries": [], "next_after_id": None}
 
 

@@ -167,7 +167,7 @@ def _build_config(base: Path, *, with_peer: bool = False) -> tuple[Path, Path, N
     return home, user_home, cfg, genesis
 
 
-def _setup_bridge_app(
+def setup_bridge_app(
     tmp_path: Path,
     *,
     webhook_transport: httpx.MockTransport | None = None,
@@ -221,7 +221,7 @@ def _setup_bridge_app(
         active.add(entry.agent)
         registered.append(entry)
 
-    uuids = iter(UUID(f"0190a000-0000-7000-8000-{i:012d}") for i in range(500, 580))
+    uuids = iter(UUID(f"01900000-0000-7000-8000-{i:012d}") for i in range(500, 580))
     secrets_iter = iter(f"fixture-secret-{i:032d}" for i in range(1, 50))
     birth = ManagedBirthService(
         state,
@@ -324,7 +324,7 @@ async def _init_session(client: httpx.AsyncClient) -> None:
     client.headers.update({**hdrs, "Mcp-Session-Id": resp.headers["mcp-session-id"]})
 
 
-async def _tool_call(
+async def tool_call(
     client: httpx.AsyncClient,
     name: str,
     arguments: Mapping[str, object],
@@ -345,10 +345,10 @@ async def _tool_call(
 async def _call_rows(
     client: httpx.AsyncClient, name: str, arguments: Mapping[str, object], key: str
 ) -> list[dict[str, object]]:
-    return _ROWS.validate_python((await _tool_call(client, name, arguments))[key])
+    return _ROWS.validate_python((await tool_call(client, name, arguments))[key])
 
 
-def _mcp_client(app: FastAPI) -> httpx.AsyncClient:
+def mcp_client(app: FastAPI) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         base_url="http://127.0.0.1:8280",
         transport=httpx.ASGITransport(app=app),
@@ -356,7 +356,7 @@ def _mcp_client(app: FastAPI) -> httpx.AsyncClient:
     )
 
 
-def _browser_client(bridge: HostExternalMcpBridge) -> httpx.AsyncClient:
+def browser_client(bridge: HostExternalMcpBridge) -> httpx.AsyncClient:
     local_routes = LocalRoutes(
         bridge.writes,
         bridge.turns,
@@ -367,6 +367,7 @@ def _browser_client(bridge: HostExternalMcpBridge) -> httpx.AsyncClient:
         {},
         {},
         aliases=bridge.aliases,
+        lookup_number=bridge.resolve_alias,
         external_bridge=bridge,
     )
     route_map = local_operator_routes(local_routes, None, None)
@@ -388,7 +389,7 @@ def _browser_client(bridge: HostExternalMcpBridge) -> httpx.AsyncClient:
     )
 
 
-async def _ui_req(
+async def ui_req(
     ui: httpx.AsyncClient,
     method: str,
     path: str,
@@ -404,7 +405,7 @@ async def _ui_req(
 async def _ask_single(
     client: httpx.AsyncClient, caller: str, title: str, content: str, opt: str, label: str
 ) -> dict[str, object]:
-    return await _tool_call(
+    return await tool_call(
         client,
         "ask",
         {
@@ -422,14 +423,14 @@ async def _ask_single(
 
 
 async def test_bridge_claim_and_label_directory(tmp_path: Path) -> None:
-    app, _bridge, registered = _setup_bridge_app(tmp_path)
-    async with _mcp_client(app) as client:
+    app, _bridge, registered = setup_bridge_app(tmp_path)
+    async with mcp_client(app) as client:
         await _init_session(client)
-        identity = await _tool_call(client, "register_agent", {"label": "Local AGY"})
+        identity = await tool_call(client, "register_agent", {"label": "Local AGY"})
         uid = str(identity["uuid"])
         assert identity == {"uuid": uid, "alias": 1, "label": "Local AGY"}
 
-        spawned = await _tool_call(
+        spawned = await tool_call(
             client,
             "spawn_agent",
             {
@@ -446,25 +447,25 @@ async def test_bridge_claim_and_label_directory(tmp_path: Path) -> None:
 
         await _init_session(client)
         duet = {"caller": uid}
-        _ = await _tool_call(client, "set_label", {**duet, "label": "Pair Copilot"})
+        _ = await tool_call(client, "set_label", {**duet, "label": "Pair Copilot"})
         asked = await _ask_single(client, uid, "Mode", "Pick mode?", "fast", "Fast")
         qids = _INTS.validate_python(asked["question_ids"])
         assert len(qids) == 1
         assert len(await _call_rows(client, "list_open_questions", duet, "questions")) == 1
-        closed = await _tool_call(client, "close_question", {**duet, "question_id": qids[0]})
+        closed = await tool_call(client, "close_question", {**duet, "question_id": qids[0]})
         assert closed["closed"] is True
         assert await _call_rows(client, "list_open_questions", duet, "questions") == []
-        page = await _tool_call(client, "list_agents", {"query": "copilot", "limit": 10})
+        page = await tool_call(client, "list_agents", {"query": "copilot", "limit": 10})
         assert page["total"] == 1 and len(_ROWS.validate_python(page["agents"])) == 1
         machines = await _call_rows(client, "list_machines", {}, "machines")
         assert any(m["name"] == "mini" for m in machines)
 
 
 async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path) -> None:
-    app, bridge, _reg = _setup_bridge_app(tmp_path)
-    async with _mcp_client(app) as client:
+    app, bridge, _reg = setup_bridge_app(tmp_path)
+    async with mcp_client(app) as client:
         await _init_session(client)
-        identity = await _tool_call(client, "register_agent", {"label": "Local AGY"})
+        identity = await tool_call(client, "register_agent", {"label": "Local AGY"})
         alias = int(str(identity["alias"]))
         assert (
             bridge.deliver_to_external(
@@ -480,14 +481,14 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
         assert len(msgs) == 1 and msgs[0]["content"] == "Check mini logs"
         inbox_id = msgs[0]["id"]
         assert isinstance(inbox_id, int)
-        acked = await _tool_call(client, "ack_inbox", {**caller, "inbox_ids": [inbox_id]})
+        acked = await tool_call(client, "ack_inbox", {**caller, "inbox_ids": [inbox_id]})
         assert acked["acked"] == 1
         reply_args = {**caller, "content": "Checked cleanly", "inbox_id": inbox_id}
-        _ = await _tool_call(client, "display_to_user", reply_args)
+        _ = await tool_call(client, "display_to_user", reply_args)
         assert bridge.read_external_last_message(alias) == (True, "Checked cleanly")
 
-        sent = await _tool_call(
-            client, "send_message", {**caller, "to": 405, "content": "Hello #1"}
+        sent = await tool_call(
+            client, "send_message", {**caller, "to": "405", "content": "Hello #1"}
         )
         with read_transaction(
             bridge.writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
@@ -498,32 +499,32 @@ async def test_bridge_bidirectional_messaging_and_cluster_status(tmp_path: Path)
                 ).fetchone
             ) == ("Hello #1",)
 
-        ext = await _tool_call(client, "get_status", {"agent": identity["uuid"]})
-        native = await _tool_call(client, "get_status", {"agent": 405})
+        ext = await tool_call(client, "get_status", {"agent": str(alias)})
+        native = await tool_call(client, "get_status", {"agent": 405})
         assert set(ext) == set(native) == {"uuid", "alias", "label", "status"}
         assert ext["alias"] == alias and native["uuid"] == str(AGENT)
         directory = await bridge.read_agent_directory()
-        wire = await _tool_call(client, "list_agents", {})
+        wire = await tool_call(client, "list_agents", {})
         assert wire["agents"] == [row.model_dump(mode="json") for row in directory.agents]
-        interrupted = await _tool_call(
-            client, "interrupt_agent", {"agent": identity["uuid"], "message": "Pause this turn"}
+        interrupted = await tool_call(
+            client, "interrupt_agent", {"agent": str(alias), "message": "Pause this turn"}
         )
         assert interrupted["interrupted"] is False and interrupted["inbox_id"] is not None
-        assert (await _tool_call(client, "get_last_message", {"agent": 405}))["text"] is None
-        assert (await _tool_call(client, "interrupt_agent", {"agent": 405}))["interrupted"] is False
+        assert (await tool_call(client, "get_last_message", {"agent": "405"}))["text"] is None
+        assert (await tool_call(client, "interrupt_agent", {"agent": 405}))["interrupted"] is False
         listed = await _call_rows(client, "list_agents", {}, "agents")
         assert any(row.get("alias") == alias for row in listed)
 
 
 async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path: Path) -> None:
-    app, bridge, _reg = _setup_bridge_app(tmp_path)
+    app, bridge, _reg = setup_bridge_app(tmp_path)
 
-    async with _mcp_client(app) as client:
+    async with mcp_client(app) as client:
         await _init_session(client)
         bad = {"name": "bad", "trigger_kind": "every", "interval_seconds": 60}
         bad |= {"script": "print(1)", "target_agent": 405}
-        _ = await _tool_call(client, "create_schedule", bad, expect_error=True)
-        sched = await _tool_call(
+        _ = await tool_call(client, "create_schedule", bad, expect_error=True)
+        sched = await tool_call(
             client,
             "create_schedule",
             {
@@ -531,27 +532,27 @@ async def test_bridge_schedules_reach_a_local_agent_through_the_engine(tmp_path:
                 "trigger_kind": "every",
                 "interval_seconds": 60,
                 "message": "Tick",
-                "target_agent": 405,
+                "target_agent": "405",
             },
         )
         sid = sched["id"]
         assert isinstance(sid, int)
         assert sched["source"] == "machine"
         assert str(sched["creator_agent_uuid"] or "") == ""
-        assert (await _tool_call(client, "get_schedule", {"schedule_id": sid}))["name"] == "Ping"
+        assert (await tool_call(client, "get_schedule", {"schedule_id": sid}))["name"] == "Ping"
         assert len(await _call_rows(client, "list_schedules", {}, "schedules")) == 1
-        run_now = await _tool_call(
+        run_now = await tool_call(
             client, "manage_schedule", {"schedule_id": sid, "action": "run_now"}
         )
         assert run_now["action"] == "run_now"
         sink = bridge.schedule_engine.sink
         assert isinstance(sink, RecordedSink)
         assert [(sent[0], sent[1], sent[3]) for sent in sink.sent] == [("node", AGENT, "Tick")]
-        cancelled = await _tool_call(
+        cancelled = await tool_call(
             client, "manage_schedule", {"schedule_id": sid, "action": "cancel"}
         )
         assert cancelled["status"] == "cancelled"
-        _ = await _tool_call(client, "get_schedule", {"schedule_id": sid}, expect_error=True)
+        _ = await tool_call(client, "get_schedule", {"schedule_id": sid}, expect_error=True)
 
 
 async def test_bridge_memory_and_subscriptions(tmp_path: Path) -> None:
@@ -560,18 +561,18 @@ async def test_bridge_memory_and_subscriptions(tmp_path: Path) -> None:
     _ = (mem_dir / "notes" / "alpha.md").write_text(
         "# Alpha\nCluster parity note line\n", encoding="utf-8"
     )
-    app, bridge, _reg = _setup_bridge_app(tmp_path, memory_root=mem_dir)
+    app, bridge, _reg = setup_bridge_app(tmp_path, memory_root=mem_dir)
 
-    async with _mcp_client(app) as client:
+    async with mcp_client(app) as client:
         await _init_session(client)
         identity = await bridge.register_agent("Memory")
         local_hits = await _call_rows(client, "memory_search", {"query": "parity"}, "results")
         assert local_hits and local_hits[0]["path"] == "notes/alpha.md"
-        read_res = await _tool_call(client, "memory_read", {"path": "notes/alpha.md"})
+        read_res = await tool_call(client, "memory_read", {"path": "notes/alpha.md"})
         assert "Cluster parity" in str(read_res["content"])
-        _ = await _tool_call(client, "memory_read", {"path": "../secret.txt"}, expect_error=True)
+        _ = await tool_call(client, "memory_read", {"path": "../secret.txt"}, expect_error=True)
         for removed in ("subscribe_events", "unsubscribe_events", "list_subscriptions"):
-            _ = await _tool_call(client, removed, {}, expect_error=True)
+            _ = await tool_call(client, removed, {}, expect_error=True)
         unsub = await _mcp_rpc(
             client,
             "events/unsubscribe",
@@ -585,7 +586,7 @@ async def test_bridge_memory_and_subscriptions(tmp_path: Path) -> None:
 
 
 async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
-    _app, bridge, _reg = _setup_bridge_app(tmp_path, with_peer=True)
+    _app, bridge, _reg = setup_bridge_app(tmp_path, with_peer=True)
     remote_uuid = UUID("0190a000-0000-7000-8000-000000000999")
     calls: list[tuple[str, object]] = []
     replies: dict[str, object] = {
@@ -649,7 +650,7 @@ async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
 
 
 async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_alias: int) -> str:
-    live = await _ui_req(ui, "GET", "/api/chat/live/agents")
+    live = await ui_req(ui, "GET", "/api/chat/live/agents")
     ext_row = next(r for r in _ROWS.validate_python(live["agents"]) if r["agent"] == ext_uuid)
     assert ext_row["alias"] == str(ext_alias) and "unread_count" not in ext_row
     cv_init = _OBJ.validate_python(ext_row["chat_view"])
@@ -657,12 +658,12 @@ async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_
     caps = _OBJ.validate_python(ext_row["capabilities"])
     assert "mark_displays_read" not in caps and caps["advance_chat_seen"] is True
     assert "activity" not in caps
-    tl = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/timeline?order=desc&limit=32")
+    tl = await ui_req(ui, "GET", f"/api/agents/{ext_uuid}/timeline?order=desc&limit=32")
     tl_entries = _ROWS.validate_python(tl["entries"])
     pub_id = tl_entries[0]["publication_id_decimal"]
     assert tl_entries[0]["entry_kind"] == "display_to_user" and "unread" not in tl_entries[0]
     assert isinstance(pub_id, str) and int(pub_id) >= 1
-    inbox_res = await _ui_req(
+    inbox_res = await ui_req(
         ui,
         "POST",
         f"/api/agents/{ext_uuid}/inbox",
@@ -675,12 +676,12 @@ async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_
 async def _assert_ui_questions_and_displays(
     ui: httpx.AsyncClient, ext_uuid: str, pub_id: str
 ) -> None:
-    qs = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions")
+    qs = await ui_req(ui, "GET", f"/api/agents/{ext_uuid}/questions")
     qid = _ROWS.validate_python(qs["open"])[0]["id"]
     assert isinstance(qid, int)
     ans_path = f"/api/agents/{ext_uuid}/questions/answers"
     for status_code, op_key, target_id in ((200, "ans-1", qid), (409, "ans-2", 999999)):
-        res = await _ui_req(
+        res = await ui_req(
             ui,
             "POST",
             ans_path,
@@ -695,10 +696,10 @@ async def _assert_ui_questions_and_displays(
         )
         if status_code == 409:
             assert res["code"] == "questions_changed"
-    tl2 = await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/timeline?order=desc&limit=32")
+    tl2 = await ui_req(ui, "GET", f"/api/agents/{ext_uuid}/timeline?order=desc&limit=32")
     ids = _INTS.validate_python([e["inbox_id"] for e in _ROWS.validate_python(tl2["entries"])])
     assert ids == sorted(ids, reverse=True) and len(set(ids)) == len(ids)
-    seen = await _ui_req(
+    seen = await ui_req(
         ui,
         "POST",
         f"/api/agents/{ext_uuid}/view",
@@ -708,7 +709,7 @@ async def _assert_ui_questions_and_displays(
     assert (cv["hidden"], cv["unread"], cv["seen_id"]) == (False, False, pub_id)
     legacy = await ui.post(f"/api/agents/{ext_uuid}/displays/read", json={})
     assert legacy.status_code in {404, 405}
-    assert await _ui_req(ui, "GET", f"/api/agents/{ext_uuid}/steps") == {
+    assert await ui_req(ui, "GET", f"/api/agents/{ext_uuid}/steps") == {
         "steps": [],
         "updated_at": None,
         "max_visible_items": 6,
@@ -716,29 +717,29 @@ async def _assert_ui_questions_and_displays(
 
 
 async def test_bridge_node_http_routes(tmp_path: Path) -> None:
-    app, bridge, _reg = _setup_bridge_app(tmp_path)
-    async with _mcp_client(app) as mcp_client:
-        await _init_session(mcp_client)
-        claimed = await _tool_call(
-            mcp_client,
+    app, bridge, _reg = setup_bridge_app(tmp_path)
+    async with mcp_client(app) as client:
+        await _init_session(client)
+        claimed = await tool_call(
+            client,
             "register_agent",
             {"label": "Duet"},
         )
         ext_uuid, ext_alias = str(claimed["uuid"]), int(str(claimed["alias"]))
         display = {"caller": ext_uuid, "content": "Hello UI", "suggestions": ["Ship"]}
-        _ = await _tool_call(mcp_client, "display_to_user", display)
-        _ = await _ask_single(mcp_client, ext_uuid, "Env", "Target?", "prod", "Prod")
-        _ = await _tool_call(
-            mcp_client,
+        _ = await tool_call(client, "display_to_user", display)
+        _ = await _ask_single(client, ext_uuid, "Env", "Target?", "prod", "Prod")
+        _ = await tool_call(
+            client,
             "set_label",
             {"label": "Unbound"},
             headers={"Authorization": f"Bearer {_TOKEN}", "Mcp-Session-Id": "unbound-sess"},
             expect_error=True,
         )
-    async with _browser_client(bridge) as ui:
+    async with browser_client(bridge) as ui:
         pub_id = await _assert_ui_roster_and_inbox(ui, ext_uuid, ext_alias)
         # the agent's number works where its UUID does
-        assert (await _ui_req(ui, "GET", f"/api/agents/{ext_alias}/questions"))["open"]
+        assert (await ui_req(ui, "GET", f"/api/agents/{ext_alias}/questions"))["open"]
         await _assert_ui_questions_and_displays(ui, ext_uuid, pub_id)
 
 
@@ -760,7 +761,7 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
         "http://127.0.0.1:8290",
     )
     sub_tmp = tmp_path / "b"
-    _app, bridge, _reg = _setup_bridge_app(sub_tmp)
+    _app, bridge, _reg = setup_bridge_app(sub_tmp)
     b2, router = build_external_mcp_router(
         state_dir=sub_tmp / "host" / "state",
         local_node="mini",
@@ -781,6 +782,6 @@ async def test_issuer_url_config_and_router_wiring(tmp_path: Path) -> None:
     assert b2.hub.allow_fake_ip_webhooks is True
     oauth_app = FastAPI()
     oauth_app.include_router(router)
-    async with _mcp_client(oauth_app) as client:
+    async with mcp_client(oauth_app) as client:
         resp = await client.get("/.well-known/oauth-authorization-server")
         assert _OBJ.validate_python(resp.json())["issuer"] == "https://mini.example.ts.net"

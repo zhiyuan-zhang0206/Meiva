@@ -528,7 +528,7 @@ async def _run_live_services(
             config.blocked_history_receipts(),
             aliases=provisioned.aliases,
             managed_births=usage.births,
-            lookup_number=None if birth_service is None else birth_service.lookup,
+            lookup_number=mcp_bridge.resolve_alias,
             sender_lookup=sender_lookup,
             watch=watch,
             workspaces={entry.agent: entry.workspace for entry in config.agents},

@@ -7,6 +7,7 @@ import re
 import stat
 import sys
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypedDict
@@ -414,6 +415,17 @@ def open_node_gateway(node_config: Path | None, node_token_file: Path | None) ->
     return _open_client(_connection_config(node_config, node_token_file))
 
 
+def _node_http_error(response: httpx.Response) -> str:
+    if response.status_code == 409:
+        with suppress(ValidationError):
+            error = _NODE_ERROR.validate_json(response.content)
+            if error.get("code") == "ambiguous_alias" and isinstance(
+                message := error.get("error"), str
+            ):
+                return message
+    return f"Node gateway returned HTTP {response.status_code}"
+
+
 def run_node_command(args: argparse.Namespace) -> int:
     connection = options(args, _Connection)
     try:
@@ -439,9 +451,7 @@ def run_node_command(args: argparse.Namespace) -> int:
         )
         return 1
     except httpx.HTTPStatusError as exc:
-        print(
-            f"meiva agents: Node gateway returned HTTP {exc.response.status_code}", file=sys.stderr
-        )
+        print(f"meiva agents: {_node_http_error(exc.response)}", file=sys.stderr)
         return 1
     except httpx.TimeoutException:
         print(

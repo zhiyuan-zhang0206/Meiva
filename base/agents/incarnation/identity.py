@@ -19,6 +19,7 @@ __all__ = [
     "parse_agent_uuid",
     "parse_display_id",
     "resolve_agent_target",
+    "try_parse_agent_alias",
 ]
 
 
@@ -159,7 +160,7 @@ def _try_parse_uuid_target(target: UUID | str) -> UUID | None:
     return parse_agent_uuid(target)
 
 
-def _try_parse_alias_target(target: int | str) -> int | None:
+def try_parse_agent_alias(target: int | str) -> int | None:
     if isinstance(target, bool):
         raise InvalidAgentIdentityError("target must not be bool")
     if isinstance(target, int):
@@ -213,7 +214,7 @@ def resolve_agent_target(
         if parsed_uuid is not None:
             return parsed_uuid
     if isinstance(target, (int, str)):
-        alias = _try_parse_alias_target(target)
+        alias = try_parse_agent_alias(target)
         if alias is not None:
             return _resolve_by_alias(alias, directory, ambiguous_aliases)
     if not isinstance(target, str):

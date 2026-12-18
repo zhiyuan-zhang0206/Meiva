@@ -2,11 +2,11 @@ exports = ["schedule_capability.py"]
 
 [uses]
 "__init__.py" = ["gateway_rows.py", "schedule_capability.py"]
-"gateway_rows.py" = ["row_text.py"]
+"gateway_rows.py" = []
 "schedule_capability.py" = []
 "tests" = ["row_text.py"]
 
 [purity]
-"gateway_rows.py" = { mode = "off", why = "the gateway JSON -> SDK contract boundary: the field readers and row mappers, plus the relative-age rendering the row `__str__`s need; it reads the clock for that rendering and builds the mutable public row dataclasses, so it is neither a pure decision module nor an effect shell" }
+"gateway_rows.py" = { mode = "off", why = "defines the mutable public agent directory page dataclass" }
 "row_text.py" = "strict"
 "schedule_capability.py" = { mode = "off", why = "the schedule steering rule: it reads the bound caller through the SDK identity door and refuses an action aimed at the agent that caller speaks for; the action table and the refusal text are the whole rule" }

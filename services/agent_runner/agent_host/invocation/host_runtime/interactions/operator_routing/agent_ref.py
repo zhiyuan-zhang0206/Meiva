@@ -13,6 +13,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.daemon.health import RouteHandler
 
+from ...host_db import AmbiguousAgentAliasError
 from ..operator_contracts import JSONAnswer, operator_json
 
 type ResolveAlias = Callable[[int], Awaitable[UUID | None]]
@@ -36,7 +37,10 @@ def by_agent_ref(resolve: ResolveAlias, route: RouteHandler) -> RouteHandler:
         alias = _alias(ref)
         if alias is None:
             return await route(body)
-        agent = await resolve(alias)
+        try:
+            agent = await resolve(alias)
+        except AmbiguousAgentAliasError as exc:
+            return operator_json(409, {"code": "ambiguous_alias", "error": str(exc)})
         if agent is None:
             return operator_json(404, {"error": "no agent holds this number"})
         resolved = dict[str, object](values)
