@@ -397,3 +397,31 @@ def test_pre_upgrade_legacy_seen_id_above_latest_is_clamped_on_read_and_advance(
             ).fetchone
         )
         assert stored_row == (2,)
+
+
+# meiva:note
+# A display is stored, synced to peers and served to every Chat reader: a key the agent pasted from a
+# tool's output keeps only its provider prefix. The body is a repeated fixture word, built here so no
+# credential-shaped literal is in the source.
+def test_a_display_is_stored_and_synced_without_a_pasted_credential(tmp_path: Path) -> None:
+    db_path = ensure_host_db(tmp_path / "state")
+    store = ExternalAgentStore()
+    agent_uuid = str(UUID("0190a000-0000-7000-8000-000000009022"))
+    body = "fixtureFAKE0" * 8
+
+    with host_db_connection(db_path) as conn:
+        reply = store.display_to_user(
+            conn,
+            agent_uuid=agent_uuid,
+            content=f"The host runs with sk-ant-oat01-{body} from its plist.",
+            reply_key="disp-secret",
+            now="2026-12-18T10:00:00Z",
+        )
+        listed = store.list_displays(conn, agent_uuid)
+        events, _ = read_outbox_since(conn, since_seq=0)
+
+    masked = "The host runs with sk-ant-oat01-*** from its plist."
+    assert reply.content == masked
+    assert [display.content for display in listed] == [masked]
+    assert events
+    assert all(body not in event.payload_json for event in events)
