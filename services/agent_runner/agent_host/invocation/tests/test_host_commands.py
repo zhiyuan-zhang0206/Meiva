@@ -175,7 +175,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
 
     compact_req = _turn_input("/compact")
     compact_prompt = await adapter._prepare_input(compact_req, config)
-    assert compact_prompt.text.endswith("\n\n/compact"), "an unknown command passes through"
+    assert compact_prompt.text == "/compact", "an unknown command passes through"
 
 
 @pytest.mark.parametrize("harness", [Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY])
@@ -247,8 +247,6 @@ async def test_hosted_harness_receives_an_mmh_envelope(
     prompt = await adapter._prepare_input(request, config)
     stamp = "[2026-12-18 09:00:00]"
     if heading is None:
-        assert prompt.text.endswith(f"\n\n{stamp}\n\nInbound body")
+        assert prompt.text == f"{stamp}\n\nInbound body"
     else:
-        assert prompt.text.endswith(
-            f"<system_note>\n{heading} {stamp}:\n\nInbound body\n</system_note>"
-        )
+        assert prompt.text == (f"<system_note>\n{heading} {stamp}:\n\nInbound body\n</system_note>")

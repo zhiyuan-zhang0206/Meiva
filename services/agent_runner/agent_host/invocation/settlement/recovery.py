@@ -37,7 +37,7 @@ from base.agents.inbox.host_write import (
 )
 from base.agents.inbox.host_write import decide_inbound as _decide_inbound
 from base.agents.messages.envelope import sender_class
-from base.agents.messages.reply_intent import REPLY_VISIBILITY_CORRECTION
+from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.system_note import wrap_system_note
 from base.log import logger
@@ -179,7 +179,7 @@ def stage_reply_correction(
             principal=RESTART_NOTE_PRINCIPAL,
             operation_key=OperationKey(f"reply-visibility:{delivery_key}"),
             kind="chat",
-            content=REPLY_VISIBILITY_CORRECTION,
+            content=REPLY_VISIBILITY_RESEND,
         ),
         target=agent,
     )

@@ -24,6 +24,7 @@ from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import OTHER_AGENT, signed_link
 from base.cluster.authority.peer_contract.trust import OPERATOR
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.db.sqlite.write import read_transaction
 from base.host.private_storage import write_private_bytes
 from services.agent_runner.agent_host.invocation.host_runtime.config import (
     SignedDocument,
@@ -270,6 +271,11 @@ while not Path("release-provider").exists():
             raw_input = await _wait_for_launch(entry.workspace / "provider-input")
             assert json.dumps(letter)[1:-1] in raw_input
             assert "Harness handoff from MMH" in raw_input
+            database = request.home / "state" / "runtime-overrides.sqlite3"
+            with read_transaction(database, timeout_s=3) as conn:
+                assert conn.execute(
+                    "SELECT count(*) FROM host_runtime_overrides WHERE pin LIKE '%Goal: %'"
+                ).fetchone() == (0,)
             for override in (None, {"model": "claude-midturn"}):
                 reply = await client.post(_RUNTIME, json={"agent": agent, "override": override})
                 assert reply.status_code == 409, reply.text
@@ -691,6 +697,7 @@ async def _await_quota_warning(client: httpx.AsyncClient, agent: str) -> LiveTim
 
 async def _assert_single_switch(client: httpx.AsyncClient, agent: str) -> None:
     history = await _read_quota_timeline(client, agent)
+    assert all(row.status == "received" for row in history.entries)
     assert (
         sum(
             "Harness switched from claude_code to antigravity" in row.input

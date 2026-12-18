@@ -67,10 +67,13 @@ input carries these MMH system notes in order:
    visible to the human (600 characters per excerpt), the unprocessed inbox count,
    and how to page the full timeline through `meiva.self.timeline()`.
 
-The Host keeps the queued restart and active profile in its runtime overrides.
-If a switch has no queued input, MMH puts a wake in the inbox so the successor
-still receives the handoff. The letter and handoff are additional context for the
-successor's first input, including when a saved session is resumed.
+The Host queues the letter and mechanical snapshot as one inbox entry. Runtime
+overrides point to that receipt, and the successor consumes it with its first
+successful input, including when a saved session is resumed. If the provider
+refuses before submission, the same inbox note remains available for the next
+input. An explicit restart can wake the agent with its system note. A quota
+fallback delivers the note with runnable work, ahead of the failed input when
+it is retried.
 See [the switch decision and its addendum](../../../../docs/decisions/agents/graph/2026-11-12-harness-switch-keeps-session-records.md).
 
 ## MMH input composition
@@ -158,6 +161,6 @@ can leave a catch-up letter and schedule its own switch with
 `meiva.self.restart(message=letter, config_overlay={"harness": "codex",
 "llm_model": "gpt-6.3-astra", "reasoning_effort": "high"})`. The Host validates
 the target, stores the request, and applies it when the outgoing turn is done.
-The letter remains separate from the lifecycle note text in the transition data.
+The pending restart and the active pin refer to the handoff inbox receipt.
 See [Host-local subscription balances](../../../../services/agent_runner/agent_host/invocation/docs/subscription-balances.md)
 for account binding, exhaustion and the warning window.

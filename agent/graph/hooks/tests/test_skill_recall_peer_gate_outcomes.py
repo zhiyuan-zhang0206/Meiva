@@ -8,12 +8,14 @@ import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
 
 from agent.messages import InboundTimes, inbound_message
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.agent_contract import Harness
 from base.config.tests.configuration import defaults, fixture_slices
 from base.lm.catalog import ModelCatalog
 from base.lm.provider_api import (
@@ -26,7 +28,9 @@ from base.lm.provider_api import (
 from base.log.tests.log_records import LogRecords
 from base.packages.tests.model_catalog import inert_keys
 from meiva.input_composer.prompt.capabilities import RecallCandidate
-from meiva.input_composer.recall.skill_recall import peer_gate_passes, recall_skills
+from meiva.input_composer.recall.skill_recall import SkillRecall, peer_gate_passes, recall_skills
+from meiva.input_composer.skill_context import external_skill_recall
+from meiva.input_composer.startup import ComposerSettings
 
 _MODEL = "gemini-decision-2"
 _AT = datetime(2026, 11, 18, tzinfo=UTC)
@@ -201,3 +205,42 @@ async def test_the_gate_and_the_recall_pass_send_the_six_second_default_timeout(
     assert recalled is not None
     assert gate.timeouts == [6.0]
     assert scorer.timeouts == [6.0]
+
+
+async def test_external_recall_excludes_skill_identifiers_already_in_the_session(
+    model_catalog: ModelCatalog, tmp_path: Path
+) -> None:
+    skill = tmp_path / "skills" / "review-release"
+    skill.mkdir(parents=True)
+    _ = (skill / "SKILL.md").write_text(
+        "---\nname: review-release\ndescription: Review a release\n---\nReview a release.\n"
+    )
+    catalog = _catalog(model_catalog, _Binding(0.99))
+    settings = ComposerSettings(
+        fixture_slices(
+            {"skill_recall_enabled": True, "skill_recall_model": _MODEL},
+            default_reader=defaults(),
+        ),
+        catalog,
+        inert_keys(catalog),
+    )
+
+    async def offer(prompted: set[str]) -> SkillRecall | None:
+        return await external_skill_recall(
+            "review the release",
+            "user",
+            history=(),
+            prompted=prompted,
+            agent_id=None,
+            harness=Harness.CODEX,
+            settings=settings,
+            home=tmp_path,
+            environ={"HOME": str(tmp_path)},
+            now=_AT,
+            inputs=TimestampPolicy.off(),
+        )
+
+    first = await offer(set())
+    assert first is not None
+    second = await offer(first.identifiers)
+    assert second is None or first.identifiers.isdisjoint(second.identifiers)
