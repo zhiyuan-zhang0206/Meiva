@@ -500,7 +500,7 @@ def _assert_original(writes: HostLocalWrites, request: AgyTurnInterruption) -> N
         ) == (_LEGACY_TURNS.lstrip(),)
 
 
-async def test_writer_isolation_and_background_are_required(tmp_path: Path) -> None:
+async def test_writer_isolation_and_the_exact_writer_are_required(tmp_path: Path) -> None:
     writes, request, _ = await _seed(tmp_path)
     with pytest.raises(ValueError, match="isolation evidence"):
         _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=lambda _: "00" * 32)
@@ -513,10 +513,6 @@ async def test_writer_isolation_and_background_are_required(tmp_path: Path) -> N
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         release_provider_writer(conn, writer=OTHER_AGENT, generation=0)
         acquire_provider_writer(conn, writer=request.writer, generation=0)
-        _ = conn.execute("CREATE TABLE host_agy_background_uncertain (unconfirmed INTEGER)")
-        _ = conn.execute("INSERT INTO host_agy_background_uncertain VALUES (1)")
-    with pytest.raises(ValueError, match="unconfirmed background"):
-        _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
     _assert_original(writes, request)
 
 

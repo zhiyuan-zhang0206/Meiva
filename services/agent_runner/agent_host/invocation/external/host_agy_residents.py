@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import sha256
+from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID, uuid5
 
@@ -31,7 +32,9 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import Pr
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 from services.agent_runner.agent_host.invocation.settlement.recovery import stage_stop_note
 
-from .host_agy_background import HostAgyBackground
+from .host_agy_writer import HostAgyWriter
+from .host_record import agy_turn_result
+from .host_residents import CliTurnObserver
 from .resident_policy import ResidentPolicy, ResidentState, evictions
 
 # meiva:link base/lm/harness/docs/background-work.md
@@ -56,13 +59,15 @@ class HostAgyResidents:
         self,
         writes: HostLocalWrites,
         clock: SessionClock,
-        background: HostAgyBackground,
+        writer: HostAgyWriter,
         record_writer: Callable[[UUID, int | None], None],
         *,
         policy: ResidentPolicy | None = None,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._writes, self._clock, self._background = writes, clock, background
+        self._writes, self._clock, self._writer = writes, clock, writer
+        # Told of each turn Antigravity ran by itself once it is on the timeline.
+        self.on_cli_turn: CliTurnObserver | None = None
         self._record_writer = record_writer
         self._policy = policy or ResidentPolicy()
         self._monotonic = monotonic
@@ -96,7 +101,7 @@ class HostAgyResidents:
             pid = await resident.process.open()
             await asyncio.to_thread(self._record_writer, agent, pid)
             if not await asyncio.to_thread(
-                self._background.writable, agent, request.generation, resident.writer
+                self._writer.writable, agent, request.generation, resident.writer
             ):
                 raise HostTurnNotSubmittedError("Agent cannot submit to the resident provider")
             result = await resident.process.turn(
@@ -125,14 +130,9 @@ class HostAgyResidents:
 
         async def publish(proof: AgyBackgroundRecord) -> None:
             self._used[agent] = self._monotonic()
-            await asyncio.to_thread(
-                self._background.publish,
-                agent,
-                generation,
-                writer,
-                proof,
-                prefixed=config.user_delivery_mode == "prefix",
-            )
+            if config.user_delivery_mode == "prefix":
+                proof = proof.model_copy(update={"reply_mode": "prefix"})
+            await self._report(agent, generation, writer, config.provider_home, proof)
 
         process = HostAgyResident(config, resume, self._clock, publish, self._tasks)
         await self._reserve_writer(agent, generation, writer)
@@ -143,13 +143,13 @@ class HostAgyResidents:
     async def _reserve_writer(self, agent: UUID, generation: int, writer: UUID) -> None:
         async with asyncio.TaskGroup() as tasks:
             reservation = tasks.create_task(
-                asyncio.to_thread(self._background.reserve, agent, generation, writer)
+                asyncio.to_thread(self._writer.reserve, agent, generation, writer)
             )
             try:
                 await asyncio.shield(reservation)
             except asyncio.CancelledError:
                 await reservation
-                await asyncio.to_thread(self._background.retired, agent, generation, writer)
+                await asyncio.to_thread(self._writer.retired, agent, generation, writer)
                 raise
 
     def interrupt(self, agent: UUID) -> bool:
@@ -189,7 +189,7 @@ class HostAgyResidents:
         if resident is None or resident.process.has_background_work:
             return
         if not await asyncio.to_thread(
-            self._background.writable, agent, resident.generation, resident.writer
+            self._writer.writable, agent, resident.generation, resident.writer
         ):
             _ = await self.retire(agent)
 
@@ -219,20 +219,34 @@ class HostAgyResidents:
         noted = agent in self._noted
         self._noted.discard(agent)
         lost = () if noted else tuple(item.description for item in resident.process.open_work())
-        isolated, unconfirmed = await resident.process.close()
+        isolated = await resident.process.close()
         if isolated:
             await asyncio.to_thread(
-                self._background.retired,
-                agent,
-                resident.generation,
-                resident.writer,
-                unconfirmed=unconfirmed,
+                self._writer.retired, agent, resident.generation, resident.writer
             )
         else:
             logger.warning("Antigravity provider writer isolation could not be confirmed")
         if lost:
             await self._note_stop(agent, resident, lost)
         return isolated
+
+    async def _report(
+        self, agent: UUID, generation: int, writer: UUID, home: Path, proof: AgyBackgroundRecord
+    ) -> None:
+        try:
+            result = await asyncio.to_thread(agy_turn_result, home, proof)
+            after = await asyncio.to_thread(
+                self._writer.record_turn, agent, generation, writer, result
+            )
+        except (AgentFrozenError, NotCurrentHostError, OSError, SQLiteError, ValueError):
+            logger.opt(exception=True).warning("Antigravity turn of its own could not be recorded")
+            return
+        if after is None or self.on_cli_turn is None:
+            return
+        try:
+            await asyncio.to_thread(self.on_cli_turn, agent, generation, result, after)
+        except Exception:
+            logger.opt(exception=True).warning("A CLI turn observer failed")
 
     async def _note_stop(self, agent: UUID, resident: _Resident, lost: tuple[str, ...]) -> None:
         digest = sha256("\n".join(lost).encode()).hexdigest()[:16]

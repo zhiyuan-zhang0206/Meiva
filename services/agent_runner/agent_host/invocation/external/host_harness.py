@@ -82,8 +82,8 @@ from services.agent_runner.agent_host.invocation.provider.reply_stream import (
 from services.agent_runner.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from services.agent_runner.agent_host.invocation.provider.work_steps import ProviderWorkSteps
 
-from .host_agy_background import HostAgyBackground
 from .host_agy_residents import HostAgyResidents
+from .host_agy_writer import HostAgyWriter
 from .host_commands import SkillLoader
 from .host_commands import expand_external_slash_input as _expand_slash
 from .host_record import (
@@ -133,7 +133,6 @@ class HostHarnessAdapter:
         *,
         clock: SessionClock,
         register_tools: Callable[[HostTurnInput, HostHarnessConfig], HostToolLaunch] | None = None,
-        background: HostAgyBackground | None = None,
         load_skills: SkillLoader | None = None,
         fence: WriterFence | None = None,
         resident_policy: ResidentPolicy | None = None,
@@ -143,12 +142,7 @@ class HostHarnessAdapter:
         self._writes = writes
         self._clock = clock
         self._register_tools = register_tools
-        # A read-only adapter (an earlier harness's reader) gets a store of its own; it runs no turn.
-        self._background = background or HostAgyBackground(
-            writes,
-            clock.now,
-            {a: c.provider_home for a, c in configs.items() if c.harness is Harness.ANTIGRAVITY},
-        )
+        self._writer = HostAgyWriter(writes, clock.now)
         self._load_skills = load_skills
         self._fence = WriterFence(writes) if fence is None else fence
         self._cli = HostResidents(
@@ -156,8 +150,9 @@ class HostHarnessAdapter:
         )
         self._cli.on_cli_turn = observe_cli_turn
         self._agy = HostAgyResidents(
-            writes, clock, self._background, self._fence.record, policy=resident_policy
+            writes, clock, self._writer, self._fence.record, policy=resident_policy
         )
+        self._agy.on_cli_turn = observe_cli_turn
 
     @asynccontextmanager
     async def resident_scope(self) -> AsyncGenerator[None]:
@@ -175,8 +170,6 @@ class HostHarnessAdapter:
         if agent in self._configs:
             raise ValueError("A live birth requires a newly configured Agent and provider session")
         self._configs[agent] = config
-        if config.harness is Harness.ANTIGRAVITY:
-            self._background.homes[agent] = config.provider_home
 
     async def _prepare_resume(
         self, request: HostTurnInput, config: HostHarnessConfig
@@ -468,7 +461,7 @@ class HostHarnessAdapter:
         config = self._configs.get(agent)
         if config is None or config.harness is not Harness.ANTIGRAVITY or agent in self._agy:
             return False
-        return self._background.retire_stale_writer(agent)
+        return self._writer.retire_stale_writer(agent)
 
     async def reconcile_agy_turn(
         self,

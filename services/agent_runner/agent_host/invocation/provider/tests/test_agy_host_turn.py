@@ -460,7 +460,7 @@ async def test_antigravity_full_permissions_preserve_resident_scope_and_cold_res
             assert first.status == second.status == "completed"
             assert first.session_id and first.session_id == second.session_id
         finally:
-            assert await resident.close() == (True, 0)
+            assert await resident.close() is True
 
     reopened = await _run(config, "input-three", "third", first.session_id)
     assert reopened.session_id == first.session_id
@@ -535,7 +535,7 @@ async def test_resident_retirement_requires_terminal_foreground_evidence(
                 result = await resident.turn(HarnessInput.of("input-one", "fixture text"))
             assert result.status == status
         finally:
-            assert await resident.close() == (retirement_confirmed, 0)
+            assert await resident.close() is retirement_confirmed
 
 
 async def test_agy_resident_registers_its_process_once_and_renews_grants_per_input(
@@ -575,7 +575,7 @@ async def test_agy_resident_registers_its_process_once_and_renews_grants_per_inp
             assert pid is not None
             assert events == [("open", pid), ("renew", pid)]
         finally:
-            assert await resident.close() == (True, 0)
+            assert await resident.close() is True
     assert events[-1] == ("close", pid)
 
 
