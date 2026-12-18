@@ -63,7 +63,7 @@ def watch(target_id: int, interval_s: float = 5.0) -> None:
     failing = False
     while True:
         try:
-            idle = meiva.agents.get_status(target_id) == IDLE_STATUS
+            idle = meiva.agents.get_status(target_id).status == IDLE_STATUS
         except Exception as exc:
             if not failing:
                 failing = True

@@ -8,6 +8,21 @@ from base.api_contracts.user_delivery import (
     MAX_STEP_TITLE_CHARS,
 )
 
+CALLER_IDENTITY_RECOVERY: Final[str] = (
+    "Reuse this conversation's agent UUID. If this is a new conversation, "
+    "call register_agent(label), remember the returned UUID, and retry with it as caller."
+)
+IDENTITY_INSTRUCTIONS: Final[str] = (
+    "Each conversation is its own Meiva agent. If you already have its UUID, reuse it. "
+    "New conversations call register_agent(label) once and remember the returned UUID. "
+    "Use the conversation title as the label. Pass the UUID as caller on every call that acts as you."
+)
+_CALLER_SCHEMA: Final[dict[str, object]] = {
+    "type": "string",
+    "format": "uuid",
+    "description": "The calling agent's UUID. " + CALLER_IDENTITY_RECOVERY,
+}
+
 MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "inbox.message_received",
@@ -21,12 +36,10 @@ MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
             "properties": {
                 "agent_uuid": {
                     "type": "string",
-                    "description": (
-                        "Optional external agent UUID to monitor; defaults to the "
-                        "connected account's bound external agent."
-                    ),
+                    "description": "External agent UUID returned by register_agent.",
                 }
             },
+            "required": ["agent_uuid"],
             "additionalProperties": False,
         },
         "payloadSchema": {
@@ -48,35 +61,22 @@ MCP_EVENTS: Final[tuple[dict[str, object], ...]] = (
 
 TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
-        "name": "claim_identity",
+        "name": "register_agent",
         "description": (
-            "Claim or refresh a stable cluster identity (smallest unused positive alias >= 1 + UUID) "
-            "for this external agent and bind it to the caller's MCP session / OAuth identity. "
-            "Requires a non-empty human-readable role label."
+            "Register a new Meiva agent for this conversation and return its UUID, alias, and label. "
+            "Returning conversations reuse their UUID."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "client_name": {"type": "string"},
-                "label": {"type": "string", "minLength": 1},
-                "harness": {
+                "label": {
                     "type": "string",
-                    "enum": [
-                        "antigravity",
-                        "chatgpt",
-                        "claude_code",
-                        "claude_duet",
-                        "codex",
-                        "external_mcp",
-                    ],
-                    "default": "external_mcp",
-                    "description": (
-                        "External client harness identifier (e.g. antigravity, claude_code, "
-                        "claude_duet, codex, chatgpt, or external_mcp)."
-                    ),
+                    "minLength": 1,
+                    "description": "The conversation title.",
                 },
             },
-            "required": ["client_name", "label"],
+            "required": ["label"],
+            "additionalProperties": False,
         },
     },
     {
@@ -88,9 +88,10 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "label": {"type": "string"},
             },
-            "required": ["label"],
+            "required": ["caller", "label"],
         },
     },
     {
@@ -99,10 +100,12 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "unread_only": {"type": "boolean", "default": True},
                 "after_id": {"type": "integer", "default": 0},
                 "limit": {"type": "integer", "default": 50},
             },
+            "required": ["caller"],
         },
     },
     {
@@ -111,9 +114,10 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "inbox_ids": {"type": "array", "items": {"type": "integer"}},
             },
-            "required": ["inbox_ids"],
+            "required": ["caller", "inbox_ids"],
         },
     },
     {
@@ -127,12 +131,13 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "content": {"type": "string"},
                 "suggestions": {"type": "array", "items": {"type": "string"}},
                 "inbox_id": {"type": "integer"},
                 "operation_key": {"type": "string"},
             },
-            "required": ["content"],
+            "required": ["caller", "content"],
         },
     },
     {
@@ -145,6 +150,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "questions": {
                     "type": "array",
                     "minItems": 1,
@@ -185,7 +191,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                 },
                 "operation_key": {"type": "string"},
             },
-            "required": ["questions"],
+            "required": ["caller", "questions"],
         },
     },
     {
@@ -194,9 +200,10 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "question_id": {"type": "integer"},
             },
-            "required": ["question_id"],
+            "required": ["caller", "question_id"],
         },
     },
     {
@@ -204,13 +211,14 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "description": "Inspect currently unanswered open questions for the calling external agent.",
         "inputSchema": {
             "type": "object",
-            "properties": {},
+            "properties": {"caller": _CALLER_SCHEMA},
+            "required": ["caller"],
         },
     },
     {
         "name": "list_agents",
         "description": (
-            "List cluster agents and registered external agents across hosts with optional "
+            "List agents by UUID, alias, and label with optional "
             "filtering and cursor pagination. Returns {agents, next_cursor, total}."
         ),
         "inputSchema": {
@@ -218,16 +226,6 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
             "properties": {
                 "display_to_user": {"type": "boolean"},
                 "query": {"type": "string", "maxLength": 200},
-                "kind": {"type": "string", "enum": ["cluster", "external"]},
-                "host": {"type": "string"},
-                "harness": {
-                    "type": "string",
-                    "description": (
-                        "Filter by harness (e.g. meiva, antigravity, claude_code, "
-                        "claude_duet, codex, chatgpt, external_mcp)."
-                    ),
-                },
-                "status": {"type": "string"},
                 "before_alias": {"type": "integer", "minimum": 1},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 100},
             },
@@ -236,7 +234,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "get_status",
         "description": (
-            "Read status of a cluster or external agent by numeric alias or UUID string. "
+            "Read status of an agent by numeric alias or UUID string. "
             "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
         ),
         "inputSchema": {
@@ -248,7 +246,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "get_last_message",
         "description": (
-            "Read the latest reply/message from a cluster or external agent by numeric alias or UUID string. "
+            "Read the latest reply/message from an agent by numeric alias or UUID string. "
             "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID."
         ),
         "inputSchema": {
@@ -260,7 +258,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
     {
         "name": "send_message",
         "description": (
-            "Send an agent-to-agent message to any cluster or external agent by numeric alias or UUID string. "
+            "Send an agent-to-agent message to any agent by numeric alias or UUID string. "
             "If a numeric alias matches multiple agents, fails with candidate UUIDs so you can address by UUID. "
             "Strictly for inter-agent communication; do NOT use this to talk to the human user "
             "(use display_to_user or ask instead)."
@@ -268,11 +266,12 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "to": {"type": ["integer", "string"]},
                 "content": {"type": "string"},
                 "operation_key": {"type": "string"},
             },
-            "required": ["to", "content"],
+            "required": ["caller", "to", "content"],
         },
     },
     {
@@ -284,6 +283,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "model": {"type": "string"},
                 "harness": {"type": "string"},
                 "prompt": {"type": "string"},
@@ -294,14 +294,14 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                 "operation_key": {"type": "string"},
                 "fork_from": {"type": ["integer", "string"]},
             },
-            "required": ["model"],
+            "required": ["caller", "model"],
         },
     },
     {
         "name": "interrupt_agent",
         "description": (
-            "Interrupt the current running turn of a cluster agent by numeric alias or UUID string, "
-            "optionally delivering a message explaining why the turn was interrupted. "
+            "Interrupt the current running turn of an agent by numeric alias or UUID string, "
+            "optionally delivering a message. If the turn cannot be interrupted, the message is queued. "
             "Fails with candidate UUIDs if a numeric alias matches multiple agents."
         ),
         "inputSchema": {
@@ -347,6 +347,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "name": {"type": "string"},
                 "trigger_kind": {"type": "string", "enum": ["at", "cron", "every"]},
                 "message": {"type": "string"},
@@ -407,6 +408,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "turn_key": {"type": "string"},
                 "inbox_id": {"type": "integer", "minimum": 1},
                 "display_id": {"type": "integer", "minimum": 1},
@@ -434,7 +436,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                     },
                 },
             },
-            "required": ["steps"],
+            "required": ["caller", "steps"],
         },
     },
     {
@@ -446,6 +448,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "status": {"type": "string", "enum": ["online", "running", "idling"]},
                 "subagents": {
                     "type": "array",
@@ -464,6 +467,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                     },
                 },
             },
+            "required": ["caller"],
             "additionalProperties": False,
         },
     },
@@ -480,6 +484,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
         "inputSchema": {
             "type": "object",
             "properties": {
+                "caller": _CALLER_SCHEMA,
                 "steps": {
                     "type": "array",
                     "maxItems": MAX_AGENT_STEPS,
@@ -505,7 +510,7 @@ TOOLS: Final[tuple[dict[str, object], ...]] = (
                     },
                 },
             },
-            "required": ["steps"],
+            "required": ["caller", "steps"],
             "additionalProperties": False,
         },
     },

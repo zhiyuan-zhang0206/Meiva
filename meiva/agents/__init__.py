@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from typing import Literal
 from uuid import UUID
 
-from base.agents.incarnation.host_sdk import ReadAgentDirectory, SpawnAgent
+from base.agents.incarnation.host_sdk import (
+    AgentMessageRow,
+    AgentStatusRow,
+    ReadAgentDirectory,
+    SpawnAgent,
+)
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_contract import AgentLaunchFailed as AgentLaunchFailed
 
@@ -33,7 +37,6 @@ from meiva.agents.gateway_rows import (
 from meiva.agents.gateway_rows import (
     AgentRow as AgentRow,
 )
-from meiva.agents.gateway_rows import row_from_dict
 from meiva.sdk_surface import attachment_transport, process_context
 from meiva.sdk_surface.validation import coerce_str, coerce_typed
 
@@ -53,16 +56,16 @@ def list_agents(
     *,
     display_to_user: bool | None = None,
     query: str = "",
-    before_id: int | None = None,
+    before_alias: int | None = None,
     limit: int = 100,
 ) -> AgentDirectoryPage:
-    """Read one page of agents, newest IDs first.
+    """Read one page of agents, highest aliases first.
 
     `display_to_user=True` selects visible agents, `False` selects hidden
-    agents, and `None` includes both. Search by label substring or exact ID with
+    agents, and `None` includes both. Search by label substring or exact alias or UUID with
     `query` (at most 200 characters). The page holds at most
     `limit` agents (1 through 200). Continue explicitly with `next_cursor`
-    as `before_id`, retaining the same visibility filter and query. A Node
+    as `before_alias`, retaining the same visibility filter and query. A Node
     Agent sees its configured collaboration roster and can inspect the page's
     scope and the number of legacy identities outside that roster.
     """
@@ -70,27 +73,22 @@ def list_agents(
     query = coerce_str(query, "query")
     if len(query) > 200:
         raise ValueError("query must be at most 200 characters")
-    before_id = coerce_typed(before_id, "before_id", int, allow_none=True)
+    before_alias = coerce_typed(before_alias, "before_alias", int, allow_none=True)
     limit = coerce_typed(limit, "limit", int)
     if not 1 <= limit <= 200:
         raise ValueError("limit must be between 1 and 200")
-    if before_id is not None and not 1 <= before_id <= 9223372036854775807:
-        raise ValueError("before_id must be a positive bigint agent ID")
+    if before_alias is not None and not 1 <= before_alias <= 9223372036854775807:
+        raise ValueError("before_alias must be a positive bigint alias")
     host = attachment_transport.node_schedule_client() or (
         attachment_transport.require_node_host_client("meiva.agents.list_agents")
     )
     directory = host.read_agents(
         ReadAgentDirectory(
-            display_to_user=display_to_user, query=query, before_id=before_id, limit=limit
+            display_to_user=display_to_user, query=query, before_alias=before_alias, limit=limit
         )
     )
     return AgentDirectoryPage(
-        agents=[
-            row_from_dict(
-                {**row.model_dump(mode="json"), "machine": row.original_machine or row.machine}
-            )
-            for row in directory.agents
-        ],
+        agents=list(directory.agents),
         next_cursor=directory.next_cursor,
         scope=directory.scope,
         uncovered_legacy_count=directory.uncovered_legacy_count,
@@ -175,7 +173,15 @@ def spawn_impl(
     )
 
 
-def interrupt(agent_id: int, message: str, *, operation_key: str | None = None) -> bool:
+def _peer_target(agent_id: object) -> int | UUID:
+    if isinstance(agent_id, str | UUID):
+        return parse_agent_uuid(agent_id)
+    return coerce_typed(agent_id, "agent_id", int)
+
+
+def interrupt(
+    agent_id: int | UUID | str, message: str, *, operation_key: str | None = None
+) -> bool:
     """Interrupt the agent's running turn and tell it why; the agent stays alive.
 
     `message` is mandatory and non-blank. The agent is first told its turn was
@@ -186,8 +192,10 @@ def interrupt(agent_id: int, message: str, *, operation_key: str | None = None) 
     already idling and did not need interruption. Background work and shell
     sessions continue independently. On a Node, retain the same operation key
     to confirm a result after an uncertain response."""
-    agent_id = coerce_typed(agent_id, "agent_id", int)
-    schedule_capability.assert_schedule_capability("agents.interrupt", target_agent_id=agent_id)
+    target = _peer_target(agent_id)
+    schedule_capability.assert_schedule_capability(
+        "agents.interrupt", target_agent_id=target if isinstance(target, int) else None
+    )
     message = coerce_str(message, "message")
     if not message.strip():
         raise ValueError("message must not be blank")
@@ -195,7 +203,7 @@ def interrupt(agent_id: int, message: str, *, operation_key: str | None = None) 
     host = attachment_transport.require_node_host_client("meiva.agents.interrupt")
     if operation_key is None and process_context.in_exec_turn():
         operation_key = process_context.current_context().sdk_operation_uid()
-    return host.interrupt(agent_id, message, operation_key=operation_key)
+    return host.interrupt(target, message, operation_key=operation_key)
 
 
 def send_message(
@@ -215,12 +223,12 @@ def send_message(
     host = attachment_transport.require_node_host_client("meiva.agents.send_message")
     if operation_key is None:
         raise ValueError("Node messages require an operation_key")
-    target = agent_id if isinstance(agent_id, int) else parse_agent_uuid(agent_id)
+    target = _peer_target(agent_id)
     host.send(target, content, operation_key=operation_key)
 
 
-def get_last_message(agent_id: int) -> str | None:
-    """Return the agent's most recent AI turn text, or None when none yet.
+def get_last_message(agent_id: int | UUID | str) -> AgentMessageRow:
+    """Return the agent's identity and its most recent AI turn text, if any.
 
     The text is the agent's latest output, not necessarily addressed to you:
     it may be text sent to another agent or an update for the user, and it is
@@ -229,13 +237,13 @@ def get_last_message(agent_id: int) -> str | None:
     can be a half-finished preamble that ends mid-sentence (often with a
     trailing colon), not a conclusion. A Node reads the latest verified committed
     reply, falling back to the latest imported assistant message."""
-    agent_id = coerce_typed(agent_id, "agent_id", int)
+    target = _peer_target(agent_id)
     host = attachment_transport.require_node_host_client("meiva.agents.get_last_message")
-    return host.agent_last_message(agent_id)
+    return host.agent_last_message(target)
 
 
-def get_status(agent_id: int) -> Literal["running", "idling"]:
-    """Read the agent's current status by ID, independently of directory pages."""
-    agent_id = coerce_typed(agent_id, "agent_id", int)
+def get_status(agent_id: int | UUID | str) -> AgentStatusRow:
+    """Read an agent's UUID, alias, label, and current status by alias or UUID."""
+    target = _peer_target(agent_id)
     host = attachment_transport.require_node_host_client("meiva.agents.get_status")
-    return host.agent_status(agent_id)
+    return host.agent_status(target)

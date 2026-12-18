@@ -31,7 +31,7 @@ def _sse_stream_response(
     request: Request,
     hub: EventHub,
     *,
-    resolved_uuid: str | None,
+    resolved_uuid: str,
     session_id: str | None,
 ) -> StreamingResponse:
     once = request.query_params.get("once") in {"1", "true"}
@@ -71,10 +71,7 @@ def create_external_mcp_router(
     auth: McpAuthService,
     service: McpService,
     hub: EventHub,
-    *,
-    resolve_agent_uuid: object = None,
 ) -> APIRouter:
-    del resolve_agent_uuid
     if service.hub is None:
         service.hub = hub
     router = APIRouter()
@@ -102,7 +99,7 @@ def create_external_mcp_router(
                 "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
                 "Access-Control-Allow-Headers": (
                     "Authorization, Content-Type, Accept, Mcp-Session-Id, Last-Event-Id, "
-                    "X-Meiva-Client-Name"
+                    "X-Meiva-Agent-UUID"
                 ),
                 "Access-Control-Expose-Headers": "Mcp-Session-Id",
             },
@@ -112,7 +109,7 @@ def create_external_mcp_router(
     async def mcp_rpc(request: Request) -> Response:
         principal = _require_auth(request)
         session_id = request.headers.get("mcp-session-id")
-        client_name_hdr = request.headers.get("x-meiva-client-name")
+        caller_header = request.headers.get("x-meiva-agent-uuid")
         raw = await request.body()
         try:
             parsed = object_of(json.loads, raw.decode("utf-8"))
@@ -135,8 +132,7 @@ def create_external_mcp_router(
         reply = await service.handle_jsonrpc(
             parsed,
             principal=principal,
-            session_id=session_id,
-            client_name_header=client_name_hdr,
+            caller_header=caller_header,
         )
         headers = _session_headers(session_id)
         if reply is None:
@@ -148,17 +144,16 @@ def create_external_mcp_router(
         request: Request,
         agent_uuid: str | None = Query(None),
     ) -> Response:
-        principal = _require_auth(request)
+        _ = _require_auth(request)
         session_id = request.headers.get("mcp-session-id")
-        client_name_hdr = request.headers.get("x-meiva-client-name")
-        bound_uuid = await service.resolve_caller_uuid(
-            principal=principal,
-            session_id=session_id,
-            client_name_header=client_name_hdr,
-        )
-        if bound_uuid is not None and agent_uuid is not None and agent_uuid != bound_uuid:
-            raise HTTPException(403, "Caller is bound to a different external agent UUID")
-        resolved_uuid = bound_uuid if bound_uuid is not None else agent_uuid
+        caller = request.headers.get("x-meiva-agent-uuid")
+        if caller is not None and agent_uuid is not None and caller.strip() != agent_uuid.strip():
+            raise HTTPException(403, "X-Meiva-Agent-UUID disagrees with agent_uuid")
+        resolved_uuid = (caller or agent_uuid or "").strip()
+        if not resolved_uuid:
+            raise HTTPException(400, "Provide agent_uuid or X-Meiva-Agent-UUID.")
+        if not await service.backend.has_mcp_inbox(resolved_uuid):
+            raise HTTPException(403, "Unknown agent UUID. Reuse your UUID or call register_agent.")
         return _sse_stream_response(
             request,
             hub,
@@ -170,7 +165,6 @@ def create_external_mcp_router(
     async def mcp_close(request: Request) -> Response:
         _ = _require_auth(request)
         session_id = request.headers.get("mcp-session-id")
-        service.clear_session(session_id)
         return Response(
             status_code=204,
             headers=_session_headers(session_id),

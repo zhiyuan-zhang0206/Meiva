@@ -27,10 +27,8 @@ from .external_subscriptions import ExternalSubscription
 from .external_work_steps import ExternalWorkStepItem, WorkStepInput
 from .oauth_store import (
     OAuthClientRecord,
-    bind_principal_identity,
     consume_auth_code,
     get_oauth_client,
-    get_principal_identity,
     issue_auth_code,
     register_oauth_client,
     revoke_token,
@@ -85,7 +83,6 @@ def _decode_meta(raw: str) -> dict[str, object]:
 class ExternalAgentRecord:
     alias: int
     uuid: str
-    client_name: str
     label: str
     harness: str
     connected_host: str
@@ -100,14 +97,13 @@ class ExternalAgentRecord:
         return cls(
             alias=_cell_int(row[0]),
             uuid=_cell_str(row[1]),
-            client_name=_cell_str(row[2]),
-            label=_cell_str(row[3]),
-            harness=_cell_str(row[4]),
-            connected_host=_cell_str(row[5]),
-            status=_cell_str(row[6]),
-            last_seen_at=_cell_str(row[7]),
-            created_at=_cell_str(row[8]),
-            metadata=_decode_meta(_cell_str(row[9])),
+            label=_cell_str(row[2]),
+            harness=_cell_str(row[3]),
+            connected_host=_cell_str(row[4]),
+            status=_cell_str(row[5]),
+            last_seen_at=_cell_str(row[6]),
+            created_at=_cell_str(row[7]),
+            metadata=_decode_meta(_cell_str(row[8])),
         )
 
 
@@ -176,36 +172,19 @@ class AmbiguousAgentAliasError(ValueError):
 
 
 class ExternalAgentStore:
-    def claim_identity(
+    def register_agent(
         self,
         conn: sqlite3.Connection,
         *,
-        client_name: str,
-        label: str | None,
-        harness: str,
+        label: str,
         connected_host: str,
         now: str,
         allocate_uuid: Callable[[], str],
         used_aliases: Collection[int] = (),
     ) -> ExternalAgentRecord:
-        existing = self.get_by_client_name(conn, client_name)
-        chosen_label = "" if label is None else label.strip()
+        chosen_label = label.strip()
         if not chosen_label:
-            raise ValueError("claim_identity requires a non-empty label")
-        if existing is not None:
-            _ = conn.execute(
-                """
-                UPDATE external_agents
-                SET label = ?, harness = ?, connected_host = ?, status = 'online', last_seen_at = ?
-                WHERE uuid = ?
-                """,
-                (chosen_label, harness, connected_host, now, existing.uuid),
-            )
-            updated = self.get_by_uuid(conn, existing.uuid)
-            if updated is None:
-                raise RuntimeError("External agent disappeared after update")
-            self._emit_agent_outbox(conn, updated, now=now)
-            return updated
+            raise ValueError("register_agent requires a non-empty label")
 
         taken = _taken_aliases(conn, used_aliases)
         next_alias = 1
@@ -218,7 +197,16 @@ class ExternalAgentStore:
                 alias, uuid, client_name, label, harness, connected_host, status, last_seen_at, created_at, metadata_json
             ) VALUES (?, ?, ?, ?, ?, ?, 'online', ?, ?, '{}')
             """,
-            (next_alias, agent_uuid, client_name, chosen_label, harness, connected_host, now, now),
+            (
+                next_alias,
+                agent_uuid,
+                agent_uuid,
+                chosen_label,
+                "external_mcp",
+                connected_host,
+                now,
+                now,
+            ),
         )
         created = self.get_by_uuid(conn, agent_uuid)
         if created is None:
@@ -236,7 +224,6 @@ class ExternalAgentStore:
             payload={
                 "alias": record.alias,
                 "uuid": record.uuid,
-                "client_name": record.client_name,
                 "label": record.label,
                 "harness": record.harness,
                 "connected_host": record.connected_host,
@@ -253,7 +240,7 @@ class ExternalAgentStore:
         rows = object_sequence(
             conn.execute(
                 """
-                SELECT alias, uuid, client_name, label, harness, connected_host,
+                SELECT alias, uuid, label, harness, connected_host,
                        status, last_seen_at, created_at, metadata_json
                 FROM external_agents WHERE alias = ? ORDER BY uuid ASC
                 """,
@@ -274,26 +261,11 @@ class ExternalAgentStore:
         raw = object_of(
             conn.execute(
                 """
-                SELECT alias, uuid, client_name, label, harness, connected_host,
+                SELECT alias, uuid, label, harness, connected_host,
                        status, last_seen_at, created_at, metadata_json
                 FROM external_agents WHERE uuid = ?
                 """,
                 (agent_uuid,),
-            ).fetchone
-        )
-        return None if raw is None else ExternalAgentRecord.from_row(raw)
-
-    def get_by_client_name(
-        self, conn: sqlite3.Connection, client_name: str
-    ) -> ExternalAgentRecord | None:
-        raw = object_of(
-            conn.execute(
-                """
-                SELECT alias, uuid, client_name, label, harness, connected_host,
-                       status, last_seen_at, created_at, metadata_json
-                FROM external_agents WHERE client_name = ?
-                """,
-                (client_name,),
             ).fetchone
         )
         return None if raw is None else ExternalAgentRecord.from_row(raw)
@@ -327,7 +299,7 @@ class ExternalAgentStore:
         rows = object_sequence(
             conn.execute(
                 """
-                SELECT alias, uuid, client_name, label, harness, connected_host,
+                SELECT alias, uuid, label, harness, connected_host,
                        status, last_seen_at, created_at, metadata_json
                 FROM external_agents ORDER BY alias ASC
                 """
@@ -740,14 +712,6 @@ class ExternalAgentStore:
 
     def revoke_token(self, conn: sqlite3.Connection, *, token_hash: str) -> None:
         revoke_token(conn, token_hash=token_hash)
-
-    def bind_principal_identity(
-        self, conn: sqlite3.Connection, *, principal: str, agent_uuid: str, now: str
-    ) -> None:
-        bind_principal_identity(conn, principal=principal, agent_uuid=agent_uuid, now=now)
-
-    def get_principal_identity(self, conn: sqlite3.Connection, principal: str) -> str | None:
-        return get_principal_identity(conn, principal)
 
     def upsert_work_steps(
         self,

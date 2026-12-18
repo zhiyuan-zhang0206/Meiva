@@ -59,13 +59,7 @@ def _directory(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
     if not isinstance(request, ReadAgentDirectory):
         return HostSDKRefusal(reason="invalid_request")
     row = AgentDirectoryRow(
-        agent_id=55,
-        label="schedule-probe",
-        status="idling",
-        spawner="user",
-        machine="test-machine",
-        last_active_at=datetime(2026, 10, 1, tzinfo=UTC),
-        display_to_user=False,
+        uuid="0190a000-0000-7000-8000-000000000055", alias=55, label="schedule-probe"
     )
     return AgentDirectoryRead(agents=(row,), next_cursor=None)
 
@@ -80,7 +74,7 @@ def test_fresh_entry_reaches_the_host_through_its_schedule_socket(tmp_path: Path
         }
         with fresh_schedule_entry(image=image, home=tmp_path / "home", environment=environment):
             page = meiva.agents.list_agents(query="schedule-probe", limit=1)
-            assert [agent.agent_id for agent in page.agents] == [55]
+            assert [agent.alias for agent in page.agents] == [55]
             assert page.next_cursor is None
         assert host.requests == [ReadAgentDirectory(query="schedule-probe", limit=1)]
 

@@ -24,12 +24,12 @@ Creates a new agent, returns its agent_id.
 
 `fork_from` is a parameter of `spawn`, not a standalone function. Pass the id of an existing agent, and the new agent will copy its full conversation state — suitable for splitting work: after the parent agent accumulates context, fork a child agent to continue a specific subtask.
 
-### `meiva.agents.interrupt(agent_id: int, message: str) -> bool`
+### `meiva.agents.interrupt(agent_id: int | UUID | str, message: str, *, operation_key: str | None = None) -> bool`
 
 Interrupt the agent's running turn and tell it why. `message` is required. The agent is first told its turn was
 interrupted by you and then receives `message` as a chat from you, so it reads your reason before anything else.
-Returns `True` if a running turn was interrupted, or `False` if the agent was already idling (the message is delivered
-either way, like `send_message`). Background work and shell sessions continue independently.
+Returns `True` if a running turn was interrupted. Otherwise, the message is queued for the peer and the call returns `False`.
+Background work and shell sessions continue independently.
 
 ## Work and visibility
 

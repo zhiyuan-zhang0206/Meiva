@@ -115,11 +115,9 @@ async def test_cancel_removes_the_schedule_and_unknown_ones_are_refused(
 
 async def test_an_external_agents_label_is_set_and_cleared(host: CapabilityHost) -> None:
     with host_db_connection(host.db) as conn:
-        claimed = ExternalAgentStore().claim_identity(
+        claimed = ExternalAgentStore().register_agent(
             conn,
-            client_name="codex-cli",
             label="worker",
-            harness="codex",
             connected_host="mini",
             now="2026-12-17T11:00:00Z",
             allocate_uuid=lambda: "0190a000-0000-7000-8000-000000000999",

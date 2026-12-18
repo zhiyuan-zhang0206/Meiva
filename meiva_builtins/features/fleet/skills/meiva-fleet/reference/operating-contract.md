@@ -4,7 +4,7 @@ Read when using Fleet labels, questions or delegated work. These
 contracts govern the chosen capability; they do not require task creation,
 fixed roles, or a management tree.
 
-When a role label helps coordination, give it at creation with `meiva.agents.spawn(..., label=text)` — a stable name for what the agent owns, not a task summary and not a status line (status goes in your replies). Other agents find you by label with `meiva.agents.list_agents(query=...)` and can read your recorded spawner from `AgentRow.spawner`.
+When a role label helps coordination, give it at creation with `meiva.agents.spawn(..., label=text)` — a stable name for what the agent owns, not a task summary and not a status line (status goes in your replies). Other agents find you by label with `meiva.agents.list_agents(query=...)` and address you by the UUID or alias returned in the row.
 
 Use `meiva.ui.ask` for a decision or answer only the user can provide. Each
 question has its own durable identity and editable Note. Several questions may

@@ -11,7 +11,7 @@ machine running the external runtime.
 
 - [`core/`](core/__init__.py): Provider-agnostic bridge coordinator
   - [`McpStreamableClient`](core/mcp_client.py): Streamable HTTP JSON-RPC +
-    `Last-Event-ID` SSE wake listener (`initialize`, `claim_identity`,
+    `Last-Event-ID` SSE wake listener (`initialize`, `register_agent`,
     `get_inbox`, `ack_inbox`, `display_to_user`, `ask`, `report_work_steps`).
   - [`TranscriptProjector`](core/projector.py): Incremental byte-offset tailer
     that parses raw lines through `AttachedRuntimeAdapter.parse_transcript_rows`
@@ -44,6 +44,7 @@ python -m services.external_bridge \
   --token-file ~/.config/meiva/mcp-token \
   --session-id <antigravity-conversation-id> \
   --state-dir ~/.local/state/meiva-bridge/agy-1 \
+  --label "Antigravity conversation" \
   --from-end
 ```
 
@@ -63,7 +64,6 @@ entry too:
   --mcp-url https://meiva.example.com/mcp \
   --token-file ~/.config/meiva/mcp-token \
   --agent-alias 12 \
-  --client-name agy-12 \
   --label "AGY #12" \
   --session-id <antigravity-conversation-id> \
   --state-dir ~/.local/state/meiva-bridge/agy-12 \
@@ -71,6 +71,8 @@ entry too:
   --install-launchd \
   --load
 ```
+
+Use `--agent-uuid` or `--agent-alias` to attach to an existing Meiva agent. A new bridge registers with its label and saves its UUID in its state directory. The bridge uses `X-Meiva-Agent-UUID` for wake events.
 
 Without `--load`, `--install-launchd` writes the plist and prints the exact
 `launchctl bootout` / `bootstrap` / `kickstart -k` command for `gui/<uid>/<label>`.

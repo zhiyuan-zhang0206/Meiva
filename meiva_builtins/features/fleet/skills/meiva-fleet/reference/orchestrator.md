@@ -109,13 +109,12 @@ When you need to coordinate with a peer — the agent that owns a branch you dep
 ```python
 page = meiva.agents.list_agents(query="reviewer")
 for peer in page.agents:
-    print(peer.agent_id, peer.label, peer.status, peer.spawner)
+    print(peer.uuid, peer.alias, peer.label)
 ```
 
-Search by label substring or exact ID. Pass `page.next_cursor` as `before_id`
-with the same query if you need more results. The row's `spawner` identifies
-the recorded spawner, with `agent:<id>` for agent spawns. Pick the peer whose
-role matches the work and use `send_message` to contact that agent directly.
+Search by label substring, exact UUID, or alias. Pass `page.next_cursor` as `before_alias`
+with the same query if you need more results. Pick the peer whose role matches the work
+and use `send_message` to contact that agent directly.
 
 An agent can be replaced. To hand off a task, fork the replacement from the current agent (it inherits context); ask the original to hand off and end its turn. The fork edge records the handoff; the task continues under the new agent.
 

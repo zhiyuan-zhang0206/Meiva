@@ -3,13 +3,13 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Final, Protocol
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
-from ._tool_schemas import MCP_EVENTS, TOOLS
+from ._tool_schemas import CALLER_IDENTITY_RECOVERY, IDENTITY_INSTRUCTIONS, MCP_EVENTS, TOOLS
 from ._validation import (
     MCP_INBOX_EVENT_NAME,
     McpArgs,
@@ -48,13 +48,11 @@ _SELF_SCOPED_TOOLS: Final[frozenset[str]] = frozenset(
 
 
 class ClusterMcpBackend(Protocol):
-    async def claim_identity(
-        self, client_name: str, label: str, harness: str, *, principal: str | None = None
-    ) -> dict[str, object]: ...
+    async def register_agent(self, label: str) -> dict[str, object]: ...
 
-    async def resolve_principal_identity(self, principal: str) -> str | None: ...
+    async def caller_exists(self, agent_uuid: str) -> bool: ...
 
-    async def resolve_client_name_identity(self, client_name: str) -> str | None: ...
+    async def has_mcp_inbox(self, agent_uuid: str) -> bool: ...
 
     async def set_label(self, agent_uuid: str, label: str) -> dict[str, object]: ...
 
@@ -113,10 +111,6 @@ class ClusterMcpBackend(Protocol):
         *,
         display_to_user: bool | None = None,
         query: str | None = None,
-        kind: str | None = None,
-        host: str | None = None,
-        harness: str | None = None,
-        status: str | None = None,
         before_alias: int | None = None,
         limit: int = 100,
     ) -> dict[str, object]: ...
@@ -130,7 +124,7 @@ class ClusterMcpBackend(Protocol):
         to: int | str,
         content: str,
         *,
-        from_agent_uuid: str | None = None,
+        from_agent_uuid: str,
         operation_key: str | None = None,
     ) -> dict[str, object]: ...
 
@@ -203,8 +197,7 @@ def _rpc_ok(rpc_id: object, result: object) -> dict[str, object]:
 @dataclass(frozen=True, slots=True)
 class _CallerContext:
     principal: str | None = None
-    session_id: str | None = None
-    client_name_header: str | None = None
+    caller_header: str | None = None
 
 
 @dataclass(slots=True)
@@ -214,54 +207,29 @@ class McpService:
     allow_loopback_webhooks: bool = False
     allow_fake_ip_webhooks: bool = False
     resolve_host: Callable[[str], Sequence[str]] | None = None
-    _session_identities: dict[str, str] = field(default_factory=dict[str, str], init=False)
 
-    def clear_session(self, session_id: str | None) -> None:
-        if session_id:
-            _ = self._session_identities.pop(session_id, None)
-
-    async def resolve_caller_uuid(
-        self,
-        *,
-        principal: str | None = None,
-        session_id: str | None = None,
-        client_name_header: str | None = None,
-    ) -> str | None:
-        if session_id and session_id in self._session_identities:
-            return self._session_identities[session_id]
-        resolved: str | None = None
-        if principal and principal.startswith("oauth:"):
-            resolved = await self.backend.resolve_principal_identity(principal)
-        elif client_name_header and client_name_header.strip():
-            resolved = await self.backend.resolve_client_name_identity(client_name_header.strip())
-        if resolved is not None and session_id:
-            self._session_identities[session_id] = resolved
-        return resolved
-
-    async def _require_caller_uuid(self, ctx: _CallerContext) -> str:
-        caller_uuid = await self.resolve_caller_uuid(
-            principal=ctx.principal,
-            session_id=ctx.session_id,
-            client_name_header=ctx.client_name_header,
-        )
-        if caller_uuid is None:
+    async def _require_caller_uuid(self, args: Mapping[str, object], ctx: _CallerContext) -> str:
+        caller = args.get("caller")
+        if not isinstance(caller, str) or not caller.strip():
+            raise ValueError(f"caller is required. {CALLER_IDENTITY_RECOVERY}")
+        if ctx.caller_header is not None and ctx.caller_header.strip() != caller:
             raise ValueError(
-                "No agent identity bound to this MCP session; call claim_identity(client_name, label) first."
+                f"X-Meiva-Agent-UUID disagrees with caller. {CALLER_IDENTITY_RECOVERY}"
             )
-        return caller_uuid
+        if not await self.backend.caller_exists(caller):
+            raise ValueError(f"Unknown caller UUID {caller!r}. {CALLER_IDENTITY_RECOVERY}")
+        return caller
 
     async def handle_jsonrpc(
         self,
         payload: Mapping[str, object],
         *,
         principal: str | None = None,
-        session_id: str | None = None,
-        client_name_header: str | None = None,
+        caller_header: str | None = None,
     ) -> dict[str, object] | None:
         ctx = _CallerContext(
             principal=principal,
-            session_id=session_id,
-            client_name_header=client_name_header,
+            caller_header=caller_header,
         )
         method = payload.get("method")
         rpc_id = payload.get("id")
@@ -283,6 +251,7 @@ class McpService:
                 rpc_id,
                 {
                     "protocolVersion": version,
+                    "instructions": IDENTITY_INSTRUCTIONS,
                     "serverInfo": {"name": "meiva-agent-network", "version": "1.0.0"},
                     "capabilities": {
                         "tools": {"listChanged": False},
@@ -296,6 +265,7 @@ class McpService:
                 {
                     "resultType": "complete",
                     "supportedVersions": ["2026-07-28"],
+                    "instructions": IDENTITY_INSTRUCTIONS,
                     "capabilities": {"tools": {}, "events": {}},
                 },
             )
@@ -423,9 +393,8 @@ class McpService:
         query = McpArgs.opt_str(args, "query")
         if query is not None and len(query) > 200:
             raise ValueError("query must be at most 200 characters")
-        kind = McpArgs.opt_str(args, "kind")
-        if kind is not None and kind not in {"cluster", "external"}:
-            raise ValueError("kind must be 'cluster' or 'external'")
+        if unknown := args.keys() - {"display_to_user", "query", "before_alias", "limit"}:
+            raise ValueError(f"Unknown list_agents arguments: {sorted(unknown)}")
         before_alias = McpArgs.opt_int(args, "before_alias")
         if before_alias is not None and before_alias < 1:
             raise ValueError("before_alias must be >= 1")
@@ -436,10 +405,6 @@ class McpService:
         return await self.backend.list_agents(
             display_to_user=McpArgs.opt_bool(args, "display_to_user"),
             query=query,
-            kind=kind,
-            host=McpArgs.opt_str(args, "host"),
-            harness=McpArgs.opt_str(args, "harness"),
-            status=McpArgs.opt_str(args, "status"),
             before_alias=before_alias,
             limit=limit,
         )
@@ -454,7 +419,7 @@ class McpService:
         if name == "get_last_message":
             return await self.backend.get_last_message(McpArgs.target(args, "agent"))
         if name == "send_message":
-            caller_uuid = await self._require_caller_uuid(ctx)
+            caller_uuid = await self._require_caller_uuid(args, ctx)
             return await self.backend.send_message(
                 McpArgs.target(args, "to"),
                 McpArgs.req_str(args, "content"),
@@ -462,11 +427,12 @@ class McpService:
                 operation_key=McpArgs.opt_str(args, "operation_key"),
             )
         if name == "spawn_agent":
+            caller_uuid = await self._require_caller_uuid(args, ctx)
             _ = McpArgs.req_str(args, "model")
             _ = McpArgs.opt_bool(args, "display_to_user")
             _ = McpArgs.opt_target(args, "fork_from")
-            caller_uuid = await self._require_caller_uuid(ctx)
-            return await self.backend.spawn_agent(args, spawner=caller_uuid)
+            spawn_args = {key: value for key, value in args.items() if key != "caller"}
+            return await self.backend.spawn_agent(spawn_args, spawner=caller_uuid)
         if name == "interrupt_agent":
             return await self.backend.interrupt_agent(
                 McpArgs.target(args, "agent"),
@@ -543,31 +509,28 @@ class McpService:
             timeout_seconds=timeout_seconds,
             description=McpArgs.opt_str(args, "description"),
             enabled=McpArgs.bool_val(args, "enabled", default=True),
-            creator=await self.resolve_caller_uuid(
-                principal=ctx.principal,
-                session_id=ctx.session_id,
-                client_name_header=ctx.client_name_header,
-            ),
+            creator=(await self._require_caller_uuid(args, ctx) if "caller" in args else None),
         )
 
     async def _dispatch_tool(
         self, name: str, args: Mapping[str, object], ctx: _CallerContext
     ) -> dict[str, object]:
-        if name == "claim_identity":
-            res = await self.backend.claim_identity(
-                McpArgs.req_str(args, "client_name"),
-                McpArgs.req_str(args, "label"),
-                McpArgs.external_harness(McpArgs.opt_str(args, "harness")),
-                principal=ctx.principal,
-            )
-            if ctx.session_id and isinstance(raw_uuid := res.get("uuid"), str) and raw_uuid:
-                self._session_identities[ctx.session_id] = raw_uuid
-            return res
+        if name == "register_agent":
+            if set(args) != {"label"}:
+                raise ValueError(
+                    "register_agent requires only a label. " + CALLER_IDENTITY_RECOVERY
+                )
+            return await self.backend.register_agent(McpArgs.req_str(args, "label"))
         if name in _SELF_SCOPED_TOOLS:
-            caller_uuid = await self._require_caller_uuid(ctx)
-            res = await self._dispatch_self_inbox(name, args, caller_uuid)
+            caller_uuid = await self._require_caller_uuid(args, ctx)
+            if not await self.backend.has_mcp_inbox(caller_uuid):
+                raise ValueError("This caller's own tools are available through its own runtime.")
+            self_args = {key: value for key, value in args.items() if key != "caller"}
+            res = await self._dispatch_self_inbox(name, self_args, caller_uuid)
             return (
-                res if res is not None else await self._dispatch_self_user(name, args, caller_uuid)
+                res
+                if res is not None
+                else await self._dispatch_self_user(name, self_args, caller_uuid)
             )
         for handler in (self._dispatch_agent_tool, self._dispatch_schedule_and_memory):
             res = await handler(name, args, ctx)
@@ -576,21 +539,16 @@ class McpService:
         raise ValueError(f"Unknown tool: {name}")
 
     async def _resolve_event_target_uuid(self, ctx: _CallerContext, raw_args: object) -> str:
-        requested_uuid = McpEventParams.parse_arguments(raw_args)
-        bound_uuid = await self.resolve_caller_uuid(
-            principal=ctx.principal,
-            session_id=ctx.session_id,
-            client_name_header=ctx.client_name_header,
-        )
-        if requested_uuid is not None:
-            if bound_uuid is not None and bound_uuid != requested_uuid:
-                raise ValueError("Caller is bound to a different external agent UUID")
-            return requested_uuid
-        if bound_uuid is not None:
-            return bound_uuid
-        raise ValueError(
-            "No agent identity bound to this MCP session; provide arguments.agent_uuid or call claim_identity first."
-        )
+        target = McpEventParams.parse_arguments(raw_args)
+        if target is None:
+            raise ValueError(
+                "Provide the agent UUID as arguments.agent_uuid. " + CALLER_IDENTITY_RECOVERY
+            )
+        if ctx.caller_header is not None and ctx.caller_header.strip() != target:
+            raise ValueError("X-Meiva-Agent-UUID disagrees with arguments.agent_uuid")
+        if not await self.backend.has_mcp_inbox(target):
+            raise ValueError(f"Unknown agent UUID {target!r}. {CALLER_IDENTITY_RECOVERY}")
+        return target
 
     async def _subscribe_event(
         self, ctx: _CallerContext, params: Mapping[str, object]

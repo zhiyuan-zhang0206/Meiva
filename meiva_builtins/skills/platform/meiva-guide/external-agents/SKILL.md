@@ -11,7 +11,7 @@ agent in front of you.
 | Kind | Who runs the loop | Harness values | Where it lives |
 |---|---|---|---|
 | Harness agent | `agent-host` runs the provider CLI turn by turn | `claude_code`, `codex`, `antigravity` (beside the built-in `meiva`) | A numbered Meiva agent with its own workspace on a cluster machine |
-| Remote MCP client | The client itself (an IDE, an app, or a cloud assistant) | `antigravity`, `claude_code`, `claude_duet`, `codex`, `chatgpt`, `external_mcp` (the default) | Outside Meiva; it joins over Streamable HTTP `/mcp` with `claim_identity` |
+| Remote MCP client | The client itself (an IDE, an app, or a cloud assistant) | `antigravity`, `claude_code`, `claude_duet`, `codex`, `chatgpt`, `external_mcp` (the default) | Outside Meiva; it joins over Streamable HTTP `/mcp` with `register_agent` |
 
 The harness value of a remote MCP client is a label for the client, recorded on
 its identity. It does not start a provider CLI.
@@ -92,7 +92,7 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
 
 ### Steering, supervising, and switching harnesses
 
-- **Message and steer normally:** Call `meiva.agents.send_message(agent_id, content)`
+- **Message and steer normally:** Call `meiva.agents.send_message(agent_id, content, operation_key=key)`
   from an agent, or, as the operator, `meiva agents send <id> "<text>" --new-operation`
   from a shell.
   The Meiva Meta-Harness (MMH) submits free human chat and system notes in the
@@ -101,7 +101,7 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
   and `</system_note>`, with the purpose and sender on the first line inside
   the tags. Identify peer agents by UUID, alias, and label. Chat inputs can
   steer an active harness session or wake an idle agent for its next turn.
-- **Inspect progress on the timeline:** Read `meiva.agents.get_last_message(agent_id)`
+- **Inspect progress on the timeline:** Read `meiva.agents.get_last_message(agent_id).text`
   or `meiva agents timeline <id> [--limit N]`.
 - **Switch an existing agent's harness:** An idle agent can
   switch harnesses bidirectionally (`meiva` <-> external or external <-> external)
@@ -145,22 +145,12 @@ instructions they receive.
 
 ## Remote MCP Clients
 
-Remote clients (such as Claude Duet, ChatGPT, or a remote IDE or app session)
-connect over Streamable HTTP `/mcp` and register with
-`claim_identity(client_name, label, harness?)`. The call returns the smallest
-unused positive alias (`>= 1`, numbered together with cluster agents) and a
-UUID, and binds that identity to the caller. Every self-scoped tool after that
-(`get_inbox`, `ack_inbox`, `display_to_user`, `ask`, `set_steps`,
-`send_message`, and the rest) acts as the bound identity: none of them takes the
-caller's own alias as an argument.
-
-The server resolves the caller in this order: the identity already bound to the
-`Mcp-Session-Id`, then the identity bound to the OAuth principal
-(`oauth:<client_id>`), then the identity whose `client_name` matches the
-`X-Meiva-Client-Name` header. An OAuth client therefore keeps its identity
-across new MCP sessions, and an OAuth principal already bound to one identity
-cannot claim a different `client_name`. A caller with no binding is refused
-until it calls `claim_identity`.
+Use the conversation's agent UUID on every call that acts as you. A new
+conversation calls `register_agent(label)` once, uses its title as the label,
+and remembers the returned UUID. A returning conversation reuses its UUID
+after reconnects. Agent directory entries have `uuid`, `alias`, and `label`.
+Use an alias or UUID to call a peer. `list_agents` and peer queries do not
+require your own UUID.
 
 - **Channel-Alignment Rule:** Whenever a human user initiates an interaction
   through a Meiva channel (Meiva Web/App UI or Meiva cluster inbox), the
@@ -184,7 +174,7 @@ until it calls `claim_identity`.
   - `send_message`: agent-to-agent orchestration only (cluster or external
     peers). Never use `send_message` to reply to the human user.
 - **One event:** `inbox_message` is the only event a client can follow. It is
-  streamed on `GET /mcp` SSE for the bound identity and offered to MCP Events
+  streamed on `GET /mcp` SSE for an explicitly selected identity and offered to MCP Events
   clients as `inbox.message_received`. There are no peer-status or timeline
   events; watch a peer with `create_schedule` plus `get_status`.
 

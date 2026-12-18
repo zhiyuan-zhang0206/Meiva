@@ -14,7 +14,6 @@ from uuid import UUID
 import httpx
 
 from base.agents.inbox.host_write import EXTERNAL_MCP_PRINCIPAL, NotCurrentHostError
-from base.agents.incarnation.host_sdk import AgentDirectoryRow
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.host.boundary.untyped import object_of
@@ -49,40 +48,19 @@ from .quote_admission import format_external_inbox_content
 _log = logging.getLogger(__name__)
 
 
-def external_sender_context(
-    ext: ExternalAgentRecord | None, from_alias: int | None
-) -> tuple[str, str | None]:
+def external_sender_payload(ext: ExternalAgentRecord | None, from_alias: int | None) -> str | None:
     if ext is not None:
         meta = {"external_sender": {"alias": ext.alias, "label": ext.label, "uuid": ext.uuid}}
-        return f"external:{ext.uuid}", json.dumps(meta, separators=(",", ":"))
+        return json.dumps(meta, separators=(",", ":"))
     if from_alias is not None:
-        return f"external:{from_alias}", json.dumps(
-            {"external_sender": {"alias": from_alias}}, separators=(",", ":")
-        )
-    return EXTERNAL_MCP_PRINCIPAL.value, None
+        return json.dumps({"external_sender": {"alias": from_alias}}, separators=(",", ":"))
+    return None
 
 
-def external_directory_rows(
-    ext_list: Sequence[ExternalAgentRecord], now: datetime
-) -> tuple[AgentDirectoryRow, ...]:
-    rows: list[AgentDirectoryRow] = []
-    for ext in ext_list:
-        try:
-            last_dt = datetime.fromisoformat(ext.last_seen_at.replace("Z", "+00:00"))
-        except ValueError:
-            last_dt = now
-        rows.append(
-            AgentDirectoryRow(
-                agent_id=ext.alias,
-                label=ext.label,
-                status="running" if ext.status == "running" else "idling",
-                spawner=ext.harness,
-                machine=ext.connected_host,
-                last_active_at=last_dt,
-                display_to_user=True,
-            )
-        )
-    return tuple(rows)
+def inbox_sender_principal(principal: str) -> str:
+    if principal == EXTERNAL_MCP_PRINCIPAL.value or not principal.startswith("external:"):
+        return principal
+    return f"agent:{principal.removeprefix('external:')}"
 
 
 def _collect_cluster_alias_candidates(
@@ -241,15 +219,6 @@ class HostScheduleSubscriptionMixin:
     def resolve_target(self, target: int | str) -> ExternalAgentRecord | UUID | None: ...
     def _get_ext(self, conn: Connection, agent_uuid: str) -> ExternalAgentRecord: ...
     def _cluster_alias_for(self, agent: UUID) -> int | None: ...
-
-    async def send_message(
-        self,
-        to: int | str,
-        content: str,
-        *,
-        from_agent_uuid: str | None = None,
-        operation_key: str | None = None,
-    ) -> dict[str, object]: ...
 
     async def list_schedules(self) -> list[dict[str, object]]:
         return await self.capabilities.list_schedules(None)
@@ -467,7 +436,7 @@ class HostSyncMixin:
             payload: dict[str, object] = {
                 "inbox_id": item.inbox_id,
                 "agent_alias": None if ext is None else ext.alias,
-                "from_principal": item.from_principal,
+                "from_principal": inbox_sender_principal(item.from_principal),
                 "from_alias": item.from_alias,
                 "content": format_external_inbox_content(item.content, item.quote_json),
                 "operation_key": item.operation_key,

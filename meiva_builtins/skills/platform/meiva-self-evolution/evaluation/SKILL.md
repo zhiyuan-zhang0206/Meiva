@@ -101,8 +101,8 @@ case-running agent could see the answer instead of doing the work:
    eval agents' outbound network is restricted to what the task requires.
 3. **Completed-task results.** The original run's transcript and final
    output live in the dataset (`$MEIVA_HOME/self_evolution/`), in DB
-   checkpoints, and in the source agent's workspace; `meiva.agents.get_last_message`
-   on the source agent exposes its final output. An eval agent that reaches
+   checkpoints, and in the source agent's workspace. The source agent's final output is also
+   available through `meiva.agents.get_last_message(source).text`. An eval agent that reaches
    any of these can copy the answer. Boundary: eval agents cannot read the
    original run's artifacts.
 

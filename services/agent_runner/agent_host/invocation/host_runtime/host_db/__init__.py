@@ -17,8 +17,6 @@ from .external_agents import (
     ExternalWorkStepItem,
     OAuthClientRecord,
     WorkStepInput,
-    bind_principal_identity,
-    get_principal_identity,
 )
 from .external_runtime_state import (
     HostRuntimeStateMixin,
@@ -109,13 +107,11 @@ __all__ = [
     "active_running_inbox_id",
     "append_sync_event",
     "apply_peer_sync_batch",
-    "bind_principal_identity",
     "build_external_roster_rows",
     "compact_outbox",
     "ensure_external_agent_outbox_seeded",
     "ensure_host_db",
     "format_utc_us",
-    "get_principal_identity",
     "host_db_connection",
     "host_sync_peer_route",
     "hour_utc_str",

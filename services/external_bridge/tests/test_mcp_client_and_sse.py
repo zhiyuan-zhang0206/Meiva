@@ -41,7 +41,7 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
         method = str(body.get("method"))
         rpc_id = body["id"]
         session_hdr_seen.append(_opt_hdr(request, "mcp-session-id"))
-        client_hdr_seen.append(_opt_hdr(request, "x-meiva-client-name"))
+        client_hdr_seen.append(_opt_hdr(request, "x-meiva-agent-uuid"))
         if method == "initialize":
             calls.append((method, {}))
             return httpx.Response(
@@ -125,7 +125,7 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
             token_provider=lambda: _TEST_BEARER,
             http_client=http,
             next_rpc_id=next_rpc_id,
-            client_name="agy-bridge",
+            agent_uuid="ext-uuid-1",
         )
         init_res = await client.initialize()
         assert init_res["protocolVersion"] == "2025-03-26"
@@ -146,7 +146,7 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
 
     assert session_hdr_seen[0] is None
     assert session_hdr_seen[1:] == ["mcp-sess-1", "mcp-sess-1", "mcp-sess-1", "mcp-sess-1"]
-    assert client_hdr_seen == ["agy-bridge", "agy-bridge", "agy-bridge", "agy-bridge", "agy-bridge"]
+    assert client_hdr_seen == ["ext-uuid-1"] * 5
     assert [name for name, _args in calls] == [
         "initialize",
         "get_inbox",
@@ -156,7 +156,7 @@ async def test_mcp_client_rpc_roundtrip_and_tool_error() -> None:
     ]
 
 
-async def test_mcp_client_claim_identity_sets_client_header_and_omits_agent_alias() -> None:
+async def test_mcp_client_explicitly_names_the_caller_after_claim() -> None:
     calls: list[tuple[str, dict[str, object], str | None]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -167,8 +167,8 @@ async def test_mcp_client_claim_identity_sets_client_header_and_omits_agent_alia
         tool_name = str(params["name"])
         raw_args = params.get("arguments")
         args = dict(raw_args) if is_object_dict(raw_args) else {}
-        calls.append((tool_name, args, _opt_hdr(request, "x-meiva-client-name")))
-        if tool_name == "claim_identity":
+        calls.append((tool_name, args, _opt_hdr(request, "x-meiva-agent-uuid")))
+        if tool_name == "register_agent":
             structured: dict[str, object] = {"alias": 9001, "uuid": "ext-uuid-1"}
         else:
             structured = {"ok": True}
@@ -191,32 +191,31 @@ async def test_mcp_client_claim_identity_sets_client_header_and_omits_agent_alia
             token_provider=lambda: _TEST_BEARER,
             http_client=http,
         )
-        _ = await client.claim_identity("bridge-alpha", label="Worker Alpha")
+        _ = await client.register_agent("Worker Alpha")
+        client.agent_uuid = "ext-uuid-1"
         _ = await client.set_label("Worker Updated")
         _ = await client.display_to_user("Done", inbox_id=5)
         _ = await client.ask([{"title": "Proceed?"}], title="Confirm", description="Check")
 
-    assert client.client_name == "bridge-alpha"
+    assert client.agent_uuid == "ext-uuid-1"
     assert [name for name, _args, _hdr in calls] == [
-        "claim_identity",
+        "register_agent",
         "set_label",
         "display_to_user",
         "ask",
     ]
     for name, args, hdr in calls:
-        assert hdr == "bridge-alpha"
         assert "agent_alias" not in args
-        if name == "claim_identity":
-            assert args == {
-                "client_name": "bridge-alpha",
-                "label": "Worker Alpha",
-                "harness": "external_mcp",
-            }
+        if name == "register_agent":
+            assert hdr is None
+            assert args == {"label": "Worker Alpha"}
+        else:
+            assert hdr == args["caller"] == "ext-uuid-1"
 
 
 async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
     seen_last_ids: list[str | None] = []
-    seen_client_names: list[str | None] = []
+    seen_agent_uuids: list[str | None] = []
     attempt = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -224,7 +223,7 @@ async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
         attempt += 1
         assert request.method == "GET"
         seen_last_ids.append(_opt_hdr(request, "last-event-id"))
-        seen_client_names.append(_opt_hdr(request, "x-meiva-client-name"))
+        seen_agent_uuids.append(_opt_hdr(request, "x-meiva-agent-uuid"))
         if attempt == 1:
             stream = _FakeSseStream(
                 [
@@ -245,7 +244,7 @@ async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
             mcp_url="https://meiva.example/mcp",
             token_provider=lambda: _TEST_BEARER,
             http_client=http,
-            client_name="agy-sse",
+            agent_uuid="ext-uuid-1",
         )
         client.session_id = "mcp-sess-2"
         first_batch = [ev async for ev in client.iter_sse_events("ext-uuid-1", last_event_id=0)]
@@ -262,4 +261,4 @@ async def test_mcp_client_sse_tracks_last_event_id_on_reconnect() -> None:
         assert second_batch[0].id == 11
 
     assert seen_last_ids == [None, "10"]
-    assert seen_client_names == ["agy-sse", "agy-sse"]
+    assert seen_agent_uuids == ["ext-uuid-1", "ext-uuid-1"]

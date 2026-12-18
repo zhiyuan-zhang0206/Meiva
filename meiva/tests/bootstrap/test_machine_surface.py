@@ -3,7 +3,6 @@ from __future__ import annotations
 import contextlib
 import inspect
 import io
-from datetime import datetime
 
 import pytest
 
@@ -50,16 +49,5 @@ def test_agents_help_mentions_machines() -> None:
     assert "machine" in text, text
 
 
-def test_agent_row_str_includes_machine() -> None:
-    assert "machine" in AgentRow.__annotations__
-    now = datetime.now().astimezone()
-    row = AgentRow(
-        agent_id=1,
-        label=None,
-        status="running",
-        spawner="user",
-        machine="m1",
-        last_active_at=now,
-    )
-    assert row.machine == "m1"
-    assert "machine=m1" in str(row)
+def test_peer_directory_row_has_only_identity_fields() -> None:
+    assert set(AgentRow.model_fields) == {"uuid", "alias", "label"}
