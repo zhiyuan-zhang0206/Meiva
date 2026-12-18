@@ -255,7 +255,7 @@ class HostExternalMcpBridge(
             return False, None
         with self.open_db(read_only=True) as conn:
             reply = self.store.read_latest_reply(conn, ext.uuid)
-        return True, None if reply is None else reply.content
+        return True, None if reply is None else reply.public_content
 
     def list_node_roster(self, *, live: bool) -> list[dict[str, object]]:
         with self.open_db(read_only=True) as conn:
@@ -337,7 +337,7 @@ class HostExternalMcpBridge(
         inbox_id: int | None = None,
         operation_key: str | None = None,
     ) -> dict[str, object]:
-        def run() -> dict[str, object]:
+        def run() -> tuple[dict[str, object], bool]:
             reply_key = operation_key or spawn_op_key(self.allocate_uuid, "ext-display")
             with self.open_db() as conn:
                 ext = self._get_ext(conn, agent_uuid)
@@ -351,7 +351,7 @@ class HostExternalMcpBridge(
                     reply_key=reply_key,
                     now=now_iso,
                 )
-                if ext.status == "running":
+                if not reply.replayed and ext.status == "running":
                     _ = self.store.update_status(conn, ext.uuid, status="online", now=now_iso)
             return {
                 "id": reply.id,
@@ -364,12 +364,13 @@ class HostExternalMcpBridge(
                 "operation_key": reply.reply_key,
                 "created_at": reply.created_at,
                 "read_at": reply.read_at,
-            }
+            }, reply.replayed
 
-        wire = await asyncio.to_thread(run)
-        targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)
-        _ = await self.hub.publish("agent_reply", agent_uuid, wire, targets)
-        self._notify_watch(agent_uuid)
+        wire, replayed = await asyncio.to_thread(run)
+        if not replayed:
+            targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)
+            _ = await self.hub.publish("agent_reply", agent_uuid, wire, targets)
+            self._notify_watch(agent_uuid)
         return wire
 
     async def ask(

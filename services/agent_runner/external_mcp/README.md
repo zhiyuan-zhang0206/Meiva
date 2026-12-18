@@ -42,6 +42,9 @@ Note: `post_reply` has been superseded by `display_to_user` and is not exposed i
 ### Human-Facing Output & Structured Questions
 
 - `display_to_user(caller, content, suggestions?, inbox_id?, operation_key?)`
+  - Reuse the operation key to retrieve the original publication without emitting a second reply
+    event. The optional inbox reference is saved when the caller's inbox contains that row.
+    Public timelines and last-message lookup use the visible body.
   - Persists a user-visible message from the calling agent.
   - `suggestions`: optional list of short quick-reply candidate strings offered in the Meiva UI composer.
   - `inbox_id`: optional inbox message ID being answered.
