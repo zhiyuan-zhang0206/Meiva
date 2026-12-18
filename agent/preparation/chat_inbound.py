@@ -18,7 +18,7 @@ from typing import TypeGuard
 from langchain_core.messages import HumanMessage
 
 from agent.messages import InboundTimes, inbound_message
-from base.agents.messages.envelope import inbound_head, inbound_tail
+from base.agents.messages.envelope import inbound_head, inbound_tail, wrap_inbound
 from base.agents.messages.image_dimensions import (
     image_dimensions_from_bytes,
 )
@@ -144,6 +144,24 @@ def _attach_image_dimensions(
         message.additional_kwargs["meiva_image_dimensions"] = image_dimensions
 
 
+def _chat_head(item: ClaimedInbound, inputs: TimestampPolicy) -> str:
+    head = inbound_head(
+        item.source,
+        created_at=item.created_at,
+        inputs=inputs,
+        peer=item.peer,
+    )
+    if item.attachment_notice is not None:
+        notice = wrap_inbound(
+            item.attachment_notice,
+            "system:attachments",
+            inputs=inputs,
+            created_at=item.created_at,
+        )
+        return f"{notice}\n\n{head}"
+    return head
+
+
 def _build_chat_inbound_with_uploads(
     item: ClaimedInbound,
     image_uploads: list[_DeliveredImageUpload],
@@ -153,7 +171,7 @@ def _build_chat_inbound_with_uploads(
     expand_command: Callable[[str], str],
 ) -> HumanMessage:
     raw_text = expand_command(item.content)
-    head = inbound_head(item.source, created_at=item.created_at, inputs=envelope_inputs)
+    head = _chat_head(item, envelope_inputs)
     content: list[dict[str, object]] = [
         {"type": "text", "text": head + raw_text + inbound_tail(item.source)}
     ]
@@ -209,7 +227,7 @@ def _build_chat_inbound_from_blocks(
     ]
     text = "\n".join(str(b["text"]) for b in blocks if b.get("type") == "text")
     raw_text = expand_command(text)
-    head = inbound_head(item.source, created_at=item.created_at, inputs=envelope_inputs)
+    head = _chat_head(item, envelope_inputs)
     content: list[dict[str, object]] = [
         {"type": "text", "text": head + raw_text + inbound_tail(item.source)}
     ]
@@ -273,7 +291,7 @@ def _build_chat_inbound(
         )
     if not _is_object_list(raw_blocks):
         raw = expand_command(item.content)
-        head = inbound_head(item.source, created_at=item.created_at, inputs=envelope_inputs)
+        head = _chat_head(item, envelope_inputs)
         message = inbound_message(
             content=head + raw + inbound_tail(item.source),
             source=item.source,

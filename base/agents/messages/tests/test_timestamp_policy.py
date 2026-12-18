@@ -21,13 +21,16 @@ def test_one_source_mints_fresh_policies_without_changing_a_previous_units_insta
     assert first.now_stamp() == "[2026-10-10 21:00:00]"
     assert second.now_stamp() == "[2026-10-10 21:01:00]"
     assert wrap_inbound("body", "agent:7", inputs=first) == (
-        "Agent 7 [2026-10-10 21:00:00]:\n\nbody"
+        "<system_note>\nPeer message from agent #7 [2026-10-10 21:00:00]:\n\nbody\n</system_note>"
     )
 
 
 def test_an_explicitly_off_policy_needs_no_instant_until_a_note_asks_for_one() -> None:
     policy = TimestampPolicy.off()
-    assert wrap_inbound("body", "agent:7", inputs=policy) == "Agent 7:\n\nbody"
+    assert (
+        wrap_inbound("body", "agent:7", inputs=policy)
+        == "<system_note>\nPeer message from agent #7:\n\nbody\n</system_note>"
+    )
     with pytest.raises(RuntimeError, match="no instant"):
         policy.require_now()
 
@@ -48,11 +51,12 @@ def test_system_and_peer_inputs_obey_the_same_timestamp_policy(
     stamp = "[2026-11-14 Sat 16:05:51]" if weekday else "[2026-11-14 16:05:51]"
     prefix = f"{stamp} " if enabled else ""
     assert policy.prefix(now) == prefix
+    suffix = f" {stamp}" if enabled else ""
     assert wrap_inbound("body", "system", inputs=policy, created_at=now) == (
-        f"<system_note>\n{prefix}body\n</system_note>"
+        f"<system_note>\nNotice from MMH{suffix}:\n\nbody\n</system_note>"
     )
     assert wrap_inbound("body", "agent:7", inputs=policy, created_at=now) == (
-        f"Agent 7 {stamp}:\n\nbody" if enabled else "Agent 7:\n\nbody"
+        f"<system_note>\nPeer message from agent #7{suffix}:\n\nbody\n</system_note>"
     )
 
 
@@ -65,6 +69,7 @@ def test_disabled_prefix_does_not_require_an_instant() -> None:
     "source",
     [
         "user",
+        "reply",
         "agent:7",
         "external_agent:probe",
         "system",

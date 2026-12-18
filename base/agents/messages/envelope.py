@@ -1,47 +1,36 @@
 # meiva:note
-# Inbound envelope — dispatch message prefix to agent by source.
+# MMH model-facing inbounds are user-role messages. This table describes their text framing:
 #
-# ``source`` field value spec (mutually exclusive):
+# | Source or standalone tag     | Origin                              | Envelope    |
+# |------------------------------|-------------------------------------|-------------|
+# | user                         | Free human chat                     | Human chat  |
+# | reply                        | Human question or report reply      | System note |
+# | agent:<alias or UUID>         | Peer agent                          | System note |
+# | external_agent:<subject>[:I] | Caller without a managed identity   | System note |
+# | schedule:N                   | MMH schedule                        | System note |
+# | watcher:N                    | Watcher session                     | System note |
+# | shell:N                      | Background shell session            | System note |
+# | system / system:<subtype>     | MMH lifecycle or context notice     | System note |
+# | NoteTag.REPLY_VISIBILITY     | MMH reply-visibility correction     | System note |
 #
-#     | source                  | origin / writer                | wrapped prefix                                      |
-#     |-------------------------|--------------------------------|-----------------------------------------------------|
-#     | ``system``              | framework internal INSERT      | "<system_note>\n...\n</system_note>"                |
-#     | ``system:<subtype>``    | framework internal INSERT      | "<system_note>\n...\n</system_note>"                |
-#     | ``agent:N``             | peer agent N                   | "Agent N [ts]:\n\n..."                            |
-#     | ``external_agent:S[:I]``| an agent outside Meiva (CLI/MCP) | "External agent (S / I; asserted provenance) [ts]:\n\n..." |
-#     | ``user``                | the human user (the UI)        | "[ts]\n\n..."                                     |
-#     | ``watcher:N``           | a watcher session's wake-up    | "Watcher (id N) [ts]:\n\n..."                       |
-#     | ``shell:N``             | a background shell command's completion notice | "Shell session (id N) [ts]:\n\n..."  |
-#     | ``schedule:N``          | a gateway-hosted schedule N       | "Schedule (id N) [ts]:\n\n..."                      |
-#
-# ``user`` covers every human-originated inbound — chat from the composer,
-# question / report replies, and the lifecycle triggers (restart / terminate /
-# resurrect) the user fires. A tool the user drives through the Meiva CLI may also
-# send as ``user`` (the user speaking through that tool); a tool that wants to
-# stay distinguishable from the user declares ``external_agent:<subject>[:<instance>]``
-# instead (``subject`` / ``instance`` are 1-20 characters of ``[a-zA-Z0-9_.-]``).
-# The declaration is self-asserted, never authenticated: the agent reads it as
-# "an external agent says it is S", and no declared field grants authority.
-# ``watcher:N`` is a wake-up delivered from inside a watcher session (a scheduled
-# fire, or the exit notice sent when the watcher stops); N is the watcher's
-# session id, so the agent recovers which watcher fired from N. ``shell:N`` is
-# the completion notice of a background shell command (``meiva.shell.run_background``);
-# N is the shell session id the command ran in. ``schedule:N`` is stamped by a
-# gateway-hosted schedule (`schedules` row N) when
-# it spawns / wakes / resurrects an agent; the agent recovers which schedule acted
-# from N.
+# The sender appears on the first line of a note. The optional timestamp goes on that same
+# line; in human chat it occupies a line of its own. Readers cut the body out by offset.
 # meiva:link agent/messages/docs/message-format.md
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
+from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.caller_identity import CallerIdentity, is_caller_source
 from base.lm.system_note import SYSTEM_NOTE_LEAD, SYSTEM_NOTE_TRAIL
 
 __all__ = [
+    "REPLY_SOURCE",
     "InboundSender",
     "inbound_body",
     "inbound_head",
@@ -51,58 +40,47 @@ __all__ = [
     "wrap_inbound",
 ]
 
+REPLY_SOURCE = "reply"
 _AGENT_PREFIX = "agent:"
-_SCHEDULE_PREFIX = "schedule:"
-_SHELL_PREFIX = "shell:"
 _SYSTEM_PREFIX = "system:"
-_WATCHER_PREFIX = "watcher:"
+_ID_SOURCE_LABELS = {
+    "watcher": "Watcher notice from MMH watcher",
+    "shell": "Shell notice from MMH shell session",
+    "schedule": "Schedule fire from MMH schedule",
+}
 
 
-def _system_source(source: str) -> bool:
-    return source == "system" or source.startswith(_SYSTEM_PREFIX)
-
-
-def _check_positive_int_id(value: str, source: str) -> None:
-    """Validate `value` is a positive integer (for watcher source id segment)."""
-    try:
-        n = int(value)
-    except ValueError as e:
-        raise ValueError(f"source must carry <non-negative-int> id, got {source!r}") from e
-    if n < 0 or str(n) != value:
+def _check_id(value: str, source: str) -> None:
+    if not (value.isascii() and value.isdecimal() and (value == "0" or not value.startswith("0"))):
         raise ValueError(f"source must carry <non-negative-int> id, got {source!r}")
 
 
 def validate_source(source: str) -> None:
-    """Raise ValueError if `source` doesn't match the envelope dispatch whitelist.
-
-    Same legal set as `wrap_inbound`, but only validates, doesn't build wrap
-    string. Used at the boundary (gateway HTTP layer) to 422 reject early,
-    preventing buggy clients from writing illegal source into
-    `inbound_messages` and causing the agent claim node to hit ValueError and
-    kill the whole agent process.
-    """
+    """Validate the source namespace and identifier at the envelope boundary."""
+    namespace, _, value = source.partition(":")
+    if source in ("user", REPLY_SOURCE, "system"):
+        return
+    if namespace in _ID_SOURCE_LABELS:
+        _check_id(value, source)
+        return
     if is_caller_source(source):
-        CallerIdentity.from_source(source)
+        _ = CallerIdentity.from_source(source)
         return
-    if _system_source(source):
+    if namespace == "agent":
+        if not (value.isascii() and value.isdecimal()):
+            _ = UUID(value)
         return
-    if source == "user":
-        return
-    if source.startswith(_AGENT_PREFIX):
-        return
-    if source.startswith(_WATCHER_PREFIX):
-        _check_positive_int_id(source.removeprefix(_WATCHER_PREFIX), source)
-        return
-    if source.startswith(_SHELL_PREFIX):
-        _check_positive_int_id(source.removeprefix(_SHELL_PREFIX), source)
-        return
-    if source.startswith(_SCHEDULE_PREFIX):
-        _check_positive_int_id(source.removeprefix(_SCHEDULE_PREFIX), source)
+    if (
+        source.startswith(_SYSTEM_PREFIX)
+        and value
+        and value.isascii()
+        and all(c.isalnum() or c in "_.-" for c in value)
+    ):
         return
     raise ValueError(
         f"Unrecognized inbound source: {source!r} — "
         "must be 'system' / 'system:<subtype>' / 'agent:N' / 'external_agent:<subject>[:<instance>]' / "
-        "'user' / 'watcher:N' / 'shell:N' / 'schedule:N'"
+        "'user' / 'reply' / 'watcher:N' / 'shell:N' / 'schedule:N'"
     )
 
 
@@ -110,97 +88,82 @@ InboundSender = Literal["user", "agent", "automation", "system"]
 
 
 def sender_class(source: str | None) -> InboundSender:
+    if source in ("user", REPLY_SOURCE):
+        return "user"
     if source is None:
         return "system"
-    if source == "user":
-        return "user"
     if source.startswith(_AGENT_PREFIX) or is_caller_source(source):
         return "agent"
-    if source.startswith((_WATCHER_PREFIX, _SHELL_PREFIX, _SCHEDULE_PREFIX)):
+    if source.partition(":")[0] in _ID_SOURCE_LABELS:
         return "automation"
     return "system"
 
 
-_ID_SOURCE_LABELS = (
-    (_WATCHER_PREFIX, "Watcher"),
-    (_SHELL_PREFIX, "Shell session"),
-    (_SCHEDULE_PREFIX, "Schedule"),
-)
+def _peer_identity(sender: str, alias: int | None, label: str | None) -> str:
+    if sender.isdecimal():
+        identity = f"#{sender}"
+    else:
+        identity = str(UUID(sender)) if alias is None else f"#{alias} ({UUID(sender)})"
+    name = json.dumps(" ".join(label.splitlines()), ensure_ascii=False) + " " if label else ""
+    return name + identity
 
 
-def _timestamp(created_at: datetime | None, inputs: TimestampPolicy) -> tuple[str, str]:
-    """`(bare timestamp, header form with its leading space)`; both empty when timestamps are off.
-
-    The header form carries its own leading space so the off-state leaves no
-    stray space before the colon (gated by the supplied timestamp policy).
-    """
-    if not inputs.timestamps_enabled:
-        return "", ""
-    formatted = inputs.format(created_at) if created_at is not None else inputs.now_stamp()
-    return formatted, f" {formatted}"
+def _note_label(source: str, peer: InboundPeer) -> str:
+    namespace, _, value = source.partition(":")
+    if source == REPLY_SOURCE:
+        return "Reply from the human"
+    if namespace == "agent":
+        identity = _peer_identity(value, peer.alias, peer.label)
+        topic = "Peer message" if peer.schedule_id is None else f"Schedule #{peer.schedule_id} fire"
+        return f"{topic} from agent {identity}"
+    if is_caller_source(source):
+        return "Peer message from an unidentified agent"
+    if namespace in _ID_SOURCE_LABELS:
+        return f"{_ID_SOURCE_LABELS[namespace]} #{value}"
+    return f"Notice from MMH ({value.replace('_', ' ')})" if value else "Notice from MMH"
 
 
 def inbound_head(
-    source: str, *, inputs: TimestampPolicy, created_at: datetime | None = None
+    source: str,
+    *,
+    inputs: TimestampPolicy,
+    created_at: datetime | None = None,
+    peer: InboundPeer | None = None,
 ) -> str:
-    """The envelope header the agent reads before an inbound's content, naming the sender
-    and time as `source` and the timestamp setting dictate; empty when there is none.
-
-    When ``created_at`` is given (the inbound row's original creation time),
-    the timestamp uses that wall-clock so the agent sees a chronological timeline
-    even when several messages are claimed in one batch. When None (legacy
-    callers / system messages), the current time is used as before.
-    """
-    if _system_source(source):
-        return f"{SYSTEM_NOTE_LEAD}{inputs.prefix(created_at)}"
-    formatted, ts = _timestamp(created_at, inputs)
-    if is_caller_source(source):
-        caller = CallerIdentity.from_source(source)
-        instance = f" / {caller.instance}" if caller.instance is not None else ""
-        return f"External agent ({caller.subject}{instance}; asserted provenance){ts}:\n\n"
+    """Build the model-facing header. Its character length locates the body."""
+    validate_source(source)
+    stamp = inputs.prefix(created_at).rstrip()
     if source == "user":
-        # meiva:note
-        # Bare "[ts]" header for the human source:
-        # no label, no colon; with timestamps off there is no header at all.
-        return f"{formatted}\n\n" if formatted else ""
-    if source.startswith(_AGENT_PREFIX):
-        sender_id = source.removeprefix(_AGENT_PREFIX)
-        return f"Agent {sender_id}{ts}:\n\n"
-    for prefix, label in _ID_SOURCE_LABELS:
-        if source.startswith(prefix):
-            ident = source.removeprefix(prefix)
-            _check_positive_int_id(ident, source)
-            return f"{label} (id {ident}){ts}:\n\n"
-    raise ValueError(
-        f"Unrecognized inbound source: {source!r} — "
-        "must be 'system' / 'system:<subtype>' / 'agent:N' / 'external_agent:<subject>[:<instance>]' / "
-        "'user' / 'watcher:N' / 'shell:N' / 'schedule:N'"
-    )
+        return f"{stamp}\n\n" if stamp else ""
+    label = _note_label(source, peer or InboundPeer())
+    suffix = f" {stamp}" if stamp else ""
+    return f"{SYSTEM_NOTE_LEAD}{label}{suffix}:\n\n"
 
 
 def inbound_tail(source: str) -> str:
-    # meiva:note
-    # The close tag `inbound_head` opens for a system source; empty for every other source,
-    # whose header is one self-contained line.
-    # meiva:link agent/messages/docs/message-format.md
-    return SYSTEM_NOTE_TRAIL if _system_source(source) else ""
+    return "" if source == "user" else SYSTEM_NOTE_TRAIL
 
 
-# meiva:note
-# The inbound's content behind its `inbound_head` and inside its `inbound_tail`. The body
-# begins at `len(inbound_head(...))`, which callers record as `meiva_inbound_body_start`.
-# meiva:link agent/messages/docs/message-format.md
 def wrap_inbound(
-    content: str, source: str, *, inputs: TimestampPolicy, created_at: datetime | None = None
+    content: str,
+    source: str,
+    *,
+    inputs: TimestampPolicy,
+    created_at: datetime | None = None,
+    peer: InboundPeer | None = None,
 ) -> str:
-    return (
-        inbound_head(source, inputs=inputs, created_at=created_at) + content + inbound_tail(source)
+    head = inbound_head(
+        source,
+        inputs=inputs,
+        created_at=created_at,
+        peer=peer,
     )
+    return head + content + inbound_tail(source)
 
 
 def inbound_body(text: str, *, source: str, body_start: int) -> str:
-    # meiva:note
-    # An inbound's own text — what readers render: the slice from `body_start`, without the
-    # close tag a system source adds after it.
-    # meiva:link agent/messages/docs/message-format.md
-    return text[body_start:].removesuffix(inbound_tail(source))
+    """Read the original body by offset and remove the envelope's closing line."""
+    body = text[body_start:]
+    if body_start >= len(SYSTEM_NOTE_LEAD) and text.startswith(SYSTEM_NOTE_LEAD):
+        return body.removesuffix(inbound_tail(source))
+    return body

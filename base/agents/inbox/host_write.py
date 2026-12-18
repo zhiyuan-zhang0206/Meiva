@@ -58,6 +58,9 @@ class OriginPrincipal:
     def __post_init__(self) -> None:
         _ = _token("origin principal", self.value)
 
+    def is_host_schedule(self) -> bool:
+        return self.value.startswith(_HOST_SCHEDULE_PREFIX)
+
 
 @dataclass(frozen=True, slots=True)
 class OperationKey:
@@ -71,8 +74,11 @@ class OperationKey:
 EXTERNAL_MCP_PRINCIPAL = OriginPrincipal("external:mcp")
 
 
+_HOST_SCHEDULE_PREFIX = "machine-schedule:"
+
+
 def machine_schedule_principal(node: str) -> OriginPrincipal:
-    return OriginPrincipal(f"machine-schedule:{node}")
+    return OriginPrincipal(f"{_HOST_SCHEDULE_PREFIX}{node}")
 
 
 @dataclass(frozen=True, slots=True)

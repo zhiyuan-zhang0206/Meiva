@@ -268,7 +268,10 @@ def test_direct_parent_inherit_md_is_injected_and_personal_notes_stay_private(
         if timestamps_enabled
         else ""
     )
-    assert content.startswith(f"<system_note>\n{stamp}Memory your ancestors chose to share")
+    suffix = f" {stamp.strip()}" if stamp else ""
+    assert content.startswith(
+        f"<system_note>\nInherited memory from MMH{suffix}:\n\nMemory your ancestors chose to share"
+    )
     assert "verify facts that conflict with current evidence" in content
     assert (
         f"## ancestor #600311 (Parent) — {meiva_home()}/workspaces/600311/memory/INHERIT.md"

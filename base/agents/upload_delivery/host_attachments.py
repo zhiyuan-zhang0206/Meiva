@@ -2,7 +2,7 @@ import base64
 import hashlib
 import os
 import stat
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from sqlite3 import Blob, Connection
@@ -309,9 +309,8 @@ def inbound_attachments(payload_json: str | None) -> list[AttachmentInfo]:
     return _ATTACHMENTS.validate_json(_JSON_VALUE.dump_json(payload.get("attachments", [])))
 
 
-def with_attachment_note(content: str, payload_json: str | None) -> str:
-    files = inbound_attachments(payload_json)
+def attachment_notice(files: Sequence[AttachmentInfo]) -> str | None:
     if not files:
-        return content
+        return None
     listing = "\n".join(f"- {attachment_path(file)}" for file in files)
-    return f"Files attached to the user's message (relative to this workspace):\n{listing}\n\n{content}"
+    return f"Files attached to the user's message (relative to this workspace):\n{listing}"

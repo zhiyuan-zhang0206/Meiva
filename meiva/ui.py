@@ -24,7 +24,7 @@ def ask(questions: list[dict[str, object]], *, operation_key: str | None = None)
     explicitly apply before submitting. Any item that is invalid rejects the whole
     call. Returns one question id per item, in the order given.
     The user answers all of your open questions in one reply (each answered or
-    skipped), which arrives as one message with a "Re: question #<id>" block per
+    skipped). An MMH system note carries one "Re: question #<id>" block per
     question. Questions do not expire; close_question closes one you no longer
     need, and a question cannot be edited. The user is notified once per agent.
     Pass the same operation_key when retrying the same ask across calls. When

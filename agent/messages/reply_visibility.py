@@ -1,5 +1,5 @@
 # meiva:note
-# Inspect generated assistant text and build model-only visibility feedback.
+# Inspect generated assistant text and build the MMH reply-visibility correction.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
 
 

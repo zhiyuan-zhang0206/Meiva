@@ -190,7 +190,8 @@ async def test_renders_path_score_description_and_matched_passage(
         str(object_mapping(result.note.additional_kwargs)["meiva_created_at"])
     )
     stamp = _clock().format_timestamp(created) + " " if timestamps_enabled else ""
-    assert content.startswith(f"<system_note>\n{stamp}")
+    suffix = f" {stamp.strip()}" if stamp else ""
+    assert content.startswith(f"<system_note>\nMemory from MMH{suffix}:\n\n")
     if not timestamps_enabled:
         assert not content.startswith("<system_note>\n[")
     assert "- a.md (score 0.83): deploy runbook\n  > restart the gateway" in content

@@ -7,6 +7,7 @@ on it. The Native host claims rows from the agent's own SQLite store and hands t
 """
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import NamedTuple
@@ -61,13 +62,18 @@ EXTERNAL_ATTEMPT_EPOCH = "external_attempt_epoch"
 PASSIVE_INBOUND_KEY = "passive"
 
 
+@dataclass(frozen=True, slots=True)
+class InboundPeer:
+    alias: int | None = None
+    label: str | None = None
+    schedule_id: str | None = None
+
+
 # meiva:note
 # One inbound row handed to the claim node; the Native inbox reads it from the agent's SQLite store.
 #
-# `source` is the message channel ('system' / 'user' / 'agent:N' / 'watcher:N' / 'schedule:N' etc.); the
-# claim node uses it via `base/agents/messages/envelope.py:wrap_inbound` to add an envelope
-# prefix for kind='chat'; lifecycle kinds directly assemble the marker text
-# without going through wrap_inbound.
+# The claim node uses `source` to frame free human chat and MMH system notes. Lifecycle kinds
+# build their own system notes; pending question replies use the `reply` source.
 class ClaimedInbound(NamedTuple):
     id: int
     agent_id: int
@@ -80,6 +86,8 @@ class ClaimedInbound(NamedTuple):
     # meiva:note
     # Internal dispatch fact: the claimed restart command.
     durable_lifecycle: bool = False
+    peer: InboundPeer | None = None
+    attachment_notice: str | None = None
 
     # meiva:note
     # The eight `RETURNING` columns of a claim, matched by type rather than trusted: a row of

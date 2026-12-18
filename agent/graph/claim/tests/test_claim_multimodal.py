@@ -14,9 +14,11 @@ import base64
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import HumanMessage
 
 from agent.preparation.chat_inbound import build_chat_inbound
+from base.agents.history.timeline import build_timeline_items
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.kwargs import read_meiva_kwargs
 from base.agents.messages.timestamp_policy import TimestampPolicy
@@ -322,4 +324,53 @@ def test_claim_measures_and_forwards_image_dimensions_into_timeline_items(tmp_pa
     assert items[0].image_dimensions == [
         ImageDimensions(width=1280, height=720),
         ImageDimensions(width=640, height=480),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "heading"),
+    [
+        ("user", None),
+        ("reply", "Reply from the human"),
+        ("agent:39", "Peer message from an agent"),
+        ("external_agent:mcp", "Peer message from an unidentified agent"),
+        ("schedule:8", "Schedule fire from MMH schedule #8"),
+        ("watcher:3", "Watcher notice from MMH watcher #3"),
+        ("shell:7", "Shell notice from MMH shell session #7"),
+        ("system:restart", "Notice from MMH (restart)"),
+    ],
+)
+def test_mh_receives_both_formats_in_the_human_role(source: str, heading: str | None) -> None:
+    policy = TimestampPolicy(True, "UTC", False, _PICKED_UP_AT)
+    content = "Inbound body"
+    item = _inbound(content)._replace(source=source)
+    message = build_chat_inbound(
+        item, envelope_inputs=policy, expand_command=str, picked_up_at=_PICKED_UP_AT
+    )
+    assert message.type == "human"
+    stamp = "[2026-06-30 12:00:00]"
+    if heading is None:
+        assert message.content == f"{stamp}\n\n{content}"
+    else:
+        assert message.content == f"<system_note>\n{heading} {stamp}:\n\n{content}\n</system_note>"
+
+
+def test_mmh_renders_the_original_peer_reply_and_chat_bodies_with_their_senders() -> None:
+    policy = TimestampPolicy(True, "UTC", False, _PICKED_UP_AT)
+    rows = (
+        _inbound("Peer work")._replace(id=1, source="agent:39"),
+        _inbound('Re: question #2 "Ship it?"\n\nYes')._replace(id=2, source="reply"),
+        _inbound("Free chat")._replace(id=3),
+    )
+    messages = [
+        build_chat_inbound(
+            item, envelope_inputs=policy, expand_command=str, picked_up_at=_PICKED_UP_AT
+        )
+        for item in rows
+    ]
+    timeline, _ = build_timeline_items(messages, inputs=policy)
+    assert [(item.source, item.payload) for item in timeline] == [
+        ("agent:39", "Peer work"),
+        ("user", 'Re: question #2 "Ship it?"\n\nYes'),
+        ("user", "Free chat"),
     ]

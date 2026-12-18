@@ -163,7 +163,8 @@ def _process_context_file(
         {
             "messages": [
                 system_note_message(
-                    content=f"Project {ctx_file.name} from {ctx_file_str}:\n\n{note_body}",
+                    content=note_body,
+                    heading=f"Project {ctx_file.name} from {ctx_file_str}",
                     tag=NoteTag.CONTEXT,
                     picked_up_at=now,
                     created_at=now,

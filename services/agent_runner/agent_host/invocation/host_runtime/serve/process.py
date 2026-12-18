@@ -118,6 +118,7 @@ def _host_turns(
         raise RuntimeError("An active agent is missing its configured runtime")
 
     async def execute(request: HostTurnInput) -> HostTurnResult:
+        request = replace(request, sender_lookup=harness.sender_lookup)
         graph = native.get(request.inbound.receipt.agent)
         if graph is None:
             if watch is None:
@@ -507,7 +508,7 @@ async def _run_live_services(
         await asyncio.to_thread(mcp_bridge.seed_sync_state)
         _bind_external_inbox(delivery, mcp_bridge)
         sdk.register_external_bridge(mcp_bridge)
-        sender_lookup = timeline_sender_lookup(
+        sender_lookup = harness.sender_lookup = timeline_sender_lookup(
             mcp_bridge.labels,
             usage.births,
             provisioned.aliases,

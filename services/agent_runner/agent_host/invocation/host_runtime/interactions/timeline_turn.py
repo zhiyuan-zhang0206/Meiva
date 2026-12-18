@@ -35,6 +35,8 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
+    SenderLookup,
+    inbound_content,
 )
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import (
     CliTurn,
@@ -46,7 +48,6 @@ from .operator_contracts import JSONAnswer, OperatorReconcileTurn, operator_json
 
 _log = logging.getLogger(__name__)
 _LIVE_PAGE_ENTRY_BYTES = 512 << 10
-SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
 
 
 class AgentNumberReader(Protocol):
@@ -281,7 +282,7 @@ async def render_timeline_entry(
             if item.foreground_inbox_id is not None
             else {}
         ),
-        "input": fact.content,
+        "input": inbound_content(fact),
         "kind": fact.kind,
         "input_source": input_source,
         "input_origin": origin,
@@ -482,7 +483,7 @@ def input_origin(principal: OriginPrincipal) -> str:
         return "external_agent:mcp"
     if principal.value.startswith("external:"):
         return f"agent:{principal.value.removeprefix('external:')}"
-    if principal.value.startswith("machine-schedule:"):
+    if principal.is_host_schedule():
         return "schedule"
     return "system"
 

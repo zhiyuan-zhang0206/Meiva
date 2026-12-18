@@ -1,22 +1,35 @@
 from __future__ import annotations
 
+import json
 from asyncio import Event
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from hashlib import sha256
 from operator import not_
 from pathlib import Path
+from sqlite3 import Connection
+from sqlite3 import Error as SQLiteError
 from typing import Annotated, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.agents.history.runtime_locators import RecordHarness
 from base.agents.inbox.host_write import DeliveryReceipt
-from base.agents.inbox.sqlite_store import HostInboundFact
+from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
+from base.agents.messages.envelope import REPLY_SOURCE, validate_source
+from base.agents.messages.inbound import InboundPeer
 from base.api_contracts.runtime_event import MAX_SEQ
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import ClusterTrust
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from base.lm.system_note import unwrap_system_note
+from base.log import logger
+
+type SenderLookup = Callable[[UUID], tuple[str | None, int | None]]
 
 _Reference = Annotated[str, Field(min_length=1, max_length=16384, pattern=r"\S")]
 type HostProviderStatus = Literal["refused", "permission_denied", "limit_reached"]
@@ -115,6 +128,79 @@ class HostTurnInput:
     inbound: HostInboundFact
     previous: HostTurnResult | None
     steering: HostChatSteering | None = None
+    sender_lookup: SenderLookup | None = None
+
+
+def _operator_source(payload_json: str | None) -> str:
+    if payload_json is None:
+        return "user"
+    payload = object_of(json.loads, payload_json)
+    if is_object_dict(payload) and "source" in payload:
+        if payload["source"] != REPLY_SOURCE:
+            raise ValueError("Invalid operator reply source")
+        return REPLY_SOURCE
+    return "user"
+
+
+def _source(fact: HostInboundFact) -> str:
+    principal = fact.receipt.principal.value
+    if principal.startswith("operator:"):
+        return _operator_source(fact.payload_json)
+    key = fact.receipt.operation_key.value
+    if principal == "system" and key.startswith("shell-bg-complete:"):
+        return f"shell:{key.removeprefix('shell-bg-complete:')}"
+    if principal == "external:mcp":
+        return "external_agent:mcp"
+    if principal.startswith("external:"):
+        return f"agent:{principal.removeprefix('external:')}"
+    if fact.receipt.principal.is_host_schedule():
+        schedule_id = _schedule_id(fact, owner="node")
+        return f"schedule:{schedule_id}" if schedule_id is not None else "system:schedule"
+    return principal
+
+
+def inbound_source(fact: HostInboundFact) -> str:
+    source = _source(fact)
+    validate_source(source)
+    return source
+
+
+def _schedule_id(fact: HostInboundFact, *, owner: str) -> str | None:
+    # The schedule engine's operation key binds the fire to the principal's scope.
+    match fact.receipt.operation_key.value.split(":", 3):
+        case ["schedule", scope, ident, _] if (
+            scope == owner and ident.isascii() and ident.isdecimal()
+        ):
+            return ident
+        case _:
+            return None
+
+
+def inbound_peer(source: str, turn: HostTurnInput) -> InboundPeer | None:
+    if not source.startswith("agent:"):
+        return None
+    ident = source.removeprefix("agent:")
+    label, alias = None, None
+    if turn.sender_lookup is not None and not ident.isdecimal():
+        try:
+            label, alias = turn.sender_lookup(UUID(ident))
+        except (OSError, SQLiteError) as error:
+            logger.warning("MMH peer display facts unavailable: {}", type(error).__name__)
+    return InboundPeer(alias, label, _schedule_id(turn.inbound, owner=ident))
+
+
+def inbound_content(fact: HostInboundFact) -> str:
+    # Host stop notes already carry the outer tags in their authoritative inbox content.
+    return (
+        unwrap_system_note(fact.content)
+        if fact.receipt.principal.value == "system"
+        else fact.content
+    )
+
+
+def inbound_received_at(conn: Connection, inbox_id: int) -> datetime | None:
+    stamp = read_inbound_received_times(conn, (inbox_id,)).get(inbox_id)
+    return None if stamp is None else datetime.fromisoformat(stamp)
 
 
 @dataclass(frozen=True, slots=True)

@@ -14,9 +14,12 @@ def test_each_envelope_follows_its_own_policy() -> None:
     stamped = TimestampPolicy.from_clock(_CLOCK, timestamps_enabled=True)
     bare = TimestampPolicy.from_clock(_CLOCK, timestamps_enabled=False)
     assert wrap_inbound("body", "agent:7", inputs=stamped) == (
-        "Agent 7 [2026-10-04 12:00:00]:\n\nbody"
+        "<system_note>\nPeer message from agent #7 [2026-10-04 12:00:00]:\n\nbody\n</system_note>"
     )
-    assert wrap_inbound("body", "agent:7", inputs=bare) == "Agent 7:\n\nbody"
+    assert (
+        wrap_inbound("body", "agent:7", inputs=bare)
+        == "<system_note>\nPeer message from agent #7:\n\nbody\n</system_note>"
+    )
     assert inbound_head("user", inputs=bare) == ""
     assert inbound_head("user", inputs=stamped, created_at=_INSTANT) == "[2026-10-04 12:00:00]\n\n"
 
@@ -24,8 +27,11 @@ def test_each_envelope_follows_its_own_policy() -> None:
 @pytest.mark.parametrize("enabled", [False, True])
 def test_system_header_obeys_the_timestamp_setting(enabled: bool) -> None:
     inputs = TimestampPolicy.from_clock(_CLOCK, timestamps_enabled=enabled)
-    prefix = "[2026-10-04 12:00:00] " if enabled else ""
-    assert inbound_head("system:restart", inputs=inputs) == f"<system_note>\n{prefix}"
+    stamp = " [2026-10-04 12:00:00]" if enabled else ""
+    assert (
+        inbound_head("system:restart", inputs=inputs)
+        == f"<system_note>\nNotice from MMH (restart){stamp}:\n\n"
+    )
 
 
 def test_external_agent_header_names_the_sender_and_follows_the_timestamp_policy() -> None:
@@ -35,14 +41,14 @@ def test_external_agent_header_names_the_sender_and_follows_the_timestamp_policy
     bare = TimestampPolicy.from_clock(clock, timestamps_enabled=False)
     source = "external_agent:codex:run-42"
     assert inbound_head(source, inputs=stamped, created_at=instant) == (
-        "External agent (codex / run-42; asserted provenance) [2026-10-04 12:00:00]:\n\n"
+        "<system_note>\nPeer message from an unidentified agent [2026-10-04 12:00:00]:\n\n"
     )
     assert (
         inbound_head(source, inputs=bare)
-        == "External agent (codex / run-42; asserted provenance):\n\n"
+        == "<system_note>\nPeer message from an unidentified agent:\n\n"
     )
     assert inbound_head("external_agent:claude_code", inputs=bare) == (
-        "External agent (claude_code; asserted provenance):\n\n"
+        "<system_note>\nPeer message from an unidentified agent:\n\n"
     )
 
 

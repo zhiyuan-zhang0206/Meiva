@@ -30,7 +30,7 @@ from base.agents.inbox.sqlite_store import read_inbound_fact
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.quote import host_chat_quote, quoted_context
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.agents.upload_delivery.host_attachments import inbound_attachments, with_attachment_note
+from base.agents.upload_delivery.host_attachments import attachment_notice, inbound_attachments
 from base.host.boundary.untyped import object_mapping
 from base.native_process.runtime_incarnation import (
     NATIVE_CHECKPOINT_METADATA,
@@ -54,6 +54,10 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
+    inbound_content,
+    inbound_peer,
+    inbound_received_at,
+    inbound_source,
 )
 
 
@@ -97,8 +101,9 @@ class HostNativeTurn:
     def __post_init__(self) -> None:
         self._require_admission()
         payload = self.request.inbound.payload_json
+        source = inbound_source(self.request.inbound)
         if self.request.inbound.kind != "chat" or (
-            payload is not None and not inbound_attachments(payload)
+            payload is not None and source == "user" and not inbound_attachments(payload)
         ):
             raise ValueError("Native host checkpoint binding requires a Chat input")
         previous = self.request.previous
@@ -162,27 +167,24 @@ class HostNativeTurn:
             raise RuntimeOwnershipLostError(str(exc)) from exc
 
     def _inbound(self) -> ClaimedInbound:
+        fact = self.request.inbound
         with self._read() as conn:
             self._require_claim(conn)
-        fact = self.request.inbound
-        principal = fact.receipt.principal.value
-        source = (
-            "user"
-            if principal == f"operator:{self.executor.writes.node.membership.cluster_id}"
-            else principal
-        )
-        if source != "user" and not source.startswith("agent:"):
-            raise ValueError("Native host chat has an unsupported principal")
+            created_at = inbound_received_at(conn, fact.receipt.inbox_id)
+        source = inbound_source(fact)
         return ClaimedInbound(
             fact.receipt.inbox_id,
             self.incarnation.agent_id,
             quoted_context(
-                with_attachment_note(fact.content, fact.payload_json),
+                inbound_content(fact),
                 host_chat_quote(fact.payload_json),
             ),
             fact.kind,
             source,
+            created_at=created_at,
             claimed_at=self.attempt.claimed_at,
+            peer=inbound_peer(source, self.request),
+            attachment_notice=attachment_notice(inbound_attachments(fact.payload_json)),
         )
 
     def _require_claim(self, conn: Connection) -> None:

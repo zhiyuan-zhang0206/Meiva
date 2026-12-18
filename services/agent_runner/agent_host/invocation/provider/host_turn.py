@@ -29,6 +29,7 @@ from base.lm.harness.codex import CodexCodeAct, CodexConfig, CodexWorkspacePolic
 from base.lm.harness.codex.session import CodexSession
 from base.lm.harness.session import BackgroundItem
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
+from base.lm.system_note import wrap_system_note
 from base.log import logger
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 
@@ -195,7 +196,8 @@ def _agy_sdk_input(
     instructions = provider_instructions(tools, display_to_user=display_to_user)
     if instructions is None:
         return entry
-    return entry.with_lead_text(lambda text: f"{instructions}\n\n{text}")
+    note = wrap_system_note(f"SDK guidance from MMH:\n\n{instructions}")
+    return entry.with_lead_text(lambda text: f"{note}\n\n{text}")
 
 
 def open_host_claude_session(
