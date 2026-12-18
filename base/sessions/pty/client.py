@@ -32,7 +32,7 @@ from base.host.boundary.fields import (
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.sessions.pty import protocol
 from base.sessions.pty.closure import Outcome
-from base.sessions.pty.paths import CAPTURE_MAX_LINES
+from base.sessions.pty.paths import CAPTURE_MAX_LINES, check_service_socket
 from base.sessions.record import SessionRecord
 
 # Long enough to cover the service's longest single-session op (a graceful kill
@@ -126,6 +126,7 @@ def connect_attempts(wait_s: float) -> int:
 
 
 def _dial(path: str) -> socket.socket:
+    check_service_socket(Path(path))
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
         conn.connect(path)

@@ -28,7 +28,13 @@ from base.native_process.os_platform import LockTimeoutError, file_lock
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import meiva_home, run_dir
 from base.paths.private_dir import ensure_private_dir
-from base.sessions.pty.paths import fallback_dir, ledger_path, lock_path, service_socket_path
+from base.sessions.pty.paths import (
+    ledger_path,
+    lock_path,
+    prepare_service_socket,
+    service_socket_path,
+)
+from base.sessions.pty.socket_dir import UnsafeSocketPathError
 from services.agent_runner.pty_sessions import ledger, shutdown_budget
 from services.agent_runner.pty_sessions.service import PtyService
 
@@ -43,16 +49,6 @@ def _raise_nofile_limit() -> None:
     if soft < wanted:
         with contextlib.suppress(ValueError, OSError):
             resource.setrlimit(resource.RLIMIT_NOFILE, (wanted, hard))
-
-
-def _own_fallback_dir(directory: Path) -> bool:
-    """Create the owner-only directory a too-long socket path lives in; False when it is not ours."""
-    directory.mkdir(mode=0o700, exist_ok=True)
-    info = directory.stat()
-    if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        logger.error("{directory} is not an owner-only directory of this user", directory=directory)
-        return False
-    return True
 
 
 def parse_args(argv: Sequence[str] | None = None) -> Path | None:
@@ -117,7 +113,10 @@ def _run(run: Path, home: Path) -> int:
         timers=SYSTEM_TIMERS,
     )
     path = service_socket_path(run)
-    if path.parent == fallback_dir() and not _own_fallback_dir(path.parent):
+    try:
+        prepare_service_socket(path)
+    except UnsafeSocketPathError as exc:
+        logger.error("{error}", error=exc)
         return 1
     asyncio.run(
         service.serve(
