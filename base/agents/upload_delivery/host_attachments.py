@@ -33,6 +33,8 @@ type AttachmentId = UUID4
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type AttachmentIds = Annotated[tuple[AttachmentId, ...], Field(max_length=16)]
 
+# `generation` is the retired placement generation: every row holds 0 and no read names it. It is
+# in a unique key, so dropping it needs a table rebuild, which the contract release does.
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS host_chat_attachments (
     generation INTEGER NOT NULL CHECK (generation >= 0),
@@ -93,7 +95,7 @@ type _FileRow = tuple[int, str, str, int, int, int]
 _ROW: TypeAdapter[_FileRow | None] = TypeAdapter(_FileRow | None)
 
 
-def _stored(conn: Connection, generation: int, key: UUID) -> _FileRow | None:
+def _stored(conn: Connection, key: UUID) -> _FileRow | None:
     table = object_of(
         conn.execute(
             "SELECT 1 FROM sqlite_schema WHERE name = 'host_chat_attachments' AND type = 'table'"
@@ -104,15 +106,15 @@ def _stored(conn: Connection, generation: int, key: UUID) -> _FileRow | None:
     return _ROW.validate_python(
         conn.execute(
             "SELECT rowid, name, sha256, size, received, claimed "
-            "FROM host_chat_attachments WHERE generation = ? AND id = ?",
-            (generation, str(key)),
+            "FROM host_chat_attachments WHERE id = ?",
+            (str(key),),
         ).fetchone(),
         strict=True,
     )
 
 
-def _reserve(conn: Connection, generation: int, part: AttachmentPart, name: str) -> _FileRow:
-    row = _stored(conn, generation, part.id)
+def _reserve(conn: Connection, part: AttachmentPart, name: str) -> _FileRow:
+    row = _stored(conn, part.id)
     if row is not None:
         if row[1:4] != (name, part.sha256, part.size):
             raise AttachmentConflictError("Attachment ID names different bytes")
@@ -131,10 +133,10 @@ def _reserve(conn: Connection, generation: int, part: AttachmentPart, name: str)
             raise ValueError("Workspace upload quota exceeded")
     _ = conn.execute(
         "INSERT INTO host_chat_attachments (generation, id, name, sha256, size, received, data) "
-        "VALUES (?, ?, ?, ?, ?, 0, zeroblob(?))",
-        (generation, str(part.id), name, part.sha256, part.size, part.size),
+        "VALUES (0, ?, ?, ?, ?, 0, zeroblob(?))",
+        (str(part.id), name, part.sha256, part.size, part.size),
     )
-    row = _stored(conn, generation, part.id)
+    row = _stored(conn, part.id)
     if row is None:
         raise RuntimeError("Attachment storage reservation did not persist")
     return row
@@ -148,7 +150,7 @@ def _digest(blob: Blob) -> str:
     return digest.hexdigest()
 
 
-def stage_attachment(conn: Connection, generation: int, part: AttachmentPart) -> int:
+def stage_attachment(conn: Connection, part: AttachmentPart) -> int:
     if not part.name.isprintable():
         raise ValueError("Invalid attachment name")
     name = clean_filename(part.name)
@@ -158,7 +160,7 @@ def stage_attachment(conn: Connection, generation: int, part: AttachmentPart) ->
         raise ValueError("Invalid attachment window")
     _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
-    rowid, _, digest, size, reached, _ = _reserve(conn, generation, part, name)
+    rowid, _, digest, size, reached, _ = _reserve(conn, part, name)
     with conn.blobopen("host_chat_attachments", "data", rowid) as blob:
         blob.seek(part.offset)
         if part.offset < reached:
@@ -174,17 +176,15 @@ def stage_attachment(conn: Connection, generation: int, part: AttachmentPart) ->
     return end
 
 
-def _ready(conn: Connection, generation: int, file_id: UUID) -> _FileRow:
-    row = _stored(conn, generation, file_id)
+def _ready(conn: Connection, file_id: UUID) -> _FileRow:
+    row = _stored(conn, file_id)
     if row is None or row[3] != row[4]:
         raise LookupError("Attachment is unavailable")
     return row
 
 
-def read_attachment(
-    conn: Connection, generation: int, request: AttachmentRequest
-) -> AttachmentWindow:
-    rowid, name, _, size, _, _ = _ready(conn, generation, request.id)
+def read_attachment(conn: Connection, request: AttachmentRequest) -> AttachmentWindow:
+    rowid, name, _, size, _, _ = _ready(conn, request.id)
     if request.offset > size:
         raise ValueError("Attachment window exceeds the file size")
     with conn.blobopen("host_chat_attachments", "data", rowid, readonly=True) as blob:
@@ -201,8 +201,8 @@ def read_attachment(
     )
 
 
-def discard_attachment(conn: Connection, generation: int, file_id: UUID) -> None:
-    row = _stored(conn, generation, file_id)
+def discard_attachment(conn: Connection, file_id: UUID) -> None:
+    row = _stored(conn, file_id)
     if row is None or row[5]:
         return
     _ = conn.execute("DELETE FROM host_chat_attachments WHERE rowid = ? AND claimed = 0", (row[0],))
@@ -214,10 +214,8 @@ def _info(file_id: UUID, row: _FileRow) -> AttachmentInfo:
     )
 
 
-def chat_attachment_info(
-    conn: Connection, generation: int, ids: AttachmentIds
-) -> list[AttachmentInfo]:
-    return [_info(file_id, _ready(conn, generation, file_id)) for file_id in ids]
+def chat_attachment_info(conn: Connection, ids: AttachmentIds) -> list[AttachmentInfo]:
+    return [_info(file_id, _ready(conn, file_id)) for file_id in ids]
 
 
 @contextmanager
@@ -275,8 +273,8 @@ def _copy_to_workspace(directory: int, row: _FileRow, blob: Blob) -> None:
     os.fsync(directory)
 
 
-def read_claimed_attachment(conn: Connection, generation: int, info: AttachmentInfo) -> bytes:
-    row = _ready(conn, generation, info.id)
+def read_claimed_attachment(conn: Connection, info: AttachmentInfo) -> bytes:
+    row = _ready(conn, info.id)
     if not row[5] or _info(info.id, row) != info:
         raise AttachmentConflictError("The attachment no longer matches the accepted input")
     with conn.blobopen("host_chat_attachments", "data", row[0], readonly=True) as blob:
@@ -290,10 +288,8 @@ def attachment_path(file: AttachmentInfo) -> str:
     return f"uploads/{file.id}/{file.name}"
 
 
-def commit_chat_attachments(
-    conn: Connection, generation: int, workspace: Path, ids: AttachmentIds
-) -> None:
-    files = [(file_id, _ready(conn, generation, file_id)) for file_id in ids]
+def commit_chat_attachments(conn: Connection, workspace: Path, ids: AttachmentIds) -> None:
+    files = [(file_id, _ready(conn, file_id)) for file_id in ids]
     with open_workspace_directory(workspace) as root, _child_directory(root, "uploads") as uploads:
         for file_id, row in files:
             with (

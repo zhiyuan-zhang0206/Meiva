@@ -94,7 +94,6 @@ def _host(home: Path, waker: _WakeRecorder) -> HostLocalWrites:
     _ = writes.accept(
         InboundRequest(
             AGENT,
-            0,
             OriginPrincipal("operator:fixture"),
             OperationKey("node-send-v2:65ef71b0-7228-41d7-a217-03231bdb2f94"),
             "chat",
@@ -233,7 +232,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
         writes,
         {AGENT: Harness.MEIVA},
         None,
-        lambda _agent, _gen: (),
+        lambda _agent: (),
         {},
         {
             AGENT: WorkerIdentity(

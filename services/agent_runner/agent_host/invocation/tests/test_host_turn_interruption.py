@@ -128,7 +128,7 @@ def _host(path: Path) -> HostLocalWrites:
 
 def _inbound(text: str) -> InboundRequest:
     return InboundRequest(
-        AGENT, 0, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
+        AGENT, OriginPrincipal(f"agent:{OTHER_AGENT}"), OperationKey(text), "chat", text
     )
 
 
@@ -294,7 +294,7 @@ async def _seed(
     async def execute(turn: HostTurnInput) -> HostTurnResult:
         if turn.inbound.receipt == first:
             with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-                acquire_provider_writer(conn, writer=writer, generation=0)
+                acquire_provider_writer(conn, writer=writer)
             return _CONFIRMED
         assert turn.inbound.receipt == second
         assert turn.previous == _CONFIRMED
@@ -306,7 +306,6 @@ async def _seed(
     assert pending and pending.failure_reason is HostTurnFailure.EXECUTION_UNCERTAIN
     request = AgyTurnInterruption(
         agent=AGENT,
-        generation=0,
         writer=writer,
         writer_inbox_id=first.inbox_id,
         session_id=_SESSION,
@@ -408,7 +407,7 @@ async def test_automatic_interruption_preserves_legacy_work_and_timing(
         assert turn.previous == _CONFIRMED
         if receipt == interrupted:
             with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-                assert write_work_step(conn, 0, interrupted.inbox_id, step, now=_now())
+                assert write_work_step(conn, interrupted.inbox_id, step, now=_now())
             raise HostAgyStopWithoutProjectionError("missing projection")
         return _CONFIRMED.model_copy(update={"reply_ref": None, "provider_turn_id": "agy:999"})
 
@@ -459,7 +458,6 @@ def _assert_reopened_journal(writes: HostLocalWrites) -> None:
 @pytest.mark.parametrize(
     ("update", "error"),
     [
-        ({"generation": 1}, "writable Host generation"),
         ({"writer": OTHER_AGENT}, "writer and confirmed session"),
         ({"writer_inbox_id": 2}, "writer and confirmed session"),
         ({"session_id": "different-session"}, "writer and confirmed session"),
@@ -487,7 +485,7 @@ async def test_interruption_rejects_wrong_scope(
 
 def _assert_original(writes: HostLocalWrites, request: AgyTurnInterruption) -> None:
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
-        assert holds_provider_writer(conn, writer=request.writer, generation=0)
+        assert holds_provider_writer(conn, writer=request.writer)
         assert object_of(
             conn.execute(
                 """
@@ -509,13 +507,13 @@ async def test_writer_isolation_and_the_exact_writer_are_required(tmp_path: Path
         _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=lambda _: "00" * 32)
     _assert_original(writes, request)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        release_provider_writer(conn, writer=request.writer, generation=0)
-        acquire_provider_writer(conn, writer=OTHER_AGENT, generation=0)
+        release_provider_writer(conn, writer=request.writer)
+        acquire_provider_writer(conn, writer=OTHER_AGENT)
     with pytest.raises(ValueError, match="exact reserved writer"):
         _ = interrupt_unknown_agy_turn(writes, request, verify_isolation=_verify_isolation)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-        release_provider_writer(conn, writer=OTHER_AGENT, generation=0)
-        acquire_provider_writer(conn, writer=request.writer, generation=0)
+        release_provider_writer(conn, writer=OTHER_AGENT)
+        acquire_provider_writer(conn, writer=request.writer)
     _assert_original(writes, request)
 
 
@@ -658,7 +656,7 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
 
     async def crash_first(turn: HostTurnInput) -> HostTurnResult:
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            acquire_provider_writer(conn, writer=writer, generation=0)
+            acquire_provider_writer(conn, writer=writer)
         raise RuntimeError("daemon crashed before first turn completed")
 
     turns = HostTurnExecutor(writes, crash_first, _now, isolate_writer=_writer_survives)
@@ -666,13 +664,12 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
     assert pending is not None and pending.status is HostTurnStatus.RECONCILIATION_REQUIRED
     if retired_on_restart:
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            release_provider_writer(conn, writer=writer, generation=0)
+            release_provider_writer(conn, writer=writer)
 
     interruption, session_id = prepare_agy_interruption(
         writes,
         AGENT,
         first.inbox_id,
-        generation=0,
         operator=f"operator:{CLUSTER}",
         decided_at=_now(),
         session_id=None,
@@ -685,7 +682,6 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
         interruption,
         verify_isolation=lambda item: agy_isolation_digest(
             item.agent,
-            item.generation,
             item.writer,
             item.writer_inbox_id,
             item.inbox_id,
@@ -709,7 +705,6 @@ async def test_interrupt_unknown_agy_turn_supports_first_turn_crash_without_prev
         interruption,
         verify_isolation=lambda item: agy_isolation_digest(
             item.agent,
-            item.generation,
             item.writer,
             item.writer_inbox_id,
             item.inbox_id,

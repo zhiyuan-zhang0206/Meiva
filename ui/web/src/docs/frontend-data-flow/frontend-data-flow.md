@@ -16,7 +16,7 @@ answered. Retryable roster errors back off from 1s to 30s.
 
 `useLiveStream` (`app/live-conversation/use-live-stream.ts`) holds one
 `text/event-stream` request per selected conversation
-(`/api/agents/{agent}/stream?generation=…`, parsed by `live-stream.ts`).
+(`/api/agents/{agent}/stream`, parsed by `live-stream.ts`).
 Frames are `reset`, `timeline_head`, `steps_updated` and `runtime_draft`:
 
 - `timeline_head` and `reset` refresh the timeline head (refreshes are

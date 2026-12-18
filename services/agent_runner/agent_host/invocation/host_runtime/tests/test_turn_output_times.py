@@ -49,9 +49,7 @@ async def test_work_steps_and_the_reply_set_first_and_last_output(tmp_path: Path
             (9, step.model_copy(update={"payload": "ls -la"})),
         ):
             with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-                _ = write_work_step(
-                    conn, turn.generation, inbox_id, item, now=_CLAIM + timedelta(seconds=offset)
-                )
+                _ = write_work_step(conn, inbox_id, item, now=_CLAIM + timedelta(seconds=offset))
         clock.value = _CLAIM + timedelta(seconds=12)
         return fixed_reply("done")
 

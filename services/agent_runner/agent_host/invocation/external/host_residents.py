@@ -55,11 +55,9 @@ from .resident_policy import ResidentPolicy, ResidentState, evictions
 # meiva:link base/lm/harness/docs/background-work.md
 
 type Resident = HostClaudeResident | HostCodexResident
-# Told of each turn of a CLI's own once it is on the timeline: the agent, its placement generation,
-# the turn's result and the inbox id it follows (usage, the live timeline head).
-# Told of each turn a CLI ran by itself once it is on the timeline: the agent, its generation, the
-# inbox id the turn follows and the model calls recorded with it.
-type CliTurnObserver = Callable[[UUID, int, int, tuple[HostUsageRow, ...]], None]
+# Told of each turn a CLI ran by itself once it is on the timeline: the agent, the inbox id the
+# turn follows and the model calls recorded with it.
+type CliTurnObserver = Callable[[UUID, int, tuple[HostUsageRow, ...]], None]
 # What a resident answers when it died before the input reached it: the turn retries once.
 _UNAVAILABLE = frozenset({RESIDENT_UNAVAILABLE, CODEX_RESIDENT_UNAVAILABLE})
 # How often the sweep records the memory of each resident CLI's process tree.
@@ -151,7 +149,6 @@ class HostResidents:
     async def run(
         self,
         agent: UUID,
-        generation: int,
         config: HostHarnessConfig,
         input: HarnessInput,
         resume: str | None,
@@ -167,7 +164,7 @@ class HostResidents:
         self._turning.add(agent)
         try:
             for _attempt in range(2):
-                opened = await self._resident(agent, generation, config, input, resume, draft)
+                opened = await self._resident(agent, config, input, resume, draft)
                 if isinstance(opened, HostHarnessOutcome):
                     return opened
                 if self._record_writer is not None:
@@ -238,7 +235,6 @@ class HostResidents:
     async def _resident(
         self,
         agent: UUID,
-        generation: int,
         config: HostHarnessConfig,
         input: HarnessInput,
         resume: str | None,
@@ -249,16 +245,12 @@ class HostResidents:
         identity = _identity(config, live_reply=draft is not None)
         current = self._live.get(agent)
         if current is not None:
-            if current.usable and (current.generation, current.session_id, current.identity) == (
-                generation,
-                resume,
-                identity,
-            ):
+            if current.usable and (current.session_id, current.identity) == (resume, identity):
                 return current
             await self.retire(agent)
         if self._tasks is None:
             raise RuntimeError("The resident task group is not running")
-        resident = self._new(agent, generation, config, input, resume, identity, draft)
+        resident = self._new(agent, config, input, resume, identity, draft)
         if isinstance(resident, HostHarnessOutcome):
             return resident
         failure = await resident.open(self._tasks)
@@ -279,7 +271,6 @@ class HostResidents:
     def _new(
         self,
         agent: UUID,
-        generation: int,
         config: HostHarnessConfig,
         input: HarnessInput,
         resume: str | None,
@@ -292,7 +283,6 @@ class HostResidents:
             return HostCodexResident(
                 self._open_codex(config, self._clock, live_reply=live_reply),
                 session_id=resume,
-                generation=generation,
                 identity=identity,
                 provider_home=config.provider_home,
                 ended=ended,
@@ -304,15 +294,14 @@ class HostResidents:
             self._clock,
             input.key,
             resume,
-            generation=generation,
             identity=identity,
             live_reply=live_reply,
-            report=partial(self._report, agent, generation, config),
+            report=partial(self._report, agent, config),
             ended=ended,
         )
 
     async def _report(
-        self, agent: UUID, generation: int, config: HostHarnessConfig, record: ClaudeHostRecord
+        self, agent: UUID, config: HostHarnessConfig, record: ClaudeHostRecord
     ) -> None:
         self._used[agent] = self._monotonic()
         try:
@@ -327,7 +316,7 @@ class HostResidents:
         if after is None or self.on_cli_turn is None:
             return
         try:
-            await asyncio.to_thread(self.on_cli_turn, agent, generation, after, usage)
+            await asyncio.to_thread(self.on_cli_turn, agent, after, usage)
         except Exception:
             logger.opt(exception=True).warning("A CLI turn observer failed")
 
@@ -389,16 +378,14 @@ class HostResidents:
         if lost:
             digest = sha256("\n".join(lost).encode()).hexdigest()[:16]
             key = f"{resident.kind}-stopped:{resident.session_id}:{digest}"
-            await self._note_stop(agent, resident.generation, key, lost)
+            await self._note_stop(agent, key, lost)
 
-    async def _note_stop(
-        self, agent: UUID, generation: int, key: str, lost: tuple[str, ...]
-    ) -> None:
+    async def _note_stop(self, agent: UUID, key: str, lost: tuple[str, ...]) -> None:
         def stage() -> None:
             with self._writes.local_turn_transaction(agent, write=True) as (conn, state):
-                if not state.writable or state.placement.generation != generation:
+                if not state.writable:
                     raise NotCurrentHostError("A stop note needs the current host")
-                stage_stop_note(conn, agent, generation, interrupted=None, lost=lost, key=key)
+                stage_stop_note(conn, agent, interrupted=None, lost=lost, key=key)
             self._writes.waker.wake(agent)
 
         try:
@@ -421,7 +408,7 @@ class HostResidents:
             return
         try:
             with self._writes.local_turn_transaction(agent, write=False) as (_, state):
-                current = state.writable and state.placement.generation == resident.generation
+                current = state.writable
         except (NotCurrentHostError, OSError, SQLiteError):
             current = False
         if not current:
@@ -461,9 +448,9 @@ class HostResidents:
                     rss >> 20,
                 )
 
-    def schedule_work(self, agent: UUID, generation: int) -> tuple[BackgroundItem, ...]:
+    def schedule_work(self, agent: UUID) -> tuple[BackgroundItem, ...]:
         resident = self._live.get(agent)
-        if resident is None or resident.generation != generation:
+        if resident is None:
             return ()
         return resident.schedule_work()
 

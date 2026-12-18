@@ -8,7 +8,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
 
-_RUNNING = HostTurnRecord(7, "a" * 64, "b" * 64, 0, HostTurnStatus.RUNNING)
+_RUNNING = HostTurnRecord(7, "a" * 64, "b" * 64, HostTurnStatus.RUNNING)
 
 
 async def _execution(
@@ -27,7 +27,7 @@ async def _execution(
 
     task = asyncio.create_task(turn())
     hook = None if interrupt is None else take
-    return TurnExecution(7, 0, task, cooperative_cancel=False, interrupt=hook), release
+    return TurnExecution(7, task, cooperative_cancel=False, interrupt=hook), release
 
 
 async def test_a_stop_from_a_worker_thread_is_taken_in_band_on_the_loop() -> None:

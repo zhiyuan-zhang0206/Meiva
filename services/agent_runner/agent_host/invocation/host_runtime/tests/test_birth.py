@@ -154,7 +154,6 @@ def test_live_host_model_is_scoped_to_the_loaded_handoff_profile(tmp_path: Path)
             "external_handoff": {
                 "from_harness": "codex",
                 "from_provider_home": request.home / ".codex",
-                "generation": 0,
                 "inbox_id": 4,
                 "session_id": str(_BIRTH_AGENT),
                 "provider_turn_id": "turn-fixture",
@@ -393,7 +392,7 @@ def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> N
     ).local_agents
     assert active == active_restarted == {old_agent.agent, _BIRTH_AGENT}
     _, place, _ = writes.read_route_snapshot(_BIRTH_AGENT)
-    assert (place.generation, place.host_node) == (0, result.route.chain()[-1].host_node)
+    assert place.host_node == result.route.chain()[-1].host_node
 
 
 def test_birth_rejects_other_enrolled_key_and_replaced_workspace(tmp_path: Path) -> None:

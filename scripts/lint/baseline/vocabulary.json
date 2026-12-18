@@ -37,7 +37,6 @@
   },
   "host_node": {
     "base/agents/inbox/host_write.py": 6,
-    "base/cluster/authority/generation.py": 2,
     "base/cluster/authority/hosting.py": 34,
     "base/cluster/authority/peer_contract/authority.py": 5,
     "base/cluster/authority/peer_contract/placement.py": 9,

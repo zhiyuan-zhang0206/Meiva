@@ -20,7 +20,7 @@ such as `fetch_one`.
 - `wake.py` — `publish_inbound_wake`: best-effort Redis publish plus the durable wake-key
   breadcrumb. It returns whether the wake reached Redis; callers that meter delivery must read it.
 - `compact.py` — `insert_compact_request_inbound`, the native compact envelope.
-- `host_write.py` — the host-local write contract of the runner-local-authority design: UUIDv7 agent identity, origin principal, operation key and durable receipt values, the pure `decide_inbound` (idempotent replay, key-reuse conflict, stale or superseded generation), the `HostInboxWriter`/`HostWake` ports with `accept_and_wake` (commit, wake, answer), and the SQLite writer's admission rules. `tests/fake_host_writer.py` is the shared fake. The SQLite writer and its single connection factory implement these ports.
+- `host_write.py` — the host-local write contract of the runner-local-authority design: UUIDv7 agent identity, origin principal, operation key and durable receipt values, the pure `decide_inbound` (idempotent replay, key-reuse conflict), the `HostInboxWriter`/`HostWake` ports with `accept_and_wake` (commit, wake, answer), and the SQLite writer's admission rules. `tests/fake_host_writer.py` is the shared fake. The SQLite writer and its single connection factory implement these ports.
 - `rows.py` — `InboundRow` and `list_pending_inbounds`.
   A Timeline V2 chat leaves the pending strip once the host selects its
   reservation for dispatch and indexes the original inbox reference.
@@ -60,19 +60,12 @@ receipt visible in one local transaction, wakes the scheduler, then answers with
   guarantees that: its outbox freezes the target agent when it first records the key, and every retry
   goes to that same target. The receiver rejects a request for any other agent (`WrongTargetError`).
 - **Host facts**: the writer reads `HostFacts` inside the write transaction and runs
-  `require_inbound_authority` before any receipt lookup. The facts contain the agent this database holds, the verified placement
-  generation, the placement status and whether the principal is authorized for the agent. A
+  `require_inbound_authority` before any receipt lookup. The facts contain the agent this database holds, the placement
+  status and whether the principal is authorized for the agent. A
   `RELINQUISHED` source raises `NotCurrentHostError` (redirect, no replay, no write). A `FROZEN` agent
   raises `AgentFrozenError` and neither inserts nor replays. An unauthorized principal raises
-  `PrincipalNotAuthorizedError`. A real new host is `ACTIVE` at a higher generation and holds the
+  `PrincipalNotAuthorizedError`. A new host after a transfer is `ACTIVE` and holds the
   receipts that moved with the snapshot.
 - **Agent identity**: an RFC 9562 UUIDv7 validated by the incarnation identity contract.
-- **Generation**: `routed_generation` is only the caller's claimed route. A claim above the verified
-  placement generation raises `UnprovenFutureHostError` (reject and re-route, never stop execution).
-  A claim below it raises `StaleHostRouteError` for a new operation. The one exception is a replay:
-  an active host that holds a stored receipt for the same `(principal, key)` and identical content
-  answers it from an older route, so a sender that lost the response before the transfer still gets
-  its receipt. Only a verified placement handoff proof (workstream E) changes the placement
-  generation or status.
 - **Wake order**: commit, then wake, then answer. A replay wakes again, so a crash between an
   earlier commit and its wake cannot strand the inbound.

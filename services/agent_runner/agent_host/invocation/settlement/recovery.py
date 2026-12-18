@@ -100,7 +100,6 @@ def unreadable(agent: UUID, running: HostTurnRecord, cause: str) -> HostTurnReco
         ),
         agent_id=str(agent),
         inbox_id=running.inbox_id,
-        generation=running.generation,
         cause=cause,
     )
     return interrupted(running)
@@ -118,7 +117,6 @@ def quarantine(agent: UUID, running: HostTurnRecord, cause: str) -> HostTurnReco
         ),
         agent_id=str(agent),
         inbox_id=running.inbox_id,
-        generation=running.generation,
         cause=cause,
     )
     return uncertain_turn(running)
@@ -163,7 +161,6 @@ def stop_note_text(*, interrupted: int | None, resuming: bool, lost: tuple[str, 
 def stage_stop_note(
     conn: Connection,
     agent: UUID,
-    generation: int,
     *,
     interrupted: HostTurnRecord | None,
     lost: tuple[str, ...],
@@ -183,7 +180,6 @@ def stage_stop_note(
         return
     request = InboundRequest(
         agent=agent,
-        routed_generation=generation,
         principal=RESTART_NOTE_PRINCIPAL,
         operation_key=OperationKey(operation),
         kind="chat",
@@ -194,11 +190,9 @@ def stage_stop_note(
         ),
     )
     receipt = sqlite_store.read_receipt(conn, agent, request.principal, request.operation_key)
-    decision = _decide_inbound(receipt, request, host_generation=generation)
+    decision = _decide_inbound(receipt, request)
     if isinstance(decision, Insert):
-        _ = sqlite_store.insert_inbound(
-            conn, request, generation=generation, digest=decision.digest
-        )
+        _ = sqlite_store.insert_inbound(conn, request, digest=decision.digest)
 
 
 def note_turn_stop(
@@ -215,10 +209,10 @@ def note_turn_stop(
         and settled.failure_reason is HostTurnFailure.INTERRUPTED
         and not has_native_admission(conn, settled.inbox_id)
     ):
-        stage_stop_note(conn, agent, settled.generation, interrupted=settled, lost=lost)
+        stage_stop_note(conn, agent, interrupted=settled, lost=lost)
     else:
         key = f"host-turn-stopped:{settled.inbox_operation_id}"
-        stage_stop_note(conn, agent, settled.generation, interrupted=None, lost=lost, key=key)
+        stage_stop_note(conn, agent, interrupted=None, lost=lost, key=key)
 
 
 # meiva:note
@@ -270,9 +264,7 @@ def _release_unconsumed(
     unseen = tuple(turn for turn in pending if turn.inbox_operation_id not in seen)
     if not unseen:
         return ()
-    with writes.local_turn_transaction(agent, write=True) as (conn, state):
-        if state.placement.generation != root.generation:
-            return ()
+    with writes.local_turn_transaction(agent, write=True) as (conn, _):
         for turn in unseen:
             release_steered_turn(conn, turn)
     logger.info(
