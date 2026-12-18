@@ -219,10 +219,30 @@ host and web releases.
 
 ### Updating a networked cluster
 
-Hosts are deployed by the agent-host deployer in `scripts/host_ops/host_deploy/`
-(`python -m scripts.host_ops.host_deploy --help`): `host stage` / `host activate` /
-`host rollback` on one host, `fleet` across the hosts named in the fleet deploy config. Merging a PR
-does not deploy it.
+Hosts are deployed by the agent-host deployer in `scripts/host_ops/host_deploy/`.
+One command, run on the controller (macmini), deploys every host named in the fleet deploy
+config (`~/.meiva/fleet-deploy.json`) in parallel through each host's peer API, the
+controller's own host included. No host is reached over ssh:
+
+```bash
+python -m scripts.host_ops.host_deploy fleet --ref <sha>
+```
+
+Every host prepares while serving (it fetches the release, builds, and runs the staged
+release's own `host preflight`); if any prepare fails nothing switches. Then every host
+activates, and each host's updater rolls itself back on failed health or when no commit
+arrives within its timeout (the slowest host's drain and health timeouts plus 120 s). The
+controller commits only when all hosts are healthy, otherwise it tells all hosts to roll
+back. Rollback restores code, units and the host plist, not databases. Old releases are
+pruned only after commit. The rollout runs in its own session and writes
+its output to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`, which the command
+relays; it survives the controller's host restarting.
+
+Read the per-host result (`ok`, `rolled back`, `failed`). Fix a failure and re-run, or run
+`host rollback` on a host to point `current` back at `previous`. A host whose serving
+release predates the fleet command first needs the one-time `cutover_bootstrap`. `host stage` /
+`host activate` / `host rollback` remain for one host
+(`python -m scripts.host_ops.host_deploy --help`). Merging a PR does not deploy it.
 
 ### Remote loops and deleting archives
 

@@ -17,11 +17,14 @@ from base.native_process.loaded_commit import read_release_record
 
 from .config import LocalDeployConfig
 from .contracts import (
+    DEPLOY_DECISIONS,
     ActivateSpec,
+    DeployDecision,
     DeployResult,
     DiskFreeLookup,
     HostLayout,
     SubprocessRunner,
+    deploy_decision_path,
 )
 from .fs_ops import (
     default_disk_free_bytes,
@@ -34,11 +37,12 @@ from .fs_ops import (
 from .launchd import bootstrap_launchd_agent
 from .node_deploy import read_configured_token_file
 from .plist import deploy_plist_label, render_deploy_plist
-from .staging import prepare_peer_release, stream_bundle_to_disk
+from .staging import copy_local_bundle, prepare_peer_release, stream_bundle_to_disk
 from .updater import write_activate_spec
 from .wire import (
     DEPLOY_ACTIVATE_PATH,
     DEPLOY_BUNDLE_PATH,
+    DEPLOY_DECIDE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
     DeployActionRequest,
@@ -135,36 +139,45 @@ class PeerDeployService:
         bundle_kind: Literal["full", "delta"],
         dest_tar: Path,
     ) -> None:
+        expected_sha, expected_bytes = (
+            (announcement.delta_bundle_sha256, announcement.delta_bundle_bytes)
+            if bundle_kind == "delta"
+            else (announcement.bundle_sha256, announcement.bundle_bytes)
+        )
+        if expected_sha is None:
+            raise ValueError(f"Announcement missing sha256 for {bundle_kind} bundle")
+        source_host, this_host = announcement.source_node, self.local_node
+        if source_host == this_host:
+            layout = HostLayout(self.host_home.resolve())
+            source = layout.deploy_artifacts_dir / announcement.release_id / f"{bundle_kind}.bundle"
+            await asyncio.to_thread(
+                copy_local_bundle,
+                source,
+                dest_tar,
+                expected_sha256=expected_sha,
+                expected_bytes=expected_bytes,
+            )
+            return
         if self.http_client is None or self.sign is None:
             raise RuntimeError("peer http client and signer are required to fetch bundles")
-        endpoint = self.endpoints.get(announcement.source_node)
+        endpoint = self.endpoints.get(source_host)
         if endpoint is None:
-            raise ConnectionError(
-                f"source node {announcement.source_node!r} has no configured peer endpoint"
-            )
+            raise ConnectionError(f"source node {source_host!r} has no configured peer endpoint")
         resolved = (
             endpoint if self.resolve_endpoint is None else await self.resolve_endpoint(endpoint)
         )
         url = resolved.copy_with(path=DEPLOY_BUNDLE_PATH, query=None, fragment=None)
         req = DeployActionRequest(
             cluster=announcement.cluster,
-            target_node=announcement.source_node,
+            target_node=source_host,
             action="bundle",
             release_id=announcement.release_id,
             bundle_kind=bundle_kind,
-            source_node=self.local_node,
+            source_node=this_host,
             issued_at_ms=int(self.clock().timestamp() * 1000),
             nonce=self.mint_nonce(),
         )
-        signed = sign_deploy_action(req, self.sign, signer_kind="node", signer_node=self.local_node)
-        if bundle_kind == "delta":
-            expected_sha = announcement.delta_bundle_sha256
-            expected_bytes = announcement.delta_bundle_bytes
-        else:
-            expected_sha = announcement.bundle_sha256
-            expected_bytes = announcement.bundle_bytes
-        if expected_sha is None:
-            raise ValueError(f"Announcement missing sha256 for {bundle_kind} bundle")
+        signed = sign_deploy_action(req, self.sign, signer_kind="node", signer_node=this_host)
         await stream_bundle_to_disk(
             self.http_client,
             url,
@@ -173,7 +186,7 @@ class PeerDeployService:
             expected_sha256=expected_sha,
             expected_bytes=expected_bytes,
             bearer_token=self.bearer_token,
-            peer_host=self.local_node,
+            peer_host=this_host,
         )
 
     async def handle_prepare(self, raw: bytes) -> RouteAnswer:
@@ -269,20 +282,29 @@ class PeerDeployService:
         record = read_release_record(release_dir)
         return venv_python, release_dir, None if record is None else record.commit
 
+    async def _verify_controller_action(
+        self,
+        signed: SignedDeployAction,
+        cfg: LocalDeployConfig,
+        action: Literal["activate", "status", "commit", "rollback"],
+    ) -> DeployActionRequest:
+        """Verify a deploy action that only a configured controller may send to this host."""
+        trust = await asyncio.to_thread(self.read_trust)
+        return verify_deploy_action(
+            signed,
+            expected_action=action,
+            local_node=self.local_node,
+            trust=trust,
+            allowed_nodes=cfg.controller_nodes,
+            clock=self.clock,
+            replay_cache=self.replay_cache,
+        )
+
     async def handle_activate(self, raw: bytes) -> RouteAnswer:
         try:
             cfg = self._require_deploy_config()
             signed = SignedDeployAction.model_validate_json(raw)
-            trust = await asyncio.to_thread(self.read_trust)
-            req = verify_deploy_action(
-                signed,
-                expected_action="activate",
-                local_node=self.local_node,
-                trust=trust,
-                allowed_nodes=cfg.controller_nodes,
-                clock=self.clock,
-                replay_cache=self.replay_cache,
-            )
+            req = await self._verify_controller_action(signed, cfg, "activate")
         except ValidationError:
             return 400, json_error("invalid deploy-activate request"), _JSON
         except DeployWireError as exc:
@@ -334,7 +356,9 @@ class PeerDeployService:
             backup_host_db=cfg.backup_host_db,
             force=req.force,
             darwin=self.darwin,
+            commit_timeout_s=req.commit_timeout_s,
         )
+        deploy_decision_path(layout, req.release_id).unlink(missing_ok=True)
         write_activate_spec(spec_path, spec)
         plist_bytes = render_deploy_plist(
             host_home=layout.host_home,
@@ -408,16 +432,7 @@ class PeerDeployService:
         try:
             cfg = self._require_deploy_config()
             signed = SignedDeployAction.model_validate_json(raw)
-            trust = await asyncio.to_thread(self.read_trust)
-            req = verify_deploy_action(
-                signed,
-                expected_action="status",
-                local_node=self.local_node,
-                trust=trust,
-                allowed_nodes=cfg.controller_nodes,
-                clock=self.clock,
-                replay_cache=self.replay_cache,
-            )
+            req = await self._verify_controller_action(signed, cfg, "status")
         except ValidationError:
             return 400, json_error("invalid deploy-status request"), _JSON
         except DeployWireError as exc:
@@ -428,6 +443,34 @@ class PeerDeployService:
         if doc is None:
             return 404, json_error(f"deploy status not found for {req.release_id}"), _JSON
         return _json_ok(doc)
+
+    async def handle_decide(self, raw: bytes) -> RouteAnswer:
+        """Leave the controller's commit or rollback for the activation waiting on it."""
+        try:
+            cfg = self._require_deploy_config()
+            signed = SignedDeployAction.model_validate_json(raw)
+            req = await self._verify_controller_action(signed, cfg, _decision(signed))
+        except ValidationError:
+            return 400, json_error("invalid deploy-decide request"), _JSON
+        except DeployWireError as exc:
+            return exc.status, json_error(str(exc)), _JSON
+
+        layout = HostLayout(self.host_home.resolve())
+        doc = read_deploy_status(layout.deploy_runs_dir / f"{req.release_id}.json")
+        if doc is None:
+            return 404, json_error(f"deploy status not found for {req.release_id}"), _JSON
+        write_bytes_atomic(
+            deploy_decision_path(layout, req.release_id), req.action.encode("ascii"), mode=0o600
+        )
+        return _json_ok(doc)
+
+
+def _decision(signed: SignedDeployAction) -> DeployDecision:
+    action = signed.request.action
+    for decision in DEPLOY_DECISIONS:
+        if action == decision:
+            return decision
+    raise DeployWireError("deploy decision must be commit or rollback", status=400)
 
 
 def _timing_summary(doc: dict[str, object] | None) -> dict[str, object]:
@@ -449,6 +492,7 @@ def build_deploy_route_table(
         (DEPLOY_PREPARE_PATH, service.handle_prepare, MAX_DEPLOY_CONTROL_BYTES),
         (DEPLOY_ACTIVATE_PATH, service.handle_activate, MAX_DEPLOY_CONTROL_BYTES),
         (DEPLOY_STATUS_PATH, service.handle_status, MAX_DEPLOY_CONTROL_BYTES),
+        (DEPLOY_DECIDE_PATH, service.handle_decide, MAX_DEPLOY_CONTROL_BYTES),
     )
 
 

@@ -22,6 +22,7 @@ from .contracts import (
     DeployResult,
     DetachedSpawner,
     HealthProbe,
+    HostLayout,
     Monotonic,
     PruneResult,
     Sleep,
@@ -191,6 +192,55 @@ def run_backend_preflight(
     )
     if code != 0:
         raise RuntimeError(f"Release preflight failed (exit={code}): {output.strip()}")
+
+
+def host_plist_path(layout: HostLayout, release_id: str) -> Path:
+    """Where prepare leaves the host plist the staged release derived; activation installs it."""
+    return layout.deploy_runs_dir / f"{release_id}.host.plist"
+
+
+def run_host_preflight(
+    *,
+    venv_python: Path,
+    release_dir: Path,
+    home: Path,
+    user_home: Path,
+    meiva_home: Path,
+    out: Path,
+    path_env: str,
+    run_subprocess: SubprocessRunner,
+) -> None:
+    """Run the staged release's own `host preflight` (scripts/host_ops/host_deploy/host_preflight.py).
+
+    It derives the host plist into `out` and refuses a host whose Claude Code has no login; its
+    message becomes the prepare failure.
+    """
+    out.unlink(missing_ok=True)
+    resolved_source = release_dir.resolve()
+    env = {
+        "PATH": path_env,
+        "HOME": str(user_home.resolve()),
+        "MEIVA_HOME": str(meiva_home),
+        "PYTHONPATH": str(resolved_source),
+    }
+    code, output = run_subprocess(
+        [
+            str(venv_python),
+            "-m",
+            "scripts.host_ops.host_deploy",
+            "host",
+            "preflight",
+            "--home",
+            str(home.resolve()),
+            "--out",
+            str(out),
+        ],
+        env,
+        cwd=resolved_source,
+    )
+    if code != 0:
+        lines = [line for line in output.strip().splitlines() if line.strip()]
+        raise RuntimeError(f"host preflight failed: {lines[-1] if lines else f'exit={code}'}")
 
 
 @dataclass(slots=True)

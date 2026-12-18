@@ -32,7 +32,7 @@
     "services/agent_runner/agent_host/invocation/host_runtime/sdk/host_sdk.py": 2,
     "services/agent_runner/agent_host/invocation/host_runtime/serve/process.py": 2,
     "services/agent_runner/agent_host/invocation/host_turn.py": 1,
-    "services/agent_runner/host_deploy/peer_routes.py": 12,
+    "services/agent_runner/host_deploy/peer_routes.py": 10,
     "services/agent_runner/host_deploy/wire.py": 2
   },
   "host_node": {
@@ -97,7 +97,7 @@
   },
   "source_node": {
     "services/agent_runner/host_deploy/peer_client.py": 3,
-    "services/agent_runner/host_deploy/peer_routes.py": 5,
+    "services/agent_runner/host_deploy/peer_routes.py": 3,
     "services/agent_runner/host_deploy/wire.py": 8
   },
   "controller_node": {
