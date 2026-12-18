@@ -46,7 +46,10 @@ Web document carries the same header for the commit of its own process, so
 the tab waits for the matching Web process before refreshing. A different
 release or a failed Next.js build asset shows the updated banner. An empty
 composer refreshes automatically once per release per tab. With unsent text,
-use the banner's Refresh button. The composer restores its existing tab draft.
+Refresh is available once the tab has saved the draft. Send or remove unsent
+attachments before refreshing. If the API rolls back to a healthy release
+without the header, the updated notice clears and a manual Refresh is
+available once Web is healthy.
 
 Both ends need this behavior to display the quiesce notice. Observe it on a
 cutover from a release that already includes it.

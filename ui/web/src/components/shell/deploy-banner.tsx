@@ -39,11 +39,13 @@ function retry(work: (signal: AbortSignal) => Promise<boolean>, delay: number) {
 export function DeployBanner({ state, locale, reconnect, webRelease, reload }: DeployBannerProps) {
   const t = useTranslations("common");
   const { session } = useBrowser();
-  const { phase, release, hasDraft, retry: disconnected } = useSyncExternalStore(
+  const { phase, release, draft, offerRefresh, retry: disconnected } = useSyncExternalStore(
     state.subscribe, state.getSnapshot, state.getSnapshot,
   );
   const [manual, setManual] = useState(false);
   const [reloadBlocked, setReloadBlocked] = useState(false);
+  const refreshAvailable = phase === "updated" || (phase === "ready" && offerRefresh);
+  const blocked = draft === "attachments" || draft === "unsaved";
   const paused = phase === "updating" || phase === "reconnecting";
 
   useEffect(() => {
@@ -62,36 +64,51 @@ export function DeployBanner({ state, locale, reconnect, webRelease, reload }: D
   }, [disconnected, reconnect, state]);
 
   useEffect(() => {
-    if (phase !== "updated" || (!manual && hasDraft)) return;
+    if (!refreshAvailable || blocked || (!manual && (offerRefresh || draft !== "empty"))) return;
     return retry(async (signal) => {
       const loaded = await webRelease(signal);
       if (signal.aborted) return true;
       // The host returns before the corresponding Web process finishes starting.
-      if (release !== null && loaded !== release) return false;
-      if (!manual && state.getSnapshot().hasDraft) return true;
+      if (release !== null && loaded !== release) {
+        // A healthy headerless Web can be either the previous process or a rollback.
+        if (loaded === null) await reconnect(signal);
+        return false;
+      }
+      const current = state.getSnapshot();
+      if (current.release !== release || current.offerRefresh !== offerRefresh) return true;
+      if (current.draft !== "empty" && !(manual && current.draft === "saved")) return true;
 
       const key = `meiva-deploy-reload:${loaded ?? "unknown"}`;
       if ((!manual && session.read(key).state !== "absent") ||
-          (session.write(key, "1") !== "stored" && (!manual || state.getSnapshot().hasDraft))) {
+          (session.write(key, "1") !== "stored" && !manual)) {
         setReloadBlocked(true);
         return true;
       }
       reload();
       return true;
     }, manual ? 0 : 400);
-  }, [hasDraft, manual, phase, release, reload, session, state, webRelease]);
+  }, [blocked, draft, manual, offerRefresh, reconnect, refreshAvailable, release, reload, session, state, webRelease]);
 
-  if (phase === "ready") return null;
+  if (phase === "ready" && !offerRefresh) return null;
   return (
     <div lang={locale} className={cn(
       "shrink-0 items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-2 text-sm text-foreground",
       FLEX,
     )}>
-      <span role="status">{t(
-        phase === "updating" ? "deployUpdating" : phase === "reconnecting" ? "deployReconnecting" : "deployUpdated",
-      )}</span>
-      {phase === "updated" && (hasDraft || reloadBlocked) && (
-        <Button size="sm" variant="secondary" onClick={() => setManual(true)}>{t("deployRefresh")}</Button>
+      {(phase !== "ready" || blocked) && (
+        <span role="status">
+          {phase !== "ready" && t(
+            phase === "updating" ? "deployUpdating" : phase === "reconnecting" ? "deployReconnecting" : "deployUpdated",
+          )}
+          {refreshAvailable && blocked && (
+            <span className="block">{t(draft === "attachments" ? "deployAttachmentDraft" : "deployDraftSaveFailed")}</span>
+          )}
+        </span>
+      )}
+      {refreshAvailable && (offerRefresh || draft !== "empty" || reloadBlocked) && (
+        <Button size="sm" variant="secondary" disabled={blocked} onClick={() => setManual(true)}>
+          {t("deployRefresh")}
+        </Button>
       )}
     </div>
   );
