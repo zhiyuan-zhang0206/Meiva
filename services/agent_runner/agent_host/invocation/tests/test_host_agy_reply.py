@@ -40,6 +40,7 @@ from services.agent_runner.agent_host.invocation.host_local import HostLocalNode
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_store import has_published_reply
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_HANDOFF_KIND,
     ExternalHarnessHandoff,
     HostTurnFailure,
     HostTurnInput,
@@ -505,7 +506,18 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
     first = writes.accept(first_req).receipt
     _ = writes.accept(second_req).receipt
 
+    handoff = writes.accept(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("system"),
+            OperationKey("switch"),
+            HARNESS_HANDOFF_KIND,
+            "An Antigravity handoff letter",
+        )
+    ).receipt.inbox_id
+
     async def crash_mid_turn(turn: HostTurnInput) -> HostTurnResult:
+        assert turn.handoff is not None and turn.handoff.receipt.inbox_id == handoff
         HostAgyWriter(writes, system_clock().now).reserve(
             AGENT, uuid5(AGENT, turn.inbound.receipt.inbox_operation_id)
         )
@@ -516,7 +528,9 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
             )
         raise asyncio.CancelledError
 
-    crashed_turns = HostTurnExecutor(writes, crash_mid_turn, system_clock().now)
+    crashed_turns = HostTurnExecutor(
+        writes, crash_mid_turn, system_clock().now, active_handoff=lambda _: (handoff, False)
+    )
     with pytest.raises(asyncio.CancelledError):
         _ = await crashed_turns.run_next(AGENT)
 
@@ -530,8 +544,17 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
         writes,
         clock=system_clock(),
     )
+
+    async def run_next_without_letter(turn: HostTurnInput) -> HostTurnResult:
+        assert turn.handoff is None
+        return await restarted.run_turn(turn)
+
     executor = HostTurnExecutor(
-        writes, restarted.run_turn, system_clock().now, restarted.read_reply
+        writes,
+        run_next_without_letter,
+        system_clock().now,
+        restarted.read_reply,
+        active_handoff=lambda _: (handoff, False),
     )
     recovered = executor.recover(AGENT)
     assert recovered is not None and recovered.status is HostTurnStatus.RECONCILIATION_REQUIRED
@@ -547,6 +570,7 @@ async def test_startup_recovery_retires_stale_provider_writer_and_admits_next_tu
         first.inbox_id,
         operator=f"operator:{CLUSTER}",
         decided_at=datetime(2026, 12, 16, tzinfo=UTC),
+        handoff_id=handoff,
     )
     assert settled.status is HostTurnStatus.FAILED
     assert settled.failure_reason is HostTurnFailure.INTERRUPTED

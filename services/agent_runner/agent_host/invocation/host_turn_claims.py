@@ -5,11 +5,12 @@ from sqlite3 import Connection
 from typing import TypeGuard
 from uuid import UUID
 
-from base.agents.inbox.host_write import NotCurrentHostError
+from base.agents.inbox.host_write import NotCurrentHostError, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import (
     HostInboundFact,
     read_inbound_fact,
     read_inbound_facts,
+    read_receipt,
 )
 from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -109,7 +110,7 @@ def claim_input(
         if current.status in _BLOCKS_ADMISSION:
             return None
     cursor = _ordinary_cursor(conn) if existing else 0
-    handoff = _pending_handoff(conn, agent, handoff_id, existing=existing)
+    handoff = pending_handoff(conn, agent, handoff_id, existing=existing)
     fact = _handoff_wake(conn, handoff, existing=existing, wake=handoff_wake)
     if fact is None and existing:
         fact = _quota_retry(conn, agent, cursor)
@@ -123,7 +124,7 @@ def claim_input(
     return HostTurnInput(fact, None if previous is None else previous.result, handoff=handoff)
 
 
-def _pending_handoff(
+def pending_handoff(
     conn: Connection, agent: UUID, inbox_id: int | None, *, existing: bool
 ) -> HostInboundFact | None:
     if inbox_id is None:
@@ -139,10 +140,16 @@ def _pending_handoff(
         is not None
     ):
         return None
+    if read_receipt(conn, agent, OriginPrincipal("system"), handoff_delivery_key(inbox_id)):
+        return None
     fact = read_inbound_fact(conn, agent, inbox_id)
     if fact is None or fact.kind != HARNESS_HANDOFF_KIND:
         raise ValueError("The active harness handoff has no inbox receipt")
     return fact
+
+
+def handoff_delivery_key(inbox_id: int) -> OperationKey:
+    return OperationKey(f"harness-handoff-delivered:{inbox_id}")
 
 
 def _handoff_wake(

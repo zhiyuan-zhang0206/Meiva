@@ -5,6 +5,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
+from base.agents.history.timeline import build_timeline_items
 from base.agents.incarnation.host_sdk import (
     HOST_SDK_FRAME_LIMIT,
     MAX_RESTART_LETTER_BYTES,
@@ -53,6 +54,16 @@ def test_inbox_consumer_parity(source: str) -> None:
     )
     assert native.text == external
     assert text_input((), external) == native.text
+
+
+def test_new_native_timeline_renders_the_inbox_body_without_its_timestamp() -> None:
+    item = ClaimedInbound(1, 2, "First line\n\nSecond line", "chat", "user", created_at=_NOW)
+    native = build_chat_inbound(
+        item, picked_up_at=_NOW, envelope_inputs=_INPUTS, expand_command=lambda value: value
+    )
+    assert native.text != item.content
+    items, _ = build_timeline_items([native], inputs=_INPUTS)
+    assert items[0].payload == item.content
 
 
 @pytest.mark.parametrize("harness", list(Harness))

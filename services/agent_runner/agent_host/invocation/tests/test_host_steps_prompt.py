@@ -8,6 +8,8 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
+import pytest
+
 from base.agents.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
 from base.agents.inbox.sqlite_store import HostInboundFact
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
@@ -28,6 +30,11 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.cluster.authority.tests.hosting_fixture import record_local
+from base.config.environment_read import environment_field_reader
+from base.host.env.agent_slices import AgentSlices
+from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.providers.registry import build_model_catalog
+from meiva.input_composer.startup import ComposerSettings
 from services.agent_runner.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from services.agent_runner.agent_host.invocation.host_turn_types import HostTurnInput
@@ -145,8 +152,10 @@ def test_provider_instructions_advertise_set_steps_without_native_bridging(tmp_p
     assert USER_MESSAGE_STEPS_REMINDER not in inst_hidden
 
 
+@pytest.mark.parametrize("with_startup_guidelines", [False, True])
 async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     tmp_path: Path,
+    with_startup_guidelines: bool,
 ) -> None:
     home = tmp_path.resolve()
     writes = _setup_writes(home)
@@ -163,6 +172,18 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     tools = HostToolLaunch(
         home / "sdk.sock", Path(sys.executable), lambda _: nullcontext(), may_set_steps=True
     )
+    environ = {"HOME": str(home)}
+    settings = (
+        ComposerSettings(
+            AgentSlices.resolve(
+                {"llm_model": "fixture"}, default_reader=environment_field_reader(environ)
+            ),
+            build_model_catalog(home=home),
+            ProviderKeys({}),
+        )
+        if with_startup_guidelines
+        else None
+    )
     visible_cfg = HostHarnessConfig(
         Harness.CLAUDE_CODE,
         home,
@@ -172,6 +193,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
         tools=tools,
         meiva_home=home / "meiva-home",
         display_to_user=True,
+        input_settings=settings,
     )
     hidden_cfg = HostHarnessConfig(
         Harness.CLAUDE_CODE,
@@ -199,6 +221,7 @@ async def test_host_harness_prepare_input_injects_steps_reminders_and_context(
     )
     prompt_fresh = await adapter._prepare_input(user_req, visible_cfg, fresh_session=True)
     assert USER_MESSAGE_STEPS_REMINDER not in prompt_fresh.text
+    assert ("# Responding to the user" in prompt_fresh.text) == with_startup_guidelines
     assert prompt_fresh.text.count(REPLY_VISIBILITY_RULE) == 1
     assert "Audit routes" in prompt_fresh.text
     assert "Need sign-off" in prompt_fresh.text

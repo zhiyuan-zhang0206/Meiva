@@ -39,7 +39,9 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnContractError,
     HostTurnFailure,
     HostTurnInput,
+    HostTurnInterruptedError,
     HostTurnOutcomeUnknownError,
+    HostTurnRecord,
     HostTurnResult,
     HostTurnStatus,
 )
@@ -319,11 +321,13 @@ async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_ch
             raise HarnessQuotaExhaustedError("Account window exhausted", replayable=True)
         return _result(request.inbound.content)
 
-    turns = HostTurnExecutor(writes, execute, _now, quota_retry=lambda _agent: replay)
+    handoff: tuple[int | None, bool] = (None, False)
+    turns = HostTurnExecutor(
+        writes, execute, _now, quota_retry=lambda _: replay, active_handoff=lambda _: handoff
+    )
     faulted = await turns.run_next(AGENT)
     assert faulted is not None and faulted.status is HostTurnStatus.FAILED
     assert faulted.failure_detail == "Quota exhausted: Account window exhausted"
-    handoff = (None, False)
     if replay:
         note = writes.accept(
             InboundRequest(
@@ -335,12 +339,12 @@ async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_ch
             )
         )
         handoff = (note.receipt.inbox_id, False)
-        repeated = await turns.run_next(AGENT, handoff=handoff)
+        repeated = await turns.run_next(AGENT)
         assert repeated is not None and repeated.inbox_id > later
         assert calls[0][0] == calls[1][0] and calls[0][2] != calls[1][2]
         assert turns.read(AGENT, original) == faulted
         assert notes == [None, "Previous harness reached its quota"]
-    second = await turns.run_next(AGENT, handoff=handoff)
+    second = await turns.run_next(AGENT)
     assert notes[-1] is None
     assert second is not None and second.inbox_id == queued
     assert calls[-1][:2] == ("already queued", "original" if replay else None)
@@ -348,3 +352,118 @@ async def test_quota_fault_keeps_the_failed_attempt_and_retries_before_queued_ch
     assert third is not None and third.inbox_id == later
     assert calls[-1][:2] == ("queued later", "already queued")
     assert await turns.run_next(AGENT) is None
+
+
+@pytest.mark.parametrize("path", ["normal", "live_recovery", "native_checkpoint", "interrupted"])
+async def test_handoff_delivery_is_recorded_during_live_settlement(
+    tmp_path: Path, path: str
+) -> None:
+    writes = _host(tmp_path.resolve())
+    first, next_input = (_accept(writes, text) for text in ("first", "next"))
+    handoff = _handoff_note(writes)
+    prompts: list[str | None] = []
+    result = _result("first")
+    if path == "native_checkpoint":
+        result = result.model_copy(update={"harness": "meiva"})
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        prompts.append(None if turn.handoff is None else turn.handoff.content)
+        if turn.inbound.receipt.inbox_id == next_input:
+            return _result("next")
+        if path == "interrupted":
+            raise HostTurnInterruptedError("Provider stopped after submitting the first input")
+        if path == "live_recovery":
+            raise HostTurnOutcomeUnknownError("Provider wrote the result before disconnecting")
+        if path == "native_checkpoint":
+            with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+                turns.commit_native_checkpoint(conn, turn, result)
+        return result
+
+    turns = HostTurnExecutor(
+        writes,
+        execute,
+        _now,
+        active_handoff=lambda _: (handoff, False),
+        prove_completion=lambda _agent, _previous, _key: result,
+    )
+    settled = await turns.run_next(AGENT)
+    assert settled is not None and settled.inbox_id == first
+    _assert_handoff_settlement(settled, handoff, interrupted=path == "interrupted")
+    assert await turns.run_next(AGENT) is not None
+    assert prompts == ["Letter for the successor", None]
+    assert (
+        turns.read_page(AGENT, before_id=None, descending=True, limit=3)[0].fact.receipt.inbox_id
+        == handoff
+    )
+    assert [entry.fact.receipt.inbox_id for entry in turns.read_page(AGENT, limit=4)] == [
+        first,
+        next_input,
+        handoff,
+    ]
+    assert await turns.run_next(AGENT) is None
+
+
+@pytest.mark.parametrize("path", ["startup", "reconciled", "operator_interrupted", "not_submitted"])
+async def test_handoff_delivery_after_daemon_restart(tmp_path: Path, path: str) -> None:
+    writes = _host(tmp_path.resolve())
+    first, next_input = (_accept(writes, text) for text in ("first", "next"))
+    handoff = _handoff_note(writes)
+    prompts: list[str | None] = []
+
+    async def crash(turn: HostTurnInput) -> HostTurnResult:
+        assert turn.handoff is not None and turn.handoff.content == "Letter for the successor"
+        return await _crash(turn)
+
+    async def execute(turn: HostTurnInput) -> HostTurnResult:
+        prompts.append(None if turn.handoff is None else turn.handoff.content)
+        return _result("next")
+
+    def active_handoff(_agent: UUID) -> tuple[int, bool]:
+        return handoff, False
+
+    crashed = HostTurnExecutor(writes, crash, _now, active_handoff=active_handoff)
+    with pytest.raises(CancelledError):
+        _ = await crashed.run_next(AGENT)
+
+    turns = HostTurnExecutor(writes, execute, _now, active_handoff=active_handoff)
+    if path == "startup":
+        settled = turns.recover_startup(
+            AGENT, prove_completion=lambda _agent, _previous, _key: _result("first")
+        )
+        assert settled is not None
+    else:
+        assert turns.recover(AGENT) is not None
+        if path == "operator_interrupted":
+            settled = settle_unresolved(turns, AGENT, first)
+        else:
+            proof = HostTurnFailure.NOT_SUBMITTED if path == "not_submitted" else _result("first")
+            settled = turns.reconcile(AGENT, first, proven_outcome=proof)
+
+    assert turns.read(AGENT, first) == settled
+    if path == "not_submitted":
+        assert settled.failure_reason is HostTurnFailure.NOT_SUBMITTED
+    else:
+        _assert_handoff_settlement(settled, handoff, interrupted=path == "operator_interrupted")
+    following = await turns.run_next(AGENT)
+    assert following is not None and following.inbox_id == next_input
+    assert prompts == ["Letter for the successor" if path == "not_submitted" else None]
+
+
+def _handoff_note(writes: HostLocalWrites) -> int:
+    request = InboundRequest(
+        AGENT,
+        OriginPrincipal("system"),
+        OperationKey("letter"),
+        HARNESS_HANDOFF_KIND,
+        "Letter for the successor",
+    )
+    return writes.accept(request).receipt.inbox_id
+
+
+def _assert_handoff_settlement(settled: HostTurnRecord, handoff: int, *, interrupted: bool) -> None:
+    if interrupted:
+        assert settled.failure_reason is HostTurnFailure.INTERRUPTED
+        assert settled.result is None
+    else:
+        assert settled.status is HostTurnStatus.COMPLETED
+        assert settled.result is not None and settled.result.handoff_inbox_id == handoff

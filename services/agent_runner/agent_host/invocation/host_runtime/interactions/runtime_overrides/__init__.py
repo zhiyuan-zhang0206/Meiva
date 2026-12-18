@@ -383,6 +383,7 @@ class RuntimeHarnesses:
             decided_at=decided_at,
             session_id=session_id,
             dry_run=dry_run,
+            handoff_id=self.active_handoff(agent)[0],
         )
 
     def prove_startup_completion(
@@ -409,6 +410,12 @@ class RuntimeHarnesses:
 
     def stopped_work(self, agent: UUID) -> tuple[str, ...]:
         return self._adapter(agent).stopped_work(agent)
+
+    def active_handoff(self, agent: UUID) -> tuple[int | None, bool]:
+        # An applied pin cannot change while a claim is running or awaiting reconciliation.
+        pin = self.store.pin(agent)
+        handoff = None if pin is None else pin.quota_transition
+        return (None, False) if handoff is None else (handoff.inbox_id, handoff.wake is True)
 
     def consumed_inputs(
         self, agent: UUID, previous: HostTurnResult | None, keys: tuple[str, ...]
@@ -505,18 +512,7 @@ class RuntimeHarnesses:
                             and not await self.quota.admit(agent, active)
                         ):
                             break
-                        pin = self.store.pin(agent)
-                        handoff = None if pin is None else pin.quota_transition
-                        if (
-                            await turns.run_next(
-                                agent,
-                                wake=wake,
-                                handoff=(None, False)
-                                if handoff is None
-                                else (handoff.inbox_id, handoff.wake),
-                            )
-                            is None
-                        ):
+                        if await turns.run_next(agent, wake=wake) is None:
                             break
 
     async def _prepare_handoff(

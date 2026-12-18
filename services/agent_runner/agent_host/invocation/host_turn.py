@@ -62,6 +62,7 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     timeline_entries,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    HARNESS_HANDOFF_DELIVERED_KIND,
     QUOTA_RETRY_KIND,
     HostAgyStopWithoutProjectionError,
     HostChatSteering,
@@ -77,10 +78,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
     HostTurnStatus,
 )
 from services.agent_runner.agent_host.invocation.settlement.cli_turns import latest_cli_turn
-from services.agent_runner.agent_host.invocation.settlement.commit import (
-    finish_turn,
-    with_delivered_handoff,
-)
+from services.agent_runner.agent_host.invocation.settlement.commit import finish_turn
 from services.agent_runner.agent_host.invocation.settlement.execution import TurnExecution
 from services.agent_runner.agent_host.invocation.settlement.recovery import (
     ConsumedInputs,
@@ -119,7 +117,6 @@ class _Terminal(NamedTuple):
 def _startup_terminal(
     agent: UUID, current: HostTurnRecord, *, isolated: bool, proven: HostTurnResult | None
 ) -> HostTurnRecord:
-    """The terminal record a restart settles an unfinished turn into."""
     if not isolated:
         return quarantine(agent, current, "old provider writer survived the restart")
     if proven is not None:
@@ -156,6 +153,9 @@ class HostTurnExecutor:
     # The background work a stop ended under the turn, for the one note its settlement writes.
     stopped_work: Callable[[UUID], tuple[str, ...]] | None = field(default=None, kw_only=True)
     consumed_inputs: ConsumedInputs | None = field(default=None, kw_only=True)
+    active_handoff: Callable[[UUID], tuple[int | None, bool]] = field(
+        default=lambda _: (None, False), kw_only=True
+    )
     quota_retry: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     admit_steering: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     _executions: dict[UUID, TurnExecution[_Terminal]] = field(
@@ -170,11 +170,10 @@ class HostTurnExecutor:
         agent: UUID,
         *,
         wake: asyncio.Event | None = None,
-        handoff: tuple[int | None, bool] = (None, False),
     ) -> HostTurnRecord | None:
         if self.block_new_claims is not None and self.block_new_claims():
             return None
-        claim = self._claim_next(agent, handoff)
+        claim = self._claim_next(agent)
         if claim is None:
             return None
         running, turn_input = claim
@@ -224,7 +223,6 @@ class HostTurnExecutor:
         agent = turn_input.inbound.receipt.agent
         if outcome.isolated and not outcome.retry_quota:
             await release_unconsumed(self.writes, running, turn_input, self.consumed_inputs)
-        outcome = outcome._replace(record=with_delivered_handoff(outcome.record, turn_input))
         settled = self._settle(agent, running, outcome, turn_input.steering, execution)
         await self._observe_activity(agent, settled)
         self.notify_timeline(agent)
@@ -569,6 +567,7 @@ class HostTurnExecutor:
                 limit=limit,
                 before_id=before_id,
                 descending=descending,
+                exclude_kind=HARNESS_HANDOFF_DELIVERED_KIND,
             )
             return timeline_entries(
                 conn,
@@ -654,10 +653,9 @@ class HostTurnExecutor:
             raise LookupError("host-local reply resolver is unavailable")
         return await self.resolve_reply(agent, result)
 
-    def _claim_next(
-        self, agent: UUID, handoff: tuple[int | None, bool]
-    ) -> tuple[HostTurnRecord, HostTurnInput] | None:
-        admit = partial(claim_input, handoff_id=handoff[0], handoff_wake=handoff[1])
+    def _claim_next(self, agent: UUID) -> tuple[HostTurnRecord, HostTurnInput] | None:
+        handoff_id, wake = self.active_handoff(agent)
+        admit = partial(claim_input, handoff_id=handoff_id, handoff_wake=wake)
         with self.writes.local_turn_transaction(agent, write=False) as (conn, state):
             if not state.writable or admit(conn, agent) is None:
                 return None
@@ -693,7 +691,8 @@ class HostTurnExecutor:
                 and committed.result.harness == "meiva"
             ):
                 _require_claim_receipt(conn, agent, committed)
-                if terminal.result is not None and terminal.result != committed.result:
+                result = committed.result.model_copy(update={"handoff_inbox_id": None})
+                if terminal.result is not None and terminal.result != result:
                     raise ValueError("Native outcome differs from the committed checkpoint")
                 return committed
             if terminal.result is not None and terminal.result.harness == "meiva":
@@ -775,17 +774,20 @@ class HostTurnExecutor:
             raise ValueError("Native checkpoint requires a Native turn result")
         claim = require_running_claim(conn, request)
         terminal = replace(claim, status=HostTurnStatus.COMPLETED, result=result)
-        _ = self.finish(
-            conn,
-            claim,
-            with_delivered_handoff(terminal, request),
-            agent=request.inbound.receipt.agent,
-        )
+        _ = self.finish(conn, claim, terminal, agent=request.inbound.receipt.agent)
 
     def finish(
         self, conn: Connection, claim: HostTurnRecord, record: HostTurnRecord, *, agent: UUID
     ) -> HostTurnRecord:
-        return finish_turn(conn, claim, record, writes=self.writes, agent=agent, now=self.now())
+        return finish_turn(
+            conn,
+            claim,
+            record,
+            writes=self.writes,
+            agent=agent,
+            now=self.now(),
+            handoff_id=self.active_handoff(agent)[0],
+        )
 
 
 def _foreground_claim(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:

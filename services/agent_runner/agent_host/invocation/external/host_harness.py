@@ -600,6 +600,7 @@ class HostHarnessAdapter:
         decided_at: datetime,
         session_id: str | None = None,
         dry_run: bool = False,
+        handoff_id: int | None = None,
     ) -> tuple[HostTurnRecord, str]:
         config = self._configs[agent]
         if config.harness is not Harness.ANTIGRAVITY:
@@ -627,7 +628,11 @@ class HostHarnessAdapter:
                 request.operation_id,
             )
 
-        run = dry_run_unknown_agy_turn if dry_run else interrupt_unknown_agy_turn
+        run = (
+            dry_run_unknown_agy_turn
+            if dry_run
+            else partial(interrupt_unknown_agy_turn, handoff_id=handoff_id)
+        )
         settled = await asyncio.to_thread(
             run, self._writes, interruption, verify_isolation=verify_isolation
         )

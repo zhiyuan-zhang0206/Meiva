@@ -58,12 +58,15 @@ def note(text: str, tag: NoteTag, *, now: datetime, inputs: TimestampPolicy) -> 
     )
 
 
-def turn_guidance(*, now: datetime, inputs: TimestampPolicy) -> HumanMessage:
+def turn_guidance(
+    *, now: datetime, inputs: TimestampPolicy, include_visibility: bool
+) -> HumanMessage:
+    visibility = f"{REPLY_VISIBILITY_RULE}\n" if include_visibility else ""
     return system_note_message(
         content=(
             "MMH delivers free human chat and system notes in the user role. Each note's first "
             "line identifies its purpose and sender.\n"
-            f"{REPLY_VISIBILITY_RULE}\n{WORKSPACE_REPLY_INSTRUCTION}"
+            f"{visibility}{WORKSPACE_REPLY_INSTRUCTION}"
         ),
         heading="Notice from MMH (turn guidance)",
         tag=NoteTag.CONTEXT,

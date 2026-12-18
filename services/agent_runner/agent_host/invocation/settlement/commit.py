@@ -3,9 +3,11 @@ from datetime import datetime
 from sqlite3 import Connection
 from uuid import UUID
 
+from base.agents.inbox.host_write import InboundRequest, OriginPrincipal
 from base.agents.to_user.delivery.sqlite_store import append_publication_reference
 
 from ..host_local import HostLocalWrites
+from ..host_turn_claims import handoff_delivery_key, pending_handoff
 from ..host_turn_facts import end_turn_timing
 from ..host_turn_store import (
     publication_key,
@@ -13,19 +15,40 @@ from ..host_turn_store import (
     record_directory_activity,
     settle_turn,
 )
-from ..host_turn_types import HostTurnInput, HostTurnRecord, HostTurnStatus
+from ..host_turn_types import (
+    HARNESS_HANDOFF_DELIVERED_KIND,
+    HostTurnFailure,
+    HostTurnRecord,
+    HostTurnStatus,
+)
 from .recovery import stage_reply_correction
 
 
-def with_delivered_handoff(record: HostTurnRecord, request: HostTurnInput) -> HostTurnRecord:
-    if record.result is None or request.handoff is None:
+def _record_handoff_delivery(
+    conn: Connection, writes: HostLocalWrites, agent: UUID, record: HostTurnRecord, inbox_id: int
+) -> HostTurnRecord:
+    if record.result is None and record.failure_reason is not HostTurnFailure.INTERRUPTED:
         return record
-    return replace(
-        record,
-        result=record.result.model_copy(
-            update={"handoff_inbox_id": request.handoff.receipt.inbox_id}
+    if pending_handoff(conn, agent, inbox_id, existing=True) is None:
+        return record
+    if record.result is not None:
+        return replace(
+            record, result=record.result.model_copy(update={"handoff_inbox_id": inbox_id})
+        )
+    # An interrupted settlement consumes the input but has no result JSON. Its receipt shares
+    # the settlement transaction and carries only the handoff identity.
+    _ = writes.stage_inbound(
+        conn,
+        InboundRequest(
+            agent,
+            OriginPrincipal("system"),
+            handoff_delivery_key(inbox_id),
+            HARNESS_HANDOFF_DELIVERED_KIND,
+            "Harness handoff delivered before interruption.",
         ),
+        target=agent,
     )
+    return record
 
 
 def finish_turn(
@@ -36,6 +59,7 @@ def finish_turn(
     writes: HostLocalWrites,
     agent: UUID,
     now: datetime,
+    handoff_id: int | None,
 ) -> HostTurnRecord:
     if record.status is not HostTurnStatus.RECONCILIATION_REQUIRED:
         end_turn_timing(conn, claim.inbox_id, now)
@@ -49,6 +73,8 @@ def finish_turn(
             created_at=now,
         )
         record = replace(record, publication_id=publication.id)
+    if handoff_id is not None:
+        record = _record_handoff_delivery(conn, writes, agent, record, handoff_id)
     settled = settle_turn(conn, claim, record)
     if settled.result is not None and settled.result.invalid_visibility:
         stage_reply_correction(conn, writes, agent, settled)
