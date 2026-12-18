@@ -160,8 +160,9 @@ export function useLiveConversation(
     }).catch(() => undefined);
     if (!head) {
       queryClient.setQueryData<InfiniteData<LiveTimelinePage>>(key, (current) => {
-        const [previous, ...older] = current?.pages ?? [];
-        if (!current || previous?.attached_run_status !== "running") return current;
+        if (!current) return current;
+        const [previous, ...older] = current.pages;
+        if (previous.attached_run_status !== "running") return current;
         return { ...current, pages: [{ ...previous, attached_run_status: "unavailable" }, ...older] };
       });
       return;
