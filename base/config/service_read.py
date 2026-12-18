@@ -152,7 +152,6 @@ class ConfigAuthority:
             "llm_invoke_retry_delay_seconds",
             "llm_invoke_retry_max_delay_seconds",
             "llm_invoke_timeout_seconds",
-            "provider_guard_balance_min_cny",
             "web_deepseek_qps",
             "web_fetch_timeout_seconds",
             "web_search_timeout_seconds",
@@ -182,10 +181,7 @@ class ConfigAuthority:
     @overload
     def service_field_value(
         self,
-        name: Literal[
-            "provider_guard_balance_enabled",
-            "trace_enabled",
-        ],
+        name: Literal["trace_enabled",],
     ) -> bool: ...
 
     @overload
