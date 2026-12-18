@@ -22,6 +22,7 @@ __all__ = [
     "SYSTEM_NOTE_TRAIL",
     "context_window_key",
     "context_window_note",
+    "has_standing_context",
     "unwrap_system_note",
     "window_note_key",
     "wrap_system_note",
@@ -62,13 +63,35 @@ def context_window_key(root_key: str, revision: int) -> str:
     return f"mmh-context-window:{revision}:{root_key}"
 
 
+def has_standing_context(text: str) -> bool:
+    """Recognize standing context in the leading notes of a recorded input."""
+    while text.startswith(SYSTEM_NOTE_LEAD):
+        body, end, text = text[len(SYSTEM_NOTE_LEAD) :].partition(SYSTEM_NOTE_TRAIL)
+        if not end:
+            break
+        heading = body.partition("\n")[0]
+        if (
+            heading.endswith("Notice from MMH (turn guidance):")
+            or _window_revision(body) is not None
+        ):
+            return True
+        text = text.lstrip()
+    return False
+
+
 def window_note_key(root_key: str, text: str) -> str | None:
     """Recover the expected steering key from a standalone context-window note."""
-    body = unwrap_system_note(text)
+    if not (text.startswith(SYSTEM_NOTE_LEAD) and text.endswith(SYSTEM_NOTE_TRAIL)):
+        return None
+    revision = _window_revision(unwrap_system_note(text))
+    return context_window_key(root_key, revision) if revision is not None else None
+
+
+def _window_revision(body: str) -> int | None:
     heading = body.partition("\n")[0]
-    if body == text or not heading.startswith(_WINDOW_HEADING) or not heading.endswith(")"):
+    if not heading.startswith(_WINDOW_HEADING) or not heading.endswith(")"):
         return None
     number = heading[len(_WINDOW_HEADING) : -1]
     if not (0 < len(number) <= 19 and number.isascii() and number.isdecimal()):
         return None
-    return context_window_key(root_key, int(number))
+    return int(number)

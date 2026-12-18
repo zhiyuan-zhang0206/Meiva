@@ -11,5 +11,8 @@ adapter serializes them as text and supplies the provider's native image blocks.
 A profile selects the file-reading instructions and the built-in execute-code
 timeout note. A new session with no prior history receives standing context
 with its first input. A provider compaction opens the next context window and
-triggers another delivery. An existing session resume keeps its current window.
+triggers another delivery. When no running turn takes the note, the next input
+includes standing context if the provider record shows a compaction after the
+last delivery. A resume uses that same record check. Multiple idle compactions
+before the next input require one delivery.
 See [the harness contract](../../base/agents/docs/harness/harness.md).

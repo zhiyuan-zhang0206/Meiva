@@ -691,10 +691,21 @@ async def test_antigravity_checkpoint_refreshes_the_next_input(
         await send("first")
         path = next(home.glob("**/transcript_full.jsonl"))
         with path.open("a", encoding="utf-8") as stream:
-            _ = stream.write(json.dumps({"type": "CHECKPOINT", "status": "DONE"}) + "\n")
+            _ = stream.write(
+                json.dumps(
+                    {
+                        "step_index": len(path.read_text().splitlines()),
+                        "type": "CHECKPOINT",
+                        "status": "DONE",
+                    }
+                )
+                + "\n"
+            )
         if reopen:
             await adapter.retire(AGENT)
         await send("after checkpoint")
+        if reopen:
+            await adapter.retire(AGENT)
         await send("ordinary follow-up")
 
     inputs = [line for line in path.read_text().splitlines() if '"type": "USER_INPUT"' in line]

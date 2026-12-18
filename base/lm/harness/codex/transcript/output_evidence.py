@@ -348,7 +348,11 @@ def _segment(
     turn = _Turn(
         submitted,
         steered=steered,
-        window_inputs=_window_inputs(rows, anchor.turn_id, submitted.get("client_id")),
+        window_inputs=tuple(
+            item
+            for item in _window_inputs(rows, anchor.turn_id, submitted.get("client_id"))
+            if item not in steered
+        ),
         empty_final_mirror=empty_mirror,
     )
     for row in rows:
@@ -549,6 +553,30 @@ def _window_inputs(
         and (item := _item(event))
         and _is_window_input(item, opening_key)
     )
+
+
+def codex_record_input_keys(
+    rows: Sequence[RecordRow], turn_id: str, opening_key: str, input_keys: tuple[str, ...]
+) -> tuple[str, ...] | None:
+    """Include MMH window notes in the provider's ordered steering receipts."""
+    if input_keys and (input_keys[0] != opening_key or len(set(input_keys)) != len(input_keys)):
+        return None
+    windows = _window_inputs(rows, turn_id, opening_key)
+    if not windows:
+        return input_keys
+
+    ordinary = input_keys[1:]
+    notes = {key for item in windows if isinstance(key := item.get("client_id"), str)}
+    offsets: dict[str, int] = {}
+    for key in (*ordinary, *sorted(notes)):
+        match = _input(rows, key)
+        if match is None or match[0].turn_id != turn_id:
+            return None
+        offsets[key] = match[1].offset
+    ordered = tuple(sorted(offsets, key=offsets.__getitem__))
+    if tuple(key for key in ordered if key in ordinary) != ordinary:
+        return None
+    return (opening_key, *ordered)
 
 
 def _is_window_input(item: Mapping[str, object], opening_key: str) -> bool:

@@ -94,10 +94,14 @@ with its first input.
 
 Claude's `system/compact_boundary` and Codex's completed `contextCompaction` item
 trigger one standing-context note through the active turn's steering interface.
-If the running turn cannot take it, the note rides with the next input.
-Antigravity's transcript `CHECKPOINT` triggers delivery with the next input.
-The built-in loop reestablishes its own prompt and notes when it compacts. Handoff
-letters and per-turn items follow their original delivery rules.
+Before the next input, the Host compares the latest compaction with the latest
+recorded standing-context delivery. That comparison also works across Host
+restarts. Multiple idle compactions before the next input produce one note.
+Antigravity uses the native `step_index` of `CHECKPOINT` and input rows across
+its full and lite transcripts. It receives the note with the next input.
+The built-in loop reads its memory notes and discipline through its own window
+initialization. Handoff letters and per-turn items follow their original
+delivery rules.
 
 MMH launches Claude with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and Codex app-server
 with `-c features.memories=false`, `-c memories.generate_memories=false`, and

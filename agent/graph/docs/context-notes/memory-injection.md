@@ -12,10 +12,12 @@ registers all three, the `memory_discipline_section` prompt section, and the rec
 hook. The `meiva.memory` SDK surface is `meiva/memory.py`.
 
 The built-in harness puts the discipline in its system prompt and the registered
-notes right after it. MMH's external harnesses get the same ranked feature notes
-and portable discipline through the input composer. They receive standing context
-on a new provider session and after provider context compaction. Resuming a
-session uses the standing context it already holds. See
+notes right after it. The Host-managed built-in graph installs the memory feature's
+standing contributions in native window initialization. External harnesses get
+the same ranked feature notes and portable discipline through the input composer.
+They receive standing context on a new provider session and after provider
+context compaction. On resume the provider record determines whether a
+post-compaction delivery is still due. See
 [Standing Context](context-notes.md) for the registry and
 [MMH input composition](../../../../base/agents/docs/harness/harness.md#mmh-input-composition)
 for delivery.

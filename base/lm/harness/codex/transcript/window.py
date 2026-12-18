@@ -5,7 +5,7 @@ from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.codex.reconciliation.rollout import codex_home, rollout_path
-from base.lm.harness.codex.transcript.rollout import RolloutReader
+from base.lm.harness.codex.transcript.rollout import RolloutReader, parse_rollout_line
 from base.lm.harness.session.transcript.entries import (
     MAIN_RECORD,
     Anomaly,
@@ -125,3 +125,7 @@ def _client_id(row: Mapping[str, object]) -> str | None:
         return None
     wire = item.get("client_id")
     return wire if item.get("type") == "UserMessage" and isinstance(wire, str) else None
+
+
+def standing_context_entries(row: FileRow) -> list[AnyEntry]:
+    return parse_rollout_line({**row.row, "ordinal": row.offset}, record=MAIN_RECORD)

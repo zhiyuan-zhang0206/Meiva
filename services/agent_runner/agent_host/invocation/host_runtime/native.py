@@ -27,7 +27,6 @@ from base.agents.context.identity import AgentIdentity
 from base.agents.questions.model import OpenQuestion
 from base.clock import Clock
 from base.clock.ids import new_uuid
-from base.cluster.machine import MachineFacts
 from base.config.environment_read import environment_field_reader
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.dotenv_boot import load_meiva_env
@@ -45,6 +44,7 @@ from base.native_process.turn_identity import HostedServiceResources
 from base.packages.composer_commands import CommandCatalog
 from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills
+from meiva_builtins.features.registry import native_memory_context
 from services.agent_runner.agent_host.invocation.host_native import HostNativeTurn
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -167,11 +167,8 @@ class NativeGraph:
                 agent_uuid=agent,
             ),
             agent=self.slices,
-            extensions=(
-                EMPTY if request.hosted_context is None else request.hosted_context.extensions
-            ),
+            extensions=(EMPTY if request.hosted_context is None else native_memory_context()),
             hosted_context=request.hosted_context,
-            machine=MachineFacts.of(name=host_name, role="agent-runner"),
             commands=CommandCatalog.system(
                 skills=(
                     tuple
