@@ -91,8 +91,8 @@ configured in `$MEIVA_HOME/remote_hosts.toml` (`ssh://<alias>`).
 
 ## Cross-Machine Chrome
 
-Use `meiva computer list --json` to discover registered targets. `browser_status`
-reports the local or peer browser service's readiness. SSH rows report
+Use `meiva computer list --json` to discover the local and SSH targets.
+`browser_status` reports the local browser service's readiness. SSH rows report
 `unprobed (SSH)` because discovery does not open tunnels.
 
 ```python
