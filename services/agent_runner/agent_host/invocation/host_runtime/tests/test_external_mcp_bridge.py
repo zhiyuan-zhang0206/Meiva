@@ -24,6 +24,7 @@ from base.agents.incarnation.host_sdk import (
     AgentStatusRead,
 )
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.live_chat import AgentRoster
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -654,6 +655,9 @@ async def test_bridge_cross_host_routing(tmp_path: Path) -> None:
 
 async def _assert_ui_roster_and_inbox(ui: httpx.AsyncClient, ext_uuid: str, ext_alias: int) -> str:
     live = await ui_req(ui, "GET", "/api/chat/live/agents")
+    roster = AgentRoster.model_validate_json(json.dumps(live))
+    row = next(r for r in roster.agents if str(r.agent) == ext_uuid)
+    assert (row.harness, row.status) == ("external_mcp", "online")
     ext_row = next(r for r in _ROWS.validate_python(live["agents"]) if r["agent"] == ext_uuid)
     assert ext_row["alias"] == str(ext_alias) and "unread_count" not in ext_row
     cv_init = _OBJ.validate_python(ext_row["chat_view"])

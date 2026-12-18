@@ -8,7 +8,6 @@ from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Final
 
-from base.api_contracts.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from services.agent_runner.agent_host.invocation.host_schedules.store import (
     format_instant,
@@ -26,7 +25,6 @@ from .outbox import append_sync_event
 
 _VALID_STATUSES: Final[frozenset[str]] = frozenset({"online", "running", "idling"})
 _VALID_SUBAGENT_STATUSES: Final[frozenset[str]] = frozenset({"running", "idling"})
-_LIVE_HARNESS_VALUES: Final[frozenset[str]] = frozenset(h.value for h in Harness)
 
 
 def _normalize_subagent_entry(raw: Mapping[str, object]) -> dict[str, object]:
@@ -181,14 +179,13 @@ def project_external_subagents(ext: ExternalAgentRecord) -> tuple[bool, list[dic
     raw_list = ext.metadata.get("subagents")
     if not is_object_list(raw_list):
         return True, []
-    harness = ext.harness if ext.harness in _LIVE_HARNESS_VALUES else Harness.MEIVA.value
     active = [
         projected
         for raw in raw_list
         if is_object_dict(raw)
         and (
             projected := _project_subagent_row(
-                raw, harness=harness, connected_host=ext.connected_host
+                raw, harness=ext.harness, connected_host=ext.connected_host
             )
         )
         is not None
@@ -263,11 +260,9 @@ def build_external_roster_rows(
             "chat_view": chat_view.model_dump(mode="json"),
             "label": trimmed_label if trimmed_label else None,
             "active_schedules": ext_schedules,
-            "active_schedules_count": len(ext_schedules),
             "capabilities": {
                 "submit": True,
                 "stop": False,
-                "answer_questions": True,
                 "set_chat_visibility": True,
                 "advance_chat_seen": True,
                 "mark_chat_unread": True,

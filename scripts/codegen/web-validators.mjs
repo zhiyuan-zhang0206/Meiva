@@ -16,6 +16,9 @@ const { default: standaloneCode } = require('ajv/dist/standalone');
 // sit next to the host wire reader; `contracts/types.ts` exports each validated schema as `<Schema>Wire`.
 // meiva:link scripts/codegen/docs/types.md
 export const VALIDATORS = {
+  validateAgentRoster: { schema: 'AgentRoster', rows: ['agents'] },
+  validateLiveRosterAgent: { schema: 'LiveRosterAgent', rows: [] },
+  validateLiveHostModel: { schema: 'LiveHostModel', rows: [] },
   validateLiveTimelinePage: { schema: 'LiveTimelinePage', rows: ['entries', 'leading_cli_turns', 'prior_messages'] },
   validateLiveTimelineEntry: { schema: 'LiveTimelineEntry', rows: ['cli_turns'] },
   validateLiveCliTurn: { schema: 'LiveCliTurn', rows: [] },

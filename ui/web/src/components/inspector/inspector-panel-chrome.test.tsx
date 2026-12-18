@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { readLiveRosterResult } from "@/lib/transport/host/live-wire";
 import { useStore } from "@/lib/state/store";
 import { LiveChatViewProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { renderWithProviders as render } from "@/test-support/render";
@@ -11,6 +12,23 @@ afterEach(() => {
   cleanup();
   useStore.getState().setActiveId(null);
   vi.useRealTimers();
+});
+
+it.each([
+  { harness: "codex", status: "idling", title: "Codex", kind: "cluster", stop: true },
+  { harness: "external_mcp", status: "online", title: "External MCP", kind: "external", stop: false },
+])("renders configuration from a $harness roster row beside a malformed row", ({ harness, status, title, kind, stop }) => {
+  const row = {
+    agent: "0190a000-0000-7000-8000-000000000010", alias: null, node: "mini",
+    harness, status, kind, capabilities: { submit: true, stop },
+  };
+  const report = vi.fn();
+  const { agents: [metadata] } = readLiveRosterResult({ agents: [{ ...row, alias: 42 }, row] }, report);
+  render(<WallClockProvider wallNow={() => 0}><CurrentInspector metadata={metadata} /></WallClockProvider>);
+  expect(report).toHaveBeenCalledOnce();
+  const configuration = screen.getByText("Configuration").closest("section")!;
+  expect(within(configuration).getByText("mini")).toBeTruthy();
+  expect(within(configuration).getByText(title)).toBeTruthy();
 });
 
 it("focuses current Subagents and renders background activity on idling hidden agents", () => {
