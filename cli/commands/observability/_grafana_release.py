@@ -96,6 +96,10 @@ def _remove_work_tree(path: Path) -> None:
 def publish_grafana_release(staged: Path, destination: Path, *, previous: Path) -> None:
     backed_up = not destination.is_symlink() and destination.is_dir()
     if backed_up:
+        # `previous` is a freshly minted empty directory. macOS refuses (EACCES) to
+        # rename a sealed, read-only tree over an existing directory, empty or not, where
+        # Linux allows it; freeing the name first makes it a plain rename on both.
+        previous.rmdir()
         destination.rename(previous)
     else:
         destination.unlink(missing_ok=True)

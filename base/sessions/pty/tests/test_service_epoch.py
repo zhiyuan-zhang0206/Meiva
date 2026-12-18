@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from base.paths.tests.homes import unit_home as unit_home
+from base.paths.tests.homes import short_unit_home as short_unit_home
 from base.sessions.pty import client
 from base.sessions.pty.tests.pty_service import PtyServiceProcess, service_socket
 from base.sessions.pty.tests.pty_service import pty_service as pty_service

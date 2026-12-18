@@ -46,6 +46,17 @@ def service_socket() -> Path:
     return service_socket_path(service_run())
 
 
+# meiva:note
+# A test's service socket lives in the test's own directory, never in the user's shared
+# `/tmp/meiva-pty-<uid>` fallback that live services also use; a home short enough keeps
+# it there (`short_unit_home`, `short_tmp`).
+def _assert_not_shared(socket_path: Path) -> None:
+    assert socket_path.parent != fallback_dir(), (
+        f"{socket_path} is in the shared pty fallback directory: give the test a short home "
+        "(base.paths.tests.homes.short_unit_home, or base.host.tests.short_tmp)"
+    )
+
+
 class PtyServiceProcess:
     """The service subprocess of one test home; `start` it again after a crash."""
 
@@ -62,6 +73,7 @@ class PtyServiceProcess:
 
     def start(self) -> None:
         assert self.process is None or self.process.poll() is not None, "already running"
+        _assert_not_shared(service_socket_path(run_dir(self.home)))
         env = {**os.environ, "MEIVA_HOME": str(self.home), "HOME": str(self.home), **self.extra_env}
         with self.log.open("ab") as log:
             self.process = subprocess.Popen(
@@ -113,8 +125,7 @@ class FakePtyService:
     """
 
     def __init__(self, path: Path, sessions: list[dict[str, Any]]) -> None:
-        if path.parent == fallback_dir():
-            path.parent.mkdir(mode=0o700, exist_ok=True)
+        _assert_not_shared(path)
         path.unlink(missing_ok=True)
         self._path = path
         self._sessions = sessions

@@ -9,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 
+from base.host.tests.short_tmp import short_tmp as short_tmp
 from base.sessions.pty.paths import service_socket_path
 from base.sessions.pty.tests.pty_service import FakePtyService
 
@@ -182,7 +183,9 @@ def _tree_state(home: Path) -> list[tuple[str, int, int, int]]:
     ]
 
 
-def test_the_guard_reads_the_real_home_and_dials_and_writes_nothing(tmp_path: Path) -> None:
+def test_the_guard_reads_the_real_home_and_dials_and_writes_nothing(
+    tmp_path: Path, short_tmp: Path
+) -> None:
     """The guard finds a live session anchor by asking the home's own pty-sessions
     service, so it must read the real home (no scratch home): the service is the only
     place a PTY shell's cwd is written down. It is also the one tool a developer runs
@@ -194,7 +197,7 @@ def test_the_guard_reads_the_real_home_and_dials_and_writes_nothing(tmp_path: Pa
     script = (
         Path(__file__).resolve().parents[2] / "scripts" / "host_ops" / "check_worktree_remove.py"
     )
-    home = tmp_path / "meiva-home"
+    home = short_tmp / "meiva-home"  # short: the fake service's socket stays in this home
     (home / "run").mkdir(parents=True)
     target = tmp_path / "worktrees" / "wt-under-test"
     target.mkdir(parents=True)
