@@ -6,7 +6,7 @@
 "cli" = ["agent", "meiva", "meiva_builtins", "base", "services"]
 "conftest.py" = ["tests"]
 "ops" = ["base"]
-"schedules" = ["base", "meiva", "scripts"]
+"schedules" = ["base", "meiva"]
 "scripts" = ["meiva", "base", "cli", "services"]
 "scripts/codegen/openapi_schema.py" = ["ops"]
 "services" = ["meiva", "base"]

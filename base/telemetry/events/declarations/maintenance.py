@@ -5,31 +5,6 @@ from typing import NotRequired, TypedDict
 from base.telemetry.events.vocabulary import EventSpec, telemetry_event
 
 
-# meiva:note
-# One ci_usage_daily event per reconciliation day (05:00-05:00 cluster time): the CI workflow's runs and ceil-billed minutes for the window, split by attribution and OS; the attribution source is the legacy [Meiva-<id>] prefix, read from PR titles and commit subjects only when present (new PR titles carry none — rule. est_usd is the private-repo overage equivalent at the GitHub-hosted rates; the repo is currently public, so minutes are the billing fact. Per-agent detail lives in the attribution ledger, not here.
-# meiva:link base/telemetry/events/docs/maintenance-payloads.md
-class CiUsageDaily(TypedDict):
-    day: str
-    window_start: str
-    window_end: str
-    runs: int
-    attributed_runs: int
-    unattributed_runs: int
-    total_minutes: int
-    attributed_minutes: int
-    linux_minutes: int
-    macos_minutes: int
-    appended_runs: int
-    est_usd: float
-
-
-class DebtSweepDaily(TypedDict):
-    day: str
-    scan_status: str
-    action: str
-    worker_agent_id: int
-
-
 class UnderstandingEnqueueFailed(TypedDict):
     agent_id: int
     compact_version: int
@@ -141,23 +116,11 @@ EVENTS: dict[str, EventSpec] = {
         payload=ClaudeAuthKeepaliveRound,
         site="schedules/jobs/harness/claude_auth_keepalive.py:execute_round (via emit_system_event)",
     ),
-    "ci_usage_daily": telemetry_event(
-        "ci_usage_daily",
-        "daily CI-minute reconciliation totals (C9)",
-        payload=CiUsageDaily,
-        site="schedules/jobs/c9_report.py:report_day (positional emit)",
-    ),
     "retryable_scan": telemetry_event(
         "retryable_scan",
         "oldest pending age and item failures isolated in a bounded scan",
         payload=RetryableScan,
         site="base/telemetry/scan_metrics.py:report_scan",
-    ),
-    "debt_sweep_daily": telemetry_event(
-        "debt_sweep_daily",
-        "daily tech-debt mechanical scan and clearing-worker dispatch",
-        payload=DebtSweepDaily,
-        site="schedules/jobs/debt_sweep.py:sweep_day (positional emit)",
     ),
     "understanding_enqueue_failed": telemetry_event(
         "understanding_enqueue_failed",

@@ -76,10 +76,6 @@ BOUND_REASONS = {
     "meiva/tests/sdk_events/test_sdk_event_producer.py": (
         "an attachment binds its own context before the load"
     ),
-    "schedules/log-cred-mask-monthly-schedule.py": (
-        "runs inside the schedule runner, which binds the schedule actor context (with the "
-        "config owner's environment) before the script"
-    ),
 }
 
 

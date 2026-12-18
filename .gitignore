@@ -113,8 +113,8 @@ ui/web/junit-flaky.xml
 # credits panel; regenerated on demand, not repo content.
 /.impeccable.md
 
-# CI-usage attribution ledger — runtime data of scripts/ci/pull_requests/accounting.py,
-# appended on cluster hosts by the c9-daily-report schedule. Gitignored so
+# CI-usage attribution ledger — runtime data of scripts/ci/pull_requests/accounting.py.
+# Gitignored so
 # the source-tree guard stays quiet (the guard's documented contract for
 # gitignored paths).
 /scripts/ci/ci_usage/

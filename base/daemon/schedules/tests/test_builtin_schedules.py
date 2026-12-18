@@ -26,13 +26,8 @@ def _manifest(tmp_path: Path, entries: list[dict[str, object]]) -> Path:
 class TestLoadManifest:
     def test_loads_repo_manifest(self) -> None:
         assert [s.name for s in load_manifest()] == [
-            "c9-daily-report",
-            "debt-sweep-daily",
-            "model-update-tracker",
             "harness-cli-update",
             "claude-auth-keepalive",
-            "log-cred-mask-monthly",
-            "qa-keepalive",
         ]
 
     def test_an_unknown_field_fails_fast(self, tmp_path: Path) -> None:
