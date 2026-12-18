@@ -11,6 +11,7 @@ from typing import Literal
 
 import httpx
 
+from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.session import AttachedRuntimeAdapter
 
 from .bridge_state import BridgeState, BridgeStateStore
@@ -331,8 +332,17 @@ class ExternalBridgeService:
         if event_id is not None and event_id > self._state.last_sse_event_id:
             self._state = replace(self._state, last_sse_event_id=event_id)
             self.state_store.save(self._state)
-        if payload.get("event_type") == "inbox_message":
+        if payload.get("event_type") != "inbox_message":
+            return
+        inner = payload.get("payload")
+        inbox_id = _as_int(inner.get("inbox_id")) if is_object_dict(inner) else None
+        if inbox_id is None:
             _ = await self.drain_inbox_once()
+        elif inbox_id > 0:
+            # The next unread row may have a different ID if this item was already ACKed.
+            messages = await self.mcp.get_inbox(after_id=inbox_id - 1, limit=1)
+            if messages and _as_int(messages[0].get("id")) == inbox_id:
+                _ = await self._deliver_inbox_item(messages[0])
 
     async def _wake_loop(self, stop_event: asyncio.Event) -> None:
         delay = self.config.reconnect_base_s
