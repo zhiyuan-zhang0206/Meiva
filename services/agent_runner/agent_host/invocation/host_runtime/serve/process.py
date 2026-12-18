@@ -53,7 +53,6 @@ from ..interactions.host_shells import HostShells
 from ..interactions.mcp_ops.external_mcp_ops import HostDeliverFn
 from ..interactions.questions import HostQuestions
 from ..interactions.runtime_overrides import (
-    RUNTIME_PATH,
     RuntimeHarnesses,
     RuntimeStore,
     open_runtime_harnesses,
@@ -522,6 +521,7 @@ async def _run_live_services(
             on_user_send=usage.observe_user_send,
             commands=HostCommands.from_entries(home, process.environ, config.agents),
             birth_labels=labels,
+            runtime=runtime_route(harness, provider_roster, worker_identities),
         )
         operator_activity = OperatorActivity(
             writes,
@@ -565,9 +565,6 @@ async def _run_live_services(
             **local_operator_routes(local_routes, delivery, op_relay),
             ("POST", HOST_ACTIVITY_PATH): read_usage,
             ("POST", HOST_ATTENTION_FOCUS_PATH): usage.activity.record_focus,
-            ("POST", RUNTIME_PATH): runtime_route(
-                harness, provider_roster, worker_identities, provisioned.aliases, birth_service
-            ),
             **live_status.routes(),
             **sched_http,
             ("POST", HOST_QUIESCE_PATH): quiesce_route(quiesce, lambda: turns.running_count),

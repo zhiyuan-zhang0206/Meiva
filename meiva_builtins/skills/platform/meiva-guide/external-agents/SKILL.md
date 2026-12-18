@@ -104,8 +104,8 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
   switch harnesses bidirectionally (`meiva` <-> external or external <-> external)
   on restart. Put the handoff in the restart message or link to a file with
   longer context. Each harness has its own conversation context. Read the agent's
-  recent conversation with `meiva agents timeline <id> --limit 50`. On the local
-  Agent Host, `meiva agents configure <id> --model <model> --harness <harness>`
+  recent conversation with `meiva agents timeline <id> --limit 50`. From any
+  enrolled host, `meiva agents configure <id> --model <model> --harness <harness>`
   changes the runtime for subsequent turns without a handoff message. Follow
   the preconditions and handoff contract in
   [agents](../agents/SKILL.md#switching-harnesses--handoff-process).

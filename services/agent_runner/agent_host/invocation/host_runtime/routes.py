@@ -69,10 +69,13 @@ from .interactions.operator_contracts import (
     OperatorAgentTarget,
     OperatorAnswerQuestions,
     OperatorCancelTurn,
+    OperatorConfigure,
     OperatorHistory,
     OperatorLabel,
     OperatorReadTurn,
+    OperatorReconcileTurn,
     OperatorScopedWatch,
+    OperatorSettleTurn,
     OperatorSubmit,
     OperatorTimelinePage,
     RoutedOperatorRequest,
@@ -192,6 +195,7 @@ class LocalRoutes:
     on_user_send: UserSendObserver | None = None
     commands: HostCommands | None = None
     birth_labels: Callable[[UUID], str | None] = lambda _agent: None
+    runtime: RouteHandler | None = None
 
     def build(
         self,
@@ -226,6 +230,11 @@ class LocalRoutes:
             ),
             ("POST", "/host-local/steps"): _errors(current("steps", OperatorAgentTarget)),
             ("POST", "/host-local/label"): _errors(current("label", OperatorLabel)),
+            ("POST", "/host-local/reconcile"): _errors(current("reconcile", OperatorReconcileTurn)),
+            ("POST", "/host-local/settle"): _errors(current("settle", OperatorSettleTurn)),
+            ("POST", "/host-local/agents/runtime"): _errors(
+                current("configure", OperatorConfigure)
+            ),
             ("POST", "/host-local/commands"): _errors(
                 partial(
                     read_host_commands,
@@ -240,24 +249,18 @@ class LocalRoutes:
                 self.external_bridge, operator_roster or self.empty_operator_roster
             ),
         }
-        if self.prove_reconciliation is not None or self.interrupt_reconciliation is not None:
-            routes["POST", "/host-local/reconcile"] = _errors(
-                partial(
-                    reconcile_route,
-                    self.turns,
-                    self.agents,
-                    self.require_agent,
-                    self.local_principal.value,
-                    self.prove_reconciliation,
-                    self.interrupt_reconciliation,
-                )
-            )
-        routes["POST", "/host-local/settle"] = _errors(
-            partial(settle_route, self.turns, self.require_agent)
-        )
         if delivery is not None:
             routes["POST", "/host-local/send"] = _errors(partial(self.send, delivery=delivery))
         return routes
+
+    def _turn_repair(self, action: OperatorAction) -> RouteHandler:
+        if action == "settle":
+            return partial(settle_route, self.turns, self.require_agent)
+        if action == "configure":
+            return self.runtime or _no_runtime
+        repair = (self.prove_reconciliation, self.interrupt_reconciliation)
+        args = (self.turns, self.agents, self.require_agent, self.local_principal.value, *repair)
+        return partial(reconcile_route, *args)
 
     def _routed(
         self,
@@ -345,6 +348,9 @@ class LocalRoutes:
         if action == "label":
             args = (self.writes, self.require_agent, self.birth_labels, agent, authorize)
             return await _errors(partial(write_operator_label, *args))(body)
+
+        if action in {"reconcile", "settle", "configure"}:
+            return await _errors(self._turn_repair(action))(body)
 
         if action == "steps":
             return await _errors(
@@ -745,6 +751,10 @@ def local_operator_routes(
     )
     scoped = {("POST", "/host-local/operator-scoped"): routes.scoped_handler(relay)}
     return with_agent_refs({**built, **scoped}, routes.agent_by_alias)
+
+
+async def _no_runtime(_raw: bytes) -> JSONAnswer:
+    return _json(404, {"error": "runtime overrides need an external harness host"})
 
 
 def operator_worker_identities(

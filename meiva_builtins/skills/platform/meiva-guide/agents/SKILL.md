@@ -84,8 +84,9 @@ Write the handoff in the restart message across all entry points. If it is
 longer than a few paragraphs, write it to a file and point to its path.
 
 - **Gateway REST API**: `POST /api/agents/{agent_id}/restart` with body `{"message": "<handoff or path>", "config_overlay": {"harness": "...", "llm_model": "<model>", "reasoning_effort": "<effort>"}}`
-- **Local Agent Host CLI**: `meiva agents configure <agent_id> --model <model> --harness codex --reasoning-effort <effort>`
-  changes the runtime for subsequent turns (`--clear` restores the birth configuration).
+- **Agent Host CLI**: `meiva agents configure <agent_id> --model <model> --harness codex --reasoning-effort <effort>`
+  changes the runtime for subsequent turns (`--clear` restores the birth configuration); the
+  local host routes it to the host that runs the agent.
   It carries no message, so it delivers no handoff.
 
 ### Preconditions, Invariants & Handoff Process
