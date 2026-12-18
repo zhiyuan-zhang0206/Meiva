@@ -74,9 +74,7 @@ Status = Literal["ok", "failed", "skipped"]
 
 # meiva:note
 # The reasons a round ends without having run the keepalive command.
-WithoutRun = Literal[
-    "non_production", "oauth_token_configured", "claude_not_found", "not_logged_in", "login_expired"
-]
+WithoutRun = Literal["oauth_token_configured", "claude_not_found", "not_logged_in", "login_expired"]
 
 
 @dataclass(frozen=True)
@@ -159,7 +157,6 @@ def _output_tail(text: str) -> str:
 
 
 _WITHOUT_RUN: dict[WithoutRun, tuple[Status, str]] = {
-    "non_production": ("skipped", "skipped: non-production identity"),
     "oauth_token_configured": (
         "skipped",
         "skipped: sessions sign in with the configured CLAUDE_CODE_OAUTH_TOKEN, which does not "

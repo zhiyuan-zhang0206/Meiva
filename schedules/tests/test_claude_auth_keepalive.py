@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import sys
 from collections.abc import Callable, Mapping, Sequence
 from itertools import pairwise
 from datetime import UTC, datetime, timedelta
@@ -123,8 +121,7 @@ def test_failure_log_keeps_the_last_lines_and_masks_credentials() -> None:
 
 
 def test_decide_without_run_reasons() -> None:
-    for reason in ("non_production", "oauth_token_configured"):
-        assert decide_without_run(reason).status == "skipped"
+    assert decide_without_run("oauth_token_configured").status == "skipped"
     for reason in ("claude_not_found", "not_logged_in", "login_expired"):
         decision = decide_without_run(reason)
         assert decision.status == "failed"
@@ -246,7 +243,6 @@ def _run(
     inputs: ScheduleInputs,
     tmp_path: Path,
     *,
-    production: bool,
     locate: Callable[[Path, Mapping[str, str]], str | None],
     calls: _Calls,
 ) -> None:
@@ -256,7 +252,6 @@ def _run(
         inputs=inputs,
         user_home=tmp_path / "user",
         base_env={"PATH": "/usr/bin:/bin"},
-        is_production=production,
         locate=locate,
         run_command=calls,
     )
@@ -272,7 +267,6 @@ def test_a_healthy_round_runs_the_status_check_then_one_keepalive(
     _run(
         _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
-        production=True,
         locate=_locate_found,
         calls=calls,
     )
@@ -307,7 +301,6 @@ def test_credential_variables_never_reach_either_child_and_cwd_is_neutral(
             "CLAUDE_CODE_OAUTH_TOKEN": "",
             "KEEP_ME": "yes",
         },
-        is_production=True,
         locate=_locate_found,
         run_command=calls,
     )
@@ -331,7 +324,6 @@ def test_a_missing_binary_is_recorded_and_nothing_runs(
     _run(
         _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
-        production=True,
         locate=_locate_missing,
         calls=calls,
     )
@@ -357,7 +349,6 @@ def test_a_logged_out_machine_is_recorded_and_no_model_call_is_made(
     _run(
         _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
-        production=True,
         locate=_locate_found,
         calls=calls,
     )
@@ -382,7 +373,6 @@ def test_an_unreadable_status_still_attempts_the_keepalive(
     _run(
         _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
-        production=True,
         locate=_locate_found,
         calls=calls,
     )
@@ -399,7 +389,6 @@ def test_a_failing_command_is_logged_with_exit_code_and_does_not_raise(
     _run(
         _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
-        production=True,
         locate=_locate_found,
         calls=calls,
     )
@@ -416,47 +405,6 @@ def test_a_failing_command_is_logged_with_exit_code_and_does_not_raise(
         "slot_timestamp_seconds": _SLOT.timestamp(),
         "login_expiry_timestamp_seconds": 0.0,
     }
-
-
-def test_a_non_production_identity_skips_without_running_anything(
-    machine_identity: MachineIdentityReader,
-    emitted_events: EmittedEvents,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    calls = _Calls([])
-    _run(
-        _inputs(machine_identity, emitted_events, tmp_path),
-        tmp_path,
-        production=False,
-        locate=_locate_found,
-        calls=calls,
-    )
-
-    assert calls.argvs == []
-    assert "skipped: non-production identity" in capsys.readouterr().out
-    (event,) = emitted_events.named("claude_auth_keepalive_round")
-    assert event.attributes == {"status": "skipped", "reason": "non_production"}
-
-
-def test_schedule_script_once_flag_skips_on_a_non_production_home(tmp_path: Path) -> None:
-    (tmp_path / ".env").write_text("MEIVA_MACHINE_NAME=runner-test\n")
-    script = _REPO_ROOT / "schedules" / "jobs" / "harness" / "claude-auth-keepalive-schedule.py"
-    done = subprocess.run(
-        [sys.executable, str(script), "--once"],
-        cwd=_REPO_ROOT,
-        env={
-            **os.environ,
-            "MEIVA_HOME": str(tmp_path),
-            "MEIVA_MACHINE_NAME": "runner-test",
-        },
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
-    assert "claude-auth-keepalive: skipped: non-production identity" in done.stdout
 
 
 def _status_expiring_in(left: timedelta) -> CommandResult:
@@ -492,7 +440,6 @@ def test_a_login_ending_within_seven_days_is_warned_about_and_still_kept_alive(
     _run(
         _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
-        production=True,
         locate=_locate_found,
         calls=calls,
     )
@@ -523,7 +470,6 @@ def test_a_login_further_out_than_seven_days_is_not_warned_about(
     _run(
         _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
-        production=True,
         locate=_locate_found,
         calls=calls,
     )
@@ -547,7 +493,6 @@ def test_an_expired_login_fails_the_round_without_a_model_call(
     _run(
         _inputs(machine_identity, emitted_events, tmp_path),
         tmp_path,
-        production=True,
         locate=_locate_found,
         calls=calls,
     )
@@ -572,7 +517,6 @@ def test_a_configured_subscription_token_skips_the_round(
         inputs=_inputs(machine_identity, emitted_events, tmp_path),
         user_home=tmp_path / "user",
         base_env={"PATH": "/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN": _FAKE_KEY},
-        is_production=True,
         locate=_locate_found,
         run_command=calls,
     )

@@ -84,7 +84,7 @@ class HarnessCliUpdateRound(TypedDict):
 
 # meiva:note
 # One Claude Code login keepalive round: status ("ok" | "failed" | "skipped"), the reason it did not
-# succeed (claude_not_found, not_logged_in, nonzero_exit, timeout, non_production), and the exit code
+# succeed (claude_not_found, not_logged_in, nonzero_exit, timeout), and the exit code
 # of the keepalive command when it ran. The command's output never enters the payload.
 # meiva:link base/telemetry/events/docs/maintenance-payloads.md
 class ClaudeAuthKeepaliveRound(TypedDict):

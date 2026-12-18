@@ -52,23 +52,8 @@ def execute_round(
     inputs: ScheduleInputs,
     user_home: Path,
     base_env: Mapping[str, str],
-    is_production: bool,
     run_shell: ShellRunner,
 ) -> None:
-    if not is_production:
-        decision = decide_round(None, skipped_non_production=True)
-        print(f"[{slot.isoformat()}] {PROCESS_NAME}: {decision.log_line}")
-        emit_system_event(
-            _EVENT_NAME,
-            decision.telemetry_payload,
-            process=PROCESS_NAME,
-            producer=inputs.producer,
-            machine_reader=inputs.machine.name,
-            image=inputs.image,
-            home=inputs.home,
-        )
-        return
-
     report = converge_local_harness_clis(
         user_home=user_home,
         meiva_home=inputs.home,
