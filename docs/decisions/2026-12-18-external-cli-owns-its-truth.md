@@ -186,6 +186,10 @@ it only as a `queued_command` attachment.
   cursor; it is placed on the timeline after the inbox id of the latest host turn when it was
   recorded. Unread, the last message and the read bound follow the `agent_publications`
   sequence. Old `harness_turn` rows stay in `host_inbox` and are hidden from the timeline.
+  A CLI turn has no timeline key of its own: a live timeline page nests it under the inbox row it
+  follows (`cli_turns`), or under `leading_cli_turns` before every row, and the page key and cursor
+  stay the inbox id (2026-12-18, after a top-level CLI turn that reused its row's inbox id made the
+  web reader reject the whole page).
 - Step 8 records a turn Antigravity runs by itself the same way (`host_cli_turns`). An unproved
   turn is logged and blocks nothing; the `host_agy_background` tables, their unconfirmed count and
   its interrupt refusal, and the unused `harness_turn_stall_seconds` setting are gone.

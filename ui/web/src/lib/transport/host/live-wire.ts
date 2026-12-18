@@ -283,7 +283,7 @@ function utcMessageInstant(value: unknown): value is string {
 }
 
 function turn(value: unknown): value is LiveTurn {
-  return record(value) && integer(value.inbox_id, value.entry_kind === "cli_turn" ? 0 : 1) &&
+  return record(value) && integer(value.inbox_id, 1) &&
     (value.inbox_id_decimal === undefined || value.inbox_id_decimal === String(value.inbox_id)) &&
     (value.foreground_inbox_id === undefined || integer(value.foreground_inbox_id, 1)) &&
     integer(value.generation, 0) && status(value.status) && typeof value.input === "string" &&
@@ -305,8 +305,7 @@ function turn(value: unknown): value is LiveTurn {
     (value.ended_at == null || utcMessageInstant(value.ended_at)) &&
     (value.work_items === undefined || workItems(value.work_items)) &&
     (value.attachments === undefined || (Array.isArray(value.attachments) && value.attachments.every(isChatAttachment))) &&
-    (value.entry_kind === undefined || value.entry_kind === "turn" || value.entry_kind === "display_to_user" ||
-      (value.entry_kind === "cli_turn" && positiveInt64(value.publication_id_decimal))) &&
+    (value.entry_kind === undefined || value.entry_kind === "turn" || value.entry_kind === "display_to_user") &&
     (value.display_id === undefined || integer(value.display_id, 1)) &&
     (value.suggestions === undefined || (Array.isArray(value.suggestions) && value.suggestions.every((s: unknown) => typeof s === "string")));
 }
@@ -340,18 +339,85 @@ function readPriorCursor(value: unknown): string | null | undefined {
   return value;
 }
 
-export function readLiveTimeline(value: unknown, before: number | null): LiveTimelinePage {
-  if (!record(value) || !Array.isArray(value.entries) || !value.entries.every(turn)) {
+interface WireCliTurn {
+  readonly publication_id_decimal: string;
+  readonly generation: number;
+  readonly reply: string | null;
+  readonly reply_created_at: string;
+  readonly reply_unavailable?: true;
+}
+
+function cliTurn(value: unknown): value is WireCliTurn {
+  return record(value) && positiveInt64(value.publication_id_decimal) && integer(value.generation, 0) &&
+    (value.reply === null || typeof value.reply === "string") && utcMessageInstant(value.reply_created_at) &&
+    (value.reply_unavailable === undefined || (value.reply_unavailable === true && value.reply === null));
+}
+
+/** A CLI turn as a display-only entry placed right after the inbox row it follows (0: before them all). */
+function cliEntry(turn: WireCliTurn, after: number): LiveTurn {
+  return {
+    entry_kind: "cli_turn", inbox_id: after, generation: turn.generation, status: "completed",
+    input: "", input_source: "other", input_origin: "cli", reply: turn.reply,
+    reply_created_at: turn.reply_created_at, publication_id_decimal: turn.publication_id_decimal,
+    ...(turn.reply_unavailable ? { reply_unavailable: true } : {}),
+  };
+}
+
+/** The CLI turns following inbox row `after`, newest first like the page; malformed ones reported. */
+function cliEntries(value: unknown, after: number, report: (problem: string) => void): LiveTurn[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    report(`CLI turns after inbox row ${after} are not a list`);
+    return [];
+  }
+  const entries: LiveTurn[] = [];
+  for (const turn of value) {
+    if (cliTurn(turn)) entries.push(cliEntry(turn, after));
+    else report(`malformed CLI turn after inbox row ${after}`);
+  }
+  return entries.reverse();
+}
+
+function rowLabel(value: unknown): string {
+  return record(value) && integer(value.inbox_id, 0) ? `inbox row ${value.inbox_id}` : "a row without an inbox id";
+}
+
+// meiva:note
+// A page is read row by row. A row the reader cannot vouch for, or one out of order, is reported and
+// left out, so one unknown or malformed row never blanks the whole conversation. Rows are keyed and
+// ordered by inbox id, newest first; the cursor is the inbox id of the page's last row. A CLI turn has
+// no inbox row: it rides on the row it follows (`cli_turns`) or, before every row, on the page that
+// reaches the start (`leading_cli_turns`), and is laid out as a display-only entry after its row.
+export function readLiveTimeline(
+  value: unknown, before: number | null, report: (problem: string) => void,
+): LiveTimelinePage {
+  if (!record(value) || !Array.isArray(value.entries)) {
     throw new Error("Invalid live Chat timeline.");
   }
+  const entries: LiveTurn[] = [];
   let last = before;
-  for (const entry of value.entries) {
-    if (last !== null && entry.inbox_id >= last) throw new Error("Invalid live Chat timeline ordering.");
-    last = entry.inbox_id;
+  let accepted: number | null = null;
+  for (const row of value.entries) {
+    if (!turn(row)) {
+      report(`malformed ${rowLabel(row)}`);
+      continue;
+    }
+    if (last !== null && row.inbox_id >= last) {
+      report(`${rowLabel(row)} out of order`);
+      continue;
+    }
+    last = accepted = row.inbox_id;
+    const { cli_turns: following, ...fields }: LiveTurn & { cli_turns?: unknown } = row;
+    entries.push(...cliEntries(following, row.inbox_id, report), fields);
   }
   const cursor = value.next_before_id;
-  if (cursor !== null && (!integer(cursor, 1) || value.entries.length === 0 || cursor !== last)) {
+  if (cursor !== null && (!integer(cursor, 1) || value.entries.length === 0 ||
+      (before !== null && cursor >= before) || (accepted !== null && cursor > accepted))) {
     throw new Error("Invalid live Chat timeline cursor.");
+  }
+  if (value.leading_cli_turns !== undefined) {
+    if (cursor === null) entries.push(...cliEntries(value.leading_cli_turns, 0, report));
+    else report("leading CLI turns on a page that does not reach the start");
   }
   const earlier = readPriorCursor(value.next_before_prior_id);
   const prior = value.prior_messages === undefined ? undefined : readPriorMessages(value.prior_messages, cursor);
@@ -359,7 +425,7 @@ export function readLiveTimeline(value: unknown, before: number | null): LiveTim
     throw new Error("Invalid earlier Chat cursor.");
   }
   return {
-    entries: value.entries,
+    entries,
     ...(utcMessageInstant(value.server_now) ? { server_now: value.server_now } : {}),
     next_before_id: cursor,
     ...(prior === undefined ? {} : { prior_messages: prior }),
@@ -367,8 +433,10 @@ export function readLiveTimeline(value: unknown, before: number | null): LiveTim
   };
 }
 
-export function readEarlierChatTimeline(value: unknown, before: string): LiveTimelinePage {
-  const page = readLiveTimeline(value, null);
+export function readEarlierChatTimeline(
+  value: unknown, before: string, report: (problem: string) => void,
+): LiveTimelinePage {
+  const page = readLiveTimeline(value, null, report);
   if (page.entries.length !== 0 || page.next_before_id !== null ||
       page.prior_messages === undefined || page.next_before_prior_id === undefined ||
       page.next_before_prior_id === before) {

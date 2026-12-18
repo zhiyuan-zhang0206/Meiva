@@ -64,15 +64,6 @@ drain timeouts or assume old code understands a new flag. Record before rollout:
 - Verified recovery point and supported rollback or fix-forward plan.
 - Safe bootstrapping under the old imported orchestrator.
 
-Deploy only through `scripts.host_ops.host_deploy` (`host activate`, `fleet`, or the
-cutover bootstrap for a one-shot plist migration), by fixed SHA, canary host first. Start the
-canary while main's CI runs and promote the fleet only when both are green. All hosts are
-equal: a host is skipped only for a stated, current blocker, and still receives deploys it can
-take. Check `uptime` on each target first; a loaded host misses the health timeout and rolls
-back. launchd keeps a job's `ProgramArguments` from load time, so a changed plist takes effect
-only after `launchctl bootout` and `bootstrap`; a restart or `kickstart` keeps the old
-arguments (`loaded_differs` in `scripts/host_ops/host_deploy/plist.py`).
-
 Prepare downloads, builds and remote backup transfer while serving when the
 supported protocol permits. Never remove recovery gates to shorten maintenance.
 Report actual phase elapsed time and failed-host state. Docker is not a deployment prerequisite.

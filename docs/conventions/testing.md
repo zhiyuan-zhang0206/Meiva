@@ -222,8 +222,5 @@ there. Interrupted test processes can leave detached child processes (hosts, bro
 dev servers). Identify the exact temporary home and the process's authority before
 acting; do not identify an orphan merely by age, process name or parent PID. Never use a
 bare filename substring with `pkill -f`: it can match production too. Prefer exact PIDs
-and inspect the full command line and process identity before cleanup. Stop only processes
-you started, by recorded PID or your own process group; a probe that launches a CLI records
-its PIDs and cleans up by them. Never `killall` (see
-[a host that also serves production](../contributing.md#a-host-that-also-serves-production)). Preserve a
+and inspect the full command line and process identity before cleanup. Preserve a
 checkout while live processes or sessions are anchored there.

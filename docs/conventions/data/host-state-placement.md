@@ -5,8 +5,7 @@ Every piece of Agent Host data belongs to one of two places:
 - **SQLite (`state/host.db` or `state/agents/<uuid>/agent.db`)** holds data the running host
   writes. That covers anything that grows with use, anything that must commit in one
   transaction with other state, and anything that is queried. The Agent registry, aliases,
-  birth reservations and signed membership belong here. The running host is the only writer of
-  both databases; other processes ask it through its capability service.
+  birth reservations and signed membership belong here.
 - **`host.json`** is the static node bootstrap. Only deploy tooling or the operator CLI writes
   it, and the host reads it at startup. It holds only:
   - what must be known before the database opens;

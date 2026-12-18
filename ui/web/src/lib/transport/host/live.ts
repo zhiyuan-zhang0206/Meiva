@@ -40,6 +40,11 @@ interface LiveSession {
 
 type Request = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
 
+/** A timeline row the reader left out; the rest of the page still shows. */
+function reportSkippedRow(problem: string) {
+  console.warn(`[live-chat] skipped ${problem}`);
+}
+
 function sameGrant(left: LiveChatAgent, right: LiveChatAgent): boolean {
   return left.node === right.node && left.generation === right.generation &&
     left.harness === right.harness && left.alias === right.alias;
@@ -186,7 +191,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       if (signedIn !== session || !current || !sameGrant(current, row)) {
         throw new ApiError(409, "The live Chat scope changed.");
       }
-      const page = readLiveTimeline(payload, before);
+      const page = readLiveTimeline(payload, before, reportSkippedRow);
       if (page.entries.some(({ generation }) => generation !== row.generation)) {
         throw new ApiError(409, "The live Chat scope changed.");
       }
@@ -200,7 +205,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       });
       const payload = await request(resource(row, "timeline", query), signal);
       requireScope(session, row);
-      return readEarlierChatTimeline(payload, before);
+      return readEarlierChatTimeline(payload, before, reportSkippedRow);
     },
     async questions(row: LiveChatAgent, signal: AbortSignal) {
       const session = authorize();

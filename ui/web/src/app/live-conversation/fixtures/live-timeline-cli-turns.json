@@ -1,0 +1,146 @@
+{
+  "pages": [
+    {
+      "entries": [
+        {
+          "cancel_requested": false,
+          "cli_turns": [
+            {
+              "generation": 0,
+              "publication_id": 6,
+              "publication_id_decimal": "6",
+              "reply": "answer after three",
+              "reply_created_at": "2026-12-13T00:00:00+00:00",
+              "result": {
+                "evidence_ref": "verified-after three",
+                "harness": "claude_code",
+                "provider_status": null,
+                "provider_turn_id": "after three",
+                "reply_ref": "reply-after three",
+                "session_id": "test-session"
+              }
+            }
+          ],
+          "ended_at": "2026-12-13T00:00:00+00:00",
+          "failure_reason": null,
+          "generation": 0,
+          "inbox_id": 3,
+          "inbox_id_decimal": "3",
+          "input": "three",
+          "input_created_at": "2026-12-13T00:00:00+00:00",
+          "input_origin": "system",
+          "input_source": "other",
+          "kind": "chat",
+          "publication_id": 5,
+          "publication_id_decimal": "5",
+          "reply": "answer three",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "evidence_ref": "verified-three",
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "three",
+            "reply_ref": "reply-three",
+            "session_id": "test-session"
+          },
+          "started_at": "2026-12-13T00:00:00+00:00",
+          "status": "completed"
+        },
+        {
+          "cancel_requested": false,
+          "ended_at": "2026-12-13T00:00:00+00:00",
+          "failure_reason": null,
+          "generation": 0,
+          "inbox_id": 2,
+          "inbox_id_decimal": "2",
+          "input": "two",
+          "input_created_at": "2026-12-13T00:00:00+00:00",
+          "input_origin": "system",
+          "input_source": "other",
+          "kind": "chat",
+          "publication_id": 4,
+          "publication_id_decimal": "4",
+          "reply": "answer two",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "evidence_ref": "verified-two",
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "two",
+            "reply_ref": "reply-two",
+            "session_id": "test-session"
+          },
+          "started_at": "2026-12-13T00:00:00+00:00",
+          "status": "completed"
+        }
+      ],
+      "next_before_id": 2
+    },
+    {
+      "entries": [
+        {
+          "cancel_requested": false,
+          "cli_turns": [
+            {
+              "generation": 0,
+              "publication_id": 3,
+              "publication_id_decimal": "3",
+              "reply": "answer after one",
+              "reply_created_at": "2026-12-13T00:00:00+00:00",
+              "result": {
+                "evidence_ref": "verified-after one",
+                "harness": "claude_code",
+                "provider_status": null,
+                "provider_turn_id": "after one",
+                "reply_ref": "reply-after one",
+                "session_id": "test-session"
+              }
+            }
+          ],
+          "ended_at": "2026-12-13T00:00:00+00:00",
+          "failure_reason": null,
+          "generation": 0,
+          "inbox_id": 1,
+          "inbox_id_decimal": "1",
+          "input": "one",
+          "input_created_at": "2026-12-13T00:00:00+00:00",
+          "input_origin": "system",
+          "input_source": "other",
+          "kind": "chat",
+          "publication_id": 2,
+          "publication_id_decimal": "2",
+          "reply": "answer one",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "evidence_ref": "verified-one",
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "one",
+            "reply_ref": "reply-one",
+            "session_id": "test-session"
+          },
+          "started_at": "2026-12-13T00:00:00+00:00",
+          "status": "completed"
+        }
+      ],
+      "leading_cli_turns": [
+        {
+          "generation": 0,
+          "publication_id": 1,
+          "publication_id_decimal": "1",
+          "reply": "answer before any input",
+          "reply_created_at": "2026-12-13T00:00:00+00:00",
+          "result": {
+            "evidence_ref": "verified-before any input",
+            "harness": "claude_code",
+            "provider_status": null,
+            "provider_turn_id": "before any input",
+            "reply_ref": "reply-before any input",
+            "session_id": "test-session"
+          }
+        }
+      ],
+      "next_before_id": null
+    }
+  ]
+}

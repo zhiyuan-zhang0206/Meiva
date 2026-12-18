@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -86,18 +87,23 @@ def timeline_sender_lookup(
 
 
 # meiva:note
-# A turn a CLI ran by itself has no inbox row (`settlement/cli_turns.py`); it shows on the live timeline
-# right after the inbox row it was written after. A page of inbox rows takes the CLI turns placed after
-# the rows it covers: after the cursor row up to its last row, through the end of the timeline when it
-# is the last page, so each CLI turn is on one page.
+# A turn a CLI ran by itself has no inbox row (`settlement/cli_turns.py`), so it has no timeline key
+# of its own. It rides on the visible inbox row it follows, the newest one at or before its
+# `after_inbox_id`, and the page key and cursor stay the inbox id. A page holds the CLI turns of its
+# own rows, so each CLI turn is on one page and a cut page keeps a row with its CLI turns. CLI turns
+# before every visible row ride on the page that reaches the start of the timeline (`leading`).
 # meiva:link docs/decisions/2026-12-18-external-cli-owns-its-truth.md
 @dataclass(frozen=True, slots=True)
-class CliTimelineEntry:
-    turn: CliTurn
+class TimelineRow:
+    entry: HostTimelineEntry
+    cli_turns: tuple[CliTurn, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class TimelinePlacement:
+    rows: list[TimelineRow]
+    leading: tuple[CliTurn, ...]
     generation: int
-
-
-type TimelineRow = HostTimelineEntry | CliTimelineEntry
 
 
 def with_cli_turns(
@@ -106,52 +112,52 @@ def with_cli_turns(
     page: Sequence[HostTimelineEntry],
     *,
     cursor: int | None,
+    beyond: int | None,
     descending: bool,
-    more: bool,
     authorize: HostScopeCheck | None,
-) -> list[TimelineRow]:
-    ids = [entry.fact.receipt.inbox_id for entry in page]
-    if descending:
-        low = min(ids) if more and ids else 0
-        high = MAX_SEQ if cursor is None else cursor - 1
-    else:
-        low = 0 if not cursor else cursor + 1
-        high = max(ids) if more and ids else MAX_SEQ
+) -> TimelinePlacement:
+    """Place CLI turns on `page`; `beyond` is the inbox id of the next row past it, None at the end."""
+    ids = sorted(entry.fact.receipt.inbox_id for entry in page)
+    span = _cli_span(ids, cursor=cursor, beyond=beyond, descending=descending)
     with turns.writes.local_turn_transaction(agent, write=False, authorize=authorize) as (
         conn,
         state,
     ):
-        cli = [
-            CliTimelineEntry(turn, state.placement.generation)
-            for turn in read_cli_turns(conn, low=low, high=high)
-        ]
-    if not cli:
-        return list(page)
-    rows: list[TimelineRow] = [*page, *cli]
-    return sorted(rows, key=_timeline_place, reverse=descending)
+        generation = state.placement.generation
+        cli = () if span is None else read_cli_turns(conn, low=span[0], high=span[1])
+    following: dict[int, list[CliTurn]] = {}
+    leading: list[CliTurn] = []
+    for turn in cli:
+        place = bisect_right(ids, turn.after_inbox_id)
+        (following.setdefault(ids[place - 1], []) if place else leading).append(turn)
+    rows = [
+        TimelineRow(entry, tuple(following.get(entry.fact.receipt.inbox_id, ()))) for entry in page
+    ]
+    return TimelinePlacement(rows, tuple(leading), generation)
 
 
-def _timeline_place(row: TimelineRow) -> tuple[int, int, int]:
-    if isinstance(row, CliTimelineEntry):
-        return row.turn.after_inbox_id, 1, row.turn.publication_id
-    return row.fact.receipt.inbox_id, 0, 0
+def _cli_span(
+    ids: Sequence[int], *, cursor: int | None, beyond: int | None, descending: bool
+) -> tuple[int, int] | None:
+    """The `after_inbox_id` range of the CLI turns a page of rows `ids` (ascending) carries."""
+    if descending:
+        low = ids[0] if beyond is not None and ids else 0
+        return low, MAX_SEQ if cursor is None else cursor - 1
+    if cursor and not ids:
+        return None  # past the last row: its CLI turns follow the cursor row on the page before
+    return ids[0] if cursor else 0, MAX_SEQ if beyond is None else beyond - 1
 
 
 def timeline_cursor(rows: Sequence[TimelineRow], shown: int, *, more: bool) -> int | None:
     """The cursor after the `shown` rendered rows, or None at the end of the timeline."""
     if shown == len(rows) and not more:
         return None
-    facts = [row for row in rows[:shown] if isinstance(row, HostTimelineEntry)]
-    last = rows[shown - 1] if shown else None
-    if isinstance(last, CliTimelineEntry):
-        return last.turn.after_inbox_id + 1
-    return facts[-1].fact.receipt.inbox_id if facts else None
+    return rows[shown - 1].entry.fact.receipt.inbox_id if shown else None
 
 
-async def render_cli_entry(
-    turns: HostTurnExecutor, agent: UUID, item: CliTimelineEntry
+async def render_cli_turn(
+    turns: HostTurnExecutor, agent: UUID, turn: CliTurn, generation: int
 ) -> dict[str, object]:
-    turn = item.turn
     reply: str | None = None
     resolve = turns.resolve_reply
     try:
@@ -159,46 +165,45 @@ async def render_cli_entry(
     except (LookupError, ValueError, OSError, RuntimeError) as error:
         _log.warning("CLI turn reply unavailable for agent %s: %s", agent, type(error).__name__)
     return {
-        "entry_kind": "cli_turn",
-        "inbox_id": turn.after_inbox_id,
-        "inbox_id_decimal": str(turn.after_inbox_id),
-        "generation": item.generation,
-        "status": "completed",
-        "result": turn.result.model_dump(mode="json"),
         "publication_id": turn.publication_id,
         "publication_id_decimal": str(turn.publication_id),
-        "failure_reason": None,
+        "generation": generation,
+        "result": turn.result.model_dump(mode="json"),
         "reply": reply,
         "reply_created_at": turn.created_at,
         **({"reply_unavailable": True} if reply is None else {}),
-        "input": "",
-        "kind": "cli_turn",
-        "input_source": "other",
-        "input_origin": "cli",
     }
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedTimeline:
+    entries: list[dict[str, object]]
+    leading_cli_turns: list[dict[str, object]]
 
 
 async def render_timeline_entries(
     turns: HostTurnExecutor,
     agent: UUID,
-    items: Sequence[TimelineRow],
+    placement: TimelinePlacement,
     operator: OriginPrincipal,
     authorize: HostScopeCheck | None,
     *,
     bounded: bool,
     sender_lookup: SenderLookup | None = None,
-) -> list[dict[str, object]]:
+) -> RenderedTimeline:
+    """Render the rows in page order; a bounded page stops between rows past its byte budget."""
     entries: list[dict[str, object]] = []
     size = 0
     cached_lookup = None if sender_lookup is None else cache(sender_lookup)
-    for item in items:
-        entry = (
-            await render_cli_entry(turns, agent, item)
-            if isinstance(item, CliTimelineEntry)
-            else await render_timeline_entry(
-                turns, agent, item, operator, authorize, sender_lookup=cached_lookup
-            )
+    for row in placement.rows:
+        entry = await render_timeline_entry(
+            turns, agent, row.entry, operator, authorize, sender_lookup=cached_lookup
         )
+        if row.cli_turns:
+            entry["cli_turns"] = [
+                await render_cli_turn(turns, agent, turn, placement.generation)
+                for turn in row.cli_turns
+            ]
         if bounded:
             size += len(json.dumps(entry).encode()) + 2
             if entries and size > _LIVE_PAGE_ENTRY_BYTES:
@@ -206,7 +211,12 @@ async def render_timeline_entries(
         entries.append(entry)
         if bounded and size >= _LIVE_PAGE_ENTRY_BYTES:
             break
-    return entries
+    whole = len(entries) == len(placement.rows)
+    leading = [
+        await render_cli_turn(turns, agent, turn, placement.generation)
+        for turn in (placement.leading if whole else ())
+    ]
+    return RenderedTimeline(entries, leading)
 
 
 async def render_timeline_entry(
