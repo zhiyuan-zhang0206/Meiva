@@ -337,7 +337,7 @@ class HostExternalMcpBridge(
         inbox_id: int | None = None,
         operation_key: str | None = None,
     ) -> dict[str, object]:
-        def run() -> tuple[dict[str, object], bool]:
+        def run() -> dict[str, object]:
             reply_key = operation_key or spawn_op_key(self.allocate_uuid, "ext-display")
             with self.open_db() as conn:
                 ext = self._get_ext(conn, agent_uuid)
@@ -364,13 +364,13 @@ class HostExternalMcpBridge(
                 "operation_key": reply.reply_key,
                 "created_at": reply.created_at,
                 "read_at": reply.read_at,
-            }, reply.replayed
+            }
 
-        wire, replayed = await asyncio.to_thread(run)
-        if not replayed:
-            targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)
-            _ = await self.hub.publish("agent_reply", agent_uuid, wire, targets)
-            self._notify_watch(agent_uuid)
+        wire = await asyncio.to_thread(run)
+        # The reply can commit before its event is sent, so replay also notifies subscribers.
+        targets = await asyncio.to_thread(self.list_targets_for, agent_uuid)
+        _ = await self.hub.publish("agent_reply", agent_uuid, wire, targets)
+        self._notify_watch(agent_uuid)
         return wire
 
     async def ask(
