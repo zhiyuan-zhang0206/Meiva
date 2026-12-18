@@ -23,9 +23,9 @@ from typing import Final
 
 from services.agent_runner.host_deploy.plist import (
     cloudflared_plist_label,
+    dump_plist,
     render_cloudflared_config,
     render_cloudflared_plist,
-    validate_clean_plist,
 )
 
 from .cutover_bootstrap import Ops
@@ -151,12 +151,6 @@ def set_flag(args: Sequence[str], flag: str, value: str) -> list[str]:
     return out
 
 
-def _dump(plist: dict[str, object]) -> bytes:
-    rendered = plistlib.dumps(plist, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered)
-    return rendered
-
-
 def _single_origin(target: FleetHostTarget) -> SingleOriginTarget:
     config = target.single_origin
     if config is None:
@@ -193,7 +187,7 @@ def plan_target(ops: Ops, target: FleetHostTarget) -> SingleOriginPlan:
     environment["MEIVA_NODE_GATEWAY_URL"] = f"http://127.0.0.1:{port}"
     web["EnvironmentVariables"] = environment
 
-    host_new, web_new = _dump(host), _dump(web)
+    host_new, web_new = dump_plist(host), dump_plist(web)
     changes = tuple(
         name
         for name, new, old in (("host", host_new, host_raw), ("web", web_new, web_raw))

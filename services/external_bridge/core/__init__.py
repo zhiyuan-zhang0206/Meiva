@@ -4,7 +4,6 @@ from .bridge_state import BridgeState, BridgeStateStore
 from .launchd import (
     CommandRunner,
     LaunchdOptions,
-    build_launchd_plist,
     install_launchd_plist,
     launchctl_activation_command,
     launchd_service_target,
@@ -37,7 +36,6 @@ __all__ = [
     "ProjectionBatch",
     "ProjectionResult",
     "TranscriptProjector",
-    "build_launchd_plist",
     "install_launchd_plist",
     "launchctl_activation_command",
     "launchd_service_target",
