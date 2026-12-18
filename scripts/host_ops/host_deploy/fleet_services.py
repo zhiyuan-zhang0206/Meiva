@@ -1,16 +1,14 @@
-"""Which fleet host runs which observability and memory sidecar, and the arguments each one gets.
+"""Which fleet host runs which memory sidecar, and the arguments each one gets.
 
 The fleet config's optional top-level `services` object is the single place that decides it:
 
     "services": {
-      "lgtm_host": "laptop-air",
       "memory": {
         "search_host": "laptop-air", "indexer_host": "laptop-air",
         "embeddinggemma": {"host": "main-mini", "address": "main-mini", "model_path": "...", ...}
       }
     }
 
-`lgtm_host` names the one central LGTM station; every host in the fleet runs one `otel-collector`.
 Without `services` nothing new is managed. Everything here is pure: it parses and derives, it
 never touches a machine.
 """
@@ -34,8 +32,6 @@ from services.derived.embeddinggemma.contract import (
 )
 from services.derived.memory_search.cli import DEFAULT_PORT as SEARCH_PORT
 
-LGTM_KINDS: Final[tuple[str, ...]] = ("lgtm-loki", "lgtm-tempo", "lgtm-prometheus", "lgtm-grafana")
-COLLECTOR_KIND: Final = "otel-collector"
 MEMORY_KINDS: Final[tuple[str, ...]] = ("memory-search", "memory-indexer", "embeddinggemma")
 _ADDRESS = re.compile(r"[A-Za-z0-9._-]+")
 
@@ -58,13 +54,12 @@ class MemoryPlacement:
 
 @dataclass(frozen=True, slots=True)
 class FleetServices:
-    lgtm_host: str | None = None
     memory: MemoryPlacement | None = None
 
     @property
     def enabled(self) -> bool:
         """False when the fleet config has no `services` block: nothing here then takes effect."""
-        return self.lgtm_host is not None or self.memory is not None
+        return self.memory is not None
 
 
 def _text(raw: Mapping[str, object], key: str, where: str) -> str:
@@ -129,16 +124,10 @@ def parse_services(raw: object, hosts: Collection[str]) -> FleetServices:
         return FleetServices()
     if not is_object_dict(raw):
         raise ValueError("Fleet config 'services' must be a JSON object")
-    _closed(raw, {"lgtm_host", "memory"}, "services")
-    lgtm = raw.get("lgtm_host")
-    lgtm_host = (
-        None
-        if lgtm is None
-        else _known(_text(raw, "lgtm_host", "services"), hosts, "services.lgtm_host")
-    )
+    _closed(raw, {"memory"}, "services")
     memory_raw = raw.get("memory")
     if memory_raw is None:
-        return FleetServices(lgtm_host)
+        return FleetServices()
     if not is_object_dict(memory_raw):
         raise ValueError("services.memory must be a JSON object")
     where = "services.memory"
@@ -162,14 +151,12 @@ def parse_services(raw: object, hosts: Collection[str]) -> FleetServices:
         _parse_embeddinggemma(memory_raw.get("embeddinggemma"), hosts),
         _text(memory_raw, "memory_dir", where) if "memory_dir" in memory_raw else None,
     )
-    return FleetServices(lgtm_host, memory)
+    return FleetServices(memory)
 
 
 def wanted_kinds(services: FleetServices, host: str) -> tuple[str, ...]:
     """The managed sidecar kinds `host` should run, beyond the ones it already has."""
-    kinds = [COLLECTOR_KIND]
-    if services.lgtm_host == host:
-        kinds.extend(LGTM_KINDS)
+    kinds: list[str] = []
     memory = services.memory
     if memory is not None:
         if memory.search_host == host:

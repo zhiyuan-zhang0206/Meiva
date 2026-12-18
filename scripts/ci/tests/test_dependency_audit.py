@@ -228,10 +228,8 @@ def test_report_runs_the_canonical_uv_pin(tmp_path: Path) -> None:
     commands.on("pnpm", Reply(stdout='{"advisories": {}}'))
     pins = {name: audit.pinned_version(path, pattern) for name, path, pattern in audit.PINS}
     for repo, name in (
-        ("open-telemetry/opentelemetry-collector-releases", "otelcol-contrib"),
         ("astral-sh/uv", "uv"),
         ("pnpm/pnpm", "pnpm"),
-        ("grafana/grafana", "Grafana"),
     ):
         commands.on(
             ["gh", "api", f"repos/{repo}/releases/latest"],

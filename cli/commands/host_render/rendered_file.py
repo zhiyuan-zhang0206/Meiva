@@ -30,8 +30,8 @@ _HASHES: TypeAdapter[dict[str, str]] = TypeAdapter(dict[str, str])
 # reports one telemetry event through converge_report.
 #
 # The content is published atomically and owner-only from creation (the temporary file is created
-# 0600 and the rename publishes only the fully written file), so a reader such as Grafana's
-# provisioning watcher never sees a torn render and a config carrying a bearer is never exposed
+# 0600 and the rename publishes only the fully written file), so a reader that watches the file
+# never sees a torn render and a config carrying a bearer is never exposed
 # through the process umask.
 # meiva:link cli/commands/host_render/docs/rendered-files.md
 def write_rendered_guarded(
@@ -158,7 +158,7 @@ def admitted_seals(record: Path) -> tuple[tuple[Path, str], ...]:
 # being replaceable: the root refuses every later birth of a unit whose input changed since its
 # admission, the health monitor's own replacement included. Say it here, at the verb
 # that wrote the files, and name the recovery — a report one health round later reaches whoever is
-# on duty, never the person who just ran `meiva observability` or converge. `writer` is the command that
+# on duty, never the person who just ran converge. `writer` is the command that
 # wrote them, so the line names the run the reader can retrace.
 def warn_sealed_inputs(home: Path, changed: Iterable[Path], *, writer: str) -> None:
     files = tuple(changed)

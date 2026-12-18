@@ -172,7 +172,6 @@ def test_legitimate_non_domain_exclusions_and_binaries_pass(
         ("docs/future/plan.md", 0),
         ("future/infra/plan.md", 0),
         ("migrations/2026/12/05/05/20261205T051025_init.sql", 0),
-        ("deploy/lgtm/config/grafana/retired-alert-rules.json", 0),
         ("docs/decisions-extra/history.md", 1),
         ("docs/guide.md", 1),
     ],

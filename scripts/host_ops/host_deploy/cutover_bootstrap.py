@@ -21,7 +21,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -34,11 +34,7 @@ from services.agent_runner.host_deploy.git_store import (
     stage_controller_git_bundles,
 )
 from services.agent_runner.host_deploy.meiva_entry import LAUNCHER
-from services.agent_runner.host_deploy.plist import (
-    BINARY_KINDS,
-    SIDECAR_MODULES,
-    render_sidecar_plist,
-)
+from services.agent_runner.host_deploy.plist import SIDECAR_MODULES, render_sidecar_plist
 
 from .cluster_token import (
     HostConfigPlan,
@@ -47,7 +43,7 @@ from .cluster_token import (
     plan_config_files,
 )
 from .fleet_config import FleetHostTarget, load_fleet_config
-from .fleet_services import FleetServices, wanted_kinds
+from .fleet_services import FleetServices, memory_args, wanted_kinds
 from .owner_only import OWNER_ONLY_SH, write_private
 from .plist import (
     STRIPPED_ENV,
@@ -60,13 +56,7 @@ from .plist import (
     string_list,
 )
 from .running_host import backup_host_db, drain_host
-from .sidecar_units import (
-    LGTM_KINDS,
-    desktop_launch_args,
-    lgtm_refusal,
-    recipe_for,
-    shell_probe,
-)
+from .sidecar_units import desktop_launch_args
 
 SIDECAR_HEALTH_PORT: Final[int] = 18281
 _HERE: Final[Path] = Path(__file__).resolve().parent
@@ -198,7 +188,6 @@ class SidecarPlan:
     retire: tuple[str, ...]
     changed: bool
     rendered: bytes = field(repr=False)
-    blocked: str | None = None
     loaded_differs: bool | None = None
 
 
@@ -222,7 +211,6 @@ class TargetPlan:
                 "retire": list(c.retire),
                 "changed": c.changed,
                 "loaded_differs_from_disk": c.loaded_differs,
-                **({"blocked": c.blocked} if c.blocked else {}),
             }
             for c in self.sidecars
         ]
@@ -309,14 +297,6 @@ def extract_daemon_args(prog: Sequence[str]) -> list[str]:
     return []
 
 
-def unit_args(kind: str, prog: Sequence[str]) -> list[str]:
-    """Daemon arguments of a legacy or canonical plist; a binary unit's own argv when it has no wrapper."""
-    wrapped = extract_daemon_args(prog)
-    if kind in BINARY_KINDS and "--" not in prog:
-        return list(prog)
-    return wrapped
-
-
 def match_sidecar(filename: str, node: str) -> tuple[str, bool] | None:
     """`(kind, is_legacy)` for exactly the managed sidecar plists; anything else is untouchable."""
     for kind in SIDECAR_MODULES:
@@ -327,14 +307,10 @@ def match_sidecar(filename: str, node: str) -> tuple[str, bool] | None:
     return None
 
 
-def _discover(
-    ops: Ops, agents: str, node: str, *, skip: frozenset[str] = frozenset()
-) -> dict[str, dict[str, dict[str, object]]]:
+def _discover(ops: Ops, agents: str, node: str) -> dict[str, dict[str, dict[str, object]]]:
     found: dict[str, dict[str, dict[str, object]]] = {}
     for filename in ops.ls(agents):
         hit = match_sidecar(filename, node)
-        if hit is not None and hit[0] in skip:
-            hit = None
         raw = ops.read(f"{agents}/{filename}") if hit else None
         if hit is not None and raw is not None:
             found.setdefault(hit[0], {})["legacy" if hit[1] else "canonical"] = load_plist(raw)
@@ -349,8 +325,7 @@ def _plan_sidecar(
     env = {k: v for k, v in plist_environment(old).items() if k not in STRIPPED_ENV}
     env["PYTHONPATH"] = str(host_home / "current")
     prog = string_list(old.get("ProgramArguments"))
-    args = desktop_launch_args(kind, node, unit_args(kind, prog), env)
-    kept_cwd = old.get("WorkingDirectory") if kind in BINARY_KINDS else None
+    args = desktop_launch_args(kind, node, extract_daemon_args(prog), env)
     rendered = render_sidecar_plist(
         host_home=host_home,
         user_home=home,
@@ -361,7 +336,6 @@ def _plan_sidecar(
         daemon_args=args,
         extra_path=target.extra_path,
         extra_env=env,
-        working_directory=Path(kept_cwd) if isinstance(kept_cwd, str) else None,
     )
     retire = (f"io.meiva.metaharness.sidecar.{kind}.plist",) if "legacy" in variants else ()
     label = f"io.meiva.host.{node}.sidecar.{kind}"
@@ -372,23 +346,13 @@ def _plan_sidecar(
 
 
 def _new_sidecar(
-    ops: Ops,
-    target: FleetHostTarget,
-    home: Path,
-    kind: str,
-    services: FleetServices,
+    target: FleetHostTarget, home: Path, kind: str, services: FleetServices
 ) -> SidecarPlan:
-    """A wanted sidecar the host has no plist for: rendered from the fleet config, or blocked."""
+    """A wanted memory sidecar the host has no plist for, rendered from the fleet config."""
     node, host_home = target.node_name or target.name, Path(target.host_home)
-    recipe = recipe_for(
-        kind,
-        node,
-        host_home,
-        services,
-        station=services.lgtm_host == target.name,
-        probe=shell_probe(lambda cmd: ops.sh(cmd)[0]),
-    )
-    env = {**recipe.env, "PYTHONPATH": str(host_home / "current")}
+    if services.memory is None:
+        raise ValueError(f"no launch recipe for sidecar kind {kind!r}")
+    args = tuple(memory_args(kind, host_home, services.memory))
     rendered = render_sidecar_plist(
         host_home=host_home,
         user_home=home,
@@ -396,20 +360,17 @@ def _new_sidecar(
         python_bin=Path(target.python_bin),
         node_name=node,
         kind=kind,
-        daemon_args=recipe.args,
+        daemon_args=args,
         extra_path=target.extra_path,
-        extra_env=env,
-        working_directory=recipe.working_directory,
+        extra_env={"PYTHONPATH": str(host_home / "current")},
     )
-    blocked = f"missing on the host: {', '.join(recipe.missing)}" if recipe.missing else None
     return SidecarPlan(
         kind=kind,
         new_label=f"io.meiva.host.{node}.sidecar.{kind}",
-        daemon_args=recipe.args,
+        daemon_args=args,
         retire=(),
         changed=True,
         rendered=rendered,
-        blocked=blocked,
     )
 
 
@@ -419,20 +380,12 @@ def plan_target(
     services = FleetServices() if services is None else services
     home = Path(ops.user_home())
     agents = f"{home}/Library/LaunchAgents"
-    # Without a fleet `services` block the binary units (LGTM, collector) are not ours to touch:
-    # their legacy plists are neither discovered, retired nor re-rendered.
-    skip: frozenset[str] = frozenset() if services.enabled else frozenset(BINARY_KINDS)
-    found = _discover(ops, agents, target.node_name or target.name, skip=skip)
-    refusal = lgtm_refusal(services, target.name, set(found))
+    found = _discover(ops, agents, target.node_name or target.name)
     planned = {k: _plan_sidecar(ops, target, home, k, v) for k, v in found.items()}
-    if refusal is not None:
-        planned = {
-            k: replace(p, blocked=refusal) if k in LGTM_KINDS else p for k, p in planned.items()
-        }
     wanted = wanted_kinds(services, target.name) if services.enabled else ()
     for kind in wanted:
         if kind not in planned:
-            planned[kind] = _new_sidecar(ops, target, home, kind, services)
+            planned[kind] = _new_sidecar(target, home, kind, services)
     sidecars = tuple(planned[k] for k in sorted(planned))
     host = plan_host(ops.read, ops.sh, target, home, build_arg_parser(exit_on_error=False))
     web, stale = plan_web(ops.read, ops.sh, target, agents)
@@ -572,8 +525,6 @@ def apply_target(
     detached_local: bool,
     cluster_token: str | None = None,
 ) -> dict[str, object]:
-    if blocked := [f"{c.kind}: {c.blocked}" for c in plan.sidecars if c.blocked]:
-        raise RuntimeError("sidecars blocked; nothing was changed: " + "; ".join(blocked))
     h, stage = target.host_home, f"{target.host_home}/state/deploy-staging/cutover-{rid}"
     installs = _stage(ops, plan, stage, bundle)
     _build_release(ops, target, stage, rid)

@@ -509,8 +509,7 @@ def test_rotated_supervisor_logs_keep_their_evidence_window(name: str, family: s
 # meiva:note
 # The daily run has to say which services have no family. `wibble` is one the map does not name,
 # and the fresh file proves the line is not an expiry report: the todo shows up on day one, not
-# after the catch-all window has passed. A native archive (`loki.log.DATE`) shares the family but
-# is not a service, so it must never be named as a mapping todo.
+# after the catch-all window has passed.
 # meiva:link cli/commands/observability/docs/log-maintenance.md
 def test_catch_all_reports_unnamed_services_at_any_age(
     tmp_path: Path,
@@ -520,7 +519,6 @@ def test_catch_all_reports_unnamed_services_at_any_age(
 
     expired = _file_at(tmp_path, "wibble.2026-08-01_00-00-00_12345.log", _NOW - timedelta(days=16))
     fresh = _file_at(tmp_path, "wibble.2026-08-24_00-00-00_54321.log", _NOW - timedelta(days=1))
-    native_archive = _file_at(tmp_path, "loki.log.2026-08-01", _NOW - timedelta(days=16))
 
     rc = logs.cmd_logs_retention(
         older_than_days=None,
@@ -534,9 +532,8 @@ def test_catch_all_reports_unnamed_services_at_any_age(
     out = capsys.readouterr().out
     assert rc == 0
     assert "retention_catch_all\tservices=wibble\tdays=7\tfiles=2" in out
-    assert "retention_summary\tmode=delete\tdeleted=2" in out
+    assert "retention_summary\tmode=delete\tdeleted=1" in out
     assert not expired.exists()
-    assert not native_archive.exists()
     assert fresh.exists()
 
 
@@ -596,9 +593,6 @@ def test_agent_and_shell_names_keep_precedence_over_service_stdout() -> None:
 @pytest.mark.parametrize(
     ("name", "group", "family"),
     [
-        ("loki.log.2026-09-07", "rotlog", "other"),
-        ("prometheus.log.2026-09-07", "rotlog", "other"),
-        ("dbg-stdout.log.2026-09-07", "rotlog", "other"),
         ("meiva-gateway.out.log.2026-09-07", "rotout", "gateway"),
         ("meiva-otel-collector.out.log.2026-09-07", "rotout", "other"),
         ("meiva-agent-12-shell-3-review.out.log.2026-09-07", "rotout", "shell"),
@@ -636,19 +630,15 @@ def test_active_service_stdout_is_excluded_via_open_path_snapshot(
     assert str(active) not in capsys.readouterr().out
 
 
-def test_retention_deletes_expired_service_stdout_and_native_archive(
+def test_retention_deletes_expired_service_stdout(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     from cli.commands.observability import logs
 
     logs_path = tmp_path / "logs"
-    native_path = tmp_path / "lgtm" / "native" / "logs"
     logs_path.mkdir()
-    native_path.mkdir(parents=True)
     service = _file_at(logs_path, "meiva-otel-collector.out.log", _NOW - timedelta(days=16))
-    native_archive = _file_at(native_path, "loki.log.2026-08-01", _NOW - timedelta(days=16))
-    live_native = _file_at(native_path, "loki.log", _NOW - timedelta(days=40))
 
     rc = logs.cmd_logs_retention(
         older_than_days=None,
@@ -661,9 +651,7 @@ def test_retention_deletes_expired_service_stdout_and_native_archive(
 
     assert rc == 0
     assert not service.exists()
-    assert not native_archive.exists()
-    assert live_native.exists()
-    assert "retention_summary\tmode=delete\tdeleted=2" in capsys.readouterr().out
+    assert "retention_summary\tmode=delete\tdeleted=1" in capsys.readouterr().out
 
 
 def test_snapshot_names_map_to_snapshot_family() -> None:

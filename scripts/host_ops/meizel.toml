@@ -1,12 +1,10 @@
-exports = ["check_worktree_remove.py", "host_deploy", "metaharness_observability.py", "onboarding", "release"]
+exports = ["check_worktree_remove.py", "host_deploy", "onboarding", "release"]
 
 [uses]
-"host_deploy" = ["metaharness_observability.py"]
-"tests" = ["guard_editable_venv.py", "host_deploy", "metaharness_observability.py"]
+"tests" = ["guard_editable_venv.py", "host_deploy"]
 
 [external]
 
 [roots]
-"metaharness_observability.py" = { kinds = ["argv", "home", "pid"], why = "MetaHarness observability CLI reads command-line flags, resolves the operator account home for default legacy ~/.meiva and ~/Library/LaunchAgents paths, and reads effective UID for launchctl gui/<uid>." }
 "check_worktree_remove.py" = { kinds = ["home", "pid", "argv"], why = "Entry point of the pre-removal guard: it names itself by its pid and process group for the process scan and resolves the home whose pty-sessions socket it asks; it also reads its command line (argv) in `main()` (the argument count and the worktree path), as the process entry" }
 "guard_editable_venv.py" = { kinds = ["cwd", "environ", "home", "argv"], why = "Dependency-free pre-uv preflight entry: main() reads the inherited VIRTUAL_ENV, defaults to the current checkout directory before Settings can import, and expands the `~` the operator names in the checkout and VIRTUAL_ENV exactly once, then hands both values down; it also reads its command line (argv): the `__main__` guard reads argv[1:] once and hands it to main" }

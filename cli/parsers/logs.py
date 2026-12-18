@@ -91,11 +91,10 @@ def add_logs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     logs_sub = logs_p.add_subparsers(dest="logs_cmd", required=True)
     retention_p = logs_sub.add_parser(
         "retention",
-        help="delete expired service and native log archives",
+        help="delete expired service log archives",
         description=(
-            "Delete expired managed files from the top level of $MEIVA_HOME/logs, "
-            "$MEIVA_HOME/lgtm/native/logs, and the nested computer-use snapshot "
-            "dir while preserving active open files."
+            "Delete expired managed files from the top level of $MEIVA_HOME/logs "
+            "and the nested computer-use snapshot dir while preserving active open files."
         ),
     )
     age_mode = retention_p.add_mutually_exclusive_group()
@@ -126,10 +125,10 @@ def add_logs_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
     rotate_p = logs_sub.add_parser(
         "rotate",
-        help="copytruncate active service and native backend logs",
+        help="copytruncate active service logs",
         description=(
-            "Copytruncate top-level service stdout and native backend logs when "
-            "they reach the size threshold or cross a UTC day boundary."
+            "Copytruncate top-level service stdout logs when they reach the size "
+            "threshold or cross a UTC day boundary."
         ),
     )
     rotate_p.add_argument(

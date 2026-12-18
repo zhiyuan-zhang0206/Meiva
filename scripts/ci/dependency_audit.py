@@ -434,16 +434,7 @@ def run_json(argv: list[str], cwd: Path, *, run: AuditProcess) -> dict[str, obje
 
 
 # meiva:link scripts/ci/docs/dependency-audit.md
-PINS: tuple[tuple[str, str, str], ...] = (
-    (
-        "otelcol-contrib",
-        "base/toolchain/collector/plan.py",
-        r'^OTELCOL_CONTRIB_VERSION = "([^"]+)"',
-    ),
-    _UV_PIN,
-    _PNPM_PIN,
-    ("Grafana", "deploy/lgtm/native/versions.yml", r"^grafana:\n  version: (\S+)$"),
-)
+PINS: tuple[tuple[str, str, str], ...] = (_UV_PIN, _PNPM_PIN)
 
 
 def pinned_version(path: str, pattern: str, root: Path = _REPO_ROOT) -> str:
@@ -474,15 +465,8 @@ def latest_binaries(gh_api: Fetch, root: Path = _REPO_ROOT) -> list[Binary]:
         return _required_token(data, "tag_name")
 
     return [
-        Binary(
-            "otelcol-contrib",
-            pins["otelcol-contrib"],
-            release("open-telemetry/opentelemetry-collector-releases"),
-            "opentelemetry-collector-releases",
-        ),
         Binary("uv", pins["uv"], release("astral-sh/uv"), "astral-sh/uv releases"),
         Binary("pnpm", pins["pnpm"], release("pnpm/pnpm"), "pnpm/pnpm releases"),
-        Binary("Grafana", pins["Grafana"], release("grafana/grafana"), "grafana/grafana releases"),
     ]
 
 

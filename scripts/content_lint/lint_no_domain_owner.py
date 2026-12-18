@@ -23,7 +23,7 @@ frozen historical / immutable migration paths.
 
 - Frozen historical paths (never rewritten, never extended): ``docs/decisions/``,
   ``docs/history/``, ``docs/postmortems/``, ``docs/future/``, ``future/``,
-  ``migrations/``, and ``deploy/lgtm/config/grafana/retired-alert-rules.json``.
+  and ``migrations/``.
 - Non-domain ``owner`` terms are out of scope by pattern design: DOM/React
   (``ownerDocument``, ``useFoldOwner``, ``paintedByOwner``), POSIX permissions
   (``owner-only``, ``owner_uid``), schedule/session/PG concepts
@@ -130,7 +130,6 @@ _FROZEN_PATH_PREFIXES = (
     "future/",
     "migrations/",
 )
-_FROZEN_EXACT_PATHS = frozenset({"deploy/lgtm/config/grafana/retired-alert-rules.json"})
 
 # The only files where a `# domain-owner-ok: <reason>` comment exempts a line: immutable SQLite
 # migration code and its tests, which must name the old tables to migrate old databases, and
@@ -158,9 +157,7 @@ _PY_OPT_OUT_RE = re.compile(r"^#\s*domain-owner-ok:\s*\S")
 
 
 def _is_frozen_path(rel_path: str) -> bool:
-    return rel_path in _FROZEN_EXACT_PATHS or any(
-        rel_path.startswith(prefix) for prefix in _FROZEN_PATH_PREFIXES
-    )
+    return any(rel_path.startswith(prefix) for prefix in _FROZEN_PATH_PREFIXES)
 
 
 def _patterns_for_path(rel_path: str) -> tuple[re.Pattern[str], ...]:

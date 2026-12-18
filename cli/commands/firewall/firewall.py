@@ -35,7 +35,6 @@ from base.cluster.machine import MachineIdentityReader, MachineNameMissing
 from base.host.system import macos_firewall as fw
 from base.host.system.hostport import Host
 from base.host.system.macos_firewall import FirewallAudit, FirewallRepair, FirewallVerdict
-from base.paths import otel_collector_binary
 from cli.commands.firewall.plans.firewall_report import converge_summary_lines
 from cli.commands.host_render.spec import ConvergeCtx
 
@@ -52,48 +51,30 @@ def configured_machine_name(machine: MachineIdentityReader) -> str | None:
 # (`host.platform.executable`, the value `Host.system()` read once for the whole process). That is
 # the same path the docstring below means by `sys.executable`; reading this module's own would
 # report one machine's exposure while the caller asked about another's.
-def serving_binaries(roles: frozenset[str], *, home: Path, interpreter: Path) -> tuple[Path, ...]:
-    """The binaries this unit serves a non-loopback port from, by capability.
+def serving_binaries(interpreter: Path) -> tuple[Path, ...]:
+    """The binaries this unit serves a non-loopback port from.
 
-    Resolved through the same helpers that *launch* them, because auditing a path
-    the host does not actually run would prove nothing — and the paths are exactly
-    where the fragility lives: both are version-stamped, so both orphan their ALF
-    rule on a version bump. `sys.executable` is the version-stamped uv interpreter
-    (`.../cpython-3.12.11-macos-aarch64-none/bin/python3.12`); `pg_tool` prefers
-    the equally version-stamped vendored tree (`~/.meiva/runtime/pg/17.11.0/bin`).
-
-    The interpreter is audited for **either** capability, not just `gateway`. A
-    gateway serves the HTTP port every runner dials (an earlier issue's symptom), and an
-    agent-runner serves the ops port the *gateway* dials back — same interpreter,
-    same ALF exposure, mirror-image outage. Postgres is gateway-only: a runner
-    holds no local data plane, so that binary is absent there. Redis is not audited
-    because its server always binds loopback-only and serves no off-box port.
+    The interpreter is the one serving binary, whatever the unit's capability: a gateway
+    serves the HTTP port every runner dials (an earlier issue's symptom), and an agent-runner
+    serves the ops port the gateway dials back — same interpreter, same ALF exposure. It is
+    version-stamped (`.../cpython-3.12.11-macos-aarch64-none/bin/python3.12`), so a version
+    bump orphans its ALF rule.
 
     Filtered to paths that exist, so a resolver falling through to a
     wrong-but-harmless default contributes a phantom "missing rule" instead of a
     real one.
     """
-    candidates = [interpreter]
-    if "gateway" in roles:
-        # A gateway with a cluster secret serves the collector's authenticated
-        # remote OTLP receiver on MEIVA_MACHINE_HOST. Auditing it unconditionally
-        # for gateway capability is harmless on a loopback-only single box (the
-        # host-level audit exits before reading ALF there) and prevents a hybrid
-        # gateway+runner from silently accepting only local telemetry.
-        candidates.append(otel_collector_binary(home))
-    return tuple(p for p in candidates if p.exists())
+    return (interpreter,) if interpreter.exists() else ()
 
 
-def audit_this_host(
-    roles: frozenset[str], *, home: Path, machine: MachineIdentityReader, host: Host
-) -> FirewallAudit:
+def audit_this_host(*, machine: MachineIdentityReader, host: Host) -> FirewallAudit:
     """Audit this host's own serving binaries. The one entry point every caller shares.
 
     Converge calls it to report proactively; `meiva firewall status` / `sync` call
     it on demand. Same detector, so they can never disagree about whether the
     firewall is the cause.
     """
-    required = serving_binaries(roles, home=home, interpreter=Path(host.platform.executable))
+    required = serving_binaries(Path(host.platform.executable))
     if not required:
         return FirewallAudit(
             FirewallVerdict.ALLOWED, "no serving binary resolved on this host to audit"
@@ -156,13 +137,9 @@ def ensure_firewall_allowlist(ctx: ConvergeCtx) -> None:
     then repair every missing allow rule directly (with a `sudo -n` fallback),
     verifying each one persisted. A healthy host sees nothing; a host that just
     got repaired sees one line per action; a host where both mutation paths
-    failed sees the exact commands, as before. `ctx.roles is None` (a fresh
-    install, unit not yet configured) is treated as no capabilities and audits
-    the interpreter alone.
+    failed sees the exact commands, as before.
     """
-    audit = audit_this_host(
-        frozenset(ctx.roles or ()), home=ctx.meiva_home, machine=ctx.machine, host=ctx.host
-    )
+    audit = audit_this_host(machine=ctx.machine, host=ctx.host)
     if audit.verdict is FirewallVerdict.UNREADABLE:
         # Not the defect, and not provably not-the-defect either. Say so once
         # rather than claiming a clean bill of health this step did not establish.

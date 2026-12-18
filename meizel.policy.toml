@@ -103,7 +103,6 @@ files = "reasons"
 "tests/components/schedules/test_goal_watch_filter.py" = ["meiva_builtins/skills"]
 "tests/e2e/process_support.py" = ["services/agent_runner"]
 "tests/fixtures/path_scopes.py" = ["tests/path_scoped"]
-"tests/skills/test_inspect_a_trace_fetch.py" = [".agents/skills/inspect-a-trace/scripts"]
 "tests/ui/test_android_overlay.py" = ["ui/app/android"]
 
 [default-arguments]

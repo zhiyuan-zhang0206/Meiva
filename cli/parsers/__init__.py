@@ -12,7 +12,6 @@
 # One module per domain:
 #
 # - ``firewall`` — the macOS Application Firewall allowlist of this host
-# - ``observability`` (alias ``obs``)
 # - ``cli.commands.agents.parsers`` — agents + notices, beside their implementations
 # - ``cli.commands.agents.impersonation_parsers`` — external sessions and relays
 # - ``logs`` — local log rotation and retention
@@ -33,7 +32,6 @@ from cli.parsers.firewall import add_firewall_parser
 from cli.parsers.harness import add_harness_parser
 from cli.parsers.logs import add_logs_parser
 from cli.parsers.management import add_schedules_parser
-from cli.parsers.observability import add_observability_parser
 from cli.parsers.permissions import add_permissions_parser
 from cli.parsers.pty import add_pty_parser
 
@@ -54,7 +52,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_harness_parser(sub)
     add_firewall_parser(sub)
     add_permissions_parser(sub)
-    add_observability_parser(sub)
     add_computer_parser(sub)
     add_logs_parser(sub)
     add_agents_parser(sub)

@@ -147,31 +147,6 @@ def permissions_helper_app_dir(*, home: Path) -> Path:
     return _root(home) / "helper"
 
 
-def otel_collector_dir(home: Path) -> Path:
-    """Per-unit OTel Collector sidecar root (`<home>/otel-collector`).
-
-    Owns the pinned otelcol-contrib binary, the generated config.yaml (from
-    the repo template, baked at converge) and the file_storage filelog-offsets
-    directory. One sidecar per machine — see
-    `cli/commands/lifecycle/converge_host.py:_ensure_otel_collector_step`.
-    Pure: the converge step that installs the binary creates the directory."""
-    return home / "otel-collector"
-
-
-def otel_collector_binary(home: Path) -> Path:
-    """Path of the pinned otelcol-contrib binary."""
-    return otel_collector_dir(home) / "otelcol-contrib"
-
-
-def otel_collector_config(home: Path) -> Path:
-    """Path of the generated sidecar config.yaml (baked at converge)."""
-    return otel_collector_dir(home) / "config.yaml"
-
-
-def otel_collector_active_config(home: Path) -> Path:
-    return otel_collector_dir(home) / "config-active.yaml"
-
-
 def vault_dir(*, home: Path) -> Path:
     # meiva:note
     # Authoring Vault Git checkout, containing notes and their source files.

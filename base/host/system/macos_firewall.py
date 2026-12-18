@@ -374,24 +374,6 @@ FIREWALL_MANIFEST: tuple[ManifestEntry, ...] = (
         ("/opt/homebrew/bin/adb",),
         "Accepts Android Debug Bridge connections",
     ),
-    ManifestEntry(
-        "grafana",
-        (
-            "~/.meiva/lgtm/native/grafana-home/bin/grafana",
-            "/opt/homebrew/Cellar/grafana/*/bin/grafana",
-        ),
-        "Serves Grafana dashboards",
-    ),
-    ManifestEntry(
-        "loki",
-        ("~/.meiva/lgtm/native/bin/loki",),
-        "Accepts Loki telemetry",
-    ),
-    ManifestEntry(
-        "otel collector",
-        ("~/.meiva/otel-collector/otelcol-contrib",),
-        "Accepts OTLP telemetry",
-    ),
     # (An operator can add machine-scoped entries for their own apps; see the
     # ManifestEntry.machine filter above.)
 )
@@ -400,7 +382,13 @@ FIREWALL_MANIFEST: tuple[ManifestEntry, ...] = (
 # retire rules left behind when the path moved (the Android SDK adb moved to
 # Homebrew) or was removed. Never resolved for adding — there is nothing to
 # allow at a path that does not exist.
-FIREWALL_LEGACY_FAMILY: tuple[str, ...] = ("~/Library/Android/sdk/platform-tools/adb",)
+FIREWALL_LEGACY_FAMILY: tuple[str, ...] = (
+    "~/Library/Android/sdk/platform-tools/adb",
+    "~/.meiva/lgtm/native/grafana-home/bin/grafana",
+    "/opt/homebrew/Cellar/grafana/*/bin/grafana",
+    "~/.meiva/lgtm/native/bin/loki",
+    "~/.meiva/otel-collector/otelcol-contrib",
+)
 
 
 def _machine_name(configured: str | None, *, host: Host) -> str:

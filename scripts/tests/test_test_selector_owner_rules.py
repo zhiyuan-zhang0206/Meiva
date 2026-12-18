@@ -233,7 +233,6 @@ def test_the_real_repository_readers_of_hidden_directories_remain_covered(
             "tests/scripts/test_ci_test_selection.py",
             "tests/ci/test_workflow_paths.py",
         ),
-        ".agents/skills/inspect-a-trace/SKILL.md": ("tests/skills/test_inspect_a_trace_fetch.py",),
     }
     for changed, readers in expectations.items():
         assert test_selector.classify_path(changed, real_checkout) is PathClass.TREE_SCAN_ONLY, (

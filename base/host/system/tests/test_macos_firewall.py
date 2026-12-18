@@ -337,35 +337,6 @@ def test_manifest_paths_skips_config_shims(tmp_path: Path) -> None:
     ) == (real,)
 
 
-def test_observability_manifest_entries_resolve_installed_globs(
-    tmp_path: Path,
-) -> None:
-    """A Grafana/Loki/otelcol install under the stable Meiva paths is discovered.
-
-    Removing any of the three manifest entries would let that binary's next bind
-    recreate the ALF prompt storm after an upgrade.
-    """
-    paths = (
-        tmp_path / ".meiva/lgtm/native/grafana-home/bin/grafana",
-        tmp_path / ".meiva/lgtm/native/bin/loki",
-        tmp_path / ".meiva/otel-collector/otelcol-contrib",
-    )
-    for path in paths:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("#!/bin/sh\n")
-    ids = {"grafana", "loki", "otel collector"}
-    entries = tuple(entry for entry in fw.FIREWALL_MANIFEST if entry.id in ids)
-    assert {entry.id for entry in entries} == ids
-    assert set(paths).issubset(
-        fw.manifest_paths(
-            machine_name="test-machine",
-            host=fake_host(),
-            user_home=tmp_path,
-            manifest=entries,
-        )
-    )
-
-
 def test_stale_manifest_rules_only_touches_managed_absent_paths(
     tmp_path: Path,
 ) -> None:
