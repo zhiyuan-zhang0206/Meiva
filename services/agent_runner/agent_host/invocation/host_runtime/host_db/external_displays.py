@@ -20,7 +20,6 @@ from base.api_contracts.user_delivery import PublishMessage
 from base.cluster.authority.peer_contract.trust import canonical_json
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
-from base.log.secret_text import redact_text
 
 from .outbox import append_sync_event
 
@@ -97,11 +96,7 @@ def display_to_user(
     now: str,
 ) -> ExternalReplyItem:
     validated = PublishMessage(content=content, suggestions=list(suggestions))
-    # meiva:note
-    # The display is stored, synced to peers and served to every reader of the Chat; a credential
-    # the agent pasted from a tool's output loses its body before any of them.
-    # meiva:link base/log/secret_text.py
-    stored_content = "" if validated.content is None else redact_text(validated.content)
+    stored_content = "" if validated.content is None else validated.content
     existing_raw = object_of(
         conn.execute(
             """

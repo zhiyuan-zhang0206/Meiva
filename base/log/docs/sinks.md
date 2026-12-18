@@ -72,47 +72,17 @@ and retention tests use real files.
 
 `base/log/redaction.py` installs one process-wide loguru patcher — as the core patcher, so it runs
 before every handler and the three sink types below all see the same masked record. It masks a
-record on its way to disk only: an exec output a caller received back is unchanged.
+record on its way to disk only: the caller's own objects are unchanged.
 
-The patcher's text rule, `redact_text` in `base/log/secret_text.py`, is pure so that every other
-writer shares it instead of keeping its own: a Chat work item (`bounded_work_item`, for a host
-turn's live steps and for the steps read back from a CLI's record), an external agent's reported
-work step (`upsert_work_steps`) and its display (`display_to_user`), and a harness turn's error
-summary (`sanitize_error_text`) are masked before they reach `agent.db`, `host.db` or the peer sync
-outbox. A new path that stores tool output or agent-authored text calls `redact_text` before its
-write.
-
-A credential is recognised two ways, and nothing guesses past them.
-
-- By name. The password in a URL's userinfo (`scheme://user:password@` becomes
-  `scheme://user:***@`; the user name is the identity the URL dials as, so it stays); the value of
-  a mapping key named exactly `token`, `secret`, `password`, `api_key` or `authorization`
-  (case-insensitive), including when that mapping was serialized into the message; an
-  `Authorization: Bearer <credential>` header; and the value of a secret-named key — a snake or
-  upper-case name ending in `_TOKEN`, `_PASSWORD`, `_SECRET`, `_API_KEY`, `_PRIVATE_KEY` or
-  `_ACCESS_KEY`, a camel-case one such as `accessToken` or `SecretAccessKey`, or `PASSWORD`,
-  `api_key`, `x-api-key`, `secret_key` — in every form a tool prints one: `KEY=value`, `export KEY=value`,
-  `KEY: value`, `"KEY": "value"`, `launchctl print`'s `"KEY" => "value"` and `KEY => value`, and a
-  plist's `<key>KEY</key><string>value</string>`. The key and its quoting stay
-  (`MEIVA_API_TOKEN=***`).
-- By shape, whatever the key or with none: Anthropic `sk-ant-oat01-…`/`sk-ant-api03-…`, OpenAI
-  `sk-proj-…`/`sk-svcacct-…`, any other `sk-` key with a body of 16 or more characters (DeepSeek,
-  OpenRouter), GitHub `ghp_`/`gho_`/`ghs_`/`github_pat_`, Slack `xoxb-`-style tokens, Google
-  `AIza…`, a long JWT, and an AWS secret key printed next to its `AKIA`/`ASIA` access key id. The
-  mask keeps the provider prefix and no body character (`sk-ant-oat01-***`), so a reader still
-  knows what was there.
-
-A key that merely contains one of those words — `token_count`, `PASSWORD_POLICY`,
-`TOKENIZER_PATH` — keeps its value, and so does a value with no provider prefix: a git SHA, a
-sha256 digest, a UUID or an access key id alone. The line that diagnoses a failure is usually the
-one next to the credential.
+It has one rule: a value handed to the log call as a structured field (`record["extra"]`), or
+nested in a mapping there, is replaced by `***` when its key is named `token`, `secret`,
+`password`, `api_key`, `apikey` or `authorization` (case-insensitive). A key that merely contains
+one of those words — `token_count` — keeps its value. The message text is written as it was
+formatted: no pattern is matched over it, so a value interpolated into the message is not masked.
 
 The patcher is installed by the seams that open a process's sinks (`start_process_logging` and
 `init_subprocess_logger`), not by each sink. It must not reach the caller: what an agent's code
 printed is evidence the agent and its logs have to agree on.
-
-The rule cannot live in `base.host.net.url_text`'s `redacted_url`: the root manifest declares
-`"log" = ["paths"]`, and `base.host` declares `base.log`, so importing it would close a cycle.
 
 Embedded CLI commands own the sinks installed during their logging initialization.
 Command shutdown removes those sinks before the caller closes captured stderr;
