@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -33,7 +33,8 @@ def _write(authority: ConfigAuthority, updates: dict[str, Any], removals: set[st
         if isinstance(value, bool):
             return "true" if value else "false"
         if isinstance(value, list):
-            return ",".join(str(item) for item in value)
+            items = cast("list[object]", value)
+            return ",".join(str(item) for item in items)
         return str(value)
 
     upsert_env(authority.env_path, {FIELD_ALIASES[n]: text(v) for n, v in updates.items()})
