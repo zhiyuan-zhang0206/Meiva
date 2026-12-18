@@ -25,6 +25,7 @@ from collections.abc import Iterator
 import pytest
 
 from base.log import FIRST_PARTY_LOGGER_NAMES, install_stdlib_intercept
+from base.log.sinks import HTTP_CLIENT_LOGGER_NAMES
 from base.log.tests.log_records import LogRecords
 
 
@@ -41,7 +42,8 @@ def _reset_touched_logger_levels() -> Iterator[None]:
     yield
     for prefix in FIRST_PARTY_LOGGER_NAMES:
         logging.getLogger(prefix).setLevel(logging.NOTSET)
-    logging.getLogger("httpx").setLevel(logging.NOTSET)
+    for name in HTTP_CLIENT_LOGGER_NAMES:
+        logging.getLogger(name).setLevel(logging.NOTSET)
 
 
 def test_first_party_controller_debug_reaches_loguru(loguru_records: LogRecords) -> None:
@@ -72,15 +74,16 @@ def test_every_first_party_prefix_passes_debug(prefix: str, loguru_records: LogR
 
 
 def test_third_party_logger_debug_still_gated(loguru_records: LogRecords) -> None:
-    """A non-first-party stdlib logger (httpx stand-in) stays gated at DEBUG —
+    """A non-first-party stdlib logger (urllib3) stays gated at DEBUG —
     the noise the INFO floor exists to keep out. A long-lived gateway.log
     already grew unbounded once from unfiltered volume (see
     `_add_file_sink`'s docstring); this locks in that the fix does not widen
     the floor for everyone, only for our own code."""
     install_stdlib_intercept()
-    logging.getLogger("httpx").debug("connection pool churn")
+    logging.getLogger("urllib3").debug("connection pool churn")
     assert not any("connection pool churn" in r["message"] for r in loguru_records)
 
-    # Sanity: the floor is INFO, not OFF — the same logger's INFO still gets through.
-    logging.getLogger("httpx").info("request completed")
+    # Sanity: the floor is INFO, not OFF — the same logger's INFO still gets through. httpx and
+    # httpcore are gated higher, at WARNING (`test_flat_json_sink.py`).
+    logging.getLogger("urllib3").info("request completed")
     assert any("request completed" in r["message"] for r in loguru_records)

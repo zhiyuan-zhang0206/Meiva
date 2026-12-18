@@ -9,7 +9,7 @@ import signal
 import sqlite3
 import sys
 from collections.abc import Coroutine, Mapping
-from datetime import UTC
+from datetime import UTC, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -26,16 +26,20 @@ from base.host.env.dotenv_boot import load_meiva_env
 from base.host.exit_codes import hard_exit
 from base.host.net.auth import new_session_id
 from base.lm.harness.claude import OAUTH_TOKEN_ENV
-from base.log import guard_default_logging
+from base.log import guard_default_logging, install_stdlib_intercept, prepare_process_logging
+from base.log.sinks import RotationPolicy, add_flat_json_sink
 from base.native_process.loaded_commit import LoadedCommit
 from base.native_process.os_platform import DAEMON_FD_LIMIT, raise_fd_limit
+from base.paths import logs_dir
 from base.paths.home import home_from_env, is_default_home_of
 from services.agent_runner.browser_http.app import read_gateway_token
 from services.agent_runner.browser_http.server import BrowserListenerConfig, build_browser_listener
 from services.agent_runner.host_deploy import default_run_subprocess, reap_stale_deploy_plists
 
+from ...lifecycle.boot import STDERR_ROTATE_BYTES, HostBoot
 from ...lifecycle.host_lifecycle import StopReason, release_of, stop_reason
 from ...lifecycle.instance import HeldInstanceLock, take_instance_lock
+from ...lifecycle.stdio import rotate_stderr_file
 from ..provider.host_turn import HOST_HARNESS_ENV_KEYS
 from .capabilities.schedule_engine import ScheduleLaunch
 from .config import (
@@ -59,6 +63,12 @@ from .serve.process import serve_host
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
 
 _log = logging.getLogger(__name__)
+
+# meiva:note
+# The host's own log, `<host home>/logs/host.jsonl`: 20 MB per file, ten rotated files, none older
+# than fourteen days.
+HOST_LOG_NAME = "host.jsonl"
+HOST_LOG_ROTATION = RotationPolicy(size_bytes=20 * 1024 * 1024, keep=10, max_age=timedelta(days=14))
 
 
 class _HostArguments(argparse.Namespace):
@@ -309,14 +319,14 @@ def _native_turn_graphs(
     )
 
 
-def _start_lifecycle(home: Path, clock: Clock, image: LoadedCommit) -> HostLifecycleStore:
-    """Insert this process's `host_lifecycle` row; `boot_id` is minted once per process start."""
+def _start_lifecycle(home: Path, clock: Clock, boot: HostBoot) -> HostLifecycleStore:
+    """Insert this process's `host_lifecycle` row under the `boot_id` its log lines carry."""
     # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
     darwin = sys.platform == "darwin"
     lifecycle = HostLifecycleStore(
-        ensure_host_db(home / "state", darwin=darwin), uuid4().hex, clock.now, darwin
+        ensure_host_db(home / "state", darwin=darwin), boot.boot_id, clock.now, darwin
     )
-    lifecycle.start(pid=os.getpid(), release=release_of(image.source_root, image.sha))
+    lifecycle.start(pid=os.getpid(), release=boot.release)
     return lifecycle
 
 
@@ -368,13 +378,44 @@ def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
     return parser
 
 
+# meiva:note
+# The start of this process, before anything else it does. A serving host rotates an oversized
+# launchd stderr file, then opens
+# `<host home>/logs/host.jsonl`: from then on every log record goes to that file and none to stderr,
+# which keeps only crash output (an uncaught traceback, faulthandler). The file opens before the
+# first record, so no startup record needs buffering. `--check-managed-provider-credentials` is a
+# one-shot report for its caller, not a host start: it opens no host log and its records stay on
+# its stderr. `boot_id` is minted here once; the log lines and the `host_lifecycle` row carry it.
+def _start(args: _HostArguments, home: Path) -> tuple[LoadedCommit, HostBoot]:
+    serving = not args.check_managed_provider_credentials
+    rotated = None
+    if serving:
+        rotated = rotate_stderr_file(STDERR_ROTATE_BYTES)
+    image = LoadedCommit.capture()
+    boot = HostBoot(uuid4().hex, release_of(image.source_root, image.sha))
+    if not serving:
+        guard_default_logging()
+        logging.basicConfig(level=logging.INFO)
+        return image, boot
+    prepare_process_logging()
+    _ = add_flat_json_sink(
+        logs_dir(home=home) / HOST_LOG_NAME,
+        fields={"boot_id": boot.boot_id, "home": str(home), "release": boot.release},
+        rotation=HOST_LOG_ROTATION,
+    )
+    install_stdlib_intercept()
+    _log.info("Agent Host starting: boot %s, release %s", boot.boot_id, boot.release)
+    if rotated is not None:
+        _log.info("Rotated the oversized stderr file to %s", rotated)
+    _log.info("Open-file soft limit: %d", raise_fd_limit(DAEMON_FD_LIMIT))
+    return image, boot
+
+
 def main() -> None:
-    guard_default_logging()
     args = _HostArguments()
     _ = build_arg_parser().parse_args(namespace=args)
-    logging.basicConfig(level=logging.INFO)
-    _log.info("Open-file soft limit: %d", raise_fd_limit(DAEMON_FD_LIMIT))
     home = require_directory(args.home)
+    image, boot = _start(args, home)
     clock = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
     system_timezone = system_timezone_of(
         os.environ, local_zone=clock.now().astimezone().tzinfo or UTC
@@ -407,8 +448,7 @@ def main() -> None:
     instance = take_instance_lock(home)
     lifecycle: HostLifecycleStore | None = None
     try:
-        image = LoadedCommit.capture()
-        lifecycle = _start_lifecycle(home, clock, image)
+        lifecycle = _start_lifecycle(home, clock, boot)
         imported = import_legacy_registry(
             HostRegistry(home, darwin=sys.platform == "darwin", now=clock.now), args.config
         )

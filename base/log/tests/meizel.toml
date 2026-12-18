@@ -2,6 +2,7 @@ exports = ["log_records.py", "own_sink_child.py", "redaction_child.py", "startup
 
 [uses]
 "conftest.py" = ["log_records.py"]
+"test_flat_json_sink.py" = ["stdlib_logging.py"]
 "test_genai_no_parts_warning_filter.py" = ["log_records.py"]
 "test_log_records.py" = ["log_records.py"]
 "test_log_diagnose_guard.py" = ["diagnose_guard_child.py"]

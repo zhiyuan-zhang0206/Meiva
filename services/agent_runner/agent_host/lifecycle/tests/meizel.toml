@@ -1,0 +1,2 @@
+[uses]
+"test_host_start.py" = ["stdio_child.py"]

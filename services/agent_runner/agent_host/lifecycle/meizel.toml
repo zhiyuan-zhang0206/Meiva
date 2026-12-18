@@ -1,5 +1,9 @@
-exports = ["host_lifecycle.py", "instance.py"]
+exports = ["boot.py", "host_lifecycle.py", "instance.py", "stdio.py"]
+
+[uses]
+"tests" = ["stdio.py"]
 
 [purity]
 "__init__.py" = "strict"
+"boot.py" = "strict"
 "host_lifecycle.py" = "strict"
