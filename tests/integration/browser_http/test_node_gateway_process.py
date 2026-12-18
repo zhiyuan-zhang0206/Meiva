@@ -358,6 +358,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
                         "harness": "claude_code",
                         "node": "mini",
                         "display_to_user": True,
+                        "label": None,
                     }
                 ]
             }
@@ -459,7 +460,7 @@ async def test_operator_cli_alias_uuid_replay_and_gateway_failure(
             _ = await get_when(web, roster_path, lambda response: response.status_code == 200)
             code, out, error = await _operator_cli(home, "ls", "--query", "42")
             assert (code, error) == (0, "")
-            assert out.splitlines()[-1] == f"42\t{AGENT}\tmini\tclaude_code\tyes"
+            assert out.splitlines()[-1] == f"42\t{AGENT}\tmini\tclaude_code\tyes\t-"
             await _assert_unknown_alias_refused(home)
 
             code, out, error = await _operator_send(home, "42", "first CLI message")

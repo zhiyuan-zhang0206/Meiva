@@ -103,19 +103,21 @@ Four layers check a change, each in one place, and none repeats another:
 **The pre-merge structure gate.** The default pre-commit stage does not run
 `lint-code-structure` (file and function line caps, directory entry caps, complexity
 ceiling) or the full `meizel` check: they sit in the `manual` stage, which CI's
-`backend structure` job runs on every non-PR event. A change that passed only the default
-stage can still turn `main` red. On the tip rebased onto the current `origin/main`, run
-both stages and read the result before you merge:
+`backend structure` job runs (`.github/workflows/ci.yml`, "Run pre-commit structural gates").
+A change that passed only the default stage can still turn `main` red.
 
-```bash
-env -u VIRTUAL_ENV uv run pre-commit run --all-files
-env -u VIRTUAL_ENV uv run pre-commit run --hook-stage manual --all-files
-```
+Do not run the full-repository gates locally (`pre-commit run --all-files`,
+`pre-commit run --hook-stage manual --all-files`, a full `meizel check`, a full pytest) on a
+machine that also serves production: they saturate the host and degrade the live deployment
+(2026-12-18, company-air at load 52-71). Instead:
 
-These are the two commands the CI step runs (`.github/workflows/ci.yml`, "Run pre-commit
-structural gates"); no wrapper script exists. CI skips the hooks it runs elsewhere (ruff,
-BasedPyright, the codegen freshness checks); a local run executes them too. On a shared
-host prefix both with `nice -n 19`.
+1. Run targeted checks on what you changed, for example
+   `.venv/bin/python scripts/lint/code_structure.py --only <changed files>` and
+   `.venv/bin/python -m meizel check --changed <changed files>`, at `nice -n 19`.
+2. Push, and wait for the pull request's own CI `backend structure` job to be green before you
+   merge. `gh pr merge --auto` waits only for the required checks, and `backend structure` is
+   not one of them, so auto-merge alone can land a red change: read the job (`gh pr checks <n>`)
+   first, and enable auto-merge only once it passes.
 
 There is no receipt to produce and none to paste into the description. `scripts/hooks/diff_checks.py`,
 which printed a `diff-checks/v1` receipt and which the merge gate once required, was removed on
