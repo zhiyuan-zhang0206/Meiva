@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import TypeGuard
 
 
 def resolve_web_target(
@@ -74,6 +76,18 @@ def build_web_env(
     return env
 
 
+def _is_dict(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def _release_commit(marker: Path, parse: Callable[[str], object] = json.loads) -> str:
+    record = parse(marker.read_text(encoding="utf-8"))
+    commit = record.get("commit") if _is_dict(record) else None
+    if not isinstance(commit, str):
+        raise TypeError(f"Missing release commit in {marker}")
+    return commit
+
+
 class _WebEntryArgs(argparse.Namespace):
     home: Path
     port: int
@@ -103,6 +117,9 @@ def main(argv: Sequence[str]) -> None:
         extra_args=remaining,
     )
     env = build_web_env(os.environ, gateway_port=args.gateway_port)
+    marker = web_root.parent.parent / ".meiva-release.json"
+    if marker.is_file():
+        env["MEIVA_WEB_RELEASE"] = f"rel-{_release_commit(marker)}"
     os.chdir(web_root)
     os.execve(str(node_executable), cmd, env)  # noqa: S606 - explicit validated node runtime
 

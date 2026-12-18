@@ -19,6 +19,7 @@ class QuiesceGate:
         self.ready_at: datetime = now()
         self._now = now
         self.quiesce_started_at: datetime | None = None
+        self.updating = asyncio.Event()
         self._changed = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -78,7 +79,10 @@ def quiesce_route(gate: QuiesceGate, running_count: Callable[[], int]) -> RouteH
             seconds = float(timeout)
         wait_s = max(0.0, min(seconds, _MAX_WAIT_S))
         if not status_only:
+            was_quiescing = gate.is_quiescing()
             _ = gate.begin()
+            if not was_quiescing:
+                gate.updating.set()
             _ = await gate.wait_drained(running_count, wait_s)
         payload = {
             "ok": True,

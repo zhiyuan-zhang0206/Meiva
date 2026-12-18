@@ -75,3 +75,13 @@ it("resets the idle watchdog on keepalive comments", async () => {
     vi.useRealTimers();
   }
 });
+
+it("reads the updating control comment without delivering it as a Chat event", async () => {
+  const emit = vi.fn();
+  const updating = vi.fn();
+  await readLiveChatStream(new Response(": updating\n\nevent: reset\ndata: {}\n\n", {
+    headers: { "Content-Type": "text/event-stream" },
+  }), emit, undefined, updating);
+  expect(updating).toHaveBeenCalledOnce();
+  expect(emit).toHaveBeenCalledExactlyOnceWith({ kind: "reset" });
+});

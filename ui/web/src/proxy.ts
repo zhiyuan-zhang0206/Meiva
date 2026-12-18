@@ -23,10 +23,14 @@ export function proxy(request: NextRequest) {
   // framework scripts. The browser receives the identical response policy.
   const requestHeaders = new Headers(request.headers);
   requestHeaders.set("x-nonce", nonce);
+  const release = process.env.MEIVA_WEB_RELEASE;
+  requestHeaders.delete("X-Meiva-Release");
+  if (release) requestHeaders.set("X-Meiva-Release", release);
   requestHeaders.set("Content-Security-Policy", contentSecurityPolicy);
 
   const response = NextResponse.next({ request: { headers: requestHeaders } });
   response.headers.set("Content-Security-Policy", contentSecurityPolicy);
+  if (release) response.headers.set("X-Meiva-Release", release);
   return response;
 }
 

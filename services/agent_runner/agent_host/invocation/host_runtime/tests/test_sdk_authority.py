@@ -602,6 +602,7 @@ async def test_status_only_does_not_begin_quiesce() -> None:
     assert payload["quiescing"] is False and payload["drained"] is False
     assert payload["running_turns"] == 2 and payload["quiesce_started_at"] is None
     assert not gate.is_quiescing()
+    assert not gate.updating.is_set()
 
 
 async def test_quiesce_begins_once_and_waits_for_the_running_turn() -> None:
@@ -609,7 +610,7 @@ async def test_quiesce_begins_once_and_waits_for_the_running_turn() -> None:
     running = [1]
     task = asyncio.create_task(_call(quiesce_route(gate, lambda: running[0]), {"timeout_s": 5.0}))
     await asyncio.sleep(0.05)
-    assert gate.is_quiescing() and not task.done()
+    assert gate.is_quiescing() and gate.updating.is_set() and not task.done()
     first = gate.begin()
     running[0] = 0
     gate.notify_turn_finished()
@@ -617,6 +618,10 @@ async def test_quiesce_begins_once_and_waits_for_the_running_turn() -> None:
     assert payload["quiescing"] is True and payload["drained"] is True
     assert payload["quiesce_started_at"] == first.isoformat()
     assert gate.begin() == first
+    # Clearing the test's latch exposes any second publication from a retried request.
+    gate.updating.clear()
+    _ = await _call(quiesce_route(gate, lambda: 0), {})
+    assert not gate.updating.is_set()
 
 
 async def test_quiesce_times_out_with_a_running_turn() -> None:

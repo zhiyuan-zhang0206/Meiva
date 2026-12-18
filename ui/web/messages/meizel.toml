@@ -1,4 +1,4 @@
-exports = ["en"]
+exports = ["en", "zh"]
 
 [purity]
 "." = "strict"

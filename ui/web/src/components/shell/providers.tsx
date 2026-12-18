@@ -129,6 +129,8 @@ export function Providers({
   page,
   browser = systemBrowser,
   navigation,
+  banner,
+  deployLocale,
 }: {
   children: React.ReactNode;
   nonce?: string;
@@ -137,6 +139,8 @@ export function Providers({
   page?: PagePort;
   browser?: Browser;
   navigation?: AppNavigation;
+  banner?: React.ReactNode;
+  deployLocale?: "en" | "zh";
 }) {
   const [queryClient] = useState(() => createQueryClient());
   const clearSession = useCallback(() => {
@@ -153,9 +157,10 @@ export function Providers({
         <QueryClientProvider client={queryClient}>
           <AuthProvider onSessionEnd={clearSession}>
             <theme.Provider nonce={nonce}>
-              <MessagesProvider>
+              <MessagesProvider deployLocale={deployLocale}>
                 <ThemedSlots theme={theme} />
                 <AppUpdateBanner />
+                {banner}
                 {children}
                 <ToastHost />
               </MessagesProvider>

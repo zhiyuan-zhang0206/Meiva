@@ -34,6 +34,7 @@ class BrowserListenerConfig:
     extra_routers: tuple[APIRouter, ...] = ()
     commit_sha: str | None = None
     web_upstream_port: int | None = None
+    updating: asyncio.Event | None = None
 
 
 def build_browser_listener(
@@ -138,6 +139,7 @@ async def maybe_start_browser_server(
         extra_routers=browser.extra_routers,
         commit_sha=browser.commit_sha,
         web_upstream_port=browser.web_upstream_port,
+        updating=browser.updating,
     )
     config = uvicorn.Config(
         app,
