@@ -20,14 +20,15 @@ renders nothing before the first LLM call (all zeros). Context occupancy lives
 exclusively in the Inspector — the composer
 carries no context meter (user ruling 2026-11-01).
 
-**Sub-Agents.** The Inspector snapshot supplies active sub-agents, with working
-entries first. Conversation rows use the [sidebar's live row and hover card](../../agent-sidebar.md)
-and open the selected conversation by UUID. The roster supplies additional display
-and chat-view metadata when it has the same UUID. Activity buttons open the
-corresponding section for that agent. The hover card also shows the snapshot's
-start time when activity time is unavailable and its schedule count when schedule
+**Sub-Agents.** The selected conversation's visible descendants use the
+[sidebar tree](../../agent-sidebar.md), including its hidden-agent setting and
+nearest-visible-ancestor rule. The Inspector snapshot also supplies active
+workers outside that branch, with working entries first. Conversation rows
+share the sidebar hover card and open by UUID. Activity buttons open the
+corresponding section for that agent. The hover card uses the snapshot's start
+time when activity time is unavailable and its schedule count when schedule
 details are unavailable. Observed harness sessions without a conversation UUID
-remain read-only and show their session scope, activity and relative time.
+show their session scope, activity and relative time.
 
 **Background Shells.** Running sessions show their session ID and elapsed time.
 Clicking a Meiva PTY shell row toggles an inline expandable live-tail pane right

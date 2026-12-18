@@ -628,7 +628,7 @@ async def _run_live_services(
             birth_labels=mcp_bridge.labels.birth,
             birth_displays=displays,
         )
-        op_workers, op_relay = configure_operator_peers(
+        op_workers, op_relay = await configure_operator_peers(
             config,
             writes,
             lambda: tuple(active),

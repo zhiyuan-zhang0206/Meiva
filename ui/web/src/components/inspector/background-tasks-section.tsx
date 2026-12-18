@@ -2,13 +2,14 @@
 
 import { SquareTerminal } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { useMemo } from "react";
 
-import { AgentHoverDetails, AgentHoverGroup, AgentRowPill, AgentRowWorkingSlot } from "@/components/agents/agent-row";
-import { LiveAgentTree } from "@/components/agent-sidebar/live-tree";
+import { AgentHoverGroup, AgentRowPill, AgentRowWorkingSlot } from "@/components/agents/agent-row";
+import { LiveAgentTree, visibleAgentTree } from "@/components/agent-sidebar/live-tree";
 import { activeLiveSubagents, AGENT_ACTIVITIES, RowActivity } from "@/components/agents/row-activity";
 import { Section } from "@/components/inspector/inspector-section";
 import { WorkingRing } from "@/components/ui/working-ring";
-import { isAgentUuid, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
+import { isAgentUuid, liveConversationAddress, type AgentUuid, type LiveConversationLink, type LiveShell, type LiveSubagent } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative, formatUptime } from "@/lib/format/time";
@@ -25,14 +26,20 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
   const t = useTranslations("inspector");
   const liveChat = useLiveChatView();
   const activeId = useStore((state) => state.activeId);
+  const showHidden = useStore((state) => state.showHiddenLiveAgents);
   const continuation = liveChat?.continuation;
+  const roster = liveChat?.agents;
+  const tree = useMemo(() => visibleAgentTree(roster ?? [], showHidden), [roster, showHidden]);
   const selectedAgent = isAgentUuid(activeId) ? activeId :
-    continuation?.address === activeId ? continuation.agent : null;
+    continuation?.address === activeId ? continuation.agent :
+      roster?.find((agent) => liveConversationAddress(agent) === activeId)?.agent;
+  const children = selectedAgent ? tree.nodes.get(selectedAgent)?.children ?? [] : [];
   const workers = activeLiveSubagents(liveWorkers)
+    .filter((worker) => !isAgentUuid(worker.agent) || !children.some(({ link }) => link.agent === worker.agent))
     .toSorted((a, b) => Number(b.status === "running") - Number(a.status === "running"));
-  if (workers.length === 0) return null;
+  if (!workers.length && !children.length) return null;
 
-  const rosterByAgent = new Map(liveChat?.agents.map((agent) => [agent.agent, agent]));
+  const rosterByAgent = new Map(roster?.map((agent) => [agent.agent, agent]));
   const { Icon, section, title } = AGENT_ACTIVITIES.subagents;
   function select(agent: AgentUuid) {
     const { setActiveId, setMobileSidebarOpen } = useStore.getState();
@@ -40,10 +47,16 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
     setMobileSidebarOpen(false);
   }
 
+  function inspect(_: unknown, uuid: AgentUuid, target: InspectorActivitySection) {
+    select(uuid);
+    onInspectActivity?.(uuid, target);
+  }
+
   return (
-    <Section icon={<Icon className="size-3" aria-hidden />} title={t(title)} focusTarget={section} badge={String(workers.length)}>
+    <Section icon={<Icon className="size-3" aria-hidden />} title={t(title)} focusTarget={section} badge={String(workers.length + children.length)}>
       <AgentHoverGroup>
         <ul>
+          <LiveAgentTree rows={children} active={selectedAgent ?? null} onSelect={(_, uuid) => select(uuid)} onInspectActivity={inspect} />
           {workers.map((worker, index) => {
             if (!isAgentUuid(worker.agent)) {
               return <ObservedSession key={worker.external_id ?? index} worker={worker} />;
@@ -66,23 +79,19 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
               active_schedules: known?.active_schedules,
             };
             return (
-              <AgentHoverDetails key={agent.agent} value={
-                <SubagentHoverDetails
-                  startedAt={agent.last_seen_at ? null : worker.started_at}
-                  schedules={agent.active_schedules?.length ? 0 : worker.active_schedules_count}
-                />
-              }>
-                <LiveAgentTree
-                  agents={[agent]}
-                  showHidden
-                  active={selectedAgent}
-                  onSelect={() => select(agent.agent)}
-                  onInspectActivity={(_, uuid, target) => {
-                    select(uuid);
-                    onInspectActivity?.(uuid, target);
-                  }}
-                />
-              </AgentHoverDetails>
+              <LiveAgentTree
+                key={agent.agent}
+                rows={[{ link: agent, children: [] }]}
+                hoverDetails={
+                  <SubagentHoverDetails
+                    startedAt={agent.last_seen_at ? null : worker.started_at}
+                    schedules={agent.active_schedules?.length ? 0 : worker.active_schedules_count}
+                  />
+                }
+                active={selectedAgent ?? null}
+                onSelect={(_, uuid) => select(uuid)}
+                onInspectActivity={inspect}
+              />
             );
           })}
         </ul>

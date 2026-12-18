@@ -15,8 +15,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, Literal
+from uuid import UUID
 
-from pydantic import TypeAdapter
+from pydantic import UUID7, TypeAdapter
 
 from base.db.sqlite.write import read_transaction
 from base.host.boundary.untyped import object_of
@@ -215,6 +216,19 @@ def read_registry(
     return StoredRegistry(
         {kind: tuple(items) for kind, items in entries.items()}, dict(documents), marker
     )
+
+
+def read_archived_parents(database: Path, *, timeout_s: float) -> dict[UUID, UUID]:
+    """Read original edges for legacy Agents omitted from the live registry import."""
+    with read_transaction(database, timeout_s=timeout_s) as conn:
+        row = object_of(
+            conn.execute(
+                "SELECT body_json FROM host_registry_documents WHERE name = 'archived_agent_parents'"
+            ).fetchone
+        )
+    if row is None:
+        return {}
+    return TypeAdapter(dict[UUID7, UUID7]).validate_json(_TEXT.validate_python(row)[0])
 
 
 def import_marker(conn: sqlite3.Connection) -> str | None:
