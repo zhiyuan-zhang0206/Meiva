@@ -8,6 +8,7 @@ from pydantic import TypeAdapter
 
 from base.agents.inbox.host_write import OperationKey, OriginPrincipal
 
+from ..interactions.external_http import ExternalWatch
 from .test_external_mcp_bridge import (
     browser_client,
     mcp_client,
@@ -123,8 +124,9 @@ async def test_explicit_publication_replay_and_inbox_reference(tmp_path: Path) -
             tool_call(client, "display_to_user", display),
         )
         assert first == replay and first["inbox_id"] is None
-        (notice,) = bridge.hub.poll_since(caller)
-        assert notice.event_type == "agent_reply"
+        first_notice, replay_notice = bridge.hub.poll_since(caller)
+        assert first_notice.event_type == replay_notice.event_type == "agent_reply"
+        assert first_notice.payload == replay_notice.payload == first
         entries = await ui_req(ui, "GET", f"/api/agents/{caller}/timeline?order=desc&limit=32")
         (entry,) = _ROWS.validate_python(entries["entries"])
         assert entry["reply"] == "Ready for review"
@@ -150,6 +152,43 @@ async def test_explicit_publication_replay_and_inbox_reference(tmp_path: Path) -
         )
         latest = await tool_call(client, "get_last_message", {"agent": agent["alias"]})
         assert latest["text"] == "Ready for review"
+
+
+async def test_publication_replay_recovers_unsent_notification(tmp_path: Path) -> None:
+    _, bridge, _ = setup_bridge_app(tmp_path)
+    caller = str((await bridge.register_agent("Publisher"))["uuid"])
+    agent = UUID(caller)
+    bridge.external_watch = ExternalWatch("a" * 32)
+    with bridge.open_db() as conn:
+        _ = bridge.store.update_status(conn, caller, status="running", now=bridge.now_iso())
+    first = await bridge.display_to_user(caller, "First reply", operation_key="first")
+    (notice,) = bridge.hub.poll_since(caller)
+    assert notice.event_type == "agent_reply" and notice.payload == first
+    current = bridge.resolve_external(caller)
+    assert current is not None and current.status == "online"
+
+    # Reproduce a crash after the publication commits and before the notification is sent.
+    with bridge.open_db() as conn:
+        committed = bridge.store.display_to_user(
+            conn,
+            agent_uuid=caller,
+            content="Committed reply",
+            reply_key="lost",
+            now=bridge.now_iso(),
+        )
+        _ = bridge.store.update_status(conn, caller, status="running", now=bridge.now_iso())
+    watch_before = await bridge.external_watch.wait(agent, None)
+    assert not bridge.hub.poll_since(caller, after_id=notice.id)
+
+    replay = await bridge.display_to_user(caller, "Committed reply", operation_key="lost")
+
+    (recovered,) = bridge.hub.poll_since(caller, after_id=notice.id)
+    assert recovered.event_type == "agent_reply" and recovered.payload == replay
+    assert replay["id"] == committed.id
+    watch_after = await bridge.external_watch.wait(agent, None)
+    assert watch_after.cursor != watch_before.cursor
+    current = bridge.resolve_external(caller)
+    assert current is not None and current.status == "running"
 
 
 @pytest.mark.parametrize(
