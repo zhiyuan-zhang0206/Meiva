@@ -49,18 +49,6 @@ class AgentSteps:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class FocusSteerDecisionInput:
-    is_running: bool
-    display_to_user: bool
-    is_external_harness: bool
-    steps: AgentSteps
-    now: datetime
-    stale_seconds: float
-    last_steered_at: datetime | None
-    cooldown_seconds: float
-
-
 EMPTY_STEPS = AgentSteps(steps=(), updated_at=None)
 
 
@@ -89,20 +77,3 @@ def merge_step_timestamps(
             )
         )
     return tuple(merged)
-
-
-def should_trigger_focus_steer(decision: FocusSteerDecisionInput) -> bool:
-    if not (decision.is_running and decision.display_to_user and decision.is_external_harness):
-        return False
-    if (
-        decision.last_steered_at is not None
-        and (decision.now - decision.last_steered_at).total_seconds() < decision.cooldown_seconds
-    ):
-        return False
-    if not decision.steps.steps:
-        return True
-    if decision.steps.all_terminal:
-        return False
-    if decision.steps.updated_at is None:
-        return True
-    return (decision.now - decision.steps.updated_at).total_seconds() >= decision.stale_seconds

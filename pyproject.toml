@@ -593,9 +593,6 @@ root = "base/agents/context/tests"
 root = "base/agents/epochs/tests"
 
 [[tool.pyright.executionEnvironments]]
-root = "base/agents/history/hierarchy/tests"
-
-[[tool.pyright.executionEnvironments]]
 root = "base/agents/history/tests"
 
 [[tool.pyright.executionEnvironments]]

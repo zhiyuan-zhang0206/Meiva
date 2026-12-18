@@ -14,12 +14,10 @@ closed instead of guessing that a corrupt marker means unfrozen.
 
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 import json
 import logging
 import random
-from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Never, TypeGuard
@@ -27,10 +25,8 @@ from typing import Literal, Never, TypeGuard
 from base.clock import Clock
 from base.host.atomic_io import AtomicWriter
 from base.host.boundary.untyped import object_of
-from base.native_process.os_platform import file_lock
 
 SCHEMA_VERSION = 1
-_LOCK_TIMEOUT_S = 60.0
 _STATE_FILENAME = "pty-allocation-freeze.json"
 _LOCK_FILENAME = "pty-allocation.lock"
 
@@ -187,18 +183,6 @@ def write_atomic(path: Path, payload: dict[str, object], *, writer: AtomicWriter
         # The replace already committed visible state. Do not report that the
         # caller failed to freeze when every new-session path now sees frozen.
         _log.warning("[pty-allocation] directory fsync failed after marker commit", exc_info=True)
-
-
-@contextlib.contextmanager
-def locked_freeze_state(*, home: Path) -> Generator[PtyAllocationFreeze]:
-    """Hold the host allocation mutex and yield its current marker state.
-
-    The pty-sessions service's ``new`` keeps this lock until the session is registered. Therefore, after
-    ``freeze`` returns, every earlier allocation is fully visible and every
-    later absent-to-live transition observes the marker and is refused.
-    """
-    with file_lock(lock_path(home), timeout_s=_LOCK_TIMEOUT_S):
-        yield read(home=home)
 
 
 # meiva:note

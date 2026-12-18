@@ -134,16 +134,6 @@ def model_supports_vision(model: str, *, catalog: ModelCatalog) -> bool:
     )
 
 
-def vision_capable_provider_names(*, catalog: ModelCatalog) -> list[str]:
-    """Display names of every vision-capable binding.
-
-    Feeds the message endpoint's 422 error text (gateway/agents/
-    state.py), so the "switch to a vision-capable model" hint stops
-    being a hardcoded list that a new provider must remember to edit.
-    """
-    return [binding.display_name for binding in catalog.bindings.values() if binding.vision]
-
-
 def provider_key_of_model(model: str, *, catalog: ModelCatalog) -> str | None:
     """Provider key for a model name, or None for an unregistered prefix.
 

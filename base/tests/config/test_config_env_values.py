@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
@@ -24,9 +24,20 @@ def authority(tmp_path: Path) -> ConfigAuthority:
 # meiva:note
 # Write fields into the `.env` the authority under test reads.
 def _write(authority: ConfigAuthority, updates: dict[str, Any], removals: set[str]) -> None:
-    from base.config import runtime_config
+    from base.host.env.config_lite_table import FIELD_ALIASES
+    from base.host.env.dotenv_file import upsert_env
 
-    runtime_config.write_fields(updates, removals, path=authority.env_path)
+    assert not removals
+
+    def text(value: Any) -> str:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, list):
+            items = cast("list[object]", value)
+            return ",".join(str(item) for item in items)
+        return str(value)
+
+    upsert_env(authority.env_path, {FIELD_ALIASES[n]: text(v) for n, v in updates.items()})
 
 
 class _Logged:

@@ -3,7 +3,7 @@
 import hashlib
 import json
 from datetime import datetime
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -23,20 +23,10 @@ from base.agents.upload_delivery.naming import (
 )
 from base.agents.upload_delivery.paths import MAX_UPLOAD_BYTES
 
-# meiva:link base/agents/upload_delivery/docs/storage.md
-PROTOCOL = 2
 BATCH_ID_PATTERN = r"^[0-9a-f]{32}$"
 FILE_ID_PATTERN = r"^[0-9a-f]{32}$"
 NAME_PATTERN = r"^[^/\\\x00-\x1f\x7f]+$"
 STATE = Literal["pending", "accepted", "hold"]
-
-
-class UploadDeliveryConflictError(ValueError):
-    """The immutable intent, object or frozen native placement no longer matches."""
-
-
-class UploadQuotaExceededError(ValueError):
-    """Native physical uploads and receiving reservations exhaust the quota."""
 
 
 class Record(BaseModel):
@@ -117,42 +107,6 @@ class FrozenMessage(Record):
     source: Literal["user"]
 
 
-class VersionedRecord(Record):
-    version: Literal[2]
-
-    @field_validator("version", mode="before")
-    @classmethod
-    def explicit_integer_version(cls, value: object) -> object:
-        if type(value) is not int:
-            raise ValueError("upload protocol version must be the explicit integer 2")
-        return value
-
-
-class ReceiveRequest(VersionedRecord):
-    target: UnitIdentity
-    source: UnitIdentity
-    manifest: Manifest
-
-
-class CopyProof(VersionedRecord):
-    target: UnitIdentity
-    manifest_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
-    directory: str = Field(min_length=1)
-
-    @field_validator("directory")
-    @classmethod
-    def absolute_directory(cls, value: str) -> str:
-        if any(ord(c) < 32 for c in value) or not PurePosixPath(value).is_absolute():
-            raise ValueError("copy proof requires an absolute native directory")
-        return value
-
-
-class ObjectReadRequest(Record):
-    agent_id: int = Field(gt=0, lt=2**63)
-    batch_id: str = Field(pattern=BATCH_ID_PATTERN)
-    ordinal: int = Field(ge=0, lt=1000)
-
-
 class Acceptance(Record):
     """Historical source acceptance; not copy readiness or agent execution."""
 
@@ -179,14 +133,6 @@ class DeliveryStatus(Record):
     next_attempt_at: datetime | None
 
 
-def current_unit(
-    *,
-    local_machine: str,
-    home: Path,
-) -> UnitIdentity:
-    return UnitIdentity(machine=local_machine, home=str(home.resolve()))
-
-
 def request_hash(agent_id: int, file_ids: list[str], text: str, quote: Quote | None = None) -> str:
     return hashlib.sha256(
         json.dumps(
@@ -195,13 +141,5 @@ def request_hash(agent_id: int, file_ids: list[str], text: str, quote: Quote | N
             else [agent_id, file_ids, text, quote.model_dump()],
             ensure_ascii=True,
             separators=(",", ":"),
-        ).encode()
-    ).hexdigest()
-
-
-def staged_request_hash(name: str, size: int, sha256: str, content_type: str) -> str:
-    return hashlib.sha256(
-        json.dumps(
-            [name, size, sha256, content_type], ensure_ascii=True, separators=(",", ":")
         ).encode()
     ).hexdigest()

@@ -11,7 +11,7 @@ the identifier is chosen (`base.cluster.DATA_PLANE_IDENTITY`).
 
 from __future__ import annotations
 
-from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 # meiva:note
 # The five readers below are re-exported, not owned here: they moved to url_text.py and the 25 files
@@ -67,14 +67,6 @@ def url_with_password(url: str, password: str) -> str:
     return url_with_userinfo(url, urlsplit(url).username or "", password)
 
 
-def credential_free(url: str) -> str:
-    """`url` with any password removed; the username stays (names-as-data)."""
-    parts = urlsplit(url)
-    if parts.password is None:
-        return url
-    return url_with_userinfo(url, unquote(parts.username or ""), "")
-
-
 def url_with_port(url: str, port: int) -> str:
     """Return `url` with its netloc port replaced by `port`, keeping
     scheme/userinfo/host/path/query. Used by the PgBouncer dial switch: the pooled
@@ -116,18 +108,3 @@ def url_with_host(url: str, host: str) -> str:
     if parts.port is not None:
         netloc += f":{parts.port}"
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
-
-
-def url_with_query_param(url: str, key: str, value: str) -> str:
-    """Return `url` with its query string's `key` set to `value` (added if
-    absent, replaced in place if already present); scheme/userinfo/host/
-    port/path and every other query param pass through untouched.
-
-    Used to set libpq's `hostaddr` (base.config.domains.storage.data_plane) — a query
-    param, not a netloc part, so `url_with_host`/`url_with_port` don't cover
-    it.
-    """
-    parts = urlsplit(url)
-    params = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != key]
-    params.append((key, value))
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(params), parts.fragment))

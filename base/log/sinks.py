@@ -364,11 +364,6 @@ def _add_owner_only_file_sink(path: Path, **kwargs: object) -> int:
 
 
 # meiva:note
-# The flat JSON-lines file: one object per line whose keys a reader greps and `jq`s without knowing
-# loguru's record layout. `serialize=True` nests the record under `record` with loguru's own
-# names; this format keeps only what a reader needs and names it once.
-FLAT_JSON_RECORD_KEYS = ("ts", "pid", "level", "logger", "msg")
-# meiva:note
 # Optional keys and the `extra` binding each one reads; a key is absent from a line whose record
 # has no such binding. The `-` agent sentinel (`logger.configure(extra={"agent_id": "-"})`) means
 # no agent.

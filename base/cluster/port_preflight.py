@@ -20,7 +20,6 @@ from base.cluster.listener_plan import (
     resolve_lsof_argv,
 )
 from base.cluster.machine import MachineIdentityReader
-from base.native_process.ownership import OwnedProcess, capture_tree
 
 __all__ = [
     "LOOPBACK_ALIASES",
@@ -29,7 +28,6 @@ __all__ = [
     "bind_addrs",
     "listener_addrs",
     "lsof_argv",
-    "require_listener",
     "serves_off_box",
     "strict_listeners_on",
     "verify_listener_custody",
@@ -149,30 +147,6 @@ def verify_listener_custody(
     if not owner_live or not listeners <= set(owned_pids):
         raise RuntimeError(f"data-plane listener :{port} does not belong to the recorded process")
     return listeners
-
-
-def require_listener(
-    identity: OwnedProcess | None, port: int, *, required: bool = True
-) -> frozenset[int]:
-    listeners = strict_listeners_on(port)
-    if identity is None:
-        return verify_listener_custody(
-            port,
-            has_identity=False,
-            owner_live=False,
-            owned_pids=frozenset(),
-            listener_pids=listeners,
-            required=required,
-        )
-    owned = {process.pid for process in capture_tree(identity)}
-    return verify_listener_custody(
-        port,
-        has_identity=True,
-        owner_live=identity.live(),
-        owned_pids=owned,
-        listener_pids=listeners,
-        required=required,
-    )
 
 
 def resolve_tcp_bind(bind: TcpBind) -> TcpBind:

@@ -23,18 +23,6 @@ from base.native_process.kernel_identity import native_boot_id, pid_starttime_ti
 from base.native_process.os_platform import is_macos
 from base.native_process.untyped import object_of
 
-# How much of a process's command name a message or a log line shows. The name
-# can come from the process itself: psutil extends Linux's 15-byte comm with
-# argv[0]'s basename, which has no length limit.
-_SHOWN_NAME_CHARS = 64
-
-
-def shown_name(name: str) -> str:
-    """A process-chosen command name as inert text: quoted, escaped and capped."""
-    if len(name) <= _SHOWN_NAME_CHARS:
-        return repr(name)
-    return f"{name[:_SHOWN_NAME_CHARS]!r}..."
-
 
 class _MonotonicCreateTimeProc(Protocol):
     def create_time(self, *, monotonic: bool = ...) -> float: ...

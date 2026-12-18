@@ -1,4 +1,4 @@
-exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py", "config.py", "idempotency.py", "launch_retry.py", "live_chat.py", "memory_search.py", "metric_spec.py", "question.py", "runtime_event.py", "status.py", "usage.py", "user_delivery.py", "web"]
+exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py", "config.py", "idempotency.py", "live_chat.py", "memory_search.py", "metric_spec.py", "question.py", "runtime_event.py", "status.py", "usage.py", "user_delivery.py", "web"]
 
 [purity]
 "." = "ratchet"
@@ -7,9 +7,7 @@ exports = ["agent_contract.py", "agent_roster.py", "ask.py", "caller_identity.py
 "__init__.py" = "strict"
 "caller_identity.py" = "strict"
 "config.py" = "strict"
-"contracts.py" = "strict"
 "idempotency.py" = "strict"
-"launch_retry.py" = "strict"
 "live_chat.py" = "strict"
 "memory_search.py" = "strict"
 "metric_spec.py" = "strict"

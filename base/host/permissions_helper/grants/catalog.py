@@ -3,8 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-HELPER_HOLDER = "com.meiva.permissions-helper"
-
 
 class RequestMode(StrEnum):
     PROMPT = "prompt"
