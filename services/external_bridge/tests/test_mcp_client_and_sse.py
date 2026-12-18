@@ -323,7 +323,7 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
         )
         slot = tmp_path / "send-slot.json"
         lock = tmp_path / "app.lock"
-        sender = AttachedSender(mcp, "scope", slot, lock, home.send, home.witnessed)
+        sender = AttachedSender(mcp, slot, lock, home.send, home.witnessed)
         with pytest.raises(AdmissionUncertainError):
             await sender.sweep()
         assert home.pending and slot.exists()
@@ -332,7 +332,7 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
         with pytest.raises(httpx.ReadError):
             await sender.sweep()
         assert not home.pending and slot.exists()
-        restarted = AttachedSender(mcp, "scope", slot, lock, home.send, home.witnessed)
+        restarted = AttachedSender(mcp, slot, lock, home.send, home.witnessed)
         await restarted.sweep()
         assert home.sent == [key]
         assert not slot.exists()
@@ -386,7 +386,7 @@ async def test_malformed_status_report_does_not_cancel_inbox_send(
             client_pairing="test-pairing",
         )
         slot = tmp_path / "send-slot.json"
-        sender = AttachedSender(mcp, "scope", slot, tmp_path / "app.lock", send, home.witnessed)
+        sender = AttachedSender(mcp, slot, tmp_path / "app.lock", send, home.witnessed)
         async with asyncio.TaskGroup() as tasks:
             task = tasks.create_task(sender.run(read_status=read_status))
             _ = await asyncio.wait_for(home.acked.wait(), 5)
@@ -459,7 +459,7 @@ async def test_attached_sender_waits_for_admission_after_app_success(
 
         slot = tmp_path / "send-slot.json"
         sender = AttachedSender(
-            mcp, "scope", slot, tmp_path / "app.lock", send, witnessed, admission_wait_s=2.5
+            mcp, slot, tmp_path / "app.lock", send, witnessed, admission_wait_s=2.5
         )
         if reveal:
             await sender.sweep()

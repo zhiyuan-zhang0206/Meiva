@@ -4,14 +4,20 @@ import argparse
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 
 import httpx
 from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.live_chat import AttachedRunStatus
-from base.lm.harness.antigravity.rpc import HttpAgyConversationPort, read_trajectory
+from base.lm.harness.antigravity.rpc import (
+    AgyPreSubmitError,
+    AntigravityServer,
+    HttpAgyConversationPort,
+    antigravity_rpc,
+    discover_antigravity_server,
+    read_trajectory,
+)
 from base.lm.harness.antigravity.trajectory import Trajectory
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
 
@@ -32,7 +38,7 @@ class _ParsedBridgeArgs(BaseModel):
     token_file: Path | None = None
     token: str | None = None
     agent_uuid: str
-    ls_address: str
+    ls_address: str | None = None
     binding_id: str
     pairing_file: Path
     session_id: str
@@ -64,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
     _ = parser.add_argument("--transcript-path", type=Path, help="Override transcript file path.")
     _ = parser.add_argument("--state-dir", type=Path, required=True, help="Bridge state directory.")
     _ = parser.add_argument(
-        "--ls-address", required=True, help="Provider local RPC address (host:port)."
+        "--ls-address", help="Override automatic endpoint discovery (host:port)."
     )
     _ = parser.add_argument("--csrf-token", help="Provider local RPC CSRF token.")
     _ = parser.add_argument(
@@ -100,6 +106,44 @@ def _make_token_provider(args: _ParsedBridgeArgs, environ: Mapping[str, str]) ->
     raise ValueError("One of --token-file, --token, or MEIVA_MCP_TOKEN is required")
 
 
+def _discover_cascade(cascade: str, home: Path) -> AntigravityServer:
+    def probe(server: AntigravityServer, timeout: float) -> bool:
+        try:
+            result = antigravity_rpc(
+                "GetConversationMetadata",
+                {"conversationId": cascade},
+                server=server,
+                timeout=timeout,
+            )
+        except (OSError, RuntimeError, ValueError):
+            return False
+        trajectory = result.get("trajectoryId")
+        return isinstance(trajectory, str) and bool(trajectory)
+
+    return discover_antigravity_server(home_dir=home, timeout=8, probe=probe)
+
+
+def _endpoint_failed(error: Exception) -> bool:
+    cause = error.__cause__
+    return (
+        isinstance(error, (AgyPreSubmitError, TimeoutError))
+        or isinstance(cause, httpx.TransportError)
+        or (isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in (401, 403))
+    )
+
+
+async def _app_server(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> AntigravityServer:
+    if args.ls_address is None:
+        return await asyncio.to_thread(_discover_cascade, args.session_id, ctx.home_dir)
+    port = HttpAgyConversationPort.from_endpoint(
+        ls_address=args.ls_address, csrf_token=args.csrf_token, environ=ctx.environ
+    )
+    server = port.server
+    if server is None or not server.csrf_token:
+        raise ValueError("The attached sender requires an authenticated app endpoint")
+    return server
+
+
 async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
     record = _resolve_transcript_path(args, ctx).resolve(strict=True)
     if record.name != "transcript_full.jsonl" or record.parents[2].name != args.session_id:
@@ -108,16 +152,8 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
     if not pairing:
         raise ValueError("Pairing capability file is empty")
     async with httpx.AsyncClient(trust_env=False) as http:
-        port = HttpAgyConversationPort.from_endpoint(
-            ls_address=args.ls_address,
-            csrf_token=args.csrf_token,
-            environ=ctx.environ,
-            http_client=http,
-            timeout_s=8,
-        )
-        server = port.server
-        if server is None or not server.csrf_token:
-            raise ValueError("The attached sender requires an authenticated fixed app endpoint")
+        server = await _app_server(args, ctx)
+        port = HttpAgyConversationPort(server=server, http_client=http, timeout_s=8)
 
         async def send(text: str, key: str) -> object:
             return await port.send_user_message(args.session_id, text, client_message_id=key)
@@ -134,7 +170,9 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
         async def read_status() -> AttachedRunStatus:
             try:
                 live = (await trajectory()).is_live()
-            except (OSError, httpx.HTTPError, RuntimeError, ValueError):
+            except (OSError, httpx.HTTPError, RuntimeError, ValueError) as error:
+                if _endpoint_failed(error):
+                    raise
                 return "unavailable"
             return "running" if live else "idle"
 
@@ -147,10 +185,8 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
             cascade_id=args.session_id,
             client_pairing=pairing,
         )
-        scope = sha256(f"{server.address}\0{args.session_id}\0{record}".encode()).hexdigest()
         await AttachedSender(
             mcp,
-            scope,
             args.state_dir / "send-slot.json",
             record.with_name(".meiva-attached-sender.lock"),
             send,

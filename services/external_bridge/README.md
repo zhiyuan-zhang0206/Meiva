@@ -10,20 +10,23 @@ If the key is still absent, the sender exits with the in-flight slot intact.
 Publication linking requires a full transcript with the admission key.
 Antigravity CLI clients are unsupported for publication linking.
 
-Run it under the operator's local supervisor with an authenticated fixed app
-endpoint and the full transcript for the selected Cascade.
+Run it under the operator's local supervisor with KeepAlive and the full
+transcript for the selected Cascade. The sender discovers the current local app
+endpoint and credentials for that Cascade on startup.
 
 ```sh
 python -m services.external_bridge \
   --mcp-url https://home.example/mcp --token-file /private/path/bearer \
   --agent-uuid "$AGENT_UUID" --session-id "$CASCADE_ID" \
-  --ls-address 127.0.0.1:4567 --state-dir /private/path/sender-state \
+  --state-dir /private/path/sender-state \
   --binding-id "$BINDING_ID" --pairing-file /private/path/pairing
 ```
 
-Supply the app CSRF token in `ANTIGRAVITY_CSRF_TOKEN`. Use `--transcript-path`
-to select a full record outside the default app data directory. The pairing
-file authenticates only the selected ordinary home and binding.
+Use `--transcript-path` to select a full record outside the default app data
+directory. The pairing file authenticates only the selected ordinary home and
+binding. An app connection or authentication failure exits the sender so its
+supervisor restarts it against the relaunched app. The send slot belongs to
+the binding and Cascade and retains the original admission key.
 
 The sender reads RunStatus from that same pinned endpoint and reports it to
 the home through paired MCP. The home publishes Chat watch updates on status

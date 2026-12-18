@@ -40,7 +40,7 @@ class SendSlot(BaseModel):
     binding_id: str
     inbox_id: int = Field(gt=0)
     native_key: str
-    app_scope: str
+    cascade_id: str
     phase: Literal["submitting", "accepted"]
 
 
@@ -58,7 +58,6 @@ def _exclusive(path: Path) -> Generator[None]:
 @dataclass(slots=True)
 class AttachedSender:
     mcp: McpStreamableClient
-    app_scope: str
     slot_path: Path
     lock_path: Path
     send: Callable[[str, str], Awaitable[object]]
@@ -70,6 +69,12 @@ class AttachedSender:
         if not binding:
             raise ValueError("The attached sender requires a binding")
         return binding
+
+    def _cascade(self) -> str:
+        cascade = self.mcp.cascade_id
+        if not cascade:
+            raise ValueError("The attached sender requires a Cascade")
+        return cascade
 
     def _save(self, slot: SendSlot) -> None:
         write_text_atomic(self.slot_path, slot.model_dump_json(), mode=0o600, sync_parent=True)
@@ -87,7 +92,7 @@ class AttachedSender:
         return True
 
     async def _settle(self, slot: SendSlot, *, wait_for_witness: bool = False) -> None:
-        if slot.binding_id != self._binding() or slot.app_scope != self.app_scope:
+        if slot.binding_id != self._binding() or slot.cascade_id != self._cascade():
             raise AdmissionUncertainError("The send slot belongs to a previous client binding")
         if slot.phase == "submitting":
             try:
@@ -113,13 +118,13 @@ class AttachedSender:
     async def _submit(self, item: _InboxItem) -> None:
         # Delimited, local app identity and durable operation distinguish an A-to-B-to-A binding.
         key = sha256(
-            "\0".join(("antigravity", self.app_scope, self._binding(), item.operation_id)).encode()
+            "\0".join(("antigravity", self._cascade(), self._binding(), item.operation_id)).encode()
         ).hexdigest()[:32]
         slot = SendSlot(
             binding_id=self._binding(),
             inbox_id=item.id,
             native_key=key,
-            app_scope=self.app_scope,
+            cascade_id=self._cascade(),
             phase="submitting",
         )
         self._save(slot)
@@ -161,8 +166,9 @@ class AttachedSender:
 
     async def _report_status(self, read_status: ReadStatus) -> None:
         while True:
+            status = await read_status()
             try:
-                await self.mcp.report_runtime_state(await read_status())
+                await self.mcp.report_runtime_state(status)
             except (McpRpcError, OSError, httpx.HTTPError) as error:
                 # A failed report expires at the home. Inbox delivery remains independent.
                 _log.debug("Attached status report failed (%s)", type(error).__name__)
