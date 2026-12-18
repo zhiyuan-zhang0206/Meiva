@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import plistlib
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -12,6 +13,8 @@ from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import AntigravityServer, wait_for_antigravity_server
+from services.agent_runner.host_deploy.plist import discover_bridge_labels
+from services.external_bridge.cli import BridgeCliContext, build_parser, run_cli
 
 _OBJ = TypeAdapter(dict[str, object])
 _CASCADE = "fixture-cascade"
@@ -303,3 +306,54 @@ async def test_closed_app_waits_at_the_legacy_cadence_until_it_reopens(
     assert await wait_for_antigravity_server(discover, sleep=sleep) == reopened
     assert sleeps == [30, 30]
     assert sum("waiting for the Antigravity app" in row.message for row in caplog.records) == 1
+
+
+def test_installed_bridge_unit_uses_the_release_entrypoint_and_paired_args(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    entry = home / "bin" / "node_entry.py"
+    entry.parent.mkdir(parents=True)
+    entry.touch()
+    python = Path("/opt/meiva/toolchain/bin/python3")
+    options = BridgeCliContext(environ={}, home_dir=tmp_path, python_executable=python)
+    agent = "0190a000-0000-7000-8000-000000000001"
+    bearer, pairing, state = (tmp_path / name for name in ("bearer", "pairing", "sender"))
+    bridge_args = [
+        "--mcp-url",
+        "https://mcp.example.test/mcp",
+        "--token-file",
+        str(bearer),
+        "--agent-uuid",
+        agent,
+        "--binding-id",
+        _BINDING,
+        "--pairing-file",
+        str(pairing),
+        "--session-id",
+        _CASCADE,
+        "--state-dir",
+        str(state),
+    ]
+
+    assert (
+        run_cli([*bridge_args, "--install-launchd", "18", "--host-home", str(home)], ctx=options)
+        == 0
+    )
+    label = "io.meiva.bridge.antigravity.18"
+    agents_dir = tmp_path / "Library" / "LaunchAgents"
+    plist = agents_dir / f"{label}.plist"
+    payload = _OBJ.validate_python(object_of(plistlib.loads, plist.read_bytes()))
+    program = TypeAdapter(list[str]).validate_python(payload["ProgramArguments"])
+    assert program[:7] == [
+        str(python),
+        str(entry),
+        "--home",
+        str(home.resolve()),
+        "--module",
+        "services.external_bridge",
+        "--",
+    ]
+    assert program[7:] == bridge_args
+    assert object_of(getattr, build_parser().parse_args(program[7:]), "agent_uuid") == agent
+    assert payload["KeepAlive"] is True and payload["RunAtLoad"] is True
+    assert discover_bridge_labels(agents_dir, home, default_home=home) == (label,)
+    assert (state / "logs").is_dir()

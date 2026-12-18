@@ -27,6 +27,11 @@ python -m services.external_bridge \
   --binding-id "$BINDING_ID" --pairing-file /private/path/pairing
 ```
 
+Add `--install-launchd 18 --host-home "$HOST_HOME"` to these arguments to
+write `io.meiva.bridge.antigravity.18.plist` in the local LaunchAgents
+directory. The unit uses the deployed Host entrypoint, automatic discovery,
+and the paired arguments above. The command writes the plist without loading it.
+
 Use `--transcript-path` to select a full record outside the default app data
 directory. The pairing file authenticates only the selected ordinary home and
 binding. While the app is closed, the sender stays up and discovers again

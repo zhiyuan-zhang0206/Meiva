@@ -23,7 +23,9 @@ _NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
 _OLD, _NEW = "1" * 40, "2" * 40
 _HOST = "io.meiva.host.mini"
 _BRIDGES = ("io.meiva.bridge.antigravity.18", "io.meiva.bridge.antigravity.27")
-_BridgeStartup = Literal["running", "old-release", "old-pid", "import-error", "app-exit"]
+_BridgeStartup = Literal[
+    "running", "old-release", "old-pid", "import-error", "app-exit", "app-restart"
+]
 _ENTRY_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
 
 
@@ -86,11 +88,14 @@ class _Launchd:
             return 0, ""
         if self.bridge_startup == "import-error":
             return 1, "ImportError: bridge dependency is missing"
-        if self.bridge_startup == "app-exit":
+        if self.bridge_startup in ("app-exit", "app-restart"):
             for target in self.initial_bridge_pids:
                 pid = self.pids[target]
                 if pid is not None and self.bridge_releases.get(pid) == cwd:
-                    self.pids[target] = None
+                    if self.bridge_startup == "app-restart":
+                        self.start_bridge(target)
+                    else:
+                        self.pids[target] = None
         return 0, ""
 
     def start_bridge(self, target: str) -> None:
@@ -252,15 +257,12 @@ def test_no_commit_within_the_timeout_flips_the_host_back_on_its_own(tmp_path: P
     assert layout.current_link.resolve() == (layout.releases_dir / "rel-old").resolve()
 
 
-@pytest.mark.parametrize("bridge_startup", ["running", "app-exit"])
-def test_bridge_startup_precedes_fleet_commit(
-    tmp_path: Path, bridge_startup: _BridgeStartup
-) -> None:
+def test_bridge_startup_precedes_fleet_commit(tmp_path: Path) -> None:
     pruned: list[str] = []
     layout, _, launchd, status = _activate(
         tmp_path,
         healthy=True,
-        bridge_startup=bridge_startup,
+        bridge_startup="running",
         pruned=pruned,
         commit_timeout_s=60.0,
         decision="commit",
@@ -271,7 +273,9 @@ def test_bridge_startup_precedes_fleet_commit(
     assert set(launchd.bridge_releases.values()) == {layout.releases_dir / "rel-new"}
 
 
-@pytest.mark.parametrize("bridge_startup", ["old-release", "old-pid", "import-error"])
+@pytest.mark.parametrize(
+    "bridge_startup", ["old-release", "old-pid", "import-error", "app-exit", "app-restart"]
+)
 def test_bridge_startup_failure_rolls_back_all_bridge_jobs_without_pruning(
     tmp_path: Path, bridge_startup: _BridgeStartup
 ) -> None:

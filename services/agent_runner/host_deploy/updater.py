@@ -77,6 +77,7 @@ DiffFn = Callable[..., tuple[str, ...] | None]
 # While a healthy release waits for the fleet commit: how often it looks, and how many health
 # probes in a row may fail before it flips back on its own.
 _COMMIT_POLL_S = 0.5
+_BRIDGE_STARTUP_GRACE_S = 1.0
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
@@ -369,6 +370,14 @@ class _Activation:
                 raise RuntimeError(
                     f"bridge {label} could not import from {release.name}: {output.strip()}"
                 )
+            self.sleep(_BRIDGE_STARTUP_GRACE_S)
+            if (
+                bridge_release_pid(
+                    target, release=release, old_pid=old_pid, run_subprocess=self.run
+                )
+                != pid
+            ):
+                raise RuntimeError(f"bridge {label} exited during startup from {release.name}")
             meta["pid"] = pid
 
     def wait_sidecar(self, label: str) -> bool:

@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.system.cron.mechanics import write_launchd_plist
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     HttpAgyConversationPort,
@@ -21,10 +24,13 @@ from base.lm.harness.antigravity.rpc import (
     wait_for_antigravity_server,
 )
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from services.agent_runner.host_deploy.contracts import validate_node_name
+from services.agent_runner.host_deploy.plist import BRIDGE_PLIST_PREFIX, render_unit_plist
 
 from .core.attached_sender import AttachedSender
 from .core.mcp_client import McpStreamableClient
 
+_log = logging.getLogger(__name__)
 _WITNESS_TAIL_STEPS = 128
 _WITNESS_TAIL_BYTES = 4 * 1024 * 1024
 
@@ -33,6 +39,7 @@ _WITNESS_TAIL_BYTES = 4 * 1024 * 1024
 class BridgeCliContext:
     environ: Mapping[str, str]
     home_dir: Path
+    python_executable: Path
 
 
 class _ParsedBridgeArgs(BaseModel):
@@ -49,6 +56,8 @@ class _ParsedBridgeArgs(BaseModel):
     transcript_path: Path | None = None
     state_dir: Path
     csrf_token: str | None = None
+    install_launchd: str | None = None
+    host_home: Path | None = None
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -81,6 +90,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--binding-id", required=True, help="Current binding ID for an ordinary attached home."
     )
     _ = parser.add_argument("--pairing-file", type=Path, required=True)
+    _ = parser.add_argument(
+        "--install-launchd",
+        metavar="SUFFIX",
+        help="Write the local Antigravity LaunchAgent with this label suffix, without starting it.",
+    )
+    _ = parser.add_argument(
+        "--host-home", type=Path, help="Deployed host home for the LaunchAgent."
+    )
     return parser
 
 
@@ -268,8 +285,65 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
         ).run(read_status=status.read_status)
 
 
+def _install_launchd(args: _ParsedBridgeArgs, ctx: BridgeCliContext, suffix: str) -> Path:
+    if args.token_file is None or args.token is not None:
+        raise ValueError("--install-launchd requires a bearer token file")
+    if args.ls_address is not None or args.csrf_token is not None:
+        raise ValueError("The installed LaunchAgent uses automatic endpoint discovery")
+    home = (args.host_home or ctx.home_dir / ".meiva" / "host").resolve()
+    entry = home / "bin" / "node_entry.py"
+    if not entry.is_file():
+        raise ValueError(f"Deployed Host entrypoint does not exist: {entry}")
+    label = f"{BRIDGE_PLIST_PREFIX}antigravity.{validate_node_name(suffix)}"
+    state = args.state_dir.resolve()
+    program = [
+        str(ctx.python_executable),
+        str(entry),
+        "--home",
+        str(home),
+        "--module",
+        "services.external_bridge",
+        "--",
+        "--mcp-url",
+        args.mcp_url,
+        "--token-file",
+        str(args.token_file.resolve()),
+        "--agent-uuid",
+        str(UUID(args.agent_uuid)),
+        "--binding-id",
+        args.binding_id,
+        "--pairing-file",
+        str(args.pairing_file.resolve()),
+        "--session-id",
+        args.session_id,
+        "--state-dir",
+        str(state),
+    ]
+    if args.transcript_path is not None:
+        program.extend(("--transcript-path", str(args.transcript_path.resolve())))
+    logs = state / "logs"
+    plist = ctx.home_dir / "Library" / "LaunchAgents" / f"{label}.plist"
+    rendered = render_unit_plist(
+        label=label,
+        program_arguments=program,
+        working_directory=home,
+        stdout_path=logs / f"{label}.stdout.log",
+        stderr_path=logs / f"{label}.stderr.log",
+        environment={"HOME": str(ctx.home_dir), "PYTHONUNBUFFERED": "1"},
+        allowed_roots=(home,),
+    )
+    logs.mkdir(parents=True, exist_ok=True)
+    write_launchd_plist(plist, rendered)
+    return plist
+
+
 def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:
     ns = build_parser().parse_args(list(argv))
     args = _ParsedBridgeArgs.model_validate(vars(ns))
-    asyncio.run(_run_attached(args, ctx))
+    if args.install_launchd is not None:
+        _log.info(
+            "Installed bridge LaunchAgent %s", _install_launchd(args, ctx, args.install_launchd)
+        )
+    else:
+        asyncio.run(_run_attached(args, ctx))
     return 0
