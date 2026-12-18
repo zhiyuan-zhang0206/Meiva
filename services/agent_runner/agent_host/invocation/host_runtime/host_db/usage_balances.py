@@ -18,7 +18,7 @@ from base.api_contracts.web.statistics import StatsTokens
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of, object_sequence
 
-from .outbox import append_sync_event, is_newer_or_equal_ts
+from .outbox import append_sync_event, is_newer_or_equal_ts, parse_utc_iso
 
 _log = logging.getLogger(__name__)
 _MAX_RECEIPT_BYTES = 4096
@@ -36,14 +36,6 @@ def format_utc_us(at: datetime) -> str:
 def hour_utc_str(at: datetime) -> str:
     utc = at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
     return utc.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:00:00Z")
-
-
-def parse_utc_iso(raw: str) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
 def _is_row_tuple(value: object) -> TypeGuard[tuple[object, ...]]:

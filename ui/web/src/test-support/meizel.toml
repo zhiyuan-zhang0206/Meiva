@@ -1,1 +1,1 @@
-exports = ["browser.ts", "deferred.ts", "enter-key.ts", "page.ts", "render.tsx", "timeline-geometry.ts"]
+exports = ["browser.ts", "deferred.ts", "enter-key.ts", "page.ts", "render.tsx"]

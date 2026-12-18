@@ -118,7 +118,6 @@ _SESSION_DELIVERY_KEYS = frozenset(
         HOST_SDK_SOCKET_ENV,
         CHROME_MCP_SOCKET_ENV,
         COMPUTER_MCP_SOCKET_ENV,
-        "CLAUDE_CONFIG_DIR",
     }
 )
 

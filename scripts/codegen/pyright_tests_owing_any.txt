@@ -34,7 +34,6 @@ scripts/host_ops
 scripts/lint
 scripts/model_registry
 scripts/structure
-scripts/verify
 services/agent_runner
 services/derived
 services/desktop
