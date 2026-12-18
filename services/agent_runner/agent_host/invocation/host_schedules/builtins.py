@@ -3,8 +3,10 @@
 # is a node script schedule whose `script_ref` is `builtin:<name>`; its code is read from the
 # release at each run. Reconciling creates a missing built-in disabled in the host's system zone,
 # rewrites what the release owns of an existing one (description, trigger, timeout) and deletes
-# one the release no longer ships. Whether it runs stays the operator's choice
-# (`meiva schedules start`).
+# one the release no longer ships, if the release created it, it is disabled and it never ran.
+# A dropped built-in an operator enabled, or one that ran, is kept with the reason in
+# `last_error` (the engine refuses its fires) for the operator to stop and delete. Whether a
+# built-in runs stays the operator's choice (`meiva schedules start`).
 # meiva:link docs/decisions/agents/scheduling/2026-12-18-host-schedule-engine.md
 from __future__ import annotations
 
@@ -16,11 +18,14 @@ from datetime import datetime
 from .plan import ScheduleTrigger
 from .store import (
     NewSchedule,
+    ScheduleRow,
     delete_schedule,
     insert_schedule,
     install_node_schedule_schema,
     read_schedules,
+    recent_runs,
     resync_schedule,
+    set_last_error,
 )
 from .triggers import first_fire, validate_trigger
 
@@ -51,6 +56,7 @@ class BuiltinsReconciled:
     created: tuple[str, ...]
     resynced: tuple[str, ...]
     deleted: tuple[str, ...]
+    kept: tuple[str, ...] = ()
 
 
 def _trigger(builtin: Builtin, timezone: str) -> ScheduleTrigger:
@@ -74,10 +80,14 @@ def reconcile_builtins(
     `timezone` is the host's system zone, used for a built-in created now.
     """
     install_node_schedule_schema(conn)
-    rows = {row.script_ref: row for row in read_schedules(conn) if row.script_ref is not None}
+    rows = {
+        row.script_ref: row
+        for row in read_schedules(conn)
+        if row.script_ref is not None and row.script_ref.startswith(BUILTIN_PREFIX)
+    }
     wanted = {builtin_ref(builtin.name): builtin for builtin in builtins}
-    deleted = tuple(
-        row.name for ref, row in rows.items() if ref not in wanted and delete_schedule(conn, row.id)
+    deleted, kept = _settle_dropped(
+        conn, [row for ref, row in rows.items() if ref not in wanted], now=now
     )
     created: list[str] = []
     resynced: list[str] = []
@@ -117,4 +127,36 @@ def reconcile_builtins(
             now=now,
         )
         resynced.append(builtin.name)
-    return BuiltinsReconciled(tuple(created), tuple(resynced), deleted)
+    return BuiltinsReconciled(tuple(created), tuple(resynced), deleted, kept)
+
+
+def _settle_dropped(
+    conn: sqlite3.Connection, dropped: Sequence[ScheduleRow], *, now: datetime
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    deleted: list[str] = []
+    kept: list[str] = []
+    for row in dropped:
+        if _unused(conn, row) and delete_schedule(conn, row.id):
+            deleted.append(row.name)
+            continue
+        set_last_error(conn, row.id, error=_dropped_reason(row), now=now)
+        kept.append(row.name)
+    return tuple(deleted), tuple(kept)
+
+
+# A dropped built-in is deleted only while nothing says an operator relied on it: the release
+# created it, it is disabled, and it never ran.
+def _unused(conn: sqlite3.Connection, row: ScheduleRow) -> bool:
+    return (
+        row.created_by == _CREATED_BY
+        and not row.enabled
+        and row.last_fired_at is None
+        and not recent_runs(conn, row.id, limit=1)
+    )
+
+
+def _dropped_reason(row: ScheduleRow) -> str:
+    return (
+        f"built-in {row.name!r} is no longer shipped by the running release; it was kept because "
+        "it is enabled or has run: stop it and delete it (`meiva schedules delete`)"
+    )
