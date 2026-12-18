@@ -47,11 +47,11 @@ async function readSigned(
   });
   const issue: unknown = response.ok ? null : await response.json().catch(() => null);
   if (response.status === 409) {
-    if (body !== undefined && /\/questions\/answers\?generation=[0-9]+$/.test(path) &&
+    if (body !== undefined && path.endsWith("/questions/answers") &&
         typeof issue === "object" && issue !== null && "code" in issue && issue.code === "questions_changed") {
       return issue;
     }
-    if (body !== undefined && /\/inbox\?generation=[0-9]+$/.test(path) &&
+    if (body !== undefined && path.endsWith("/inbox") &&
         typeof issue === "object" && issue !== null && "code" in issue && issue.code === "quote_unavailable") {
       throw new ApiError(409, "The quoted message is unavailable.", issue);
     }

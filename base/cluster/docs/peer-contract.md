@@ -32,14 +32,11 @@ boot refuses to start when any agent database records a placement generation
 other than 0, or a route database has no placement link; the error names the
 agent and the file.
 
-The placement chain described below is legacy evidence. It is still written,
-at generation 0, and no routing or write decision reads its generation. Peer
-wire fields that carried a generation (`routed_generation`,
-`receipt_generation`, an Agent call's `generation` and its selection's
-`generation`) are optional on receipt: a receiver accepts them absent or 0 and
-refuses any other value with `unsupported_generation` (HTTP 422). Senders still
-send 0 so a peer of the previous release accepts the request. Later releases
-stop writing and then drop the chain.
+The placement chain described below is legacy evidence; no routing or write
+decision reads it. The peer wire carries no placement generation: a request or
+reply that still names one (a peer of an older release) is refused as invalid,
+and the sender's outbox retries it once that peer runs this release. A later
+release stops writing and then drops the chain.
 
 ## Membership and placement
 

@@ -11,7 +11,7 @@
     "services/agent_runner/agent_host/invocation/host_local.py": 17,
     "services/agent_runner/agent_host/invocation/host_native.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/birth.py": 1,
-    "services/agent_runner/agent_host/invocation/host_runtime/capabilities/schedule_engine.py": 2,
+    "services/agent_runner/agent_host/invocation/host_runtime/capabilities/schedule_engine.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/capabilities/service.py": 5,
     "services/agent_runner/agent_host/invocation/host_runtime/host_db/usage_balances.py": 5,
     "services/agent_runner/agent_host/invocation/host_runtime/interactions/activity.py": 11,
@@ -31,18 +31,16 @@
     "services/agent_runner/agent_host/invocation/host_runtime/routes.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/sdk/host_sdk.py": 2,
     "services/agent_runner/agent_host/invocation/host_runtime/serve/process.py": 2,
-    "services/agent_runner/host_deploy/peer_routes.py": 12,
+    "services/agent_runner/host_deploy/peer_routes.py": 8,
     "services/agent_runner/host_deploy/wire.py": 2
   },
   "host_node": {
     "base/agents/inbox/host_write.py": 6,
-    "base/cluster/authority/generation.py": 2,
     "base/cluster/authority/hosting.py": 34,
     "base/cluster/authority/peer_contract/authority.py": 5,
     "base/cluster/authority/peer_contract/placement.py": 9,
     "base/cluster/authority/peer_contract/placement_store.py": 10,
     "base/cluster/authority/peer_contract/wire.py": 1,
-    "base/db/sqlite/agent_migration.py": 1,
     "cli/commands/agents/node_client.py": 1,
     "cli/database/host_node.py": 7,
     "cli/database/runtime.py": 4,
@@ -66,7 +64,6 @@
     "services/agent_runner/agent_host/invocation/host_runtime/registry_store.py": 10
   },
   "peer_node": {
-    "scripts/host_ops/host_deploy/fleet.py": 5,
     "services/agent_runner/agent_host/invocation/host_runtime/birth.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/config.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/peer/directory.py": 2,
@@ -77,16 +74,16 @@
   },
   "target_node": {
     "scripts/host_ops/host_deploy/fleet.py": 2,
-    "services/agent_runner/agent_host/invocation/host_runtime/interactions/mcp_ops/external_mcp_ops.py": 14,
+    "services/agent_runner/agent_host/invocation/host_runtime/interactions/mcp_ops/external_mcp_ops.py": 13,
     "services/agent_runner/agent_host/invocation/host_runtime/peer/agent_calls.py": 13,
     "services/agent_runner/agent_host/invocation/host_runtime/peer/host_deliver.py": 3,
     "services/agent_runner/agent_host/invocation/host_runtime/peer/operator_roster.py": 5,
-    "services/agent_runner/host_deploy/peer_client.py": 22,
+    "services/agent_runner/host_deploy/peer_client.py": 16,
     "services/agent_runner/host_deploy/peer_routes.py": 1,
     "services/agent_runner/host_deploy/wire.py": 2
   },
   "signer_node": {
-    "services/agent_runner/host_deploy/peer_client.py": 3,
+    "services/agent_runner/host_deploy/peer_client.py": 2,
     "services/agent_runner/host_deploy/peer_routes.py": 1,
     "services/agent_runner/host_deploy/wire.py": 20
   },
@@ -95,18 +92,18 @@
     "services/agent_runner/agent_host/invocation/host_runtime/peer/host_deliver.py": 7
   },
   "source_node": {
-    "services/agent_runner/host_deploy/peer_client.py": 3,
-    "services/agent_runner/host_deploy/peer_routes.py": 5,
+    "services/agent_runner/host_deploy/peer_client.py": 2,
+    "services/agent_runner/host_deploy/peer_routes.py": 3,
     "services/agent_runner/host_deploy/wire.py": 8
   },
   "controller_node": {
     "scripts/host_ops/host_deploy/fleet_config.py": 1,
     "services/agent_runner/host_deploy/config.py": 4,
-    "services/agent_runner/host_deploy/peer_routes.py": 4,
+    "services/agent_runner/host_deploy/peer_routes.py": 3,
     "services/agent_runner/host_deploy/wire.py": 3
   },
   "allowed_node": {
-    "services/agent_runner/host_deploy/peer_routes.py": 3,
+    "services/agent_runner/host_deploy/peer_routes.py": 2,
     "services/agent_runner/host_deploy/wire.py": 7
   },
   "unavailable_node": {
@@ -133,7 +130,7 @@
     "base/cluster/authority/peer_contract/trust.py": 4,
     "services/agent_runner/agent_host/invocation/host_runtime/capabilities/schedule_engine.py": 2,
     "services/agent_runner/agent_host/invocation/host_runtime/host_json.py": 2,
-    "services/agent_runner/agent_host/invocation/host_runtime/registry_store.py": 2
+    "services/agent_runner/agent_host/invocation/host_runtime/registry_store.py": 1
   },
   "stale_node": {
     "services/agent_runner/agent_host/invocation/host_runtime/peer/host_status.py": 3
@@ -225,7 +222,7 @@
     "services/agent_runner/agent_host/invocation/host_runtime/config.py": 16,
     "services/agent_runner/agent_host/invocation/host_runtime/host_json.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/provider_settings.py": 5,
-    "services/agent_runner/agent_host/invocation/host_runtime/registry_store.py": 3
+    "services/agent_runner/agent_host/invocation/host_runtime/registry_store.py": 2
   },
   "node_token": {
     "base/agents/to_user/host_links.py": 1,
@@ -255,8 +252,7 @@
     "services/agent_runner/agent_host/invocation/host_runtime/peer/peer_worker.py": 3,
     "services/agent_runner/agent_host/invocation/host_runtime/provider_settings.py": 9,
     "services/agent_runner/agent_host/invocation/host_runtime/provision.py": 3,
-    "services/agent_runner/agent_host/invocation/host_runtime/registry/registry_import.py": 10,
-    "services/agent_runner/agent_host/invocation/host_runtime/registry_store.py": 1,
+    "services/agent_runner/agent_host/invocation/host_runtime/registry/registry_import.py": 6,
     "services/agent_runner/agent_host/invocation/host_runtime/routes.py": 2,
     "services/agent_runner/agent_host/invocation/host_runtime/serve/host_process.py": 2
   },
@@ -267,7 +263,7 @@
     "services/agent_runner/agent_host/invocation/agent_message_delivery.py": 2,
     "services/agent_runner/agent_host/invocation/host_local.py": 6,
     "services/agent_runner/agent_host/invocation/host_runtime/birth.py": 3,
-    "services/agent_runner/agent_host/invocation/host_runtime/capabilities/schedule_engine.py": 6,
+    "services/agent_runner/agent_host/invocation/host_runtime/capabilities/schedule_engine.py": 3,
     "services/agent_runner/agent_host/invocation/host_runtime/history/evidence.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/interactions/runtime_overrides.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/peer/agent_calls.py": 2,
@@ -306,7 +302,6 @@
     "services/agent_runner/agent_host/invocation/host_runtime/serve/birth_workers.py": 1,
     "services/agent_runner/agent_host/invocation/host_schedules/builtins.py": 2,
     "services/agent_runner/agent_host/invocation/host_schedules/engine.py": 4,
-    "services/agent_runner/agent_host/invocation/host_schedules/legacy_import.py": 3,
     "services/agent_runner/agent_host/invocation/host_schedules/service.py": 3,
     "services/agent_runner/agent_host/invocation/host_schedules/store.py": 2,
     "services/agent_runner/browser_http/app.py": 2,
@@ -451,7 +446,7 @@
     "base/agents/observation/snapshot.py": 5,
     "base/agents/to_user/host_workspace.py": 1,
     "base/agents/to_user/models.py": 6,
-    "base/agents/upload_delivery/models.py": 3,
+    "base/agents/upload_delivery/models.py": 5,
     "base/agents/upload_delivery/naming.py": 2,
     "base/agents/upload_delivery/paths.py": 4,
     "base/api_contracts/agent_contract.py": 33,
@@ -463,9 +458,8 @@
     "base/api_contracts/web/schedules.py": 2,
     "base/cluster/derive.py": 9,
     "base/cluster/listener_plan.py": 1,
-    "base/cluster/machine/__init__.py": 26,
+    "base/cluster/machine/__init__.py": 23,
     "base/cluster/machine/configured.py": 27,
-    "base/cluster/machine/gateway_access.py": 12,
     "base/cluster/machine/identity.py": 32,
     "base/cluster/port_preflight.py": 8,
     "base/config/domains/agent/runtime.py": 3,
@@ -482,20 +476,13 @@
     "base/daemon/health.py": 3,
     "base/daemon/schedules/inputs.py": 5,
     "base/host/converge/google_drive.py": 3,
-    "base/host/db_authority/admission.py": 3,
-    "base/host/db_authority/api.py": 4,
-    "base/host/db_authority/ledger.py": 1,
-    "base/host/db_authority/model.py": 3,
-    "base/host/db_authority/unit.py": 10,
-    "base/host/env/agent_env.py": 1,
     "base/host/env/boot_policy.py": 2,
-    "base/host/env/dotenv_boot.py": 9,
+    "base/host/env/dotenv_boot.py": 6,
     "base/host/env/harness/catalog.py": 4,
     "base/host/env/port_lease.py": 1,
     "base/host/env/registry.py": 16,
     "base/host/exit_codes.py": 1,
     "base/host/git/host_version.py": 1,
-    "base/host/net/auth.py": 3,
     "base/host/net/predicates.py": 2,
     "base/host/net/url_secret.py": 1,
     "base/host/permissions_helper/grants/catalog.py": 2,
@@ -614,7 +601,6 @@
     "scripts/host_ops/onboarding/harness_onboarding.py": 6,
     "scripts/host_ops/onboarding/hostfs.py": 2,
     "scripts/host_ops/onboarding/transport.py": 1,
-    "scripts/host_ops/run_with_token.py": 3,
     "scripts/host_ops/tcc/helper-signing.py": 1,
     "scripts/host_ops/tcc/onboard-helper-grants.py": 8,
     "scripts/host_ops/worktree_gc/act.py": 3,
@@ -649,7 +635,6 @@
     "services/agent_runner/external_mcp/protocol.py": 1,
     "services/agent_runner/pty_sessions/service.py": 3,
     "services/derived/embeddinggemma/app.py": 1,
-    "services/derived/embeddinggemma/placement.py": 1,
     "services/desktop/browser/daemon.py": 1,
     "services/desktop/browser/mcp_companion.py": 1,
     "services/desktop/browser/mcp_daemon.py": 12,
@@ -678,7 +663,6 @@
     "base/cluster/machine/configured.py": 4,
     "base/cluster/machine/identity.py": 9,
     "base/config/domains/general.py": 2,
-    "base/host/db_authority/unit.py": 4,
     "base/host/env/registry.py": 1,
     "base/host/system/macos_firewall.py": 8,
     "base/native_process/root_control/client.py": 2,
@@ -731,11 +715,10 @@
     "services/agent_runner/agent_host/invocation/host_runtime/capabilities/service.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/interactions/timeline_turn.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/provider_settings.py": 2,
-    "services/agent_runner/agent_host/invocation/host_runtime/registry_store.py": 6,
+    "services/agent_runner/agent_host/invocation/host_runtime/registry_store.py": 4,
     "services/agent_runner/agent_host/invocation/host_runtime/sdk/host_sdk.py": 2,
     "services/agent_runner/agent_host/invocation/host_runtime/serve/process.py": 2,
-    "services/agent_runner/agent_host/invocation/host_schedules/engine.py": 1,
-    "services/agent_runner/agent_host/invocation/host_schedules/legacy_import.py": 3
+    "services/agent_runner/agent_host/invocation/host_schedules/engine.py": 1
   },
   "list_machines": {
     "base/api_contracts/status.py": 1,
@@ -745,7 +728,6 @@
     "services/agent_runner/external_mcp/protocol.py": 3
   },
   "host_native": {
-    "base/db/sqlite/agent_migration.py": 3,
     "services/agent_runner/agent_host/invocation/external/host_turn_interruption.py": 1,
     "services/agent_runner/agent_host/invocation/host_native.py": 2,
     "services/agent_runner/agent_host/invocation/host_native_stop.py": 14,
@@ -766,8 +748,7 @@
     "base/agents/epochs/native_slice.py": 2,
     "meiva/sdk_surface/agent_identity.py": 3,
     "meiva/sdk_surface/pure/caller/identity_plan.py": 2,
-    "meiva/self/__init__.py": 3,
-    "meiva/self/lifecycle_plans.py": 2
+    "meiva/self/__init__.py": 3
   },
   "native_turn": {
     "agent/graph/_init_context.py": 2,
@@ -809,9 +790,10 @@
     "base/agents/context/external_attachment/state_schema.py": 1,
     "base/api_contracts/agent_contract.py": 1,
     "base/native_process/runtime_incarnation.py": 4,
-    "services/agent_runner/agent_host/invocation/host_native.py": 14,
+    "services/agent_runner/agent_host/invocation/host_native.py": 13,
     "services/agent_runner/agent_host/invocation/host_runtime/history/evidence.py": 1,
     "services/agent_runner/agent_host/invocation/host_runtime/history/resume.py": 6,
+    "services/agent_runner/agent_host/invocation/host_runtime/native.py": 1,
     "services/agent_runner/agent_host/invocation/host_turn.py": 2,
     "services/agent_runner/agent_host/invocation/settlement/recovery.py": 7
   },

@@ -4,8 +4,7 @@ The root plugin roster does not load unit fixtures. Consumer-local conftests
 import `unit.homes` (private and default homes) and `meiva.tests.fixtures.workspace` (SDK workspace). The
 fixtures of a component live in that component's `tests/`: `machine_identity` in
 `base/cluster/machine/tests/`, `config_authority` and `served_gateway_home` in
-`base/config/tests/`, and the private-ledger seeds (`seed_write_generation`,
-`seed_active_generation`) in `base/host/db_authority/tests/`.
+`base/config/tests/`.
 Descendant tests inherit those fixtures from their nearest shared test directory.
 Directories already at their entry budget use the same existing scope reader
 for a directory-level capability declaration instead of adding a conftest.

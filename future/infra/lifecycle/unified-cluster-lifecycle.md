@@ -169,22 +169,19 @@ admin and runtime passwords, which do not rotate per rollout; `pg_hba` admits
 the OS-user administrator by `peer` and every other role by SCRAM; PgBouncer
 always uses SCRAM against the active generation's verifier userlist and
 restarts on a userlist change. The schema owner is `NOLOGIN`, the capability
-groups carry every grant, birth mints write generation 0
-([authority](../../../base/cluster/authority/docs/authority.md)), an ordinary
+groups carry every grant, birth mints write generation 0, an ordinary
 start re-grants and checks the catalog invariant, the root launcher
 delivers each service its class login bound into the launch digest, and an
 admitted operator CLI consumes the gateway login. Bootstrap serves no database
 credential; a remote agent-runner installs a sealed, unit-bound capability the
 gateway operator issues (`meiva cluster db-authority issue-unit`,
 `meiva init --db-capability`, and `install-unit` for a later bundle), carrying the active generation's runner login,
-and its API admission
-([unit capability](../../../base/cluster/authority/docs/wiring.md#remote-agent-runner-units)).
+and its API admission.
 The generation also carries one machine API token per class; the gateway admits the human secret or the ACTIVE
 generation's tokens, a unit's ops server its generation's two tokens, and the
 launcher delivers each service its class token (`MEIVA_API_TOKEN`) only while the
 API is authenticated. Remote units never hold the human secret (bootstrap does
-not serve it); their OTLP relay uses a telemetry token derived from it
-([API tokens](../../../base/host/db_authority/docs/api-tokens.md)).
+not serve it); their OTLP relay uses a telemetry token derived from it.
 A home born before this model is refused; no conversion exists.
 
 ## Verification and recovery policy
@@ -211,8 +208,7 @@ The independent health-probe rollback and known-good writers are removed. Health
 alerts remain active; removing an old decision path is not evidence that a
 replacement is complete. A networked cluster has no in-band way to rotate its
 write generation, so a compromised unit or a lost capability bundle is
-contained by the manual procedure in the runbook
-([what a bundle exposes](../../../base/host/db_authority/docs/unit-bundle.md)).
+contained by the manual procedure in the runbook.
 
 No real-process test runs a gateway with its cluster secret set against a
 runner's real `/ops` and spawns an agent through it. The e2e stack blanks the

@@ -596,7 +596,6 @@ class HostShells:
                 raise NotCurrentHostError(f"agent {agent} is not writable on this node")
             request = InboundRequest(
                 agent=agent,
-                routed_generation=state.placement.generation,
                 principal=OriginPrincipal("system"),
                 operation_key=OperationKey(f"shell-bg-complete:{session_id}"),
                 kind="chat",
@@ -605,11 +604,9 @@ class HostShells:
             receipt = sqlite_store.read_receipt(
                 conn, agent, request.principal, request.operation_key
             )
-            decision = decide_inbound(receipt, request, host_generation=state.placement.generation)
+            decision = decide_inbound(receipt, request)
             if isinstance(decision, Insert):
-                _ = sqlite_store.insert_inbound(
-                    conn, request, generation=state.placement.generation, digest=decision.digest
-                )
+                _ = sqlite_store.insert_inbound(conn, request, digest=decision.digest)
         self._writes.waker.wake(agent)
 
     def _open_rows(self) -> tuple[_StoredShell, ...]:

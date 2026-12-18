@@ -187,7 +187,7 @@ def resolve_agent_target(
         return None
 
 
-def read_cluster_running_inbox(writes: HostLocalWrites, agent: UUID) -> tuple[int, int] | None:
+def read_cluster_running_inbox(writes: HostLocalWrites, agent: UUID) -> int | None:
     with writes.local_turn_transaction(agent, write=False) as (conn, state):
         if not state.writable:
             return None
@@ -205,7 +205,7 @@ def read_cluster_running_inbox(writes: HostLocalWrites, agent: UUID) -> tuple[in
             and isinstance(row[0], int)
             and not isinstance(row[0], bool)
         ):
-            return row[0], state.placement.generation
+            return row[0]
         return None
 
 
@@ -368,7 +368,7 @@ class HostSyncMixin:
     def open_db(self, *, read_only: bool = False) -> AbstractContextManager[Connection]: ...
     def now_iso(self) -> str: ...
     def _cluster_alias_for(self, agent: UUID) -> int | None: ...
-    def _read_cluster_running_inbox(self, agent: UUID) -> tuple[int, int] | None: ...
+    def _read_cluster_running_inbox(self, agent: UUID) -> int | None: ...
 
     def list_targets_for(self, agent_uuid: str) -> tuple[SubscriptionTarget, ...]:
         with self.open_db(read_only=True) as conn:

@@ -10,7 +10,7 @@ from typing import Literal, NotRequired, TypedDict
 
 import httpx
 import pytest
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 
 from base.agents.inbox.host_write import (
     InboundRequest,
@@ -46,6 +46,8 @@ _AGENT_ROUTE = f"/api/agents/{AGENT}"
 
 
 _RECEIPT = TypeAdapter(dict[str, object])
+_HIDDEN = "private fixture reply"
+_ITEMS = TypeAdapter(list[dict[str, JsonValue]])
 
 
 class _Result(TypedDict):
@@ -85,7 +87,7 @@ _BEFORE_PAGE = TypeAdapter(_BeforePage)
 def _seed_existing_operator_receipt(home: Path) -> None:
     principal = OriginPrincipal(f"operator:{CLUSTER}")
     key = OperationKey("existing-node-key")
-    request = InboundRequest(AGENT, 0, principal, key, "chat", "already committed")
+    request = InboundRequest(AGENT, principal, key, "chat", "already committed")
     operation = inbox_operation_id(AGENT, principal, key)
     database = home / "state" / "agents" / str(AGENT) / "agent.db"
     with write_transaction(database, timeout_s=2, darwin=False) as conn:
@@ -239,7 +241,12 @@ async def test_prefix_replies_keep_only_explicit_public_text_across_host_restart
             assert await _completed(web, shown["inbox_id"], "public fixture reply") == public
             timeline = await web.get(f"{_AGENT_ROUTE}/timeline")
             assert timeline.status_code == 200
-            assert "private fixture reply" not in timeline.text
+            # A withheld reply is never published; it stays a private Details note.
+            entries = _ITEMS.validate_python(_RECEIPT.validate_json(timeline.content)["entries"])
+            items = [n for e in entries for n in _ITEMS.validate_python(e.get("work_items", []))]
+            notes = [n for n in items if n.get("payload") == _HIDDEN]
+            assert all(entry.get("reply") != _HIDDEN for entry in entries) and notes
+            assert all((n["kind"], n.get("user_facing")) == ("agent_chat", False) for n in notes)
             assert "unmarked fixture reply" not in timeline.text
 
 
@@ -354,7 +361,6 @@ async def test_node_gateway_cold_boot_resume_and_replay(
                 "agents": [
                     {
                         "agent": str(AGENT),
-                        "generation": 0,
                         "harness": "claude_code",
                         "node": "mini",
                         "display_to_user": True,
@@ -622,21 +628,15 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
                 and running.activity is not None
                 and running.activity.started >= 1
             )
+            assert (await web.post(f"{_AGENT_ROUTE}/turns/999/cancel")).status_code == 404
             assert (
-                await web.post(f"{_AGENT_ROUTE}/turns/999/cancel", json={"generation": 0})
-            ).status_code == 404
-            assert (await web.post(stop, json={"generation": 1})).status_code == 409
-            assert (
-                await web.post(
-                    stop, json={"generation": 0}, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
-                )
+                await web.post(stop, headers={"Authorization": f"Bearer {HOST_TOKEN}"})
             ).status_code == 401
-            requested = await web.post(stop, json={"generation": 0})
+            requested = await web.post(stop)
             assert requested.status_code == 200
             assert _RECEIPT.validate_json(requested.content) == {
                 "agent": str(AGENT),
                 "inbox_id_decimal": str(first["inbox_id"]),
-                "generation": 0,
                 "status": "running",
                 "cancel_requested": True,
             }
@@ -646,7 +646,7 @@ async def test_stopping_a_claimed_turn_over_http_survives_cold_boot(
 
         async with serve_fixture(home, "host.log", host):
             _ = await get_when(web, roster, lambda reply: reply.status_code == 200)
-            result = _RECEIPT.validate_json((await web.post(stop, json={"generation": 0})).content)
+            result = _RECEIPT.validate_json((await web.post(stop)).content)
             assert result["cancel_requested"] is True and result["status"] == "failed"
             entries = _PAGE.validate_json((await web.get(timeline)).content)["entries"]
             assert [entry["status"] for entry in entries[:3]] == [

@@ -13,8 +13,8 @@ export interface PendingChatViewOp {
   readonly change: LiveChatViewChange;
 }
 
-export function chatViewScope(row: Pick<LiveChatAgent, "agent" | "node" | "generation">): string {
-  return `${row.agent}:${row.node}:${row.generation}`;
+export function chatViewScope(row: Pick<LiveChatAgent, "agent" | "node">): string {
+  return `${row.agent}:${row.node}`;
 }
 
 export function chatViewsEqual(a: LiveChatViewState, b: LiveChatViewState): boolean {

@@ -20,7 +20,6 @@ from base.cluster.authority.peer_contract.placement import (
 from base.cluster.authority.peer_contract.sqlite_write import atomic_authority_write
 from base.cluster.authority.peer_contract.trust import ClusterTrust, PeerContractError, body_digest
 from base.cluster.authority.peer_contract.wire import decode_placement_link
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 
 __all__ = ["AgentAuthorityStore"]
@@ -34,7 +33,6 @@ class AgentAuthorityStore:
 
     def create_schema(self, connection: Connection) -> None:
         self._require_transaction(connection)
-        _ = migrate_agent_db(connection)
         _ = connection.execute("""
             CREATE TABLE IF NOT EXISTS placement_link (
                 generation INTEGER PRIMARY KEY CHECK (generation >= 0),

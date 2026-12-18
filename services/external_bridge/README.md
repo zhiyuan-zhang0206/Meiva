@@ -20,8 +20,9 @@ machine running the external runtime.
     inbox acknowledgements, L2 `report_work_steps` uploads, and final reply
     fallback.
   - [`BridgeStateStore`](core/bridge_state.py) & [`launchd`](core/launchd.py):
-    Atomic JSON cursor state and macOS `io.meiva.bridge.<provider>.<agent_id>`
-    LaunchAgent generator.
+    Atomic JSON cursor state and the macOS `io.meiva.bridge.<provider>.<agent_id>`
+    LaunchAgent, rendered by the one unit renderer `render_unit_plist`
+    (`services/agent_runner/host_deploy/plist.py`).
 - [`providers/`](providers/registry.py): Adapter registry implementing
   [`AttachedRuntimeAdapter`](../../base/lm/harness/session/attached.py)
   - [`providers/antigravity/`](providers/antigravity/adapter.py): Delivers

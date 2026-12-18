@@ -99,6 +99,7 @@ def ensure_shared_venv(
                 "--frozen",
                 "--no-install-project",
                 "--no-dev",
+                "--compile-bytecode",
                 "--python",
                 str(python_bin),
             ],

@@ -310,7 +310,7 @@ async def cluster_get_status(
     host_node: str | None,
     local_node: str,
     alias: int | None,
-    read_running: Callable[[UUID], tuple[int, int] | None],
+    read_running: Callable[[UUID], int | None],
     agent_calls: AgentPeerCalls | None,
     open_db: Callable[[], AbstractContextManager[Connection]],
 ) -> dict[str, object]:
@@ -400,23 +400,21 @@ def _resolve_send_route(
     cluster_uuid: UUID,
     host_node: str | None,
     local_node: str,
-) -> tuple[str | None, int | None]:
+) -> tuple[str | None, bool]:
+    """The target's host, and whether this node read it from its own registry."""
     target_node = host_node
-    generation: int | None = None
     try:
         _, place, _ = writes.read_route_snapshot(cluster_uuid)
-        target_node = place.host_node
-        generation = place.generation
     except NotCurrentHostError:
         if target_node is None or target_node == local_node:
             raise
-    return target_node, generation
+        return target_node, False
+    return place.host_node, True
 
 
 def _accept_local_cluster_message(
     writes: HostLocalWrites,
     cluster_uuid: UUID,
-    generation: int,
     *,
     principal: str,
     op_key: str,
@@ -426,7 +424,6 @@ def _accept_local_cluster_message(
     accepted = writes.accept(
         InboundRequest(
             cluster_uuid,
-            generation,
             OriginPrincipal(principal),
             OperationKey(op_key),
             "chat",
@@ -450,15 +447,14 @@ async def cluster_send_message(
     content: str,
     payload_json: str | None = None,
 ) -> dict[str, object]:
-    target_node, generation = await asyncio.to_thread(
+    target_node, routed = await asyncio.to_thread(
         _resolve_send_route, writes, cluster_uuid, host_node, local_node
     )
-    if target_node == local_node and generation is not None:
+    if target_node == local_node and routed:
         inbox_id = await asyncio.to_thread(
             _accept_local_cluster_message,
             writes,
             cluster_uuid,
-            generation,
             principal=principal,
             op_key=op_key,
             content=content,
@@ -559,7 +555,7 @@ async def cluster_interrupt_agent(
     host_node: str | None,
     local_node: str,
     alias: int | None,
-    read_running: Callable[[UUID], tuple[int, int] | None],
+    read_running: Callable[[UUID], int | None],
     allocate_op_key: Callable[[], str],
     agent_calls: AgentPeerCalls | None,
     message: str | None,
@@ -572,10 +568,9 @@ async def cluster_interrupt_agent(
             digest = sha256(op_key.encode()).hexdigest()
 
             def _interrupt_local() -> tuple[bool, int | None]:
-                _, place, _ = writes.read_route_snapshot(cluster_uuid)
+                _ = writes.read_route_snapshot(cluster_uuid)
                 req = InboundRequest(
                     cluster_uuid,
-                    place.generation,
                     EXTERNAL_MCP_PRINCIPAL,
                     OperationKey(f"ext-interrupt:{digest}"),
                     "chat",
@@ -583,7 +578,7 @@ async def cluster_interrupt_agent(
                 )
                 stopped, record = turns.interrupt_with_reason(
                     req,
-                    selected=None if running is None else running[0],
+                    selected=running,
                     authorize=lambda _trust, _state: None,
                 )
                 if record is not None:
@@ -600,10 +595,8 @@ async def cluster_interrupt_agent(
             }
         if running is None:
             return {"agent_uuid": str(cluster_uuid), "interrupted": False}
-        inbox_id, generation = running
-        _ = await asyncio.to_thread(
-            lambda: turns.request_cancel(cluster_uuid, inbox_id, generation=generation)
-        )
+        inbox_id = running
+        _ = await asyncio.to_thread(lambda: turns.request_cancel(cluster_uuid, inbox_id))
         return {"agent_uuid": str(cluster_uuid), "interrupted": True, "inbox_id": inbox_id}
 
     if agent_calls is not None:

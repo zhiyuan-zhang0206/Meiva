@@ -10,7 +10,6 @@ from typing import Annotated
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
-from .live_chat import LiveGeneration
 from .runtime_event import LegacyAgentAlias
 
 
@@ -18,7 +17,6 @@ class RosterAgent(BaseModel):
     model_config = ConfigDict(frozen=True, extra="ignore", strict=True)
 
     agent: UUID7
-    generation: LiveGeneration
     harness: Annotated[str, Field(min_length=1, max_length=64)]
     node: Annotated[str, Field(min_length=1, max_length=128)]
     display_to_user: bool

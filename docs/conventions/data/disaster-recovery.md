@@ -18,9 +18,9 @@ running: in WAL mode the committed state is split across the main file, `-wal` a
 `-shm`. Use the SQLite online backup API (the `sqlite3` shell's `.backup` command or
 Python's `sqlite3.Connection.backup`), or stop the host first. Copy the result to
 another cluster Mac over the Tailscale network
-([reachability](reachability-and-credentials.md)). A restored agent database carries
-the agent's authority generation; before the host runs it again, confirm no other
-peer holds a newer generation for that agent (see
+([reachability](reachability-and-credentials.md)). Before the host runs a restored agent
+database again, confirm its registry `host_node` names this host and no other peer
+hosts that agent (see
 [peer-owned runners](../../future/runner-local-authority.md)).
 
 ## Restore procedure

@@ -42,7 +42,7 @@ it.each([true, false])("opens and focuses the selected Agent's schedule list (de
     const agent = agents.find((row) => liveConversationAddress(row) === address);
     const [open, setOpen] = useState(false);
     const continuation: LiveContinuationView | undefined = agent && address !== null ? {
-      address, agent: agent.agent, generation: 3, label: agent.label, inspector: agent,
+      address, agent: agent.agent, label: agent.label, inspector: agent,
       readDocument: () => Promise.resolve({ content: null, modified_at: null }),
       available: true, loading: false, items: [], status: null, hasActiveWork: false, canSend: false, canStop: false,
       hasMoreOlder: false, loadingOlder: false, readerLoadingOlder: false, loadOlder: vi.fn(),

@@ -55,13 +55,12 @@ addressed node, the source Agent, the action and the body. The peer listener
 requires the cluster token; `agent_message_peer_route` refuses with `403` a
 packet whose sender is not another active member of the committed membership or
 that is addressed to another node. The receiver accepts the message only for an
-Agent it hosts at the generation the sender routed to, under the
+Agent it hosts, under the
 `agent:<source>` principal and its local admission. A node's own message uses
 the action `inbox.accept-node`, names the target as the packet's Agent, and is
 accepted as `machine-schedule:<sender>`: the receiver derives the principal from
 the member that sent the packet. Its acknowledgement binds
-the attempt digest and the persisted operation's digest, inbox ID and
-acceptance generation; the sender settles only an acknowledgement from the node
+the attempt digest and the persisted operation's digest and inbox ID; the sender settles only an acknowledgement from the node
 it addressed, in a transaction that still holds the source's local authority. It
 retains the operation key and receipt after settlement.
 

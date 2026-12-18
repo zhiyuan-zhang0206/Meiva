@@ -1,6 +1,6 @@
 import type { AgentUuid, BackendTimelineItem, HostQuote, PendingChatMessage } from "@/lib/contracts/types";
 import { agentSource } from "@/lib/format/inbound-source";
-import type { LiveChatAgent, LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/host/live-wire";
+import type { LiveTimelinePage, LiveTurn, LiveWorkItem, PriorChatMessage } from "@/lib/transport/host/live-wire";
 
 // meiva:note
 // A turn the agent's CLI ran by itself shares the inbox id of the row it follows; its publication
@@ -74,9 +74,9 @@ function hostQuote(entry: LiveTurn, agent: AgentUuid): HostQuote | undefined {
   };
 }
 
-export function hostFiles(entry: Pick<LiveTurn, "attachments" | "generation">, agent: AgentUuid) {
+export function hostFiles(entry: Pick<LiveTurn, "attachments">, agent: AgentUuid) {
   return entry.attachments?.map(({ id, ...file }) => ({
-    ...file, url: `host-attachment:${agent}:${entry.generation}:${id}`,
+    ...file, url: `host-attachment:${agent}:${id}`,
   }));
 }
 
@@ -110,8 +110,8 @@ function workTimeMs(item: LiveWorkItem): number | null {
 // A turn the agent's CLI ran by itself has no inbox row of its own: its publication names it.
 function liveOrigin(agent: AgentUuid, entry: LiveTurn): string {
   return entry.entry_kind === "cli_turn"
-    ? `host-live:${agent}:${entry.generation}:pub:${entry.publication_id_decimal ?? ""}`
-    : `host-live:${agent}:${entry.generation}:${entry.inbox_id}`;
+    ? `host-live:${agent}:0:pub:${entry.publication_id_decimal ?? ""}`
+    : `host-live:${agent}:0:${entry.inbox_id}`;
 }
 
 function makeInputItem(
@@ -406,18 +406,18 @@ function renderSteeredCohort(cohort: readonly LiveTurn[], unavailable: string, a
 
 function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
   const roots = new Map<number, number>();
-  const activeRootByGen = new Map<number, { id: number; running: boolean; endedMs: number | null }>();
+  let active: { id: number; running: boolean; endedMs: number | null } | undefined;
   for (const entry of entries) {
     if (entry.entry_kind === "cli_turn") continue;
     let rootId = entry.foreground_inbox_id ?? undefined;
     if (rootId === undefined) {
-      const prev = activeRootByGen.get(entry.generation);
+      const prev = active;
       const hasNoOwnWork = (entry.work_items?.length ?? 0) === 0;
       if (entry.status === "running" && entry.reply === null) {
         if (prev?.running === true && hasNoOwnWork) {
           rootId = prev.id;
         } else {
-          activeRootByGen.set(entry.generation, { id: entry.inbox_id, running: true, endedMs: null });
+          active = { id: entry.inbox_id, running: true, endedMs: null };
           rootId = entry.inbox_id;
         }
       } else {
@@ -432,7 +432,7 @@ function resolveCohortRoots(entries: readonly LiveTurn[]): Map<number, number> {
         ) {
           rootId = prev.id;
         } else {
-          activeRootByGen.set(entry.generation, { id: entry.inbox_id, running: false, endedMs: endMs });
+          active = { id: entry.inbox_id, running: false, endedMs: endMs };
           rootId = entry.inbox_id;
         }
       }
@@ -449,7 +449,7 @@ function liveTimelineItems(entries: readonly LiveTurn[], unavailable: string, ag
   for (const entry of visible) {
     const key = entry.entry_kind === "cli_turn"
       ? liveEntryKey(entry)
-      : `${entry.generation}:${roots.get(entry.inbox_id) ?? entry.inbox_id}`;
+      : `${roots.get(entry.inbox_id) ?? entry.inbox_id}`;
     const group = cohorts.get(key);
     if (group) group.push(entry);
     else cohorts.set(key, [entry]);
@@ -469,8 +469,8 @@ export function latestEntrySuggestions(entries: readonly LiveTurn[]): readonly s
   return latest.suggestions;
 }
 
-export function currentLiveTurn(entries: readonly LiveTurn[], row: Pick<LiveChatAgent, "generation">): LiveTurn | null {
-  const running = entries.filter((entry) => entry.status === "running" && entry.generation === row.generation);
+export function currentLiveTurn(entries: readonly LiveTurn[]): LiveTurn | null {
+  const running = entries.filter((entry) => entry.status === "running");
   if (running.length === 0) return null;
   const roots = resolveCohortRoots(running);
   const cohorts = new Map<number, LiveTurn[]>();

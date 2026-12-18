@@ -10,10 +10,10 @@ export function isChatView(value: unknown): value is LiveChatViewState {
 
 export function checkChatViewReceipt(
   value: unknown,
-  row: { readonly agent: string; readonly generation: number },
+  row: { readonly agent: string },
   key: string,
 ): LiveChatViewState {
-  if (!record(value) || value.agent !== row.agent || value.generation !== row.generation ||
+  if (!record(value) || value.agent !== row.agent ||
       value.operation_key !== key || !isChatView(value.chat_view)) {
     throw new Error("Invalid live Chat display receipt.");
   }

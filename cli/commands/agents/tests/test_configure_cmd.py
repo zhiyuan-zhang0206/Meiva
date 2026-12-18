@@ -6,8 +6,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-import pytest
-
 from base.host.boundary.options import options
 from base.host.boundary.untyped import object_of
 from base.host.host_bootstrap import default_local_token_file
@@ -222,18 +220,6 @@ def test_settle_posts_the_turn_selector_to_the_settle_route(tmp_path: Path) -> N
             {"agent": 405, "inbox_id": 12, "dry_run": False},
         )
     ]
-
-
-# meiva:note
-# The operator selects a turn by agent and inbox id only: the host fills in the current placement
-# generation, so the CLI has no `--generation` flag and sends none.
-def test_reconcile_and_settle_take_no_generation(tmp_path: Path) -> None:
-    token_file = default_local_token_file(tmp_path)
-    _ = token_file.write_text("e" * 40)
-    token_file.chmod(0o600)
-    for command in ("reconcile", "settle"):
-        with pytest.raises(SystemExit):
-            _ = _agents_exit_code(tmp_path, command, "405", "--inbox-id", "12", "--generation", "0")
 
 
 def _run_agents(home: Path, command: str, agent_id: str, *flags: str) -> None:

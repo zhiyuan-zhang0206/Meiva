@@ -7,9 +7,8 @@ caller.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TypeGuard
 
 from base.host.env.boot_policy import serve_flag
@@ -25,12 +24,6 @@ def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
 
 
 LAUNCHER_PROFILE_ENV_KEY = "MEIVA_LAUNCHER_PROFILE"
-
-
-_GENERATION_ENV = "MEIVA_DB_GENERATION"
-# meiva:note
-# Environment key name for the unit API token, not a literal credential.
-_API_TOKEN_ENV = "MEIVA_API_TOKEN"  # noqa: S105
 
 
 # meiva:note
@@ -58,63 +51,6 @@ class EnvBootResult:
 def launcher_context(env: Mapping[str, str]) -> ProcessProfile | None:
     value = env.get(MEIVA_PROCESS_PROFILE_ENV) or env.get(LAUNCHER_PROFILE_ENV_KEY)
     return parse_process_profile(value) if value else None
-
-
-# meiva:note
-# Whether `env` carries exactly this runner home's installed unit
-# login (`base.host.db_authority.unit`) with its generation marker.
-#
-# `home` is the resolved home the boot entry read (base/config/_lite.py); this
-# canonicalizes it, never expands a tilde against the process's user database.
-def is_delivered_unit_login(env: Mapping[str, str], *, home: Path) -> bool:
-    generation = env.get(_GENERATION_ENV)
-    home = home.resolve()
-    if not generation or not (home / "db-authority" / "unit.json").exists():
-        return False
-    from base.host.db_authority.unit import is_delivered_login
-
-    return is_delivered_login(home, env.get("MEIVA_DB_URL"), generation)
-
-
-# meiva:note
-# Deliver the runner's login and API token before its bootstrap fetch.
-#
-# A launcher delivery of this home's installed capability is kept. An
-# admitted operator consumes the installed capability. A refused process
-# keeps the credential-free endpoint and returns its first-dial reason.
-def deliver_unit_authority(env: MutableMapping[str, str], *, home: Path) -> EnvBootResult:
-    if is_delivered_unit_login(env, home=home):
-        return EnvBootResult()
-    home = home.resolve()
-    context = launcher_context(env)
-    if context is not None:
-        # meiva:note
-        # The refusal names the way out, because the marker is written by the platform's
-        # session bootstrap and cannot be removed by the process that carries it (2026-10-28:
-        # a seat respawner spent a night on this, then found unit_delivery/unit_api_delivery).
-        return EnvBootResult(
-            db_authority_refusal=(
-                f"this {context}-profile agent-runner process was launched without its unit's "
-                "database login; only the root launcher delivers it. Where this process is "
-                f"launched, deliver MEIVA_DB_URL, {_GENERATION_ENV} and {_API_TOKEN_ENV} from "
-                "this home's db-authority/unit.json "
-                "(base.host.db_authority.unit.unit_delivery / unit_api_delivery); while a "
-                "profile marker is set the boot path does not consume the installed login itself"
-            )
-        )
-    from base.host.db_authority.model import AuthorityRefusedError
-    from base.host.db_authority.unit import consume_unit
-
-    try:
-        capability = consume_unit(home)
-    except (AuthorityRefusedError, ValueError, OSError) as exc:
-        return EnvBootResult(
-            db_authority_refusal=f"no database authority for this agent-runner process: {exc}"
-        )
-    env["MEIVA_DB_URL"] = capability.dsn
-    env[_GENERATION_ENV] = str(capability.generation.number)
-    env[_API_TOKEN_ENV] = capability.api.token
-    return EnvBootResult()
 
 
 # meiva:note

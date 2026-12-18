@@ -165,9 +165,9 @@ async def test_external_mcp_set_steps_persists_reads_via_http_and_publishes_watc
             steps=[], updated_at=None, max_visible_items=6
         )
 
-        page0 = await bridge.external_watch.wait(ext_uuid, 0, None)
+        page0 = await bridge.external_watch.wait(ext_uuid, None)
         assert page0.reset is True
-        waiter = asyncio.create_task(bridge.external_watch.wait(ext_uuid, 0, page0.cursor))
+        waiter = asyncio.create_task(bridge.external_watch.wait(ext_uuid, page0.cursor))
         await asyncio.sleep(0)
 
         res1 = await _mcp_call(
@@ -230,7 +230,7 @@ async def _assert_update_and_clear(
         ("Wire UI", "pending", None, t0),
         ("Await deploy", "blocked", "Needs approval", t1),
     ]
-    page2 = await bridge.external_watch.wait(ext_uuid, 0, cursor1)
+    page2 = await bridge.external_watch.wait(ext_uuid, cursor1)
     assert len(page2.events) == 1
 
     t2 = t1 + timedelta(minutes=1)
@@ -240,7 +240,7 @@ async def _assert_update_and_clear(
     assert await _read_http_steps(bridge, ext_uuid) == AgentStepsSnapshot(
         steps=[], updated_at=t2, max_visible_items=6
     )
-    page3 = await bridge.external_watch.wait(ext_uuid, 0, page2.cursor)
+    page3 = await bridge.external_watch.wait(ext_uuid, page2.cursor)
     assert len(page3.events) == 1
     assert json.loads(json.dumps({"ok": True})) == {"ok": True}
 

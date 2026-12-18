@@ -52,12 +52,11 @@ class HostCodexResident:
         session: CodexSession,
         *,
         session_id: str | None,
-        generation: int,
         identity: object,
         provider_home: Path,
         ended: Callable[[HostCodexResident], None],
     ) -> None:
-        self._session, self.session_id, self.generation = session, session_id, generation
+        self._session, self.session_id = session, session_id
         self.identity = identity
         self._home, self._on_end = provider_home, ended
         # A thread with a rollout: every later turn's proof starts from a floor captured before it.

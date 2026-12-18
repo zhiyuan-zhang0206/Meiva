@@ -8,7 +8,6 @@ import { useLiveReadState } from "./read-state";
 const row: LiveChatAgent = {
   agent: "0190a000-0000-7000-8000-000000000001",
   node: "mini",
-  generation: 0,
   harness: "claude_code",
   alias: "42",
   capabilities: { submit: false, stop: false, advance_chat_seen: true, clear_chat_unread: true },
@@ -65,7 +64,6 @@ it("clears unread on external agents via unified chat_view and when switching co
   const externalA: LiveChatAgent = {
     agent: "0190a000-0000-7000-8000-000000009001",
     node: "mac-mini",
-    generation: 0,
     harness: "external_mcp",
     kind: "external",
     status: "online",

@@ -15,7 +15,6 @@ const prior = [
 ] as const;
 const fresh: LiveTurn = {
   inbox_id: 1,
-  generation: 0,
   input_source: "operator",
   input: "New question",
   reply: "New answer",
@@ -202,7 +201,6 @@ it("folds consecutive Host wakeups and hidden replies through the last queued in
 it("preserves pre-steer and post-steer public replies in settled steered cohorts without duplicating tail", () => {
   const root: LiveTurn = {
     inbox_id: 10,
-    generation: 0,
     input_source: "operator",
     input: "Root question",
     input_created_at: "2026-12-15T00:00:00Z",
@@ -230,7 +228,6 @@ it("preserves pre-steer and post-steer public replies in settled steered cohorts
   const steered: LiveTurn = {
     inbox_id: 11,
     foreground_inbox_id: 10,
-    generation: 0,
     input_source: "operator",
     input: "Steered follow-up",
     input_created_at: "2026-12-15T00:00:04Z",
@@ -267,7 +264,6 @@ it("preserves pre-steer and post-steer public replies in settled steered cohorts
 it("keeps earlier-timestamped reasoning before a steering boundary after a later-timestamped agent_chat", () => {
   const root: LiveTurn = {
     inbox_id: 20,
-    generation: 0,
     input_source: "operator",
     input: "Start task",
     input_created_at: "2026-12-15T00:00:00Z",
@@ -299,7 +295,6 @@ it("keeps earlier-timestamped reasoning before a steering boundary after a later
   const steered: LiveTurn = {
     inbox_id: 21,
     foreground_inbox_id: 20,
-    generation: 0,
     input_source: "operator",
     input: "Steer mid-turn",
     input_created_at: "2026-12-15T00:00:10Z",
@@ -322,7 +317,6 @@ it("keeps earlier-timestamped reasoning before a steering boundary after a later
 it("renders proactive external display_to_user entries without an empty user bubble and exposes latest suggestions", () => {
   const display: LiveTurn = {
     inbox_id: 30,
-    generation: 0,
     status: "completed",
     input: "",
     input_source: "other",
@@ -347,7 +341,6 @@ it("renders proactive external display_to_user entries without an empty user bub
 it("renders a turn the CLI ran by itself after the row it follows, keyed by its publication", () => {
   const cli: LiveTurn = {
     inbox_id: 1,
-    generation: 0,
     status: "completed",
     input: "",
     input_source: "other",
@@ -373,7 +366,6 @@ it("renders a turn the CLI ran by itself after the row it follows, keyed by its 
 it("infers steered cohorts when a legacy backend omits foreground_inbox_id on running turns", () => {
   const root: LiveTurn = {
     inbox_id: 51,
-    generation: 0,
     input_source: "operator",
     input: "Start legacy run",
     input_created_at: "2026-12-15T07:15:58Z",
@@ -406,7 +398,6 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
   };
   const steer52: LiveTurn = {
     inbox_id: 52,
-    generation: 0,
     input_source: "operator",
     input: "Follow up 52",
     input_created_at: "2026-12-15T07:43:30Z",
@@ -418,7 +409,6 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
   };
   const steer53: LiveTurn = {
     inbox_id: 53,
-    generation: 0,
     input_source: "operator",
     input: "Follow up 53",
     input_created_at: "2026-12-15T09:01:32Z",
@@ -443,13 +433,12 @@ it("infers steered cohorts when a legacy backend omits foreground_inbox_id on ru
     items.filter((item) => item.hostWorkTurn?.active === true).map((item) => item.hostWorkTurn?.id),
   );
   expect(activeWorkIds.size).toBe(1);
-  expect(currentLiveTurn(entries, { generation: 0 })?.inbox_id).toBe(51);
+  expect(currentLiveTurn(entries)?.inbox_id).toBe(51);
 });
 
 it("keeps a new operator message below the previous reply when the previous turn has no end time", () => {
   const first: LiveTurn = {
     inbox_id: 10,
-    generation: 0,
     input_source: "operator",
     input: "First question",
     input_created_at: "2026-12-16T16:20:00Z",
@@ -460,7 +449,6 @@ it("keeps a new operator message below the previous reply when the previous turn
   };
   const next: LiveTurn = {
     inbox_id: 11,
-    generation: 0,
     input_source: "operator",
     input: "Second question",
     input_created_at: "2026-12-16T16:53:32Z",

@@ -6,7 +6,6 @@ from sqlite3 import Connection
 from typing import Literal
 
 from base.agents.inbox.host_write import NotCurrentHostError
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 from base.native_process.runtime_incarnation import (
     ClaimAttempt,
@@ -53,7 +52,6 @@ class NativeStopJournal:
         )
 
     def admit(self, conn: Connection) -> None:
-        _ = migrate_agent_db(conn)
         _ = conn.execute("""
             CREATE TABLE IF NOT EXISTS host_native_admissions (
                 inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),

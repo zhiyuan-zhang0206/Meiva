@@ -143,7 +143,6 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
     def _turn_input(content: str) -> HostTurnInput:
         receipt = DeliveryReceipt(
             agent=_CODEX_AGENT,
-            generation=0,
             principal=OriginPrincipal(f"operator:{writes.node.membership.cluster_id}"),
             operation_key=OperationKey("op-1"),
             digest="0" * 64,
@@ -155,7 +154,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
             content=content,
             payload_json="{}",
         )
-        return HostTurnInput(generation=0, inbound=inbound, previous=None)
+        return HostTurnInput(inbound=inbound, previous=None)
 
     skill_req = _turn_input("/demo-skill check the diff")
     skill_prompt = await adapter._prepare_input(skill_req, config)

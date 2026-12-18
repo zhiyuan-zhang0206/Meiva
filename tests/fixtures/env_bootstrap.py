@@ -197,12 +197,8 @@ os.environ.pop("MEIVA_AGENT_ID", None)
 # test that reads one asserts a different world depending on where it ran — green in CI, red
 # on one box, for a reason no diff explains.
 #
-# `base.cluster.machine.gateway_bearer` is the case that cost us: it prefers
-# `MEIVA_API_TOKEN` over the cluster secret, so the two tests asserting the secret path
-# (`services/desktop/browser/tests/test_browser_session.py`'s `test_inject_once_*`) failed
-# on a developer's box and passed in CI (#5532). Popped, never pinned and never replaced by
-# a sentinel: absent is the state CI runs in, and a test that needs a token sets it with
-# monkeypatch (`meiva/tests/namespaces/sdk_surface/test_process_clients.py`).
+# `MEIVA_API_TOKEN` is popped, never pinned and never replaced by a sentinel: absent is the
+# state CI runs in, and a test that needs a token sets it itself.
 os.environ.pop("MEIVA_API_TOKEN", None)
 # meiva:note
 # Host credentials, including a retired channel's secret, are still scrubbed: removal of a
@@ -218,13 +214,7 @@ os.environ.pop("MEIVA_ALERTS_WEBHOOK_TOKEN", None)
 os.environ["MEIVA_RUNNER_DB_PASSWORD"] = SENTINELS["MEIVA_RUNNER_DB_PASSWORD"]
 
 # meiva:note
-# The delivered-login marker (`base.host.db_authority.delivery.GENERATION_ENV`) is a state a
-# launched database-bearing process starts in, not a value the suite reads: the suite's data
-# plane has no delivered generation, which is the state CI runs in. Left ambient on a dev
-# box, the delivery pass under test deletes it mid-test and the leak guard reds
-# `base/tests/test_delivery.py` while CI stays green — the same green-in-CI, red-on-one-box
-# shape as the credentials further down. A test that needs a delivered login sets the marker
-# itself (`base/tests/test_delivery.py` monkeypatches it, `tests/e2e/conftest.py` mints one).
+# The retired delivered-login marker an older launcher set: absent is the state CI runs in.
 os.environ.pop("MEIVA_DB_GENERATION", None)
 
 # The cluster secret authenticates bootstrap / /ops. Data-plane credentials
