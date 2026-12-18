@@ -84,8 +84,8 @@ def test_sits_in_the_stable_cache_band() -> None:
     """Ahead of the shared memory index, and that is a cache decision: the
     index is re-read at every window establishment and changes whenever any
     agent writes memory, so a note behind it re-caches on someone else's write.
-    The declaration changes only when `MEIVA_TIMEZONE` does — which already
-    forces an agent restart."""
+    The declaration changes only when the host's system zone does — which
+    already forces an agent restart."""
     assert RANK_TIMEZONE < RANK_CLUSTER_MEMORY
 
 

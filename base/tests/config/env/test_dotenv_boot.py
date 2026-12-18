@@ -6,9 +6,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -94,20 +91,6 @@ def test_enforce_drops_undeclared_identity_key(tmp_path: Path) -> None:
     assert env == {}
 
 
-def test_enforce_keeps_timezone_supplied_by_env_alone(tmp_path: Path) -> None:
-    # meiva:note
-    # An inherited MEIVA_TIMEZONE the unit .env does NOT declare survives the
-    # authority pass — the gateway-hosted schedule runner receives the cluster
-    # timezone from its spawn env, and dropping it left the runner on the
-    # America/Los_Angeles field default (2026-08-21: schedule #3 fired at PT
-    # midnight instead of Shanghai midnight after the 08-12 ruling). The gateway
-    # is the cluster's timezone authority; a pure agent-runner re-injects the
-    # authoritative value via /api/bootstrap at Settings build regardless.
-    env = {"MEIVA_TIMEZONE": "Asia/Shanghai"}
-    dotenv_boot.enforce_cluster_env_authority(env, _home(tmp_path))
-    assert env["MEIVA_TIMEZONE"] == "Asia/Shanghai"
-
-
 def test_enforce_forces_declared_tempo_urls_over_forwarded_snapshot(tmp_path: Path) -> None:
     # meiva:note
     # The host-scope tempo URLs the unit's .env declares win over an inherited
@@ -134,7 +117,7 @@ def test_enforce_keeps_tempo_urls_supplied_by_env_alone(tmp_path: Path) -> None:
     # Undeclared tempo URLs stay untouched — env-only supply remains legitimate
     # (a not-yet-enrolled unit, the test suites).
     env = {"MEIVA_TELEMETRY_TEMPO_QUERY_URL": "http://tempo.test:3200"}
-    home = _home(tmp_path, "MEIVA_TIMEZONE=Asia/Shanghai\n")
+    home = _home(tmp_path, "MEIVA_SERVICE_PATH=/srv/meiva\n")
     dotenv_boot.enforce_cluster_env_authority(env, home)
     assert env["MEIVA_TELEMETRY_TEMPO_QUERY_URL"] == "http://tempo.test:3200"
 
@@ -145,37 +128,6 @@ def test_declared_service_path_wins_over_forwarded_snapshot(tmp_path: Path) -> N
     home = _home(tmp_path, f"MEIVA_SERVICE_PATH='{declared}'\n")
     dotenv_boot.enforce_cluster_env_authority(env, home)
     assert env["MEIVA_SERVICE_PATH"] == declared
-
-
-def test_spawned_child_reads_forwarded_timezone_without_env_key(
-    tmp_path: Path,
-) -> None:
-    # meiva:note
-    # The incident chain, end to end: a schedule-runner child
-    # spawned with MEIVA_TIMEZONE in its env resolves settings.general.timezone to
-    # that value even when its unit .env does not declare the key. Before the
-    # never-drop exemption the authority pass popped the forwarded value and the
-    # America/Los_Angeles field default won — schedule #3 fired at PT midnight
-    # instead of Shanghai midnight.
-    child_env = dict(os.environ)
-    # meiva:note
-    # a unit .env with no MEIVA_TIMEZONE
-    child_env["MEIVA_HOME"] = str(tmp_path)
-    child_env["MEIVA_TIMEZONE"] = "Asia/Shanghai"
-    out = subprocess.run(  # noqa: S603
-        [
-            sys.executable,
-            str(Path(__file__).with_name("_env_import_child.py")),
-            "forwarded_timezone",
-        ],
-        env=child_env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert out.returncode == 0, out.stderr
-    assert out.stdout.strip() == "Asia/Shanghai"
 
 
 def test_enforce_keeps_gateway_url_supplied_by_env_alone(tmp_path: Path) -> None:

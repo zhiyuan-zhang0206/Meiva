@@ -32,10 +32,9 @@ from base.agents.messages.envelope import (
 )
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.config.domains.general import GeneralSettings
 from base.lm.system_note import unwrap_system_note, wrap_system_note
 
-_TIMEZONE = GeneralSettings.from_environment({}).timezone
+_TIMEZONE = "America/Los_Angeles"
 _TIMESTAMP = "[2026-05-06 14:32:05]"
 _TS = _TIMESTAMP  # shorthand
 

@@ -52,22 +52,6 @@ def _parse_int(raw: str) -> int:
 
 
 # meiva:note
-# Mirror of GeneralSettings._validate_timezone (same message).
-def _check_iana(alias: str, value: FieldValue) -> None:
-    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-    if not isinstance(value, str):
-        raise TypeError(f"{alias} requires a string timezone name")
-    try:
-        ZoneInfo(value)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise ValueError(
-            f"{alias}={value!r} is not a valid IANA timezone name "
-            f"(e.g. America/Los_Angeles, Asia/Shanghai, UTC)"
-        ) from exc
-
-
-# meiva:note
 # Mirror of telemetry_otlp_port's Field(ge=1, le=65535).
 def _check_port(alias: str, value: FieldValue) -> None:
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
@@ -75,7 +59,6 @@ def _check_port(alias: str, value: FieldValue) -> None:
 
 
 _CHECKS = {
-    "iana": _check_iana,
     "port": _check_port,
 }
 _PARSE_KINDS = frozenset({"str", "int", "float", "bool", "bool_or_none", "path", "csv_str_list"})

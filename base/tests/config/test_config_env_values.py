@@ -1,4 +1,4 @@
-"""Env decode round-trips and warnings for the served config values, plus MEIVA_TIMEZONE validation; split from base/tests/test_config.py."""
+"""Env decode round-trips and warnings for the served config values; split from base/tests/test_config.py."""
 
 from __future__ import annotations
 
@@ -180,73 +180,3 @@ def test_current_field_values_isolates_bad_env_from_good_file_value(
 
     assert values["skills_to_inject_into_system_prompt"] == ["alpha", "beta"]
     assert rec.warnings == []
-
-
-# ─── MEIVA_TIMEZONE fails fast at Settings construction ───
-
-
-def test_timezone_validated_at_construction() -> None:
-    """A bad MEIVA_TIMEZONE crashed the first inbound turn of every agent
-    (ZoneInfo raises in now_timestamp with no try/except); the validator moves
-    the failure to Settings construction, where it is loud and immediate."""
-    from pydantic import ValidationError
-
-    from base.config.domains.general import GeneralSettings
-
-    with pytest.raises(ValidationError, match="not a valid IANA timezone"):
-        GeneralSettings.from_environment({"MEIVA_TIMEZONE": "Not/A_Timezone"})
-
-    assert (
-        GeneralSettings.from_environment({"MEIVA_TIMEZONE": "Asia/Shanghai"}).timezone
-        == "Asia/Shanghai"
-    )
-
-
-def _capture_loguru_warnings() -> tuple[list[str], int]:
-    """A loguru sink collecting WARNING+ records; returns (records, sink_id).
-
-    The timezone-default warning fires during the Settings singleton build,
-    before any stdlib -> loguru bridge exists, so it goes to loguru directly —
-    caplog (stdlib) cannot see it."""
-    from loguru import logger
-
-    records: list[str] = []
-
-    class _Sink:
-        def write(self, message: str) -> None:
-            records.append(message)
-
-    return records, logger.add(_Sink(), level="WARNING", format="{message}")
-
-
-def test_timezone_default_warns_when_unset() -> None:
-    """A missing MEIVA_TIMEZONE must not drift silently onto the
-    America/Los_Angeles default: a schedule runner with that default fires cron
-    jobs at PT midnight instead of the cluster's midnight ( incident,
-    schedule #3). The warning names the missing key so the operator fixes the
-    cluster .env instead of discovering the wrong fire time."""
-    from loguru import logger
-
-    from base.config.domains.general import GeneralSettings
-
-    records, sink_id = _capture_loguru_warnings()
-    try:
-        GeneralSettings.from_environment({})
-    finally:
-        logger.remove(sink_id)
-    assert any("MEIVA_TIMEZONE is not set" in r and "America/Los_Angeles" in r for r in records)
-
-
-def test_timezone_explicit_value_does_not_warn() -> None:
-    """An explicit MEIVA_TIMEZONE (any zone, including PT) is a deliberate
-    choice — no warning."""
-    from loguru import logger
-
-    from base.config.domains.general import GeneralSettings
-
-    records, sink_id = _capture_loguru_warnings()
-    try:
-        GeneralSettings.from_environment({"MEIVA_TIMEZONE": "America/Los_Angeles"})
-    finally:
-        logger.remove(sink_id)
-    assert not any("MEIVA_TIMEZONE is not set" in r for r in records)

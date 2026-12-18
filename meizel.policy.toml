@@ -176,10 +176,10 @@ db = [
 
 [ambient-readers.clock]
 "base.clock.Clock()" = "builds the clock a root hands down; its Timers decide what time it is"
+"base.clock.system_zone.system_clock()" = "builds the system wall clock: it reads the current instant to resolve the local zone, and runs on the system timers"
 "base.clock.SYSTEM_TIMERS" = "the real interval clock, sleep and wall-clock source of the process"
 
 [ambient-readers.settings]
-"base.clock.Clock.from_settings()" = "reads the clock configuration from the process settings; the clock it builds runs on the system timers"
 
 # ambient-state (scripts.rules.state.ambient_state): what module-level state may be let through.
 # Callees that build a write-only handle, framework wiring, or a constant fixed by its literals.

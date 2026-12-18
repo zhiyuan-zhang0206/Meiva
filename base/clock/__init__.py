@@ -17,16 +17,6 @@ class ClockConfig:
     message_timestamp_weekday: bool
 
 
-def clock_config_from_settings() -> ClockConfig:
-    from base.config import cluster_tz_name, settings
-
-    return ClockConfig(
-        timezone=settings.general.timezone,
-        authoritative_timezone=cluster_tz_name(),
-        message_timestamp_weekday=settings.general.message_timestamp_weekday,
-    )
-
-
 class Timers(Protocol):
     def monotonic(self) -> float: ...
 
@@ -102,10 +92,6 @@ class Clock:
         self._config = config
         self._timers = timers
         self._now = now
-
-    @classmethod
-    def from_settings(cls) -> Clock:
-        return cls(clock_config_from_settings(), timers=SYSTEM_TIMERS)
 
     @property
     def timezone(self) -> str:

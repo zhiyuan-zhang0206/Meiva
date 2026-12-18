@@ -26,8 +26,6 @@ _CASES: list[tuple[str, str, str]] = [
     ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "yes"),
     ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "0"),
     ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "bogus"),
-    ("timezone", "MEIVA_TIMEZONE", "Asia/Shanghai"),
-    ("timezone", "MEIVA_TIMEZONE", "Bogus/Zone"),
     ("telemetry_otlp_port", "MEIVA_TELEMETRY_OTLP_PORT", "3200"),
     ("telemetry_otlp_port", "MEIVA_TELEMETRY_OTLP_PORT", "70000"),
     ("machine_serve_gateway", "MEIVA_MACHINE_SERVE_GATEWAY", "true"),
@@ -68,5 +66,5 @@ def test_lite_parity_matrix(tmp_path: Path) -> None:
             assert case["lite_error"] is not None, f"{label}: lite accepted a rejected value"
             assert case["lite_error"].startswith("ValueError"), f"{label}: {case}"
             # The named validity rules name the offending alias in their message.
-            if case["name"] in {"timezone", "telemetry_otlp_port"}:
+            if case["name"] in {"telemetry_otlp_port"}:
                 assert case["alias"] in case["lite_error"], f"{label}: {case}"

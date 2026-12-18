@@ -152,8 +152,8 @@ def test_capability_assignment_is_pinned_for_load_bearing_fields(
     with no override), the mixed-domain override (ops_concurrency /
     host_max_concurrent_turns -> agent-runner though their domain defaults to
     gateway), agent-runtime config (exec_timeout_seconds -> agent-runner), the data plane
-    (db_url -> gateway), and cluster-wide policy / host identity (timezone,
-    machine_host -> common)."""
+    (db_url -> gateway), and host identity (machine_host ->
+    common)."""
     from base.config import get_config_metadata
 
     cap = {m.name: m.capability for m in get_config_metadata(authority=authority)}
@@ -163,7 +163,6 @@ def test_capability_assignment_is_pinned_for_load_bearing_fields(
         "ops_concurrency": "agent-runner",  # services domain (default gateway) override
         "host_max_concurrent_turns": "agent-runner",  # daemon domain (default gateway) override
         "browser_enabled": "agent-runner",
-        "timezone": "common",  # cluster-wide policy
         "machine_host": "common",  # shared host identity
         "trace_strip_content": "common",  # observability domain default
     }

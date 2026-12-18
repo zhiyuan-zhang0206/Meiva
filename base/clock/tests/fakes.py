@@ -8,7 +8,7 @@ from base.clock.tests.manual_timers import ManualTimers
 
 # meiva:note
 # A real clock whose timezone names no zone, so every timestamp it renders raises
-# `ZoneInfoNotFoundError`: the render failure a misconfigured `general.timezone` produces.
+# `ZoneInfoNotFoundError`: the render failure a misconfigured system zone (`TZ`) produces.
 def clock_with_unknown_timezone() -> Clock:
     config = ClockConfig(
         timezone="Not/A_Zone", authoritative_timezone=None, message_timestamp_weekday=False

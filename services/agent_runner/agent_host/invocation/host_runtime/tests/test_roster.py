@@ -166,7 +166,7 @@ def test_native_children_carry_the_system_timezone_not_a_fixed_utc() -> None:
     assert env == {
         "PATH": "/usr/bin",
         "MEIVA_MACHINE_NAME": "laptop-air",
-        "MEIVA_TIMEZONE": "Asia/Shanghai",
+        "TZ": "Asia/Shanghai",
     }
     assert child_timezone_name(timezone(timedelta(hours=8))) == "UTC"
 

@@ -95,12 +95,10 @@ _DECOY_CLUSTER_ZONE = "Etc/GMT+12"
 
 
 def test_snapshot_filename_stamps_the_host_clock(tmp_path: Path) -> None:
-    from base.config import ConfigBoot, apply_cluster_timezone
-
     original_tz = os.environ.get("TZ")
     try:
-        owner = ConfigBoot(environment={"MEIVA_TIMEZONE": _HOST_ZONE})
-        apply_cluster_timezone(owner)
+        os.environ["TZ"] = _HOST_ZONE
+        time.tzset()
         env = tmp_path / ".env"
         env.write_text("SECRET=abc\n")
         before = datetime.now().astimezone()

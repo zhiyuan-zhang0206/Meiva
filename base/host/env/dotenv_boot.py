@@ -19,7 +19,7 @@
 # The boot functions work on the environment mapping they are given (`os.environ` at
 # the one composition root, `base.config._lite.ConfigBoot`) and on a `home` path; a test
 # passes a dict and a `tmp_path`. This module reads no process state itself: the operations
-# that touch the process (`apply_process_timezone`, `enter_scratch_home`)
+# that touch the process (`enter_scratch_home`)
 # live in `base.host.env.boot_actions`.
 #
 # Callers:
@@ -401,10 +401,6 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
     # `_force_also` is force-if-declared, never dropped when undeclared:
     # - the per-unit health ports and the gateway URL series: host-scope facts
     #   whose dynamic values (e2e, co-located units) arrive by env alone;
-    # - MEIVA_TIMEZONE: a gateway-hosted child (the schedule runner) receives it
-    #   from the gateway's spawn env, the cluster's timezone authority; dropping
-    #   it fell back to America/Los_Angeles and schedule #3 fired at PT midnight
-    #   (2026-08-21);
     # - the tempo URLs: converge bakes them into rendered artifacts while
     #   session children receive host-scope facts by forward, so a stale parent
     #   re-rendered the old target (2026-09-14, up{job="tempo"}=0 for ~14 min;
@@ -418,7 +414,6 @@ def enforce_cluster_env_authority(env: MutableMapping[str, str], home: Path) -> 
         "MEIVA_GATEWAY_PORT",
         "MEIVA_GATEWAY_HEALTH_URL",
         "MEIVA_FRONTEND_HEALTHCHECK_URL",
-        "MEIVA_TIMEZONE",
         "MEIVA_TELEMETRY_TEMPO_QUERY_URL",
         "MEIVA_TELEMETRY_TEMPO_ENDPOINT",
     } | set(health_port_env_aliases().values())

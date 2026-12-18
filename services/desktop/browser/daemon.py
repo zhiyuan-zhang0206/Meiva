@@ -35,9 +35,8 @@ from typing import Literal
 
 from loguru import logger
 
-from base.clock import SYSTEM_TIMERS, Clock, Timers
-from base.clock.configuration import clock_config_from_general
-from base.config.domains.general import GeneralSettings
+from base.clock import Clock, Timers
+from base.clock.system_zone import system_clock
 from base.config.domains.services.settings import ServiceSettings
 from base.host.env.boot_actions import boot_process_environment
 from base.host.system.hostport import Host
@@ -352,7 +351,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     env, home = _boot_environment(args.home)
     services = ServiceSettings.from_environment(env)
-    general = GeneralSettings.from_environment(env)
     cdp_port = args.cdp_port if args.cdp_port is not None else services.browser_cdp_port
     chrome_binary = args.chrome_binary if args.chrome_binary is not None else services.chrome_binary
     profile = (
@@ -367,10 +365,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         home=home,
         profile=profile,
         logs=logs_dir(home=home),
-        clock=Clock(
-            clock_config_from_general(general, timezone_set="MEIVA_TIMEZONE" in env),
-            timers=SYSTEM_TIMERS,
-        ),
+        clock=system_clock(env),
         mcp_socket=args.mcp_socket.expanduser().resolve() if args.mcp_socket is not None else None,
     )
 

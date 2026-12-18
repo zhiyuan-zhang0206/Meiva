@@ -9,7 +9,6 @@ from pathlib import Path
 
 from base.agents.context import MeivaContext
 from base.agents.context.identity import AgentIdentity
-from base.clock import Clock
 from base.daemon.schedules.inputs import ScheduleInputs, schedule_entry
 from base.log import prepare_process_logging
 from base.native_process.loaded_commit import LoadedCommit
@@ -24,16 +23,6 @@ from meiva.boot import (
 from meiva.sdk_surface import process_context
 
 __all__ = ["fresh_schedule_entry", "open_schedule_entry", "schedule_entry"]
-
-
-# meiva:note
-# The cluster wall clock (`MEIVA_TIMEZONE`, cluster-pinned), never the host's OS timezone: the fleet
-# fires at one instant wherever each machine sits, and a weekly cron read host-locally lands the run
-# on the wrong calendar day, not merely at the wrong hour. An entry reads it once and hands the value
-# down, so a changed value waits for the schedule's next restart.
-# meiva:link schedules/README.md
-def cluster_timezone() -> str:
-    return Clock.from_settings().timezone
 
 
 # meiva:note

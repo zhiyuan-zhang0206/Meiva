@@ -128,7 +128,6 @@
 # meiva:link base/docs/configuration/configuration.md
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING
 
 from base.config import _lite
@@ -313,80 +312,6 @@ def per_agent_field_names() -> set[str]:
     return set(PER_AGENT_FIELDS)
 
 
-# ── Cluster timezone — one clock for the whole cluster ──
-#
-# rule: the timezone is a cluster-level setting and must NOT
-# fall back to the machine's OS timezone (a host whose OS zone was never
-# switched exposed the mismatch). ``MEIVA_TIMEZONE`` (scope ``cluster-pinned``)
-# lives in each unit's own ``.env`` or launch environment, so a process that has
-# the value in its environment holds the *authoritative* cluster timezone. The two helpers below are the one place that turns that
-# value into a wall clock. The lite path resolves the value through the
-# ``settings`` view (the boot-path index carries the timezone fields).
-
-
-def cluster_tz_name(owner: ConfigBoot | None = None) -> str | None:
-    """The authoritative cluster timezone name, or ``None`` when this process
-    holds none.
-
-    Authoritative means ``settings.general.timezone`` was explicitly set at
-    boot (env / unit ``.env``), not the silent
-    ``America/Los_Angeles`` field default. ``None`` is the *host-zone
-    fallback signal*: display paths render machine-local
-    (``dt.astimezone(None)``), which is the documented degradation of a
-    maintenance verb running while the gateway is down. This is the single
-    authority check — callers must not re-implement the probe.
-    """
-    if owner is not None:
-        if not owner.field_explicitly_set("timezone"):
-            return None
-        return owner.view.general.timezone
-    if not _lite.field_explicitly_set("timezone"):
-        return None
-    return settings.general.timezone
-
-
-def host_tz_name(localtime_path: str = "/etc/localtime") -> str:
-    """This host's IANA timezone name, for paths that need an explicit name
-    but have no authoritative cluster timezone (settings-lite cron).
-
-    Resolves the ``/etc/localtime`` symlink; falls back to ``UTC``
-    where there is none or the link is not a zoneinfo path. The
-    name is only ever used as a wall-clock display zone for a lite process —
-    the cluster clock is authoritative whenever it exists.
-    """
-    try:
-        target = os.path.realpath(localtime_path)
-    except OSError:
-        return "UTC"
-    marker = "/zoneinfo/"
-    if marker in target:
-        return target.split(marker, 1)[1]
-    return "UTC"
-
-
-def apply_cluster_timezone(owner: ConfigBoot | None = None) -> None:
-    """Apply the cluster timezone to this process's wall clock.
-
-    Sets ``os.environ["TZ"]`` and calls ``time.tzset()`` when the process
-    holds an authoritative ``MEIVA_TIMEZONE`` (the unit's ``.env``, a schedule
-    runner's pinned spawn env). After
-    this, every naive local-time read — ``datetime.now()``, no-arg
-    ``.astimezone()``, loguru's ``{time}`` stamp, ``time.localtime()``, and
-    children inheriting the env — follows the cluster clock. Before this
-    hook existed, those reads used the host's OS zone, so a runner whose OS
-    zone differs from the cluster's rendered machine-local wall clocks in
-    logs and displays (2026-08-27 mismatch, an earlier Task).
-
-    A process WITHOUT an authoritative value (settings-lite maintenance
-    verbs, a bare checkout, CI) is left untouched: there is no cluster clock
-    to apply, and forcing the field default ``America/Los_Angeles`` onto it
-    would be wrong.
-    """
-    from base.host.env.boot_actions import apply_process_timezone
-
-    apply_process_timezone(cluster_tz_name(owner))
-
-
 # ── The stable `settings` object ──
 #
 # The view is lite until the first eager touch and then delegates to the
@@ -463,4 +388,4 @@ def __getattr__(name: str) -> object:
 #
 # Stay deferred until the first config read (or go eager now with
 # `MEIVA_CONFIG_BOOT=eager`).
-_lite.boot(globals(), apply_cluster_timezone)
+_lite.boot(globals())

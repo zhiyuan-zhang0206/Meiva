@@ -16,7 +16,7 @@ import os
 import random
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import assert_never
 
@@ -28,8 +28,8 @@ from base.agents.sdk import call_policy
 from base.agents.sdk.call_policy import SamplingPolicyOwner
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.caller_identity import CallerIdentity
-from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.clock.system_zone import system_timezone, zone_name
+from base.clock import SYSTEM_TIMERS, Clock
+from base.clock.system_zone import system_clock
 from base.cluster.machine import MachineFacts, MachineIdentityReader
 from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV
@@ -106,10 +106,7 @@ class ClientInputs:
 # The wall clock of a launched process: UTC instants, formatted for people in the system timezone
 # (`TZ` in `environment` when the launcher set one, else the operating system's zone).
 def launched_clock(environment: Mapping[str, str]) -> Clock:
-    utc = Clock(ClockConfig("UTC", None, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
-    local = utc.now().astimezone().tzinfo or UTC
-    name = zone_name(system_timezone(environment, local_zone=local))
-    return Clock(ClockConfig(name, name, message_timestamp_weekday=False), timers=SYSTEM_TIMERS)
+    return system_clock(environment)
 
 
 # meiva:note

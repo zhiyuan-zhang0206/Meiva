@@ -267,7 +267,7 @@ def test_first_error_follows_construction_order(tmp_path: Path) -> None:
         lite_home,
         [
             "MEIVA_SDK_CALL_SAMPLE_EVERY=abc",  # observability domain, early
-            "MEIVA_TIMEZONE=Bogus/Zone",  # general domain, later
+            "MEIVA_MESSAGE_TIMESTAMP_WEEKDAY=bogus",  # general domain, later
         ],
     )
     lite = _spawn(_CHILD, "import_config", default_home=lite_home, env=lite_env)
@@ -280,7 +280,7 @@ def test_first_error_follows_construction_order(tmp_path: Path) -> None:
     for proc in (lite, eager):
         assert proc.returncode != 0
         assert "MEIVA_SDK_CALL_SAMPLE_EVERY" in proc.stderr
-        assert "MEIVA_TIMEZONE" not in proc.stderr
+        assert "MEIVA_MESSAGE_TIMESTAMP_WEEKDAY" not in proc.stderr
 
     eager_home = tmp_path / "eager"
     eager_home.mkdir()

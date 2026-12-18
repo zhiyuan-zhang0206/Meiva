@@ -23,7 +23,7 @@ def test_root_construction_reads_no_configuration(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     env_file = home / ".env"
-    env_file.write_text("MEIVA_MACHINE_SERVE_GATEWAY=true\nMEIVA_TIMEZONE=Not/AZone\n")
+    env_file.write_text("MEIVA_MACHINE_SERVE_GATEWAY=true\nMEIVA_TELEMETRY_OTLP_PORT=notaport\n")
     before = env_file.read_bytes()
 
     child = run_bounded(
@@ -136,5 +136,5 @@ def test_the_runtime_holds_the_session_the_checkout_and_the_terminal_of_the_proc
 def test_creating_a_runtime_boots_no_environment(tmp_path: Path) -> None:
     runtime = CommandRuntime.create(tmp_path)
     assert runtime.environment.values is None
-    runtime.environment.values = {"MEIVA_TIMEZONE": "Asia/Shanghai"}
-    assert runtime.host_after_config().environ == {"MEIVA_TIMEZONE": "Asia/Shanghai"}
+    runtime.environment.values = {"MEIVA_MACHINE_NAME": "desk"}
+    assert runtime.host_after_config().environ == {"MEIVA_MACHINE_NAME": "desk"}

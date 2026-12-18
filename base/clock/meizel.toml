@@ -1,23 +1,17 @@
-exports = ["configuration.py", "ids.py", "recurring.py", "system_zone.py", "tests"]
-
-[dynamic-attrs]
-"configuration.py" = "_DynamicView is the structural type of the configuration view, which answers any domain name by forwarding to the live settings (base/config/_lite.py); a declaration with no body"
+exports = ["ids.py", "recurring.py", "system_zone.py", "tests"]
 
 [purity]
-"__init__.py" = "ratchet"
-"configuration.py" = "strict"
+"__init__.py" = "strict"
 "ids.py" = "strict"
-"system_zone.py" = { mode = "off", why = "the shell that reads the operating system's timezone (`TZ`, the `/etc/localtime` link) and the local offset its caller's clock reports, for the roots that build a wall clock; choosing among those readings is its only decision, covered by tests/test_system_zone.py" }
+"system_zone.py" = { mode = "off", why = "the shell that reads the operating system's timezone (`TZ`, the `/etc/localtime` link) and the local offset its caller's clock reports, and builds the system wall clock (`system_clock`) for the roots that need one; choosing among those readings is its only decision, covered by tests/test_system_zone.py" }
 
 [uses]
-"configuration.py" = ["__init__.py"]
+"__init__.py" = []
 "ids.py" = []
 "recurring.py" = []
-"system_zone.py" = []
-"tests" = ["__init__.py", "configuration.py", "ids.py", "system_zone.py"]
+"system_zone.py" = ["__init__.py"]
+"tests" = ["__init__.py", "ids.py", "system_zone.py"]
 
 [roots]
-"__init__.py" = { kinds = ["clock", "settings", "sleep"], why = "the wall clock's and timer's owner: every component that needs the time or waits asks this module (Clock, Timers, SYSTEM_TIMERS), so the one read of the host clock and the one call to time.sleep happen here and nowhere below it. A caller can still hand in its own `Clock` or `Timers`, but the defaults that other modules must not re-derive live at this door; it also reads the settings singleton in `clock_config_from_settings()`, the one door `Clock.from_settings()` uses when code was handed no clock: the fallback construction the clock lattice names, so the config read happens here rather than at each caller that needs a default clock" }
-
-[debt.impure-edge]
-"__init__.py#base/config/__init__.py" = { count = 1, owner = "#7240", until = "waits for `ClockConfig` and its settings-derived construction to move to an owner `base/clock` may import directly: `base/config` may not import `base/clock` — its boot-lite layer resolves a clock before Settings exists and reads the host clock itself — so the one direction left is this edge, deferred into the function body so `base/clock` imports without Settings; the 102 `Clock.from_settings()` call sites (25 outside tests) are what the move costs, not a reason it cannot happen" }
+"__init__.py" = { kinds = ["clock", "sleep"], why = "the wall clock's and timer's owner: every component that needs the time or waits asks this module (Clock, Timers, SYSTEM_TIMERS), so the one read of the host clock and the one call to time.sleep happen here and nowhere below it. A caller can still hand in its own `Clock` or `Timers`, but the defaults that other modules must not re-derive live at this door" }
+"system_zone.py" = { kinds = ["clock"], why = "builds the system wall clock (`system_clock`): it reads the current local offset as the last fallback zone and hands roots the clock on the system timers, so a root asks this one door instead of assembling the system clock itself" }

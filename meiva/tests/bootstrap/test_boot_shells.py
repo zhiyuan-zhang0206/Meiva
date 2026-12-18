@@ -59,14 +59,13 @@ def test_a_missing_name_on_an_installed_process_loads_nothing() -> None:
 
 # meiva:note
 # A launched process reads its launch facts, never a setting: the clock follows the system zone
-# (`TZ`), not `MEIVA_TIMEZONE`, and the machine is the node its launcher states.
+# (`TZ`), and the machine is the node its launcher states.
 def test_a_launched_context_takes_the_system_zone_and_the_stated_node() -> None:
     launched = boot.launched_context(
         env={
             "MEIVA_AGENT_ID": "7",
             "MEIVA_MACHINE_NAME": "node-a",
             "TZ": "Asia/Tokyo",
-            "MEIVA_TIMEZONE": "Europe/Paris",
         }
     )
     assert launched is not None
