@@ -185,6 +185,7 @@ export function HomePageView(props: HomePageProps) {
         inspecting={currentInspecting}
         focusSection={activityFocus?.agent === current.agent ? activityFocus.section : undefined}
         onSectionFocused={() => setActivityFocus(null)}
+        onInspectSubagentActivity={inspectLiveActivity}
         onDocument={() => setCurrentChoice(false)}
         onInspect={() => setCurrentChoice(!currentInspecting)}
       />
