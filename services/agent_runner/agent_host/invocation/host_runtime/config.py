@@ -457,7 +457,7 @@ def config_from_host_json(raw: bytes, stored: StoredRegistry | None, *, home: Pa
 
 
 def read_host_json(path: Path, *, home: Path) -> bytes:
-    """The raw `host.json`. The running host only reads it; see `host_json_ops.py` for writes."""
+    """The raw `host.json`. The running host only reads it."""
     return _file_in_home(path, home).read_bytes()
 
 

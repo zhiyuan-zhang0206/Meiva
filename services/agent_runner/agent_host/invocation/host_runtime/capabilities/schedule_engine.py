@@ -256,8 +256,7 @@ def import_legacy_if_due(
 # meiva:note
 # The first start after the switch also drops the retired schedule and Agent setting keys
 # (`registry_store.py`) from `host.json` and the registry bodies, after the import above has read
-# them. This file is
-# the one temporary writer of `host.json` besides `registry/host_json_ops.py`; the three functions
+# them. This file is the one temporary writer of `host.json`; the three functions
 # below are deleted once every host has started this release.
 def strip_host_json(path: Path) -> bool:
     """Rewrite `host.json` without the retired keys, keeping a copy; whether it changed."""

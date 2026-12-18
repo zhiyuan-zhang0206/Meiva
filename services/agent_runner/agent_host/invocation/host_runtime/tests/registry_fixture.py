@@ -1,5 +1,8 @@
+import json
 from pathlib import Path
 from uuid import UUID
+
+from pydantic import TypeAdapter
 
 from base.cluster.authority.peer_contract.legacy_aliases import legacy_alias_payload
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -14,10 +17,18 @@ from services.agent_runner.agent_host.invocation.host_runtime.config import (
     SignedDocument,
     read_config,
 )
+from services.agent_runner.agent_host.invocation.host_runtime.host_json import node_bootstrap
+from services.agent_runner.agent_host.invocation.host_runtime.registry.host_registry import (
+    HostRegistry,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.registry.registry_import import (
+    import_legacy_registry,
+)
 
 from .birth_fixture import birth_fixture
 
 ALIAS_CUT = "1" * 64
+_OBJECT = TypeAdapter(dict[str, object])
 
 
 def placement(agent: UUID, host: str) -> list[SignedDocument]:
@@ -79,3 +90,15 @@ def legacy_home(
     _ = request.config.write_text(legacy.model_dump_json(exclude_unset=True), encoding="utf-8")
     request.config.chmod(0o600)
     return request, legacy
+
+
+def keep_only_the_bootstrap(registry: HostRegistry, config: Path) -> int:
+    """Import the legacy roster into host.db, then leave `host.json` its bootstrap fields only.
+
+    This is the state of a home whose operator has already moved the roster out of `host.json`.
+    Returns the size of the file left behind.
+    """
+    _ = import_legacy_registry(registry, config)
+    bootstrap = node_bootstrap(dict(_OBJECT.validate_json(config.read_bytes())))
+    _ = config.write_text(json.dumps(bootstrap, indent=2) + "\n", encoding="utf-8")
+    return config.stat().st_size

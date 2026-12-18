@@ -1,11 +1,7 @@
-exports = ["host_json_ops.py", "host_registry.py", "registry_import.py"]
+exports = ["host_registry.py", "registry_import.py"]
 
 [uses]
-"host_json_ops.py" = ["host_registry.py", "registry_import.py"]
 "registry_import.py" = ["host_registry.py"]
 
 [purity]
 "__init__.py" = "strict"
-
-[roots]
-"host_json_ops.py" = { kinds = ["argv", "clock", "platform"], why = "offline registry import, shrink and export command captures flags, its UTC clock for backup names and the platform for fsync semantics" }

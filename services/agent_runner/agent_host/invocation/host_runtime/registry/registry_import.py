@@ -6,7 +6,7 @@ only compares a digest. It upserts the configured Agents and routes of a full `h
 managed children of `state/managed-chat-births.json` and the reservations of `state/births/`,
 replaces the signed registry documents, then rebuilds the configuration from host.db inside the
 same transaction and commits only if it equals the legacy view. It never writes a file: the
-running host only reads `host.json`. `host_json_ops.py` holds the operator writes.
+running host only reads `host.json`, and no tool writes it.
 """
 
 from __future__ import annotations

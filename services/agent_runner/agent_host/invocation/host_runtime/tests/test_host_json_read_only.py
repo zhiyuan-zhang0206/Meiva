@@ -1,4 +1,4 @@
-"""The running Agent Host only reads `host.json`; `host_json_ops.py` alone writes it.
+"""The running Agent Host only reads `host.json`; no module in the package writes it.
 
 One temporary exception: `capabilities/schedule_engine.py` drops the retired schedule keys on the
 first start after the schedule engine switch; that writer is deleted once every host has started
@@ -6,17 +6,13 @@ that release.
 """
 
 import ast
-import os
 import sqlite3
-import subprocess
-import sys
 from contextlib import closing
 from pathlib import Path
 
 import pytest
 from pydantic import TypeAdapter
 
-from base.host.host_bootstrap import DEFAULT_HOST_PORT, default_local_token_file
 from services.agent_runner.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     strip_host_json,
     strip_registry_entries,
@@ -30,9 +26,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.host_json import (
     HOST_BOOTSTRAP_FIELDS,
     host_json_document,
 )
-from services.agent_runner.agent_host.invocation.host_runtime.registry.host_json_ops import (
-    shrink_host_json,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
     REGISTRY_FIELDS,
     agent_entry_json,
@@ -41,13 +34,11 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry_store imp
 )
 
 from .birth_fixture import fixture_registry
-from .registry_fixture import legacy_home
+from .registry_fixture import keep_only_the_bootstrap, legacy_home
 
 _OBJECT = TypeAdapter(dict[str, object])
 _PACKAGE = Path(__file__).resolve().parents[1]
-_WRITER = "host_json_ops.py"
 _TEMPORARY_WRITER = "schedule_engine.py"
-_MAIN_IMPORTS = Path(__file__).with_name("_host_main_imports.py")
 _FILE_WRITES = frozenset(
     {"write_text", "write_bytes", "write_text_atomic", "copy2", "copyfile", "copytree", "rmtree"}
 )
@@ -73,30 +64,14 @@ def _file_writes(path: Path) -> list[str]:
     return found
 
 
-def test_only_the_operator_module_writes_files_in_host_runtime() -> None:
+def test_no_module_writes_files_in_host_runtime() -> None:
     sources = [
         path
         for path in sorted(_PACKAGE.rglob("*.py"))
-        if "tests" not in path.relative_to(_PACKAGE).parts
-        and path.name not in {_WRITER, _TEMPORARY_WRITER}
+        if "tests" not in path.relative_to(_PACKAGE).parts and path.name != _TEMPORARY_WRITER
     ]
     assert sources
     assert [write for path in sources for write in _file_writes(path)] == []
-    assert _file_writes(_PACKAGE / "registry" / _WRITER)
-
-
-def test_the_host_process_does_not_load_the_host_json_writer() -> None:
-    root = _PACKAGE.parents[4]
-    result = subprocess.run(  # noqa: S603
-        [sys.executable, str(_MAIN_IMPORTS)],
-        cwd=root,
-        env=os.environ | {"PYTHONPATH": str(root)},
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=120,
-    )
-    assert result.stdout.split(" ", 1)[1].strip() == "[]", result.stdout + result.stderr
 
 
 def test_bootstrap_fields_and_registry_fields_partition_the_node_config() -> None:
@@ -105,22 +80,13 @@ def test_bootstrap_fields_and_registry_fields_partition_the_node_config() -> Non
     assert not set(HOST_BOOTSTRAP_FIELDS) & set(REGISTRY_FIELDS)
 
 
-def test_shrink_omits_conventional_values_and_unknown_keys_fail_fast(tmp_path: Path) -> None:
+def test_unknown_and_roster_keys_of_a_bootstrap_fail_fast(tmp_path: Path) -> None:
     request, fixture = legacy_home(tmp_path, agents=1, routes=1)
     config = request.config
-    legacy = fixture.model_copy(
-        update={
-            "port": DEFAULT_HOST_PORT,
-            "local_token_file": default_local_token_file(request.home),
-        }
-    )
-    _ = config.write_text(legacy.model_dump_json(exclude_unset=True), encoding="utf-8")
-    _ = shrink_host_json(fixture_registry(request.home), config)
+    _ = keep_only_the_bootstrap(fixture_registry(request.home), config)
     bootstrap = config.read_text(encoding="utf-8")
-    written = _OBJECT.validate_json(bootstrap)
-    assert not {"port", "local_token_file", *REGISTRY_FIELDS} & written.keys()
-    assert set(written) <= set(HOST_BOOTSTRAP_FIELDS)
-    assert read_config(config, home=request.home) == legacy
+    assert read_config(config, home=request.home) == fixture
+    assert set(_OBJECT.validate_json(bootstrap)) <= set(HOST_BOOTSTRAP_FIELDS)
 
     _ = config.write_text(bootstrap.replace('"node"', '"routes": [],\n  "node"', 1))
     with pytest.raises(ValueError, match=r"'routes' is not a node bootstrap field.*host\.db"):
