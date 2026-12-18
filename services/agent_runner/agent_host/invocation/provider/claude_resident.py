@@ -280,14 +280,16 @@ class HostClaudeResident:
                     return HostHarnessOutcome("not_submitted", self.session_id, detail)
                 floor = read
             self._fresh = False
-            due = (
-                await asyncio.to_thread(
-                    self._window_record.claude_due, self._home, self._workspace, self.session_id
-                )
-                if window is not None and floor is not None
-                else None
+            prepared = await self._window.prepare(
+                input,
+                window,
+                read_compaction=lambda: asyncio.to_thread(
+                    self._window_record.claude_pending,
+                    self._home,
+                    self._workspace,
+                    self.session_id,
+                ),
             )
-            prepared = await self._window.prepare(input, window, compaction_due=due)
             _ = opened_identity(self._session, self.session_id)
             outcome = await self._deliver(
                 prepared,

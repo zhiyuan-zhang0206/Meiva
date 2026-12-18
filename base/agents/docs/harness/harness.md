@@ -96,12 +96,13 @@ Claude's `system/compact_boundary` and Codex's completed `contextCompaction` ite
 trigger one standing-context note through the active turn's steering interface.
 Before the next input, the Host compares the latest compaction with the latest
 recorded standing-context delivery. That comparison also works across Host
-restarts. Multiple idle compactions before the next input produce one note.
-Antigravity uses the native `step_index` of `CHECKPOINT` and input rows across
+restarts. A resident remembers an accepted note for the same boundary while its
+record catches up. Multiple idle compactions before the next input produce one
+note. Antigravity uses the native `step_index` of `CHECKPOINT` and input rows across
 its full and lite transcripts. It receives the note with the next input.
 The built-in loop reads its memory notes and discipline through its own window
-initialization. Handoff letters and per-turn items follow their original
-delivery rules.
+initialization. Its project skill note adds skills outside its SDK skill index.
+Handoff letters and per-turn items follow their original delivery rules.
 
 MMH launches Claude with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and Codex app-server
 with `-c features.memories=false`, `-c memories.generate_memories=false`, and

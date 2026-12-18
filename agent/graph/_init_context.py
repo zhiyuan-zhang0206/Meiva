@@ -89,24 +89,6 @@ async def init_context_node(
                 goto=reset.resume,
             )
 
-        # An eval has no admitted inbox or standing context. A host-local
-        # inbox still establishes the ordinary native head with its host facts.
-        notes = context_notes(ctx.feature_registry(), ctx) if standing else []
-        if standing and ctx.native_host_prompt is not None:
-            project = project_skills_note(
-                ctx.native_host_prompt.workspace,
-                ctx.harness,
-                now=ctx.require_clock().now(),
-                inputs=ctx.timestamp_policy(),
-            )
-            if project is not None:
-                notes.append(project)
-        logger.info(
-            "[init-context] establishing: {} note(s) + {} tail message(s), resume={}",
-            len(notes),
-            len(reset.tail),
-            reset.resume,
-        )
         # Record what `# Capabilities` covers BEFORE rendering it. The section is
         # frozen into the SystemMessage below while `meiva.skills` stays an uncached
         # live scan, so this snapshot is the only thing that can later tell the
@@ -123,6 +105,25 @@ async def init_context_node(
             )
         )
 
+        # An eval has no admitted inbox or standing context. A host-local
+        # inbox still establishes the ordinary native head with its host facts.
+        notes = context_notes(ctx.feature_registry(), ctx) if standing else []
+        if standing and ctx.native_host_prompt is not None:
+            project = project_skills_note(
+                ctx.native_host_prompt.workspace,
+                ctx.harness,
+                now=ctx.require_clock().now(),
+                inputs=ctx.timestamp_policy(),
+                indexed=indexed,
+            )
+            if project is not None:
+                notes.append(project)
+        logger.info(
+            "[init-context] establishing: {} note(s) + {} tail message(s), resume={}",
+            len(notes),
+            len(reset.tail),
+            reset.resume,
+        )
         head: list[BaseMessage] = [
             SystemMessage(
                 content=build_system_prompt(
