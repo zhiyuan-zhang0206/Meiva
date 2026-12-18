@@ -17,11 +17,14 @@ from base.native_process.loaded_commit import read_release_record
 
 from .config import LocalDeployConfig
 from .contracts import (
+    DEPLOY_DECISIONS,
     ActivateSpec,
+    DeployDecision,
     DeployResult,
     DiskFreeLookup,
     HostLayout,
     SubprocessRunner,
+    deploy_decision_path,
 )
 from .fs_ops import (
     default_disk_free_bytes,
@@ -39,6 +42,7 @@ from .updater import write_activate_spec
 from .wire import (
     DEPLOY_ACTIVATE_PATH,
     DEPLOY_BUNDLE_PATH,
+    DEPLOY_DECIDE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
     DeployActionRequest,
@@ -278,20 +282,29 @@ class PeerDeployService:
         record = read_release_record(release_dir)
         return venv_python, release_dir, None if record is None else record.commit
 
+    async def _verify_controller_action(
+        self,
+        signed: SignedDeployAction,
+        cfg: LocalDeployConfig,
+        action: Literal["activate", "status", "commit", "rollback"],
+    ) -> DeployActionRequest:
+        """Verify a deploy action that only a configured controller may send to this host."""
+        trust = await asyncio.to_thread(self.read_trust)
+        return verify_deploy_action(
+            signed,
+            expected_action=action,
+            local_node=self.local_node,
+            trust=trust,
+            allowed_nodes=cfg.controller_nodes,
+            clock=self.clock,
+            replay_cache=self.replay_cache,
+        )
+
     async def handle_activate(self, raw: bytes) -> RouteAnswer:
         try:
             cfg = self._require_deploy_config()
             signed = SignedDeployAction.model_validate_json(raw)
-            trust = await asyncio.to_thread(self.read_trust)
-            req = verify_deploy_action(
-                signed,
-                expected_action="activate",
-                local_node=self.local_node,
-                trust=trust,
-                allowed_nodes=cfg.controller_nodes,
-                clock=self.clock,
-                replay_cache=self.replay_cache,
-            )
+            req = await self._verify_controller_action(signed, cfg, "activate")
         except ValidationError:
             return 400, json_error("invalid deploy-activate request"), _JSON
         except DeployWireError as exc:
@@ -343,7 +356,9 @@ class PeerDeployService:
             backup_host_db=cfg.backup_host_db,
             force=req.force,
             darwin=self.darwin,
+            commit_timeout_s=req.commit_timeout_s,
         )
+        deploy_decision_path(layout, req.release_id).unlink(missing_ok=True)
         write_activate_spec(spec_path, spec)
         plist_bytes = render_deploy_plist(
             host_home=layout.host_home,
@@ -417,16 +432,7 @@ class PeerDeployService:
         try:
             cfg = self._require_deploy_config()
             signed = SignedDeployAction.model_validate_json(raw)
-            trust = await asyncio.to_thread(self.read_trust)
-            req = verify_deploy_action(
-                signed,
-                expected_action="status",
-                local_node=self.local_node,
-                trust=trust,
-                allowed_nodes=cfg.controller_nodes,
-                clock=self.clock,
-                replay_cache=self.replay_cache,
-            )
+            req = await self._verify_controller_action(signed, cfg, "status")
         except ValidationError:
             return 400, json_error("invalid deploy-status request"), _JSON
         except DeployWireError as exc:
@@ -437,6 +443,34 @@ class PeerDeployService:
         if doc is None:
             return 404, json_error(f"deploy status not found for {req.release_id}"), _JSON
         return _json_ok(doc)
+
+    async def handle_decide(self, raw: bytes) -> RouteAnswer:
+        """Leave the controller's commit or rollback for the activation waiting on it."""
+        try:
+            cfg = self._require_deploy_config()
+            signed = SignedDeployAction.model_validate_json(raw)
+            req = await self._verify_controller_action(signed, cfg, _decision(signed))
+        except ValidationError:
+            return 400, json_error("invalid deploy-decide request"), _JSON
+        except DeployWireError as exc:
+            return exc.status, json_error(str(exc)), _JSON
+
+        layout = HostLayout(self.host_home.resolve())
+        doc = read_deploy_status(layout.deploy_runs_dir / f"{req.release_id}.json")
+        if doc is None:
+            return 404, json_error(f"deploy status not found for {req.release_id}"), _JSON
+        write_bytes_atomic(
+            deploy_decision_path(layout, req.release_id), req.action.encode("ascii"), mode=0o600
+        )
+        return _json_ok(doc)
+
+
+def _decision(signed: SignedDeployAction) -> DeployDecision:
+    action = signed.request.action
+    for decision in DEPLOY_DECISIONS:
+        if action == decision:
+            return decision
+    raise DeployWireError("deploy decision must be commit or rollback", status=400)
 
 
 def _timing_summary(doc: dict[str, object] | None) -> dict[str, object]:
@@ -458,6 +492,7 @@ def build_deploy_route_table(
         (DEPLOY_PREPARE_PATH, service.handle_prepare, MAX_DEPLOY_CONTROL_BYTES),
         (DEPLOY_ACTIVATE_PATH, service.handle_activate, MAX_DEPLOY_CONTROL_BYTES),
         (DEPLOY_STATUS_PATH, service.handle_status, MAX_DEPLOY_CONTROL_BYTES),
+        (DEPLOY_DECIDE_PATH, service.handle_decide, MAX_DEPLOY_CONTROL_BYTES),
     )
 
 

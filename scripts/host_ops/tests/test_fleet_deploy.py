@@ -136,6 +136,8 @@ class _Calls:
     def __init__(self) -> None:
         self.prepared: list[str] = []
         self.activated: list[str] = []
+        self.decided: dict[str, str] = {}
+        self.commit_timeouts: set[object] = set()
         self.bases: list[str | None] = []
         self.lock = threading.Lock()
 
@@ -146,6 +148,7 @@ def _run_fleet(
     *,
     fail_prepare: str | None = None,
     activate_doc: dict[str, object] | None = None,
+    activate_docs: dict[str, dict[str, object]] | None = None,
     delay_s: float = 0.0,
     current_release: str | None = None,
 ) -> tuple[FleetRolloutResult, _Calls]:
@@ -171,11 +174,27 @@ def _run_fleet(
             calls.prepared.append(node)
         return {"bundle_kind": "delta", "cache_hits": ["venv", "node_modules"]}
 
+    awaiting: dict[str, object] = {"status": "activating", "phase": "awaiting_commit"}
+    activated: dict[str, dict[str, object]] = {}
+
     def activate(**kw: object) -> dict[str, object]:
+        node = str(kw["target_node"])
         time.sleep(delay_s)
+        doc = (activate_docs or {}).get(node) or {**awaiting, **(activate_doc or {})}
         with calls.lock:
-            calls.activated.append(str(kw["target_node"]))
-        return activate_doc or {"status": "active", "ok": True, "message": "ok"}
+            calls.activated.append(node)
+            calls.commit_timeouts.add(kw["commit_timeout_s"])
+            activated[node] = doc
+        return doc
+
+    def decide(**kw: object) -> dict[str, object]:
+        node, decision = str(kw["target_host"]), str(kw["decision"])
+        with calls.lock:
+            calls.decided[node] = decision
+        final = (
+            {"status": "active", "ok": True} if decision == "commit" else {"status": "rolled_back"}
+        )
+        return {**activated[node], **final, "phase": None}
 
     result = deploy_fleet(
         _config(*names),
@@ -185,6 +204,7 @@ def _run_fleet(
         stage_bundles=stager,
         prepare_fn=prepare,
         activate_fn=activate,
+        decide_fn=decide,
         peer_client=httpx.Client(),
     )
     return result, calls
@@ -228,8 +248,6 @@ def test_base_release_is_detected_from_controller_current(tmp_path: Path) -> Non
 
 def test_web_only_change_reports_zero_host_downtime(tmp_path: Path) -> None:
     doc: dict[str, object] = {
-        "status": "active",
-        "ok": True,
         "restarted_services": ["web"],
         "skipped_services": ["host", "browser"],
         "host_downtime_external_s": 0.0,
@@ -248,3 +266,24 @@ def test_fleet_cli_rejects_retired_flags(tmp_path: Path) -> None:
     for flag in ("--web-only", "--backend-only", "--transport=ssh"):
         with pytest.raises(SystemExit):
             _ = cli.main(["fleet", flag, "--dry-run"])
+
+
+def test_every_host_is_committed_only_when_every_host_is_healthy(tmp_path: Path) -> None:
+    result, calls = _run_fleet(tmp_path, ("a", "b", "c"))
+    assert result.ok and calls.decided == {"a": "commit", "b": "commit", "c": "commit"}
+    # Each host waits for the decision long enough for the slowest host's whole activation.
+    assert calls.commit_timeouts == {120.0 + 30.0 + 30.0 + 120.0}
+    for host in result.hosts:
+        assert host.outcome == "ok" and set(host.phase_s) == {"prepare", "activate", "commit"}
+    assert "Host a (ok, prepare=" in render_fleet_timings(result)
+
+
+def test_one_unhealthy_host_rolls_every_host_back(tmp_path: Path) -> None:
+    failed: dict[str, object] = {"status": "rolled_back", "message": "host health probe failed"}
+    result, calls = _run_fleet(tmp_path, ("a", "b", "c"), activate_docs={"b": failed})
+    assert not result.ok
+    # b already flipped back on its own; the hosts holding the release are told to roll back.
+    assert calls.decided == {"a": "rollback", "c": "rollback"}
+    assert [h.outcome for h in result.hosts] == ["rolled back", "rolled back", "rolled back"]
+    assert set(result.hosts[0].phase_s) == {"prepare", "activate", "rollback"}
+    assert set(result.hosts[1].phase_s) == {"prepare", "activate"}

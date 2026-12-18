@@ -5,7 +5,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
-from services.agent_runner.host_deploy.contracts import ActivateSpec, HostLayout
+from services.agent_runner.host_deploy.contracts import (
+    ActivateSpec,
+    HostLayout,
+    deploy_decision_path,
+)
 from services.agent_runner.host_deploy.fs_ops import atomic_symlink
 from services.agent_runner.host_deploy.node_deploy import host_plist_path
 from services.agent_runner.host_deploy.plist import deploy_plist_label
@@ -52,7 +56,14 @@ class _Launchd:
         return 0, ""
 
 
-def _activate(tmp_path: Path, *, healthy: bool) -> tuple[HostLayout, Path, _Launchd, str]:
+def _activate(
+    tmp_path: Path,
+    *,
+    healthy: bool,
+    commit_timeout_s: float | None = None,
+    decision: str | None = None,
+    pruned: list[str] | None = None,
+) -> tuple[HostLayout, Path, _Launchd, str]:
     home, user_home = tmp_path / "host", tmp_path / "user"
     agents = user_home / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
@@ -65,6 +76,8 @@ def _activate(tmp_path: Path, *, healthy: bool) -> tuple[HostLayout, Path, _Laun
     _ = (agents / f"{_HOST}.plist").write_bytes(b"<old plist/>")
     layout.deploy_runs_dir.mkdir(parents=True)
     _ = host_plist_path(layout, "rel-new").write_bytes(b"<derived plist/>")
+    if decision is not None:
+        _ = deploy_decision_path(layout, "rel-new").write_text(decision, encoding="utf-8")
     config = home / "host.json"
     _ = config.write_text('{"node":"mini","agents":[]}', encoding="utf-8")
     label = deploy_plist_label("mini", "rel-new")
@@ -88,8 +101,15 @@ def _activate(tmp_path: Path, *, healthy: bool) -> tuple[HostLayout, Path, _Laun
         backup_host_db=False,
         force=True,
         darwin=False,
+        commit_timeout_s=commit_timeout_s,
     )
     launchd, mono = _Launchd(), [0.0]
+
+    def prune(spec: ActivateSpec, _layout: HostLayout) -> dict[str, list[str]]:
+        if pruned is not None:
+            pruned.append(spec.release_id)
+        return {}
+
     result = run_transient_update(
         spec,
         clock=lambda: _NOW,
@@ -98,7 +118,7 @@ def _activate(tmp_path: Path, *, healthy: bool) -> tuple[HostLayout, Path, _Laun
         run_subprocess=launchd,
         probe_health=lambda _u, _t: (True, _NEW if healthy else _OLD),
         probe_url=lambda _u, _t: True,
-        prune=lambda _spec, _layout: {},
+        prune=prune,
     )
     return layout, agents / f"{_HOST}.plist", launchd, result.status
 
@@ -131,3 +151,29 @@ def test_rollback_restores_the_host_plist_and_entrypoints_and_reloads_the_host(
     assert (layout.bin_dir / "node_entry.py").read_text(encoding="utf-8") == "# installed\n"
     assert not (layout.bin_dir / "web_entry.py").exists()
     assert len(_bootstraps(launchd)) == 2
+
+
+def test_a_fleet_commit_keeps_the_release_and_only_then_prunes(tmp_path: Path) -> None:
+    pruned: list[str] = []
+    layout, _, _, status = _activate(
+        tmp_path, healthy=True, commit_timeout_s=60.0, decision="commit", pruned=pruned
+    )
+    assert status == "active" and pruned == ["rel-new"]
+    assert layout.current_link.resolve() == (layout.releases_dir / "rel-new").resolve()
+    assert not deploy_decision_path(layout, "rel-new").exists()
+
+
+def test_a_fleet_rollback_flips_a_healthy_host_back(tmp_path: Path) -> None:
+    pruned: list[str] = []
+    layout, plist, _, status = _activate(
+        tmp_path, healthy=True, commit_timeout_s=60.0, decision="rollback", pruned=pruned
+    )
+    assert status == "rolled_back" and pruned == []
+    assert layout.current_link.resolve() == (layout.releases_dir / "rel-old").resolve()
+    assert plist.read_bytes() == b"<old plist/>"
+
+
+def test_no_commit_within_the_timeout_flips_the_host_back_on_its_own(tmp_path: Path) -> None:
+    layout, _, _, status = _activate(tmp_path, healthy=True, commit_timeout_s=5.0)
+    assert status == "rolled_back"
+    assert layout.current_link.resolve() == (layout.releases_dir / "rel-old").resolve()

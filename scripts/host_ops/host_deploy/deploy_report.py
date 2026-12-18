@@ -82,8 +82,9 @@ def render_fleet_timings(result: FleetRolloutResult) -> str:
         summary = ", ".join(f"{k}={v:g}" for k, v in sorted(result.controller_timings.items()))
         blocks.append(f"Controller {result.release_id}: {summary}")
     for host in result.hosts:
-        verdict = "ok" if host.ok else "FAILED"
-        title = f"Host {host.name} ({verdict})"
+        verdict = host.outcome or ("ok" if host.ok else "FAILED")
+        phases = " ".join(f"{name}={seconds:g}s" for name, seconds in host.phase_s.items())
+        title = f"Host {host.name} ({verdict}{', ' + phases if phases else ''})"
         table = render_stage_table(host.stages, title=title)
         blocks.append(table + "\n" + _host_summary(host))
     return "\n\n".join(blocks)

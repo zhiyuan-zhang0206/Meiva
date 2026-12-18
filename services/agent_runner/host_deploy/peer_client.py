@@ -21,11 +21,13 @@ from .fs_ops import prune_backups
 from .git_store import BundleInfo, StagedBundles, stage_controller_git_bundles
 from .wire import (
     DEPLOY_ACTIVATE_PATH,
+    DEPLOY_DECIDE_PATH,
     DEPLOY_PREPARE_PATH,
     DEPLOY_STATUS_PATH,
     DeployActionRequest,
     DeployPrepareRequest,
     ReleaseAnnouncement,
+    SignedDeployAction,
     SignedReleaseAnnouncement,
     sign_deploy_action,
     sign_release_announcement,
@@ -33,6 +35,16 @@ from .wire import (
 
 _log = logging.getLogger(__name__)
 _TERMINAL_STATUSES = frozenset({"active", "rolled_back", "failed", "rolled_back_manual"})
+# An activation that is healthy and holds for the controller's commit reports this phase.
+AWAITING_COMMIT = "awaiting_commit"
+
+
+def _terminal(doc: dict[str, object]) -> bool:
+    return doc.get("status") in _TERMINAL_STATUSES
+
+
+def _terminal_or_awaiting(doc: dict[str, object]) -> bool:
+    return _terminal(doc) or doc.get("phase") == AWAITING_COMMIT
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,27 +206,26 @@ def activate_and_wait_via_peer(
     mint_nonce: Callable[[], str],
     poll_s: float = 0.5,
     recorder: StageRecorder | None = None,
+    commit_timeout_s: float | None = None,
 ) -> dict[str, object]:
-    """Trigger activation of a prepared release and poll until its status is terminal."""
+    """Trigger activation of a prepared release and poll until its status is terminal.
+
+    With `commit_timeout_s` the target holds a healthy release for `decide_via_peer`; the poll then
+    also ends when the target reports the `awaiting_commit` phase.
+    """
     base = target_peer_url.rstrip("/")
-    act_req = DeployActionRequest(
-        cluster=controller.cluster,
-        target_node=target_node,
-        action="activate",
-        release_id=release_id,
+    signed_act = _signed_action(
+        controller,
+        target_node,
+        "activate",
+        release_id,
+        clock=clock,
+        mint_nonce=mint_nonce,
         drain_timeout_s=drain_timeout_s,
         health_timeout_s=health_timeout_s,
         web_health_timeout_s=web_health_timeout_s,
         force=force,
-        source_node=controller.node,
-        issued_at_ms=int(clock().timestamp() * 1000),
-        nonce=mint_nonce(),
-    )
-    signed_act = sign_deploy_action(
-        act_req,
-        controller.sign,
-        signer_kind=controller.signer_kind,
-        signer_node=controller.node if controller.signer_kind == "node" else None,
+        commit_timeout_s=commit_timeout_s,
     )
     with _scope(recorder, "activate_trigger", target=target_node):
         _ = _post_json(
@@ -229,7 +240,7 @@ def activate_and_wait_via_peer(
         return _poll_terminal_status(
             client=client,
             controller=controller,
-            target_node=target_node,
+            target_host=target_node,
             base=base,
             release_id=release_id,
             budget_s=drain_timeout_s + health_timeout_s + web_health_timeout_s + 60.0,
@@ -238,6 +249,53 @@ def activate_and_wait_via_peer(
             sleep=sleep,
             mint_nonce=mint_nonce,
             poll_s=poll_s,
+            done=_terminal if commit_timeout_s is None else _terminal_or_awaiting,
+        )
+
+
+def decide_via_peer(
+    *,
+    client: httpx.Client,
+    controller: PeerControllerConfig,
+    target_host: str,
+    target_peer_url: str,
+    release_id: str,
+    decision: Literal["commit", "rollback"],
+    budget_s: float,
+    clock: Clock,
+    monotonic: Monotonic,
+    sleep: Sleep,
+    mint_nonce: Callable[[], str],
+    poll_s: float = 0.5,
+    recorder: StageRecorder | None = None,
+) -> dict[str, object]:
+    """Send the fleet's commit or rollback to a target and poll until its status is terminal."""
+    base = target_peer_url.rstrip("/")
+    signed = _signed_action(
+        controller, target_host, decision, release_id, clock=clock, mint_nonce=mint_nonce
+    )
+    with _scope(recorder, decision, target=target_host):
+        _ = _post_json(
+            client,
+            f"{base}{DEPLOY_DECIDE_PATH}",
+            signed.model_dump_json().encode("utf-8"),
+            bearer_token=controller.bearer_token,
+            peer_host=controller.node,
+            timeout_s=30.0,
+        )
+        return _poll_terminal_status(
+            client=client,
+            controller=controller,
+            target_host=target_host,
+            base=base,
+            release_id=release_id,
+            budget_s=budget_s,
+            clock=clock,
+            monotonic=monotonic,
+            sleep=sleep,
+            mint_nonce=mint_nonce,
+            poll_s=poll_s,
+            done=_terminal,
         )
 
 
@@ -326,11 +384,42 @@ def _bundle_fetch_seconds(stages: object) -> list[float]:
     return found
 
 
+def _signed_action(
+    controller: PeerControllerConfig,
+    target_host: str,
+    action: Literal["activate", "status", "commit", "rollback"],
+    release_id: str,
+    *,
+    clock: Clock,
+    mint_nonce: Callable[[], str],
+    **fields: object,
+) -> SignedDeployAction:
+    """One deploy action from the controller to `target_host`, signed."""
+    request = DeployActionRequest.model_validate(
+        {
+            "cluster": controller.cluster,
+            "target_node": target_host,
+            "action": action,
+            "release_id": release_id,
+            "source_node": controller.node,
+            "issued_at_ms": int(clock().timestamp() * 1000),
+            "nonce": mint_nonce(),
+            **fields,
+        }
+    )
+    return sign_deploy_action(
+        request,
+        controller.sign,
+        signer_kind=controller.signer_kind,
+        signer_node=controller.node if controller.signer_kind == "node" else None,
+    )
+
+
 def _poll_terminal_status(
     *,
     client: httpx.Client,
     controller: PeerControllerConfig,
-    target_node: str,
+    target_host: str,
     base: str,
     release_id: str,
     budget_s: float,
@@ -339,23 +428,12 @@ def _poll_terminal_status(
     sleep: Sleep,
     mint_nonce: Callable[[], str],
     poll_s: float,
+    done: Callable[[dict[str, object]], bool] = _terminal,
 ) -> dict[str, object]:
     deadline = monotonic() + budget_s
     while True:
-        status_req = DeployActionRequest(
-            cluster=controller.cluster,
-            target_node=target_node,
-            action="status",
-            release_id=release_id,
-            source_node=controller.node,
-            issued_at_ms=int(clock().timestamp() * 1000),
-            nonce=mint_nonce(),
-        )
-        signed_status = sign_deploy_action(
-            status_req,
-            controller.sign,
-            signer_kind=controller.signer_kind,
-            signer_node=controller.node if controller.signer_kind == "node" else None,
+        signed_status = _signed_action(
+            controller, target_host, "status", release_id, clock=clock, mint_nonce=mint_nonce
         )
         try:
             doc = _post_json(
@@ -366,14 +444,14 @@ def _poll_terminal_status(
                 peer_host=controller.node,
                 timeout_s=5.0,
             )
-            if doc.get("status") in _TERMINAL_STATUSES:
+            if done(doc):
                 return doc
         except (httpx.HTTPError, ConnectionError, RuntimeError) as exc:
             # Expected briefly while agent-host restarts during launchd activation.
-            _log.debug("Transient poll failure while waiting for %s: %s", target_node, exc)
+            _log.debug("Transient poll failure while waiting for %s: %s", target_host, exc)
         if monotonic() >= deadline:
             raise TimeoutError(
-                f"Timed out waiting for peer deploy status on {target_node} ({release_id})"
+                f"Timed out waiting for peer deploy status on {target_host} ({release_id})"
             )
         sleep(poll_s)
 
