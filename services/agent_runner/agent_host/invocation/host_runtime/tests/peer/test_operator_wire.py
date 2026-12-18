@@ -39,6 +39,9 @@ from services.agent_runner.agent_host.invocation.agent_message_delivery import A
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.external.host_commands import HostCommands
 from services.agent_runner.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from services.agent_runner.agent_host.invocation.host_runtime.interactions.operator_routing.cluster_roster import (
+    local_agent_rows,
+)
 from services.agent_runner.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
 )
@@ -55,6 +58,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_rela
     OperatorRelay,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.peer.operator_wire import (
+    OPERATOR_AGENTS_PATH,
     OPERATOR_DIRECTORY_PATH,
     OPERATOR_PEER_PATH,
     OPERATOR_ROSTER_PATH,
@@ -200,6 +204,7 @@ def _build_remote_host_relay(tmp_path: Path) -> tuple[LocalRoutes, OperatorRelay
         lambda: _NOW,
         activity_b.read,
         activity_b.children,
+        agent_rows=local_agent_rows(routes_b.read_roster),
     )
 
 
@@ -242,6 +247,7 @@ async def _serve_peer(relay: OperatorRelay, request: httpx.Request) -> tuple[int
         OPERATOR_PEER_PATH: relay.receive,
         OPERATOR_DIRECTORY_PATH: relay.receive_directory,
         OPERATOR_ROSTER_PATH: relay.receive_roster,
+        OPERATOR_AGENTS_PATH: relay.receive_agents,
     }
     return await handlers[request.url.path](request.content)
 
@@ -252,6 +258,7 @@ async def _relay_http(
     *,
     stale_home: AgentHome | None = None,
     routes_out: dict[tuple[str, str], RouteHandler] | None = None,
+    peers: frozenset[str] = frozenset({"mini"}),
 ) -> "AsyncGenerator[httpx.AsyncClient]":
     _, relay_b = _build_remote_host_relay(tmp_path)
     writes_a = _build_node(tmp_path / "node-a", "air", host_node="mini")
@@ -289,7 +296,7 @@ async def _relay_http(
             lambda: _NOW,
             activity_a.read,
             activity_a.children,
-            peer_nodes=frozenset({"mini"}),
+            peer_nodes=peers,
             directory=directory,
         )
         token = "t" * 40
@@ -400,6 +407,29 @@ async def test_turn_repair_and_configure_are_relayed_to_the_owning_node(tmp_path
             404,
             {"error": "runtime overrides need an external harness host"},
         )
+
+
+# meiva:note
+# `meiva agents ls` reads `GET /api/agents` on one node and lists the whole cluster: each peer's
+# own roster rows arrive through `/host-local/operator-peer-agents`, each naming its node, and a
+# peer that does not answer for itself is named in `incomplete_nodes`, never silently left out.
+async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path: Path) -> None:
+    async with _relay_http(tmp_path, peers=frozenset({"mini", "ghost"})) as http:
+        response = await http.get("/api/agents")
+        assert response.status_code == 200, response.content
+        roster = _JSON_OBJ.validate_json(response.content)
+    assert roster["agents"] == [
+        {
+            "agent": str(_RELAY_AGENT),
+            "generation": 0,
+            "harness": "claude_code",
+            "node": "mini",
+            "display_to_user": True,
+            "alias": None,
+            "label": None,
+        }
+    ]
+    assert roster["incomplete_nodes"] == ["ghost"]
 
 
 async def test_local_questions_are_served_at_the_current_placement(tmp_path: Path) -> None:

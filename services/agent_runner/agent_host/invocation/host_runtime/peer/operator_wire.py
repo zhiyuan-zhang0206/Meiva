@@ -25,6 +25,7 @@ from base.cluster.authority.peer_contract.trust import canonical_json
 OPERATOR_PEER_PATH = "/host-local/operator-peer"
 OPERATOR_DIRECTORY_PATH = "/host-local/operator-peer-directory"
 OPERATOR_ROSTER_PATH = "/host-local/operator-peer-roster"
+OPERATOR_AGENTS_PATH = "/host-local/operator-peer-agents"
 MAX_OPERATOR_REQUEST = 64 << 10
 MAX_OPERATOR_REPLY = 8 << 20
 
@@ -52,6 +53,7 @@ type OperatorAction = (
 __all__ = [
     "MAX_OPERATOR_REPLY",
     "MAX_OPERATOR_REQUEST",
+    "OPERATOR_AGENTS_PATH",
     "OPERATOR_DIRECTORY_PATH",
     "OPERATOR_PEER_PATH",
     "OPERATOR_ROSTER_PATH",
@@ -66,6 +68,8 @@ __all__ = [
     "NodeID",
     "OperatorAction",
     "OperatorReply",
+    "PeerAgentRow",
+    "PeerAgentsReply",
     "PeerDirectoryReply",
     "PeerDirectoryRequest",
     "PeerHostedAgent",
@@ -137,6 +141,26 @@ class PeerHostedAgent(_Wire):
 class PeerDirectoryReply(_Wire):
     node: NodeID
     agents: tuple[PeerHostedAgent, ...]
+
+
+# meiva:note
+# One row of a peer's operator roster (`meiva agents ls`): every Agent it runs, hidden workers
+# and External MCP Agents included. The live roster (`PeerRosterReply`) cannot carry these: it
+# lists only Agents shown in Chat and computes full activity for each, while `ls` needs every
+# Agent's identity and no activity.
+class PeerAgentRow(_Wire):
+    agent: UUID7
+    generation: Generation
+    harness: Annotated[str, Field(min_length=1, max_length=64)]
+    node: Annotated[str, Field(min_length=1, max_length=128)]
+    display_to_user: bool
+    alias: ConfirmedSeq | None = None
+    label: str | None = None
+
+
+class PeerAgentsReply(_Wire):
+    node: NodeID
+    agents: tuple[PeerAgentRow, ...]
 
 
 class PeerRosterReply(_Wire):

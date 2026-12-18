@@ -45,12 +45,15 @@ from .operator_roster import (
 from .operator_wire import (
     MAX_OPERATOR_REPLY,
     MAX_OPERATOR_REQUEST,
+    OPERATOR_AGENTS_PATH,
     OPERATOR_PEER_PATH,
     OPERATOR_ROSTER_PATH,
     LiveOperations,
     LiveOperatorAgent,
     OperatorAction,
     OperatorReply,
+    PeerAgentRow,
+    PeerAgentsReply,
     PeerDirectoryReply,
     PeerDirectoryRequest,
     PeerHostedAgent,
@@ -63,6 +66,7 @@ from .operator_wire import (
 )
 
 type JSONAnswer = tuple[int, bytes, str]
+type ReadAgentRows = Callable[[], Awaitable[tuple[PeerAgentRow, ...]]]
 type ApplyOperator = Callable[
     [OperatorAction, UUID, int, bytes, HostScopeCheck], Awaitable[JSONAnswer]
 ]
@@ -147,6 +151,7 @@ class OperatorRelay:
     external_rows: ReadExternalRosterRows | None = None
     directory: PeerDirectory | None = None
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
+    agent_rows: ReadAgentRows | None = None
     placements: RosterCache[PlacementPrefix] = field(
         default_factory=RosterCache[PlacementPrefix], init=False
     )
@@ -408,6 +413,43 @@ class OperatorRelay:
                     _ = tasks.create_task(ask(node))
         return rosters, failed
 
+    async def peer_agent_rows(self) -> tuple[dict[str, tuple[PeerAgentRow, ...]], set[str]]:
+        """Every peer's own operator roster rows, each peer bounded by the roster deadline."""
+        rows: dict[str, tuple[PeerAgentRow, ...]] = {}
+        failed: set[str] = set()
+        request = PeerDirectoryRequest(ingress=self.writes.node.local_node).wire()
+
+        async def ask(node: str) -> None:
+            try:
+                async with asyncio.timeout(self.roster_deadline):
+                    raw = await self._post(node, OPERATOR_AGENTS_PATH, request)
+                reply = PeerAgentsReply.model_validate_json(raw)
+            except (OSError, ValueError, TimeoutError):
+                failed.add(node)
+                return
+            if reply.node == node:
+                rows[node] = reply.agents
+            else:
+                failed.add(node)
+
+        if self.exchange is not None:
+            async with asyncio.TaskGroup() as tasks:
+                for node in sorted(self.peer_nodes - {self.writes.node.local_node}):
+                    _ = tasks.create_task(ask(node))
+        return rows, failed
+
+    async def receive_agents(self, raw: bytes) -> JSONAnswer:
+        if await self._member(raw) is None or self.agent_rows is None:
+            return _PEER_REFUSED
+        try:
+            rows = await self.agent_rows()
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return _UNAVAILABLE
+        reply = PeerAgentsReply(node=self.writes.node.local_node, agents=rows).wire()
+        if len(reply) > MAX_OPERATOR_REPLY:
+            return _UNAVAILABLE
+        return 200, reply, _JSON_CONTENT
+
     async def _external_roster(
         self,
     ) -> tuple[tuple[Mapping[str, object], ...], tuple[WorkerObservation, ...]]:
@@ -577,6 +619,7 @@ def configure_operator_relay(
     remote_children: ReadRemoteWorkerObservations | None = None,
     external_rows: ReadExternalRosterRows | None = None,
     directory: PeerDirectory | None = None,
+    agent_rows: ReadAgentRows | None = None,
 ) -> OperatorRelay:
     peer_nodes: frozenset[str] = (
         frozenset(config.peer.endpoints) if config.peer is not None else frozenset()
@@ -594,6 +637,7 @@ def configure_operator_relay(
         external_rows=external_rows,
         directory=directory,
         workers=activity.workers,
+        agent_rows=agent_rows,
     )
 
 
@@ -608,6 +652,7 @@ def configure_operator_peers(
     now: Callable[[], datetime],
     external_rows: ReadExternalRosterRows | None = None,
     directory: PeerDirectory | None = None,
+    agent_rows: ReadAgentRows | None = None,
 ) -> tuple[OperatorWorkersPeer | None, OperatorRelay]:
     workers = build_operator_workers(config.node, activity, exchange)
     relay = configure_operator_relay(
@@ -621,6 +666,7 @@ def configure_operator_peers(
         remote_children=None if workers is None else workers.query,
         external_rows=external_rows,
         directory=directory,
+        agent_rows=agent_rows,
     )
     return workers, relay
 

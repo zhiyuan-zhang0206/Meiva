@@ -42,6 +42,7 @@ from .operator_relay import OperatorRelay
 from .operator_roster import OperatorWorkersPeer
 from .operator_wire import (
     MAX_OPERATOR_REQUEST,
+    OPERATOR_AGENTS_PATH,
     OPERATOR_DIRECTORY_PATH,
     OPERATOR_PEER_PATH,
     OPERATOR_ROSTER_PATH,
@@ -212,6 +213,9 @@ async def serve_peer_worker(
         None
         if operator is None
         else PeerRoute(OPERATOR_ROSTER_PATH, operator.receive_roster, MAX_OPERATOR_REQUEST),
+        None
+        if operator is None
+        else PeerRoute(OPERATOR_AGENTS_PATH, operator.receive_agents, MAX_OPERATOR_REQUEST),
         None if workers is None else workers.route(),
         *(() if peer.status is None else peer.status.routes()),
         *_deploy_peer_routes(peer, home, route_clock, deploy_context),
