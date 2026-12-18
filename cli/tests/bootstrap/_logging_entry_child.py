@@ -74,17 +74,9 @@ def role_initialization(role: str, root: str) -> None:
         agent_ids.append(message.record["extra"]["agent_id"])  # type: ignore[attr-defined]
 
     sink = base_logger.add(observe, diagnose=False)
-    from base.clock.tests.fakes import system_clock
     from base.log.process import init_subprocess_logger
     from base.native_process.loaded_commit import LoadedCommit
-    from base.telemetry.delivery.pipeline import EventPipeline
-    from base.telemetry.process_logging import init_cli_process, init_gateway_process
-
-    rows: list[object] = []
-    pipeline = EventPipeline(now=system_clock().now, writer=rows.extend)
-
-    def producer() -> EventPipeline:
-        return pipeline
+    from base.telemetry.process_logging import init_gateway_process
 
     def machine_reader() -> str:
         return "entry-test"
@@ -93,32 +85,19 @@ def role_initialization(role: str, root: str) -> None:
     home = Path(os.environ["MEIVA_HOME"])
     if role == "subprocess":
         init_subprocess_logger(agent_id=7, home=home)
-    elif role == "cli":
-        init_cli_process(
-            name="entry-test", producer=producer, machine_reader=machine_reader, home=home
-        )
     else:
         init_gateway_process(
-            name="entry-test",
-            image=image,
-            producer=producer,
-            machine_reader=machine_reader,
-            home=home,
+            name="entry-test", image=image, machine_reader=machine_reader, home=home
         )
-    init_cli_process(name="ignored", producer=producer, machine_reader=machine_reader, home=home)
     init_subprocess_logger(agent_id=99, home=home)
-    init_gateway_process(
-        name="ignored", image=image, producer=producer, machine_reader=machine_reader, home=home
-    )
+    init_gateway_process(name="ignored", image=image, machine_reader=machine_reader, home=home)
     base_logger.info("after repeated initialization", event="label_change")
-    result = pipeline.stop(timeout=2)
     base_logger.remove(sink)
     emit(
         json.dumps(
             {
                 "marker_count": records.count("after repeated initialization"),
                 "agent": agent_ids[-1],
-                "drained": result.status.value,
             }
         )
     )

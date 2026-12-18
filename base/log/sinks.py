@@ -23,13 +23,13 @@ from base.log.redaction import install_log_redaction
 
 class StdlibInterceptHandler(logging.Handler):
     """Route stdlib logging through loguru so every `_log = logging.getLogger(...)`
-    callsite in the codebase lands in the loguru sinks (stderr / file / the unified stream)
+    callsite in the codebase lands in the loguru sinks (stderr / file)
     without per-file rewrites.
 
     Many services (`services/agent_runner/agent_ops/daemon.py`, `gateway/app.py`, etc.) use
     stdlib `logging.getLogger(__name__)` for historical reasons. Without
     this handler their INFO/WARNING/ERROR lines reach stderr only and never
-    reach the unified event stream that loguru's `_event_sink` feeds. The
+    reach the process's log file. The
     handler is installed by every `init_*` entry point below; the
     intercepted records carry whatever `extra` (e.g. agent_id) the calling
     process has bound on the loguru singleton via `logger.configure(...)`.
@@ -105,8 +105,8 @@ FIRST_PARTY_LOGGER_NAMES = (
 #
 # They fire again on every later conversion of a history containing such a
 # message, so one benign substitution becomes a per-turn flood — a single
-# long-context agent wrote 2,072 of these records into the file sink and the
-# event stream in one day (2026-09-13, #3317).
+# long-context agent wrote 2,072 of these records into the file sink in one
+# day.
 _GENAI_LOGGER_NAME = "langchain_google_genai"
 _GENAI_EMPTY_PARTS_MARKER = "converted to no Gemini parts"
 
@@ -149,8 +149,7 @@ def install_stdlib_intercept() -> None:
     (`GenaiEmptyPartsWarningFilter`).
 
     Level INFO is the floor for everyone — it keeps third-party DEBUG spam
-    (httpx / psycopg / urllib3) out without an extra filter, matching
-    `add_event_sink`'s own threshold. `FIRST_PARTY_LOGGER_NAMES` then
+    (httpx / psycopg / urllib3) out without an extra filter. `FIRST_PARTY_LOGGER_NAMES` then
     raises that floor back to DEBUG for our own code only, so a controller's
     or daemon's `_log.debug(...)` still reaches the file sink (which is
     itself level=DEBUG — see `add_file_sink`) the way a native
@@ -182,8 +181,8 @@ def install_stdlib_intercept() -> None:
         uvicorn_logger.setLevel(logging.NOTSET)
 
     # uvicorn.access logs one INFO line per HTTP request — with the gateway's
-    # uvicorn.run(log_config=None) those would flood the file sink and the
-    # event stream (a busy gateway emits thousands/day). Gate to WARNING:
+    # uvicorn.run(log_config=None) those would flood the file sink (a busy
+    # gateway emits thousands/day). Gate to WARNING:
     # only abnormal access records survive. uvicorn.error inherits the root
     # INFO floor — that logger carries startup
     # lines AND the unhandled-ASGI-exception tracebacks this must

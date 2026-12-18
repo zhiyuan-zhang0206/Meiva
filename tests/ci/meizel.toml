@@ -1,3 +1,6 @@
+[uses]
+"test_structure_codegen.py" = ["codegen_sources.py"]
+
 [loads]
 "test_path_scopes.py" = ["tests/path_scoped"]
 

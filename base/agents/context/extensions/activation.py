@@ -4,7 +4,7 @@ from typing import Literal
 
 from loguru import logger
 
-from base.telemetry.delivery.reporting import report_sink_failure
+from base.telemetry import report_sink_failure
 
 PLUGIN_ACTIVATION_EVENT = "plugin_activation"
 

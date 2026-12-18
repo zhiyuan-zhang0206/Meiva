@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import random
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, suppress
@@ -24,7 +23,6 @@ from base.host.env.port_table import FIXED_PORTS
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import chrome_mcp_socket, ensure_mcp_socket_parent, meiva_home
-from base.telemetry import build_pipeline
 from base.telemetry.process_logging import init_gateway_process
 from services.desktop.browser import page_lifecycle, session_restore
 from services.desktop.browser.mcp_upstream import (
@@ -683,7 +681,6 @@ class BrowserMcpArgs:
     chrome_profile: Path | None = None
     socket: Path | None = None
     machine_name: str = ""
-    otlp_endpoint: str | None = None
 
 
 def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
@@ -702,7 +699,6 @@ def parse_args(argv: Sequence[str] | None = None) -> BrowserMcpArgs:
         chrome_profile=ns["chrome_profile"] if isinstance(ns["chrome_profile"], Path) else None,
         socket=ns["socket"] if isinstance(ns["socket"], Path) else None,
         machine_name=ns["machine_name"] if isinstance(ns["machine_name"], str) else "",
-        otlp_endpoint=ns["otlp_endpoint"] if isinstance(ns["otlp_endpoint"], str) else None,
     )
 
 
@@ -722,22 +718,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     image = LoadedCommit.capture()
     env, home = _boot_environment(args.home)
-    launch = resolve_launch(machine_name=args.machine_name, otlp_endpoint=args.otlp_endpoint)
+    launch = resolve_launch(machine_name=args.machine_name)
     wiring = build_entry_wiring(
         env=env, image=image, home=home, launch=launch, cdp_port=args.cdp_port
     )
-    pipeline = build_pipeline(
-        now=wiring.clock.now,
-        otlp_enabled=lambda: True,
-        otlp_endpoint=lambda: wiring.launch.otlp_endpoint,
-        otlp_endpoint_explicit=wiring.launch.otlp_endpoint_explicit,
-        machine=wiring.machine,
-        home=wiring.process_home,
-        rng=random.SystemRandom(),
-    )
     init_gateway_process(
         name=wiring.process_name,
-        producer=lambda: pipeline,
         machine_reader=lambda: _safe_machine_name(wiring.machine),
         image=wiring.image,
         home=wiring.process_home,

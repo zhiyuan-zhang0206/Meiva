@@ -115,7 +115,6 @@ _GLOBAL_PATTERNS: tuple[re.Pattern[str], ...] = (
 _WIRE_UI_PREFIXES = (
     "ui/web/src/",
     "base/api_contracts/",
-    "base/telemetry/events/declarations/",
     "services/agent_runner/agent_host/invocation/",
 )
 _WIRE_UI_PATTERN = re.compile(

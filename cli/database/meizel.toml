@@ -2,7 +2,7 @@ exports = ["host_node.py", "runtime.py", "tests"]
 
 [uses]
 "runtime.py" = ["host_node.py"]
-"tests" = ["__init__.py", "host_node.py", "runtime.py"]
+"tests" = ["host_node.py", "runtime.py"]
 
 [roots]
 "runtime.py" = { kinds = ["clock", "environ", "home", "pid", "platform", "random"], why = "CLI command composition root boots configuration, resolves process environment, pid and home, and builds the invocation's random generator before assembling command inputs; builds the process clock from SYSTEM_TIMERS; builds the host of this process with Host.system()" }

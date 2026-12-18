@@ -23,11 +23,5 @@ EXEC_TEST_SETTINGS: dict[str, object] = {
 }
 
 
-def exec_launch(
-    settings: dict[str, object] | None = None, *, otlp_endpoint: str | None = None
-) -> ExecLaunch:
-    return ExecLaunch(
-        machine="test-node",
-        otlp_endpoint=otlp_endpoint,
-        settings={**EXEC_TEST_SETTINGS, **(settings or {})},
-    )
+def exec_launch(settings: dict[str, object] | None = None) -> ExecLaunch:
+    return ExecLaunch(machine="test-node", settings={**EXEC_TEST_SETTINGS, **(settings or {})})

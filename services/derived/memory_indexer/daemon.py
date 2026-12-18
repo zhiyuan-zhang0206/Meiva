@@ -591,7 +591,7 @@ def _run_to_exit(
 
 def _main_explicit(launch: ExplicitLaunch) -> None:
     """Explicit CLI launch: open the stderr and file log sinks, run until shutdown, then exit."""
-    _ = start_process_logging("memory_indexer", attach_events=lambda: None, home=launch.home)
+    _ = start_process_logging("memory_indexer", home=launch.home)
     code = _run_to_exit(
         launch_run=lambda: run(
             inputs=launch.inputs,

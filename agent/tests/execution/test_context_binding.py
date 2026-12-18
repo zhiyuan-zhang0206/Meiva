@@ -175,23 +175,3 @@ assert len(values) == 24
     payload = read_result(result)
     assert payload.kind == "done", payload.exc_msg
     assert payload.sdk_calls == [{"method": "files.read", "count": 24}]
-
-
-def test_controlled_child_sdk_reload_keeps_its_context_writer(tmp_path: Path) -> None:
-    code = """
-import meiva
-from meiva.sdk_surface.installation import installed
-context_writer = meiva.context.clients.event_pipeline()
-surface = installed()
-assert surface is not None and surface.clients is not None
-assert surface.clients.event_pipeline() is context_writer
-meiva.ensure_sdk_surface_installed()
-reloaded = installed()
-assert reloaded is not None and reloaded.clients is not None
-assert reloaded.clients.event_pipeline() is context_writer
-print("owned writer preserved")
-"""
-    process, result = _start(tmp_path, 515, code)
-    stdout, payload = _finish(process, result)
-    assert payload.kind == "done", payload.exc_msg
-    assert "owned writer preserved" in stdout

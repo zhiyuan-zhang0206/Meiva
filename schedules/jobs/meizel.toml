@@ -1,7 +1,7 @@
-exports = ["entry.py", "telemetry_event.py", "harness"]
+exports = ["entry.py", "harness"]
 
 [uses]
-"harness" = ["entry.py", "telemetry_event.py"]
+"harness" = ["entry.py"]
 
 [roots]
 "entry.py" = { kinds = ["environ", "home", "random"], why = "Schedule process entry reads the environment the host launched it with before assembling its runtime; it resolves the account home and builds the random generator once, for the SDK context it binds" }

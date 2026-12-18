@@ -18,9 +18,6 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import BinaryIO
 
-from opentelemetry.trace import SpanKind, StatusCode, Tracer
-from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
-
 from base.host.net.auth import verify_bearer_digest
 
 RouteHandler = Callable[[bytes], Awaitable[tuple[int, bytes, str]]]
@@ -142,7 +139,6 @@ class _Served:
     auth_digests: frozenset[str] | None
     body_limits: Mapping[tuple[str, str], int]
     body_slots: Mapping[tuple[str, str], asyncio.Semaphore]
-    tracer: Tracer | None
     keep_alive: KeepAlive | None
     gzip_routes: frozenset[tuple[str, str]]
     serving: Callable[[], bool]
@@ -272,31 +268,7 @@ async def _routed_response(
     if request.content_length > limit:
         message = f"body too large: {request.content_length} > {limit}"
         return _json_response(400, {"error": message})
-    if served.tracer is None:
-        return await _dispatch_with_slot(
-            reader, request.content_length, route, served, authorization
-        )
-    carrier = {
-        key.decode("ascii"): value
-        for key in (b"traceparent", b"tracestate")
-        if (value := _header_value(request.header_lines, key)) is not None
-    }
-    with served.tracer.start_as_current_span(
-        f"{request.method} {request.path}",
-        context=TraceContextTextMapPropagator().extract(carrier),
-        kind=SpanKind.SERVER,
-        attributes={"http.request.method": request.method, "http.route": request.path},
-        record_exception=False,
-        set_status_on_exception=False,
-    ) as span:
-        response = await _dispatch_with_slot(
-            reader, request.content_length, route, served, authorization
-        )
-        span.set_attribute("http.response.status_code", response.status)
-        span.set_attribute("http.response.body.size", response.length)
-        if response.status >= 500:
-            span.set_status(StatusCode.ERROR)
-        return response
+    return await _dispatch_with_slot(reader, request.content_length, route, served, authorization)
 
 
 async def _dispatch_with_slot(
@@ -442,7 +414,6 @@ async def start_daemon_http(
     auth_digests: frozenset[str] | None = None,
     body_limits: Mapping[tuple[str, str], int] | None = None,
     body_slots: Mapping[tuple[str, str], asyncio.Semaphore] | None = None,
-    tracer: Tracer | None = None,
     keep_alive: KeepAlive | None = None,
     gzip_routes: frozenset[tuple[str, str]] = frozenset(),
 ) -> asyncio.Server:
@@ -455,7 +426,6 @@ async def start_daemon_http(
         auth_digests=auth_digests,
         body_limits=dict(body_limits or {}),
         body_slots=dict(body_slots or {}),
-        tracer=tracer,
         keep_alive=keep_alive,
         gzip_routes=gzip_routes,
         serving=lambda: server is None or server.is_serving(),

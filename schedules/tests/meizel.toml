@@ -1,4 +1,2 @@
 [uses]
-"test_entry_process_name.py" = ["children"]
 "test_scripts_entry.py" = ["children"]
-"test_telemetry_event.py" = ["children"]

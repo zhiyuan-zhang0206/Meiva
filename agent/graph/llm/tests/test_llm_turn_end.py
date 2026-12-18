@@ -60,7 +60,7 @@ def _config_with_thread() -> RunnableConfig:
 
 
 # meiva:note
-# The model fails; the finally path uses logger.opt(exception=True) so that record["exception"] is not None, allowing downstream _event_sink to inject the traceback.
+# The model fails; the finally path uses logger.opt(exception=True) so that record["exception"] is not None, so the file sink serializes the traceback.
 async def test_turn_end_ok_false_record_carries_exception(
     loguru_records: LogRecords, model_catalog: ModelCatalog
 ) -> None:
@@ -82,7 +82,7 @@ async def test_turn_end_ok_false_record_carries_exception(
     )
     (exception,) = _exception_values(loguru_records, "turn_end")
     assert exception is not None, (
-        "logger.opt(exception=True) must attach an exception object — _event_sink relies on it to inject traceback"
+        "logger.opt(exception=True) must attach an exception object — the file sink serializes it as the traceback"
     )
     assert type(exception) is RuntimeError
     assert "simulated LLM timeout" in str(exception)

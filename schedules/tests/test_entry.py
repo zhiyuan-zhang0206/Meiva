@@ -1,13 +1,12 @@
 # meiva:note
 # The schedule entry against a real git checkout.
 #
-# A fresh entry binds the commit its process loaded; a borrowed entry leaves the runner's event
-# writer and SDK context alone.
+# A fresh entry binds the commit its process loaded; a borrowed entry leaves the runner's SDK
+# context alone.
 
 from __future__ import annotations
 
 import subprocess
-import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -27,8 +26,6 @@ from base.cluster.machine import MachineIdentityReader
 from base.config.tests.configuration import data_plane_environment
 from base.daemon.schedules.inputs import ScheduleInputs
 from base.native_process.loaded_commit import LoadedCommit
-from base.telemetry.tests.capture.event_capture import EmittedEvents
-from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from schedules.jobs.entry import fresh_schedule_entry, schedule_entry
 from schedules.plans.schedule_identity import parse_scheduled_for
 
@@ -49,20 +46,13 @@ def _repo_with_commits(repo: Path, count: int) -> LoadedCommit:
     return LoadedCommit.capture(repo)
 
 
-def _writer_threads() -> int:
-    return sum(thread.name == "event-emitter" for thread in threading.enumerate())
-
-
-def test_quiet_schedule_exit_never_builds_a_writer(tmp_path: Path) -> None:
+def test_a_fresh_entry_binds_its_machine(tmp_path: Path) -> None:
     image = _repo_with_commits(tmp_path, 1)
-    before = _writer_threads()
 
     with fresh_schedule_entry(
         image=image, home=tmp_path / "home", environment=data_plane_environment()
     ) as inputs:
-        assert callable(inputs.producer)
         assert meiva.context.require_machine() is inputs.machine
-        assert _writer_threads() == before
 
 
 def _directory(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
@@ -82,7 +72,6 @@ def _directory(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:
 
 def test_fresh_entry_reaches_the_host_through_its_schedule_socket(tmp_path: Path) -> None:
     image = _repo_with_commits(tmp_path, 1)
-    before = _writer_threads()
     with host_sdk_stub(_directory) as host:
         environment = {
             **data_plane_environment(),
@@ -93,7 +82,6 @@ def test_fresh_entry_reaches_the_host_through_its_schedule_socket(tmp_path: Path
             page = meiva.agents.list_agents(query="schedule-probe", limit=1)
             assert [agent.agent_id for agent in page.agents] == [55]
             assert page.next_cursor is None
-            assert _writer_threads() == before
         assert host.requests == [ReadAgentDirectory(query="schedule-probe", limit=1)]
 
 
@@ -117,10 +105,9 @@ def test_a_declarative_payload_entry_binds_schedule_provenance(tmp_path: Path) -
         assert identity.owns_loop is False
 
 
-def test_schedule_closes_constructed_writer_and_preserves_loop_error(tmp_path: Path) -> None:
+def test_schedule_preserves_loop_error(tmp_path: Path) -> None:
     image = _repo_with_commits(tmp_path, 1)
     primary = RuntimeError("original schedule loop error")
-    pipeline = None
     prior = getattr(meiva, "context", None)
 
     with (
@@ -129,23 +116,17 @@ def test_schedule_closes_constructed_writer_and_preserves_loop_error(tmp_path: P
             image=image, home=tmp_path / "home", environment=data_plane_environment()
         ) as inputs,
     ):
-        pipeline = inputs.producer()
-        assert inputs.producer() is pipeline
         assert meiva.context.require_machine() is inputs.machine
         raise primary
 
     assert caught.value is primary
-    assert pipeline is not None and pipeline.stopped
     assert getattr(meiva, "context", None) is prior
 
 
 def test_runner_inputs_are_borrowed_without_rebuilding_or_closing(
     machine_identity: MachineIdentityReader,
-    emitted_events: EmittedEvents,
 ) -> None:
-    pipeline = emitted_events.producer()
     inputs = ScheduleInputs(
-        emitted_events.producer,
         LoadedCommit(Path("/entry"), None),
         machine=machine_identity,
         home=Path("/entry-home"),
@@ -159,7 +140,6 @@ def test_runner_inputs_are_borrowed_without_rebuilding_or_closing(
         raise primary
 
     assert caught.value is primary
-    assert not pipeline.stopped
 
 
 def test_scheduled_slot_requires_an_aware_iso_datetime() -> None:

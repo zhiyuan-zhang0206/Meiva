@@ -17,7 +17,6 @@ from base.cluster.machine import MachineIdentityReader, MachineRole, MachineRole
 from base.host.permissions_helper.client import HelperFactory
 from base.host.system.hostport import Host
 from base.paths.scratch import ScratchSpace
-from base.telemetry import EventPipeline
 from cli.database.runtime import OsRandom, Terminal, UserSession
 
 ALL_ROLES: frozenset[MachineRole] = frozenset({"gateway", "agent-runner", "observability-station"})
@@ -38,7 +37,6 @@ class ConvergeCtx:
     # (`CommandRuntime.environment`) at a step's first ask.
     environment: Callable[[], Mapping[str, str]]
     machine: MachineIdentityReader
-    producer: Callable[[], EventPipeline]
     # The permissions-helper factory, or None on a platform that has no helper (Linux). None
     # never means "skip the helper": a platform that has one always carries it, and a step that
     # needs it calls `require_helper`.

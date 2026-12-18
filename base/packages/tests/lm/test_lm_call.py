@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import random
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -26,7 +25,6 @@ from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.effort import ReasoningEffort
 from base.log.tests.log_records import LogRecords
-from base.packages.tests.lm.providers.lm_process import run_billing
 from base.packages.tests.model_catalog import inert_keys
 
 
@@ -109,10 +107,6 @@ def test_invoke_text_returns_flattened_text(*, model_catalog: ModelCatalog) -> N
     )
     assert out == "answer"
     assert llm.messages[0].content == [{"type": "text", "text": "q"}]
-
-
-def test_invoke_text_emits_chat_billing_span_from_llm_model_name(tmp_path: Path) -> None:
-    run_billing(tmp_path, "invoke", "message", "none")
 
 
 def test_invoke_text_logs_priced_chat_usage_with_source(

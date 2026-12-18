@@ -6,35 +6,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator
-
 import pytest
 
-from base.clock.tests.fakes import system_clock
 from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import as_machine as as_machine
-from base.paths import meiva_home
 from base.sessions.pty.tests.pty_reaper import pty_reaper as pty_reaper
-from cli.database import OperatorEventPipeline, operator_event_pipeline
 from cli.database.runtime import CommandRuntime
 from cli.database.tests.command_inputs import command_runtime as command_runtime
-
-
-@pytest.fixture
-def operator_pipeline(command_runtime: CommandRuntime) -> Generator[OperatorEventPipeline]:
-    """Borrow one lazy writer for the same command's work and reporter inputs."""
-    producer = operator_event_pipeline(
-        machine=command_runtime.machine,
-        home=meiva_home(),
-        now=system_clock().now,
-        otlp_enabled=command_runtime.otlp_enabled,
-        otlp_endpoint=command_runtime.otlp_endpoint,
-        rng=command_runtime.rng,
-    )
-    try:
-        yield producer
-    finally:
-        producer.close()
 
 
 @pytest.fixture
@@ -42,9 +20,3 @@ def installed_machine_identity(command_runtime: CommandRuntime) -> MachineIdenti
     """Give this case's explicit owner the provenance of an installed unit."""
     command_runtime.machine.set(name="unit-test-machine")
     return command_runtime.machine
-
-
-@pytest.fixture
-def cli_log_sinks() -> list[str]:
-    """In-process dispatch opens no real loguru sinks; the names asked for are recorded."""
-    return []

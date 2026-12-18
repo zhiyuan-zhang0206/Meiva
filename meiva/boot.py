@@ -38,8 +38,6 @@ from base.host.env.config_lite_table import FIELD_DOMAINS
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.log import guard_default_logging
-from base.telemetry.delivery.pipeline import EventPipeline
-from base.telemetry.delivery.state import SDK_PROCESS
 from meiva.mcps import McpClients
 from meiva.mcps.config import MCP_CONNECT_TIMEOUT_SECONDS
 from meiva.sdk_surface import meiva_module, process_context
@@ -70,36 +68,17 @@ def process_sampling_owner(
 
 
 # meiva:note
-# What the clients of one SDK process read, each on its first use: the clock its event pipeline
-# stamps with, the OTLP posture of that pipeline and the MCP request timeout. A process the host
-# launched exports to this machine's collector and waits the module's request timeout
-# (`launched`); nothing is read at construction, so a root builds its clients before anything has
-# to be readable.
+# What the clients of one SDK process read on first use: the MCP request timeout. A process the
+# host launched waits the module's request timeout (`launched`); nothing is read at construction,
+# so a root builds its clients before anything has to be readable.
 # meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
 @dataclass(frozen=True, slots=True)
 class ClientInputs:
-    now: Callable[[], datetime]
-    otlp_enabled: Callable[[], bool]
-    otlp_endpoint: Callable[[], str]
     mcp_connect_timeout_seconds: Callable[[], float]
 
     @classmethod
-    def launched(cls, clock: Clock) -> ClientInputs:
-        from base.telemetry.host_telemetry import DEFAULT_OTEL_ENDPOINT
-
-        return cls.exporting_to(clock, DEFAULT_OTEL_ENDPOINT)
-
-    # meiva:note
-    # A launched process whose launcher named the collector: `None` is the launcher saying export
-    # is off, so the pipeline sends nothing.
-    @classmethod
-    def exporting_to(cls, clock: Clock, otlp_endpoint: str | None) -> ClientInputs:
-        return cls(
-            now=clock.now,
-            otlp_enabled=lambda: otlp_endpoint is not None,
-            otlp_endpoint=lambda: otlp_endpoint or "",
-            mcp_connect_timeout_seconds=lambda: MCP_CONNECT_TIMEOUT_SECONDS,
-        )
+    def launched(cls) -> ClientInputs:
+        return cls(mcp_connect_timeout_seconds=lambda: MCP_CONNECT_TIMEOUT_SECONDS)
 
 
 # meiva:note
@@ -119,29 +98,9 @@ def launched_machine(environment: Mapping[str, str]) -> MachineFacts:
 
 # meiva:note
 # The clients one SDK process owner builds from its inputs. Nothing connects at construction: the
-# event pipeline and the MCP client set build on first use, reading `inputs` then. The root names
-# the owners the clients share: the `machine` identity it also gives its logger and event pipeline,
-# the `home` and the generator. The SDK builds no database or Redis client of its own.
-def process_clients(
-    *,
-    inputs: ClientInputs,
-    machine: MachineIdentityReader,
-    home: Path | None = None,
-    rng: random.SystemRandom | None = None,
-) -> ClientSet:
-    def pipeline() -> EventPipeline:
-        from base.paths.home import resolve_meiva_home
-        from base.telemetry import build_pipeline
-
-        return build_pipeline(
-            machine=machine,
-            home=home if home is not None else resolve_meiva_home(),
-            now=inputs.now,
-            otlp_enabled=inputs.otlp_enabled,
-            otlp_endpoint=inputs.otlp_endpoint,
-            rng=rng if rng is not None else _new_rng(),
-        )
-
+# MCP client set builds on first use, reading `inputs` then, in the `home` the root names (else the
+# process home). The SDK builds no database or Redis client of its own.
+def process_clients(*, inputs: ClientInputs, home: Path | None = None) -> ClientSet:
     # meiva:note
     # The MCP client set reads its request timeout once, when the first MCP call builds it.
     def mcp_clients() -> McpClients:
@@ -154,7 +113,7 @@ def process_clients(
             environ=os.environ,
         )
 
-    return ClientSet(pipeline_factory=pipeline, factories={McpClients: mcp_clients})
+    return ClientSet(factories={McpClients: mcp_clients})
 
 
 def launch_agent_id(env: Mapping[str, str]) -> int | None:
@@ -186,7 +145,7 @@ def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
             actor=None if schedule_id is None else f"schedule:{int(schedule_id)}",
         ),
         harness=Harness.MEIVA,
-        clients=process_clients(inputs=ClientInputs.launched(clock), machine=machine),
+        clients=process_clients(inputs=ClientInputs.launched()),
         machine=machine,
         clock_factory=lambda: clock,
         user_home=Path.home(),
@@ -248,35 +207,15 @@ def deferred_clock_now() -> datetime:
     return launched_clock(os.environ).now()
 
 
-def _env_machine_name() -> str:
-    from base.cluster.machine import MachineNameMissing
-
-    raw = os.environ.get("MEIVA_MACHINE_NAME", "").strip()
-    if not raw:
-        raise MachineNameMissing("MEIVA_MACHINE_NAME is not set in the process environment")
-    return raw
-
-
 # meiva:note
-# The label a process gets when the SDK is what brought it here: `process_name()` documents
-# `sdk` as "a process that used the SDK without running a boot seam". Bound on plugin load, not
-# on `import meiva` — an import that never asks for a namespace has not started working.
-def bind_sdk_identity(home: Path) -> bool:
+# The clock a process that used the SDK without a boot seam stamps its usage rows with, bound on
+# plugin load, not on `import meiva`. `deferred_clock_now` states how to read it without reading
+# it, and the load rebinds the clock it builds from its own configuration once it has one. A
+# process that bound its own clock keeps it. True when this call bound it.
+def bind_sdk_clock() -> bool:
     from base import telemetry
-    from base.native_process.loaded_commit import LoadedCommit
 
-    # meiva:note
-    # The process clock this binding establishes: `deferred_clock_now` states how to read it
-    # without reading it, and the load rebinds the clock it builds from its own configuration once
-    # it has one. An event whose producer passed no `ts` is stamped with that clock rather than
-    # with a second time source read behind the caller's back.
-    return telemetry.bind_identity_if_unbound(
-        process=SDK_PROCESS,
-        home=home,
-        now=deferred_clock_now,
-        deployed_sha=LoadedCommit.capture().sha,
-        machine_reader=_env_machine_name,
-    )
+    return telemetry.bind_process_clock_if_unbound(deferred_clock_now)
 
 
 # meiva:note
@@ -286,9 +225,9 @@ def bind_sdk_identity(home: Path) -> bool:
 # plan that loads a surface resolves the owners it needs (`LoadInputs`) before `load_surface`
 # installs them. Every other step is settled by `settle_installed` from the step and the context
 # alone. `sdk` is what the process root adds to the framework surface (the exec child names the
-# wraps and skill roots of its own built-in features). A `clients` set the caller supplies is the one the installation meters through; none
-# supplied means the installation builds its own cold set and closes it at interpreter exit,
-# so an attachment's shorter-lived clients are never borrowed.
+# wraps and skill roots of its own built-in features). A `clients` set the caller supplies is the
+# one the load's model catalog is built with; none supplied means the load builds its own cold set
+# and closes it at interpreter exit, so an attachment's shorter-lived clients are never borrowed.
 def ensure_sdk_surface_installed(
     *,
     launched: LaunchedFields | None = None,
@@ -308,14 +247,7 @@ def ensure_sdk_surface_installed(
     env = os.environ
     external = context is not None and context.harness is not Harness.MEIVA
     home = paths.meiva_home()
-    # meiva:note
-    # A process that uses the SDK without a boot seam — an operator's ad-hoc script, a one-shot
-    # that calls `meiva.memory` before any logger binds — used to write its audit rows as
-    # `machine='unknown', process='unknown'`, which answers nothing. Loading the
-    # plugin surface is exactly the moment such a process begins acting as an SDK client, and this
-    # is the composition root that already resolves the home. It never renames a process that
-    # bound its own identity, and a later `init_telemetry` replaces the `sdk` label.
-    named_here = bind_sdk_identity(home)
+    clock_bound_here = bind_sdk_clock()
     state = _slot_facts()
     plan = plan_load(
         LoadFacts(
@@ -350,10 +282,10 @@ def ensure_sdk_surface_installed(
     except BaseException as exc:
         _sdk_install.mark_load_failed(exc)
         raise
-    if named_here:
+    if clock_bound_here:
         # meiva:note
         # The clock this load resolved (the bound context's, else the launched clock) replaces the
-        # deferred one the identity bound, so events stamp with the clock the SDK serves.
+        # deferred one bound above, so usage rows stamp with the clock the SDK serves.
         from base import telemetry
 
         telemetry.bind_process_clock(inputs.clock.now)
@@ -393,8 +325,8 @@ def process_disable_entries() -> tuple[str, ...]:
 
 # meiva:note
 # Everything one surface load reads, resolved by its caller. `disabled` are the SDK-disable
-# entries applied before any wrap. `authority` (the agent settings), `machine` and `clients` are
-# the owners the installation retains, `clock` is the root clock it serves timestamped operations
+# entries applied before any wrap. `authority` (the agent settings) and `machine` are the owners
+# the installation retains, `clients` the set its model catalog is built with, `clock` is the root clock it serves timestamped operations
 # with, `home` the MEIVA_HOME and `catalog` the model facts it hands to model consumers. `sampling` is the owner of SDK-call sampling the installation retains and
 # `caller` the external tool profile the process opted into, parsed once by the facade.
 @dataclass(frozen=True, slots=True)
@@ -460,7 +392,7 @@ def _load_inputs(
     else:
         clock = launched_clock(os.environ)
     if clients is None:
-        clients = process_clients(inputs=ClientInputs.launched(clock), machine=machine)
+        clients = process_clients(inputs=ClientInputs.launched())
         atexit.register(clients.close)
     catalog = build_sdk_model_catalog(home, clients, machine)
     sampling = process_sampling_owner(
@@ -505,7 +437,6 @@ def load_surface(inputs: LoadInputs) -> None:
             catalog=inputs.catalog,
             provider_keys=inputs.provider_keys,
             authority=inputs.authority,
-            clients=inputs.clients,
             sampling=inputs.sampling,
             clock=inputs.clock,
             external_caller=inputs.caller,

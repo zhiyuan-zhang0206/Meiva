@@ -43,10 +43,10 @@ def test_companion_argv_hands_on_the_units_launch_flags(tmp_path: Path) -> None:
         home=tmp_path,
         cdp_port=9222,
         socket=tmp_path / "m.sock",
-        launch=["--machine-name", "desk", "--otlp-endpoint", "http://h:4319"],
+        launch=["--machine-name", "desk"],
     )
     parsed = parse_mcp_args(argv[3:])
-    assert (parsed.machine_name, parsed.otlp_endpoint) == ("desk", "http://h:4319")
+    assert parsed.machine_name == "desk"
 
 
 def test_mcp_entry_keeps_its_default_socket_without_the_flag() -> None:

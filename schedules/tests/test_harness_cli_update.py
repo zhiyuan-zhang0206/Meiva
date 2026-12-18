@@ -87,7 +87,6 @@ def test_execute_round_runs_and_emits_telemetry_on_production(
     fake_claude.chmod(0o755)
 
     inputs = ScheduleInputs(
-        emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
         home=home,
@@ -135,7 +134,6 @@ def test_execute_round_raises_on_failure(
     fake_claude.chmod(0o755)
 
     inputs = ScheduleInputs(
-        emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
         home=home,

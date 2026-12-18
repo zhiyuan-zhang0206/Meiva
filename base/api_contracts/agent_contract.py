@@ -25,8 +25,7 @@ Error wire protocol:
 from __future__ import annotations
 
 from collections.abc import Awaitable
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import ClassVar, Literal, Protocol
 
@@ -546,34 +545,6 @@ if (
 
 Category = Literal["audit", "telemetry", "log"]
 Level = Literal["debug", "info", "warning", "error", "critical"]
-
-
-# meiva:note
-# One event in the unified stream — OTel LogRecord semantics (events = logs
-# with names), the shape the event stream carries.
-@dataclass(frozen=True)
-class Event:
-    ts: datetime
-    trace_id: str | None
-    span_id: str | None
-    agent_id: int | None
-    machine: str
-    cluster: str
-    process: str
-    category: Category
-    event_name: str
-    level: Level
-    source: str
-    target_agent_id: int | None
-    attributes: dict[str, object] = field(default_factory=dict[str, object])
-    deployed_sha: str = ""
-
-
-# meiva:note
-# What a producer of events must offer the emitter: take one event. The pipeline satisfies it; a
-# module that cannot import the pipeline (the exec child's cold path) types a producer with it.
-class EventSink(Protocol):
-    def enqueue(self, event: Event) -> object: ...
 
 
 # meiva:note

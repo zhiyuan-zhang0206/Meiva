@@ -412,7 +412,7 @@ def test_wrap_captures_the_base_callable_below_a_metering_recorder(
 
     _root, ns, fn = probe
     sampling = fixed_sampling_owner()
-    ns.fn = metering.make_recorder(fn, "probe.fn", sampling, None)
+    ns.fn = metering.make_recorder(fn, "probe.fn", sampling)
 
     added = apply(_passthrough)
 

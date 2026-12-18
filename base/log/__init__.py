@@ -3,7 +3,7 @@
 Importing this module preserves caller logging without constructing process
 resources or importing telemetry. Executable roots use
 ``base.log.process`` for process-level sink startup and
-``base.telemetry.process_logging`` for the typed event-pipeline binding.
+``base.telemetry.process_logging`` for a long-running service's entry.
 """
 
 from loguru import logger as logger

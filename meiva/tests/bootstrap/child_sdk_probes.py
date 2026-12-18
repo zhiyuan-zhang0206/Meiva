@@ -7,8 +7,6 @@ order of the environment edits against the first `import meiva` is part of what 
 import os
 import sys
 
-from base.clock.tests.fakes import system_clock
-
 
 def config_lite() -> None:
     import base.config as c
@@ -30,67 +28,18 @@ def no_context_for_bare_script() -> None:
     print(hasattr(meiva, "context"))
 
 
-def telemetry_overflow() -> None:
-    import threading
-    from datetime import UTC, datetime
-
-    import meiva  # noqa: F401  # pyright: ignore[reportUnusedImport]
-    from base import telemetry
-
-    entered = threading.Event()
-    release = threading.Event()
-
-    def write(events: object) -> None:
-        entered.set()
-        assert release.wait(5)
-
-    pipe = telemetry.EventPipeline(
-        now=system_clock().now, writer=write, batch_size=1, queue_maxsize=1
-    )  # pyright: ignore[reportArgumentType]
-    event = telemetry.Event(
-        ts=datetime.now(UTC),
-        trace_id=None,
-        span_id=None,
-        agent_id=None,
-        machine="test",
-        cluster="test",
-        process="standalone",
-        category="telemetry",
-        event_name="sdk_call",
-        level="info",
-        source="system",
-        target_agent_id=None,
-    )
-    try:
-        pipe.enqueue(event)
-        assert entered.wait(5)
-        pipe.enqueue(event)
-        pipe.enqueue(event)
-    finally:
-        release.set()
-        assert pipe.stop(timeout=5).status is telemetry.DrainStatus.COMPLETED
-
-
 def plain_import_sdk_events(target: str) -> None:
     import json
-    from dataclasses import replace
 
     import meiva
-    from base.agents.context.clients import ClientSet
     from base.telemetry.tests.capture.event_capture import capturing_events
-    from meiva.sdk_surface import process_context
 
     with capturing_events() as events:
-        context = meiva.context
-        process_context.bind_context(
-            replace(context, clients=ClientSet(pipeline_factory=events.producer))
-        )
         assert meiva.files.read(target) == "hello"
         rows = [
-            {"agent_id": event.agent_id, "machine": event.machine, "attributes": event.attributes}
+            {"agent_id": event.agent_id, "attributes": event.attributes}
             for event in events.named("sdk_call")
         ]
-        assert rows[0]["machine"] == context.require_machine().name()
     print(json.dumps(rows))
 
 
@@ -282,7 +231,6 @@ def bare_import_meiva_refresh_outage() -> None:
 SCENARIOS = {
     "config_lite": config_lite,
     "no_context_for_bare_script": no_context_for_bare_script,
-    "telemetry_overflow": telemetry_overflow,
     "plain_import_sdk_events": plain_import_sdk_events,
     "non_agent_import_unbound_context": non_agent_import_unbound_context,
     "launched_identity": launched_identity,

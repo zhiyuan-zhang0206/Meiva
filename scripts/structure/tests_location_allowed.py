@@ -199,10 +199,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "real-process proof of scoped SSE work steps across agent_host, operator relay, and browser_http",
     ),
-    "tests/integration/test_impersonation_audit_root_inventory.py": (
-        "contract",
-        "scans every production module for audit-construction roots against a classified inventory",
-    ),
     "tests/scripts/structure/test_placement_contract.py": (
         "contract",
         "scans the tests of every tool under scripts/ for the home of their sample trees",

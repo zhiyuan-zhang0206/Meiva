@@ -1,8 +1,7 @@
 """Concrete process logging startup: the process-level sinks and their idempotency guard.
 
-The event-pipeline half (loguru record -> unified event, sampling, the gateway/CLI entry
-points) lives in `base.telemetry.process_logging`, which composes this module's
-`start_process_logging`; `base.log` never imports telemetry.
+The service and CLI entry points live in `base.telemetry.process_logging`, which composes this
+module's `start_process_logging`; `base.log` never imports telemetry.
 """
 
 from __future__ import annotations
@@ -132,17 +131,13 @@ def _add_stderr_sink_before_settings() -> int:
 
 # meiva:note
 # Open a long-running process's sinks once: stderr (human) + file (``<name>.log``)
-# + the event sink ``attach_events`` registers + the stdlib intercept.
-#
-# The caller (telemetry owns the event pipeline) supplies ``attach_events`` so this
-# module never imports it; ``announce`` runs after the sinks are live (a boot log line).
+# + the stdlib intercept. ``announce`` runs after the sinks are live (a boot log line).
 # ``home`` is the home whose ``logs/`` directory holds the file: the entry that resolved it passes
 # it. Agent id is the ``-`` sentinel (no agent). Idempotent — a repeat in the same process
 # silent-skips (see ``init_done``).
 def start_process_logging(
     name: str,
     *,
-    attach_events: Callable[[], int | None],
     announce: Callable[[], None] | None = None,
     home: Path,
 ) -> Callable[[], None] | None:
@@ -172,9 +167,6 @@ def start_process_logging(
         from base.paths import logs_dir
 
         sinks.append(add_file_sink(logs_dir(home=home) / f"{name}.log"))
-        event_sink = attach_events()
-        if event_sink is not None:
-            sinks.append(event_sink)
         install_stdlib_intercept()
         flush_startup_records()
         if announce is not None:

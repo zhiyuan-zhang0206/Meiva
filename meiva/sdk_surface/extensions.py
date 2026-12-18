@@ -39,7 +39,7 @@ class LoadExtensionsOptions(InstallOptions, total=False):
 # ``provider_keys`` and ``authority``; a load supplies none of them for an inventory-only use, and
 # accessing those SDK capabilities then still requires a bound owner. The root names the
 # ``sampling`` owner the installation retains and closes. A load that replaces an installation
-# carries that installation's owner, clients and clock over unless the caller names its own; a first
+# carries that installation's owner and clock over unless the caller names its own; a first
 # load has nothing to carry, so it refuses to run without an owner. ``external_caller`` is the
 # opt-in external tool profile its root read from the process once; none means the process
 # declared no external caller. ``resolve_properties`` is False for a process that must not
@@ -51,7 +51,6 @@ def load_extensions(
     carried = carry_over(
         prior,
         sampling=options.get("sampling"),
-        clients=options.get("clients"),
         clock=options.get("clock"),
     )
     sdk_install.uninstall(retaining_sampling=carried.sampling)
@@ -61,7 +60,6 @@ def load_extensions(
         catalog=options.get("catalog"),
         provider_keys=options.get("provider_keys"),
         authority=options.get("authority"),
-        clients=carried.clients,
         sampling=carried.sampling,
         clock=carried.clock,
         external_caller=options.get("external_caller"),

@@ -18,11 +18,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
+from base import telemetry
 from base.daemon.schedules.inputs import ScheduleInputs
+
 from base.host.env.harness.convergence import CommandResult
 from base.host.env.harness_binaries import locate_harness_binary, with_harness_path
 from base.lm.harness.claude import OAUTH_TOKEN_ENV, SECRET_ENV_NAMES
-from schedules.jobs.telemetry_event import emit_system_event
+from base.telemetry.process_logging import init_gateway_process
 from schedules.plans.harness.claude_keepalive import (
     KEEPALIVE_PROMPT,
     KEEPALIVE_TIMEOUT_S,
@@ -152,12 +154,10 @@ def execute_round(
     attributes = dict(decision.telemetry_payload)
     attributes.setdefault("login_expiry_timestamp_seconds", 0.0)
     attributes["slot_timestamp_seconds"] = slot.timestamp()
-    emit_system_event(
-        _EVENT_NAME,
-        attributes,
-        process=PROCESS_NAME,
-        producer=inputs.producer,
+    init_gateway_process(
+        name=PROCESS_NAME,
         machine_reader=inputs.machine.name,
         image=inputs.image,
         home=inputs.home,
     )
+    telemetry.emit("telemetry", _EVENT_NAME, attributes=attributes)

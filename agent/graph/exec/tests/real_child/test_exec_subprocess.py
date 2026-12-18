@@ -29,12 +29,10 @@ from agent.graph.exec.node import (
 )
 from agent.graph.exec.tests.process_inputs import real_parent
 from base.clock import Clock, ClockConfig, Timers
-from base.host.env.dotenv_file import upsert_env
 from base.host.proc import kill_process_tree
 from base.log.tests.log_records import LogRecords
 from base.native_process.exec_domain import ExecProcessDomain
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
-from base.paths import logs_dir, resolve_meiva_home
 from meiva.tests.fixtures.pin_agent import exec_context
 
 AGENT_ID = 424242
@@ -169,39 +167,6 @@ async def test_a_run_prunes_the_stale_results_of_its_own_agent(tmp_path: Path) -
 
     assert not stale.exists()
     assert kept_request.exists()
-
-
-async def test_exec_child_disables_otlp_after_cluster_env_authority(tmp_path: Path) -> None:
-    env_path = Path(os.environ["MEIVA_HOME"]) / ".env"
-    original_env = env_path.read_text() if env_path.exists() else None
-    log_path = logs_dir(home=resolve_meiva_home()) / f"agent-{AGENT_ID}.log"
-    log_offset = log_path.stat().st_size if log_path.exists() else 0
-    upsert_env(env_path, {"MEIVA_TELEMETRY_OTLP_ENABLED": "true"})
-    try:
-        result = await run_exec_child(
-            tmp_path,
-            (
-                "import meiva\n"
-                "from base.telemetry.otlp import telemetry_otlp\n"
-                "probes = []\n"
-                "def endpoint_probe(endpoint):\n"
-                "    probes.append(endpoint)\n"
-                "    return False\n"
-                "telemetry_otlp.endpoint_reachable = endpoint_probe\n"
-                "meiva.context.clients.event_pipeline().warmup_exports()\n"
-                'print("OTLP_ENABLED_IN_CHILD:", bool(probes))\n'
-            ),
-        )
-    finally:
-        if original_env is None:
-            env_path.unlink(missing_ok=True)
-        else:
-            env_path.write_text(original_env)
-
-    assert isinstance(result, ExecDone)
-    assert result.output == "OTLP_ENABLED_IN_CHILD: False\n"
-    child_log = log_path.read_bytes()[log_offset:] if log_path.exists() else b""
-    assert b"OTLP backend init failed" not in child_log
 
 
 async def test_subprocess_bootstrap_ignores_agent_package_in_process_cwd(tmp_path: Path) -> None:

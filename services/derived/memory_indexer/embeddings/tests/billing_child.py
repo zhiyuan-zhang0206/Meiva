@@ -1,6 +1,6 @@
 # meiva:note
 # This process owns the real SDK and a local Gemini HTTP endpoint. The provider's production
-# transport, response parsing and retry policy produce the observed billing spans.
+# transport, response parsing and retry policy produce the observed usage records.
 from __future__ import annotations
 
 import asyncio
@@ -14,14 +14,12 @@ from pathlib import Path
 from typing import Any, cast
 
 import loguru
-from opentelemetry.sdk.trace import ReadableSpan
 
 from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.pricing import PriceBook, quote
 from base.lm.providers.registry import build_model_catalog
 from base.log import logger
 from base.paths import meiva_home
-from base.telemetry.tests.capture.armed_tracing import armed_billing
 from services.derived.memory_indexer.embeddings.base import EmbeddingAPIError
 from services.derived.memory_indexer.embeddings.gemini import (
     DIM,
@@ -96,21 +94,6 @@ def verify_receipts(receipts: list[dict[str, Any]], name: str) -> None:
         assert request["model"] == f"models/{MODEL_ID}"
 
 
-def verify_billing_span(span: ReadableSpan, name: str, prices: PriceBook) -> None:
-    attributes = span.attributes
-    assert attributes is not None and span.end_time is not None
-    tok_in = 0 if name in ("missing", "retry") else 123
-    priced = quote(MODEL_ID, tok_in, 0, 0, prices=prices)
-    cost = 0.0 if priced is None else priced.cost_usd
-    assert attributes["meiva.billing.vendor"] == "google"
-    assert attributes["meiva.billing.model"] == MODEL_ID
-    assert attributes["meiva.billing.tokens_in"] == tok_in
-    assert attributes["meiva.billing.tokens_out"] == 0
-    assert attributes["meiva.billing.usage_kind"] == "embedding"
-    assert attributes["meiva.billing.cost"] == round(cost, 6)
-    assert (attributes.get("meiva.billing.unpriced") is True) == (name == "unpriced")
-
-
 def verify_usage_event(messages: list[loguru.Message], name: str, prices: PriceBook) -> None:
     tok_in = 0 if name in ("missing", "retry") else 123
     priced = quote(MODEL_ID, tok_in, 0, 0, prices=prices)
@@ -128,7 +111,6 @@ def scenario(name: str, directory: Path) -> None:
         catalog = replace(catalog, prices=PriceBook({}, {}))
     statuses = (503, 503, 200) if name == "retry" else ((503,) if name == "failed" else (200,))
     with (
-        armed_billing() as tracer,
         EmbeddingWire(directory, statuses, with_usage=name not in ("missing", "retry")) as server,
         ThreadPoolExecutor(1) as pool,
     ):
@@ -151,10 +133,7 @@ def scenario(name: str, directory: Path) -> None:
             serving.result(timeout=5)
         verify_receipts(server.receipts(), name)
         if name in ("empty", "failed"):
-            assert tracer.spans == []
             return
-        [span] = tracer.spans
-        verify_billing_span(span, name, catalog.prices)
         verify_usage_event(messages, name, catalog.prices)
 
 

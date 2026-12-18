@@ -30,8 +30,4 @@ def test_a_handler_the_namespace_does_not_fit_raises(argv: list[str], unit_home:
     args.func = _fake
 
     with pytest.raises(OptionsError, match="_Unbound: absent is missing"):
-        _main.dispatch_parsed(
-            args,
-            declared=unit_home,
-            producer_factory=_main.operator_producer,
-        )
+        _main.dispatch_parsed(args, declared=unit_home)

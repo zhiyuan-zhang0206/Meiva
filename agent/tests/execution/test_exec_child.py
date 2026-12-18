@@ -406,11 +406,8 @@ def test_child_lifecycle_envelope(tmp_path: Path) -> None:
 
 def test_child_boot_timing_emits_ready_duration(loguru_records: LogRecords) -> None:
     from agent.execution import child as exec_child
-    from base.agents.context.clients import ClientSet
 
-    exec_child.emit_child_boot_timing(
-        exec_child.import_runtime(100.0), clients=ClientSet(), now=100.25
-    )
+    exec_child.emit_child_boot_timing(exec_child.import_runtime(100.0), now=100.25)
 
     [record] = loguru_records.extras(event="exec_child_boot")
     duration = record["duration_ms"]

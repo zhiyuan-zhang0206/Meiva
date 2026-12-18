@@ -24,8 +24,6 @@ from base.cluster.authority.peer_contract.trust import (
 from base.daemon.health import RouteHandler
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.host.net.peer_exchange import PeerHTTPStatusError
-from base.telemetry.host_telemetry import record_peer_rpc, record_roster_fanout
 from services.agent_runner.agent_host.invocation.agent_message_http import AgentMessagePeerExchange
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
@@ -167,27 +165,7 @@ class OperatorRelay:
     async def _remote(
         self, route: AgentRoute, action: OperatorAction, values: dict[str, JsonValue]
     ) -> OperatorReply:
-        started = self.now()
-        rpc_status: int | str = "error"
-        try:
-            answer = await self._remote_exchange(route, action, values)
-            rpc_status = answer.status
-            return answer
-        except PeerHTTPStatusError as error:
-            rpc_status = error.status
-            raise
-        except Exception as error:
-            rpc_status = type(error).__name__
-            raise
-        finally:
-            latency_ms = max(0.0, (self.now() - started).total_seconds() * 1000.0)
-            record_peer_rpc(
-                self.writes.node.local_node,
-                target_node=route.audience,
-                route=f"{OPERATOR_PEER_PATH}:{action}",
-                status=rpc_status,
-                latency_ms=latency_ms,
-            )
+        return await self._remote_exchange(route, action, values)
 
     async def _post(self, node: str, path: str, body: bytes) -> bytes:
         if self.exchange is None:
@@ -294,7 +272,6 @@ class OperatorRelay:
             focus = _roster_focus(raw)
         except ValueError:
             return 400, b'{"error":"operator live roster takes only a focus"}', _JSON_CONTENT
-        started = self.now()
         try:
             trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
             routes = self._listed(await self._local_routes(), focus)
@@ -312,21 +289,7 @@ class OperatorRelay:
                 peer_nodes=self.peer_nodes,
             )
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
-            record_roster_fanout(
-                self.writes.node.local_node,
-                duration_ms=max(0.0, (self.now() - started).total_seconds() * 1000.0),
-                agent_count=0,
-                incomplete_nodes=(),
-                outcome="error",
-            )
             return _UNAVAILABLE
-        record_roster_fanout(
-            self.writes.node.local_node,
-            duration_ms=max(0.0, (self.now() - started).total_seconds() * 1000.0),
-            agent_count=len(current),
-            incomplete_nodes=sorted(incomplete),
-            outcome="ok",
-        )
         external, external_children = await self._external_roster()
         payload: dict[str, object] = {
             "agents": visible_roster(

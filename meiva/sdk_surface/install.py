@@ -161,7 +161,6 @@ def install(
         )
     from . import metering, sdk_disable
 
-    clients = options.get("clients")
     prior = slot()
     setattr(meiva_module(), SLOT, LOADING)
     build = Build()
@@ -183,7 +182,6 @@ def install(
             build.undo.append(ProviderAdded(provider))
         metered = metering.install(
             sampling,
-            clients=clients,
             surface=metering.read_surface(meiva_module(), resolve_properties=resolve_properties),
         )
         build.undo.append(MeteringAdded(metered))
@@ -205,7 +203,6 @@ def install(
         provider_keys=options.get("provider_keys"),
         authority=options.get("authority"),
         clock=options.get("clock"),
-        clients=clients,
         external_caller=options.get("external_caller"),
     )
     setattr(meiva_module(), SLOT, installation)

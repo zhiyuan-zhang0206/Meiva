@@ -30,11 +30,11 @@ from meiva.tests.fixtures.probe_namespace import add_probe_namespace
 
 
 @pytest.fixture(autouse=True)
-def _surface(emitted_events: EmittedEvents) -> Iterator[None]:
+def _surface() -> Iterator[None]:
     """Start from no installation and bare callables, and leave no installation behind."""
     assert installed() is None
     prior = meiva.context
-    clients = ClientSet(pipeline_factory=emitted_events.producer)
+    clients = ClientSet()
     process_context.bind_context(replace(prior, clients=clients))
     try:
         yield
@@ -245,10 +245,8 @@ def test_load_extensions_installs_metering() -> None:
     agent's SDK calls get metered."""
     from meiva.sdk_surface import extensions
 
-    expected_clients = ClientSet()
-    extensions.load_extensions(clients=expected_clients, sampling=fixed_sampling_owner())
+    extensions.load_extensions(sampling=fixed_sampling_owner())
 
     installation = installed()
     assert installation is not None
-    assert installation.clients is expected_clients
     assert installation.metered, "the recorder was installed over the surface"

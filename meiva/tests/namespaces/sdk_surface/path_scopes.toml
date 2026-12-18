@@ -3,6 +3,3 @@
 "meiva.tests.fixtures.meiva_tests" = [
     ".",
 ]
-"meiva.tests.fixtures.sdk" = [
-    "test_agent_attribution.py",
-]

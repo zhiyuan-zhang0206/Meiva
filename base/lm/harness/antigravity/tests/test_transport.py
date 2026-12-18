@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-import loguru
 import pytest
 
 from base.clock import SYSTEM_TIMERS
@@ -32,10 +31,8 @@ from base.lm.harness.events import (
 )
 from base.lm.harness.process import PsutilChildProbe
 from base.lm.harness.session.acp.transport import MAX_FRAME_BYTES
-from base.log import add_sink, logger
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
-from base.telemetry.process_logging import message_to_params
 
 FAKE_CLI = Path(__file__).with_name("fake_agy.py")
 
@@ -86,23 +83,12 @@ async def test_startup_logs_each_stage(
         generation_id=uuid4().hex,
         clock=StartupClock(),
     )
-    event_agents: list[int | None] = []
-
-    def capture(message: loguru.Message) -> None:
-        event_agents.append(message_to_params(message)[1])
-
-    def is_startup(record: loguru.Record) -> bool:
-        return record["extra"].get("event") == "agy_acp_startup"
-
-    sink = add_sink(capture, filter=is_startup, catch=False)
     try:
         await transport.start(agent_id=agent_id)
         assert await transport.open_session(resume=resume) == "conv-acp"
     finally:
-        logger.remove(sink)
         await transport.close()
 
-    assert event_agents == [agent_id]
     assert loguru_records.extras(event="agy_acp_startup", level="INFO") == [
         {
             "event": "agy_acp_startup",

@@ -777,8 +777,6 @@ def test_okf_test_data_and_operational_markdown_are_not_documentation(tmp_path: 
 def test_the_registry_tests_of_the_real_repository_are_pinned() -> None:
     pinned = test_selector.tree_scan_tests(Path(__file__).resolve().parents[2])
     assert {
-        "base/telemetry/events/tests/test_emit_sites_declared.py",
         "tests/components/cli/test_main_dispatch_contract.py",
         "tests/components/base/test_crash_row_writers.py",
-        "tests/integration/test_impersonation_audit_root_inventory.py",
     } <= pinned

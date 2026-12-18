@@ -1,16 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-import http.server
 import sys
 from pathlib import Path
-from threading import Event, Thread
 
 import pytest
-from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
-from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags, use_span
 
-from base import telemetry
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.codex import CodexConfig
@@ -28,8 +23,6 @@ from base.lm.harness.events import (
 )
 from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
-from base.telemetry.otlp.telemetry_otlp import OtlpBackend
-from base.telemetry.process_logging import add_event_sink, release_event_sink
 
 SERVER = Path(__file__).with_name("fake_stdio_server.py")
 
@@ -121,89 +114,30 @@ async def test_close_reaps_app_server_while_descendant_keeps_stderr_open(tmp_pat
         await server.close()
 
 
-async def test_codex_stderr_credentials_are_removed_from_otlp_payload(tmp_path: Path) -> None:
-    captured: list[str] = []
-    received = Event()
-
-    class Receiver(http.server.BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            raw = self.rfile.read(int(self.headers["Content-Length"]))
-            if self.path == "/v1/logs" and len(raw) > 16:
-                batch = ExportLogsServiceRequest.FromString(raw)
-                captured.extend(
-                    record.body.string_value
-                    for resource in batch.resource_logs
-                    for scope in resource.scope_logs
-                    for record in scope.log_records
-                )
-                received.set()
-            self.send_response(200)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-
-        def log_message(self, format: str, *args: object) -> None:
-            pass
-
+async def test_codex_stderr_credentials_are_removed_from_the_log(
+    tmp_path: Path, loguru_records: LogRecords
+) -> None:
     canary = "synthetic-stderr-fixture"
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as receiver:
-        thread = Thread(target=receiver.serve_forever, daemon=True)
-        thread.start()
-        now = system_clock().now
-        backend = OtlpBackend(
-            endpoint=lambda: f"http://127.0.0.1:{receiver.server_port}",
-            enabled=lambda: True,
-            export_allowed=lambda: True,
-            home=tmp_path,
-            instance_id="stderr-probe",
-            now=now,
-        )
-        pipeline = telemetry.EventPipeline(writer=backend.export_batch, now=now)
-        add_event_sink(
-            home=tmp_path,
-            process="stderr-probe",
-            producer=lambda: pipeline,
-            machine_reader=lambda: "probe-machine",
-        )
-        server = StdioAppServer(
-            [sys.executable, str(SERVER)],
-            cwd=tmp_path,
-            environ={"OPENAI_API_KEY": canary},
-            agent_id=123,
-        )
-        try:
-            await server.start()
-            assert await server.request("stderr_secret", {}) == {}
-            assert await asyncio.to_thread(received.wait, 5)
-            assert len(captured) == 1
-            assert canary not in captured[0]
-            assert "OPENAI_API_KEY=*** diagnostic_value=***" in captured[0]
-            assert '"agent_id":123' in captured[0]
-        finally:
-            await server.close()
-            release_event_sink()
-            pipeline.stop()
-            backend.shutdown()
-            receiver.shutdown()
-            thread.join()
-
-
-async def test_each_rpc_uses_its_callers_current_trace(tmp_path: Path) -> None:
     server = StdioAppServer(
-        [sys.executable, str(SERVER)], cwd=tmp_path, environ={}, trace_requests=True
+        [sys.executable, str(SERVER)],
+        cwd=tmp_path,
+        environ={"OPENAI_API_KEY": canary},
+        agent_id=123,
     )
-    await server.start()
     try:
-        for parent in (1, 2):
-            span = NonRecordingSpan(
-                SpanContext(parent, parent, False, trace_flags=TraceFlags(TraceFlags.SAMPLED))
-            )
-            with use_span(span):
-                assert await server.request("trace", {}) == {
-                    "trace": {"traceparent": f"00-{parent:032x}-{parent:016x}-01"}
-                }
-        assert await server.request("trace", {}) == {"trace": None}
+        await server.start()
+        assert await server.request("stderr_secret", {}) == {}
+        for _ in range(100):
+            if any("codex stderr:" in line for line in loguru_records.messages()):
+                break
+            await asyncio.sleep(0.05)
     finally:
         await server.close()
+    lines = [line for line in loguru_records.messages() if "codex stderr:" in line]
+    assert len(lines) == 1
+    assert canary not in lines[0]
+    assert "OPENAI_API_KEY=*** diagnostic_value=***" in lines[0]
+    assert loguru_records.extras(message=lines[0])[0]["agent_id"] == 123
 
 
 async def test_notification_reaches_the_handler(tmp_path: Path) -> None:

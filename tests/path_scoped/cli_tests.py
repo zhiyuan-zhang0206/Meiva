@@ -11,13 +11,7 @@ from base.cluster.machine.tests.identity import as_machine as as_machine
 from base.sessions.pty.tests.pty_reaper import pty_reaper as pty_reaper
 from cli.commands.tests.health_port_guard import guard_health_port_gate as guard_health_port_gate
 from cli.database.tests.cli_tests import (
-    cli_log_sinks as cli_log_sinks,
-)
-from cli.database.tests.cli_tests import (
     installed_machine_identity as installed_machine_identity,
-)
-from cli.database.tests.cli_tests import (
-    operator_pipeline as operator_pipeline,
 )
 from cli.database.tests.command_inputs import command_runtime as command_runtime
 

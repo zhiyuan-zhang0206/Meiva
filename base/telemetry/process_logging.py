@@ -1,56 +1,27 @@
-"""Process logging composition: the loguru adapter into the unified event pipeline.
+"""The process-logging entry point of a long-running service.
 
-`base.log.process.start_process_logging` owns the process-level sinks and their
-idempotency guard (stderr, file, stdlib intercept); this module supplies the
-event-pipeline half — the loguru record derivation, the event filter and sink
-registration — and the two entry points that compose them (`init_gateway_process`,
-`init_cli_process`). `base.log` stays below `base.telemetry`: it never imports this.
+`base.log.process.start_process_logging` owns the process-level sinks and their idempotency guard
+(stderr, the `<name>.log` file, the stdlib intercept); this module names the service's file and writes
+its `service_started` line.
 """
 
 from __future__ import annotations
 
 import os
-import traceback as _traceback
-from collections.abc import Callable, Mapping
-from datetime import datetime
-from functools import partial
+from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
-
-import loguru
+from typing import Protocol
 
 from base.log import logger
 from base.log.process import start_process_logging
-from base.log.sinks import add_sink
-from base.telemetry.delivery.pipeline import EventPipeline
-from base.telemetry.emitter import category_for_kind, emit, init_telemetry
 
-__all__ = [
-    "LoadedImage",
-    "add_event_sink",
-    "event_sink",
-    "init_cli_process",
-    "init_gateway_process",
-    "release_event_sink",
-]
-
-# The one host-stall companion whose EVENT level is rewritten: psycopg logs
-# its own `query cancellation failed: ...` WARNING when a `_try_cancel`
-# outlives its timeout — the query cancel rides the same unresponsive
-# connection the stall wedged, so it lands beside the interrupt watcher's
-# abandon report (2026-10-03 triage #13: ~16 such pairs in 24h, not a bug).
-# The emitted event drops to info; every file sink keeps psycopg's true
-# WARNING for forensics. Matched by message prefix: by derivation time the
-# record names neither the library nor a category, and the prefix is the one
-# stable handle.
-_COMPANION_MSG_PREFIXES = ("query cancellation failed",)
+__all__ = ["LoadedImage", "init_gateway_process"]
 
 
 class LoadedImage(Protocol):
-    """What a gateway-style process boot stamps on its events: the loaded source commit.
+    """What a service boot stamps on its start line: the loaded source commit.
 
-    `base.native_process.loaded_commit.LoadedCommit` is the production capture;
-    `log` is below `native_process` and reads only the `sha`.
+    `base.native_process.loaded_commit.LoadedCommit` is the production capture; only `sha` is read.
     """
 
     @property
@@ -58,291 +29,21 @@ class LoadedImage(Protocol):
 
 
 # meiva:note
-# The slice of loguru's private `Core` that tells which sink ids are still registered. loguru
-# publishes no public listing of live handlers, and its stubs declare no `_core`, so
-# `add_event_sink` reads the attribute and checks it against this shape before using it.
-@runtime_checkable
-class _LoguruCore(Protocol):
-    @property
-    def handlers(self) -> Mapping[int, object]: ...
-
-
-def message_to_params(
-    message: loguru.Message,
-) -> tuple[datetime, int | None, str, str, dict[str, object], str]:
-    """Extract `(ts, agent_id, level, event, payload, source)` from one loguru record.
-
-    Pure — no IO, no pool access — so the sync `_event_sink` and the
-    unified emitter derive their rows from one implementation and cannot
-    drift apart.
-
-    `event` field source:
-      1. record.extra["event"] (callers pass event= explicitly);
-         empty string raises (caller bug, must not silently fall
-         through)
-      2. "log" (bare `logger.info("foo")` without event=; the
-         jsonb payload's msg field preserves the original text so
-         debug grep still works)
-
-    `agent_id` comes from record.extra["agent_id"] — init_* must
-    bind this key via `logger.configure(extra={...})` (default `"-"`
-    sentinel = no agent, stored NULL). Logger calls pass
-    `agent_id=N` to override the default. Missing key fast-raises
-    KeyError (means init_* did not run, framework bug). Shared services
-    default to no agent; a disposable exec process binds its own identity.
-
-    `source` comes from record.extra["source"] (default "system") —
-    the unified event stream's `source` field; callers that represent
-    an external origin (user / self / agent:N) pass it explicitly.
-    A record with ``transport_source`` instead keeps its ``source`` extra in
-    the payload and uses ``transport_source`` for the field.
-
-    `payload` (dict, serialized to jsonb by the emitter) = record.extra
-    minus dedicated columns, plus `msg` (`record.message` formatted
-    text) so a single jsonb line shows the full picture during debug."""
-    record = message.record
-    extra: dict[str, object] = dict(record["extra"])
-    agent_id_raw = extra.pop("agent_id")  # required — init_* bound it; KeyError fast
-    event_explicit = extra.pop("event", None)
-    if event_explicit == "":
-        raise ValueError(f"empty event= passed to logger: {record['message']!r}")
-    if event_explicit is None:
-        event = "log"
-    elif isinstance(event_explicit, str):
-        event = event_explicit
-    else:
-        raise TypeError(f"event= passed to logger must be a string, got {event_explicit!r}")
-    transport_source = extra.pop("transport_source", None)
-    source = transport_source if transport_source is not None else extra.pop("source", "system")
-    if not isinstance(source, str):
-        raise TypeError(f"source= passed to logger must be a string, got {source!r}")
-    # "-" sentinel = no agent (gateway / unbound logger), maps to
-    # NULL. Other values must be real agent_ids (accepts str | int;
-    # int() direct cast).
-    if agent_id_raw == "-":
-        agent_id = None
-    elif isinstance(agent_id_raw, str | int):
-        agent_id = int(agent_id_raw)
-    else:
-        raise TypeError(f"agent_id bound on the logger must be str | int, got {agent_id_raw!r}")
-    extra["msg"] = record["message"]
-    # When the caller uses `logger.opt(exception=True).warning(...)`
-    # or `logger.exception(...)`, record["exception"] is non-empty;
-    # auto-concatenate the traceback into payload so the events
-    # table's jsonb also carries the stack.
-    #
-    # loguru sets record["exception"] to a 3-field-all-None
-    # RecordException namedtuple — not Python `None` — when
-    # `logger.opt(exception=True)` is called **without an active
-    # exception**, meaning sys.exc_info would return three Nones.
-    # Formatting that directly yields a garbage string of the form
-    # NoneType: None\n (observed in 167/168 events.payload with
-    # traceback NoneType: None\n and exception_value None). The
-    # `exc.type is not None` guard distinguishes "real captured
-    # exception" vs "loguru empty record" — empty records skip
-    # writing exception_* fields, letting consumers (sidebar / SQL)
-    # use `payload ? 'traceback'` to accurately identify exception
-    # turns.
-    exc = record["exception"]
-    if exc is not None and exc.type is not None:
-        extra["traceback"] = "".join(
-            _traceback.format_exception(exc.type, exc.value, exc.traceback)
-        )
-        extra["exception_type"] = exc.type.__name__
-        extra["exception_value"] = str(exc.value)
-    level = record["level"].name
-    if level == "WARNING" and record["message"].startswith(_COMPANION_MSG_PREFIXES):
-        # A host-stall companion, not its own signal (see the constant above).
-        level = "INFO"
-    return (record["time"], agent_id, level, event, extra, source)
-
-
-# loguru level name -> unified `events` level (lowercase; TRACE/SUCCESS collapse
-# onto the four documented levels).
-_LOG_LEVELS: dict[str, Literal["debug", "info", "warning", "error", "critical"]] = {
-    "TRACE": "debug",
-    "DEBUG": "debug",
-    "INFO": "info",
-    "SUCCESS": "info",
-    "WARNING": "warning",
-    "ERROR": "error",
-    "CRITICAL": "critical",
-}
-
-
-def event_sink(
-    message: loguru.Message, *, producer: Callable[[], EventPipeline] | None = None
-) -> None:
-    # meiva:note
-    # Route one loguru record into the unified event pipeline.
-    #
-    # This is the loguru-side adapter: field derivation lives in
-    # `message_to_params`, and the event itself is enqueued to
-    # `base.telemetry` — the emitter batches it into the unified event stream
-    # (see `base/telemetry/emitter.py`). The enqueue is non-blocking (bounded queue; shed
-    # records are counted and reported as `event_log_drop`), so even the
-    # synchronous `enqueue=False` registration costs the producer nothing.
-    #
-    # Derivation bugs (empty event=, unbound agent_id) raise — a caller bug
-    # must not silently fall through; production registrations add the handler
-    # with `catch=True`, which keeps the raise off the calling thread while the
-    # JSONL file sink still holds the line.
-    ts, agent_id, level, event, payload, source = message_to_params(message)
-    emit(
-        category_for_kind(event),
-        event,
-        level=_LOG_LEVELS.get(level, "info"),
-        agent_id=agent_id,
-        source=source,
-        attributes=payload,
-        ts=ts,
-        producer=producer,
-    )
-
-
-def event_pipeline_filter(record: loguru.Record) -> bool:
-    """Which loguru records may enter the unified event pipeline.
-
-    Eligible INFO-and-above records are forwarded without sampling.
-    These records stay in the stderr and JSONL file sinks:
-
-      - the emitter's own failure reports (records carrying the `_no_emitter`
-        marker, see `base/telemetry/emitter.py`): a process whose sink is down would
-        otherwise loop failure → warning → emit → failure forever;
-      - `node_enter` (agent/graph/node_log.py): a pure write-amplification
-        event — zero consumers in the event stream (agent_inspect reads
-        `node_exit` only; death analysis reads the node_enter trail from the
-        log files), yet ~15% of the stream's rows. Kept in the log files, out
-        of the stream.
-      - OTLP HTTP exporter diagnostics, to avoid feeding export failures back
-        through the failing exporter.
-    """
-    extra = record["extra"]
-    if extra.get("_no_emitter") or extra.get("event") == "node_enter":
-        return False
-    if (record.get("name") or "").startswith("opentelemetry.exporter.otlp.proto.http."):
-        return False
-    # Known artifact of claim_idle_wait_span (base/telemetry/tracing.py): the traceloop
-    # LangChain handler sets `gen_ai.task.status` on the claim node span AFTER
-    # we end it early at the idle-park boundary, so the OTel SDK logs one
-    # WARNING ("Setting attribute on ended span.") per park. The warning is
-    # information-free (the span end is deliberate) but would add one junk
-    # events row per idle park; keep it in the log-file sinks, drop it from
-    # the table. If the handler stops writing to ended spans, the row stops
-    # appearing entirely and this sentinel can be removed.
-    return record.get("message") != "Setting attribute on ended span."
-
-
-def add_event_sink(
-    process: str = "unknown",
-    *,
-    agent_id: int | None = None,
-    producer: Callable[[], EventPipeline],
-    machine_reader: Callable[[], str],
-    home: Path,
-    deployed_sha: str | None = None,
-) -> int:
-    """Eagerly open the unified event pipeline + register the loguru adapter.
-    Pipeline open failure raises during init_* (it no longer touches the DB);
-    agent / gateway startup fails loud, never becomes "sink silently
-    does not work" silent degrade.
-
-    Public for a boot seam that composes its own sinks instead of calling an
-    init_*: the exec child (`agent/execution/child.py`) pairs
-    `init_subprocess_logger` with this, best-effort, so a pipeline outage
-    degrades it to the file sink rather than stopping agent code.
-
-    The pipeline lives in `base.telemetry` (bounded queue + drain thread —
-    the same batching/backpressure shape the former `_ThreadedPostgresSink`
-    had, now the single write path for every sink). `process` names this process in
-    every event row (gateway / watchdog / agent-exec / ...); `agent_id`
-    binds the default agent dimension.
-
-    At runtime, sink failures are contained on the drain thread; loguru's
-    `catch=True` on the handler ensures they don't surface to the caller. The
-    JSONL file sink is the durable backfill source."""
-    init_telemetry(
-        process=process,
-        agent_id=agent_id,
-        pipeline=producer(),
-        machine_reader=machine_reader,
-        home=home,
-        deployed_sha=deployed_sha,
-    )
-    global _event_sink_id  # noqa: PLW0603 — process-level singleton
-    core: object = getattr(logger, "_core", None)
-    if not isinstance(core, _LoguruCore):
-        raise TypeError("the loguru logger exposes no `_core.handlers` registry")
-    if _event_sink_id is not None and _event_sink_id in core.handlers:
-        return _event_sink_id
-    _event_sink_id = add_sink(
-        partial(event_sink, producer=producer),
-        level="INFO",
-        enqueue=False,
-        catch=True,
-        filter=event_pipeline_filter,
-    )
-    return _event_sink_id
-
-
-# meiva:note
-# Remove the event sink `add_event_sink` registered, if it is still live. `add_event_sink` returns a
-# live sink without registering a new one, so a sink left behind keeps its producer: every later
-# caller in the process then emits into a pipeline it did not build (a stopped one, in a test). A
-# process that registered it keeps it until it exits and has no use for this; the test suite calls
-# it after every test.
-def release_event_sink() -> None:
-    global _event_sink_id
-    sink, _event_sink_id = _event_sink_id, None
-    core: object = getattr(logger, "_core", None)
-    if sink is not None and isinstance(core, _LoguruCore) and sink in core.handlers:
-        logger.remove(sink)
-
-
-# Process-level singleton: exec_child calls this from two paths (env
-# MEIVA_AGENT_ID + request), and a second registration double-emits every
-# loguru record (byte-identical event rows, an earlier task). The stored id is
-# re-verified against live handlers so a removed sink re-registers.
-_event_sink_id: int | None = None
-
-
-# meiva:note
-# Called once at a gateway-style process startup — the gateway itself
-# and every long-running service daemon (agent-host / watchdog / labeler /
-# memory_indexer / heartbeat / ops). stderr (human) +
-# file (`<name>.log`) + unified event pipeline. Rows have
-# agent_id NULL (extra agent_id sentinel `-`).
+# Called once at a long-running service's start: stderr (human) + file (`<name>.log`) under the
+# `logs/` directory of the `home` the entry resolved. Each service writes its own `<name>.log`, so
+# its lines (including a top-level crash traceback) are isolated and postmortem-able.
 #
-# `home` is the home whose `logs/` directory holds the file: the entry that resolved it passes it.
-#
-# `name` picks the per-daemon log file AND the process dimension of every
-# event the daemon emits. Each daemon writes its own `<name>.log` so its
-# logs — including an uncaught-exception traceback logged at the daemon's
-# top-level except — are isolated and postmortem-able. A single shared
-# gateway.log mixed every daemon by pid and made "which daemon died and
-# why" hard to reconstruct.
-#
-# Idempotent — repeat in the same process silent-skips. When the
-# watchdog daemon runs healthchecks reusing this function, the
-# init call chain becomes "daemon init -> healthcheck main ->
-# init" nested; the guard ensures subsequent calls are no-ops and
-# do not accumulate sinks leading to fd leak.
+# Idempotent: a repeat in the same process is a no-op (see `base.log.process.init_done`), so a
+# service that reuses a healthcheck which calls this again accumulates no sinks.
 def init_gateway_process(
     name: str = "gateway",
     *,
-    producer: Callable[[], EventPipeline],
     machine_reader: Callable[[], str],
     image: LoadedImage,
     home: Path,
 ) -> None:
     def announce() -> None:
-        # One structured `service_started` agent_event per gateway-style process
-        # boot — the ops monitor panel's restart-count source. This function is
-        # the single boot seam every long-lived service shares (gateway + all
-        # daemons) and is process-idempotent, so one process = exactly one row;
-        # a healthcheck that revives a dead service via Popen gives the revived
-        # service its own boot row. `name` is the log-file name passed in (the
-        # daemon's identity), pid/sha/host disambiguate restarts on the same box.
+        # One `service_started` line per service boot; pid, sha and host tell restarts apart.
         logger.info(
             "service started: {name} (pid={pid}, sha={sha}, host={host})",
             event="service_started",
@@ -352,58 +53,4 @@ def init_gateway_process(
             host=machine_reader(),
         )
 
-    start_process_logging(
-        name,
-        attach_events=partial(
-            add_event_sink,
-            process=name,
-            producer=producer,
-            machine_reader=machine_reader,
-            home=home,
-            deployed_sha=image.sha,
-        ),
-        announce=announce,
-        home=home,
-    )
-
-
-# meiva:note
-# Called once by the CLI verbs that bring a unit up. Identical sink set to ``init_gateway_process``,
-# minus its ``service_started`` row: stderr (human) + file (``<name>.log``)
-# + unified event pipeline (agent_id NULL).
-#
-# The CLI's verbs are the keys of ``cli.main._CLI_LOG_NAMES`` (``start``,
-# ``restart``, ``observability on|off``), which also name each
-# one's file; ``cli.main`` calls this before dispatch. Every other verb
-# (``meiva status`` etc.) opens no sink — its output already lands on the
-# caller's terminal, and the extra sinks would clutter ``logs/`` and the
-# event stream with one row per command.
-#
-# Catches stdlib ``logging.getLogger`` calls from imported modules
-# (uvicorn / httpx / anthropic SDK / etc.) — CLI's own ``print()``
-# output still lands on stdout/stderr (which the parent's Popen
-# captures into its own per-invocation log file). The events
-# sink lets ``/api/cluster/admin/events`` surface a stuck supervised
-# CLI child's last logged step without ssh into the host.
-#
-# ``home`` is the home whose ``logs/`` directory holds the file: the entry that resolved it passes it.
-def init_cli_process(
-    *,
-    name: str,
-    producer: Callable[[], EventPipeline],
-    machine_reader: Callable[[], str],
-    home: Path,
-    deployed_sha: str | None = None,
-) -> Callable[[], None] | None:
-    return start_process_logging(
-        name,
-        attach_events=partial(
-            add_event_sink,
-            process=name,
-            producer=producer,
-            machine_reader=machine_reader,
-            home=home,
-            deployed_sha=deployed_sha,
-        ),
-        home=home,
-    )
+    start_process_logging(name, announce=announce, home=home)

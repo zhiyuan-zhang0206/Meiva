@@ -11,71 +11,48 @@ from dataclasses import replace
 import pytest
 
 from base.agents.sdk import InertSamplingPolicy
-from base.api_contracts.agent_contract import Event
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from meiva.sdk_surface.installation import Installation
 from meiva.sdk_surface.pure.plans.installation.lifecycle_plan import carry_over, rollback_outcome
 
 
-# meiva:note
-# The client set a load carries: the plan hands the set to the next installation and never writes
-# an event, so the sink refuses instead of pretending to accept one.
-class _Pipelines:
-    def event_pipeline(self) -> _Sink:
-        return _Sink()
-
-
-class _Sink:
-    def enqueue(self, event: Event) -> None:
-        raise AssertionError("the lifecycle plan carries the client set; it never writes an event")
-
-
-def _previous(
-    sampling: InertSamplingPolicy, clients: _Pipelines | None, clock: Clock | None
-) -> Installation:
-    return replace(Installation.bare(sampling=sampling), clients=clients, clock=clock)
+def _previous(sampling: InertSamplingPolicy, clock: Clock | None) -> Installation:
+    return replace(Installation.bare(sampling=sampling), clock=clock)
 
 
 def test_a_load_carries_over_what_the_replaced_installation_held() -> None:
-    sampling, clients, clock = InertSamplingPolicy(), _Pipelines(), system_clock()
-    carried = carry_over(
-        _previous(sampling, clients, clock), sampling=None, clients=None, clock=None
-    )
-    assert (carried.sampling, carried.clients, carried.clock) == (sampling, clients, clock)
+    sampling, clock = InertSamplingPolicy(), system_clock()
+    carried = carry_over(_previous(sampling, clock), sampling=None, clock=None)
+    assert (carried.sampling, carried.clock) == (sampling, clock)
 
 
 def test_what_the_caller_names_wins_over_the_replaced_installation() -> None:
-    old = _previous(InertSamplingPolicy(), _Pipelines(), system_clock())
-    sampling, clients, clock = InertSamplingPolicy(), _Pipelines(), system_clock()
-    carried = carry_over(old, sampling=sampling, clients=clients, clock=clock)
+    old = _previous(InertSamplingPolicy(), system_clock())
+    sampling, clock = InertSamplingPolicy(), system_clock()
+    carried = carry_over(old, sampling=sampling, clock=clock)
     assert carried.sampling is sampling
-    assert carried.clients is clients
     assert carried.clock is clock
 
 
 def test_each_field_is_carried_over_on_its_own() -> None:
-    old_sampling, old_clients = InertSamplingPolicy(), _Pipelines()
+    old_sampling = InertSamplingPolicy()
     clock = system_clock()
-    carried = carry_over(
-        _previous(old_sampling, old_clients, None), sampling=None, clients=None, clock=clock
-    )
+    carried = carry_over(_previous(old_sampling, None), sampling=None, clock=clock)
     assert carried.sampling is old_sampling
-    assert carried.clients is old_clients
     assert carried.clock is clock
 
 
 def test_a_first_load_keeps_what_it_is_given() -> None:
     sampling = InertSamplingPolicy()
-    carried = carry_over(None, sampling=sampling, clients=None, clock=None)
+    carried = carry_over(None, sampling=sampling, clock=None)
     assert carried.sampling is sampling
-    assert carried.clients is None
     assert carried.clock is None
 
 
 def test_a_first_load_without_a_sampling_owner_is_refused() -> None:
     with pytest.raises(ValueError, match="needs the sampling owner its root retains"):
-        carry_over(None, sampling=None, clients=_Pipelines(), clock=system_clock())
+        carry_over(None, sampling=None, clock=system_clock())
 
 
 def test_a_primary_failure_stays_primary_and_collects_the_cleanup_failures_as_notes() -> None:

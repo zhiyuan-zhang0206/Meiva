@@ -80,7 +80,6 @@ class ClaimedInbound(NamedTuple):
     # meiva:note
     # Internal dispatch fact: the claimed restart command.
     durable_lifecycle: bool = False
-    trace_context: dict[str, object] | None = None
 
     # meiva:note
     # The eight `RETURNING` columns of a claim, matched by type rather than trusted: a row of
@@ -89,7 +88,6 @@ class ClaimedInbound(NamedTuple):
     # `dict` of whatever the writer put there, so it goes through `is_object_dict`.
     @classmethod
     def from_row(cls, row: tuple[object, ...]) -> "ClaimedInbound":
-        carrier = row[8] if len(row) > 8 else None
         match row[:8]:
             case (
                 int() as id_,
@@ -114,7 +112,6 @@ class ClaimedInbound(NamedTuple):
                     raw_payload,
                     raw_created,
                     raw_claimed,
-                    trace_context=carrier if is_object_dict(carrier) else None,
                 )
             case _:
                 raise TypeError("a claimed inbound row has columns of unexpected types")

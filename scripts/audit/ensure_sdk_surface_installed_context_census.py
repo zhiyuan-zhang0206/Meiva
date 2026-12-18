@@ -70,12 +70,6 @@ BOUND_REASONS = {
     "meiva/tests/namespaces/sdk_surface/base_config/_service_read_lite_child.py": (
         "a no-context child: it probes the config authority, not the name index"
     ),
-    "meiva/tests/sdk_events/sdk_exit_child.py": (
-        "an attachment child: the attachment binds its own context before the load"
-    ),
-    "meiva/tests/sdk_events/test_sdk_event_producer.py": (
-        "an attachment binds its own context before the load"
-    ),
 }
 
 

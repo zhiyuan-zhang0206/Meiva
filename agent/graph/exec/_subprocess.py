@@ -43,8 +43,6 @@ from base.clock import Timers
 from base.log import logger
 from base.native_process.exec_domain import KILL_GRACE_S, ExecProcessDomain
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
-from base.telemetry.host_telemetry import resolve_otel_endpoint
-from base.telemetry.tracing import exec_trace_environment
 from base.toolchain import editable_install
 
 from ._child_boundary import (
@@ -311,11 +309,7 @@ async def run_in_subprocess(
     request_path = make_request_path(exec_dir, agent_id, request_id=request_id)
     result_path = make_result_path(exec_dir, agent_id, result_id=result_id)
 
-    launch = ExecLaunch(
-        machine=parent.node,
-        otlp_endpoint=resolve_otel_endpoint(parent.environ),
-        settings=settings,
-    )
+    launch = ExecLaunch(machine=parent.node, settings=settings)
     request_error = _write_request_failure(
         request_path, code, context, timeout, state, launch, execution_identity
     )
@@ -327,7 +321,7 @@ async def run_in_subprocess(
     caller = (
         authority.new_caller(agent_id) if authority is not None and agent_id is not None else None
     )
-    env = exec_trace_environment(parent.environ)
+    env = dict(parent.environ)
     if caller is not None:
         env[BROWSER_CALLER_ENV] = caller
     parent = replace(parent, environ=env)

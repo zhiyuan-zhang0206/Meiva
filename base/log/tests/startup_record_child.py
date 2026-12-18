@@ -16,7 +16,7 @@ def main(home: str) -> None:
     logging.basicConfig(level=logging.INFO)
     process.buffer_startup_records()
     logging.getLogger("services.supervision.meiva_root.supervisor").info("unit svc started (pid 7)")
-    process.start_process_logging("meiva-root", attach_events=lambda: None, home=Path(home))
+    process.start_process_logging("meiva-root", home=Path(home))
 
 
 if __name__ == "__main__":

@@ -38,27 +38,16 @@ from cli.startup.entry_plan import normalize_profile_env
 from cli.startup.settings_failure import settings_failure_text
 
 if TYPE_CHECKING:
-    from base.cluster.machine import MachineIdentityReader
-    from cli.database import OperatorEventPipeline
     from cli.database.runtime import CommandRuntime
 
 __all__ = [
-    "ProducerFactory",
     "dispatch_command",
     "dispatch_parsed",
     "entry",
     "main",
     "normalize_process_profile",
-    "operator_producer",
     "parse_command_args",
     "print_settings_load_failure",
-]
-
-# meiva:note
-# Builds the command's telemetry producer from its machine identity, home and command runtime (the
-# owner the OTLP posture is asked of).
-type ProducerFactory = Callable[
-    [MachineIdentityReader, Path, CommandRuntime], OperatorEventPipeline
 ]
 
 
@@ -136,8 +125,8 @@ def _invoke(args: argparse.Namespace) -> int:
 
 
 # meiva:note
-# Build the invocation's runtime and bind the clock it just built for this command, so every event
-# the command stages is stamped on the same time source as the rest of what it stamps.
+# Build the invocation's runtime and bind the clock it just built for this command, so the usage
+# the command meters is stamped on the same time source as the rest of what it stamps.
 def _invocation_runtime(home: Path) -> CommandRuntime:
     from base import telemetry
     from cli.database.runtime import CommandRuntime
@@ -153,7 +142,6 @@ def dispatch_parsed(
     args: argparse.Namespace,
     *,
     declared: Path,
-    producer_factory: ProducerFactory,
 ) -> int:
     home = declared.resolve()
     from base.paths.private_dir import ensure_private_dir
@@ -164,57 +152,24 @@ def dispatch_parsed(
     ensure_private_dir(declared)
     command = _invocation_runtime(home)
     args.runtime = command
-    producer = producer_factory(command.machine, command.home, command)
-    args.producer = producer
     try:
         return _invoke(args)
     except ValidationError as exc:
         return print_settings_load_failure(exc)
-    finally:
-        # meiva:note
-        # A quiet verb's first batch can otherwise reach OTLP only in atexit,
-        # after concurrent.futures has stopped accepting SDK resource probes.
-        # Drain while the interpreter is alive; the emitter still owns shutdown.
-        # No pipeline means no work, so settings-free/no-event verbs stay lazy.
-        from base import telemetry
-
-        with telemetry.failure_isolated("CLI telemetry drain"):
-            telemetry.sync(timeout=5.0)
-        producer.close_command(primary=sys.exception())
 
 
 def main(argv: list[str]) -> int:
-    """Run one command with the operator event pipeline as its telemetry producer."""
+    """Run one command; embedded callers keep their own log sinks."""
     node_args = _node_command_args(argv)
     if node_args is not None:
         return _invoke(node_args)
 
-    return dispatch_command(argv, producer_factory=operator_producer)
-
-
-def operator_producer(
-    machine: MachineIdentityReader,
-    home: Path,
-    command: CommandRuntime,
-) -> OperatorEventPipeline:
-    from cli.database import operator_event_pipeline
-
-    return operator_event_pipeline(
-        machine=machine,
-        home=home,
-        # meiva:note
-        # The invocation's own clock, the one `CommandRuntime` built for it: the command's events
-        # are stamped on the same time source as everything else the command stamps.
-        now=command.clock.now,
-        otlp_enabled=command.otlp_enabled,
-        otlp_endpoint=command.otlp_endpoint,
-        rng=command.rng,
-    )
+    return dispatch_command(argv)
 
 
 # meiva:note
-# Run one command; `producer_factory(machine, home, command)` builds its producer.
-def dispatch_command(argv: list[str], *, producer_factory: ProducerFactory) -> int:
+# Run one command from its argument list.
+def dispatch_command(argv: list[str]) -> int:
     # meiva:note
     # Line-buffer stdout so a long command piped into `tee` (every detached rollout / updater
     # session) streams its own progress in real time instead of block-buffering it to the end of
@@ -227,12 +182,12 @@ def dispatch_command(argv: list[str], *, producer_factory: ProducerFactory) -> i
     # meiva:note
     # The home this command acts on is read here, once, before anything else. `declared` is the
     # path as the environment spells it (a symlinked home is refused when it is created); `home`
-    # is the resolved path every later owner (the command runtime, the producer) is handed.
+    # is the resolved path every later owner (the command runtime) is handed.
     from base.paths.home import resolve_meiva_home
 
     declared = resolve_meiva_home()
     args = parse_command_args(argv)
-    return dispatch_parsed(args, declared=declared, producer_factory=producer_factory)
+    return dispatch_parsed(args, declared=declared)
 
 
 def entry() -> int:

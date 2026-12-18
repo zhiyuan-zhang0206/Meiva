@@ -95,8 +95,6 @@ files = "reasons"
 "meiva_builtins/skills/coordination/meiva-dynamic-workflow/tests/test_minimal_dispatch.py" = ["meiva_builtins/skills"]
 "meiva_builtins/skills/tests/skill_script.py" = ["meiva_builtins/skills"]
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = ["meiva_builtins/skills"]
-"base/telemetry/events/loader.py" = ["base/telemetry/events/declarations"]
-"base/telemetry/events/tests/test_declarations_layout.py" = ["base/telemetry/events/declarations"]
 "schedules/tests/children/run_scripts.py" = ["schedules"]
 "scripts/host_ops/tcc/tests/test_tcc_onboard_helper_grants.py" = ["scripts/host_ops/tcc"]
 "tests/ci/test_path_scopes.py" = ["tests/path_scoped"]
@@ -296,21 +294,13 @@ config-readers = [
 # Files that ARE a sink facade: the module-level state in them is the facade's own write-only
 # machinery. The exemption covers state only; a thread or task a facade starts is still reported.
 [ambient-state.sink-facades]
-"base/telemetry/delivery/state.py" = "the per-process event binding (pipeline, process, agent, machine, cluster, home, hostname): written once at the boot seam, read by every emit; no decision reads it to choose behaviour"
 "agent/graph/node_log/_lifecycle.py" = "snapshot cursor and node-exit aggregate buffered for the log/event stream; written by node exits, read only by the flush that emits them"
 "base/log/process.py" = "the concrete loguru startup and sink facade: its idempotency guard is read only by process logging initialization"
-"base/telemetry/delivery/reporting.py" = "per-seam failure counters for best-effort reporting: read only by the reporter"
-"base/telemetry/pipeline_build.py" = "the exit hook that stops the bound pipeline and closes its exporter; registered once at import because it must run for every process that built a pipeline"
-"base/telemetry/process_logging.py" = "the loguru event-sink adapter: its sample counter and registered sink handle are read only by sink registration and the record filter"
-"base/telemetry/tracing.py" = "the tracer facade: the global OTel provider and owned exporter/retry workers, used only to write spans"
-"base/telemetry/otlp/trace_readiness.py" = "the same process tracer facade initialization result formerly held in tracing.py: one admitted SDK attempt, observed only to admit span writes; no application policy"
+"base/telemetry/emitter.py" = "the per-process facts bound once at the boot seam (the clock metered usage is stamped with, the agent an exec child runs for) and the best-effort failure counters read only by their reporter"
 
 # Repo functions that return a constant derived from literals only. A listed function that no
 # longer exists fails as stale.
 [ambient-state.pure-repo-callees]
-"base.telemetry.events.contract.payload_keys" = "derives a tuple of key names from the static event registry"
-"base.telemetry.events.contract.family_events" = "a tuple over the static event registry"
-"base.telemetry.events.loader.load_events" = "merges the static per-domain event declarations"
 "base.packages.skills.scan._rx" = "compiles a regex from a literal pattern"
 
 # Exact sites let through, `path::rule:name`: a memoized pure function or a namespace built once.
@@ -340,7 +330,6 @@ family-modules = [
 [clock-lattice.independent-clocks]
 "base/lm/providers/anthropic/provider.py::_CLAUDE_EXTENDED_THINKING_DEFAULT_BUDGET" = "LLM thinking-token budget, not a wall-clock constant"
 "base/agents/observation/ended_with.py::BUDGET" = "the turn-end value 'budget', not a clock: the string a turn_end record carries when a budget rail (a truncated stream or an exhausted retry budget) ended the turn"
-"base/telemetry/events/contract.py::DELIVERY_STALLED_KEYS" = "payload key names of the delivery_stalled event, not a clock"
 "base/host/proc.py::_REAP_TIMEOUT_S" = "independent: single wait_procs bound when reaping a process tree, no lattice neighbour"
 "base/host/proc.py::_TERMINATE_GRACE_S" = "independent: TERM->KILL ladder wait in the terminate step, no lattice neighbour"
 "services/desktop/computer/config.py::computer_use_loop_stall_s" = "independent: the computer-use daemon's own run-loop watchdog window (floored by effective_stall_s), no lattice neighbour"
@@ -387,8 +376,6 @@ rule-inputs = [
 "TYPESAFE_API_KEY" = "read live by base/lm/providers/typesafe"
 
 [no-os-environ.live-read-vars]
-"MEIVA_TELEMETRY_OTLP_CHILD_DEFER" = "read live by agent/execution/child.py (the delivery plan is parsed in base/telemetry/delivery/defer_plan.py)"
-"MEIVA_TELEMETRY_OTLP_CHILD_DEFER_MAX_AGE_S" = "read live by agent/execution/child.py (the delivery plan is parsed in base/telemetry/delivery/defer_plan.py)"
 
 [no-os-environ.files]
 "tests/components/cli/test_start_repo_guard.py" = "Verifies checkout/home routing before Settings can be constructed."
@@ -575,7 +562,6 @@ tree-scan-pins = [
     "tests/harness/test_env_guard_canary.py",
     "tests/components/cli/test_main_dispatch_contract.py",
     "tests/components/base/test_crash_row_writers.py",
-    "tests/integration/test_impersonation_audit_root_inventory.py",
 ]
 global-files = [".github/workflows/ci.yml"]
 global-prefixes = [".github/actions/"]

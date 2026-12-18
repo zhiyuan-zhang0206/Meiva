@@ -17,14 +17,10 @@ import time
 import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
-from agent.execution.delivery_plan import (
-    delivers_telemetry,
-    plan_finalize,
-    rewrites_result_after_delivery_failure,
-)
 from agent.execution.protocol import RequestPayload, ResultPayload
 from base.agents.context import MeivaContext
 from base.agents.context.clients import ClientSet
@@ -117,54 +113,23 @@ def _agent_id_of(environ: Mapping[str, str]) -> int | None:
     return None if raw is None else int(raw)
 
 
-def init_logger(
-    agent_id: int | None,
-    *,
-    clients: ClientSet,
-    machine_reader: Callable[[], str],
-    environ: Mapping[str, str],
-    home: Path,
-    deployed_sha: str | None = None,
-) -> None:
+def init_logger(agent_id: int | None, *, now: Callable[[], datetime], home: Path) -> None:
     if agent_id is None:
         return
+    from base import telemetry
     from base.log.process import init_subprocess_logger
 
     init_subprocess_logger(agent_id=agent_id, home=home)
-    try:
-        from base.telemetry.process_logging import add_event_sink
-
-        add_event_sink(
-            process="agent-exec",
-            agent_id=agent_id,
-            producer=clients.event_pipeline,
-            machine_reader=machine_reader,
-            home=home,
-            deployed_sha=deployed_sha,
-        )
-    except Exception:
-        logger.warning(
-            "[exec-child] event pipeline sink unavailable — sdk_call events "
-            "for this exec reach the file sink only",
-            agent_id=agent_id,
-        )
-        return
-    from base.telemetry.delivery.defer_plan import child_defer_plan
-
-    clients.event_pipeline().defer_exports(child_defer_plan(environ))
+    telemetry.bind_process_agent(agent_id)
+    telemetry.bind_process_clock(now)
 
 
-def emit_child_boot_timing(child: ChildContext, *, clients: ClientSet, now: float) -> None:
+def emit_child_boot_timing(child: ChildContext, *, now: float) -> None:
     duration_ms = (now - child.boot_started_at) * 1000
-    extra: dict[str, object] = {}
-    deferred = clients.exports_deferred()
-    if deferred is not None:
-        extra["otlp_deferred"] = deferred
     logger.info(
         "exec child boot completed in {duration_ms:.1f}ms",
         event="exec_child_boot",
         duration_ms=duration_ms,
-        **extra,
     )
 
 
@@ -340,58 +305,6 @@ def run_code(
         process_context.bind_context(execution_context)
 
 
-def finalize_telemetry(*, clients: ClientSet | None) -> None:
-    if "base.telemetry" not in sys.modules:
-        return
-    from base import telemetry
-
-    owned: telemetry.DrainResult | None = None if clients is None else clients.sync_events()
-    plan = plan_finalize(
-        owned_unfinished=None
-        if owned is None
-        else owned.status is telemetry.DrainStatus.UNFINISHED,
-        ordinary_unfinished=telemetry.sync().status is telemetry.DrainStatus.UNFINISHED,
-    )
-    if plan.warn_owned_unfinished:
-        logger.warning(
-            "exec child: owned telemetry delivery is unfinished; "
-            "queued records may be lost or land later"
-        )
-    if plan.warn_ordinary_unfinished:
-        logger.warning(
-            "exec child: ordinary telemetry delivery is unfinished; "
-            "queued records may be lost or land later"
-        )
-    if plan.finalize_owned and clients is not None:
-        clients.finalize_events()
-
-
-def deliver_envelope_telemetry(*, clients: ClientSet | None) -> None:
-    try:
-        finalize_telemetry(clients=clients)
-    except BaseException:
-        logger.opt(exception=True).warning(
-            "exec child: telemetry delivery after a crash envelope failed; "
-            "ordinary observation delivery is unfinished; queued records may be lost or land later"
-        )
-
-
-def deliver_run_telemetry(result_path: str, payload: ResultPayload, *, clients: ClientSet) -> None:
-    if not delivers_telemetry(payload.kind):
-        return
-    try:
-        finalize_telemetry(clients=clients)
-    except BaseException as exc:
-        logger.opt(exception=True).warning(
-            "exec child: post-run telemetry delivery failed (run outcome: {}); "
-            "ordinary observation delivery is unfinished; queued records may be lost or land later",
-            payload.kind,
-        )
-
-        if rewrites_result_after_delivery_failure(payload.kind):
-            write_crashed_result(result_path, exc, code_reached=payload.code_reached)
-
-
 # meiva:note
 # The context the child binds for its request: the host's description of it, joined with the roots
 # this process reads once at start (clock, homes, generator and bus), none of which crosses the
@@ -441,19 +354,10 @@ def run_child(
 ) -> None:
     child = import_runtime(boot_started_at)
     from agent.execution.protocol import write_result
-    from base.native_process.loaded_commit import LoadedCommit
     from base.paths.home import resolve_meiva_home
 
     home = resolve_meiva_home()
-    deployed_sha = LoadedCommit.capture().sha
-    init_logger(
-        _agent_id_of(os.environ),
-        clients=context.clients,
-        machine_reader=context.require_machine().name,
-        environ=os.environ,
-        home=home,
-        deployed_sha=deployed_sha,
-    )
+    init_logger(_agent_id_of(os.environ), now=clock.now, home=home)
     report_request_read()
     payload = ResultPayload(kind="done")
 
@@ -474,14 +378,7 @@ def run_child(
     from meiva.boot import initialize_context
     from meiva.sdk_surface.installation import require_surface
 
-    init_logger(
-        request.agent_id,
-        clients=meiva.context.clients,
-        machine_reader=context.require_machine().name,
-        environ=os.environ,
-        home=home,
-        deployed_sha=deployed_sha,
-    )
+    init_logger(request.agent_id, now=clock.now, home=home)
     initialize_context(
         meiva.context,
         launched=settings,
@@ -500,16 +397,14 @@ def run_child(
         _arm_watchdog(request.timeout_s)
 
     try:
-        emit_child_boot_timing(child, clients=context.clients, now=time.perf_counter())
+        emit_child_boot_timing(child, now=time.perf_counter())
     except BaseException as exc:
         write_crashed_result(result_path, exc, code_reached=False)
-        deliver_envelope_telemetry(clients=context.clients)
         return
     try:
         run_code(request.code, payload, execution_identity=request.execution_identity)
     except BaseException as exc:
         write_crashed_result(result_path, exc, code_reached=payload.code_reached)
-        deliver_envelope_telemetry(clients=context.clients)
         return
     finally:
         _take_result_state_update(child, payload, state_injected=request.state_raw is not None)
@@ -518,8 +413,6 @@ def run_child(
         write_result(Path(result_path), payload)
     except BaseException as write_exc:
         write_crashed_result(result_path, write_exc, code_reached=payload.code_reached)
-
-    deliver_run_telemetry(result_path, payload, clients=context.clients)
 
 
 # meiva:note
@@ -543,33 +436,10 @@ def main() -> None:
             "in the environment — spawn it via agent.graph.exec._subprocess\n"
         )
         raise SystemExit(2)
-    with contextlib.ExitStack() as tracing:
-        if os.environ.get("TRACEPARENT"):
-            from opentelemetry.context import attach, detach
-
-            from base.telemetry.tracing import exec_parent_context
-
-            _ = tracing.callback(detach, attach(exec_parent_context(os.environ)))
-        _run_child_process(request_path, result_path, boot_started_at, tracing=tracing)
+    _run_child_process(request_path, result_path, boot_started_at)
 
 
-# meiva:note
-# What the child's span recording reads. Content stays out of spans: the exec child records only
-# the parent's trace, and an operator who wants content in traces records it in the host.
-@dataclass(frozen=True)
-class _ExecTrace:
-    telemetry_otlp_endpoint: str
-    trace_enabled: bool = True
-    trace_strip_content: bool = True
-
-
-def _run_child_process(
-    request_path: str, result_path: str, boot_started_at: float, *, tracing: contextlib.ExitStack
-) -> None:
-    from opentelemetry import trace
-
-    from base.paths.home import resolve_meiva_home
-
+def _run_child_process(request_path: str, result_path: str, boot_started_at: float) -> None:
     clients: ClientSet | None = None
     apply_oom_preference(os.environ, OOM_SCORE_ADJ_PATH)
     try:
@@ -583,32 +453,7 @@ def _run_child_process(
         launch = request.launch
         machine = MachineFacts.of(name=launch.machine, role=())
         clock = launched_clock(os.environ)
-        if (
-            launch.otlp_endpoint is not None
-            and trace.get_current_span().get_span_context().is_valid
-        ):
-            from base.telemetry.otlp.trace_workers import ExecTraceDrain
-            from base.telemetry.tracing import build_process_tracer
-
-            provider = build_process_tracer(
-                service="meiva.exec",
-                machine=machine,
-                home=resolve_meiva_home(),
-                settings=_ExecTrace(launch.otlp_endpoint),
-                environ=os.environ,
-            )
-            if provider is not None:
-                trace.set_tracer_provider(provider)
-                _ = tracing.callback(ExecTraceDrain(provider.shutdown).close)
-                _ = tracing.enter_context(
-                    provider.get_tracer("meiva.exec").start_as_current_span(
-                        "execute_code", record_exception=False, set_status_on_exception=False
-                    )
-                )
-        clients = process_clients(
-            inputs=ClientInputs.exporting_to(clock, launch.otlp_endpoint),
-            machine=machine,
-        )
+        clients = process_clients(inputs=ClientInputs.launched())
         # meiva:note
         # The generator this process reads once at start: the keyed SDK requests a child makes
         # (pin-or-mint idempotency keys) mint through the context's `require_new_id`, and a
@@ -626,8 +471,6 @@ def _run_child_process(
         )
     except BaseException as exc:
         write_crashed_result(result_path, exc)
-
-        deliver_envelope_telemetry(clients=clients)
     finally:
         context = _unbind_exec_context()
         if context is not None and context.clients is not clients:

@@ -1,6 +1,5 @@
 exports = [
     "child_main_dispatch.py",
-    "child_telemetry_exit.py",
 ]
 
 

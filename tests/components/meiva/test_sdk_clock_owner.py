@@ -30,7 +30,6 @@ def clock_scope() -> Iterator[None]:
                 authority=prior.authority,
                 sampling=prior.sampling,
                 clock=prior.clock,
-                clients=prior.clients,
             )
         if prior_context is not None:
             process_context.bind_context(prior_context)

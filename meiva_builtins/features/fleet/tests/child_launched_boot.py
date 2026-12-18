@@ -12,12 +12,9 @@ def launched_imports_share_boot() -> None:
     from meiva.sdk_surface.installation import Installation, installed
 
     def _assert_runtime_resources_cold(context: MeivaContext, installation: Installation) -> None:
-        bare = installation.clients
-        assert isinstance(bare, ClientSet)
-        assert bare is not context.clients
-        for clients in (context.clients, bare):
-            assert clients._event_pipeline is None
-            assert clients._made == {}
+        del installation
+        assert isinstance(context.clients, ClientSet)
+        assert context.clients._made == {}
 
     # meiva:note
     # This proves the launched SDK retains the clock of its launch environment across later

@@ -109,11 +109,9 @@ def open_thread_frames(request_id: object) -> list[dict[str, object]]:
     ]
 
 
-def utility_reply(method: str, message: dict[str, object]) -> dict[str, object]:
+def utility_reply(method: str) -> dict[str, object]:
     if method == "initialize":
         return {"userAgent": "fake-stdio"}
-    if method == "trace":
-        return {"trace": message.get("trace")}
     return dict(os.environ)
 
 
@@ -128,8 +126,8 @@ def main() -> None:
         message = json.loads(line)
         method = message.get("method")
         request_id = message.get("id")
-        if method in ("initialize", "trace", "environment"):
-            send({"jsonrpc": "2.0", "id": request_id, "result": utility_reply(method, message)})
+        if method in ("initialize", "environment"):
+            send({"jsonrpc": "2.0", "id": request_id, "result": utility_reply(method)})
         elif method in ("thread/start", "thread/resume"):
             _ = out.write(
                 "".join(json.dumps(frame) + "\n" for frame in open_thread_frames(request_id))

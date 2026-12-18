@@ -232,7 +232,6 @@ def _inputs(
     tmp_path: Path,
 ) -> ScheduleInputs:
     return ScheduleInputs(
-        emitted_events.producer,
         LoadedCommit(_REPO_ROOT, None),
         machine=machine_identity,
         home=tmp_path,
