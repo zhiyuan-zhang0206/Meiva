@@ -2,7 +2,6 @@ import asyncio
 import logging
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from sqlite3 import Error as SQLiteError
@@ -334,13 +333,13 @@ def _worker_children(
             children.setdefault(item.parent, {})[child.agent] = child
     for agent, row in entries.items():
         if (
-            row.worker_parent is not None
-            and row.worker_parent != agent
+            row.parent is not None
+            and row.parent.agent != agent
             and row.worker is not None
             and row.worker.agent == agent
             and row.worker.node == row.node
         ):
-            children.setdefault(row.worker_parent, {})[agent] = row.worker
+            children.setdefault(row.parent.agent, {})[agent] = row.worker
     return children
 
 
@@ -405,40 +404,13 @@ def _active_children(
     }
 
 
-def _parent_alias(
-    agent: UUID,
-    worker_parent: UUID | None,
-    entries: Mapping[UUID, LiveOperatorAgent],
-    external_aliases: Mapping[UUID, object],
-) -> object | None:
-    if worker_parent is None:
-        return None
-    parent = entries.get(worker_parent)
-    if parent is not None and parent.agent != agent and parent.alias is not None:
-        return parent.alias
-    return external_aliases.get(worker_parent)
-
-
 def _visible_entry(
     agent: UUID,
     row: LiveOperatorAgent,
-    entries: Mapping[UUID, LiveOperatorAgent],
     children: Mapping[UUID, Mapping[UUID, LiveSubagent]],
     active: Mapping[UUID, tuple[LiveSubagent, ...]],
-    external_aliases: Mapping[UUID, object],
 ) -> dict[str, object]:
-    value = row.model_dump(
-        mode="json",
-        exclude={
-            "worker",
-            "worker_parent",
-            "subagents",
-            "worker_observations",
-        },
-    )
-    parent_alias = _parent_alias(agent, row.worker_parent, entries, external_aliases)
-    if parent_alias is not None:
-        value["parent_alias"] = parent_alias
+    value = row.model_dump(mode="json", exclude={"worker", "subagents", "worker_observations"})
     platform_workers = active.get(agent, ())
     harness_workers = tuple(
         child
@@ -510,14 +482,8 @@ def visible_roster(
 ) -> list[dict[str, object]]:
     children = _worker_children(entries, local_children)
     active = _active_children(children)
-    external_aliases: dict[UUID, object] = {}
-    for ext_row in external_agents:
-        alias = ext_row.get("alias")
-        with suppress(ValueError):
-            if alias is not None:
-                external_aliases[UUID(str(ext_row.get("agent")))] = alias
     visible: list[dict[str, object]] = [
-        _visible_entry(agent, row, entries, children, active, external_aliases)
+        _visible_entry(agent, row, children, active)
         for agent, row in entries.items()
         if row.worker is None
         or row.worker.display_to_user

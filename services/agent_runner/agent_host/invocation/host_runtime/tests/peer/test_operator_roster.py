@@ -12,7 +12,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import LiveSubagent
+from base.api_contracts.live_chat import LiveAgentParent, LiveSubagent
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -432,7 +432,7 @@ def _external_spawner_roster() -> list[dict[str, object]]:
             capabilities=LiveOperations(submit=True, stop=True),
             status="running",
             alias="31",
-            worker_parent=_EXTERNAL,
+            parent=LiveAgentParent(agent=_EXTERNAL),
             worker=shown,
         )
     }
@@ -458,7 +458,7 @@ def test_visible_roster_nests_cluster_workers_under_their_external_spawner() -> 
     by_agent = {str(row.get("agent")): row for row in _external_spawner_roster()}
 
     assert str(_HIDDEN_WORKER) not in by_agent
-    assert by_agent[str(_SHOWN_WORKER)].get("parent_alias") == "17"
+    assert by_agent[str(_SHOWN_WORKER)].get("parent") == {"agent": str(_EXTERNAL), "alias": None}
     assert by_agent["not-a-uuid"] == {"agent": "not-a-uuid", "alias": "x"}
     external_row = by_agent[str(_EXTERNAL)]
     subagents = external_row.get("subagents")
@@ -498,7 +498,7 @@ def _hidden_worker_relay(
             capabilities=capabilities,
             alias="77" if agent == hidden else None,
             worker=worker,
-            worker_parent=parent if agent == hidden else None,
+            parent=LiveAgentParent(agent=parent) if agent == hidden else None,
         )
 
     async def children(*_roots: UUID, membership_verified: bool = False):

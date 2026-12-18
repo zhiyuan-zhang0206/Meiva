@@ -103,11 +103,11 @@ it("shows the working ring on running live sidebar rows and removes it when idle
 
 it.each([false, true])("groups authorized agents by parent and sorts each branch numerically (mobile=%s)", (mobile) => {
   const roster = [
-    { agent: "0190a000-0000-7000-8000-000000000001", alias: "405", label: "Studio", parent_alias: "228", active_workers_count: 1 },
+    { agent: "0190a000-0000-7000-8000-000000000001", alias: "305", label: "Studio", parent: { agent: "0190a000-0000-7000-8000-000000000002" }, active_workers_count: 1 },
     { agent: "0190a000-0000-7000-8000-000000000002", alias: "211", label: "Parent", active_workers_count: 0 },
-    { agent: "0190a000-0000-7000-8000-000000000003", alias: "6942", parent_alias: "228" },
-    { agent: "0190a000-0000-7000-8000-000000000004", alias: "2697", parent_alias: "228" },
-    { agent: "0190a000-0000-7000-8000-000000000005", alias: "47", parent_alias: "12", ancestors: [{ alias: "12" }] },
+    { agent: "0190a000-0000-7000-8000-000000000003", alias: "6101", parent: { agent: "0190a000-0000-7000-8000-000000000002" } },
+    { agent: "0190a000-0000-7000-8000-000000000004", alias: "2101", parent: { agent: "0190a000-0000-7000-8000-000000000002" } },
+    { agent: "0190a000-0000-7000-8000-000000000005", alias: "47", parent: { agent: "0190a000-0000-7000-8000-000000000012", alias: "12" } },
   ] as const;
   const { container } = wrap(
     <AgentSidebar {...handlers} liveAgents={roster} onInspectLiveActivity={vi.fn()} />,
@@ -141,7 +141,7 @@ it("shows live unread state and can unhide a parent without losing its visible c
       chat_view: { hidden: true, unread: true, seen_id: "0", manual_unread_revision: "1" },
     },
     {
-      agent: "0190a000-0000-7000-8000-000000000002", alias: "405", parent_alias: "228",
+      agent: "0190a000-0000-7000-8000-000000000002", alias: "305", parent: { agent: parent },
     },
   ] as const;
   const updateView = vi.fn().mockResolvedValue(undefined);
@@ -294,38 +294,26 @@ it("omits External badge while rendering unread bar, search row, and hover metad
   }
 });
 
-it("renders distinct agents sharing an alias side by side and avoids ambiguous parent attachments", () => {
-  const firstUuid = "0190a000-0000-7000-8000-000000000101";
-  const secondUuid = "0190a000-0000-7000-8000-000000000102";
-  const childUuid = "0190a000-0000-7000-8000-000000000103";
-  const grandparentUuid = "0190a000-0000-7000-8000-000000000199";
-  const fallbackChildUuid = "0190a000-0000-7000-8000-000000000104";
-  const roster = [
-    { agent: firstUuid, alias: "1", label: "Cluster Lead" },
-    { agent: secondUuid, alias: "1", label: "External Duet", kind: "external", harness: "claude_duet" },
-    { agent: childUuid, alias: "2", label: "Child of ambiguous", parent_alias: "1" },
-    { agent: grandparentUuid, alias: "99", label: "Grandparent" },
-    {
-      agent: fallbackChildUuid,
-      alias: "3",
-      label: "Child via ancestor",
-      parent_alias: "1",
-      ancestors: [{ alias: "1" }, { alias: "99", label: "Grandparent" }],
-    },
-  ] as const;
+it("preserves a missing parent by UUID when a live agent has the same alias", () => {
+  const parent = { agent: "0190a000-0000-7000-8000-000000000101", alias: "1", label: "Original parent" } as const;
+  const other = {
+    agent: "0190a000-0000-7000-8000-000000000102", alias: "1", label: "External Duet", kind: "external",
+  } as const;
+  const child = {
+    agent: "0190a000-0000-7000-8000-000000000103", alias: "2",
+    parent: { agent: parent.agent, alias: parent.alias },
+  } as const;
+  const { rerender } = wrap(<AgentSidebar {...handlers} liveAgents={[other, child]} />);
 
-  const { container } = wrap(<AgentSidebar {...handlers} liveAgents={roster} />);
-  const rows = container.querySelectorAll('li[data-live-agent-alias="1"]');
-  expect(rows).toHaveLength(2);
-  expect(screen.getByRole("button", { name: "#1 · Cluster Lead" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "#1 · External Duet" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "#2 · Child of ambiguous" })).toBeTruthy();
-  for (const row of rows) {
-    expect(within(row as HTMLElement).queryByRole("button", { name: "#2 · Child of ambiguous" })).toBeNull();
-    expect(within(row as HTMLElement).queryByRole("button", { name: "#3 · Child via ancestor" })).toBeNull();
-  }
-  const grandparentRow = container.querySelector('li[data-live-agent-alias="99"]');
-  expect(within(grandparentRow as HTMLElement).getByRole("button", { name: "#3 · Child via ancestor" })).toBeTruthy();
+  const placeholder = screen.getByText("#1").closest("li") as HTMLElement;
+  expect(within(placeholder).getByRole("button", { name: "#2" })).toBeTruthy();
+  const otherRow = screen.getByRole("button", { name: "#1 · External Duet" }).closest("li") as HTMLElement;
+  expect(within(otherRow).queryByRole("button", { name: "#2" })).toBeNull();
+
+  rerender(<AgentSidebar {...handlers} liveAgents={[other, child, parent]} />);
+  const parentRow = screen.getByRole("button", { name: "#1 · Original parent" }).closest("li") as HTMLElement;
+  expect(within(parentRow).getByRole("button", { name: "#2" })).toBeTruthy();
+  expect(screen.queryByText("#1")).toBeNull();
 });
 
 const ROW = [{ agent: "0190a000-0000-7000-8000-000000000011", alias: "11" }] as const;

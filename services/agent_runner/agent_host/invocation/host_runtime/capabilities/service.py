@@ -223,7 +223,7 @@ class HostCapabilityService:
 
     def born_chain(self, agent: UUID) -> tuple[BornAncestor, ...]:
         births = self._births
-        parents = {child: facts.parent for child, facts in births.items()}
+        parents = {child: facts.lineage_parent() for child, facts in births.items()}
         ancestors: list[BornAncestor] = []
         for depth, ancestor in enumerate(ancestor_path(agent, parents), start=1):
             alias = self._routing.alias_for(ancestor)

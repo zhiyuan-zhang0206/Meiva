@@ -356,7 +356,7 @@ async def _assert_grandchild_activity(
     parent_row, child_row = rows[str(parent)], rows[str(_BIRTH_AGENT)]
     assert parent_row["active_workers_count"] == 0
     assert "subagents" not in parent_row
-    assert child_row["parent_alias"] == parent_row["alias"]
+    assert child_row["parent"] == {"agent": parent_row["agent"], "alias": parent_row["alias"]}
     assert child_row["active_workers_count"] == 1
 
     identities[_BIRTH_AGENT] = replace(

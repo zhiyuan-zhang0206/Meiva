@@ -79,20 +79,23 @@ describe("live Chat transport", () => {
   });
 
   it("validates current Inspector metadata and visible lineage", () => {
+    const parent = { agent: "0190a000-0000-7000-8000-00000045a122", alias: "211" } as const;
     const row = {
-      ...live, alias: "405", label: "Studio", parent_alias: "228",
-      ancestors: [{ alias: "228", label: "Parent" }], llm_model: "current-model",
+      ...live, alias: "405", label: "Studio", parent, llm_model: "current-model",
       reasoning_effort: "high", spawned_at: "2026-09-14T10:12:22Z",
     };
     expect(readLiveRoster({ agents: [row] })).toEqual([row]);
     for (const corrupt of [
-      { ...row, parent_alias: "405" },
-      { ...row, ancestors: [{ alias: "228" }, { alias: "405" }] },
+      { ...row, parent: { agent: live.agent } },
+      { ...row, parent: { agent: "228" } },
+      { ...row, parent: { ...parent, alias: "not-an-alias" } },
       { ...row, llm_model: [] },
       { ...row, spawned_at: "2026-09-14T10:12:22-01:00" },
     ]) {
       expect(() => readLiveRoster({ agents: [corrupt] })).toThrow("Invalid live Chat roster");
     }
+    const cycle = [row, { ...live, ...parent, parent: { agent: live.agent } }];
+    expect(() => readLiveRoster({ agents: cycle })).toThrow("Invalid live Chat roster");
   });
 
   it("prefers explicit Host model settings over imported display metadata", () => {

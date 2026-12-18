@@ -3,7 +3,7 @@ import {
   validateLiveCliTurn, validateLivePriorMessage, validateLiveTimelineEntry, validateLiveTimelinePage, type Validator,
 } from "./wire-validators-generated.cjs";
 
-import { isAgentUuid, type LiveChatCapabilities, type LivePriorMessageWire, type LiveTimelineEntryWire, type LiveWorkItemWire, type LiveConversationLink, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
+import { isAgentUuid, type AgentUuid, type LiveChatCapabilities, type LivePriorMessageWire, type LiveTimelineEntryWire, type LiveWorkItemWire, type LiveConversationLink, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
 
 import { isChatView } from "./view-wire";
 import { isChatAttachment, type ChatAttachment } from "./inbox-wire";
@@ -68,19 +68,29 @@ function displayText(value: unknown): boolean {
     (typeof value === "string" && value.length <= 256 && value.trim().length > 0);
 }
 
-function lineage(value: Record<string, unknown>): boolean {
-  const parent = value.parent_alias;
-  if (parent !== undefined && (!positiveInt64(parent) || parent === value.alias)) return false;
-  const ancestors = value.ancestors;
-  if (ancestors === undefined) return true;
-  if (!Array.isArray(ancestors) || ancestors.length === 0 || ancestors.length > 32) return false;
-  const seen = new Set<unknown>([value.alias]);
-  for (const entry of ancestors) {
-    if (!record(entry) || !positiveInt64(entry.alias) || seen.has(entry.alias) || !displayText(entry.label)) return false;
-    seen.add(entry.alias);
+function validParent(value: Record<string, unknown>): boolean {
+  const parent = value.parent;
+  return parent === undefined || (record(parent) && isAgentUuid(parent.agent) &&
+    parent.agent !== value.agent && (parent.alias == null || positiveInt64(parent.alias)));
+}
+
+function acyclicLineage(agents: readonly LiveRosterRow[]): boolean {
+  const parents = new Map<AgentUuid, AgentUuid>();
+  for (const { agent, parent } of agents) {
+    if (parent) parents.set(agent, parent.agent);
   }
-  const first: unknown = ancestors[0];
-  return record(first) && first.alias === parent;
+  for (const start of parents.keys()) {
+    const seen = new Set<AgentUuid>();
+    let agent: AgentUuid | undefined = start;
+    while (agent !== undefined) {
+      if (seen.has(agent)) return false;
+      seen.add(agent);
+      const parent = parents.get(agent);
+      parents.delete(agent);
+      agent = parent;
+    }
+  }
+  return true;
 }
 
 function scheduleInstant(value: unknown): boolean {
@@ -172,7 +182,7 @@ function agent(value: unknown): value is LiveRosterRow {
     (value.shells === undefined || (Array.isArray(value.shells) && value.shells.every(shell))) &&
     (value.active_workers_count === undefined || integer(value.active_workers_count, 0)) &&
     (value.subagents === undefined || (Array.isArray(value.subagents) && value.subagents.every(subagent))) &&
-    lineage(value) && (value.chat_view == null || isChatView(value.chat_view)) &&
+    validParent(value) && (value.chat_view == null || isChatView(value.chat_view)) &&
     record(value.capabilities) && typeof value.capabilities.submit === "boolean" &&
     typeof value.capabilities.stop === "boolean" &&
     (value.capabilities.attachments === undefined || value.capabilities.attachments === true) &&
@@ -208,7 +218,8 @@ export function readLiveRosterResult(value: unknown): {
   incompleteNodes: ReadonlySet<string>;
 } {
   if (!record(value) || !Array.isArray(value.agents) || !value.agents.every(agent) ||
-      new Set(value.agents.map(({ agent }) => agent)).size !== value.agents.length) {
+      new Set(value.agents.map(({ agent }) => agent)).size !== value.agents.length ||
+      !acyclicLineage(value.agents)) {
     throw new Error("Invalid live Chat roster.");
   }
   const nodes: unknown = value.incomplete_nodes;

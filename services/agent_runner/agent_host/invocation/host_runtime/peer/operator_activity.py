@@ -14,7 +14,7 @@ from uuid import UUID
 from base.agents.inbox.host_write import NotCurrentHostError
 from base.agents.incarnation.host_sdk import ShellSessionRow
 from base.api_contracts.agent_contract import Harness, parse_spawner_agent_id
-from base.api_contracts.live_chat import LiveShell, LiveSubagent
+from base.api_contracts.live_chat import LiveAgentParent, LiveShell, LiveSubagent
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.trust import ClusterTrust
@@ -83,10 +83,12 @@ class WorkerIdentity:
 def directory_worker(
     entry: AgentConfig, facts: DirectoryFacts, aliases: LegacyAgentAliases
 ) -> WorkerIdentity | None:
+    if not facts.spawner.startswith("agent:"):
+        return None
     parent_alias = parse_spawner_agent_id(facts.spawner)
     parent = None if parent_alias is None else aliases.by_alias.get(parent_alias)
-    if parent is None:
-        return None
+    if parent is None or parent == entry.agent:
+        raise ValueError(f"Invalid legacy spawner for agent {entry.agent}")
     return WorkerIdentity(
         parent,
         aliases.by_agent.get(entry.agent),
@@ -98,7 +100,7 @@ def directory_worker(
 
 
 def managed_worker(facts: ManagedBirthFacts, model: str | None) -> WorkerIdentity | None:
-    parent = facts.parent if facts.parent is not None else facts.spawner
+    parent = facts.lineage_parent()
     if parent is None:
         return None
     return WorkerIdentity(parent, facts.alias, facts.label, facts.display_to_user, model)
@@ -174,7 +176,6 @@ class OperatorActivity:
                 "worker_observations": _observations(workers, identities) or None,
                 "worker": own_worker,
                 "alias": row.alias if own_worker is None else own_worker.alias,
-                "worker_parent": own_identity.parent if own_identity and own_worker else None,
             }
         )
 
@@ -403,6 +404,13 @@ class OperatorActivity:
             return platform_shells, len(platform_shells)
         return (), self._platform_shell_count(agent)
 
+    def _parent(self, agent: UUID) -> LiveAgentParent | None:
+        identity = self.workers.get(agent)
+        if identity is None:
+            return None
+        alias = None if self.aliases is None else self.aliases.by_agent.get(identity.parent)
+        return LiveAgentParent(agent=identity.parent, alias=None if alias is None else str(alias))
+
     def _project_activity(
         self,
         agent: UUID,
@@ -436,6 +444,7 @@ class OperatorActivity:
             chat_view=chat_view,
             alias=None if alias is None else str(alias),
             label=effective_label(conn, birth),
+            parent=self._parent(agent),
             host_model=self.models.get(agent),
             active_schedules=schedules,
             shells=platform_shells or None,

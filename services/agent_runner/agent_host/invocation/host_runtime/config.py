@@ -114,6 +114,10 @@ class ManagedBirthFacts(StrictJSON):
     label: str | None = None
     display_to_user: bool = True
 
+    def lineage_parent(self) -> UUID | None:
+        """The fork source, or the caller who spawned the Agent."""
+        return self.parent if self.parent is not None else self.spawner
+
 
 class ChatBirthConfig(StrictJSON):
     label: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")] | None = None
