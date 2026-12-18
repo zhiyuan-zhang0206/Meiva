@@ -205,7 +205,8 @@ def _cli_turn_observer(usage: HostUsageServices, watch: LiveChatWatch | None) ->
     return observe
 
 
-async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> None:
+async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asyncio.Event) -> bool:
+    """Serve until `stop`; return whether a quiesce (`/host-local/quiesce`) began before it."""
     home = instance.home
     managed = await asyncio.to_thread(
         prepare_managed_birth,
@@ -360,7 +361,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         harness.cli_turn_observers.append(_cli_turn_observer(usage, watch))
         for agent in active:
             _ = await asyncio.to_thread(turns.recover_startup, agent)
-        await _run_live_services(
+        return await _run_live_services(
             home,
             process,
             managed,
@@ -419,7 +420,7 @@ async def _run_live_services(
     watch: LiveChatWatch | None,
     shells: HostShells,
     usage: HostUsageServices,
-) -> None:
+) -> bool:
     config = process.config
     worker_identities = await asyncio.to_thread(
         operator_worker_identities,
@@ -637,10 +638,12 @@ async def _run_live_services(
             tasks, peer, home, process, stop, op_relay, op_workers, mcp_bridge, sched_peer
         )
         _ = await stop.wait()
+        quiesced = quiesce.is_quiescing()
         quiesce.shutdown(turns.cancel_for_shutdown)
         await listeners.aclose()
         inbox.stop()
         outbox.stop()
+    return quiesced
 
 
 def _start_peer_tasks(

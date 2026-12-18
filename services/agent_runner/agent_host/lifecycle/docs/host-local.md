@@ -102,6 +102,32 @@ closed does not stay alive. At start the host raises its open-file soft limit fr
 launchd's 256 to `DAEMON_FD_LIMIT` (10240, or the hard limit when lower) and logs
 the limit in force; the plist sets no resource limit.
 
+### Host lifecycle record
+
+The host records its own starts and stops in the `host_lifecycle` table of `state/host.db`
+(`host_runtime/host_db/lifecycle.py`); it is the table's only writer. Right after it takes the
+instance lock, `main()` mints a `boot_id` (UUID4 hex) and inserts one row with its pid, its
+`release` (the `releases/<release_id>` directory name it runs from, else the loaded commit, else
+`unknown`) and `started_at`, after deleting rows that started more than 90 days ago. A host task
+advances `heartbeat_at` every 60 seconds; a failed heartbeat write is logged, not fatal. At an
+orderly end the host sets `stopped_at` and `stop_reason`:
+
+| `stop_reason` | When |
+|---|---|
+| `quiesced` | a `/host-local/quiesce` drain began before the stop signal (the cutover's restart) |
+| `signal` | SIGTERM or SIGINT arrived without a quiesce |
+| `fatal` | serving or startup after the row's insert ended with an error (exit 1) |
+
+A hard kill or power loss leaves `stopped_at` NULL, which is the evidence of an unplanned stop;
+the last `heartbeat_at` bounds when it happened. The cutover's deploy-run record
+(`state/deploy-runs/cutover-<release>.json`) is written after the host reports ready, so a row
+carries no deploy-run id: join the two by `release`. `summarize_lifecycle`
+(`agent_host/lifecycle/host_lifecycle.py`) derives a window's figures from the rows: restarts are
+the rows started in the window, a restart is unplanned when its predecessor has no stop or a stop
+other than `quiesced`, and downtime adds each start's gap since its predecessor's stop, else its
+predecessor's last heartbeat. The table is additive (host.db schema version 16), so an older
+release ignores it and a rollback needs no migration.
+
 ### Turn recovery
 
 A turn that does not complete normally settles by its cause. Every path first
