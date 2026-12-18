@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import sys
 from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -10,6 +11,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of
+from base.lm.harness.antigravity.rpc import AntigravityServer, wait_for_antigravity_server
 
 _OBJ = TypeAdapter(dict[str, object])
 _CASCADE = "fixture-cascade"
@@ -52,15 +54,17 @@ class _App:
     def __init__(self, ticket: str, *, reveal: bool) -> None:
         self.ticket = ticket
         self.reveal = reveal
-        self.revoked = False
+        self.send_status = 200
+        self.on_send: Callable[[], None] | None = None
+        self.witness_errors = 0
+        self.witness_misses = 0
+        self.witness_reads = 0
         self.sent: list[str] = []
         self.witness: str | None = None
         self.received = asyncio.Event()
 
     async def rpc(self, path: str, headers: dict[str, str], body: dict[str, object]) -> Reply:
         assert headers.get("x-codeium-csrf-token") == self.ticket
-        if self.revoked:
-            return 401, {}
         if path.endswith("/GetConversationMetadata"):
             assert body == {"conversationId": _CASCADE}
             return 200, {"trajectoryId": "fixture-trajectory"}
@@ -68,12 +72,20 @@ class _App:
             key = body["clientMessageId"]
             assert isinstance(key, str)
             self.sent.append(key)
-            self.witness = key
+            if self.send_status == 200:
+                self.witness = key
+            if self.on_send is not None:
+                self.on_send()
             self.received.set()
-            return 200, {}
+            return self.send_status, {}
         if path.endswith("/GetAllCascadeTrajectories"):
             return 200, {"trajectorySummaries": {_CASCADE: {"status": "CASCADE_RUN_STATUS_IDLE"}}}
         assert path.endswith("/GetCascadeTrajectory")
+        self.witness_reads += 1
+        if self.witness_reads <= self.witness_errors:
+            return 503, {}
+        if self.witness_reads <= self.witness_errors + self.witness_misses:
+            return 200, {"status": "CASCADE_RUN_STATUS_IDLE", "trajectory": {}}
         steps = (
             [{"userInput": {"clientMessageId": self.witness}}]
             if self.witness and self.reveal
@@ -167,6 +179,22 @@ async def _bridge(
                 _ = await asyncio.wait_for(proc.wait(), 5)
 
 
+def _stage(home: Path) -> tuple[Path, Path]:
+    record = home / _CASCADE / ".system_generated" / "logs" / "transcript_full.jsonl"
+    record.parent.mkdir(parents=True)
+    record.touch()
+    _ = (home / "token").write_text("fixture-bearer")
+    _ = (home / "pairing").write_text("fixture-pairing")
+    return record, home / "sender" / "send-slot.json"
+
+
+async def _wait_for_ack(home: _Home, slot: Path) -> None:
+    _ = await asyncio.wait_for(home.ready.wait(), 6)
+    async with asyncio.timeout(3):
+        while slot.exists():
+            await asyncio.sleep(0.02)
+
+
 @pytest.mark.parametrize("phase", ["accepted", "submitting"])
 async def test_relaunch_settles_existing_slot_with_rotated_credentials(
     tmp_path: Path, phase: str
@@ -174,23 +202,16 @@ async def test_relaunch_settles_existing_slot_with_rotated_credentials(
     home = _Home()
     first = _App("fixture-first", reveal=phase == "accepted")
     second = _App("fixture-second", reveal=True)
-    record = tmp_path / _CASCADE / ".system_generated" / "logs" / "transcript_full.jsonl"
-    record.parent.mkdir(parents=True)
-    record.touch()
-    _ = (tmp_path / "token").write_text("fixture-bearer")
-    _ = (tmp_path / "pairing").write_text("fixture-pairing")
-    slot = tmp_path / "sender" / "send-slot.json"
+    record, slot = _stage(tmp_path)
     async with (
         _serve(home.rpc) as mcp_port,
         _serve(first.rpc) as before,
         _serve(second.rpc) as after,
     ):
         _register_endpoint(tmp_path, before, first.ticket)
-        async with _bridge(tmp_path, mcp_port, record) as bridge:
+        async with _bridge(tmp_path, mcp_port, record):
             reached = home.ack_reached if phase == "accepted" else first.received
             _ = await asyncio.wait_for(reached.wait(), 6)
-            first.revoked = True
-            assert await asyncio.wait_for(bridge.wait(), 6) != 0
         home.release_old_ack.set()
         (key,) = first.sent
         stored = _OBJ.validate_json(slot.read_bytes())
@@ -202,11 +223,74 @@ async def test_relaunch_settles_existing_slot_with_rotated_credentials(
 
         _register_endpoint(tmp_path, after, second.ticket)
         second.witness = key
+        if phase == "submitting":
+            second.witness_errors = 1
+            second.witness_misses = 1
         home.running = True
         async with _bridge(tmp_path, mcp_port, record):
-            _ = await asyncio.wait_for(home.ready.wait(), 6)
-            async with asyncio.timeout(3):
-                while slot.exists():
-                    await asyncio.sleep(0.02)
+            await _wait_for_ack(home, slot)
         assert home.ack_keys == [key]
-        assert second.sent == []
+        assert not second.sent
+        assert second.witness_reads == (3 if phase == "submitting" else 0)
+
+
+@pytest.mark.parametrize(
+    ("retry_status", "already_admitted"),
+    [(200, False), (503, False), (200, True)],
+    ids=["503-then-healthy", "503-twice", "503-with-witness"],
+)
+async def test_wake_rediscovery_checks_and_reuses_the_original_key(
+    tmp_path: Path, retry_status: int, already_admitted: bool
+) -> None:
+    home = _Home()
+    home.running = True
+    first = _App("fixture-first", reveal=False)
+    second = _App("fixture-second", reveal=True)
+    first.send_status = 503
+    second.send_status = retry_status
+    record, slot = _stage(tmp_path)
+    async with (
+        _serve(home.rpc) as mcp_port,
+        _serve(first.rpc) as before,
+        _serve(second.rpc) as after,
+    ):
+        _register_endpoint(tmp_path, before, first.ticket)
+
+        def rotate() -> None:
+            _register_endpoint(tmp_path, after, second.ticket)
+            if already_admitted:
+                second.witness = first.sent[0]
+
+        first.on_send = rotate
+        async with _bridge(tmp_path, mcp_port, record) as bridge:
+            if retry_status == 200:
+                await _wait_for_ack(home, slot)
+                assert bridge.returncode is None
+            else:
+                assert await asyncio.wait_for(bridge.wait(), 6) != 0
+
+    (key,) = first.sent
+    assert second.sent == ([] if already_admitted else [key])
+    assert second.witness_reads == (2 if retry_status == 200 and not already_admitted else 1)
+    assert home.ack_keys == ([key] if retry_status == 200 else [])
+    assert slot.exists() is (retry_status == 503)
+
+
+async def test_closed_app_waits_at_the_legacy_cadence_until_it_reopens(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    reopened = AntigravityServer("127.0.0.1:4102", "fixture-reopened")
+    sleeps: list[float] = []
+
+    async def discover() -> AntigravityServer:
+        if len(sleeps) < 2:
+            raise RuntimeError("No app in fixture")
+        return reopened
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    caplog.set_level(logging.INFO)
+    assert await wait_for_antigravity_server(discover, sleep=sleep) == reopened
+    assert sleeps == [30, 30]
+    assert sum("waiting for the Antigravity app" in row.message for row in caplog.records) == 1

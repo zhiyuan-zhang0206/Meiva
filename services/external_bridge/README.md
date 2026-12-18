@@ -3,9 +3,11 @@
 The sender connects a pre-provisioned ordinary Meiva home to one local
 Antigravity Cascade. The home owns the inbox, publication and Chat. The sender
 pulls ordinary input over scoped MCP, submits to the selected app endpoint and
-ACKs only after acceptance is proved. After a successful app response, the
-sender polls for the same admission key once per second for up to 55 seconds.
-If the key is still absent, the sender exits with the in-flight slot intact.
+ACKs only after acceptance is proved. A failed send triggers rediscovery and a
+check for the original admission key. If the key is absent, the sender retries
+once with that same key. Another send failure ends the wake and leaves its
+slot intact. After a successful send or when resuming a submitting slot, the
+sender waits up to 55 seconds for evidence and tolerates read failures.
 
 Publication linking requires a full transcript with the admission key.
 Antigravity CLI clients are unsupported for publication linking.
@@ -24,12 +26,13 @@ python -m services.external_bridge \
 
 Use `--transcript-path` to select a full record outside the default app data
 directory. The pairing file authenticates only the selected ordinary home and
-binding. An app connection or authentication failure exits the sender so its
-supervisor restarts it against the relaunched app. The send slot belongs to
+binding. While the app is closed, the sender stays up and discovers again
+every 30 seconds. It logs once per waiting period. The send slot belongs to
 the binding and Cascade and retains the original admission key.
 
 The sender reads RunStatus from the discovered endpoint and reports it to the
 home through paired MCP. Regular polls use a compact trajectory summary.
 When the Cascade reports idle with unfinished work, a steps-only request checks
-whether a step is still active. The home wakes Chat watchers on status changes
-and expires old reports when the sender stops reporting.
+whether a step is still active. A failed status sample reports unavailable
+and rediscovers on the next sample while inbox work continues. The home wakes
+Chat watchers on status changes and expires old reports when reporting stops.

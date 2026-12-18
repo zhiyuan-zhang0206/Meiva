@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,15 +11,15 @@ from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.lm.harness.antigravity.rpc import (
-    AgyPreSubmitError,
     AntigravityServer,
     HttpAgyConversationPort,
     antigravity_rpc,
     discover_antigravity_server,
     read_cascade_running,
     read_trajectory,
+    wait_for_antigravity_server,
 )
-from base.lm.harness.antigravity.trajectory import Trajectory
+from base.lm.harness.antigravity.trajectory import AgyInterfaceError
 from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
 
 from .core.attached_sender import AttachedSender
@@ -124,15 +124,6 @@ def _discover_cascade(cascade: str, home: Path) -> AntigravityServer:
     return discover_antigravity_server(home_dir=home, timeout=8, probe=probe)
 
 
-def _endpoint_failed(error: Exception) -> bool:
-    cause = error.__cause__ or error
-    return (
-        isinstance(error, (AgyPreSubmitError, TimeoutError))
-        or isinstance(cause, httpx.TransportError)
-        or (isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code in (401, 403))
-    )
-
-
 async def _app_server(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> AntigravityServer:
     if args.ls_address is None:
         return await asyncio.to_thread(_discover_cascade, args.session_id, ctx.home_dir)
@@ -145,6 +136,54 @@ async def _app_server(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> Antigra
     return server
 
 
+@dataclass(slots=True)
+class _CascadeConnection:
+    cascade: str
+    http: httpx.AsyncClient
+    discover: Callable[[], Awaitable[AntigravityServer]]
+    server: AntigravityServer | None = None
+
+    async def reconnect(self) -> None:
+        self.server = None
+        _ = await self._endpoint()
+
+    async def _endpoint(self) -> AntigravityServer:
+        if (server := self.server) is None:
+            server = await self.discover()
+            self.server = server
+        return server
+
+    async def send(self, text: str, key: str) -> object:
+        port = HttpAgyConversationPort(
+            server=await self._endpoint(), http_client=self.http, timeout_s=8
+        )
+        return await port.send_user_message(self.cascade, text, client_message_id=key)
+
+    async def witnessed(self, key: str) -> bool:
+        server = await self._endpoint()
+        try:
+            trajectory = await read_trajectory(
+                server, self.cascade, timeout=8, client=self.http, max_bytes=32 * 1024 * 1024
+            )
+        except (OSError, httpx.HTTPError, RuntimeError, ValueError):
+            self.server = None
+            raise
+        count = trajectory.client_message_ids().count(key)
+        if count > 1:
+            raise AgyInterfaceError("App admission key is ambiguous")
+        return count == 1
+
+    async def read_status(self) -> AttachedRunStatus:
+        server = await self._endpoint()
+        try:
+            async with asyncio.timeout(8):
+                live = await read_cascade_running(server, self.cascade, timeout=8, client=self.http)
+        except Exception:
+            self.server = None
+            raise
+        return "running" if live else "idle"
+
+
 async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
     record = _resolve_transcript_path(args, ctx).resolve(strict=True)
     if record.name != "transcript_full.jsonl" or record.parents[2].name != args.session_id:
@@ -152,34 +191,16 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
     pairing = args.pairing_file.read_text(encoding="utf-8").strip()
     if not pairing:
         raise ValueError("Pairing capability file is empty")
+    discovery = asyncio.Lock()
+
+    async def resolve() -> AntigravityServer:
+        async with discovery:
+            return await wait_for_antigravity_server(lambda: _app_server(args, ctx))
+
     async with httpx.AsyncClient(trust_env=False) as http:
-        server = await _app_server(args, ctx)
-        port = HttpAgyConversationPort(server=server, http_client=http, timeout_s=8)
-
-        async def send(text: str, key: str) -> object:
-            return await port.send_user_message(args.session_id, text, client_message_id=key)
-
-        async def trajectory() -> Trajectory:
-            async with asyncio.timeout(8):
-                return await read_trajectory(
-                    server, args.session_id, timeout=8, client=http, max_bytes=32 * 1024 * 1024
-                )
-
-        async def witnessed(key: str) -> bool:
-            return (await trajectory()).client_message_ids().count(key) == 1
-
-        async def read_status() -> AttachedRunStatus:
-            try:
-                async with asyncio.timeout(8):
-                    live = await read_cascade_running(
-                        server, args.session_id, timeout=8, client=http
-                    )
-            except (OSError, httpx.HTTPError, RuntimeError, ValueError) as error:
-                if _endpoint_failed(error):
-                    raise
-                return "unavailable"
-            return "running" if live else "idle"
-
+        server = await resolve()
+        delivery = _CascadeConnection(args.session_id, http, resolve, server)
+        status = _CascadeConnection(args.session_id, http, resolve, server)
         mcp = McpStreamableClient(
             args.mcp_url,
             _make_token_provider(args, ctx.environ),
@@ -193,9 +214,10 @@ async def _run_attached(args: _ParsedBridgeArgs, ctx: BridgeCliContext) -> None:
             mcp,
             args.state_dir / "send-slot.json",
             record.with_name(".meiva-attached-sender.lock"),
-            send,
-            witnessed,
-        ).run(read_status=read_status)
+            delivery.send,
+            delivery.witnessed,
+            delivery.reconnect,
+        ).run(read_status=status.read_status)
 
 
 def run_cli(argv: Sequence[str], *, ctx: BridgeCliContext) -> int:

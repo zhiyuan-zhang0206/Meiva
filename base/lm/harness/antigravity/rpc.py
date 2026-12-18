@@ -587,6 +587,29 @@ _log = logging.getLogger(__name__)
 DISCOVERY_RETRY_SECONDS: Final[float] = 30.0
 
 
+async def wait_for_antigravity_server(
+    discover: Callable[[], Awaitable[AntigravityServer]],
+    *,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> AntigravityServer:
+    waiting = False
+    while True:
+        try:
+            server = await discover()
+        except RuntimeError as error:
+            if not waiting:
+                _log.info(
+                    "%s; waiting for the Antigravity app (retrying every %.0fs)",
+                    error,
+                    DISCOVERY_RETRY_SECONDS,
+                )
+                waiting = True
+            await sleep(DISCOVERY_RETRY_SECONDS)
+            continue
+        _log.info("Connected to the Antigravity language_server at %s", server.address)
+        return server
+
+
 def _resolve_subagent_label(
     summary: Mapping[str, object],
     child_id: str,
@@ -690,7 +713,9 @@ class HttpAgyConversationPort(AgyConversationPort):
             return self.server
         async with self._discovery:
             if self._cached_server is None:
-                self._cached_server = await self._wait_for_server()
+                self._cached_server = await wait_for_antigravity_server(
+                    self._discover, sleep=self.sleep
+                )
             return self._cached_server
 
     async def _discover(self) -> AntigravityServer:
@@ -699,25 +724,6 @@ class HttpAgyConversationPort(AgyConversationPort):
         return await asyncio.to_thread(
             discover_antigravity_server, timeout=self.timeout_s, home_dir=self.home_dir
         )
-
-    # Discovery raises RuntimeError only when no language_server answers: the app is closed.
-    async def _wait_for_server(self) -> AntigravityServer:
-        waiting = False
-        while True:
-            try:
-                server = await self._discover()
-            except RuntimeError as exc:
-                if not waiting:
-                    _log.info(
-                        "%s; waiting for the Antigravity app (retrying every %.0fs)",
-                        exc,
-                        DISCOVERY_RETRY_SECONDS,
-                    )
-                    waiting = True
-                await self.sleep(DISCOVERY_RETRY_SECONDS)
-                continue
-            _log.info("Connected to the Antigravity language_server at %s", server.address)
-            return server
 
     async def _call[T](
         self,

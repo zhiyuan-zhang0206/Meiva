@@ -13,7 +13,11 @@ from pydantic import TypeAdapter
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.rpc import HttpAgyConversationPort, read_trajectory
+from base.lm.harness.antigravity.rpc import (
+    AgyPreSubmitError,
+    HttpAgyConversationPort,
+    read_trajectory,
+)
 from services.external_bridge.core.attached_sender import AdmissionUncertainError, AttachedSender
 from services.external_bridge.core.mcp_client import McpRpcError, McpStreamableClient
 
@@ -323,18 +327,19 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
         )
         slot = tmp_path / "send-slot.json"
         lock = tmp_path / "app.lock"
-        sender = AttachedSender(mcp, slot, lock, home.send, home.witnessed)
+        sender = AttachedSender(mcp, slot, lock, home.send, home.witnessed, _same_endpoint)
         with pytest.raises(AdmissionUncertainError):
             await sender.sweep()
         assert home.pending and slot.exists()
-        (key,) = home.sent
+        key, retry = home.sent
+        assert key == retry
         home.accepted.add(key)
         with pytest.raises(httpx.ReadError):
             await sender.sweep()
         assert not home.pending and slot.exists()
-        restarted = AttachedSender(mcp, slot, lock, home.send, home.witnessed)
+        restarted = AttachedSender(mcp, slot, lock, home.send, home.witnessed, _same_endpoint)
         await restarted.sweep()
-        assert home.sent == [key]
+        assert home.sent == [key, key]
         assert not slot.exists()
         (ready,) = [event async for event in mcp.iter_sse_events("fixture-agent")]
         assert ready.event == "keepalive"
@@ -345,23 +350,27 @@ async def test_attached_sender_reconciles_without_resend_and_proves_zero_ack(
             _ = task.cancel()
 
 
+async def _same_endpoint() -> None:
+    return None
+
+
 async def _running() -> AttachedRunStatus:
     return "running"
 
 
-@pytest.mark.parametrize("inner", [False, True])
-async def test_malformed_status_report_does_not_cancel_inbox_send(
-    tmp_path: Path, inner: bool
+@pytest.mark.parametrize("failure", ["outer-json", "inner-json", "read-timeout"])
+async def test_advisory_status_failure_does_not_cancel_inbox_send(
+    tmp_path: Path, failure: str
 ) -> None:
     home = _ClientHome()
     home.lose_ack = False
     sending = asyncio.Event()
 
     def wire(request: httpx.Request) -> httpx.Response:
-        if b'"report_runtime_state"' not in request.content:
+        if b'"report_runtime_state"' not in request.content or failure == "read-timeout":
             return home.wire(request)
         home.status_reported.set()
-        if inner:
+        if failure == "inner-json":
             return httpx.Response(200, json={"result": {"content": [{"text": "{broken"}]}})
         return httpx.Response(200, content=b"{broken")
 
@@ -373,6 +382,9 @@ async def test_malformed_status_report_does_not_cancel_inbox_send(
 
     async def read_status() -> AttachedRunStatus:
         _ = await sending.wait()
+        if failure == "read-timeout":
+            async with asyncio.timeout(0):
+                await asyncio.sleep(0)
         return "running"
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(wire)) as http:
@@ -386,13 +398,51 @@ async def test_malformed_status_report_does_not_cancel_inbox_send(
             client_pairing="test-pairing",
         )
         slot = tmp_path / "send-slot.json"
-        sender = AttachedSender(mcp, slot, tmp_path / "app.lock", send, home.witnessed)
+        sender = AttachedSender(
+            mcp, slot, tmp_path / "app.lock", send, home.witnessed, _same_endpoint
+        )
         async with asyncio.TaskGroup() as tasks:
             task = tasks.create_task(sender.run(read_status=read_status))
             _ = await asyncio.wait_for(home.acked.wait(), 5)
             _ = task.cancel()
     assert not slot.exists()
     assert home.ack_keys == list(home.accepted)
+    if failure == "read-timeout":
+        assert home.status == "unavailable"
+
+
+async def test_connection_refusal_exhausts_same_key_after_one_retry(tmp_path: Path) -> None:
+    home = _ClientHome()
+    attempted: list[str] = []
+    discovery = 0
+
+    async def send(_text: str, key: str) -> None:
+        attempted.append(key)
+        raise AgyPreSubmitError("Test connection refused before the app write")
+
+    async def rediscover() -> None:
+        nonlocal discovery
+        discovery += 1
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(home.wire)) as http:
+        mcp = McpStreamableClient(
+            "https://meiva.example/mcp",
+            lambda: _TEST_BEARER,
+            http,
+            agent_uuid="fixture-agent",
+            binding_id="a" * 32,
+            cascade_id="cascade",
+            client_pairing="test-pairing",
+        )
+        path = tmp_path / "slot.json"
+        sender = AttachedSender(mcp, path, tmp_path / "lock", send, home.witnessed, rediscover)
+        with pytest.RaisesGroup(pytest.RaisesExc(AdmissionUncertainError, match="wake exhausted")):
+            await asyncio.wait_for(sender.run(read_status=_running), 4)
+    first, second = attempted
+    assert first == second
+    assert discovery == 1
+    assert path.exists()
+    assert not home.ack_keys
 
 
 class _DelayedAdmission:
@@ -459,7 +509,7 @@ async def test_attached_sender_waits_for_admission_after_app_success(
 
         slot = tmp_path / "send-slot.json"
         sender = AttachedSender(
-            mcp, slot, tmp_path / "app.lock", send, witnessed, admission_wait_s=2.5
+            mcp, slot, tmp_path / "app.lock", send, witnessed, _same_endpoint, admission_wait_s=2.5
         )
         if reveal:
             await sender.sweep()

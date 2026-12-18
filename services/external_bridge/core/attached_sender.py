@@ -15,7 +15,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from base.api_contracts.live_chat import AttachedRunStatus
 from base.host.atomic_io import fsync_parent, write_text_atomic
-from base.lm.harness.antigravity.rpc import AgyPreSubmitError
 
 from .mcp_client import McpRpcError, McpStreamableClient
 
@@ -23,6 +22,7 @@ _log = logging.getLogger(__name__)
 _PAGE_SIZE = 50
 _ADMISSION_WAIT_S = 55
 _ADMISSION_POLL_S = 1
+_APP_ERRORS = (OSError, RuntimeError, ValueError, httpx.HTTPError)
 type ReadStatus = Callable[[], Awaitable[AttachedRunStatus]]
 
 
@@ -62,6 +62,7 @@ class AttachedSender:
     lock_path: Path
     send: Callable[[str, str], Awaitable[object]]
     witnessed: Callable[[str], Awaitable[bool]]
+    rediscover: Callable[[], Awaitable[None]]
     admission_wait_s: float = field(default=_ADMISSION_WAIT_S, kw_only=True)
 
     def _binding(self) -> str:
@@ -79,37 +80,50 @@ class AttachedSender:
     def _save(self, slot: SendSlot) -> None:
         write_text_atomic(self.slot_path, slot.model_dump_json(), mode=0o600, sync_parent=True)
 
-    async def _wait_for_witness(self, native_key: str) -> bool:
-        deadline = asyncio.timeout(self.admission_wait_s)
+    async def _observe_admission(self, slot: SendSlot, *, allow_absence: bool = False) -> bool:
         try:
-            async with deadline:
-                while not await self.witnessed(native_key):
+            async with asyncio.timeout(self.admission_wait_s):
+                while True:
+                    try:
+                        found = await self.witnessed(slot.native_key)
+                    except _APP_ERRORS as error:
+                        _log.debug("App admission read failed (%s)", type(error).__name__)
+                    else:
+                        if found or allow_absence:
+                            return found
                     await asyncio.sleep(_ADMISSION_POLL_S)
-        except TimeoutError:
-            if not deadline.expired():
-                raise
-            return False
-        return True
+        except TimeoutError as error:
+            raise AdmissionUncertainError(
+                f"App admission is unconfirmed for inbox ID {slot.inbox_id}"
+            ) from error
 
-    async def _settle(self, slot: SendSlot, *, wait_for_witness: bool = False) -> None:
+    async def _ack(self, slot: SendSlot) -> None:
+        if slot.phase == "submitting":
+            self._save(slot.model_copy(update={"phase": "accepted"}))
+        await self.mcp.ack_client_inbox(slot.inbox_id, native_key=slot.native_key)
+        self._clear_slot()
+
+    async def _settle(self, slot: SendSlot) -> None:
         if slot.binding_id != self._binding() or slot.cascade_id != self._cascade():
             raise AdmissionUncertainError("The send slot belongs to a previous client binding")
         if slot.phase == "submitting":
+            _ = await self._observe_admission(slot)
+        await self._ack(slot)
+
+    async def _send_wake(self, text: str, slot: SendSlot) -> None:
+        try:
+            _ = await self.send(text, slot.native_key)
+        except _APP_ERRORS:
+            await self.rediscover()
+            if await self._observe_admission(slot, allow_absence=True):
+                return
             try:
-                witness = self._wait_for_witness if wait_for_witness else self.witnessed
-                witnessed = await witness(slot.native_key)
-            except (OSError, RuntimeError, ValueError, httpx.HTTPError) as error:
+                _ = await self.send(text, slot.native_key)
+            except _APP_ERRORS as error:
                 raise AdmissionUncertainError(
-                    f"App admission evidence unavailable for inbox ID {slot.inbox_id}"
+                    f"App wake exhausted for inbox ID {slot.inbox_id}"
                 ) from error
-            if not witnessed:
-                raise AdmissionUncertainError(
-                    f"App admission is unconfirmed for inbox ID {slot.inbox_id}"
-                )
-            slot = slot.model_copy(update={"phase": "accepted"})
-            self._save(slot)
-        await self.mcp.ack_client_inbox(slot.inbox_id, native_key=slot.native_key)
-        self._clear_slot()
+        _ = await self._observe_admission(slot)
 
     def _clear_slot(self) -> None:
         self.slot_path.unlink()
@@ -128,19 +142,8 @@ class AttachedSender:
             phase="submitting",
         )
         self._save(slot)
-        try:
-            _ = await self.send(item.content, key)
-        except AgyPreSubmitError:
-            self._clear_slot()
-            raise
-        except (OSError, RuntimeError, ValueError, httpx.HTTPError) as error:
-            # A response error can follow an app write. Reconciliation uses only native evidence.
-            try:
-                await self._settle(slot)
-            except AdmissionUncertainError as uncertain:
-                raise uncertain from error
-        else:
-            await self._settle(slot, wait_for_witness=True)
+        await self._send_wake(item.content, slot)
+        await self._ack(slot)
 
     async def sweep(self) -> None:
         if self.slot_path.exists():
@@ -166,7 +169,11 @@ class AttachedSender:
 
     async def _report_status(self, read_status: ReadStatus) -> None:
         while True:
-            status = await read_status()
+            try:
+                status = await read_status()
+            except Exception as error:
+                _log.debug("Attached status read failed (%s)", type(error).__name__)
+                status = "unavailable"
             try:
                 await self.mcp.report_runtime_state(status)
             except (McpRpcError, OSError, httpx.HTTPError) as error:
@@ -181,7 +188,7 @@ class AttachedSender:
                 async with aclosing(self._watch(agent)) as hints:
                     async for _ in hints:
                         await self.sweep()
-            except (AgyPreSubmitError, httpx.TransportError, TimeoutError):
+            except (httpx.TransportError, TimeoutError):
                 # The slot survives lost ACKs and possible app writes.
                 await asyncio.sleep(1)
             else:
