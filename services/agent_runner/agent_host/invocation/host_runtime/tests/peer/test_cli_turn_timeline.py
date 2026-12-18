@@ -156,6 +156,24 @@ async def test_each_cli_turn_is_on_one_page_after_the_row_it_follows(
     assert keys == sorted(set(keys), reverse=True), "each row has one strictly ordered key"
 
 
+async def test_a_byte_cut_resumes_after_the_last_whole_inbox_group(tmp_path: Path) -> None:
+    writes, turns, routes = await _host(tmp_path)
+    older = submit_chat(writes, "a" * (260 << 10))
+    assert await turns.run_next(AGENT) is not None
+    _cli_turn(writes, "older")
+    newer = submit_chat(writes, "b" * (260 << 10))
+    assert await turns.run_next(AGENT) is not None
+    _cli_turn(writes, "newer")
+    first = await _page(routes, order="desc", before_prior_id="latest")
+    assert first["next_before_id"] == newer
+    (row,) = _ROWS.validate_python(first["entries"])
+    assert row["inbox_id"] == newer and _replies(row["cli_turns"]) == ["answer newer"]
+    second = await _page(routes, order="desc", before_id=newer, before_prior_id="latest")
+    assert second["next_before_id"] is None
+    (row,) = _ROWS.validate_python(second["entries"])
+    assert row["inbox_id"] == older and _replies(row["cli_turns"]) == ["answer older"]
+
+
 def _without_wall_clock(page: dict[str, JsonValue]) -> dict[str, JsonValue]:
     """The page with the accept time of its inputs, the one wall-clock field, pinned."""
     entries = [

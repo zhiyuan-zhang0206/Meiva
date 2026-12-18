@@ -25,8 +25,8 @@ from base.lm.harness.session.transcript.projection import Projector
 # window, or the live reads that follow the file) and is ordered like the file. The one thing the entries
 # cannot say is who a person's message came from: the inputs the host sent are given to `register` (their key and
 # the timeline item of each inbox row they carried), and a row of the record whose id is one of theirs shows
-# those items, one per message. A person's input no one registered is an input of the host's own (a context
-# reset, a recovery note): it is not shown.
+# those items, one per message. The managed view hides unmatched inputs, which can include host context
+# or recovery notes. A selected native session can show its human input and assistant text privately.
 # A tool call with no result yet is shown as running (`activity_pending`) while the projection says
 # it is still open: no later turn has begun and the record has not ended the turn. When its result arrives the
 # same item is projected again without the flag. `RecordProjector` keeps what a read-after-read needs (the
@@ -74,10 +74,12 @@ class RecordProjector:
         policy: ReplyPolicy,
         render_tool: Callable[[str, Mapping[str, object]], str],
         wire_id: Callable[[str], str],
+        native_session: bool = False,
     ) -> None:
         self._policy = policy
         self._render = render_tool
         self._wire_id = wire_id
+        self._native_session = native_session
         self._projector = Projector()
         self._sent_items: dict[str, TimelineItem] = {}
         self._registered: set[str] = set()
@@ -115,7 +117,7 @@ class RecordProjector:
         )
         every = projection.drafts
         drafts = sorted(
-            (draft for draft in projection.drafts if draft.source != UNMATCHED),
+            (draft for draft in every if self._native_session or draft.source != UNMATCHED),
             key=lambda draft: (draft.order.seq, draft.order.sub, draft.slot),
         )
         made: list[ProjectedItem] = []
@@ -172,6 +174,11 @@ class RecordProjector:
         )
         is_call = draft.kind is DraftKind.AGENT_CODE
         update: dict[str, object] = {"item_id": f"h{draft.order.seq}.{index}"}
+        if self._native_session and draft.kind in (DraftKind.INBOUND_CHAT, DraftKind.AGENT_CHAT):
+            if draft.source == UNMATCHED:
+                update["source"] = "native"
+            if draft.part_ref is None:
+                update["user_facing"] = False
         if item.created_at:
             update["created_at"] = _normalized(item.created_at)
         if is_call and draft.tool_use_id in unanswered:

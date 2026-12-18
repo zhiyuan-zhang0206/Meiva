@@ -108,3 +108,11 @@ Native checkpoint observations retain reasoning and execution durations.
 Provider timing evidence retains measured external reasoning durations.
 These observations can fill an indexed event's protocol timestamps when a
 source supplies the required time anchors.
+
+
+## Live Chat pages
+
+Managed Live Chat builds a page from inbox groups. A group carries its independently proved CLI
+publications in the same order as their existing inbox placement. The page assembler keeps that
+group together when enforcing the managed byte budget. The continuation names the last accepted
+group so a budget cut leaves the next group for the following request.

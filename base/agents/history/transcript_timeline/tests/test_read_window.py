@@ -86,7 +86,7 @@ def test_pages_before_a_cursor_tile_the_record_without_gaps_or_repeats(tmp_path:
         pages = [*ids, *pages]
         if not page.has_more:
             break
-        before = page.items[0].offset
+        before = page.before
     assert pages == whole
     assert len(whole) > 8
 
@@ -103,7 +103,7 @@ def test_pages_above_a_floor_tile_the_rows_from_it_and_stop_there(tmp_path: Path
         pages = [*(p.item.item_id for p in page.items), *pages]
         if not page.has_more:
             break
-        before = page.items[0].offset
+        before = page.before
     assert pages == expected
     assert window(file, limit=1000, floor=floor).has_more is False
 
@@ -115,16 +115,21 @@ def test_a_window_that_ends_at_its_floor_is_empty_and_final(tmp_path: Path) -> N
     assert (page.items, page.has_more) == ((), False)
 
 
+@pytest.mark.parametrize("native_session", [False, True])
 def test_a_call_without_a_result_is_running_until_its_result_is_in_the_record(
-    tmp_path: Path,
+    tmp_path: Path, native_session: bool
 ) -> None:
     lines = fixture_text("basic").splitlines(keepends=True)
     call_at = next(i for i, line in enumerate(lines) if '"type":"tool_use"' in line)
-    partial = write(tmp_path / "partial.jsonl", "".join(lines[: call_at + 1]))
-    call = next(p.item for p in window(partial).items if p.item.kind == "agent_code")
+    path = tmp_path / "record.jsonl"
+    file = write(path, "".join(lines[: call_at + 1]))
+    first = window(file, native_session=native_session)
+    call = next(p.item for p in first.items if p.item.kind == "agent_code")
     assert call.activity_pending is True
-    done = write(tmp_path / "done.jsonl", "".join(lines))
-    settled = next(p.item for p in window(done).items if p.item.kind == "agent_code")
+    with path.open("a") as stream:
+        _ = stream.writelines(lines[call_at + 1 :])
+    updated = window(file, native_session=native_session)
+    settled = next(p.item for p in updated.items if p.item.kind == "agent_code")
     assert settled.activity_pending is None
     assert settled.item_id == call.item_id, "the same item, updated in place"
 
@@ -222,7 +227,10 @@ def test_a_request_never_reads_past_its_hard_cap_and_says_there_is_more(tmp_path
     file = write(tmp_path / "huge.jsonl", generation(fixture_text("basic"), 1) + _filler(40))
     found = window(file, limit=50)
     assert found.items == () and found.has_more
-    assert file.bytes_read <= MAX_REQUEST_BYTES + 1024 * 1024
+    assert file.bytes_read <= MAX_REQUEST_BYTES
+    assert found.before is not None and 0 < found.before < file.size()
+    second = window(file, limit=50, before=found.before)
+    assert second.before is not None and second.before < found.before
 
 
 # meiva:note
