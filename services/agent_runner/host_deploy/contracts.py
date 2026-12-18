@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -93,8 +93,23 @@ class HostLayout:
         return self.state_dir / "deploy-artifacts"
 
     @property
+    def activation_lock(self) -> Path:
+        return self.deploy_runs_dir / "activation.lock"
+
+    @property
     def backups_dir(self) -> Path:
         return self.state_dir / "backups"
+
+
+AWAITING_COMMIT = "awaiting_commit"
+
+
+def fleet_commit_ready(doc: Mapping[str, object]) -> bool:
+    return (
+        doc.get("status") == "activating"
+        and doc.get("phase") == AWAITING_COMMIT
+        and doc.get("healthy") is True
+    )
 
 
 DeployDecision = Literal["commit", "rollback"]

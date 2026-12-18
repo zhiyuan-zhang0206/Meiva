@@ -75,6 +75,7 @@ class HostRolloutResult:
     # phase this host went through: prepare, activate, commit or rollback.
     outcome: str = ""
     phase_s: dict[str, float] = field(default_factory=dict)
+    recovery_commands: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,6 +91,7 @@ class FleetRolloutResult:
     # fleet_wall_s (true elapsed wall clock, never a sum of concurrent host durations), full_bytes,
     # delta_bytes.
     controller_timings: dict[str, float] = field(default_factory=dict)
+    fleet_split: bool = False
 
 
 def default_runner(argv: Sequence[str], stdin: bytes | None = None) -> tuple[int, str, str]:

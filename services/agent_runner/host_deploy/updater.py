@@ -19,6 +19,7 @@ from base.native_process.os_platform import file_lock
 
 from .config import DEFAULT_EXTRA_PATH
 from .contracts import (
+    AWAITING_COMMIT,
     ActivateSpec,
     Clock,
     DeployResult,
@@ -75,7 +76,6 @@ DiffFn = Callable[..., tuple[str, ...] | None]
 # While a healthy release waits for the fleet commit: how often it looks, and how many health
 # probes in a row may fail before it flips back on its own.
 _COMMIT_POLL_S = 0.5
-_HEALTH_FAILURES_TO_ROLL_BACK = 3
 
 # The stdlib-only launchers every unit plist runs; a release ships them, activation installs them.
 _ENTRYPOINT_SOURCE = Path("scripts") / "host_ops" / "host_deploy"
@@ -263,21 +263,34 @@ class _Activation:
         spec = self.spec
         if spec.commit_timeout_s is None:
             return
-        write_deploy_status(
-            self.status_path,
-            DeployResult(
-                release_id=spec.release_id,
-                status="activating",
-                current_target=str(read_symlink_target(self.layout.current_link)),
-                previous_target=str(read_symlink_target(self.layout.previous_link)),
-                backup_dir=None,
-                message=f"{spec.release_id} is healthy; waiting for the fleet commit",
-            ),
-            now=self.clock(),
-            extra={"commit_sha": spec.commit_sha, **extra, "phase": "awaiting_commit"},
+        waiting = DeployResult(
+            release_id=spec.release_id,
+            status="activating",
+            current_target=str(read_symlink_target(self.layout.current_link)),
+            previous_target=str(read_symlink_target(self.layout.previous_link)),
+            backup_dir=None,
+            message=f"{spec.release_id} is waiting for the fleet decision",
         )
+
+        def report_health(*, healthy: bool) -> None:
+            write_deploy_status(
+                self.status_path,
+                waiting,
+                now=self.clock(),
+                extra={
+                    "commit_sha": spec.commit_sha,
+                    **extra,
+                    "phase": AWAITING_COMMIT,
+                    "healthy": healthy,
+                    "message": waiting.message
+                    if healthy
+                    else "host or web health failed while waiting for the fleet decision",
+                },
+            )
+
+        report_health(healthy=True)
+        last_health = True
         deadline = self.monotonic() + spec.commit_timeout_s
-        failures = 0
         with self.recorder.stage("await_commit"):
             while True:
                 decision = read_deploy_decision(self.layout, spec.release_id)
@@ -288,13 +301,11 @@ class _Activation:
                 healthy = self.host_healthy(spec.commit_sha) and (
                     web_label is None or self.web_healthy(web_label, release)
                 )
-                failures = 0 if healthy else failures + 1
-                if failures >= _HEALTH_FAILURES_TO_ROLL_BACK:
-                    raise RuntimeError(
-                        "host or web health failed while waiting for the fleet commit"
-                    )
+                if healthy != last_health:
+                    report_health(healthy=healthy)
+                    last_health = healthy
                 if self.monotonic() >= deadline:
-                    raise RuntimeError(f"no fleet commit within {spec.commit_timeout_s:g}s")
+                    raise RuntimeError(f"no fleet decision within {spec.commit_timeout_s:g}s")
                 self.sleep(_COMMIT_POLL_S)
 
     def web_healthy(self, label: str, release: Path) -> bool:
@@ -543,7 +554,7 @@ def run_transient_update(
         echo=echo,
     )
     try:
-        with file_lock(layout.deploy_runs_dir / "activation.lock"):
+        with file_lock(layout.activation_lock):
             cur, prev = (
                 read_symlink_target(layout.current_link),
                 read_symlink_target(layout.previous_link),
@@ -588,16 +599,22 @@ def run_transient_update(
                 )
                 extra = {}
             ok = result.status == "active"
+            prune_locally = ok and spec.commit_timeout_s is None
             recorder.flush()
             write_deploy_status(
                 status_path,
                 result,
                 now=clock(),
-                extra={**base_extra, **extra, "ok": ok, "prune_pending": ok},
+                extra={**base_extra, **extra, "ok": ok, "prune_pending": prune_locally},
             )
-            if ok:
-                run_post_active_prune(
-                    spec, activation.layout, recorder=recorder, status_path=status_path, prune=prune
+            if prune_locally:
+                _ = run_post_active_prune(
+                    spec.release_id,
+                    spec.keep_releases,
+                    activation.layout,
+                    recorder=recorder,
+                    status_path=status_path,
+                    prune=prune,
                 )
             return result
     finally:

@@ -5,6 +5,7 @@ import logging
 import re
 import threading
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from services.agent_runner.host_deploy.contracts import (
     DeployResult,
     HostLayout,
     SubprocessRunner,
+    deploy_decision_path,
 )
 from services.agent_runner.host_deploy.deploy_inputs import (
     backend_lock_digest,
@@ -316,13 +318,13 @@ def test_status_is_active_before_prune_runs_and_prune_is_recorded_async(tmp_path
     status_path = layout.deploy_runs_dir / "rel-new.json"
     observed: dict[str, object] = {}
 
-    def spying(s: ActivateSpec, lay: HostLayout) -> dict[str, list[str]]:
+    def spying(release_id: str, keep: int, lay: HostLayout) -> dict[str, list[str]]:
         doc = read_deploy_status(status_path)
         assert doc is not None
         observed["status_at_prune_start"] = doc["status"]
         observed["pending"] = doc["prune_pending"]
         observed["stage_names"] = {x["name"] for x in _stages_of(doc)}
-        return deploy_prune.prune_superseded(s, lay)
+        return deploy_prune.prune_superseded(release_id, keep, lay)
 
     calls: list[list[str]] = []
     res = run_transient_update(
@@ -365,7 +367,7 @@ def test_prune_failure_never_changes_the_active_outcome(tmp_path: Path) -> None:
     layout = _activate_env(tmp_path)
     spec = _spec(tmp_path)
 
-    def explode(_s: ActivateSpec, _l: HostLayout) -> dict[str, list[str]]:
+    def explode(_release_id: str, _keep: int, _l: HostLayout) -> dict[str, list[str]]:
         raise OSError("disk gone")
 
     res = run_transient_update(
@@ -553,3 +555,44 @@ def test_iso_timestamps_from_quiesce_endpoint_give_internal_downtime(tmp_path: P
     )
     assert res.status == "active"
     assert doc["host_downtime_internal_s"] == 2.5
+
+
+def test_unhealthy_web_waiter_reports_health_but_waits_for_controller_rollback(
+    tmp_path: Path,
+) -> None:
+    layout = _activate_env(tmp_path)
+    spec = replace(_spec(tmp_path), commit_timeout_s=30.0)
+    elapsed = 0.0
+    target_probes = 0
+    waiting_samples: list[object] = []
+
+    def probe_web(_url: str, _timeout: float) -> bool:
+        nonlocal target_probes
+        if layout.current_link.resolve().name != "rel-new":
+            return True
+        target_probes += 1
+        return target_probes == 1
+
+    def sleep(secs: float) -> None:
+        nonlocal elapsed
+        elapsed += secs
+        doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
+        assert doc is not None and doc["phase"] == "awaiting_commit"
+        assert layout.current_link.resolve().name == "rel-new"
+        waiting_samples.append(doc["healthy"])
+        if len(waiting_samples) == 4:
+            _ = deploy_decision_path(layout, "rel-new").write_text("rollback")
+
+    result = run_transient_update(
+        spec,
+        clock=lambda: _NOW,
+        monotonic=lambda: elapsed,
+        sleep=sleep,
+        run_subprocess=_launchd_run([], layout),
+        probe_health=lambda _u, _t: (True, "n" * 40),
+        probe_url=probe_web,
+    )
+    assert waiting_samples == [False] * 4
+    assert result.status == "rolled_back" and "controller rolled the fleet back" in result.message
+    assert layout.current_link.resolve().name == "rel-prev"
+    assert (layout.releases_dir / "rel-old").is_dir()
