@@ -42,7 +42,7 @@ def test_release_gate_supports_scheduled_train_and_manual_dispatch() -> None:
     assert "pull-requests" not in workflow["permissions"]
 
 
-_CHECKS = ("static-and-structure", "backend-static", "frontend", "backend", "e2e")
+_CHECKS = ("static-and-structure", "backend-static", "frontend", "backend")
 
 
 def test_preflight_checks_its_dispatch_commit_and_cannot_publish() -> None:
@@ -120,7 +120,7 @@ def test_release_gate_splits_restore_durations_resolved_by_precheck() -> None:
         "steps.target.outputs.skip_train != 'true' && steps.evidence.outputs.run_id == ''"
     )
     assert jobs["backend-static"]["strategy"]["matrix"]["group"] == list(range(1, 9))
-    for split_leg in ("backend-static", "backend", "e2e"):
+    for split_leg in ("backend-static", "backend"):
         restore = _step(jobs[split_leg]["steps"], "Restore the test durations")
         assert restore["uses"] == "./.github/actions/restore-test-durations"
         assert restore["with"]["key"] == "${{ needs.precheck.outputs.durations_key }}"

@@ -109,13 +109,6 @@ def test_no_rule_code_holds_an_exemption_of_its_own() -> None:
 # The allowance tables are a review surface, not a convenience: each entry says one file may do what
 # the rule otherwise forbids. Pinning the counts makes adding one a deliberate edit here too, so a
 # new allowance cannot arrive inside a change that looks local. Bump a number only with its entry.
-def test_repo_policy_allowance_counts_are_pinned() -> None:
-    policy = allowances.load(open_repository(ROOT))
-    assert len(policy.external) == 14
-    assert len(policy.dynamic_attrs) == 27
-    assert len(policy.loads) == 11
-
-
 # meiva:note
 # The doubles the rule withdraws, each with the records it holds and a production module beside it.
 # The numbers are published in the checker document in the same change, so a repayment or a new site

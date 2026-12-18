@@ -483,113 +483,20 @@ jobs:
       - name: Run the backend suite
         run: >
           uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests
-          --ignore=tests/e2e -m "not flaky" -n 4 --dist=loadfile
+          -m "not flaky" -n 4 --dist=loadfile
           --splits 8 --group ${{ matrix.group }} --splitting-algorithm least_duration
 
       - name: Run flaky backend bucket serially (shard 1)
         if: ${{ matrix.group == 1 }}
         run: |
           set +e
-          uv run pytest -m flaky --omit-static-tests --ignore=tests/e2e -q
+          uv run pytest -m flaky --omit-static-tests -q
           status=$?
           if [ "$status" = 5 ]; then exit 0; fi
           exit "$status"
 
-  e2e:
-    name: e2e full matrix (${{ matrix.group }}/4)
-    needs: precheck
-    if: needs.precheck.outputs.skip_train != 'true' && needs.precheck.outputs.evidence_run == ''
-    runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
-      options: --init --shm-size=2g
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.precheck.outputs.sha }}
-          persist-credentials: false
-
-      - name: Restore the test durations
-        uses: ./.github/actions/restore-test-durations
-        with:
-          key: ${{ needs.precheck.outputs.durations_key }}
-
-      - name: Cache uv wheels
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/uv
-          key: uv-container-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-          restore-keys: |
-            uv-container-${{ runner.os }}-
-
-      - name: Install locked Python environment
-        run: uv sync --frozen
-
-      - name: Cache frontend node_modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ui/web/node_modules
-          key: ui-web-node-modules-${{ runner.os }}-${{ hashFiles('ui/web/pnpm-lock.yaml') }}
-
-      - name: Install frontend deps
-        timeout-minutes: 5
-        uses: ./.github/actions/pnpm-install
-
-      - name: Restore Playwright chromium cache
-        id: playwright-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-
-      - name: Install Playwright chromium
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 10
-        run: timeout 300 uv run playwright install chromium
-
-      - name: Save Playwright chromium cache
-        if: success() && steps.playwright-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
-
-      - name: Run the e2e suite
-        id: pytest-e2e
-        shell: bash
-        run: |
-          uv run pytest tests/e2e/ -v -n 2 \
-            --splits 4 --group ${{ matrix.group }} \
-            --splitting-algorithm least_duration \
-            --junit-xml=tmp/junit-e2e-shard-${{ matrix.group }}.xml -o junit_family=xunit1
-
-      - name: Upload native test reports
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-results-e2e-shard-${{ matrix.group }}
-          path: tmp/junit-e2e-shard-*.xml
-          if-no-files-found: warn
-
-      - name: Upload e2e logs on failure
-        if: failure()
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-logs-matrix-${{ matrix.group }}
-          path: tmp/e2e-logs/
-
   certify:
-    needs: [precheck, static-and-structure, backend-static, frontend, backend, e2e]
+    needs: [precheck, static-and-structure, backend-static, frontend, backend]
     if: >-
       !cancelled() && !failure() &&
       needs.precheck.result == 'success' &&
@@ -600,8 +507,7 @@ jobs:
         (needs.static-and-structure.result == 'success' &&
          needs.backend-static.result == 'success' &&
          needs.frontend.result == 'success' &&
-         needs.backend.result == 'success' &&
-         needs.e2e.result == 'success'))
+         needs.backend.result == 'success'))
     permissions:
       contents: write
     name: Certify and publish channel/latest

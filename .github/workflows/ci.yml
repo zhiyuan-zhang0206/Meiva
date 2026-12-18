@@ -165,12 +165,20 @@ jobs:
             --batch-body "$GITHUB_EVENT_PATH" \
             --json | tee "$SELECTION_TMP/selector-output.json"
           SELECTION_JSON="$SELECTION_TMP/selector-output.json" python3 - <<'PY'
+          from scripts.ci.node_gateway_scope import PATTERNS, runs_node_gateway
+
           import hashlib
           import json
           import os
           from pathlib import Path
 
           selection = json.loads(Path(os.environ["SELECTION_JSON"]).read_text())
+          if selection["decision"] == "SELECTED" and runs_node_gateway(
+              backend=True, mode="enforce", decision="SELECTED", selected=selection["tests"]
+          ):
+              node_tests = {str(path) for pattern in PATTERNS for path in Path().glob(pattern)}
+              selection["tests"] = sorted(set(selection["tests"]) | node_tests)
+              selection["count"] = len(selection["tests"])
           # meiva:note
           # One visible line per run: a subset job that times out cannot be diagnosed
           # without knowing what was selected and how large it was, and these values only
@@ -1364,7 +1372,7 @@ jobs:
             --count 8 --plan tmp/file-shards/plan.json --stacks tmp/file-shards/plan-stacks.log \
             2>&1 | tee tmp/file-shards/plan-collection.log
           set +e
-          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e -m "not flaky" -n 4 --dist=loadfile \
+          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
             -p scripts.ci.file_shard_shadow --file-shard-execute \
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
             --file-shard-report=tmp/file-shards/collection-a1.json \
@@ -1385,7 +1393,7 @@ jobs:
             echo "FLAKE-RETRY group=${{ matrix.group }} attempt=1 exit=$status"
             echo "retried=true" >> "$GITHUB_OUTPUT"
             rm -f "$COVERAGE_FILE"
-            uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e -m "not flaky" -n 4 --dist=loadfile \
+            uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
               -p scripts.ci.file_shard_shadow --file-shard-execute \
               --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
               --file-shard-report=tmp/file-shards/collection-a2.json \
@@ -1593,7 +1601,7 @@ jobs:
             exit 0
           fi
           set +e
-          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests --ignore=tests/e2e -m "not flaky" -n 4 --dist=loadfile \
+          uv run pytest -c pyproject.toml --rootdir=. -q --omit-static-tests -m "not flaky" -n 4 --dist=loadfile \
             -p scripts.ci.file_shard_shadow --file-shard-execute \
             --file-shard-check=tmp/file-shards/plan.json --file-shard-group=${{ matrix.group }} \
             --file-shard-report=tmp/file-shards/collection.json \
@@ -1685,7 +1693,7 @@ jobs:
         run: |
           mkdir -p tmp
           set +e
-          uv run pytest -m flaky --omit-static-tests --ignore=tests/e2e -q \
+          uv run pytest -m flaky --omit-static-tests -q \
             --cov=agent --cov=meiva --cov=cli --cov=base --cov=ui \
             --cov=ops --cov=services --cov=meiva_builtins \
             --junit-xml=tmp/junit-backend-serial.xml -o junit_family=xunit1
@@ -2558,9 +2566,9 @@ jobs:
         shell: bash
     timeout-minutes: 25
     needs: [classify]
-    # A pull request runs it when its selected subset reaches these tests (scripts/ci/node_gateway_scope.py);
-    # a push, a schedule or a manual run always runs it.
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' && needs.classify.outputs.node_gateway == 'true' || github.event_name != 'pull_request' && (needs.classify.outputs.frontend == 'true' || needs.classify.outputs.backend == 'true')) }}
+    # Full runs and bounded selections run the gateway tests in static pytest.
+    # This job supplies the gateway coverage for PRs without a static test matrix.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.classify.outputs.node_gateway == 'true' && !(needs.classify.outputs.mode == 'enforce' && needs.classify.outputs.decision == 'SELECTED') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/uv-sync
@@ -2573,6 +2581,12 @@ jobs:
         with:
           test-outcome: ${{ steps.pytest-node.outcome }}
           junit-patterns: '["tmp/junit-node-gateway.xml"]'
+      - name: Upload Node gateway test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-node-gateway
+          path: tmp/junit-node-gateway.xml
 
 # meiva:note
 # `frontend (eslint + tsc + vitest)` and `Node gateway and browser tests` are path-filtered: on a pull
@@ -2609,7 +2623,7 @@ jobs:
     name: e2e gate
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [classify, e2e]
+    needs: [classify, e2e, backend-static-tests]
     if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     permissions: {}
     steps:
@@ -2617,9 +2631,14 @@ jobs:
         env:
           CLASSIFY: ${{ needs.classify.result }}
           SUITE: ${{ needs.e2e.result }}
+          STATIC: ${{ needs.backend-static-tests.result }}
         run: |
           echo "classify: $CLASSIFY; e2e: $SUITE"
           [ "$CLASSIFY" = "success" ] || exit 1
+          case "$STATIC" in
+            success|skipped) ;;
+            *) exit 1 ;;
+          esac
           case "$SUITE" in
             success|skipped) exit 0 ;;
             *) exit 1 ;;

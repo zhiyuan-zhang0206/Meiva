@@ -5,19 +5,19 @@
 ```bash
 # Run all tests (excluding e2e): bare pytest collects the top-level tests/
 # and every package's own <pkg>/**/tests/ (`testpaths` in pyproject.toml)
-.venv/bin/pytest --ignore=tests/e2e -q
+.venv/bin/pytest -q
 
 # Run a single module (a package's tests sit inside it)
 .venv/bin/pytest tests/components/agent/ -q
 .venv/bin/pytest base/packages -q
 
 # Run tests + coverage report
-.venv/bin/pytest --ignore=tests/e2e -q \
+.venv/bin/pytest -q \
   --cov=agent --cov=meiva --cov=gateway --cov=base --cov=ui \
   --cov-report=term-missing
 
 # Generate HTML coverage report
-.venv/bin/pytest --ignore=tests/e2e -q \
+.venv/bin/pytest -q \
   --cov=agent --cov=meiva --cov=gateway --cov=base --cov=ui \
   --cov-report=html
 open htmlcov/index.html

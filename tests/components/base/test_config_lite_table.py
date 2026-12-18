@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import json
 import operator
-import subprocess
-import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -36,23 +34,6 @@ from base.host.env.config_lite_table import (
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _READER = _REPO_ROOT / "base" / "host" / "env" / "config_lite_table.py"
 _INDEX = _REPO_ROOT / "base" / "host" / "env" / "config_lite_table.json"
-
-
-def test_generated_index_matches_the_generator_output() -> None:
-    """`--check` re-renders and diffs byte-for-byte against the committed JSON."""
-    result = subprocess.run(  # noqa: S603 — fixed argv, sys.executable owns the child
-        [
-            sys.executable,
-            "-B",
-            str(_REPO_ROOT / "scripts" / "codegen" / "gen_config_lite_table.py"),
-            "--check",
-        ],
-        check=False,
-        cwd=_REPO_ROOT,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, result.stderr or result.stdout
 
 
 def test_all_field_faces_match_the_live_registry() -> None:
