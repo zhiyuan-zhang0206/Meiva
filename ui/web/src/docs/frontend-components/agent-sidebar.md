@@ -76,8 +76,10 @@ row permanently).
 **Show hidden agents** is the one toggle in Settings → General → Display. It is
 session state in the UI store (`showHiddenLiveAgents`) and defaults to off;
 when on, the tree includes conversations the host's chat view marks hidden.
-A hidden row's label renders at reduced opacity. When the host grants it, the
-row's context menu (long-press on touch, right-click on desktop) offers **Hide**
+The operator's own Hide or Unhide decides; until there is one, an Agent born
+hidden (`display_to_user` false at its birth, as a legacy directory import's
+smoke tests and probes were) starts hidden. A hidden row's label renders at
+reduced opacity. When the host grants it, the row's context menu (long-press on touch, right-click on desktop) offers **Hide**
 or **Unhide** and **Mark unread**; a hidden conversation has an eye-off button
 beside its title to unhide it.
 

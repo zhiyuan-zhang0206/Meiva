@@ -69,13 +69,7 @@ def harness_config(
             config, home, entry, clock, on_persist=on_persist_balance
         ),
         meiva_home=home,
-        display_to_user=(
-            entry.managed_birth.display_to_user
-            if entry.managed_birth is not None
-            else (
-                entry.directory_facts.display_to_user if entry.directory_facts is not None else True
-            )
-        ),
+        display_to_user=entry.birth_display_to_user(),
     )
 
 
