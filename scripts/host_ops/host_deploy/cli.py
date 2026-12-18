@@ -106,8 +106,7 @@ def _register_host_commands(
 
     preflight = host_sub.add_parser(
         "preflight",
-        help="Run by prepare inside a staged release: derive the host plist and check the "
-        "Claude Code login.",
+        help="Derive and validate the host plist inside the staged release during prepare.",
     )
     _ = preflight.add_argument(
         "--home", "--host-home", dest="home", type=Path, default=default_home
