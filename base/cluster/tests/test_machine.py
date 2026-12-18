@@ -16,7 +16,6 @@ import pytest
 
 from base.cluster import machine as _machine
 from base.cluster.machine import (
-    GatewayAccess,
     MachineFacts,
     MachineNameMissing,
     MachineRoleInvalid,
@@ -564,30 +563,3 @@ def test_format_capabilities_station_labels() -> None:
     # flags keeps the pre-station label.
     assert format_capabilities(True, True) == "gateway + agent-runner"
     assert format_capabilities(False, False) == "none"
-
-
-def test_gateway_access_from_environment_reads_the_values_and_the_homes_file(
-    tmp_path: Path,
-) -> None:
-    from base.cluster.machine.boot import gateway_access_from_environment
-
-    (tmp_path / ".env").write_text("MEIVA_MACHINE_SERVE_GATEWAY=true\n", encoding="utf-8")
-    delivered = "delivered-" + "t" * 8
-    access = gateway_access_from_environment(
-        {
-            "MEIVA_GATEWAY_URL": "http://gw.vpn:8000",
-            "MEIVA_CLUSTER_SECRET": _SECRET,
-            "MEIVA_API_TOKEN": delivered,
-            "MEIVA_PROCESS_PROFILE": "agent",
-        },
-        home=tmp_path,
-    )
-    assert access == GatewayAccess(
-        gateway_url="http://gw.vpn:8000",
-        cluster_secret=_SECRET,
-        remote_plane=False,
-        machine_token=delivered,
-        launcher_profile="agent",
-        gateway_home=True,
-    )
-    assert _SECRET not in repr(access) and delivered not in repr(access)

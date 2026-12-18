@@ -11,8 +11,9 @@ operator's stop budget (2026-09-09 #2043), and the stop-aware sleep
 from __future__ import annotations
 
 import asyncio
+import signal
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
@@ -105,6 +106,16 @@ async def await_stop_or_timeout(stop: asyncio.Event, timeout: float, timers: Tim
         finally:
             sleeper.cancel()
             waiter.cancel()
+
+
+def stop_on_signals() -> asyncio.Event:
+    """The event SIGTERM/SIGINT set; every loop of the daemon waits on it."""
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        with suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop.set)
+    return stop
 
 
 def upstream_server_params(

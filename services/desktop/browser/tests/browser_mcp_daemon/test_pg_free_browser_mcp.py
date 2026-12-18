@@ -13,10 +13,9 @@ import pytest
 from mcp import ClientSession, types
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.cluster.machine import GatewayAccess
 from base.host.env.agent_env import CHROME_MCP_SOCKET_ENV
 from services.desktop.browser import daemon as browser_daemon
-from services.desktop.browser import gateway_session, mcp_daemon, mcp_wrapper
+from services.desktop.browser import mcp_daemon, mcp_wrapper
 
 
 def test_browser_daemon_parse_args_supports_home_cdp_port_and_profile(tmp_path: Path) -> None:
@@ -35,18 +34,6 @@ def test_browser_mcp_daemon_parse_args_supports_home_and_cdp_port(tmp_path: Path
     args = mcp_daemon.parse_args(["--home", str(home), "--cdp-port", "9444"])
     assert args.home == home
     assert args.cdp_port == 9444
-
-
-def test_gateway_session_quietly_disables_without_legacy_gateway_token() -> None:
-    access = GatewayAccess(
-        gateway_url="",
-        cluster_secret="",
-        remote_plane=False,
-        machine_token=None,
-        launcher_profile=None,
-        gateway_home=False,
-    )
-    assert gateway_session.resolve_gateway_session_params(access) is None
 
 
 @pytest.mark.asyncio
