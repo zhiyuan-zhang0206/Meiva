@@ -8,6 +8,7 @@ from uuid import UUID
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.clock import Clock
 from base.native_process.loaded_commit import LoadedCommit
+from meiva_exec.supervisor import ExecHostSupervisor
 from services.agent_runner.browser_http.server import BrowserListenerConfig
 
 from ...host_turn import HostTurnExecutor
@@ -25,6 +26,7 @@ class NativeTurnGraph(Protocol):
         *,
         home: Path,
         clock: Clock,
+        exec_host: ExecHostSupervisor,
         sdk: HostSDKServer | None,
     ) -> HostTurnResult: ...
 

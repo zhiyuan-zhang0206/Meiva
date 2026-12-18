@@ -13,7 +13,15 @@ from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.daemon.health import start_health_server, stop_health_server
+from base.daemon.health_schema import OK, component
+from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import repo_root
+from meiva_exec.supervisor import (
+    ExecHostLaunch,
+    ExecHostSupervisor,
+    SupervisorPorts,
+    running_exec_host,
+)
 from services.agent_runner.agent_host.lifecycle.instance import HeldInstanceLock
 from services.agent_runner.browser_http.server import (
     maybe_start_browser_server,
@@ -114,6 +122,7 @@ def _host_turns(
     sdk: HostSDKServer | None,
     watch: LiveChatWatch | None,
     usage: HostUsageServices,
+    exec_host: ExecHostSupervisor | None,
 ) -> tuple[HostTurnExecutor, dict[UUID, Harness], QuiesceGate]:
     native = {agent: graph for agent, graph in process.native.items() if agent in active}
     if active != harness.settings.keys() | native.keys():
@@ -141,11 +150,14 @@ def _host_turns(
                 draft=draft,
                 on_work_step=lambda: timeline_changed(receipt.agent, request.generation),
             )
+        if exec_host is None:
+            raise RuntimeError("A native agent runs without the Execution Host")
         return await graph.execute(
             turns,
             request,
             home=home,
             clock=process.clock,
+            exec_host=exec_host,
             sdk=sdk if process.config.enable_sdk else None,
         )
 
@@ -322,6 +334,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             shells,
             steps,
         )
+        exec_host = await _start_exec_host(serving, process, home)
         harness = await open_runtime_harnesses(
             runtime,
             harness_configs,
@@ -356,7 +369,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             system_timezone=process.system_timezone,
         )
         turns, provider_roster, quiesce = _host_turns(
-            writes, process, home, active, harness, sdk, watch, usage
+            writes, process, home, active, harness, sdk, watch, usage, exec_host
         )
         harness.cli_turn_observers.append(_cli_turn_observer(usage, watch))
         for agent in active:
@@ -382,6 +395,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
             watch,
             shells,
             usage,
+            exec_host,
         )
 
 
@@ -391,6 +405,25 @@ def _bind_external_inbox(
     """Outboxes hand messages for external agents to the bridge, built after delivery."""
     if delivery is not None and delivery.external is not None:
         delivery.external.deliver = bridge.deliver_to_external
+
+
+# meiva:note
+# The Execution Host runs every execute_code of the native agents this host serves, as this
+# process's direct child; a host without native agents starts none.
+# meiva:link meiva_exec/README.md
+async def _start_exec_host(
+    serving: AsyncExitStack, process: HostProcess, home: Path
+) -> ExecHostSupervisor | None:
+    if not process.native:
+        return None
+    launch = ExecHostLaunch(str(process.schedules.interpreter), process.schedules.environment, home)
+    ports = SupervisorPorts(SYSTEM_PROCESS_CONTROL, process.clock.monotonic)
+    return await serving.enter_async_context(running_exec_host(launch, ports))
+
+
+def _health_components(exec_host: ExecHostSupervisor | None) -> list[dict[str, object]]:
+    loop = component("loop", OK)
+    return [loop] if exec_host is None else [loop, exec_host.health()]
 
 
 def _peer_host_deliver(peer: PeerWorker | None) -> HostDeliverFn | None:
@@ -420,6 +453,7 @@ async def _run_live_services(
     watch: LiveChatWatch | None,
     shells: HostShells,
     usage: HostUsageServices,
+    exec_host: ExecHostSupervisor | None,
 ) -> None:
     config = process.config
     worker_identities = await asyncio.to_thread(
@@ -610,6 +644,7 @@ async def _run_live_services(
             image=process.image,
             auth_digests=frozenset({process.local_token_digest}),
             extra_routes=extra_routes,
+            components=partial(_health_components, exec_host),
             extra=partial(health_extra, home, process.clock.now),
         )
         _ = listeners.push_async_callback(stop_health_server, server)

@@ -1,5 +1,6 @@
 # meiva:note
-# A stand-in host: ``_host_death_host.py OUT_FILE`` launches the exec child, prints its pid, and sleeps.
+# A stand-in Execution Host: ``_host_death_host.py OUT_FILE`` launches the exec child, releases
+# it, prints its pid, and sleeps.
 
 import subprocess
 import sys
@@ -20,6 +21,10 @@ proc, _domain = ExecProcessDomain.launch_posix(
     process_control=SYSTEM_PROCESS_CONTROL,
     stdin=subprocess.PIPE,
 )
+assert proc.stdin is not None
+# The release byte: the Execution Host writes it once the host registered the child.
+proc.stdin.write(b"\x01")
+proc.stdin.flush()
 sys.stdout.write(f"{proc.pid}\n")
 sys.stdout.flush()
 time.sleep(60)

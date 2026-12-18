@@ -289,7 +289,7 @@ async def test_live_sdk_lease_refuses_writes_after_signed_handoff_and_revokes(
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
             with sdk.register_native_child(
-                claim, home, caller.pid, disabled=("agents.send_message",)
+                claim.inbound.receipt.agent, home, caller.pid, disabled=("agents.send_message",)
             ):
                 assert await _request(caller, b"identity") == str(AGENT)
                 await _reject_unauthorized(caller, b"send")
@@ -380,7 +380,9 @@ async def test_ordinary_agent_sdk_reads_require_live_claim_and_respect_disabled_
                 assert await _request(caller, b"status") == "running"
                 assert await _request(caller, b"last") == "None"
             disabled = ("agents.get_last_message", "agents.interrupt")
-            with sdk.register_native_child(claim, home, caller.pid, disabled=disabled):
+            with sdk.register_native_child(
+                claim.inbound.receipt.agent, home, caller.pid, disabled=disabled
+            ):
                 assert await _request(caller, b"status") == "running"
                 await _reject_unauthorized(caller, b"last")
                 await _reject_unauthorized(caller, b"interrupt")
@@ -479,7 +481,9 @@ async def test_live_sdk_set_steps_persists_notifies_watch_and_enforces_disable_a
             )
             _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
             caller = await lifetime.enter_async_context(_tool_process(path))
-            with sdk.register_native_child(claim, home, caller.pid, disabled=("ui.set_steps",)):
+            with sdk.register_native_child(
+                claim.inbound.receipt.agent, home, caller.pid, disabled=("ui.set_steps",)
+            ):
                 await _reject_unauthorized(caller, b"set_steps")
             enabled = sdk.tools(claim, configs)
             assert enabled.may_set_steps

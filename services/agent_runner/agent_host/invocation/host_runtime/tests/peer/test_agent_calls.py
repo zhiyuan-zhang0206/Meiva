@@ -596,7 +596,7 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
         client = HostSDKClient(sdk.path)
 
         async def run_parent_turn(turn: HostTurnInput) -> HostTurnResult:
-            with sdk.register_native_child(turn, mini.home, os.getpid()):
+            with sdk.register_native_child(turn.inbound.receipt.agent, mini.home, os.getpid()):
                 entered.set()
                 _ = await release.wait()
             return HostTurnResult(

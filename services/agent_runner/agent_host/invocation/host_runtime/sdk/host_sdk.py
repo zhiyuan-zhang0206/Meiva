@@ -207,11 +207,13 @@ class HostSDKServer:
             if (self._directory is not None if name == "list_agents" else point_calls)
         )
 
+    # meiva:note
+    # An exec child of a native agent, registered by the Execution Host's supervisor between the
+    # child's `spawned` and its `release`, and left at its `exited`.
     @contextmanager
     def register_native_child(
-        self, turn: HostTurnInput, workspace: Path, pid: int, *, disabled: tuple[str, ...] = ()
+        self, agent: UUID, workspace: Path, pid: int, *, disabled: tuple[str, ...] = ()
     ) -> Generator[None]:
-        agent = turn.inbound.receipt.agent
         with self._register(agent, workspace, pid, disabled=disabled):
             yield
 

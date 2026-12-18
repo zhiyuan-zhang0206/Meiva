@@ -1,9 +1,9 @@
 # meiva:note
-# The parent's side of the exec child boundary: the launch plan it hands the child (argv,
-# environment and working directory as values), and how it reads the child's outcome back.
+# The submitter's side of the exec child boundary: the environment and working directory it asks
+# the Execution Host to start the child with, and how it reads the child's outcome back.
 #
-# Used by the spawn path in `_subprocess.py`: it launches the plan and maps the result
-# envelope onto the `ExecResult` sum type.
+# Used by `_exec_host.py`: it submits the plan as a `run` frame and maps the result envelope onto
+# the `ExecResult` sum type.
 
 from __future__ import annotations
 
@@ -30,38 +30,31 @@ from ._result import (
 
 @dataclass(frozen=True)
 class ChildLaunch:
-    argv: tuple[str, ...]
     env: Mapping[str, str]
     cwd: Path
 
 
 # meiva:note
-# The child's launch: the parent's own environment (settings already materialized by
-# dotenv_boot), plus the identity the session env allowlist deliberately drops (Task #856) and
-# the two envelope paths. The agent's settings travel in the request file's launch block, never in
-# the environment, so an unbound child cannot inherit another agent's pins.
-#
-# A child spawned outside its interpreter checkout drops VIRTUAL_ENV so a bare uv command
-# cannot target a different checkout's editable install. Children running inside their own
-# checkout preserve their venv identity.
+# The child's launch: `environ` (the parent's own environment with this run's trace and browser
+# identity), plus the identity the session env allowlist deliberately drops (Task #856) and the
+# two envelope paths. The agent's settings travel in the request file's launch block, never in
+# the environment, so an unbound child cannot inherit another agent's pins. The interpreter and
+# its checkout are the Execution Host's own.
 def plan_child_launch(
     parent: ParentFacts,
+    environ: Mapping[str, str],
     agent_id: int | None,
     request_path: Path,
     result_path: Path,
 ) -> ChildLaunch:
     env = build_child_environment(
-        parent.environ,
-        cwd=parent.cwd,
-        source_root=parent.source_root,
-        execution=ChildExecution(agent_id, request_path, result_path),
+        environ, execution=ChildExecution(agent_id, request_path, result_path)
     )
-    if parent.host_sdk is not None:
-        env[HOST_SDK_SOCKET_ENV] = str(parent.host_sdk.socket)
+    if parent.host_sdk_socket is not None:
+        env[HOST_SDK_SOCKET_ENV] = str(parent.host_sdk_socket)
     else:
         _ = env.pop(HOST_SDK_SOCKET_ENV, None)
-    argv = (parent.executable, "-I", "-B", "-X", "utf8", "-m", "agent.execution.child")
-    return ChildLaunch(argv=argv, env=env, cwd=parent.cwd)
+    return ChildLaunch(env=env, cwd=parent.cwd)
 
 
 # meiva:note

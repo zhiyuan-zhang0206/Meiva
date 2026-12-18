@@ -52,17 +52,20 @@ def _start(tmp_path: Path, agent_id: int, code: str) -> tuple[subprocess.Popen[s
         "MEIVA_EXEC_REQUEST_FILE": str(request),
         "MEIVA_EXEC_RESULT_FILE": str(result),
     }
-    return (
-        subprocess.Popen(
-            [sys.executable, "-I", "-X", "utf8", "-m", "agent.execution.child"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=env,
-        ),
-        result,
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-X", "utf8", "-m", "agent.execution.child"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
     )
+    # meiva:note
+    # The release byte the Execution Host writes once the host registered the child.
+    assert process.stdin is not None
+    _ = process.stdin.write("\x01")
+    process.stdin.flush()
+    return process, result
 
 
 def _finish(process: subprocess.Popen[str], result: Path) -> tuple[str, ResultPayload]:

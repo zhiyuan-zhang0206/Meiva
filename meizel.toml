@@ -1,7 +1,8 @@
 [uses]
 ".agents" = ["base"]
-"agent" = ["meiva", "base"]
+"agent" = ["meiva_exec", "meiva", "base"]
 "meiva" = ["base"]
+"meiva_exec" = ["base"]
 "meiva_builtins" = ["agent", "meiva", "base"]
 "cli" = ["agent", "meiva", "meiva_builtins", "base", "services"]
 "conftest.py" = ["tests"]
@@ -9,14 +10,14 @@
 "schedules" = ["base", "meiva"]
 "scripts" = ["meiva", "base", "cli", "services"]
 "scripts/codegen/openapi_schema.py" = ["ops"]
-"services" = ["meiva", "base"]
+"services" = ["meiva_exec", "meiva", "base"]
 "services/agent_runner/agent_host" = ["agent/checkpoint.py", "agent/graph/__init__.py", "agent/runtime/native_contract.py", "agent/turn/runloop.py"]
 "services/agent_runner/agent_host/invocation/host_native.py" = ["agent/runtime/native/sqlite_checkpoint.py", "agent/runtime/native/sqlite_saver.py"]
-"services/agent_runner/agent_host/invocation/host_runtime/native.py" = ["agent/execution/parent_facts.py", "agent/graph/node_log/__init__.py", "agent/runtime/native/graph_hooks.py", "agent/runtime/native/session.py", "agent/turn/trace_checkpoint.py"]
-"tests" = [".agents", "agent", "meiva", "meiva_builtins", "base", "cli", "scripts", "services", "ui"]
+"services/agent_runner/agent_host/invocation/host_runtime/native.py" = ["agent/execution/parent_facts.py", "agent/graph/exec/process.py", "agent/graph/node_log/__init__.py", "agent/runtime/native/graph_hooks.py", "agent/runtime/native/session.py", "agent/turn/trace_checkpoint.py"]
+"tests" = [".agents", "agent", "base", "cli", "meiva", "meiva_builtins", "scripts", "services", "ui"]
 [roles]
 # The shipped packages: the wheel, the framework scans.
-application = ["agent", "meiva", "meiva_builtins", "base", "cli", "ops", "services"]
+application = ["agent", "meiva", "meiva_builtins", "meiva_exec", "base", "cli", "ops", "services"]
 # Version-controlled runnable templates: Python that ships as files, not as packages.
 templates = ["schedules"]
 # Illustrative sources that are tracked but not shipped and not governed like the application.

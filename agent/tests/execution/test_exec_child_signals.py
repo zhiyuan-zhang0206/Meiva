@@ -1,3 +1,4 @@
+import contextlib
 import os
 import signal
 import subprocess
@@ -20,6 +21,15 @@ from agent.tests.execution.test_exec_child import AGENT_ID, child_env
 from meiva.tests.fixtures.pin_agent import exec_context
 
 
+# meiva:note
+# The one byte the Execution Host writes once the host registered the child; until then the child
+# runs nothing.
+def _release(proc: subprocess.Popen[str]) -> None:
+    assert proc.stdin is not None
+    _ = proc.stdin.write("\x01")
+    proc.stdin.flush()
+
+
 def _text_stream(stream: IO[str]) -> IO[str]:
     return stream
 
@@ -39,7 +49,8 @@ def test_child_sigterm_writes_timed_out_envelope(tmp_path: Path) -> None:
     )
     env = child_env(tmp_path, request_path, result_path)
     # meiva:note
-    # The host's end of stdin stays open until the child exits: end-of-file tells it to kill its group.
+    # The Execution Host's end of stdin stays open until the child exits: end-of-file tells it to
+    # kill its group.
     proc = subprocess.Popen(
         [sys.executable, "-I", "-X", "utf8", "-m", "agent.execution.child"],
         stdin=subprocess.PIPE,
@@ -48,6 +59,7 @@ def test_child_sigterm_writes_timed_out_envelope(tmp_path: Path) -> None:
         text=True,
         env=env,
     )
+    _release(proc)
     assert proc.stdout is not None
     stdout = _text_stream(proc.stdout)
     deadline = time.monotonic() + 30
@@ -82,6 +94,7 @@ def test_child_turns_a_sigterm_during_boot_into_a_crash_envelope(tmp_path: Path)
         text=True,
         env=child_env(tmp_path, request_path, result_path),
     )
+    _release(proc)
     writer = -1
     deadline = time.monotonic() + 60
     try:
@@ -92,8 +105,17 @@ def test_child_turns_a_sigterm_during_boot_into_a_crash_envelope(tmp_path: Path)
                 assert proc.poll() is None, "the child exited before reading its request"
                 assert time.monotonic() < deadline, "the child never reached its request"
                 time.sleep(0.05)
-        os.kill(proc.pid, signal.SIGTERM)
-        assert proc.wait(timeout=60) == 0
+        # meiva:note
+        # A SIGTERM that lands just after the request file opens, before the read starts, runs
+        # its handler only at the interpreter's next check, which a blocked read never reaches;
+        # a repeat interrupts the read itself.
+        deadline = time.monotonic() + 60
+        while proc.poll() is None:
+            assert time.monotonic() < deadline, "the child ignored SIGTERM during boot"
+            os.kill(proc.pid, signal.SIGTERM)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                _ = proc.wait(timeout=2)
+        assert proc.returncode == 0
     finally:
         if writer >= 0:
             os.close(writer)

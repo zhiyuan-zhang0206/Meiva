@@ -11,8 +11,7 @@ from typing import cast
 from unittest.mock import AsyncMock
 
 from agent.graph.exec.node import exec_node_impl
-from agent.graph.exec.process import SubprocessExecProcess
-from agent.graph.exec.tests.process_inputs import live_parent_facts
+from agent.graph.exec.process import ExecHostProcess
 from agent.graph.interrupt.tests.native_stops import ScriptedStops
 from agent.state import BaseAgentState
 from agent.tests.test_state_slot import ai_message_with_code, make_runtime_and_config
@@ -38,8 +37,7 @@ def _rng() -> random.Random:
 # `import meiva` plus plugins, takes about 1-2s, so a fixed short delay would race it on CI).
 # The plugin first writes its state update, proves it ran, then sleeps long enough to be cancelled.
 async def test_exec_node_preserves_state_update_on_cancel(
-    tmp_path: Path,
-    hosted_resources: HostedTurnResources,
+    tmp_path: Path, hosted_resources: HostedTurnResources, exec_process: ExecHostProcess
 ):
     class _State(BaseAgentState):
         plugin__progress: str = ""
@@ -65,7 +63,7 @@ async def test_exec_node_preserves_state_update_on_cancel(
             cast(BaseAgentState, state),
             runtime,
             config,
-            process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+            process=exec_process,
         )
     )
     deadline = time.monotonic() + 20.0

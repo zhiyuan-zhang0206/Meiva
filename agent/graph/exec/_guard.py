@@ -1,6 +1,6 @@
 # meiva:note
-# What the agent is told when the editable-install guard stops an exec before any child starts:
-# a poisoned install that names its records, or an inspection that itself failed.
+# What the agent is told when the Execution Host's editable-install guard refused a run before
+# any child started: a poisoned install that names its records, or an inspection that failed.
 # meiva:link agent/graph/exec/docs/exec.md
 
 from __future__ import annotations
@@ -8,13 +8,13 @@ from __future__ import annotations
 from ._result import ExecChildError, ExecCrashed
 
 
-def inspection_refusal(error: Exception) -> ExecCrashed:
+def inspection_refusal(error: str) -> ExecCrashed:
+    output = (
+        f"exec editable-install guard could not inspect the interpreter: {error}\n\n"
+        "Do not retry this execute_code call. Report the error to the operator."
+    )
     return ExecCrashed(
-        output=(
-            f"exec editable-install guard could not inspect the interpreter: {error}\n\n"
-            "Do not retry this execute_code call. Report the error to the operator."
-        ),
-        exc=error,
+        output=output, exc=ExecChildError("exec_editable_install_uninspectable", output, None)
     )
 
 

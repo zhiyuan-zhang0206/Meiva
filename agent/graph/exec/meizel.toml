@@ -3,18 +3,17 @@ exports = ["node.py", "output.py", "process.py", "tests"]
 [uses]
 "_child_boundary.py" = ["_child_environment.py", "_result.py"]
 "_dispatch.py" = ["_result.py"]
+"_exec_host.py" = ["_child_boundary.py", "_guard.py", "_result.py", "_stream.py"]
 "_guard.py" = ["_result.py"]
 "_stream.py" = ["_result.py"]
-"_subprocess.py" = ["_child_boundary.py", "_guard.py", "_output_pipe.py", "_poll.py", "_result.py", "_stream.py"]
 "node.py" = ["_crop.py", "_dispatch.py", "_notes.py", "_result.py", "_stream.py", "output.py", "process.py"]
 "output.py" = ["_crop.py", "_result.py"]
-"process.py" = ["_child_boundary.py", "_result.py", "_subprocess.py"]
-"tests" = ["_child_boundary.py", "_crop.py", "_dispatch.py", "_guard.py", "_output_pipe.py", "_poll.py", "_result.py", "_stream.py", "_subprocess.py", "node.py", "output.py", "process.py"]
+"process.py" = ["_child_boundary.py", "_exec_host.py", "_result.py"]
+"tests" = ["_child_boundary.py", "_crop.py", "_dispatch.py", "_exec_host.py", "_guard.py", "_result.py", "_stream.py", "node.py", "output.py", "process.py"]
 
 [purity]
 "__init__.py" = "strict"
 "_dispatch.py" = "strict"
 "_guard.py" = "strict"
 "_notes.py" = "strict"
-"_poll.py" = "strict"
 "_result.py" = "strict"

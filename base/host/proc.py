@@ -65,9 +65,9 @@ _REAP_TIMEOUT_S = 5.0
 _DRAIN_TIMEOUT_S = 5.0
 
 # meiva:note
-# The entry module an agent exec-domain session leader runs. The exec spawn
-# makes its root the session leader (`start_new_session`) and runs
-# `agent.execution.child` directly (`agent/graph/exec/_subprocess.py::spawn_exec_child`).
+# The entry module an agent exec-domain session leader runs. The Execution Host
+# makes each unit the session leader (`start_new_session`) and runs
+# `agent.execution.child` directly (`meiva_exec/unit.py::run_unit`).
 # Compared as whole argv elements: the token is one exact argument, never a substring.
 EXEC_DOMAIN_SESSION_ENTRIES = frozenset({"agent.execution.child"})
 
