@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -43,16 +44,11 @@ from base.lm.harness.session.transcript.record_file import (
 # the window's end until the rows hold `limit` items, so the bytes a request reads follow the size of the window
 # and not of the file. The newest window ends at the file's last complete row; a window `before` an item ends where
 # that item's row begins. Two things may need more than the window's own rows, and each is looked for further back
-# by at most `MAX_LOOKBACK_BYTES` and then given up on: the result of a call whose call is not in the rows (it is
-# read together with its call, so a pair is not split across two windows) and the start of the first item's turn
-# (whether it was a person's or a background wake decides how its reply is shown). Past the limit, a result stands
-# alone and a turn of unknown start counts as a person's. The look-back doubles at each step, so the rows read and
-# projected in all are at most twice the final range, and a request reads at most `MAX_REQUEST_BYTES` (16 MiB): past it
-# the window is what was found, with `has_more` set, however few items that is. Nothing is stored: the window is a function of the file and
-# of the inbox rows of the same time. `size` is the file's size, the exclusive upper bound of every item's offset.
+# within the read budget: a result's call and the start of the first item's turn. Past the limit a
+# result can stand alone. Plain records have a 16 MiB read budget. A continuation advances through
+# scanned rows even when none rendered. `size` is the exclusive upper bound of every item's offset.
 # meiva:link base/lm/harness/docs/transcript-projection.md
 
-MAX_LOOKBACK_BYTES = MAX_BLOCK_BYTES
 MAX_REQUEST_BYTES = MAX_BLOCK_BYTES
 
 
@@ -62,9 +58,13 @@ MAX_REQUEST_BYTES = MAX_BLOCK_BYTES
 @dataclass(frozen=True, slots=True)
 class Window:
     items: tuple[ProjectedItem, ...]
-    has_more: bool
+    before: int | None
     size: int
     turn_start: int | None
+
+    @property
+    def has_more(self) -> bool:
+        return self.before is not None
 
     @property
     def timeline_items(self) -> list[TimelineItem]:
@@ -86,46 +86,69 @@ def read_window(
     unread: UnreadRows,
     anchor: int | None = None,
     floor: int = 0,
+    native_session: bool = False,
 ) -> Window:
-    rows, start, read, size = _prepare_window(file, before, anchor)
-    # meiva:note
-    # An inclusive source at the last complete row is still live, even with partial bytes after it.
-    # The full-record boundary is independent of the older buffer retained by a compressed anchor read.
-    at_tail = before is None and (
-        anchor is None or (bool(rows) and rows[-1].end == file.complete_record_end())
+    if limit < 1:
+        raise ValueError("A record window needs room for at least one item")
+    budget = (
+        nullcontext() if isinstance(file, ZstdRecordFile) else file.read_budget(MAX_REQUEST_BYTES)
     )
-    spent, want = 0, BLOCK_BYTES
-    while True:
-        block = file.rows_before(start, min(want, MAX_REQUEST_BYTES - read, start - floor))
-        rows = [*block.rows, *rows]
-        grown, start = start - block.start, block.start
-        read, want = read + grown, want * 2
-        projected = _items_of(
-            rows,
-            harness=harness,
-            tail=at_tail,
-            complete_only=anchor is not None,
-            policy=policy,
-            render_tool=render_tool,
-            load_sent=load_sent,
-            unread=unread,
+    with budget:
+        rows, start, read, size = _prepare_window(file, before, anchor)
+        # An inclusive anchor at the last complete row is still live with partial bytes after it.
+        at_tail = before is None and (
+            anchor is None or (bool(rows) and rows[-1].end == file.complete_record_end())
         )
-        cut = _cut(projected, limit)
-        full = len(projected.items) - cut >= limit
-        spent += grown if full else 0
-        if (
-            start <= floor
-            or spent >= MAX_LOOKBACK_BYTES
-            or (full and _whole(projected, cut))
-            or read >= MAX_REQUEST_BYTES
-            or grown == 0
-        ):
-            return Window(
-                items=projected.items[cut:],
-                has_more=start > floor or cut > 0,
-                size=size,
-                turn_start=projected.turn_start,
+
+        def project(rows: Sequence[FileRow]) -> Projected:
+            return _items_of(
+                rows,
+                harness=harness,
+                tail=at_tail,
+                complete_only=anchor is not None,
+                policy=policy,
+                render_tool=render_tool,
+                load_sent=load_sent,
+                unread=unread,
+                native_session=native_session,
             )
+
+        return _read_blocks(file, rows, start, read, size, floor, limit, project)
+
+
+def _read_blocks(
+    file: RecordFile,
+    rows: list[FileRow],
+    start: int,
+    read: int,
+    size: int,
+    floor: int,
+    limit: int,
+    project: Callable[[Sequence[FileRow]], Projected],
+) -> Window:
+    upper = rows[-1].end if rows else start
+    want = BLOCK_BYTES
+    projected = project(rows)
+    while start > floor and read < MAX_REQUEST_BYTES:
+        try:
+            block = file.rows_before(start, min(want, MAX_REQUEST_BYTES - read, start - floor))
+        except RecordReadBudgetError:
+            break
+        if block.start >= start:
+            break
+        rows = [*block.rows, *rows]
+        read, start, want = read + start - block.start, block.start, want * 2
+        projected = project(rows)
+        if len(projected.items) >= limit and _whole(projected, _cut(projected, limit)):
+            break
+    cut = _cut(projected, limit)
+    items = projected.items[cut:]
+    before = (items[0].offset if items else start) if start > floor or cut else None
+    if before == upper:
+        raise RecordReadBudgetError(
+            "The record page could not cross this row within its read budget"
+        )
+    return Window(items, before, size, projected.turn_start)
 
 
 def _sealed_item(entry: ProjectedItem, batch: RecordBodyBatch) -> TimelineItem:
@@ -224,14 +247,46 @@ def _items_of(
     render_tool: Callable[[str, Mapping[str, object]], str],
     load_sent: LoadSent,
     unread: UnreadRows,
+    native_session: bool = False,
 ) -> Projected:
-    projector = RecordProjector(
-        policy=policy, render_tool=render_tool, wire_id=lambda key: wire_id(harness, key)
-    )
     wanted = input_wire_ids(harness, rows)
-    if wanted:
-        for key, items in load_sent(max(row.stamp for row in wanted.values()), wanted).items():
-            projector.register(key, items)
+    sent: Mapping[str, Sequence[TimelineItem]] = (
+        load_sent(max(row.stamp for row in wanted.values()), wanted) if wanted else {}
+    )
+    return project_record_rows(
+        rows,
+        harness=harness,
+        tail=tail,
+        complete_only=complete_only,
+        policy=policy,
+        render_tool=render_tool,
+        sent=sent,
+        unread=unread,
+        native_session=native_session,
+    )
+
+
+def project_record_rows(
+    rows: Sequence[FileRow],
+    *,
+    harness: str,
+    policy: ReplyPolicy,
+    render_tool: Callable[[str, Mapping[str, object]], str],
+    sent: Mapping[str, Sequence[TimelineItem]],
+    unread: UnreadRows,
+    tail: bool = False,
+    complete_only: bool = False,
+    native_session: bool = False,
+) -> Projected:
+    """Project a record span with the inputs independently proved to belong to it."""
+    projector = RecordProjector(
+        policy=policy,
+        render_tool=render_tool,
+        wire_id=lambda key: wire_id(harness, key),
+        native_session=native_session,
+    )
+    for key, items in sent.items():
+        projector.register(key, items)
     reader = entry_reader(harness, unread)
     entries = reader.entries(rows)
     projected = projector.feed(entries, tail=tail and reader.pending_calls, release_held=True)
@@ -259,42 +314,36 @@ def _record_input_positions(
     )
 
 
-# meiva:note
-# The index the window starts at: the newest `limit` items, moved back to the call of a result that would be cut
-# from it.
 def _cut(projected: Projected, limit: int) -> int:
+    """Keep complete rows and include the calls of every result on the page."""
     items = projected.items
     cut = max(len(items) - limit, 0)
-    if cut >= len(items):
-        return cut
-    while True:
-        previous = cut
-        while cut > 0 and items[cut - 1].offset == items[cut].offset:
+    if cut == 0:
+        return 0
+    calls: dict[str, int] = {}
+    for i, item in enumerate(items):
+        if item.call_id is not None and (item.is_call or item.item.kind == "code_output"):
+            _ = calls.setdefault(item.call_id, i)
+    for i in range(len(items) - 1, -1, -1):
+        if i < cut:
+            break
+        item = items[i]
+        if item.call_id is not None and (item.is_call or item.item.kind == "code_output"):
+            cut = min(cut, calls[item.call_id])
+        if i == cut and i > 0 and items[i - 1].offset == item.offset:
             cut -= 1
-        first = items[cut]
-        if first.item.kind == "code_output" and first.call_id is not None:
-            calls = [
-                i
-                for i, item in enumerate(items[:cut])
-                if item.is_call and item.call_id == first.call_id
-            ]
-            if calls:
-                cut = calls[-1]
-        if cut == previous:
-            return cut
+    return cut
 
 
-# meiva:note
-# Whether what the window needs from before it is in the rows: the call of its first item when that is a result,
-# and the opening of its turn.
 def _whole(projected: Projected, cut: int) -> bool:
-    items = projected.items
-    if cut >= len(items):
+    items = projected.items[cut:]
+    if not items:
         return True
-    first = items[cut]
-    if first.item.kind == "code_output" and first.call_id is not None:
-        return False
-    return first.turn is None or first.turn in projected.opened_turns
+    calls = {item.call_id for item in items if item.is_call}
+    return (items[0].turn is None or items[0].turn in projected.opened_turns) and all(
+        item.item.kind != "code_output" or item.call_id is None or item.call_id in calls
+        for item in items
+    )
 
 
 # meiva:note
@@ -329,14 +378,18 @@ def _prepare_window(
     if anchor is None:
         file.prepare(before)
         size = file.size()
-        tail_end = file.complete_end()
-        end = tail_end if before is None else min(before, tail_end)
+        end = file.complete_end() if before is None else before
+        if not 0 <= end <= size:
+            raise ValueError("The record window boundary is outside the selected record")
         rows: list[FileRow] = []
         start, read = end, 0
     else:
         file.prepare_anchor(anchor)
         size = file.size()
-        row = file.row_at(anchor)
+        try:
+            row = file.row_at(anchor)
+        except RecordReadBudgetError:
+            row = None
         if row is None:
             return [], 0, 0, size
         rows = [row]

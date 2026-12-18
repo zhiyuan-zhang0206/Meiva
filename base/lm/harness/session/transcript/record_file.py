@@ -110,6 +110,17 @@ class RecordFile:
         self._read_budget = self.bytes_read + MAX_BLOCK_BYTES
         self.prepare_anchor(offset)
 
+    @contextmanager
+    def read_budget(self, size: int) -> Generator[None]:
+        """Limit the bytes read during one operation on this reader."""
+        previous = self._read_budget
+        limit = self.bytes_read + size
+        self._read_budget = limit if previous is None else min(previous, limit)
+        try:
+            yield
+        finally:
+            self._read_budget = previous
+
     def sealed_rows(
         self,
         floor: int,
