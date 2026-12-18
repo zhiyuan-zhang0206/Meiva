@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -747,3 +748,47 @@ async def test_browser_session_survives_host_restart_and_logout_is_durable(
             assert (
                 await get_when(browser, f"{auth}/check", lambda r: r.status_code == 200)
             ).json() == {"authenticated": False}
+
+
+async def test_host_records_each_start_and_how_it_stopped_in_host_db(
+    tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
+) -> None:
+    home = tmp_path.resolve()
+    host_port, gateway_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    config = configure_node(home, host_port)
+    for quiesce in (False, True):
+        async with (
+            serve_fixture(
+                home, "host.log", partial(start_host, home, config, browser_port=gateway_port)
+            ) as host,
+            httpx.AsyncClient(
+                base_url=f"http://127.0.0.1:{host_port}",
+                headers={"Authorization": f"Bearer {HOST_TOKEN}"},
+                trust_env=False,
+                timeout=10,
+            ) as local,
+        ):
+            await _until_host_local_answers(local)
+            if quiesce:
+                reply = await local.post(_QUIESCE, json={"timeout_s": 5})
+                assert reply.json()["quiescing"] is True
+            host.terminate()
+            assert await asyncio.wait_for(host.wait(), timeout=30) == 0
+
+    with read_transaction(home / "state" / "host.db", timeout_s=2) as conn:
+        assert conn.execute(
+            "SELECT stop_reason, stopped_at = heartbeat_at FROM host_lifecycle ORDER BY started_at"
+        ).fetchall() == [("signal", 1), ("quiesced", 1)]
+        assert conn.execute("SELECT count(DISTINCT pid) FROM host_lifecycle").fetchone() == (2,)
+
+
+_QUIESCE = "/host-local/quiesce"
+
+
+async def _until_host_local_answers(local: httpx.AsyncClient) -> None:
+    async with asyncio.timeout(30):
+        while True:
+            with suppress(httpx.ConnectError):
+                if (await local.post(_QUIESCE, json={"status_only": True})).is_success:
+                    return
+            await asyncio.sleep(0.05)

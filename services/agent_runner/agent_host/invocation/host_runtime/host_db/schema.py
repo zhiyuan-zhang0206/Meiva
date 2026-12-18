@@ -11,7 +11,7 @@ from services.agent_runner.agent_host.invocation.host_schedules.store import (
 
 from ..registry_store import ensure_registry_schema
 
-HOST_SCHEMA_VERSION: Final[int] = 15
+HOST_SCHEMA_VERSION: Final[int] = 16
 
 _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     """
@@ -353,6 +353,18 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
         response_json TEXT NOT NULL,
         created_at TEXT NOT NULL,
         PRIMARY KEY (agent_uuid, operation_key)
+    ) STRICT
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS host_lifecycle (
+        boot_id TEXT PRIMARY KEY,
+        pid INTEGER NOT NULL,
+        release TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        heartbeat_at TEXT NOT NULL,
+        stopped_at TEXT,
+        stop_reason TEXT CHECK (stop_reason IN ('quiesced', 'signal', 'fatal')),
+        CHECK ((stopped_at IS NULL) = (stop_reason IS NULL))
     ) STRICT
     """,
     """
