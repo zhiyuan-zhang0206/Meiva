@@ -36,6 +36,7 @@ from services.agent_runner.agent_host.invocation.host_runtime.registry.registry_
 )
 from services.agent_runner.agent_host.invocation.host_runtime.registry_store import (
     RegistryConflictError,
+    read_archived_parents,
 )
 from services.agent_runner.host_deploy import (
     AgentRegistryMissingError,
@@ -72,6 +73,24 @@ def test_import_reproduces_the_legacy_roster_and_is_idempotent(tmp_path: Path) -
     assert not again.imported
     assert again.source_sha256 == first.source_sha256
     assert request.config.read_bytes() == raw
+
+
+def test_archived_lineage_is_outside_the_registry_documents_read_by_older_hosts(
+    tmp_path: Path,
+) -> None:
+    request, legacy = legacy_home(tmp_path, agents=2, routes=1)
+    registry = fixture_registry(request.home)
+    _ = import_legacy_registry(registry, request.config)
+    parents = {str(_CHILD): str(legacy.agents[0].agent)}
+    assert read_archived_parents(registry.database, timeout_s=2) == {}
+    with registry.write() as conn:
+        _ = conn.execute(
+            "INSERT INTO host_registry_documents (name, body_json, updated_at) VALUES (?, ?, ?)",
+            ("archived_agent_parents", json.dumps(parents), registry.recorded_at()),
+        )
+
+    assert read_config(request.config, home=request.home) == legacy
+    assert read_archived_parents(registry.database, timeout_s=2) == {_CHILD: legacy.agents[0].agent}
 
 
 def test_import_merges_a_changed_legacy_file_and_rejects_a_kind_change(tmp_path: Path) -> None:

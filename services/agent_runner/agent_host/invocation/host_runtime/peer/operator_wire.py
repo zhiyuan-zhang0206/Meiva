@@ -22,6 +22,7 @@ from base.cluster.authority.peer_contract.trust import canonical_json
 OPERATOR_PEER_PATH = "/host-local/operator-peer"
 OPERATOR_DIRECTORY_PATH = "/host-local/operator-peer-directory"
 OPERATOR_ROSTER_PATH = "/host-local/operator-peer-roster"
+OPERATOR_LINEAGE_PATH = "/host-local/operator-peer-lineage"
 OPERATOR_AGENTS_PATH = "/host-local/operator-peer-agents"
 MAX_OPERATOR_REQUEST = 64 << 10
 MAX_OPERATOR_REPLY = 8 << 20
@@ -52,6 +53,7 @@ __all__ = [
     "MAX_OPERATOR_REQUEST",
     "OPERATOR_AGENTS_PATH",
     "OPERATOR_DIRECTORY_PATH",
+    "OPERATOR_LINEAGE_PATH",
     "OPERATOR_PEER_PATH",
     "OPERATOR_ROSTER_PATH",
     "ActiveSchedule",
@@ -68,6 +70,8 @@ __all__ = [
     "PeerDirectoryReply",
     "PeerDirectoryRequest",
     "PeerHostedAgent",
+    "PeerLineageReply",
+    "PeerLineageRequest",
     "PeerOperatorRequest",
     "PeerRosterReply",
     "ReplyStatus",
@@ -122,8 +126,11 @@ def _no_focus(value: RosterFocus | None) -> bool:
     return value is None
 
 
-class PeerDirectoryRequest(_Wire):
+class _PeerRosterRequest(_Wire):
     ingress: NodeID
+
+
+class PeerDirectoryRequest(_PeerRosterRequest):
     focus: RosterFocus | None = Field(default=None, exclude_if=_no_focus)
 
 
@@ -148,6 +155,14 @@ class PeerAgentsReply[Row](_Wire):
 class PeerRosterReply[Row](_Wire):
     node: NodeID
     agents: tuple[Row, ...]
+
+
+class PeerLineageRequest(_PeerRosterRequest):
+    agents: tuple[UUID7, ...]
+
+
+class PeerLineageReply(_Wire):
+    parents: dict[UUID7, UUID7]
 
 
 class ScopedOperatorCall(_Wire):

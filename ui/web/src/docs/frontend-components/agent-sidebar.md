@@ -1,10 +1,12 @@
 # Agent Sidebar
 
 The desktop rail and mobile drawer share one agent tree built from the host's
-live roster (`live-tree.tsx`). Each child names its direct parent by UUID.
-When the parent has no live row, the tree renders a non-interactive parent row
-using the recorded alias when available. The header holds search (and close on the phone drawer). Hidden conversations are left out
-of the tree unless **Show hidden agents** is on.
+live roster (`live-tree.tsx`). The host follows recorded UUID links across
+agents absent from the roster and returns the closest ancestor with a roster
+row. The tree follows those links past any conversations hidden by the current
+display setting. An agent whose chain reaches no visible row appears at the
+root. Every rendered row opens its conversation. The header holds search and
+the mobile drawer's close button.
 
 ## Footer icon row
 

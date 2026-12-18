@@ -35,8 +35,9 @@ from services.agent_runner.agent_host.invocation.host_local import (
 from services.agent_runner.agent_host.invocation.host_turn_types import HostScopeCheck
 
 from ..config import NodeConfig
+from ..registry_store import read_archived_parents
 from .directory import PeerDirectory
-from .operator_activity import OperatorActivity, WorkerIdentity
+from .operator_activity import OperatorActivity, WorkerIdentity, inactive_parent_links
 from .operator_roster import (
     AgentRoute,
     OperatorWorkersPeer,
@@ -46,12 +47,16 @@ from .operator_roster import (
     build_operator_workers,
     collect_roster,
     external_roster_roots,
+    lineage_end,
+    lineage_links,
+    roster_parent_links,
     visible_roster,
 )
 from .operator_wire import (
     MAX_OPERATOR_REPLY,
     MAX_OPERATOR_REQUEST,
     OPERATOR_AGENTS_PATH,
+    OPERATOR_LINEAGE_PATH,
     OPERATOR_PEER_PATH,
     OPERATOR_ROSTER_PATH,
     LiveOperations,
@@ -62,6 +67,8 @@ from .operator_wire import (
     PeerDirectoryReply,
     PeerDirectoryRequest,
     PeerHostedAgent,
+    PeerLineageReply,
+    PeerLineageRequest,
     PeerOperatorRequest,
     PeerRosterReply,
     RosterFocus,
@@ -91,6 +98,7 @@ class ReadActivity(Protocol):
 _JSON_OBJECT: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 _JSON_CONTENT = "application/json"
 _EXCHANGE_TIMEOUT = 5.0
+_LINEAGE_BATCH = 1_024
 _UNAVAILABLE: JSONAnswer = (
     503,
     b'{"error":"operator peer unavailable; operation outcome may be unconfirmed"}',
@@ -151,12 +159,16 @@ class OperatorRelay:
     directory: PeerDirectory | None = None
     workers: Mapping[UUID, WorkerIdentity] = field(default_factory=dict[UUID, WorkerIdentity])
     agent_rows: ReadAgentRows | None = None
+    unlisted_parents: Mapping[UUID, UUID] = field(default_factory=dict[UUID, UUID])
     placements: RosterCache[HostRoute] = field(default_factory=RosterCache[HostRoute], init=False)
 
     def __post_init__(self) -> None:
         if self.directory is None and self.exchange is not None:
             directory = PeerDirectory(self.exchange, self.writes.node.local_node, self.peer_nodes)
             object.__setattr__(self, "directory", directory)
+
+    def _remote_hosts(self) -> frozenset[str]:
+        return self.peer_nodes - {self.writes.node.local_node}
 
     def _member_scope(self, ingress: str) -> HostScopeCheck:
         return placement_scope(ingress, self.writes.node.local_node)
@@ -300,16 +312,89 @@ class OperatorRelay:
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
         external, external_children = await self._external_roster()
+        observations = (*local_children, *external_children)
+        parents = await self._roster_parents(current, observations, external_roster_roots(external))
         agents = visible_roster(
             current,
-            (*local_children, *external_children),
+            observations,
             external_agents=external,
             focus=focus,
+            parent_links=parents,
         )
         roster = AgentRosterPage[dict[str, object]](
             agents=tuple(agents), incomplete=tuple(sorted(incomplete))
         )
         return 200, canonical_json(roster.model_dump(mode="json")), _JSON_CONTENT
+
+    def _local_parent_links(self) -> dict[UUID, UUID]:
+        return dict(self.unlisted_parents) | {
+            agent: identity.parent for agent, identity in tuple(self.workers.items())
+        }
+
+    async def _roster_parents(
+        self,
+        current: dict[UUID, LiveOperatorAgent],
+        observations: tuple[WorkerObservation, ...],
+        external: tuple[UUID, ...],
+    ) -> dict[UUID, UUID]:
+        parents = self._local_parent_links() | roster_parent_links(current, observations)
+        peers = self._remote_hosts()
+        if self.exchange is None or not peers:
+            return parents
+        present = set(current) | set(external)
+        queried: set[UUID] = set()
+        try:
+            async with asyncio.timeout(self.roster_deadline / 5):
+                while (
+                    missing := {
+                        end
+                        for agent in current
+                        if (end := lineage_end(agent, parents, present)) is not None
+                    }
+                    - present
+                    - queried
+                ):
+                    batch = tuple(sorted(missing)[:_LINEAGE_BATCH])
+                    queried.update(batch)
+                    request = PeerLineageRequest(
+                        ingress=self.writes.node.local_node, agents=batch
+                    ).wire()
+                    async with asyncio.TaskGroup() as tasks:
+                        queries = [
+                            tasks.create_task(self._peer_lineage(node, request, batch))
+                            for node in peers
+                        ]
+                        for done in asyncio.as_completed(queries):
+                            parents = (await done) | parents
+        except TimeoutError:
+            _RELAY_LOG.debug("Roster lineage read reached its deadline")
+        return parents
+
+    async def _peer_lineage(
+        self, node: str, request: bytes, missing: tuple[UUID, ...]
+    ) -> dict[UUID, UUID]:
+        try:
+            raw = await self._post(node, OPERATOR_LINEAGE_PATH, request)
+            reply = PeerLineageReply.model_validate_json(raw)
+        except (OSError, ValueError):
+            # Older hosts have no lineage route. Their roster rows still supply direct edges.
+            return {}
+        return lineage_links(missing, reply.parents)
+
+    async def receive_lineage(self, raw: bytes) -> JSONAnswer:
+        if len(raw) > MAX_OPERATOR_REQUEST:
+            return _PEER_REFUSED
+        try:
+            request = PeerLineageRequest.model_validate_json(raw)
+            trust = await asyncio.to_thread(self.writes.read_membership_snapshot)
+            _ = trust.require_active(request.ingress)
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+            return _PEER_REFUSED
+        if request.ingress == self.writes.node.local_node:
+            return _PEER_REFUSED
+        links = lineage_links(request.agents, self._local_parent_links())
+        body = PeerLineageReply(parents=links).wire()
+        return (200, body, _JSON_CONTENT) if len(body) <= MAX_OPERATOR_REPLY else _UNAVAILABLE
 
     async def warm(self) -> None:
         """Read every local placement once, so the first roster after a start is cheap too."""
@@ -370,7 +455,7 @@ class OperatorRelay:
 
         if self.exchange is not None:
             async with asyncio.TaskGroup() as tasks:
-                for node in sorted(self.peer_nodes - {self.writes.node.local_node}):
+                for node in sorted(self._remote_hosts()):
                     _ = tasks.create_task(ask(node))
         return rosters, failed
 
@@ -402,7 +487,7 @@ class OperatorRelay:
 
         if self.exchange is not None:
             async with asyncio.TaskGroup() as tasks:
-                for node in sorted(self.peer_nodes - {self.writes.node.local_node}):
+                for node in sorted(self._remote_hosts()):
                     _ = tasks.create_task(ask(node))
         return rows, failed
 
@@ -591,6 +676,7 @@ def configure_operator_relay(
     external_rows: ReadExternalRosterRows | None = None,
     directory: PeerDirectory | None = None,
     agent_rows: ReadAgentRows | None = None,
+    unlisted_parents: Mapping[UUID, UUID] | None = None,
 ) -> OperatorRelay:
     peer_nodes: frozenset[str] = (
         frozenset(config.peer.endpoints) if config.peer is not None else frozenset()
@@ -609,10 +695,11 @@ def configure_operator_relay(
         directory=directory,
         workers=activity.workers,
         agent_rows=agent_rows,
+        unlisted_parents=unlisted_parents or {},
     )
 
 
-def configure_operator_peers(
+async def configure_operator_peers(
     config: NodeConfig,
     writes: HostLocalWrites,
     local_agents: Callable[[], Sequence[UUID]],
@@ -625,6 +712,9 @@ def configure_operator_peers(
     directory: PeerDirectory | None = None,
     agent_rows: ReadAgentRows | None = None,
 ) -> tuple[OperatorWorkersPeer | None, OperatorRelay]:
+    archived = await asyncio.to_thread(
+        read_archived_parents, writes.node.node_database, timeout_s=writes.node.timeout_s
+    )
     workers = build_operator_workers(config.node, activity, exchange)
     relay = configure_operator_relay(
         config,
@@ -638,6 +728,7 @@ def configure_operator_peers(
         external_rows=external_rows,
         directory=directory,
         agent_rows=agent_rows,
+        unlisted_parents=archived | inactive_parent_links(config.agents, activity.aliases),
     )
     return workers, relay
 
