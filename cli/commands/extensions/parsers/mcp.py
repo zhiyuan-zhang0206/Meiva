@@ -78,6 +78,12 @@ def _h_mcp_disable(args: argparse.Namespace) -> int:
     return cmd_mcp_disable(name=options(args, _McpName).name, home=runtime_of(args).home)
 
 
+@dataclass(frozen=True)
+class _MemoryInitOptions:
+    remote: str
+    keep_local: bool
+
+
 # meiva:note
 # The pool's provisioning choice is the operator's, stated on the command line: `--keep-local`
 # for a pool that never leaves this machine, `--remote` for the git remote a new remote-backed
@@ -88,8 +94,9 @@ def h_memory_init(args: argparse.Namespace) -> int:
     from meiva_builtins.features.memory.setup import MemoryInitFacts
 
     runtime = runtime_of(args)
+    chosen = options(args, _MemoryInitOptions)
     facts = MemoryInitFacts(
-        home=runtime.home, memory_keep_local=args.keep_local, memory_remote=args.remote
+        home=runtime.home, memory_keep_local=chosen.keep_local, memory_remote=chosen.remote
     )
     return cmd_memory_init(machine=runtime.machine, facts=facts)
 
