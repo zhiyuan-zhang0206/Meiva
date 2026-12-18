@@ -35,7 +35,7 @@ from agent.execution.protocol import (
     make_request_path,
     make_result_path,
     prune_stale,
-    read_request,
+    read_request_deferring_report,
     read_result,
     write_request,
     write_result,
@@ -143,7 +143,7 @@ def test_request_envelope_round_trip(tmp_path: Path) -> None:
         incarnation=None,
         launch=exec_launch(),
     )
-    payload = read_request(path)
+    payload, _ = read_request_deferring_report(path)
     assert payload.code == "print('hi')"
     assert payload.agent_id == 7
     assert payload.timeout_s == 300.0
@@ -168,7 +168,8 @@ def test_request_envelope_transfers_emit_size_and_serialize_time(
         incarnation=None,
         launch=exec_launch(),
     )
-    read_request(path)
+    _, report = read_request_deferring_report(path)
+    report()
 
     events = loguru_records.extras(event="exec_envelope")
     assert len(events) >= 2
@@ -192,7 +193,7 @@ def test_request_envelope_without_state(tmp_path: Path) -> None:
         incarnation=None,
         launch=exec_launch(),
     )
-    payload = read_request(path)
+    payload, _ = read_request_deferring_report(path)
     assert payload.agent_id is None
     assert payload.state is None
     # no state keys in the raw JSON
@@ -212,7 +213,7 @@ def test_request_envelope_carries_the_launch_block(tmp_path: Path) -> None:
         incarnation=None,
         launch=launch,
     )
-    assert read_request(path).launch == launch
+    assert read_request_deferring_report(path)[0].launch == launch
 
 
 def test_request_envelope_without_a_launch_block_is_refused(tmp_path: Path) -> None:
@@ -230,7 +231,7 @@ def test_request_envelope_without_a_launch_block_is_refused(tmp_path: Path) -> N
     del raw["launch"]
     path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(TypeError, match="launch"):
-        read_request(path)
+        read_request_deferring_report(path)
 
 
 def test_request_envelope_rejects_version_drift(tmp_path: Path) -> None:
@@ -248,7 +249,7 @@ def test_request_envelope_rejects_version_drift(tmp_path: Path) -> None:
     raw["v"] = REQUEST_VERSION + 99
     path.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(ValueError, match="version"):
-        read_request(path)
+        read_request_deferring_report(path)
 
 
 # ── result envelope ───────────────────────────────────────────────────────
@@ -468,7 +469,7 @@ def test_size_ceiling_enforced(tmp_path: Path) -> None:
     )
     path.write_bytes(b"x" * (MAX_ENVELOPE_BYTES + 1))
     with pytest.raises(ValueError, match=r"ceiling.*compact the conversation"):
-        read_request(path)
+        read_request_deferring_report(path)
 
 
 def test_no_agent_dirname(tmp_path: Path) -> None:

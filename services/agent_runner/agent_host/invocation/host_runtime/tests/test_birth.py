@@ -55,7 +55,6 @@ from services.agent_runner.agent_host.invocation.host_runtime.provider_settings 
     build_local_birth_profiles,
     harness_config,
     linked_file_policy,
-    live_handoff_models,
 )
 from services.agent_runner.agent_host.invocation.host_runtime.provision import (
     provision,
@@ -142,41 +141,6 @@ def test_external_provider_permissions_follow_the_node_setting(
         clock=system_clock().now,
     )
     assert options.harness_skip_permissions is node_opt_in
-
-
-def test_live_host_model_is_scoped_to_the_loaded_handoff_profile(tmp_path: Path) -> None:
-    request, agent = birth_fixture(tmp_path)
-    node = read_config(request.config, home=request.home)
-    switched = AgentConfig.model_validate(
-        {
-            **agent.model_dump(),
-            "model": "configured-model",
-            "external_handoff": {
-                "from_harness": "codex",
-                "from_provider_home": request.home / ".codex",
-                "generation": 0,
-                "inbox_id": 4,
-                "session_id": str(_BIRTH_AGENT),
-                "provider_turn_id": "turn-fixture",
-                "result_sha256": "1" * 64,
-            },
-        }
-    )
-    configured = NodeConfig.model_validate({**node.model_dump(), "agents": [switched]})
-    profile = harness_config(
-        configured,
-        request.home,
-        switched,
-        {"HOME": str(tmp_path)},
-        user_home=tmp_path,
-        clock=system_clock().now,
-    )
-    assert live_handoff_models({agent.agent: replace(profile, external_handoff=None)}) == {}
-    assert live_handoff_models({}) == {}
-    loaded = replace(profile, model="loaded-model", reasoning_effort=None)
-    (live_model,) = live_handoff_models({agent.agent: loaded}).values()
-    assert live_model.model == "loaded-model"
-    assert live_model.reasoning_effort is None
 
 
 def test_managed_codex_workspace_is_an_explicit_active_profile(tmp_path: Path) -> None:

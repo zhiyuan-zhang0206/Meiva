@@ -37,8 +37,6 @@
     "base/host/env/dotenv_file.py": 1,
     "base/sessions/env_forwarding.py": 1,
     "cli/commands/observability/lgtm_native.py": 1,
-    "meiva_builtins/features/memory/pool_ops.py": 1,
-    "scripts/model_registry/check_model_updates.py": 1,
-    "scripts/verify/observe.py": 1
+    "meiva_builtins/features/memory/pool_ops.py": 1
   }
 }

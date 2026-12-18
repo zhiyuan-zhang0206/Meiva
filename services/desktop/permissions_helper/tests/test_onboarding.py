@@ -285,13 +285,10 @@ def test_a_helper_without_the_request_method_keeps_the_manual_path(tmp_path: Pat
     assert report.grant_for("screen-recording") is Grant.NOT_DETERMINED
 
 
-def test_the_summary_names_what_is_missing(tmp_path: Path) -> None:
+def test_observations_record_a_denied_folder(tmp_path: Path) -> None:
     report = onboarding.check(
         host=host(tmp_path, client=FakeHelper(_codes(1))), now=NOW, run_id=RUN
     )
-    summary = onboarding.missing_summary(report)
-    assert summary.startswith("3 permission(s) still missing")
-    assert "Screen Recording" not in summary
     assert onboarding.observations(report)["desktop-folder"] == "denied"
 
 

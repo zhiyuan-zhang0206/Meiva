@@ -53,7 +53,7 @@ def record_location(environ: Mapping[str, str], workspace: Path) -> str:
 
 # meiva:note
 # The record file of a session as the session itself finds it: the Claude home is the one the session's own
-# environment names (`$HOME/.claude`, or the configured directory), the working directory is the session's.
+# environment names (`$HOME/.claude`), the working directory is the session's.
 def session_file(environ: Mapping[str, str], workspace: Path, session_id: str) -> Path | None:
     return transcript_path(claude_home(environ), workspace, session_id)
 

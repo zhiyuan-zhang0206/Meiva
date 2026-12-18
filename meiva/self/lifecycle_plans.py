@@ -10,17 +10,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from meiva.sdk_surface.pure.caller.identity_plan import native_harness_refusal
-
-
-# meiva:note
-# The refusal the harness stored for the agent earns for `action`, given the row the lookup of
-# `agents_meta.harness` returned (None when the agent has no row, then nothing is refused).
-def stored_harness_refusal(action: str, row: tuple[object, ...] | None) -> str | None:
-    if row is None:
-        return None
-    return native_harness_refusal(str(row[0]), action)
-
 
 # meiva:note
 # What a compaction says about itself: the payload of its audit fact and the content of the live

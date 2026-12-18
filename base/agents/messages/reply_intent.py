@@ -4,7 +4,7 @@ from base.api_contracts.user_delivery import UserDeliveryMode
 
 # meiva:note
 # Explicit user-reply header for background/non-human wakes. `USER_REPLY_PREFIX` is the canonical
-# opening taught in the system prompt and exported to the frontend via `dump_frontend_constants.py`;
+# opening taught in the system prompt;
 # `USER_REPLY_HEADER` is the exact colon-terminated token matched by both backend timeline
 # projection and frontend SSE stream folding.
 # meiva:link base/agents/messages/docs/metadata-contracts.md

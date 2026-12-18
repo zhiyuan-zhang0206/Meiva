@@ -43,6 +43,7 @@ from services.agent_runner.agent_host.invocation.settlement.usage_rows import (
     upsert_usage_rows,
 )
 
+from ..host_db import parse_utc_iso
 from .operator_contracts import JSONAnswer, OperatorActivityQuery, operator_json
 
 _log = logging.getLogger(__name__)
@@ -166,13 +167,13 @@ def earliest_activity_time(conn: Connection) -> datetime | None:
         match object_of(
             conn.execute("SELECT MIN(occurred_at) FROM host_llm_usage_ledger").fetchone
         ):
-            case (str() as raw,) if (parsed := _parse_iso(raw)) is not None:
+            case (str() as raw,) if (parsed := parse_utc_iso(raw)) is not None:
                 candidates.append(parsed)
             case _:
                 pass
     if _table_exists(conn, "host_turn_timing"):
         match object_of(conn.execute("SELECT MIN(started_at) FROM host_turn_timing").fetchone):
-            case (str() as raw,) if (parsed := _parse_iso(raw)) is not None:
+            case (str() as raw,) if (parsed := parse_utc_iso(raw)) is not None:
                 candidates.append(parsed)
             case _:
                 pass
@@ -428,7 +429,7 @@ def _from_stamped_native(
         else _native_call_id(msg, session_id=session_id, inbox_id=inbox_id, seq=seq)
     )
     raw_ts = stamped.get("occurred_at")
-    occurred_at = (_parse_iso(raw_ts) if isinstance(raw_ts, str) else None) or fallback_time
+    occurred_at = (parse_utc_iso(raw_ts) if isinstance(raw_ts, str) else None) or fallback_time
     raw_model = stamped.get("model")
     model = raw_model if isinstance(raw_model, str) and raw_model else (fallback_model or "")
     tin = _int_val(stamped.get("in_total"))
@@ -505,14 +506,6 @@ def _int_val(value: object) -> int:
     return 0
 
 
-def _parse_iso(raw: str) -> datetime | None:
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
-
-
 def default_price_book() -> PriceBook:
     return PriceBook(load_archive(), {})
 
@@ -523,7 +516,6 @@ class HostUsageLedgerService:
     now: Callable[[], datetime]
     resolve_harness: Callable[[UUID, str], tuple[Path, Path, str | None] | None]
     lookup_alias: Callable[[UUID], int | None] | None = None
-    lookup_spawned_at: Callable[[UUID], datetime | None] | None = None
     prices: PriceBook = field(default_factory=default_price_book)
     on_rows_indexed: Callable[[UUID, Sequence[HostUsageRow]], None] | None = None
 
@@ -553,8 +545,7 @@ class HostUsageLedgerService:
             conn,
             _,
         ):
-            spawned = self.lookup_spawned_at(agent) if self.lookup_spawned_at is not None else None
-            created_at = spawned or earliest_activity_time(conn)
+            created_at = earliest_activity_time(conn)
             cost, applied = query_usage_window(conn, now=now, hours=hours, created_at=created_at)
         alias = self.lookup_alias(agent) if self.lookup_alias is not None else None
         return {
@@ -659,7 +650,7 @@ class HostUsageLedgerService:
             indexed_ids.append(record.inbox_id)
             if record.result is None:
                 continue
-            fallback_time = (_parse_iso(raw_ts) if raw_ts is not None else None) or fallback_now
+            fallback_time = (parse_utc_iso(raw_ts) if raw_ts is not None else None) or fallback_now
             if record.result.harness == "meiva":
                 native_turns.append((record, fallback_time))
             else:

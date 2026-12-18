@@ -19,6 +19,9 @@ permanent repository code. Do not bake transitional shims into the repository.
   `meiva.*` namespace; see [philosophy](docs/conventions/philosophy.md).
 - Fail fast on invalid model input and unknown enum values. Validate raw inputs
   at their boundary; do not silently replace required data with defaults.
+- Fail fast only at real input boundaries. Add no guard, check or test for a
+  state nothing in the system produces, such as an env var Meiva never sets or
+  a path nobody configures.
 - Prefer established dependencies over parallel implementations. Supported
   runtime is Python 3.12 with SQLite storage and the `host_runtime`
   (`~/.meiva/host/host.json`, `state/host.db`, `state/agents/<uuid>/agent.db`);

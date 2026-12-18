@@ -18,7 +18,6 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from .workspace_files import read_workspace_file, workspace_path_for, write_workspace_file
 
 MAX_FILE_BYTES = 8 * 1024 * 1024
-MAX_RPC_BYTES = 4 * ((MAX_FILE_BYTES + 2) // 3) + 64 * 1024
 _FILE_TOOLS = frozenset({"upload_file", "take_screenshot"})
 _PATH_FIELDS = frozenset(
     {
