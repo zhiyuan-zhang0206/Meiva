@@ -153,12 +153,18 @@ def graceful_restart_launchd_service(
     graceful_timeout_s: float = _DEFAULT_SIGTERM_TIMEOUT_S,
     poll_s: float = _DEFAULT_POLL_S,
     phase: PhaseScope = _no_phase,
+    unloaded_plist: Path | None = None,
 ) -> None:
-    """SIGTERM the service, wait for it to exit, then kickstart it.
+    """Restart a loaded service or bootstrap an unloaded service from its plist.
 
     ``phase("bootout")`` brackets the stop-and-wait, ``phase("bootstrap")`` the kickstart.
     """
-    old_pid = query_launchctl_pid(target, run_subprocess)
+    code, output = run_subprocess(["launchctl", "print", target], None)
+    if code != 0 and unloaded_plist is not None:
+        with phase("bootstrap"):
+            _bootstrap_launchd_job(target, unloaded_plist, run_subprocess)
+        return
+    old_pid = parse_launchctl_pid(output) if code == 0 else None
     if old_pid is None:
         with phase("bootstrap"):
             _run_kickstart(target, run_subprocess, kill=False)
@@ -200,6 +206,11 @@ def bootstrap_launchd_agent(
     target = f"{domain}/{label}"
     if xpc_service_name != label:
         _ = run_subprocess(["launchctl", "bootout", target], None)
+    _bootstrap_launchd_job(target, plist_path, run_subprocess)
+
+
+def _bootstrap_launchd_job(target: str, plist_path: Path, run_subprocess: SubprocessRunner) -> None:
+    domain = target.rsplit("/", 1)[0]
     code, output = run_subprocess(["launchctl", "bootstrap", domain, str(plist_path)], None)
     if code != 0:
         raise RuntimeError(f"launchctl bootstrap failed for {target}: {output.strip()}")

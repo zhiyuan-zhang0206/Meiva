@@ -377,8 +377,12 @@ class CoreNodeDeployer:
         self._write_status(result)
         return result
 
-    def _restart_service(self) -> None:
+    def _restart_service(self, release: Path) -> None:
         target = f"gui/{self.uid}/{self.label}"
+        plist = host_plist_path(HostLayout(self.home), release.name)
+        if not plist.is_file():
+            # Local stage reuses the installed plist and its current-release launcher.
+            plist = self.user_home / "Library" / "LaunchAgents" / f"{self.label}.plist"
         graceful_restart_launchd_service(
             target,
             run_subprocess=self.run_subprocess,
@@ -386,6 +390,7 @@ class CoreNodeDeployer:
             monotonic=self.monotonic,
             graceful_timeout_s=self.graceful_timeout_s,
             phase=self._stage,
+            unloaded_plist=plist,
         )
 
     def _wait_for_drain(self, timeout_s: float, *, poll_s: float = 0.5) -> None:
@@ -503,7 +508,7 @@ class CoreNodeDeployer:
             if prior_previous is not None and prior_previous != prior_target:
                 atomic_symlink(self.previous_link, prior_previous)
             try:
-                self._restart_service()
+                self._restart_service(prior_target)
                 _ = self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=None)
             except Exception:
                 _log.warning(
@@ -562,7 +567,7 @@ class CoreNodeDeployer:
         atomic_symlink(self.current_link, release_dir)
 
         try:
-            self._restart_service()
+            self._restart_service(release_dir)
             with self._stage("healthz") as healthz_meta:
                 healthy = self._wait_healthy(
                     health_timeout_s, poll_s=poll_s, expected_sha=expected_sha
@@ -606,7 +611,7 @@ class CoreNodeDeployer:
         atomic_symlink(self.current_link, previous_target)
         if prior_current is not None and prior_current != previous_target:
             atomic_symlink(self.previous_link, prior_current)
-        self._restart_service()
+        self._restart_service(previous_target)
         if not self._wait_healthy(health_timeout_s, poll_s=poll_s, expected_sha=None):
             raise RuntimeError(f"Health probe failed after rolling back to {previous_target.name}")
         result = DeployResult(
