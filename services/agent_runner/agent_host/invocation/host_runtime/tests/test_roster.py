@@ -10,6 +10,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.cluster.authority.peer_contract.authority import AuthorityState
+from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind, PlacementPrefix
 from base.cluster.authority.peer_contract.placement_store import AgentAuthorityStore
@@ -215,6 +216,29 @@ async def test_roster_lists_a_hidden_codex_worker_with_its_number(tmp_path: Path
         "label": None,
         "alias": 9759,
     }
+
+
+async def test_local_roster_logs_and_skips_a_row_with_an_invalid_alias(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    routes, _ = _hidden_codex_routes(tmp_path)
+    home = tmp_path / "roster"
+    home.mkdir()
+    agents = [_agent(index) for index in range(3)]
+    routes = replace(
+        routes,
+        writes=_seed_roster(home, len(agents), darwin=False),
+        agents=dict.fromkeys(agents, Harness.CODEX),
+        aliases=LegacyAgentAliases("a" * 64, {}, {agents[1]: 0}),
+    )
+    status, body, _ = await routes.build(None)["POST", "/host-local/roster"](b"{}")
+    assert status == 200
+    assert [row["agent"] for row in _ROWS.validate_json(body)["agents"]] == [
+        str(agents[0]),
+        str(agents[2]),
+    ]
+    assert "skipped roster row 2" in caplog.text
+    assert "alias" in caplog.text
 
 
 def _directory_import(tmp_path: Path, *, display_to_user: bool) -> AgentConfig:
