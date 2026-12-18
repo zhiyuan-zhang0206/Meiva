@@ -75,7 +75,8 @@ it, with no owner and no shim:
 | `NodeConfig`, `node_config`, `node_cfg`, `node_bootstrap` | `HostConfig`, `host_config`, `host_bootstrap` |
 | `node_database`, `node_db`, `node_transaction` | `host_db`, `host_transaction` |
 | `node_key`, `node_token` | `host_key`, `host_token` |
-| `node_client`, `node_host_client`, `node_operation`, `node_send`, `node_chat`, `node_sessions`, `node_roster`, `node_outbox`, `node_caller`, `node_role` | the same names with `host` |
+| `node_host_client` (`require_node_host_client`) | `host_client` |
+| `node_client`, `node_operation`, `node_send`, `node_chat`, `node_sessions`, `node_roster`, `node_outbox`, `node_caller`, `node_role` | the same names with `host` |
 | `node_deploy`, `NodeDeployer` | `host_deploy`, `HostDeployer` |
 | `retired_node`, `stale_node`, `resolved_node`, `provisioned_node`, `known_by_node`, `UnknownNodeError`, `RevokedNodeError` | the same names with `host` |
 | `machine`, `Machine*`, `MACHINE*`, including the packages `base/cluster/machine/` and `base/telemetry/machine/` | `host`, `Host*`, `HOST*` |
