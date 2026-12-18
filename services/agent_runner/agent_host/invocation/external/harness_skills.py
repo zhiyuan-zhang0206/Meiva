@@ -17,7 +17,7 @@ import hashlib
 import logging
 import os
 import shutil
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -237,6 +237,11 @@ class HarnessSkills:
                 list(report.preserved),
             )
 
-    def prepare_all(self, provider_homes: Mapping[Harness, Path]) -> None:
-        for harness, home in provider_homes.items():
+    def prepare_all(self, provider_home: Callable[[Harness], Path]) -> None:
+        for harness in EXTERNAL_HARNESSES:
+            try:
+                home = provider_home(harness)
+            except (OSError, RuntimeError) as exc:
+                _log.error("built-in skills not converged for %s: %s", harness.value, exc)
+                continue
             self.prepare(harness, home)

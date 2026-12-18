@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -24,6 +25,8 @@ from services.agent_runner.agent_host.invocation.agent_message_http import Agent
 from ..config import NodeConfig
 from .listener import PeerRoute
 from .subscription_balances import LocalSubscriptionBalances
+
+_log = logging.getLogger(__name__)
 
 HOST_STATUS_PATH = "/host-local/status"
 HOST_STATUS_PEER_PATH = "/host-local/status-peer"
@@ -377,6 +380,18 @@ def _merge_local_sources(
     return tuple(value for _, value in sorted(by_key.items()))
 
 
+def _balance_probe(
+    harness: Harness, executable: Path | None, user_home: Path
+) -> tuple[Path, Path] | None:
+    if executable is None:
+        return None
+    try:
+        return executable, NodeConfig.default_external_provider_home(harness.value, user_home)
+    except (OSError, RuntimeError) as exc:
+        _log.error("Cannot probe %s subscription balance: %s", harness.value, exc)
+        return None
+
+
 def host_status(
     config: NodeConfig,
     home: Path,
@@ -391,30 +406,14 @@ def host_status(
     local_host_balances: Callable[[], tuple[SubscriptionBalance, ...]] | None = None,
     cluster_balances: Callable[[], tuple[SubscriptionBalance, ...]] = tuple,
 ) -> HostStatusService:
-    antigravity = (
-        (
-            config.antigravity,
-            NodeConfig.default_external_provider_home(Harness.ANTIGRAVITY.value, user_home),
-        )
-        if config.antigravity is not None
-        else None
-    )
-    codex = (
-        (
-            config.codex,
-            NodeConfig.default_external_provider_home(Harness.CODEX.value, user_home),
-        )
-        if config.codex is not None
-        else None
-    )
     balances = LocalSubscriptionBalances(
         home,
         config.node,
         uid,
         config.subscription_balances,
         clock,
-        antigravity=antigravity,
-        codex=codex,
+        antigravity=_balance_probe(Harness.ANTIGRAVITY, config.antigravity, user_home),
+        codex=_balance_probe(Harness.CODEX, config.codex, user_home),
         claude=config.claude,
         environ={} if environ is None else environ,
         on_persist=on_persist_balance,

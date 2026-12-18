@@ -20,12 +20,13 @@ from services.agent_runner.browser_http.server import (
 )
 
 from ...agent_message_delivery import AgentMessageDelivery, ExternalInboxRoute
-from ...external.harness_skills import EXTERNAL_HARNESSES, HarnessSkills
+from ...external.harness_skills import HarnessSkills
 from ...external.host_residents import CliTurnObserver
 from ...host_local import HostLocalBoot, HostLocalWrites
 from ...host_schedules import HostScheduleEngine
 from ...host_turn import HostTurnExecutor
 from ...host_turn_types import HostTurnInput, HostTurnResult
+from ...provider.host_turn import HostHarnessConfig
 from ...provider.usage_record import HostUsageRow
 from ..birth import ManagedBirthService, ManagedBirthState, fresh_agent, prepare_managed_birth
 from ..capabilities.memory import semantic_memory
@@ -39,6 +40,7 @@ from ..capabilities.schedule_engine import (
     script_launch,
     strip_retired_config,
 )
+from ..config import AgentConfig
 from ..interactions.activity import (
     HOST_ACTIVITY_PATH,
     HOST_ATTENTION_FOCUS_PATH,
@@ -74,7 +76,6 @@ from ..peer.queue_workers import QueueWake, sweep_queues
 from ..provider_settings import (
     default_provider_home,
     harness_config,
-    harness_configs_for,
     initial_known_principals,
 )
 from ..provision import ProvisionedNode, provision, vault_memory_root
@@ -241,10 +242,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     )
     runtime = RuntimeStore(writes, config)
     resume_config = await asyncio.to_thread(runtime.load)
-    provisioned = await asyncio.to_thread(
-        provision, writes, resume_config, home=home, user_home=process.user_home, euid=process.euid
-    )
-    active.update(provisioned.local_agents)
     balances = await asyncio.to_thread(
         prepare_host_balances,
         home,
@@ -253,28 +250,41 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         process.clock.now(),
         darwin=process.darwin,
     )
-    effective = [
-        runtime.effective(e.agent, saved.pin)
-        if e.agent in active and (saved := runtime.saved.get(e.agent)) is not None
-        else e
-        for e in config.agents
-    ]
     skills = await asyncio.to_thread(HarnessSkills.load, repo_root())
     await asyncio.to_thread(
         skills.prepare_all,
-        {h: default_provider_home(h, process.user_home) for h in EXTERNAL_HARNESSES},
+        partial(default_provider_home, user_home=process.user_home),
     )
-    harness_configs = harness_configs_for(
-        config.model_copy(update={"agents": effective}),
+    make_settings = partial(
+        harness_config,
+        config,
         home,
-        process.environ,
-        active,
+        environ=process.environ,
         user_home=process.user_home,
         clock=process.clock.now,
         managed_claude_credentials=process.managed_claude_credentials,
         on_persist_balance=balances.persist_balance,
         prepare_home=skills.prepare,
     )
+    harness_configs: dict[UUID, HostHarnessConfig] = {}
+
+    def prepare_agent(entry: AgentConfig) -> None:
+        if entry.native is not None:
+            return
+        saved = runtime.saved.get(entry.agent)
+        pin = None if saved is None else saved.pin
+        harness_configs[entry.agent] = make_settings(runtime.effective(entry.agent, pin))
+
+    provisioned = await asyncio.to_thread(
+        provision,
+        writes,
+        resume_config,
+        home=home,
+        user_home=process.user_home,
+        euid=process.euid,
+        prepare_agent=prepare_agent,
+    )
+    active.update(provisioned.local_agents)
     async with AsyncExitStack() as serving:
         external = ExternalInboxRoute()
         peer = await start_peer_worker(
@@ -315,17 +325,7 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         harness = await open_runtime_harnesses(
             runtime,
             harness_configs,
-            lambda entry: harness_config(
-                config,
-                home,
-                entry,
-                process.environ,
-                user_home=process.user_home,
-                clock=process.clock.now,
-                managed_claude_credentials=process.managed_claude_credentials,
-                on_persist_balance=balances.persist_balance,
-                prepare_home=skills.prepare,
-            ),
+            make_settings,
             process.clock,
             sdk.tools if config.enable_sdk else None,
             serving,

@@ -9,6 +9,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from base.api_contracts.agent_contract import Harness
 from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
 
 from .birth_fixture import fixture_registry
@@ -97,3 +98,48 @@ async def test_migrated_home_boots_with_the_same_roster_and_aliases(
         after = await _roster(client)
     assert after == before
     assert len(request.config.read_bytes()) == bootstrap_size
+
+
+@pytest.mark.parametrize(
+    ("failure", "sdk", "diagnostic"),
+    [
+        ("binary", False, "an existing absolute executable file is required"),
+        ("binary", True, "an existing absolute executable file is required"),
+        ("workspace", False, "an existing absolute directory is required"),
+        ("provider-home", False, "File exists"),
+        ("provider-link", False, "Symlink loop"),
+    ],
+)
+async def test_bad_external_agent_stays_offline_while_host_serves(
+    tmp_path: Path, unused_tcp_port: int, failure: str, sdk: bool, diagnostic: str
+) -> None:
+    request, legacy = legacy_home(tmp_path, agents=1, routes=0, active=1)
+    home = request.home.resolve()
+    healthy, broken = legacy.agents
+    executable = home / "missing-codex" if failure == "binary" else legacy.claude
+    workspace = home / "missing-workspace" if failure == "workspace" else broken.workspace
+    broken = broken.model_copy(update={"harness": Harness.CODEX, "workspace": workspace})
+    if failure == "provider-home":
+        (home / ".codex").rmdir()
+        _ = (home / ".codex").write_text("a file cannot be a provider home")
+    if failure == "provider-link":
+        (home / ".codex").rmdir()
+        (home / ".codex").symlink_to(".codex")
+    config = legacy.model_copy(
+        update={
+            "agents": [healthy, broken],
+            "codex": executable,
+            "port": unused_tcp_port,
+            "enable_sdk": sdk,
+            "node_key_file": request.key_file,
+            "workspace_root": request.workspace_root,
+        }
+    )
+    _ = config.local_token_file.write_text(_TOKEN)
+    config.local_token_file.chmod(0o600)
+    _ = request.config.write_text(config.model_dump_json(exclude_unset=True))
+
+    async with _host(home, request.config, config.port, "host-with-broken-agent.log") as client:
+        assert set(await _roster(client)) == {str(healthy.agent)}
+        log = (home / "logs" / "host.jsonl").read_text()
+        assert f"Agent {broken.agent} stays inactive" in log and diagnostic in log
