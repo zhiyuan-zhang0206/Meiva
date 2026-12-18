@@ -243,8 +243,17 @@ a login prepare fails with "the user must run `claude` once in <host>'s GUI Term
 every host prepared does phase two activate them all at once: each host's transient updater
 installs the release's `node_entry.py`/`web_entry.py`, restarts the services the release diff
 touches, and reloads the host job from the derived plist (`launchctl bootout`, then `bootstrap`),
-so launchd never keeps stale arguments. A failed health check flips that host back. Old releases
-are pruned only after the host is active.
+so launchd never keeps stale arguments. A failed health check flips that host back.
+
+The fleet switches as a whole. A host that passed its health checks keeps the new release only
+while it waits for the controller's decision (status `activating`, phase `awaiting_commit`).
+Phase three sends `commit` to every host only when every host is healthy and waiting, and
+otherwise sends `rollback` to every host it can reach. A host that hears neither within the commit
+timeout (the slowest host's drain, health and web health timeouts plus 120 s), or whose health
+fails three probes in a row while it waits, flips back to its previous release on its own.
+Rollback restores code, units and the host plist, not databases. Old releases are pruned only
+after a host commits. The report gives each host as `ok`, `rolled back` or `failed`, with its
+prepare, activate and commit (or rollback) seconds.
 
 ### Remote loops and deleting archives
 
