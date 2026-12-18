@@ -23,7 +23,9 @@ from services.external_bridge.core import (
 )
 from services.external_bridge.providers.antigravity import AntigravityRuntimeAdapter
 
-type _Fault = Literal["read_timeout", "first_403", "write_error", "persistent_403"]
+type _Fault = Literal[
+    "read_timeout", "first_403", "write_error", "persistent_403", "lost_responses"
+]
 
 _OBJ = TypeAdapter(dict[str, object])
 _IDS = TypeAdapter(list[int])
@@ -58,7 +60,10 @@ class _BridgeTransport:
     handled: asyncio.Event = field(default_factory=asyncio.Event)
     inbox: dict[int, str] = field(default_factory=lambda: {41: "head"})
     acked: list[int] = field(default_factory=list[int])
-    reads: list[int] = field(default_factory=list[int])
+    rejected_ids: frozenset[int] = frozenset({41})
+    transcript: Path | None = None
+    reads: list[tuple[int, int]] = field(default_factory=list[tuple[int, int]])
+    publications: list[tuple[str, object]] = field(default_factory=list[tuple[str, object]])
     sends: list[tuple[int | None, str, str]] = field(
         default_factory=list[tuple[int | None, str, str]]
     )
@@ -78,7 +83,7 @@ class _BridgeTransport:
         self.sends.append((request.url.port, message_id, text))
         server = _OLD_SERVER if len(self.sends) == 1 else _NEW_SERVER
         assert request.headers["x-codeium-csrf-token"] == server.csrf_token
-        if self.fault == "persistent_403" and text == "head":
+        if self.fault == "persistent_403" and _inbox_id(message_id) in self.rejected_ids:
             return httpx.Response(403)
         if len(self.sends) == 1:
             if self.fault == "read_timeout":
@@ -90,35 +95,52 @@ class _BridgeTransport:
                 raise httpx.WriteError(
                     "could not write to the original app endpoint", request=request
                 )
+        return self._accept_input(message_id, text)
+
+    def _accept_input(self, message_id: str, text: str) -> httpx.Response:
+        if self.fault == "lost_responses":
+            # The mock accepts each ID once and loses the response to every attempt.
+            if message_id not in self.accepted:
+                self.accepted.append(message_id)
+            return httpx.Response(200, stream=_LostResponse())
         self.accepted.append(message_id)
+        if self.fault == "persistent_403" and self.transcript is not None:
+            _record_accepted_turn(self.transcript, text)
         return httpx.Response(200, json={"stepIndex": 17})
 
     def _mcp_result(self, tool: str, args: dict[str, object]) -> dict[str, object]:
         if tool == "get_status":
             return {"alias": 18, "uuid": "fixture-agent-18"}
         if tool == "get_inbox":
-            assert args["unread_only"] is True
-            cursor = args["after_id"]
-            assert isinstance(cursor, int)
-            self.reads.append(cursor)
-            return {
-                "messages": [
-                    {"id": key, "content": text, "from_principal": "user"}
-                    for key, text in sorted(self.inbox.items())
-                    if key > cursor
-                ]
-            }
+            return self._get_inbox(args)
         if tool == "ack_inbox":
             keys = _IDS.validate_python(args["inbox_ids"])
             for key in keys:
-                attempts = [send for send in self.sends if send[2] == self.inbox[key]]
+                attempts = [send for send in self.sends if _inbox_id(send[1]) == key]
                 assert len(attempts) == (1 if self.fault == "persistent_403" else 2)
                 assert attempts[-1][1] in self.accepted
                 self.acked.append(key)
                 del self.inbox[key]
             return {"acked": len(keys)}
-        assert tool == "report_runtime_state"
+        if tool in {"report_work_steps", "display_to_user"}:
+            self.publications.append((tool, args.get("inbox_id")))
+        else:
+            assert tool == "report_runtime_state"
         return {}
+
+    def _get_inbox(self, args: dict[str, object]) -> dict[str, object]:
+        assert args["unread_only"] is True
+        cursor = args["after_id"]
+        limit = args["limit"]
+        assert isinstance(cursor, int) and isinstance(limit, int)
+        self.reads.append((cursor, limit))
+        return {
+            "messages": [
+                {"id": key, "content": text, "from_principal": "user"}
+                for key, text in sorted(self.inbox.items())
+                if key > cursor
+            ][:limit]
+        }
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         name = request.url.path.rsplit("/", 1)[-1]
@@ -155,12 +177,44 @@ class _BridgeTransport:
         )
 
 
-async def _run_bridge(transport: _BridgeTransport, tmp_path: Path) -> BridgeStateStore:
+def _inbox_id(message_id: str) -> int:
+    return int(message_id.removeprefix("meiva-inbox-").partition("-")[0])
+
+
+def _record_accepted_turn(transcript: Path, text: str) -> None:
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    rows = (
+        {"type": "USER_INPUT", "content": text},
+        {
+            "type": "PLANNER_RESPONSE",
+            "thinking": "Plan the reply",
+            "tool_calls": [{"name": "read_file", "args": {"Path": "fixture.txt"}}],
+        },
+        {"type": "PLANNER_RESPONSE", "content": "Reply to the accepted item"},
+    )
+    with transcript.open("a", encoding="utf-8") as output:
+        for index, row in enumerate(rows):
+            _ = output.write(
+                json.dumps(
+                    {
+                        **row,
+                        "status": "DONE",
+                        "step_index": index,
+                        "created_at": f"2026-12-18T00:00:0{index}Z",
+                    }
+                )
+                + "\n"
+            )
+
+
+async def _run_bridge(
+    transport: _BridgeTransport, tmp_path: Path, *, uuid_prefix: str = "fixture"
+) -> BridgeStateStore:
     store = BridgeStateStore(tmp_path / "bridge_state.json")
     ids = count(1)
 
     def make_uuid() -> str:
-        return f"fixture-{next(ids)}"
+        return f"{uuid_prefix}-{next(ids)}"
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(transport.handle)) as client:
         config = ExternalBridgeConfig(
@@ -177,6 +231,7 @@ async def _run_bridge(transport: _BridgeTransport, tmp_path: Path) -> BridgeStat
             ),
             start_from_end=True,
         )
+        transport.transcript = config.transcript_path
         bridge = ExternalBridgeService(
             config=config,
             mcp=McpStreamableClient(
@@ -215,25 +270,56 @@ async def test_dynamic_send_retries_in_the_same_bridge_before_ack(
     assert store.load().last_acked_inbox_id == 41
 
 
-async def test_rejected_head_remains_unread_while_the_bridge_delivers_the_tail(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("inbox", "rejected_ids"),
+    [
+        pytest.param({41: "head", 42: "tail"}, frozenset({41}), id="persistent-head"),
+        pytest.param({41: "same", 42: "same"}, frozenset({41}), id="same-text"),
+        pytest.param(
+            {**dict.fromkeys(range(41, 91), "head"), 91: "tail"},
+            frozenset(range(41, 91)),
+            id="full-page",
+        ),
+    ],
+)
+async def test_rejected_head_exits_before_sending_or_projecting_later_items(
+    tmp_path: Path, inbox: dict[int, str], rejected_ids: frozenset[int]
 ) -> None:
-    transport = _BridgeTransport("persistent_403", asyncio.Event(), inbox={41: "head", 42: "tail"})
-    store = await _run_bridge(transport, tmp_path)
+    transport = _BridgeTransport(
+        "persistent_403", asyncio.Event(), inbox=dict(inbox), rejected_ids=rejected_ids
+    )
+    with pytest.RaisesGroup(pytest.RaisesExc(RuntimeError, match="SendUserCascadeMessage.*403")):
+        _ = await _run_bridge(transport, tmp_path)
 
-    # Startup, the wake loop's first read, and its SSE event each see the rejected head.
+    message_id = "meiva-inbox-41-fixture-1"
+    assert transport.sends == [(7001, message_id, inbox[41]), (7002, message_id, inbox[41])]
+    assert transport.reads == [(0, 50)]
+    assert transport.accepted == []
+    assert transport.acked == []
+    assert transport.inbox == inbox
+    assert transport.publications == []
+    assert not transport.handled.is_set()
+    state = BridgeStateStore(tmp_path / "bridge_state.json").load()
+    assert state.pending_inbox_prompts == ((41, inbox[41]),)
+    assert state.last_acked_inbox_id == 0
+
+
+async def test_lost_responses_keep_the_id_within_each_bridge_run(tmp_path: Path) -> None:
+    transport = _BridgeTransport("lost_responses", asyncio.Event(), inbox={41: "head", 42: "tail"})
+    for prefix in ("fixture", "restarted"):
+        with pytest.RaisesGroup(pytest.RaisesExc(RuntimeError, match="response did not finish")):
+            _ = await _run_bridge(transport, tmp_path, uuid_prefix=prefix)
+
+    first = "meiva-inbox-41-fixture-1"
+    restarted = "meiva-inbox-41-restarted-1"
     assert transport.sends == [
-        (7001, "meiva-inbox-41-fixture-1", "head"),
-        (7002, "meiva-inbox-41-fixture-1", "head"),
-        (7002, "meiva-inbox-42-fixture-2", "tail"),
-        (7002, "meiva-inbox-41-fixture-3", "head"),
-        (7002, "meiva-inbox-41-fixture-3", "head"),
-        (7002, "meiva-inbox-41-fixture-4", "head"),
-        (7002, "meiva-inbox-41-fixture-4", "head"),
+        (7001, first, "head"),
+        (7002, first, "head"),
+        (7002, restarted, "head"),
+        (7002, restarted, "head"),
     ]
-    assert transport.reads == [0, 0, 0]
-    assert transport.acked == [42]
-    assert transport.inbox == {41: "head"}
-    assert store.load().last_acked_inbox_id == 0
-    assert store.load().active_inbox_id == 42
-    assert caplog.text.count("Bridge wake failed for inbox_id=41") == 3
+    assert transport.accepted == [first, restarted]
+    assert transport.reads == [(0, 50), (0, 50)]
+    assert transport.acked == []
+    assert transport.inbox == {41: "head", 42: "tail"}
+    assert not transport.handled.is_set()

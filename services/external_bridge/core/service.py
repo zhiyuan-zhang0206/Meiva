@@ -6,7 +6,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from enum import Enum, auto
 from pathlib import Path
 from typing import Literal
 
@@ -23,12 +22,6 @@ _log = logging.getLogger(__name__)
 
 type _SubagentKey = tuple[str, str, str | None, str | None, str | None, int]
 type _RuntimeKey = tuple[str, tuple[_SubagentKey, ...]]
-
-
-class _InboxDelivery(Enum):
-    SKIPPED = auto()
-    SENT = auto()
-    FAILED = auto()
 
 
 def _as_int(value: object) -> int | None:
@@ -161,15 +154,13 @@ class ExternalBridgeService:
         )
         return self._state
 
-    async def _deliver_inbox_item(
-        self, item: Mapping[str, object], *, advance_cursor: bool
-    ) -> _InboxDelivery:
+    async def _deliver_inbox_item(self, item: Mapping[str, object]) -> bool:
         alias = self._state.agent_alias
         inbox_id = _as_int(item.get("id"))
         if alias is None or inbox_id is None:
-            return _InboxDelivery.SKIPPED
+            return False
         if inbox_id in self._state.processed_inbox_ids:
-            return _InboxDelivery.SKIPPED
+            return False
         prompt_text = str(item.get("content") or "")
         if self.config.ack_timing == "before":
             _ = await self.mcp.ack_inbox([inbox_id])
@@ -185,25 +176,15 @@ class ExternalBridgeService:
             )
         self._state = next_state
         self.state_store.save(self._state)
-        try:
-            _ = await self.adapter.deliver_wake(
-                self.config.session_id,
-                prompt_text,
-                client_message_id=f"meiva-inbox-{inbox_id}-{self.make_uuid()}",
-            )
-        except Exception:
-            _log.exception("Bridge wake failed for inbox_id=%d alias=#%s", inbox_id, alias)
-            if self._state.active_inbox_id == inbox_id and not self._state.active_turn_started:
-                self._state = replace(self._state, active_inbox_id=None, active_turn_key=None)
-                self.state_store.save(self._state)
-            return _InboxDelivery.FAILED
+        _ = await self.adapter.deliver_wake(
+            self.config.session_id,
+            prompt_text,
+            client_message_id=f"meiva-inbox-{inbox_id}-{self.make_uuid()}",
+        )
         if self.config.ack_timing == "after":
             _ = await self.mcp.ack_inbox([inbox_id])
-        processed = self._state.with_processed_inbox(inbox_id)
-        if not advance_cursor:
-            processed = replace(processed, last_acked_inbox_id=self._state.last_acked_inbox_id)
-        self._state = processed
-        self.state_store.save(processed)
+        self._state = self._state.with_processed_inbox(inbox_id)
+        self.state_store.save(self._state)
         self._wake_signal.set()
         _log.info(
             "Wake delivered inbox_id=%d alias=#%s session_id=%s ack_timing=%s active_inbox_id=%s",
@@ -213,7 +194,7 @@ class ExternalBridgeService:
             self.config.ack_timing,
             self._state.active_inbox_id,
         )
-        return _InboxDelivery.SENT
+        return True
 
     async def drain_inbox_once(self) -> int:
         alias = self._state.agent_alias
@@ -224,14 +205,9 @@ class ExternalBridgeService:
             after_id=self._state.last_acked_inbox_id,
         )
         delivered = 0
-        advance_cursor = True
         for msg in messages:
-            outcome = await self._deliver_inbox_item(msg, advance_cursor=advance_cursor)
-            if outcome is _InboxDelivery.SENT:
+            if await self._deliver_inbox_item(msg):
                 delivered += 1
-            elif outcome is _InboxDelivery.FAILED:
-                # Keep the unconfirmed item visible to the next unread inbox sweep.
-                advance_cursor = False
         return delivered
 
     def _commit_projection(self, result: ProjectionResult) -> None:
