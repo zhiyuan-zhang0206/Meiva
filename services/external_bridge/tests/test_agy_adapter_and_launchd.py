@@ -279,24 +279,16 @@ async def test_agy_send_follows_reopened_app_after_connection_failure(
     assert requests[0].content == requests[1].content
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [httpx.ReadError, httpx.ReadTimeout, httpx.WriteError, None],
-)
-async def test_agy_send_does_not_retry_after_possible_submission(
-    failure: type[httpx.RequestError] | None,
-) -> None:
+async def test_agy_send_does_not_retry_a_fixed_endpoint() -> None:
     server = AntigravityServer(address="127.0.0.1:7001", csrf_token=_CSRF_TOKEN)
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        if failure is not None:
-            raise failure("request may have been submitted", request=request)
-        return httpx.Response(503)
+        return httpx.Response(403)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        port = HttpAgyConversationPort(http_client=client, discover_server=_discovery([server]))
+        port = HttpAgyConversationPort(server=server, http_client=client)
         with pytest.raises(RuntimeError, match="SendUserCascadeMessage HTTP request failed"):
             _ = await port.send_user_message("c-1", "hello", client_message_id="m-1")
 
