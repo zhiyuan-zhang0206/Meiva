@@ -328,18 +328,6 @@ _SCHEMA_STATEMENTS: Final[tuple[str, ...]] = (
     ) STRICT
     """,
     """
-    CREATE TABLE IF NOT EXISTS host_lifecycle (
-        boot_id TEXT PRIMARY KEY,
-        pid INTEGER NOT NULL,
-        release TEXT NOT NULL,
-        started_at TEXT NOT NULL,
-        heartbeat_at TEXT NOT NULL,
-        stopped_at TEXT,
-        stop_reason TEXT CHECK (stop_reason IN ('quiesced', 'signal', 'fatal')),
-        CHECK ((stopped_at IS NULL) = (stop_reason IS NULL))
-    ) STRICT
-    """,
-    """
     CREATE TABLE IF NOT EXISTS external_agent_steps (
         agent_uuid TEXT PRIMARY KEY,
         steps_json TEXT NOT NULL,

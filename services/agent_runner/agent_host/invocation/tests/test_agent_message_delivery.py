@@ -453,31 +453,3 @@ def test_an_agent_without_a_placement_chain_is_hosted_by_its_registry_row(
     )
     assert reply.action == INBOX_ACK
     assert [fact.content for fact in _facts(target)] == ["chainless"]
-
-
-def _outbox_times(delivery: AgentMessageDelivery, key: OperationKey) -> tuple[object, ...]:
-    with read_transaction(_database(delivery, OTHER_AGENT), timeout_s=2) as conn:
-        row = conn.execute(
-            "SELECT enqueued_at, delivered_at FROM agent_message_outbox WHERE operation_key = ?",
-            (key.value,),
-        ).fetchone()
-    assert row is not None
-    return tuple(row)
-
-
-async def test_enqueue_and_delivery_record_when_a_message_entered_and_left_its_outbox(
-    tmp_path: Path,
-) -> None:
-    source, _, _ = _pair(tmp_path)
-    key = OperationKey("timed")
-    assert source.enqueue(OTHER_AGENT, OTHER_AGENT, key, "local").receipt is None
-    enqueued, delivered = _outbox_times(source, key)
-    assert isinstance(enqueued, str) and delivered is None
-    assert source.enqueue(OTHER_AGENT, OTHER_AGENT, key, "local").receipt is None
-    assert _outbox_times(source, key) == (enqueued, None), "a re-enqueue keeps the first time"
-
-    assert await source.dispatch_pending(OTHER_AGENT, _unexpected) == 1
-    after, delivered = _outbox_times(source, key)
-    assert after == enqueued and isinstance(delivered, str) and delivered >= enqueued
-    assert source.enqueue(OTHER_AGENT, OTHER_AGENT, key, "local").receipt is not None
-    assert _outbox_times(source, key) == (enqueued, delivered)

@@ -342,13 +342,7 @@ class HostHarnessAdapter:
             if not state.writable:
                 raise NotCurrentHostError("Chat work step requires the current host claim")
             _ = require_running_claim(conn, request)
-            return write_work_step(
-                conn,
-                receipt.inbox_id,
-                step,
-                now=self._clock.now(),
-                ordinal=ordinal,
-            )
+            return write_work_step(conn, receipt.inbox_id, step, ordinal=ordinal)
 
     async def _inline_images(
         self, request: HostTurnInput, harness: Harness, files: list[AttachmentInfo]

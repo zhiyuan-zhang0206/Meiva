@@ -4,7 +4,6 @@ from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import cast
 from uuid import UUID
 
 import httpx
@@ -14,6 +13,7 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.incarnation.prior_messages import install_prior_chat_schema
 from base.cluster.authority.peer_contract.tests.signing import (
     AGENT,
+    CLUSTER,
     OTHER_AGENT,
 )
 from base.cluster.authority.peer_contract.trust import canonical_json
@@ -266,8 +266,11 @@ async def test_operator_relay_real_nodes_drop_ack_cold_retry_and_cancel(
     assert not (source / "state" / "agents" / str(AGENT)).exists()
     db = target / "state" / "agents" / str(AGENT) / "agent.db"
     with read_transaction(db, timeout_s=3) as conn:
-        (count,) = cast(tuple[int], conn.execute("SELECT count(*) FROM host_inbox").fetchone())
-        assert count == 2
+        inputs = conn.execute(
+            "SELECT content FROM host_inbox WHERE principal = ? ORDER BY id",
+            (f"operator:{CLUSTER}",),
+        ).fetchall()
+    assert inputs == [("delivered once",), ("wait",)]
 
 
 async def test_ls_on_one_host_lists_every_peer_agent_with_or_without_a_number(

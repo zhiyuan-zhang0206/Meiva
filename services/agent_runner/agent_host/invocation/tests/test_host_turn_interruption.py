@@ -355,7 +355,7 @@ async def test_automatic_interruption_preserves_work_and_timing(tmp_path: Path) 
         assert turn.previous == _CONFIRMED
         if receipt == interrupted:
             with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-                assert write_work_step(conn, interrupted.inbox_id, step, now=_now())
+                assert write_work_step(conn, interrupted.inbox_id, step)
             raise HostAgyStopWithoutProjectionError("missing projection")
         return _CONFIRMED.model_copy(update={"reply_ref": None, "provider_turn_id": "agy:999"})
 

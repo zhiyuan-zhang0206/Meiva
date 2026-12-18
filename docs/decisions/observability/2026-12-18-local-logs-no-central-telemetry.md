@@ -77,10 +77,6 @@ host. Reading them took 0.9 to 3.4 s per host. The peer fan-out routes (`status-
   is back.
 - Central telemetry can return later as configuration, not code: a stock otel-collector whose
   filelog receiver, with a JSON parser, tails `host.jsonl`.
-- Two recorders landed before the scope was cut, and they stay as facts with no reader yet:
-  `host_lifecycle` in `host.db` (#10144: starts, heartbeats and stops with a reason) and turn and
-  outbox stage times in `agent.db` (#10146: `first_output_at`, `last_output_at`, `enqueued_at`,
-  `delivered_at`).
 - The repository deletion stops nothing that is already running. Booting out the LGTM and
   collector units still running on macmini, company-mini and macbook-air, and deleting their data
   directories, is operator work. The labels are listed in #10168.

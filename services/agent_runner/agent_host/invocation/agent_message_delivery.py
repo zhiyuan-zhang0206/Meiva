@@ -106,8 +106,6 @@ def install_outbox(conn: Connection) -> None:
             last_attempt INTEGER NOT NULL DEFAULT 0,
             inbox_id INTEGER CHECK (inbox_id > 0),
             ack_digest TEXT,
-            enqueued_at TEXT,
-            delivered_at TEXT,
             CHECK ((inbox_id IS NULL) = (ack_digest IS NULL))
         ) STRICT
     """)
@@ -135,10 +133,8 @@ def enqueue_message(conn: Connection, message: AgentMessage) -> QueuedAgentMessa
     digest = request_digest(request)
     _ = conn.execute(
         """
-        INSERT INTO agent_message_outbox
-            (operation_key, target, kind, content, payload_json, digest, enqueued_at)
-        VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now'))
-        ON CONFLICT(operation_key) DO NOTHING
+        INSERT INTO agent_message_outbox (operation_key, target, kind, content, payload_json, digest)
+        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(operation_key) DO NOTHING
         """,
         (
             message.operation_key.value,
@@ -244,8 +240,7 @@ def settle_message(
 ) -> bool:
     result = conn.execute(
         """
-        UPDATE agent_message_outbox SET inbox_id = ?, ack_digest = ?,
-            delivered_at = strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now')
+        UPDATE agent_message_outbox SET inbox_id = ?, ack_digest = ?
         WHERE operation_key = ? AND digest = ? AND inbox_id IS NULL
         """,
         (

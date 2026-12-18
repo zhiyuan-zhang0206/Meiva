@@ -37,7 +37,6 @@ from services.agent_runner.agent_host.invocation.host_turn_facts import (
     end_turn_timing,
     read_interrupt_result,
     record_interrupt_result,
-    record_turn_output,
     start_turn_timing,
 )
 from services.agent_runner.agent_host.invocation.host_turn_store import (
@@ -733,7 +732,6 @@ class HostTurnExecutor:
                 mode=record.result.reply_mode or "naive",
                 created_at=now,
             )
-            record_turn_output(conn, claim.inbox_id, now)
             record = replace(record, publication_id=publication.id)
         return settle_turn(conn, claim, record)
 

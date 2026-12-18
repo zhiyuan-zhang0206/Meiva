@@ -30,7 +30,6 @@ EXPECTED_HOST_TABLES = frozenset(
         "external_agent_steps",
         "external_chat_view",
         "external_chat_view_ops",
-        "host_lifecycle",
     }
 )
 

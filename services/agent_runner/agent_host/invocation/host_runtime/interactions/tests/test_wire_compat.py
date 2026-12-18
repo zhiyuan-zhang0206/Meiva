@@ -198,7 +198,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
                 payload="Public progress reply",
                 user_facing=True,
             ),
-            now=_NOW,
         )
         _ = write_work_step(
             conn,
@@ -208,7 +207,6 @@ async def test_quote_admission_admits_work_items_inter_agent_inputs_and_imported
                 kind="agent_code",
                 payload="pytest -q",
             ),
-            now=_NOW,
         )
         _ = conn.execute(
             "INSERT INTO agent_publications "

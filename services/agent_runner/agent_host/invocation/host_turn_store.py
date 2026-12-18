@@ -11,7 +11,6 @@ from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     read_turn_timings,
     record_failure_detail,
-    record_turn_output,
     with_failure_detail,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -69,10 +68,8 @@ def write_work_step(
     inbox_id: int,
     item: TimelineItem,
     *,
-    now: datetime,
     ordinal: int | None = None,
 ) -> bool:
-    """Project one work item of a running turn; a changed item is turn output at `now`."""
     if not conn.in_transaction:
         raise ValueError("A Chat work item requires the current turn transaction")
     _ = conn.execute(_WORK_SCHEMA)
@@ -88,10 +85,7 @@ def write_work_step(
         """,
         (inbox_id, item.item_id, item.model_dump_json(exclude_none=True), ordinal),
     )
-    if cursor.rowcount != 1:
-        return False
-    record_turn_output(conn, inbox_id, now)
-    return True
+    return cursor.rowcount == 1
 
 
 def read_work_steps(
