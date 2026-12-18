@@ -52,6 +52,7 @@ from ..interactions.activity import (
 from ..interactions.external_mcp_bridge import HostExternalMcpBridge, build_external_mcp_router
 from ..interactions.host_shells import HostShells
 from ..interactions.mcp_ops.external_mcp_ops import HostDeliverFn
+from ..interactions.operator_routing.cluster_roster import local_agent_rows
 from ..interactions.questions import HostQuestions
 from ..interactions.runtime_overrides import (
     RuntimeHarnesses,
@@ -555,6 +556,7 @@ async def _run_live_services(
             directory=None if peer is None else peer.directory,
             now=process.clock.now,
             external_rows=partial(mcp_bridge.list_node_roster, live=True),
+            agent_rows=local_agent_rows(local_routes.read_roster),
         )
 
         async def read_usage(raw: bytes) -> tuple[int, bytes, str]:

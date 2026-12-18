@@ -2,11 +2,13 @@
 
 ## Agent and context commands
 
-- `meiva agents ls/timeline/send`: `ls [--query Q] [--limit N]` prints every agent the host
-  serves, whatever its harness and including agents hidden from the user's chat list, as
-  `alias / uuid / node / harness / visible / label` columns (`-` for no label), filtered by a case-insensitive substring of
-  those columns. It prints every match unless `--limit N` is given; a truncated listing says on
-  stderr how many agents it left out. `timeline ID [--limit N] [--after-id ID]` reads
+- `meiva agents ls/timeline/send`: `ls [--query Q] [--limit N]` prints every agent in the
+  cluster, whatever its harness and including agents hidden from the user's chat list, as
+  `alias / uuid / node / harness / visible / label` columns (`-` for no label), filtered by a
+  case-insensitive substring of those columns. The host it asks adds each peer's own rows; a peer
+  that does not answer within the roster deadline is named on stderr as `incomplete: <node>`.
+  It prints every match unless `--limit N` is given; a truncated listing says on stderr how many
+  agents it left out. `timeline ID [--limit N] [--after-id ID]` reads
   the agent's recent conversation as JSON; `--after-id` is the exclusive inbox cursor from a prior
   page. `send ID TEXT` delivers operator chat (`--source user`, the only provenance the gateway
   takes) and wakes an idle agent. A new send needs `--new-operation`, which prints its retry key
