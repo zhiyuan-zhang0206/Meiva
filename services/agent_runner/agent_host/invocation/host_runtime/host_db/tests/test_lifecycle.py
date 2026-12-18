@@ -9,15 +9,17 @@ from pathlib import Path
 
 import pytest
 
-from services.agent_runner.agent_host.invocation.host_runtime.host_db import (
-    HOST_SCHEMA_VERSION,
-    ensure_host_db,
-    host_db_connection,
-)
 from services.agent_runner.agent_host.invocation.host_runtime.host_db.lifecycle import (
     HostLifecycleStore,
     read_lifecycle,
     run_heartbeat,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.host_db.migrate import (
+    ensure_host_db,
+    host_db_connection,
+)
+from services.agent_runner.agent_host.invocation.host_runtime.host_db.schema import (
+    HOST_SCHEMA_VERSION,
 )
 from services.agent_runner.agent_host.lifecycle.host_lifecycle import (
     LifecycleRow,
