@@ -85,7 +85,8 @@ from ..routes import HostCommands, LocalRoutes, local_operator_routes, operator_
 from ..sdk.host_sdk import HostSDKServer
 from ..sdk.host_sdk_socket import host_sdk_socket_path, serve_host_sdk
 from .birth_workers import BirthWorkers, start_birth_service
-from .host_process import HostProcess
+from .host_process import HostProcess, MeivaHarnessTurn
+from .quota import bind_quota_fallback
 
 _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
@@ -117,9 +118,14 @@ def _host_turns(
     if active != harness.settings.keys() | native.keys():
         raise RuntimeError("An active agent is missing its configured runtime")
 
+    def native_graph(agent: UUID) -> MeivaHarnessTurn | None:
+        if harness.active_harness(agent) is Harness.MEIVA and process.native_fallbacks is not None:
+            return process.native_fallbacks.graphs.get(agent)
+        return native.get(agent)
+
     async def execute(request: HostTurnInput) -> HostTurnResult:
         request = replace(request, sender_lookup=harness.sender_lookup)
-        graph = native.get(request.inbound.receipt.agent)
+        graph = native_graph(request.inbound.receipt.agent)
         if graph is None:
             if watch is None:
                 return await harness.run_turn(request)
@@ -170,10 +176,12 @@ def _host_turns(
         resolve_reply=read_reply,
         resolve_work_steps=harness.read_work_steps,
         resolve_input_timestamp=harness.read_input_timestamp,
-        cooperative_cancel=native.__contains__,
+        cooperative_cancel=lambda agent: native_graph(agent) is not None,
         interrupt=harness.interrupt,
         stopped_work=harness.stopped_work,
         consumed_inputs=harness.consumed_inputs,
+        quota_retry=harness.quota_retry,
+        admit_steering=harness.quota_steering_allowed,
         isolate_writer=harness.isolate_writer,
         isolate_startup_writer=harness.isolate_startup_writer,
         prove_completion=harness.prove_startup_completion,
@@ -182,7 +190,10 @@ def _host_turns(
         block_new_claims=quiesce.is_quiescing,
         on_turn_finished=quiesce.notify_turn_finished,
     )
-    provider_roster = {agent: entry.harness for agent, entry in harness.settings.items()}
+    provider_roster = {
+        agent: harness.active_harness(agent) or entry.harness
+        for agent, entry in harness.settings.items()
+    }
     provider_roster.update(dict.fromkeys(native, Harness.MEIVA))
     return turns, provider_roster, quiesce
 
@@ -272,9 +283,14 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
     def prepare_agent(entry: AgentConfig) -> None:
         if entry.native is not None:
             return
-        saved = runtime.saved.get(entry.agent)
-        pin = None if saved is None else saved.pin
-        harness_configs[entry.agent] = make_settings(runtime.effective(entry.agent, pin))
+        pin = runtime.pin(entry.agent)
+        if pin is not None and pin.harness is Harness.MEIVA:
+            fallback = process.native_fallbacks
+            if fallback is None or not fallback.prepare(runtime.effective(entry.agent, pin)):
+                raise ValueError("Configured Meiva fallback is unavailable")
+            harness_configs[entry.agent] = make_settings(runtime.entries[entry.agent])
+        else:
+            harness_configs[entry.agent] = make_settings(runtime.effective(entry.agent, pin))
 
     provisioned = await asyncio.to_thread(
         provision,
@@ -455,6 +471,17 @@ async def _run_live_services(
             on_persist_balance=usage.balances.persist_balance,
             local_host_balances=usage.balances.local_host_balances,
             cluster_balances=usage.balances.cluster_balances,
+        )
+        harness.quota = await bind_quota_fallback(
+            process,
+            home,
+            harness,
+            turns,
+            inbox,
+            provider_roster,
+            worker_identities,
+            live_status,
+            sdk,
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)

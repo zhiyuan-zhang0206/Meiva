@@ -5,15 +5,27 @@ import stat
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
 import pytest
 from pydantic import TypeAdapter
 
+from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.agent_roster import AgentRoster
+from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
+from base.clock.tests.fakes import system_clock
+from base.cluster.authority.peer_contract.placement import LinkKind
+from base.cluster.authority.peer_contract.tests.signing import OTHER_AGENT, signed_link
+from base.cluster.authority.peer_contract.trust import OPERATOR
 from base.cluster.authority.tests.hosting_fixture import record_local
-from services.agent_runner.agent_host.invocation.host_runtime.config import read_config
+from base.host.private_storage import write_private_bytes
+from services.agent_runner.agent_host.invocation.host_runtime.config import (
+    SignedDocument,
+    read_config,
+)
 
 from .birth_fixture import birth_fixture
 
@@ -389,3 +401,156 @@ async def test_local_routes_reconcile_unsticks_antigravity_turn_and_wakes_next_t
     assert admitted.status is HostTurnStatus.COMPLETED
     assert admitted.result is not None
     assert await adapter.read_reply(agent, admitted.result) == "reply 1: queued turn after crash"
+
+
+def _write_subscription_window(home: Path, account: str, remaining: float, reset: datetime) -> None:
+    now = system_clock().now()
+    reading = SubscriptionBalance(
+        node="mini",
+        provider="claude",
+        account=account,
+        observed_at=now,
+        expires_at=now + timedelta(minutes=30),
+        windows=(
+            SubscriptionWindow(
+                name="session",
+                remaining_percent=remaining,
+                resets_at=reset,
+            ),
+        ),
+    )
+    write_private_bytes(
+        home / "subscription-balances" / f"claude-{account}.json",
+        reading.model_dump_json().encode(),
+    )
+
+
+async def test_quota_reading_switches_both_agents_on_the_account_and_survives_restart(
+    tmp_path: Path,
+    unused_tcp_port: int,
+) -> None:
+    request, entry = birth_fixture(tmp_path)
+    raw = read_config(request.config, home=request.home)
+    _ = raw.local_token_file.write_text(_TOKEN)
+    raw.local_token_file.chmod(0o600)
+    other_placement = signed_link(
+        index=0,
+        host="mini",
+        kind=LinkKind.ORIGIN,
+        previous=None,
+        signer=OPERATOR,
+        agent=OTHER_AGENT,
+    )
+    other_workspace = entry.workspace.with_name("second-agent")
+    other_workspace.mkdir()
+    other = entry.model_copy(
+        update={
+            "agent": OTHER_AGENT,
+            "workspace": other_workspace,
+            "placement": [
+                SignedDocument(
+                    payload=other_placement.signing_bytes().decode(),
+                    signature=other_placement.signature.hex(),
+                )
+            ],
+        }
+    )
+    agy = tmp_path / "agy"
+    _ = agy.write_text(
+        "#!/bin/sh\n"
+        "if [ \"$1\" = models ]; then echo 'gemini-3.1-pro-high  Gemini fixture'; exit 0; fi\n"
+        "exit 7\n"
+    )
+    agy.chmod(0o700)
+    account = "subscription-a"
+    config = raw.model_copy(
+        update={
+            "agents": [entry, other],
+            "port": unused_tcp_port,
+            "antigravity": agy,
+            "subscription_balances": (SubscriptionAccount(provider="claude", account=account),),
+        }
+    )
+    _ = request.config.write_text(config.model_dump_json())
+
+    expected = dict.fromkeys((str(entry.agent), str(other.agent)), "antigravity")
+    reset = system_clock().now() + timedelta(hours=1)
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        for agent in (entry.agent, other.agent):
+            response = await client.post(
+                _RUNTIME,
+                json={
+                    "agent": str(agent),
+                    "override": {
+                        "model": "claude-fixture",
+                        "quota_fallback": [
+                            {"harness": "codex", "model": "gpt-6.3-astra"},
+                            {
+                                "harness": "antigravity",
+                                "model": "gemini-3.1-pro",
+                                "reasoning_effort": "high",
+                            },
+                        ],
+                    },
+                },
+            )
+            assert response.status_code == 200, response.text
+        assert await _read_quota_roster(client) == dict.fromkeys(expected, "claude_code")
+        _write_subscription_window(request.home, account, 9, reset)
+        await _await_quota_warning(client, str(entry.agent))
+        _write_subscription_window(request.home, account, 8, reset)
+        await asyncio.sleep(1.5)
+        history = await _read_quota_timeline(client, str(entry.agent))
+        assert sum("has used" in row.input for row in history.entries) == 1
+
+        _write_subscription_window(request.home, account, 0, reset)
+        for _ in range(160):
+            if await _read_quota_roster(client) == expected:
+                break
+            await asyncio.sleep(0.05)
+        assert await _read_quota_roster(client) == expected
+        for agent in expected:
+            await _assert_single_switch(client, agent)
+
+    _write_subscription_window(request.home, account, 100, reset)
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        assert await _read_quota_roster(client) == expected
+        for agent in expected:
+            await _assert_single_switch(client, agent)
+
+
+async def _read_quota_roster(client: httpx.AsyncClient) -> dict[str, str]:
+    response = await client.post("/host-local/roster", json={})
+    assert response.status_code == 200, response.text
+    return {
+        str(row.agent): row.harness
+        for row in AgentRoster.model_validate_json(response.content).agents
+    }
+
+
+async def _read_quota_timeline(client: httpx.AsyncClient, agent: str) -> LiveTimelinePage:
+    response = await client.post("/host-local/timeline", json={"agent": agent, "order": "desc"})
+    assert response.status_code == 200, response.text
+    return LiveTimelinePage.model_validate_json(response.content)
+
+
+async def _await_quota_warning(client: httpx.AsyncClient, agent: str) -> None:
+    for _ in range(160):
+        history = await _read_quota_timeline(client, agent)
+        if any("has used 91%" in item.input for item in history.entries):
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail("The near-limit warning did not reach the timeline")
+
+
+async def _assert_single_switch(client: httpx.AsyncClient, agent: str) -> None:
+    history = await _read_quota_timeline(client, agent)
+    assert (
+        sum(
+            "Harness switched from claude_code to antigravity" in row.input
+            for row in history.entries
+        )
+        == 1
+    )

@@ -15,6 +15,8 @@ from services.agent_runner.agent_host.invocation.host_turn_facts import (
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
     LEGACY_HARNESS_TURN_KIND,
+    QUOTA_RETRY_KIND,
+    QUOTA_RETRY_PREFIX,
     HostTurnFailure,
     HostTurnRecord,
     HostTurnResult,
@@ -215,7 +217,11 @@ def latest_turn(conn: Connection) -> HostTurnRecord | None:
         )
         if root is not None:
             return root
-    return _read(conn, "ORDER BY inbox_id DESC LIMIT 1")
+    active = _read(
+        conn,
+        "WHERE status IN ('running', 'reconciliation_required') ORDER BY inbox_id DESC LIMIT 1",
+    )
+    return active or _read(conn, "ORDER BY inbox_id DESC LIMIT 1")
 
 
 def latest_turn_with_reply(conn: Connection) -> HostTurnRecord | None:
@@ -223,9 +229,54 @@ def latest_turn_with_reply(conn: Connection) -> HostTurnRecord | None:
 
 
 def latest_completed(conn: Connection) -> HostTurnRecord | None:
-    return _read(
+    latest = _read(
         conn, "WHERE status = ? ORDER BY inbox_id DESC LIMIT 1", (HostTurnStatus.COMPLETED,)
     )
+    if latest is None:
+        return None
+    retry = object_of(
+        conn.execute(
+            "SELECT 1 FROM host_inbox WHERE id = ? AND kind = ?",
+            (latest.inbox_id, QUOTA_RETRY_KIND),
+        ).fetchone
+    )
+    if retry is None:
+        return latest
+    ordinary = _read(
+        conn,
+        """WHERE status = ?
+        AND NOT EXISTS (SELECT 1 FROM host_inbox WHERE id = inbox_id AND kind = ?)
+        ORDER BY inbox_id DESC LIMIT 1""",
+        (HostTurnStatus.COMPLETED, QUOTA_RETRY_KIND),
+    )
+    cursor = 0 if ordinary is None else ordinary.inbox_id
+    selected = object_of(
+        conn.execute(
+            """
+        SELECT input.id FROM host_inbox AS input
+        JOIN host_inbox_receipts AS receipt ON receipt.inbox_id = input.id
+        JOIN host_turns AS turns ON turns.inbox_id = input.id
+        WHERE input.id > ? AND input.kind = ? AND turns.status = ?
+        AND CAST(substr(receipt.operation_key, ?) AS INTEGER) > ?
+        ORDER BY CAST(substr(receipt.operation_key, ?) AS INTEGER) DESC, input.id DESC LIMIT 1
+        """,
+            (
+                cursor,
+                QUOTA_RETRY_KIND,
+                HostTurnStatus.COMPLETED,
+                len(QUOTA_RETRY_PREFIX) + 1,
+                cursor,
+                len(QUOTA_RETRY_PREFIX) + 1,
+            ),
+        ).fetchone
+    )
+    match selected:
+        case None:
+            return ordinary
+        case (int() as replay_id,):
+            return read_turn(conn, replay_id)
+        case _:
+            raise ValueError("Invalid quota replay receipt")
 
 
 def set_running(conn: Connection, inbound: HostInboundFact) -> HostTurnRecord:
@@ -444,16 +495,20 @@ def finish_steered_group(
     if terminal.result is not None and results is None:
         keys = (root.inbox_operation_id, *(turn.inbox_operation_id for turn in children))
         verified = reconciled_outcomes(terminal.result, keys)
-    if (proven := verified.get(root.inbox_operation_id)) is not None:
-        terminal = replace(
-            root, status=HostTurnStatus.COMPLETED, failure_reason=None, result=proven
-        )
-    settled = finish(conn, root, terminal)
+    proven = verified.get(root.inbox_operation_id)
+    root_outcome = (
+        terminal
+        if proven is None
+        else replace(root, status=HostTurnStatus.COMPLETED, failure_reason=None, result=proven)
+    )
+    settled = finish(conn, root, root_outcome)
     for child in children:
         if child.status in (HostTurnStatus.RUNNING, HostTurnStatus.RECONCILIATION_REQUIRED):
             binding = steered_foreground(conn, child.inbox_id)
             failure = _steered_failure(
-                settled.failure_reason,
+                terminal.failure_reason
+                if settle_unconfirmed_interrupted
+                else settled.failure_reason,
                 binding,
                 settle_unconfirmed_interrupted=settle_unconfirmed_interrupted,
             )

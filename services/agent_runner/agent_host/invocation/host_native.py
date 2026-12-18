@@ -50,6 +50,7 @@ from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecut
 from services.agent_runner.agent_host.invocation.host_turn_claims import require_running_claim
 from services.agent_runner.agent_host.invocation.host_turn_store import has_turn_schema, read_turn
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    CHAT_INBOUND_KINDS,
     HostTurnInput,
     HostTurnRecord,
     HostTurnResult,
@@ -102,7 +103,7 @@ class HostNativeTurn:
         self._require_admission()
         payload = self.request.inbound.payload_json
         source = inbound_source(self.request.inbound)
-        if self.request.inbound.kind != "chat" or (
+        if self.request.inbound.kind not in CHAT_INBOUND_KINDS or (
             payload is not None and source == "user" and not inbound_attachments(payload)
         ):
             raise ValueError("Native host checkpoint binding requires a Chat input")

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple, NoReturn
 from uuid import UUID
 
+from base.agents.incarnation.host_sdk import RestartSelf
 from base.agents.incarnation.lifecycle_signals import SystemHalt
 from meiva.files import workspace_base_for
 from meiva.sdk_surface import attachment_transport, process_context
@@ -17,6 +20,7 @@ HARNESS_SELF_MEMBERS: tuple[str, ...] = (
     "AGENT_ID",
     "MACHINE_SPEC",
     "MachineSpec",
+    "restart",
 )
 
 __all_for_meiva__ = [
@@ -26,6 +30,7 @@ __all_for_meiva__ = [
     "MachineSpec",
     "attach",
     "compact",
+    "restart",
 ]
 
 # AGENT_ID is the agent-facing read of this process's identity. The canonical
@@ -59,8 +64,10 @@ MACHINE_SPEC: MachineSpec
 
 
 def __getattr__(name: str) -> object:
-    if name == "AGENT_ID":
+    if name in {"AGENT_ID", "AGENT_UUID"}:
         host = attachment_transport.node_host_client()
+        if name == "AGENT_UUID":
+            return None if host is None else host.identity().agent
         if host is not None:
             alias = host.identity().alias
             if alias is None:
@@ -73,9 +80,6 @@ def __getattr__(name: str) -> object:
         import meiva.sdk_surface.agent_identity
 
         return meiva.sdk_surface.agent_identity.agent_id()
-    if name == "AGENT_UUID":
-        host = attachment_transport.node_host_client()
-        return None if host is None else host.identity().agent
     if name == "MACHINE_SPEC":
         machine = process_context.current_context().require_machine()
         return MachineSpec(machine.name(), machine.description() or "")
@@ -95,6 +99,24 @@ def _assert_native_self_action(action: str) -> None:
     refused = native_harness_refusal("meiva" if ctx is None else ctx.harness.value, action)
     if refused is not None:
         raise RuntimeError(refused)
+
+
+def restart(message: str, *, config_overlay: Mapping[str, object]) -> str:
+    """Queue a harness switch for the end of your current turn.
+
+    Write a catch-up letter in `message` and pass `harness`, `llm_model` and
+    optionally `reasoning_effort` in `config_overlay`. This machine verifies that
+    the target can run the model and queues your request. End the turn to apply
+    the switch with your letter.
+    """
+    host = attachment_transport.node_host_client()
+    if host is None:
+        raise RuntimeError("Harness restart requires a local Agent Host SDK")
+    request = RestartSelf.model_validate_json(
+        json.dumps({"message": message, "config_overlay": dict(config_overlay)})
+    )
+    host.restart_self(request)
+    return "Harness switch queued. End the current turn to apply it."
 
 
 def attach(path: str | Path, *, label: str | None = None) -> None:

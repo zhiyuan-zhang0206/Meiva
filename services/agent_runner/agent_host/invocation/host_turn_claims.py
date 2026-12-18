@@ -11,6 +11,7 @@ from base.agents.inbox.sqlite_store import (
     read_inbound_fact,
     read_inbound_facts,
 )
+from base.host.boundary.untyped import object_of
 from services.agent_runner.agent_host.invocation.host_turn_store import (
     has_turn_schema,
     latest_completed,
@@ -18,6 +19,9 @@ from services.agent_runner.agent_host.invocation.host_turn_store import (
     read_turn,
 )
 from services.agent_runner.agent_host.invocation.host_turn_types import (
+    CHAT_INBOUND_KINDS,
+    QUOTA_RETRY_KIND,
+    QUOTA_RETRY_PREFIX,
     HostTurnFailure,
     HostTurnInput,
     HostTurnRecord,
@@ -25,7 +29,7 @@ from services.agent_runner.agent_host.invocation.host_turn_types import (
 )
 
 INBOX_PAGE_SIZE = 128
-_TURN_INBOUND_KINDS = frozenset({"chat", "message"})
+_TURN_INBOUND_KINDS = CHAT_INBOUND_KINDS | {"message"}
 _BLOCKS_ADMISSION = frozenset({HostTurnStatus.RUNNING, HostTurnStatus.RECONCILIATION_REQUIRED})
 
 
@@ -72,7 +76,7 @@ def require_claim_receipt(conn: Connection, agent: UUID, claim: HostTurnRecord) 
 def _next_inbound(conn: Connection, agent: UUID, *, after_id: int) -> HostInboundFact | None:
     while rows := read_inbound_facts(conn, agent, after_id=after_id, limit=INBOX_PAGE_SIZE):
         for row in rows:
-            if row.kind in _TURN_INBOUND_KINDS:
+            if row.kind in _TURN_INBOUND_KINDS and row.kind != QUOTA_RETRY_KIND:
                 return row
         after_id = rows[-1].receipt.inbox_id
     return None
@@ -86,12 +90,52 @@ def claim_input(conn: Connection, agent: UUID) -> HostTurnInput | None:
         require_claim_receipt(conn, agent, current)
         if current.status in _BLOCKS_ADMISSION:
             return None
-    fact = _next_inbound(conn, agent, after_id=0 if current is None else current.inbox_id)
+    cursor = _ordinary_cursor(conn) if existing else 0
+    fact = _quota_retry(conn, agent, cursor) if existing else None
+    if fact is None:
+        fact = _next_inbound(conn, agent, after_id=cursor)
     if fact is None:
         return None
-    previous = current if current is not None and current.result else None
-    if previous is None and existing:
-        previous = latest_completed(conn)
+    previous = latest_completed(conn) if existing else None
     if previous is not None and previous is not current:
         require_claim_receipt(conn, agent, previous)
     return HostTurnInput(fact, None if previous is None else previous.result)
+
+
+def _quota_retry(conn: Connection, agent: UUID, cursor: int) -> HostInboundFact | None:
+    row = object_of(
+        conn.execute(
+            """
+        SELECT input.id FROM host_inbox AS input
+        JOIN host_inbox_receipts AS receipt ON receipt.inbox_id = input.id
+        WHERE input.id > ? AND input.kind = ?
+        AND NOT EXISTS (SELECT 1 FROM host_turns WHERE inbox_id = input.id)
+        ORDER BY CAST(substr(receipt.operation_key, ?) AS INTEGER), input.id LIMIT 1
+        """,
+            (cursor, QUOTA_RETRY_KIND, len(QUOTA_RETRY_PREFIX) + 1),
+        ).fetchone
+    )
+    if row is None:
+        return None
+    match row:
+        case (int() as inbox_id,):
+            return read_inbound_fact(conn, agent, inbox_id)
+        case _:
+            raise ValueError("Invalid quota replay receipt")
+
+
+def _ordinary_cursor(conn: Connection) -> int:
+    row = object_of(
+        conn.execute(
+            """
+        SELECT COALESCE(MAX(inbox_id), 0) FROM host_turns
+        WHERE NOT EXISTS (SELECT 1 FROM host_inbox WHERE id = inbox_id AND kind = ?)
+        """,
+            (QUOTA_RETRY_KIND,),
+        ).fetchone
+    )
+    match row:
+        case (int() as inbox_id,):
+            return inbox_id
+        case _:
+            raise ValueError("Invalid ordinary inbox cursor")

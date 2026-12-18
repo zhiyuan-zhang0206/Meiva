@@ -10,6 +10,7 @@ import sqlite3
 import sys
 from collections.abc import Coroutine, Mapping
 from datetime import UTC, timedelta
+from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -41,17 +42,20 @@ from ...lifecycle.stdio import rotate_stderr_file
 from ..provider.host_turn import HOST_HARNESS_ENV_KEYS
 from .capabilities.schedule_engine import ScheduleLaunch
 from .config import (
-    NodeConfig,
+    AgentConfig,
     read_config,
     read_local_token,
     require_directory,
     validate_http_url,
 )
+from .config import (
+    NodeConfig as HostConfig,
+)
 from .peer.peer_worker import digest_local_token
 from .provider_settings import linked_file_policy
 from .registry.host_registry import HostRegistry
 from .registry.registry_import import import_legacy_registry
-from .serve.host_process import HostProcess, NativeTurnGraph
+from .serve.host_process import HostProcess, MeivaHarnessTurn, NativeFallbacks
 from .serve.process import serve_host
 
 _LOCAL_ENV = frozenset({"PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"})
@@ -83,12 +87,12 @@ class _HostArguments(argparse.Namespace):
 
 
 def apply_external_runtime_overrides(
-    config: NodeConfig,
+    config: HostConfig,
     *,
     issuer_url: str | None,
     allow_fake_ip_webhooks: bool = False,
     environ: Mapping[str, str],
-) -> NodeConfig:
+) -> HostConfig:
     updates: dict[str, object] = {}
     raw_issuer = (
         issuer_url if issuer_url is not None else environ.get("MEIVA_EXTERNAL_MCP_ISSUER_URL")
@@ -140,7 +144,7 @@ def run_to_exit_code(serving: Coroutine[object, object, None]) -> int:
 
 
 def _runner_provider_environment(
-    config: NodeConfig, environ: Mapping[str, str]
+    config: HostConfig, environ: Mapping[str, str]
 ) -> Mapping[str, str]:
     if not any(
         entry.activate and entry.native is not None and entry.native.model_credentials_from_runner
@@ -153,7 +157,7 @@ def _runner_provider_environment(
 
 
 def _managed_provider_projection(
-    config: NodeConfig, *, config_home: Path, host_home: Path, user_home: Path
+    config: HostConfig, *, config_home: Path, host_home: Path, user_home: Path
 ) -> tuple[str, Mapping[str, str]]:
     if config_home == host_home or not is_default_home_of(config_home, user_home=user_home):
         raise ValueError("managed provider credentials require the installed configuration home")
@@ -171,7 +175,7 @@ def _managed_provider_projection(
 
 
 def _managed_projection_summary(
-    config: NodeConfig, host_home: Path, source: str, values: Mapping[str, str]
+    config: HostConfig, host_home: Path, source: str, values: Mapping[str, str]
 ) -> tuple[dict[str, object], bool]:
     models = {
         model: bool(alias and values.get(alias))
@@ -186,13 +190,13 @@ def _managed_projection_summary(
     }, valid
 
 
-def _has_active_claude(config: NodeConfig) -> bool:
+def _has_active_claude(config: HostConfig) -> bool:
     if config.enable_sdk and config.claude is not None:
         return True
     return any(entry.activate and entry.harness is Harness.CLAUDE_CODE for entry in config.agents)
 
 
-def _native_model_keys(config: NodeConfig, home: Path) -> dict[str, str | None]:
+def _native_model_keys(config: HostConfig, home: Path) -> dict[str, str | None]:
     if any(
         entry.activate and entry.native is not None and entry.native.model_credentials_from_runner
         for entry in config.agents
@@ -204,7 +208,7 @@ def _native_model_keys(config: NodeConfig, home: Path) -> dict[str, str | None]:
 
 
 def _selected_provider_credentials(
-    config: NodeConfig, home: Path, values: Mapping[str, str]
+    config: HostConfig, home: Path, values: Mapping[str, str]
 ) -> dict[str, str]:
     aliases = {alias for alias in _native_model_keys(config, home).values() if alias is not None}
     if _has_active_claude(config):
@@ -213,7 +217,7 @@ def _selected_provider_credentials(
 
 
 def _harness_environment(
-    config: NodeConfig,
+    config: HostConfig,
     user_home: Path,
     environ: Mapping[str, str],
     managed_projection: Mapping[str, str] | None,
@@ -285,12 +289,12 @@ def _reap_stale_deploys(*, home: Path, user_home: Path, node: str, uid: int) -> 
 
 
 def _native_turn_graphs(
-    config: NodeConfig,
+    config: HostConfig,
     home: Path,
     schedule_environment: Mapping[str, str],
     runner_provider_environment: Mapping[str, str],
     timezone: str,
-) -> Mapping[UUID, NativeTurnGraph]:
+) -> Mapping[UUID, MeivaHarnessTurn]:
     if not any(entry.activate and entry.native is not None for entry in config.agents):
         return {}
     from .native import native_graphs
@@ -304,6 +308,28 @@ def _native_turn_graphs(
         runner_provider_environment=runner_provider_environment,
         timezone=timezone,
     )
+
+
+def _build_native_fallback(
+    entry: AgentConfig,
+    *,
+    config: HostConfig,
+    home: Path,
+    schedule_environment: Mapping[str, str],
+    timezone: str,
+) -> MeivaHarnessTurn | None:
+    from .native import NativeModelUnavailable, native_graphs
+
+    graph = native_graphs(
+        config.model_copy(update={"agents": [entry]}),
+        home=home,
+        executable=sys.executable,
+        environ=schedule_environment,
+        rng=random.SystemRandom(),
+        runner_provider_environment={},
+        timezone=timezone,
+    ).get(entry.agent)
+    return None if graph is None or isinstance(graph.llm, NativeModelUnavailable) else graph
 
 
 def build_arg_parser(*, exit_on_error: bool = True) -> argparse.ArgumentParser:
@@ -474,6 +500,15 @@ def main() -> None:
             user_home=user_home,
             config_path=args.config.resolve(),
             system_timezone=system_timezone,
+            native_fallbacks=NativeFallbacks(
+                partial(
+                    _build_native_fallback,
+                    config=config,
+                    home=home,
+                    schedule_environment=schedule_environment,
+                    timezone=zone_name(system_timezone),
+                )
+            ),
         )
         code = run_to_exit_code(_run(instance, process))
     finally:
