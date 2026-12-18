@@ -120,10 +120,8 @@ class RuntimeStore:
             raise ValueError("Agent runtime database must belong to the locked Host home")
         if not database.is_file():
             return entry
-        with node.commit_gate:
-            self.writes.ensure_agent_migrated(database)
-            with read_transaction(database, timeout_s=node.timeout_s) as conn:
-                previous = latest_completed(conn) if has_turn_schema(conn) else None
+        with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as conn:
+            previous = latest_completed(conn) if has_turn_schema(conn) else None
         if previous is None or previous.result is None:
             return entry
         handoff = entry.external_handoff

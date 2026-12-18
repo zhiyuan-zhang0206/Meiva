@@ -9,7 +9,6 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 _MAX_BYTES = 2 << 20
@@ -109,7 +108,6 @@ def _read_timestamp(value: object) -> datetime:
 
 
 def install_prior_chat_schema(conn: Connection) -> None:
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
 
 

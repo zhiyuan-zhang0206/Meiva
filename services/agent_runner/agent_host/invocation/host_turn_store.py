@@ -7,7 +7,6 @@ from sqlite3 import Connection
 
 from base.agents.history.timeline_item import TimelineItem
 from base.agents.inbox.sqlite_store import HostInboundFact, read_inbound_received_times
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_turn_facts import (
     read_turn_timings,
@@ -88,7 +87,6 @@ def _has_column(conn: Connection, table: str, column: str) -> bool:
 
 def _ensure_work_schema(conn: Connection) -> None:
     if not _table_exists(conn, "host_turn_work_items"):
-        _ = migrate_agent_db(conn)
         _ = conn.execute(_WORK_SCHEMA)
     if not _has_column(conn, "host_turn_work_items", "ordinal"):
         _ = conn.execute("ALTER TABLE host_turn_work_items ADD COLUMN ordinal INTEGER")
@@ -163,7 +161,6 @@ def _table_exists(conn: Connection, name: str) -> bool:
 def record_directory_activity(conn: Connection, happened_at: datetime) -> None:
     if not conn.in_transaction or happened_at.utcoffset() is None:
         raise ValueError("directory activity requires a committed turn transaction and aware clock")
-    _ = migrate_agent_db(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS host_directory_activity (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -199,14 +196,12 @@ def read_directory_activity(conn: Connection) -> tuple[int, datetime] | None:
 
 
 def ensure_turn_schema(conn: Connection) -> None:
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
 
 
 def upgrade_turn_schema_for_interruption(conn: Connection) -> None:
     if not conn.in_transaction:
         raise ValueError("turn journal upgrade requires a Host write transaction")
-    _ = migrate_agent_db(conn)
     actual = object_of(
         conn.execute(
             "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'host_turns'"
@@ -286,7 +281,6 @@ def read_turn(conn: Connection, inbox_id: int) -> HostTurnRecord | None:
 def record_cancel_request(conn: Connection, record: HostTurnRecord) -> HostTurnRecord:
     if record.status is not HostTurnStatus.RUNNING:
         return record
-    _ = migrate_agent_db(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS host_turn_cancel_requests (
             inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id)
@@ -486,7 +480,6 @@ def _record(row: object) -> HostTurnRecord:
 def reserve_steered_turn(
     conn: Connection, foreground: HostTurnRecord, turn: HostTurnRecord
 ) -> None:
-    _ = migrate_agent_db(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS host_turn_steering (
             inbox_id INTEGER PRIMARY KEY REFERENCES host_turns(inbox_id),

@@ -937,10 +937,9 @@ schedule.
   directory or the other schedules.
 - **Time zone.** Every row stores an IANA zone. A schedule created without one takes the host's
   system zone; creation fails when the system zone has no IANA name.
-- **First start after the switch.** The host imports the legacy schedule tables of `host.db` and
-  of each `agent.db` once, before any writer starts, keeping a copy beside each database
-  (`<database>.pre-schedule-import`) and moving the script directories to
-  `state/node-schedules/<id>/`. It then drops the retired keys (`machine_schedules`,
+- **First start after the switch.** Every host has imported its legacy schedule tables; the
+  import is gone and the empty legacy tables an `agent.db` may still hold are not read. The host
+  drops the retired keys (`machine_schedules`,
   `enable_schedules`, `schedule_script_digests`, `schedule_message_targets`) from `host.json`
   (copy: `host.json.pre-schedule-import`) and from the registry bodies. Loading a configuration
   that still carries them reads them as absent and writes nothing. Rolling back is manual: stop

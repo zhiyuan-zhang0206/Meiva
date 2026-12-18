@@ -28,9 +28,6 @@ from base.cluster.authority.peer_contract.trust import (
     verify_membership,
 )
 from base.cluster.authority.peer_contract.wire import decode_membership_document
-from base.db.sqlite.agent_migration import (
-    ensure_agent_db_migrated,
-)
 from base.db.sqlite.write import read_transaction, write_transaction
 from base.paths import memory_dir
 from services.agent_runner.agent_host.invocation.host_local import HostLocalWrites
@@ -308,10 +305,8 @@ def _agent_snapshot(writes: HostLocalWrites, agent: UUID) -> Generator[Connectio
     if not database.is_file():
         yield None
         return
-    with node.commit_gate:
-        _ = ensure_agent_db_migrated(database, darwin=node.darwin, timeout_s=node.timeout_s)
-        with read_transaction(database, timeout_s=node.timeout_s) as connection:
-            yield connection
+    with node.commit_gate, read_transaction(database, timeout_s=node.timeout_s) as connection:
+        yield connection
 
 
 def _stored_authority(

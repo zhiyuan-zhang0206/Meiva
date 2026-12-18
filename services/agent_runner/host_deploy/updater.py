@@ -269,15 +269,14 @@ class _Activation:
             if not spec.force:
                 with self.recorder.stage("quiesce"):
                     self.quiesce()
-            with self.recorder.stage("backup") as meta:
-                backup_dir, agent_dbs = create_activation_backups(
+            with self.recorder.stage("backup"):
+                backup_dir = create_activation_backups(
                     layout.host_home,
                     Path(spec.config_path),
                     spec.release_id,
                     backup_host_db=spec.backup_host_db,
                     darwin=spec.darwin,
                 )
-                meta["backed_up_agent_dbs"] = agent_dbs
         if prior is not None:
             atomic_symlink(layout.previous_link, prior)
         atomic_symlink(layout.current_link, release_dir)

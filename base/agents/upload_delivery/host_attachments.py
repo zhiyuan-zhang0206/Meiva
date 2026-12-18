@@ -19,7 +19,6 @@ from base.agents.upload_delivery.paths import (
     MAX_AGENT_UPLOAD_FILES,
     MAX_UPLOAD_BYTES,
 )
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 CHUNK_BYTES = 24 << 10
@@ -156,7 +155,6 @@ def stage_attachment(conn: Connection, generation: int, part: AttachmentPart) ->
     end = part.offset + len(block)
     if not block or len(block) > CHUNK_BYTES or end > part.size:
         raise ValueError("Invalid attachment window")
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_SCHEMA)
     rowid, _, digest, size, reached, _ = _reserve(conn, generation, part, name)
     with conn.blobopen("host_chat_attachments", "data", rowid) as blob:

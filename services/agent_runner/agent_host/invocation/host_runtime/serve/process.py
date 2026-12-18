@@ -34,7 +34,6 @@ from ..capabilities.schedule_engine import (
     HostScheduleDatabases,
     HostScheduleSink,
     build_schedule_service,
-    import_legacy_if_due,
     reconcile_builtins_at_start,
     release_builtins,
     run_schedule_engine,
@@ -237,13 +236,6 @@ async def serve_host(instance: HeldInstanceLock, process: HostProcess, stop: asy
         lambda _: {},
     )
     writes = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
-    await asyncio.to_thread(
-        import_legacy_if_due,
-        writes,
-        home=home,
-        legacy_workspace=process.legacy_schedule_workspace,
-        now=process.clock.now(),
-    )
     await asyncio.to_thread(
         strip_retired_config,
         HostRegistry(home, darwin=process.darwin, now=process.clock.now),

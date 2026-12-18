@@ -17,7 +17,6 @@ from uuid import UUID
 
 import psutil
 
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from base.host.proc import terminate_owned_tree
 from base.log import logger
@@ -85,7 +84,6 @@ class WriterFence:
         except psutil.NoSuchProcess:
             return
         with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
-            _ = migrate_agent_db(conn)
             _ = conn.execute(_SCHEMA)
             _ = conn.execute(
                 "INSERT OR IGNORE INTO host_provider_processes (pid, birth, starttime) "

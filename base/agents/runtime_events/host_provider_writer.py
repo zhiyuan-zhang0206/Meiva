@@ -1,7 +1,6 @@
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 # meiva:link services/agent_runner/agent_host/lifecycle/docs/host-local.md
@@ -20,7 +19,6 @@ class ProviderWriterOccupiedError(RuntimeError): ...
 def acquire_provider_writer(conn: Connection, *, writer: UUID, generation: int) -> None:
     if not conn.in_transaction:
         raise ValueError("provider writer reservation requires a transaction")
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_CREATE)
     attempt = conn.execute(
         "INSERT INTO host_provider_writer (singleton, writer, generation) "

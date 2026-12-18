@@ -18,7 +18,6 @@ from base.agents.inbox.host_write import (
 )
 from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.runtime_event import MAX_SEQ
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 
 _INBOX_SCHEMA = """
@@ -51,7 +50,6 @@ CREATE TABLE IF NOT EXISTS host_inbox_receipts (
 
 
 def install_inbox_schema(conn: Connection) -> None:
-    _ = migrate_agent_db(conn)
     _ = conn.execute(_INBOX_SCHEMA)
     _ = conn.execute(_RECEIPT_SCHEMA)
 

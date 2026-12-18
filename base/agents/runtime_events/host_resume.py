@@ -3,7 +3,6 @@ from uuid import UUID
 
 from base.agents.history.runtime_locators import RecordHarness
 from base.agents.incarnation.identity import parse_agent_uuid
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of
 
 
@@ -29,7 +28,6 @@ def record_provider_resume(
         raise ValueError(
             f"selected {harness} resume binding belongs to another legacy agent or epoch"
         )
-    _ = migrate_agent_db(conn)
     _ = conn.execute("""
         CREATE TABLE IF NOT EXISTS host_resume_provider (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

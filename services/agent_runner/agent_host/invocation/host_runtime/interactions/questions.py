@@ -23,7 +23,6 @@ from base.api_contracts.question import (
     validate_answer,
 )
 from base.cluster.authority.peer_contract.trust import body_digest, canonical_json
-from base.db.sqlite.agent_migration import migrate_agent_db
 from base.host.boundary.untyped import object_of, object_sequence
 from services.agent_runner.agent_host.invocation.host_local import (
     HostLocalWrites,
@@ -162,7 +161,6 @@ class HostQuestions:
             if not state.writable:
                 raise NotCurrentHostError("Questions require the current writable Host")
             authorize(conn)
-            _ = migrate_agent_db(conn)
             _ = conn.execute(_SCHEMA)
             _ = conn.execute(_OPERATIONS)
             previous = _receipt(conn, generation, "ask", key, digest)
@@ -244,7 +242,6 @@ class HostQuestions:
             generation = state.placement.generation
             if not state.writable:
                 raise NotCurrentHostError("Question answers require the current writable Host")
-            _ = migrate_agent_db(conn)
             _ = conn.execute(_OPERATIONS)
             previous = _receipt(conn, generation, "answer", key, digest)
             if previous is not None:
