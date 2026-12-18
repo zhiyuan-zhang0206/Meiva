@@ -258,13 +258,21 @@ Rollback restores the previous release pointers and unit files and reloads
 the same units. The database backup remains a separate recovery point.
 
 The controller checks every host's final status after commit. It authorizes
-release pruning only once every host confirms the target is active. If any
-commit is unconfirmed, the command exits nonzero with a **FLEET SPLIT** result,
-per-host states, and recovery commands. On each named host, first run the
-reported `status` command. Run the reported `host rollback` command only when
-`current` still points to the target and `previous` is the intended recovery
-release. For older targets, check the data recovery procedure below. Verify
-that the hosts agree on a release before another deployment.
+release pruning only once every host confirms the target is active. If the
+final states show both committed and uncommitted hosts, the controller uses
+the host rollback path once on each committed host. It reads every host again
+and checks that each is back on its previous release and passed Web acceptance
+there. The command exits nonzero with **FLEET ROLLED BACK AFTER SPLIT** and the
+verified per-host states when recovery succeeds. No release pruning is
+authorized after a partial commit.
+
+If the fleet state or recovery is still unconfirmed, the command exits
+nonzero with **FLEET SPLIT**, per-host states, and recovery commands. On each
+named host, first run the reported `status` command. Run the reported
+`host rollback` command only when `current` still points to the target and
+`previous` is the intended recovery release. For older targets, check the
+data recovery procedure below. Verify that the hosts agree on a release
+before another deployment.
 
 **Do not re-prepare a SHA that is already running on any selected host.** The
 prepare step replaces that release directory in place, including after a

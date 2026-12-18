@@ -18,6 +18,7 @@ from base.cluster.authority.peer_contract.trust import (
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 
+from .contracts import rollback_run_id
 from .fs_ops import write_text_atomic
 
 RELEASE_ANNOUNCEMENT_DOMAIN = "meiva.deploy-release.v1"
@@ -30,7 +31,9 @@ DEPLOY_ACTIVATE_PATH = "/host-local/deploy-activate"
 DEPLOY_STATUS_PATH = "/host-local/deploy-status"
 DEPLOY_DECIDE_PATH = "/host-local/deploy-decide"
 
-type DeployAction = Literal["bundle", "activate", "status", "commit", "rollback", "prune"]
+type DeployAction = Literal[
+    "bundle", "activate", "status", "commit", "rollback", "rollback_committed", "prune"
+]
 
 type HexDigest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type GitSha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
@@ -116,7 +119,11 @@ class DeployActionRequest(_StrictWire):
     def _validate_action_fields(self) -> Self:
         if ".." in self.release_id:
             raise ValueError("release_id must not contain '..'")
-        if self.action == "activate" and (
+        if self.action == "rollback_committed":
+            _ = rollback_run_id(self.release_id)
+            if self.commit_timeout_s is not None:
+                raise ValueError("fleet rollback cannot wait for commit")
+        if self.action in {"activate", "rollback_committed"} and (
             self.drain_timeout_s < 0 or self.health_timeout_s <= 0 or self.web_health_timeout_s <= 0
         ):
             raise ValueError("timeouts must be valid positive numbers")
