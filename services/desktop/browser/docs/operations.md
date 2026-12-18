@@ -162,8 +162,7 @@ need from their command line; none of them loads a home's `.env` or a
 does not start.
 
 The units are long-lived: a deploy flips `<host_home>/current` and restarts
-them with the arguments their plist already carries, and only
-`scripts.host_ops.host_deploy.cutover_bootstrap` re-renders a plist. It supplies the machine name and drops any retired collector endpoint.
+them with the arguments their plist already carries.
 
 Every other tunable is a constant in the module that uses it: the CDP and
 permissions-helper ports (`base.host.env.port_table.FIXED_PORTS`), the MCP call

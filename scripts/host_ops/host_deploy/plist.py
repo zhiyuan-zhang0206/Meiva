@@ -58,7 +58,6 @@ __all__ = [
     "loaded_differs",
     "plan_host",
     "plan_installed_host",
-    "plan_web",
     "plist_environment",
     "render_host_plist",
     "render_web_plist",
@@ -107,7 +106,7 @@ def loaded_differs(run: ShellRun, label: str, plist: Mapping[str, object]) -> bo
 
 @dataclass(frozen=True, slots=True)
 class HostPlan:
-    """The host plist a cutover installs, derived by the target release, or why there is none."""
+    """The host plist activation installs, derived by the target release, or why there is none."""
 
     label: str
     rendered: bytes | None = field(default=None, repr=False)
@@ -166,25 +165,6 @@ def plan_host(
         return HostPlan(label, loaded_differs=stale, error=f"rejected: {rejected}")
     changed = load_plist(derived.rendered) != installed
     return HostPlan(label, derived.rendered, derived.dropped, changed, stale)
-
-
-def plan_web(
-    read: Callable[[str], bytes | None], run: ShellRun, target: FleetHostTarget, agents: str
-) -> tuple[bytes | None, bool | None]:
-    """The web plist to install, if any, and whether launchd's loaded arguments differ from it.
-
-    It is installed (and so reloaded) when its working directory is not the host home or when
-    launchd runs it with other arguments than its file holds.
-    """
-    raw = read(f"{agents}/{target.web_label}.plist") if target.web_label else None
-    if raw is None or target.web_label is None:
-        return None, None
-    web = load_plist(raw)
-    stale = loaded_differs(run, target.web_label, web)
-    if web.get("WorkingDirectory") == target.host_home and stale is not True:
-        return None, stale
-    web["WorkingDirectory"] = target.host_home
-    return plistlib.dumps(web, fmt=plistlib.FMT_XML, sort_keys=False), stale
 
 
 def _shell(script: str) -> tuple[int, bytes]:

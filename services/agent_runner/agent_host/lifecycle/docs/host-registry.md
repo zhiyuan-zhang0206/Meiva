@@ -64,10 +64,9 @@ in host.db (see Rollback below).
 
 ## Cutover steps
 
-The cutover and the deployer never write `host.db` (they only read it for the drain and the backup): the old host may still be serving, and `host.db` has one writer.
-The registry reaches host.db when the new release starts, through the import above.
-`cutover_bootstrap --apply` installs the migrated `host.json`, migrates the token file and
-flips `current` in this order. On each host, with the new release staged:
+The deployer never writes `host.db`: the old host may still be serving, and `host.db` has one
+writer. The registry reaches host.db when the new release starts, through the import above. On
+each host, with the new release staged:
 
 1. Migrate the host-local token file with the staged release's interpreter, from its release
    directory:
@@ -81,13 +80,9 @@ flips `current` in this order. On each host, with the new release staged:
    old file, it is pointed at the new one. The step prints paths only, never the token, and
    running it again changes nothing. The old file stays, so a rollback to an older release
    still reads a token. The release reads only the current name, so a home that skips this
-   step fails its health check. `cutover_bootstrap --apply` runs this step after it installs
-   the migrated `host.json` and before it flips `current`. If it fails, `host.json` is restored
-   and nothing is activated (the output is in
-   `state/deploy-runs/cutover-<release>.token-file.log`).
+   step fails its health check.
 2. Activate the release as usual. Its startup import fills host.db from any legacy file the
-   home still carries. The deployer's drain and backup read the active Agents from host.db once
-   it holds the registry, and from a full legacy `host.json` until then.
+   home still carries.
 3. Once the release is healthy, remove the old token file:
 
    ```bash

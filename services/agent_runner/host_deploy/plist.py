@@ -408,46 +408,6 @@ def render_deploy_plist(
     )
 
 
-def render_sidecar_plist(
-    *,
-    host_home: Path,
-    user_home: Path,
-    entry_script: Path,
-    python_bin: Path,
-    node_name: str,
-    kind: str,
-    daemon_args: Sequence[str] = (),
-    extra_path: str = DEFAULT_EXTRA_PATH,
-    extra_env: Mapping[str, str] | None = None,
-) -> bytes:
-    label = sidecar_plist_label(node_name, kind)
-    resolved_home = host_home.resolve()
-    env_vars: dict[str, str] = {
-        "HOME": str(user_home.resolve()),
-        "PATH": extra_path,
-        "MEIVA_HOME": str(resolved_home),
-    }
-    if extra_env:
-        env_vars.update(extra_env)
-    return render_unit_plist(
-        label=label,
-        program_arguments=[
-            str(python_bin.resolve()),
-            str(entry_script.resolve()),
-            "--home",
-            str(resolved_home),
-            "--module",
-            SIDECAR_MODULES[kind],
-            "--",
-            *daemon_args,
-        ],
-        working_directory=resolved_home,
-        stdout_path=resolved_home / "logs" / f"sidecar-{kind}.out.log",
-        stderr_path=resolved_home / "logs" / f"sidecar-{kind}.err.log",
-        environment=env_vars,
-    )
-
-
 # The release marker differs on every commit; counting it would restart everything each time.
 RELEASE_MARKER: Final[str] = ".meiva-release.json"
 

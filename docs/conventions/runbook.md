@@ -240,8 +240,7 @@ its output to `<controller_home>/state/deploy-runs/fleet-<UTC stamp>.log`, which
 relays; it survives the controller's host restarting.
 
 Read the per-host result (`ok`, `rolled back`, `failed`). Fix a failure and re-run, or run
-`host rollback` on a host to point `current` back at `previous`. A host whose serving
-release predates the fleet command first needs the one-time `cutover_bootstrap`. `host stage` /
+`host rollback` on a host to point `current` back at `previous`. `host stage` /
 `host activate` / `host rollback` remain for one host
 (`python -m scripts.host_ops.host_deploy --help`). Merging a PR does not deploy it.
 

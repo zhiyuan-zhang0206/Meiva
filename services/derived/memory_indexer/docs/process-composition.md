@@ -2,9 +2,8 @@
 
 The service entry is the explicit launch: every input comes from its flags
 (`services/derived/memory_indexer/cli.py`; defaults derive from `--home`) and the
-API keys from the process environment. `host_deploy` renders those flags from the
-fleet config (`scripts/host_ops/host_deploy/fleet_services.py`); there is no
-configuration owner and no remote configuration fetch. The pidfile and health port
+API keys from the process environment. The unit's plist carries those flags; there
+is no configuration owner and no remote configuration fetch. The pidfile and health port
 come from the flag-built `ServiceEndpoint`. Before running, the entry opens the
 stderr sink and `<home>/logs/memory_indexer.log` and routes stdlib logging into
 them (`start_process_logging`, no event pipeline); memory-search does the same
