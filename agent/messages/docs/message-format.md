@@ -2,7 +2,7 @@
 
 ## What it is
 
-Message formats exchanged between agent, LLM, users, and other agents. `agent/messages/` defines construction of various messages; `agent/preparation/chat_inbound.py` assembles `kind='chat'` inbound rows into HumanMessage (including inline multimodal images).
+Message formats exchanged between agent, LLM, users, and other agents. `agent/messages/` defines construction of various messages; `meiva/input_composer/chat_inbound.py` assembles `kind='chat'` inbound rows into HumanMessage (including inline multimodal images).
 
 ## Message Types
 
@@ -98,4 +98,4 @@ its already stamped ToolMessage; its caption/image pairing is unchanged.
 - `agent/messages/__init__.py:system_note_message(...)` — system notification (with `NoteTag`)
 - `agent/messages/__init__.py:exec_output_message(...)` — execution output; one shape for every ending. The structured record is `meiva_exec_status` (`ExecStatus`: completed / failed / timed_out / cancelled / halted / not_run / unknown), `meiva_exec_started_at` (the end is `meiva_created_at`), `meiva_exec_ms` and `meiva_exec_body_start` (where the body begins after the header); readers use these fields and never parse the header text, which is for the model. Results written before these fields existed carry no offset; the hierarchy catalog shows them whole, header included, instead of parsing the header
 - `agent/messages/__init__.py:attach_message(...)` — the media message of the files attached by one exec call ([Attachment Message](attachment-message.md))
-- `agent/preparation/chat_inbound.py` — chat inbound → HumanMessage assembly (multimodal inline)
+- `meiva/input_composer/chat_inbound.py` — chat inbound → HumanMessage assembly (multimodal inline)

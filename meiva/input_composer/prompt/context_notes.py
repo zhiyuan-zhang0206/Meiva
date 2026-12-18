@@ -9,9 +9,9 @@ from zoneinfo import ZoneInfo
 
 from langchain_core.messages import HumanMessage
 
-from agent.messages import NoteTag, system_note_message
 from base.agents.context import MeivaContext
 from base.agents.context.extensions import ContextNote, ExtensionRegistry
+from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.to_user import (
     ToUserLimits,
@@ -19,8 +19,11 @@ from base.agents.to_user import (
     to_user_limits_from_agent,
 )
 from base.api_contracts.agent_contract import Harness
+from base.host.env.agent_slices import Prompt
 from base.log import logger
 from base.packages.skills.tree import Skill, identifier, target
+from meiva.input_composer.message import system_note_message
+from meiva.input_composer.profile import INPUT_PROFILES
 
 from .live import (
     effective_sdk_disable,
@@ -99,7 +102,7 @@ def _established_agent_id(ctx: MeivaContext, note: str) -> int | None:
 
 def exec_timeout_note(ctx: MeivaContext) -> HumanMessage | None:
 
-    if ctx.harness is not Harness.MEIVA:
+    if not INPUT_PROFILES[ctx.harness].codeact_timeout:
         return None
     if _established_agent_id(ctx, "exec-timeout") is None:
         return None
@@ -239,9 +242,10 @@ def agent_id_note(ctx: MeivaContext) -> HumanMessage | None:
         else slices.overrides.reasoning_effort
     )
     now = ctx.require_clock().now()
+    prompt = ctx.native_host_prompt
     return system_note_message(
         content=agent_id_text(
-            aid,
+            (prompt.agent_uuid if prompt is not None else None) or aid,
             label=label,
             machine=machine,
             workspace=workspace,
@@ -258,7 +262,7 @@ _PRELOADED_SKILLS_FRAMING = (
     "Preloaded skills — each section below contains a skill's complete SKILL.md. "
     "Follow these instructions as standing guidance; you do not need to reload "
     "these bodies. Read any supporting files referenced by a skill with "
-    "meiva.files.read."
+    "{file_tool}."
 )
 
 _FORK_TAIL_SKILLS_FRAMING = (
@@ -323,12 +327,7 @@ def preloaded_note(
     created_at: datetime,
 ) -> HumanMessage | None:
 
-    framing = _PRELOADED_SKILLS_FRAMING
-    if harness is not Harness.MEIVA:
-        framing = framing.replace(
-            "meiva.files.read.",
-            "your native file-reading tool.",
-        )
+    framing = _PRELOADED_SKILLS_FRAMING.format(file_tool=INPUT_PROFILES[harness].file_tool)
     return _skill_bodies_note(
         skills, framing=framing, label="preloaded-skills", created_at=created_at, inputs=inputs
     )
@@ -336,24 +335,35 @@ def preloaded_note(
 
 def preloaded_skills_note(ctx: MeivaContext) -> HumanMessage | None:
 
-    prompt = ctx.require_agent().prompt
-    view = read_view(
-        (),
-        prompt.skills_to_expand_at_start,
-        prompt.sdk_disable,
+    return configured_skills_note(
+        ctx.require_agent().prompt,
         home=ctx.require_meiva_home(),
         environ=ctx.require_environ(),
+        harness=ctx.harness,
+        inputs=ctx.timestamp_policy(),
+        created_at=ctx.require_clock().now(),
+    )
+
+
+def configured_skills_note(
+    prompt: Prompt,
+    *,
+    home: Path,
+    environ: Mapping[str, str],
+    harness: Harness,
+    inputs: TimestampPolicy,
+    created_at: datetime,
+) -> HumanMessage | None:
+    if not prompt.skills_to_expand_at_start:
+        return None
+    view = read_view(
+        (), prompt.skills_to_expand_at_start, prompt.sdk_disable, home=home, environ=environ
     )
     selection = resolve_prompt_skills(view.expand, view)
     warn_unresolved("skills_to_expand_at_start", selection.unresolved)
     if not selection.skills:
         return None
-    return preloaded_note(
-        selection.skills,
-        harness=ctx.harness,
-        created_at=ctx.require_clock().now(),
-        inputs=ctx.timestamp_policy(),
-    )
+    return preloaded_note(selection.skills, harness=harness, created_at=created_at, inputs=inputs)
 
 
 def fork_tail_skills_note(

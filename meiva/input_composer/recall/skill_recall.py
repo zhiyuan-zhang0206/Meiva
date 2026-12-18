@@ -34,37 +34,9 @@ from typing import NamedTuple
 
 from langchain_core.messages import AnyMessage, HumanMessage
 
-from agent.graph.recall.conversation_query import build_conversation_query
-from agent.messages import NoteTag, system_note_message
-from agent.preparation.recall.skill_questions import (
-    FALSE_IF as FALSE_IF,
-)
-from agent.preparation.recall.skill_questions import (
-    PEER_GATE_PREAMBLE as PEER_GATE_PREAMBLE,
-)
-from agent.preparation.recall.skill_questions import (
-    PEER_GATE_WORK,
-    RecallCandidate,
-    candidate_batches,
-    peer_gate_state,
-    skill_note_text,
-)
-from agent.preparation.recall.skill_questions import (
-    QUESTION_TEMPLATE as QUESTION_TEMPLATE,
-)
-from agent.preparation.recall.skill_questions import (
-    STATE_PREAMBLE as STATE_PREAMBLE,
-)
-from agent.preparation.recall.skill_questions import (
-    TRUE_IF as TRUE_IF,
-)
-from agent.preparation.recall.skill_questions import (
-    pick_skills as pick_skills,
-)
-from agent.preparation.recall.skill_questions import (
-    skill_questions as skill_questions,
-)
+from base.agents.messages.kwargs import NoteTag
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.lm.catalog import ModelCatalog
 from base.lm.catalog.decide.types import (
@@ -76,6 +48,38 @@ from base.lm.catalog.decide.types import (
 from base.lm.catalog.provider_keys import ProviderKeys
 from base.lm.decision.call import check_decision_size, decide
 from base.log import logger
+from meiva.input_composer.message import system_note_message
+from meiva.input_composer.profile import INPUT_PROFILES, InputProfile
+from meiva.input_composer.recall.skill_questions import (
+    FALSE_IF as FALSE_IF,
+)
+from meiva.input_composer.recall.skill_questions import (
+    PEER_GATE_PREAMBLE as PEER_GATE_PREAMBLE,
+)
+from meiva.input_composer.recall.skill_questions import (
+    PEER_GATE_WORK,
+    RecallCandidate,
+    candidate_batches,
+    peer_gate_state,
+    skill_note_text,
+)
+from meiva.input_composer.recall.skill_questions import (
+    QUESTION_TEMPLATE as QUESTION_TEMPLATE,
+)
+from meiva.input_composer.recall.skill_questions import (
+    STATE_PREAMBLE as STATE_PREAMBLE,
+)
+from meiva.input_composer.recall.skill_questions import (
+    TRUE_IF as TRUE_IF,
+)
+from meiva.input_composer.recall.skill_questions import (
+    pick_skills as pick_skills,
+)
+from meiva.input_composer.recall.skill_questions import (
+    skill_questions as skill_questions,
+)
+
+from .conversation_query import build_conversation_query
 
 _LABEL = "skill-recall"
 
@@ -97,10 +101,13 @@ def render_note(
     *,
     inputs: TimestampPolicy,
     created_at: datetime,
+    profile: InputProfile = INPUT_PROFILES[Harness.MEIVA],
 ) -> HumanMessage:
     """The system-styled note naming `candidates`, one index line each."""
     return system_note_message(
-        content=skill_note_text(candidates),
+        content=skill_note_text(
+            candidates, file_tool=profile.file_tool, skill_inspection=profile.skill_inspection
+        ),
         tag=NoteTag.SKILL_RECALL,
         picked_up_at=created_at,
         created_at=created_at,
@@ -122,7 +129,7 @@ async def _score_batches(
     state: str,
     catalog: ModelCatalog,
     keys: ProviderKeys,
-    agent_id: int,
+    agent_id: int | None,
     timeout: float,
     created_at: datetime,
 ) -> dict[str, Decision]:
@@ -170,9 +177,11 @@ async def recall_skills(
     agent: AgentSlices,
     catalog: ModelCatalog,
     keys: ProviderKeys,
-    agent_id: int,
+    agent_id: int | None,
     created_at: datetime,
     peer_turn: bool = False,
+    query: str | None = None,
+    profile: InputProfile = INPUT_PROFILES[Harness.MEIVA],
 ) -> SkillRecall | None:
     """Score `candidates` against the recent conversation and render the best matches as a
     note to inject, or `None` when there is nothing to offer.
@@ -183,7 +192,7 @@ async def recall_skills(
     just the recall. The caller applies the deadline and has already removed the skills that
     must not be offered (read, offered, preloaded)."""
     settings = agent.skill_recall
-    query = build_conversation_query(messages)
+    query = build_conversation_query(messages) if query is None else query
     if not query or not candidates:
         return None
     by_identifier = {c.identifier: c for c in candidates}
@@ -242,6 +251,7 @@ async def recall_skills(
             [by_identifier[identifier] for identifier in picked],
             created_at=created_at,
             inputs=inputs,
+            profile=profile,
         ),
         identifiers=set(picked),
     )
@@ -264,7 +274,7 @@ async def peer_gate_passes(
     agent: AgentSlices,
     catalog: ModelCatalog,
     keys: ProviderKeys,
-    agent_id: int,
+    agent_id: int | None,
     now: Callable[[], datetime],
 ) -> bool:
     settings = agent.skill_recall

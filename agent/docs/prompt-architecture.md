@@ -59,7 +59,7 @@ multi-tool agent (e.g. Claude Code's per-tool `##` catalog): Meiva has one tool
 guidance is the *spine* (base + SDK overview + feature sections), folded into
 Capabilities rather than standing as its own section.
 
-- **Core base prompt** — `agent/preparation/prompt/_base_prompt.py:BASE_SYSTEM_PROMPT`: the
+- **Core base prompt** — `meiva/input_composer/prompt/_base_prompt.py:BASE_SYSTEM_PROMPT`: the
   code-as-action contract (`execute_code`, speak via text content, empty
   tool-call = idle) plus the `help(meiva)` SDK overview. Its `_CODE_ACTION_PREAMBLE`
   is also the bare identity when the SDK overview is disabled. The preamble's
@@ -69,7 +69,7 @@ Capabilities rather than standing as its own section.
   `MEIVA_SYSTEM_PROMPT_SEQUENTIAL_TOOL_CALLS`, per-agent overlay): production
   histories from 2026-09-28 to 2026-10-10 showed no cross-call dependency failures
   for `deepseek-flash`, and other models are enabled per agent while they are evaluated.
-- **Core expanded SDK reference** — `agent/preparation/prompt/system_prompt.py:sdk_expand_section`,
+- **Core expanded SDK reference** — `meiva/input_composer/prompt/system_prompt.py:sdk_expand_section`,
   rendering `effective_sdk_expand()` (the plan itself is `sdk_scope.py:expand_plan`, a function of
   the configured list, the feature expansions and the discovered namespaces, all read once by
   `live.py`): feature registrations
@@ -92,18 +92,18 @@ Capabilities rather than standing as its own section.
   and skips a module already expanded (exact path match) — the P95 default
   expands files and shell, and the feature promotes cwd,
   so the coding section stays preamble-only.
-- **Core prefer-SDK nudge** — `agent/preparation/prompt/system_prompt.py:_prefer_sdk_section`,
+- **Core prefer-SDK nudge** — `meiva/input_composer/prompt/system_prompt.py:_prefer_sdk_section`,
   on by default via `settings.prompt_prefer_sdk_enabled` (env
   `MEIVA_SYSTEM_PROMPT_PREFER_SDK`): one line steering the agent to `meiva.*` tools over
   plain-Python / raw-shell equivalents. Deliberately example-free — specific
   misuse patterns get addressed if logs show them.
-- **Core CodeAct batching** — `agent/preparation/prompt/_codeact.py:codeact_section` (registered by `system_prompt.py`),
+- **Core CodeAct batching** — `meiva/input_composer/prompt/_codeact.py:codeact_section` (registered by `system_prompt.py`),
   **on by default** via `settings.agent.prompt_codeact_enabled` (env
   `MEIVA_SYSTEM_PROMPT_CODEACT`): pack several operations into one `execute_code`
   call when no intermediate review is needed. The prompt states no separate
   split rule; that condition already implies it. The user ruling on 2026-10-07 changed the
   repository default to on; cluster settings and per-agent overlays can disable it.
-- **Core capabilities index** — `agent/preparation/prompt/capabilities.py:capabilities_section(view, servers)`,
+- **Core capabilities index** — `meiva/input_composer/prompt/capabilities.py:capabilities_section(view, servers)`,
   a function of the `SkillView` and the configured servers that `live.py` read once:
   always-on name + one-line description of the capabilities the agent already
   has, under one `# Capabilities` heading — the prompt's ONE skill index.
@@ -124,14 +124,14 @@ Capabilities rather than standing as its own section.
   report in the final answer. The delegation check still makes consultation
   mandatory as its first step and drops that step when this section renders
   nothing.
-- **Core communication policy** — `agent/preparation/prompt/conversation.py` renders
+- **Core communication policy** — `meiva/input_composer/prompt/conversation.py` renders
   visibility syntax for the selected delivery mode, shared user-attention policy,
   and language. The attention section contains the `fast_acknowledgement` guidance
   (cluster default `False`, per-agent `config_overlay` override) and the default to
   queue deliveries. Load `reduce-context-switch-for-human` for detailed procedures.
 
 - **`meiva_memory` behavior** — `meiva_builtins/features/memory/agent_runtime.py:memory_discipline_section()`
-  (declared in the feature's `contribute()`; the old `agent/preparation/prompt/system_prompt.py:_memory_behavior_section`
+  (declared in the feature's `contribute()`; the old `meiva/input_composer/prompt/system_prompt.py:_memory_behavior_section`
   moved out of core into the feature),
   on by default via `settings.agent.prompt_memory_behavior_enabled` (env
   `MEIVA_SYSTEM_PROMPT_MEMORY`): the *when / what to remember* behavioral layer over the
@@ -140,11 +140,11 @@ Capabilities rather than standing as its own section.
   (read/write/search/commit) stays in the `meiva.memory` SDK docstrings — this
   section does not repeat it. Auto-suppressed when both memory stores are
   switched off, so bench agents drop it without a bench-specific toggle.
-- **Core output shape** — `agent/preparation/prompt/system_prompt.py:_output_conciseness_section`,
+- **Core output shape** — `meiva/input_composer/prompt/system_prompt.py:_output_conciseness_section`,
   off by default (shared floor) via `settings.prompt_output_conciseness_enabled` (env
   `MEIVA_SYSTEM_PROMPT_CONCISENESS`): reply matched to the task, answer-first, reference
   paths/lines instead of pasting output back. General-agent behavior.
-- **Core UI delivery** — `agent/preparation/prompt/system_prompt.py:ui_delivery_section`,
+- **Core UI delivery** — `meiva/input_composer/prompt/system_prompt.py:ui_delivery_section`,
   off by default (shared floor) via `settings.prompt_ui_delivery_enabled` (env
   `MEIVA_SYSTEM_PROMPT_UI_DELIVERY`): content for the user goes through the UI,
   never as a bare path to a Markdown file; files keep their role as persistence
@@ -152,12 +152,12 @@ Capabilities rather than standing as its own section.
   API list (signatures drift; the SDK overview / expanded reference carry the
   concrete entry points). Complements output shape (how the *text* is written)
   with *where the deliverable lands*.
-- **Core future signals** — `agent/preparation/prompt/system_prompt.py:invest_in_the_future_section`,
+- **Core future signals** — `meiva/input_composer/prompt/system_prompt.py:invest_in_the_future_section`,
   on by default via `settings.agent.prompt_invest_future_enabled` (env
   `MEIVA_SYSTEM_PROMPT_INVEST_FUTURE`): the framework's one cross-domain
   future-signal rule. It requires the smallest closing action for a signal that
   could improve later work and preserves worthwhile follow-ups at task close.
-- **Core action caution** — `agent/preparation/prompt/system_prompt.py:_action_caution_section`,
+- **Core action caution** — `meiva/input_composer/prompt/system_prompt.py:_action_caution_section`,
   on by default via `settings.prompt_action_caution_enabled` (env
   `MEIVA_SYSTEM_PROMPT_CAUTION`): confirm before hard-to-reverse / outward-facing actions
   (one approval ≠ standing license), and treat sending to an external service as
@@ -430,7 +430,7 @@ Landed so far:
   (`MEIVA_SYSTEM_PROMPT_DELEGATION_CHECK`, default on) still requires matching the
   task against that index and loading the covering skill before acting.
 - The delegation check's parallel-work step names the choice and its price
-  (`agent/preparation/prompt/system_prompt.py:_STEP_PARALLEL`): do not let a separate
+  (`meiva/input_composer/prompt/system_prompt.py:_STEP_PARALLEL`): do not let a separate
   piece of work queue behind the current one — fork when the child needs this
   conversation (it inherits it and starts already oriented), otherwise spawn a
   fresh agent with a written brief. Forking does not shrink the parent's window,

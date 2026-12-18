@@ -26,9 +26,6 @@ from langgraph.runtime import Runtime
 from agent.graph.hooks.capabilities import newly_installed_skills
 from agent.graph.hooks.framework import framework_hooks
 from agent.graph.interrupt.tests.native_host import as_native_host
-from agent.preparation.prompt.capabilities import NEW_SKILLS_MAX_ENTRIES
-from agent.preparation.prompt.live import skill_view
-from agent.preparation.prompt.skill_selection import index_drift, indexed_skill_identifiers
 from agent.state import AgentState, CapabilitiesState
 from base import paths
 from base.agents.context import MeivaContext
@@ -39,6 +36,9 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.packages.tests.builtin_skills import builtin_identifiers
 from base.paths import meiva_home
+from meiva.input_composer.prompt.capabilities import NEW_SKILLS_MAX_ENTRIES
+from meiva.input_composer.prompt.live import skill_view
+from meiva.input_composer.prompt.skill_selection import index_drift, indexed_skill_identifiers
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 
 ENVIRON = dict(os.environ)

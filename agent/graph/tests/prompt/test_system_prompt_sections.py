@@ -10,9 +10,21 @@ import re
 
 import pytest
 
-from agent.preparation.prompt.live import LiveSdk, SectionInputs
-from agent.preparation.prompt.skill_selection import SkillView
-from agent.preparation.prompt.system_prompt import (
+from base.agents.context.extensions import (
+    EMPTY,
+    ExtensionRegistry,
+    FeatureContributions,
+    PromptSection,
+)
+from base.config.tests.configuration import defaults, fixture_slices
+from base.host.env.agent_slices import AgentSlices
+from base.lm.catalog import ModelCatalog
+from base.lm.providers.registry import build_model_catalog
+from base.log.tests.log_records import LogRecords
+from base.paths import meiva_home
+from meiva.input_composer.prompt.live import LiveSdk, SectionInputs
+from meiva.input_composer.prompt.skill_selection import SkillView
+from meiva.input_composer.prompt.system_prompt import (
     FRAMEWORK_SECTIONS,
     INVEST_IN_THE_FUTURE_SECTION,
     RANK_MEMORY_DISCIPLINE,
@@ -26,18 +38,6 @@ from agent.preparation.prompt.system_prompt import (
     ui_delivery_section,
     user_tone_section,
 )
-from base.agents.context.extensions import (
-    EMPTY,
-    ExtensionRegistry,
-    FeatureContributions,
-    PromptSection,
-)
-from base.config.tests.configuration import defaults, fixture_slices
-from base.host.env.agent_slices import AgentSlices
-from base.lm.catalog import ModelCatalog
-from base.lm.providers.registry import build_model_catalog
-from base.log.tests.log_records import LogRecords
-from base.paths import meiva_home
 
 ENVIRON = dict(os.environ)
 

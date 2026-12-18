@@ -66,69 +66,31 @@ does not relabel itself or others.
 SDK reference: `meiva.agents` (`spawn` / `send_message` / `interrupt` /
 `get_status` / `get_last_message` / `list_agents`).
 
-## Switching Harnesses & Handoff Process
+## Switching harnesses
 
-An agent's harness (the runtime loop it runs on: `meiva`, `claude_code`, `codex`,
-`antigravity`) can be switched bidirectionally (`meiva` <-> external,
-or external <-> external) via `restart` with a config overlay. A new agent picks its
-harness the same way: `meiva.agents.spawn(..., config_overlay={"harness": "codex", "llm_model": "<model>", "reasoning_effort": "<effort>"})`
-(`spawn` has no separate `harness` argument).
+Use the vendor harness that can use your subscription. A switch lets the same agent
+continue when a quota runs out or when a different model, tool, or skill fits the work.
+Its UUID, workspace, current steps, and open questions follow it.
 
-Each harness has its own conversation context. The new harness receives the
-restart handoff in its first note. Read the agent's recent conversation with:
+- **As the agent**, call
+  `meiva.self.restart(letter, config_overlay={"harness": "codex", "llm_model": "gpt-6.3-astra"})`.
+  Choose the model and optional `reasoning_effort` for the target harness. End your turn
+  normally once the Host accepts the request. The Host applies the switch before taking
+  the next inbox item.
+- **As the operator**, use
+  `meiva agents configure <agent_id> --harness codex --model gpt-6.3-astra --message "$letter"`.
+  The operator command requires an idle agent. Use `--clear` to restore the birth profile.
 
-```bash
-meiva agents timeline <agent_id> --limit 50
-```
+Write the letter like a compact summary. Include the goal, current state, decisions and
+why, completed work, next steps, and files and IDs that matter. Include what is waiting,
+who will wake the agent, and where to resume. The first input carries the letter verbatim
+(up to 64 KiB of UTF-8), followed by an MMH note with the previous harness and reason,
+current steps, open questions, recent human-visible excerpts, and pending inbox count.
+For a switch without a letter, the MMH note still arrives.
 
-Write the handoff in the restart message across all entry points. If it is
-longer than a few paragraphs, write it to a file and point to its path.
-
-- **Gateway REST API**: `POST /api/agents/{agent_id}/restart` with body `{"message": "<handoff or path>", "config_overlay": {"harness": "...", "llm_model": "<model>", "reasoning_effort": "<effort>"}}`
-- **Agent Host CLI**: `meiva agents configure <agent_id> --model <model> --harness codex --reasoning-effort <effort>`
-  changes the runtime for subsequent turns (`--clear` restores the birth configuration); the
-  local host routes it to the host that runs the agent.
-  It carries no message, so it delivers no handoff.
-
-### Preconditions, Invariants & Handoff Process
-1. **Agent State**: The agent must be idle. A working
-   agent will be rejected with `409 Conflict` (a self restart
-   waits for the current turn to end).
-2. **Mandatory Message**: `message` is mandatory across all restart calls (minimum
-   1 non-whitespace character). For a harness switch it is also the handoff (item 4).
-3. **Model Compatibility**: A harness switch must name the target harness's `llm_model`
-   and, when that model has effort options, its `reasoning_effort` in the overlay; the
-   previous harness's model and effort never carry over. Changing `llm_model` on the same
-   harness likewise requires naming `reasoning_effort` (a model without effort options takes none).
-4. **Handoff in the message**: The new harness receives the restart `message` in its first note.
-   Put what it needs to continue in it: the goal and current
-   state, what is done and what is next, open decisions and pitfalls, and where things are
-   (repo paths, branches, worktrees, ids of agents you wait on). Include who will wake whom,
-   on what event, and where to resume. When that is more than a few paragraphs, write
-   a handoff file in the agent's workspace (`HANDOFF.md`: workspace
-   layout, git branches and active worktree paths, active investigations, key invariants,
-   optionally a git bundle or archive when switching machines) and make the message a short
-   summary plus its absolute path, for example
-   `"Switching to codex. Goal: finish the migration PR. State: tests green, review pending. Reviewer #17 will message you (agent #42) when the review is ready. Resume by addressing the review. Read /home/me/.meiva/workspaces/42/HANDOFF.md for details."`
-   The new harness has the files, memory, agents and schedules you had, not your conversation.
-   A switch without a handoff starts cold.
-5. **Session records are kept**: Switching back to a harness resumes the session that
-   harness had before. It continues its own earlier conversation and sees none of what
-   happened on other harnesses in between, so a return trip needs a handoff too.
-
-### Transition Sequence
-When switching harnesses on restart:
-1. The host drops the agent from its active set and notes the point where the old harness's record ends.
-2. The harness session records are kept, so switching back to a harness resumes the conversation it had there.
-3. The host closes the old harness process.
-4. The agent's harness is updated and a new harness epoch is recorded (one stretch of an agent's life on one harness) in the agent's own `agent.db`. The agent starts a turn on its new harness; the first note it reads is `[Harness switched from 'a' to 'b' by <who>]`, the command to read the previous epoch, and then your restart message.
-
-### What the timeline shows after a switch
-The agent's timeline (web UI, `GET /api/agents/{id}/timeline/v2`) stays continuous across
-switches: scrolling back past a switch reaches the earlier harness's conversation, with one
-small "Harness switch · <from> → <to>" item in the work block at the point of the switch. `meiva agents timeline` reads one page of the agent's recent conversation; pass the
-returned `next_after_id` as `--after-id` to read the next page. Content availability
-depends on the original checkpoint or the machine holding the CLI record.
+The successor uses its own harness conversation. A returning harness continues its
+previous session. Read the agent's cross-harness timeline with `meiva.self.timeline()`
+and the returned cursors, or use `meiva agents timeline <agent_id>` as an operator.
 
 ## Introspection
 

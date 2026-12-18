@@ -31,7 +31,6 @@ from typing import NamedTuple
 
 from langchain_core.messages import AnyMessage, HumanMessage
 
-from agent.graph.recall.conversation_query import build_conversation_query
 from agent.graph.recall.memory_note import SearchHit, qualifying, render_note_text
 from agent.messages import NoteTag, system_note_message
 from agent.preparation.recall.memory import memory_request
@@ -41,6 +40,7 @@ from base.agents.incarnation.host_sdk import HostSDKError, host_sdk_client
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
+from meiva.input_composer.recall.conversation_query import build_conversation_query
 
 
 class PassiveRecall(NamedTuple):

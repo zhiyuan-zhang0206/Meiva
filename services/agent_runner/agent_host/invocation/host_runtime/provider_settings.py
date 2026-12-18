@@ -1,6 +1,9 @@
+from __future__ import annotations
+
 import asyncio
 import re
 from collections.abc import Callable, Mapping, Set
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -13,6 +16,12 @@ from base.agents.incarnation.host_sdk import SpawnAgent
 from base.agents.to_user.host_links import LinkedFilePolicy
 from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance
+from base.host.env.agent_slices import AgentSlices
+from base.lm.catalog import ModelCatalog
+from base.lm.catalog.provider_keys import ProviderKeys
+from base.lm.providers.registry import build_model_catalog
+from meiva.input_composer.startup import ComposerSettings
+from services.agent_runner.agent_host.invocation.external.host_commands import launch_field_reader
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 from services.agent_runner.agent_host.invocation.provider.host_turn import (
     ClaudeRateLimitObserver,
@@ -34,6 +43,26 @@ def default_provider_home(harness: Harness | str, user_home: Path) -> Path:
     return NodeConfig.default_external_provider_home(name, user_home)
 
 
+@dataclass(frozen=True, slots=True)
+class InputSettings:
+    catalog: ModelCatalog
+    keys: ProviderKeys
+    read_default: Callable[[str, str], object]
+
+    @classmethod
+    def load(cls, home: Path, environ: Mapping[str, str]) -> InputSettings:
+        catalog = build_model_catalog(home=home)
+        keys = ProviderKeys.read(catalog.key_envs, environ=environ, env_file={})
+        return cls(catalog, keys, launch_field_reader(environ))
+
+    def for_agent(self, entry: AgentConfig) -> ComposerSettings:
+        slices = AgentSlices.resolve(
+            {"llm_model": entry.model or entry.harness.value},
+            default_reader=self.read_default,
+        )
+        return ComposerSettings(slices, self.catalog, self.keys)
+
+
 def harness_config(
     config: NodeConfig,
     home: Path,
@@ -45,6 +74,7 @@ def harness_config(
     managed_claude_credentials: bool = False,
     on_persist_balance: Callable[[SubscriptionBalance], None] | None = None,
     prepare_home: Callable[[Harness, Path], None] | None = None,
+    input_settings: InputSettings | None = None,
 ) -> HostHarnessConfig:
     executable, provider_home = config.provider_for(entry, user_home=user_home)
     if entry.harness in (Harness.CLAUDE_CODE, Harness.CODEX) and user_home.is_dir():
@@ -70,6 +100,8 @@ def harness_config(
             config, home, entry, clock, on_persist=on_persist_balance
         ),
         meiva_home=home,
+        input_settings=None if input_settings is None else input_settings.for_agent(entry),
+        label=entry.birth_label(),
         display_to_user=entry.birth_display_to_user(),
     )
 

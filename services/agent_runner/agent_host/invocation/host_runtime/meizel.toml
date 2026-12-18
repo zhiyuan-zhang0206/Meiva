@@ -17,7 +17,7 @@ exports = ["__main__.py", "birth.py", "config.py", "host_db", "host_json.py", "r
 "interactions" = ["birth.py", "capabilities", "config.py", "host_db", "peer"]
 "routes.py" = ["config.py", "history", "interactions", "peer"]
 "serve" = ["birth.py", "capabilities", "config.py", "interactions", "peer", "provider_settings.py", "provision.py", "quiesce.py", "registry", "routes.py", "sdk"]
-"tests" = ["__init__.py", "__main__.py", "birth.py", "capabilities", "config.py", "host_db", "host_json.py", "interactions", "native.py", "peer", "provider_settings.py", "provision.py", "quiesce.py", "registry", "registry_store.py", "routes.py", "sdk"]
+"tests" = ["__init__.py", "__main__.py", "birth.py", "capabilities", "config.py", "host_db", "host_json.py", "interactions", "native.py", "peer", "provider_settings.py", "provision.py", "quiesce.py", "registry", "registry_store.py", "routes.py", "sdk", "serve"]
 
 [purity]
 "__init__.py" = "strict"

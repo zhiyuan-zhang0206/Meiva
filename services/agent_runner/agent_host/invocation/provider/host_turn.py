@@ -31,6 +31,7 @@ from base.lm.harness.session import BackgroundItem
 from base.lm.harness.wiring import cli_timezone, explicit_claude_environ, open_antigravity_session
 from base.lm.system_note import wrap_system_note
 from base.log import logger
+from meiva.input_composer.startup import ComposerSettings
 from services.agent_runner.agent_host.invocation.host_turn_types import ExternalHarnessHandoff
 
 from .agy_background_record import AgyBackgroundRecord, prove_agy_background_reply
@@ -99,6 +100,8 @@ class HostHarnessConfig:
     external_handoff: ExternalHarnessHandoff | None = None
     display_to_user: bool = True
     meiva_home: Path | None = None
+    input_settings: ComposerSettings | None = None
+    label: str | None = None
 
     def record_provider_home(self, harness: str) -> Path | None:
         if harness == self.harness.value:
@@ -158,6 +161,7 @@ def provider_instructions(
         show_steps = tools.may_set_steps and display_to_user
         examples = (
             (tools.may_identify, "print(meiva.self.AGENT_ID)"),
+            (True, "meiva.self.timeline()"),
             ("list_agents" in tools.peer_tools, "print(meiva.agents.list_agents(limit=20))"),
             ("get_status" in tools.peer_tools, "meiva.agents.get_status(agent_id)"),
             ("get_last_message" in tools.peer_tools, "meiva.agents.get_last_message(agent_id)"),

@@ -1,0 +1,19 @@
+exports = ["chat_inbound.py", "compose.py", "handoff.py", "message.py", "prompt", "recall", "reply_visibility.py", "skill_context.py", "startup.py"]
+
+[uses]
+"chat_inbound.py" = ["compose.py", "message.py"]
+"compose.py" = ["message.py"]
+"handoff.py" = ["message.py"]
+"prompt" = ["message.py", "profile.py", "recall"]
+"recall" = ["message.py", "profile.py"]
+"reply_visibility.py" = ["message.py"]
+"skill_context.py" = ["profile.py", "prompt", "recall", "startup.py"]
+"startup.py" = ["compose.py", "profile.py", "prompt", "recall"]
+"tests" = ["chat_inbound.py", "compose.py", "handoff.py", "profile.py", "prompt", "recall", "reply_visibility.py", "startup.py"]
+
+[purity]
+"__init__.py" = "strict"
+"compose.py" = "strict"
+"message.py" = "strict"
+"profile.py" = "strict"
+"reply_visibility.py" = "strict"

@@ -1,6 +1,7 @@
 exports = ["host_sdk.py", "host_sdk_socket.py"]
 
 [uses]
+"host_sdk.py" = ["self_timeline.py"]
 "host_sdk_socket.py" = ["host_sdk.py"]
 
 [purity]

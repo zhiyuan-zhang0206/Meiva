@@ -180,7 +180,7 @@ class HostNativeTurn:
                 inbound_content(fact),
                 host_chat_quote(fact.payload_json),
             ),
-            fact.kind,
+            "chat",
             source,
             created_at=created_at,
             claimed_at=self.attempt.claimed_at,

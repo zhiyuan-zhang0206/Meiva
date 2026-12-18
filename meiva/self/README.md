@@ -47,3 +47,5 @@ note at every window establishment. An external harness sets its own label with 
 
 ## Notes
 `compact()` is irreversible—original conversation history is permanently lost. Must first write critical state to personal memory (workspace `memory/`) or workspace files before calling.
+
+`meiva.self.timeline()` reads the Agent’s full recorded timeline across harnesses.

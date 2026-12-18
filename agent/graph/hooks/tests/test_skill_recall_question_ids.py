@@ -11,10 +11,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from agent.graph.recall.skill_recall import recall_skills
 from agent.messages import InboundTimes, inbound_message
-from agent.preparation.prompt.capabilities import recall_candidates
-from agent.preparation.prompt.skill_selection import SkillView
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.config.tests.configuration import defaults, fixture_slices
 from base.host.boundary.json_values import is_object_dict
@@ -24,6 +21,9 @@ from base.lm.provider_api import DecisionBinding, DecisionBuildContext
 from base.log.tests.log_records import LogRecords
 from base.packages.skills.tree import Skill
 from base.packages.tests.model_catalog import inert_keys
+from meiva.input_composer.prompt.capabilities import recall_candidates
+from meiva.input_composer.prompt.skill_selection import SkillView
+from meiva.input_composer.recall.skill_recall import recall_skills
 
 _GEMINI_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _LONG_LEAF = "reproducible-measurement-and-ablation-control-playbook"

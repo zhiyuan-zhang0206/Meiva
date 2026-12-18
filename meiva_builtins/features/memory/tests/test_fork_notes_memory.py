@@ -12,7 +12,6 @@ from langchain_core.messages import AnyMessage, BaseMessage, HumanMessage, Syste
 from agent.messages import NoteTag
 from agent.messages.guard import guarded_add_messages
 from agent.preparation.inbound import prepare_external_inbound
-from agent.preparation.prompt.context_notes import FRAMEWORK_NOTES
 from base.agents.context import MeivaContext, NativeHostPrompt
 from base.agents.context.extensions import ContextNote, ExtensionRegistry
 from base.agents.context.identity import AgentIdentity
@@ -23,6 +22,7 @@ from base.cluster.machine import MachineIdentityReader
 from base.cluster.machine.tests.identity import machine_identity as machine_identity
 from base.config.tests.configuration import defaults, fixture_slices
 from base.paths.home import resolve_meiva_home
+from meiva.input_composer.prompt.context_notes import FRAMEWORK_NOTES
 
 _FORKED_ID = 42
 

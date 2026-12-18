@@ -41,11 +41,11 @@ from pathlib import Path
 from langchain_core.messages import AnyMessage, HumanMessage
 
 from agent.messages import NoteTag, system_note_message
-from agent.preparation.prompt.history_dump_hint import DUMP_DIRNAME
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.host.env.agent_slices import HistoryDump
 from base.host.private_storage import open_private_file
 from base.log import logger
+from meiva.input_composer.prompt.history_dump_hint import DUMP_DIRNAME
 
 from .dump_name import dump_filename
 

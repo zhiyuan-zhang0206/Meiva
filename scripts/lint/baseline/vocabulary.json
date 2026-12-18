@@ -413,9 +413,9 @@
     "agent/execution/protocol.py": 8,
     "agent/graph/exec/_subprocess.py": 1,
     "agent/graph/recall/memory_recall.py": 1,
-    "agent/preparation/prompt/context_notes.py": 8,
-    "agent/preparation/prompt/note_text.py": 6,
-    "agent/preparation/prompt/system_prompt.py": 4,
+    "meiva/input_composer/prompt/context_notes.py": 8,
+    "meiva/input_composer/prompt/note_text.py": 6,
+    "meiva/input_composer/prompt/system_prompt.py": 4,
     "base/agents/birth/harness.py": 26,
     "base/agents/context/__init__.py": 19,
     "base/agents/history/context_breakdown.py": 2,
@@ -622,8 +622,8 @@
     "services/external_bridge/cli.py": 1
   },
   "machine_name": {
-    "agent/preparation/prompt/context_notes.py": 4,
-    "agent/preparation/prompt/note_text.py": 1,
+    "meiva/input_composer/prompt/context_notes.py": 4,
+    "meiva/input_composer/prompt/note_text.py": 1,
     "base/api_contracts/agent_contract.py": 1,
     "base/api_contracts/status.py": 1,
     "base/cluster/derive.py": 2,

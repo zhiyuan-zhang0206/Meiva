@@ -47,6 +47,7 @@ from base.agents.incarnation.host_sdk import (
     ReadAgentStatus,
     ReadScheduleDetails,
     ReadScheduleDirectory,
+    ReadSelfTimeline,
     ReleaseShellSession,
     RenewShellSession,
     ReservedScheduleCall,
@@ -92,6 +93,7 @@ from ..interactions.sdk_contracts import (
 )
 from ..interactions.steps import HostSteps
 from ..peer.agent_calls import AgentPeerCalls
+from .self_timeline import HostSelfTimeline
 
 _REQUEST_TIMEOUT = 3.0
 _SHELL_REQUESTS = (
@@ -158,6 +160,7 @@ class HostSDKServer:
         self._steps = steps
         self._births: ManagedBirthService | None = None
         self._peer_calls: AgentPeerCalls | None = None
+        self.timeline = HostSelfTimeline()
         self._external_bridge: HostExternalMcpBridge | None = None
         self.restart: Callable[[UUID, RestartSelf, Callable[[], None]], Awaitable[None]] | None = (
             None
@@ -728,6 +731,10 @@ class HostSDKServer:
         if isinstance(request, _SHELL_REQUESTS):
             return await self._handle_shell_request(peer, request)
         launch = self._authenticate(peer)
+        if isinstance(request, ReadSelfTimeline):
+            if not isinstance(launch, LaunchSession):
+                return HostSDKRefusal(reason="unauthorized")
+            return await self.timeline.read(launch, request, partial(self._require_active, launch))
         if isinstance(request, RestartSelf):
             return await self._restart_self(launch, peer, request)
         if isinstance(request, SpawnAgent):
