@@ -82,8 +82,8 @@ def _apply_external_agent(
     _ = conn.execute(
         """
         INSERT INTO external_agents (
-            alias, uuid, client_name, label, harness, connected_host, status, last_seen_at, created_at, metadata_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            alias, uuid, label, harness, connected_host, status, last_seen_at, created_at, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(uuid) DO UPDATE SET
             alias = excluded.alias,
             label = excluded.label,
@@ -96,7 +96,6 @@ def _apply_external_agent(
         """,
         (
             _req_int(payload, "alias"),
-            agent_uuid,
             agent_uuid,
             _req_str(payload, "label"),
             _req_str(payload, "harness"),

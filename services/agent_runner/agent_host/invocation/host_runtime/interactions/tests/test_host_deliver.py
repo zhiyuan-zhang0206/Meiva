@@ -682,15 +682,15 @@ async def test_bridge_ambiguous_alias_fails_fast_and_uuid_succeeds(tmp_path: Pat
     peer_ext_uuid = "0190a000-0000-7000-8000-000000009099"
     with host_db_connection(bridge.host_db_path, darwin=False) as conn:
         _ = conn.execute(
-            "INSERT INTO external_agents (alias, uuid, client_name, label, harness, connected_host, "
+            "INSERT INTO external_agents (alias, uuid, label, harness, connected_host, "
             "status, last_seen_at, created_at, metadata_json) "
-            "VALUES (1, ?, 'air-agy', 'Air AGY', 'antigravity', 'air', 'online', ?, ?, '{}')",
+            "VALUES (1, ?, 'Air AGY', 'antigravity', 'air', 'online', ?, ?, '{}')",
             (peer_ext_uuid, bridge.now_iso(), bridge.now_iso()),
         )
         _ = conn.execute(
-            "INSERT INTO external_agents (alias, uuid, client_name, label, harness, connected_host, "
+            "INSERT INTO external_agents (alias, uuid, label, harness, connected_host, "
             "status, last_seen_at, created_at, metadata_json) "
-            "VALUES (405, '0190a000-0000-7000-8000-000000009405', 'clash-405', 'Ext 405', "
+            "VALUES (405, '0190a000-0000-7000-8000-000000009405', 'Ext 405', "
             "'external_mcp', 'air', 'online', ?, ?, '{}')",
             (bridge.now_iso(), bridge.now_iso()),
         )

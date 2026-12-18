@@ -539,13 +539,13 @@ def test_external_agents_allows_shared_alias(tmp_path: Path) -> None:
                     pass
         assert (info["uuid"], info["alias"]) == (1, 0)
         _ = conn.execute(
-            "INSERT INTO external_agents (uuid, alias, client_name, label, harness, connected_host, "
-            "status, last_seen_at, created_at) VALUES ('uuid-1', 1, 'client-1', "
+            "INSERT INTO external_agents (uuid, alias, label, harness, connected_host, "
+            "status, last_seen_at, created_at) VALUES ('uuid-1', 1, "
             "'One', 'codex', 'mini', 'online', '2026-12-15T12:00:00Z', '2026-12-15T12:00:00Z')"
         )
         _ = conn.execute(
-            "INSERT INTO external_agents (uuid, alias, client_name, label, harness, connected_host, "
-            "status, last_seen_at, created_at, metadata_json) VALUES ('uuid-2', 1, 'peer-client-2', "
+            "INSERT INTO external_agents (uuid, alias, label, harness, connected_host, "
+            "status, last_seen_at, created_at, metadata_json) VALUES ('uuid-2', 1, "
             "'Peer Two', 'codex', 'air', 'online', '2026-12-15T12:06:00Z', '2026-12-15T12:06:00Z', '{}')"
         )
         assert [m.uuid for m in store.list_by_alias(conn, 1)] == ["uuid-1", "uuid-2"]

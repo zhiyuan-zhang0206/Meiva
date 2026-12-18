@@ -194,12 +194,11 @@ class ExternalAgentStore:
         _ = conn.execute(
             """
             INSERT INTO external_agents (
-                alias, uuid, client_name, label, harness, connected_host, status, last_seen_at, created_at, metadata_json
-            ) VALUES (?, ?, ?, ?, ?, ?, 'online', ?, ?, '{}')
+                alias, uuid, label, harness, connected_host, status, last_seen_at, created_at, metadata_json
+            ) VALUES (?, ?, ?, ?, ?, 'online', ?, ?, '{}')
             """,
             (
                 next_alias,
-                agent_uuid,
                 agent_uuid,
                 chosen_label,
                 "external_mcp",
