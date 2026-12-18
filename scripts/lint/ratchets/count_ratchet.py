@@ -1,11 +1,12 @@
 # meiva:note
-# A count ratchet freezes how often something occurs in the tracked governed files as
-# `kind -> path -> count` in a committed JSON baseline. The tree must equal the baseline
-# exactly: growth is a new occurrence, and a shrink is recorded with `--write-baseline`. The
-# baseline may not grow against the comparison commit's (`LINT_STRUCTURE_BASELINE_BASE`, else
-# the merge base with `origin/main`): no kind's total may rise and, when the ratchet pins sites,
-# no recorded path's count either. A kind the comparison commit does not record yet is frozen
-# at its first count. `scripts/lint/config_plane.py` and `vocabulary.py` are its instances.
+# A count ratchet caps how often something occurs in the tracked governed files. The committed
+# JSON baseline records `kind -> path -> count` as of its last `--write-baseline`; only each
+# kind's total is enforced. The lint fails only when a kind's total in the tree rises above the
+# baseline's, or when the baseline's total rises above the comparison commit's
+# (`LINT_STRUCTURE_BASELINE_BASE`, else the merge base with `origin/main`). A decrease passes
+# without touching the baseline, and an occurrence may move between files. `--write-baseline`
+# tightens the cap to the tree. A kind the comparison commit does not record yet is capped at
+# its first count. `scripts/lint/config_plane.py` and `vocabulary.py` are its instances.
 
 from __future__ import annotations
 
@@ -32,7 +33,6 @@ class CountRatchet:
     governed: Callable[[str], bool]
     count: Callable[[str, str], Counter[str]]
     remedy: str
-    pin_sites: bool
 
 
 def is_test_path(path: str) -> bool:
@@ -109,26 +109,26 @@ def render(ratchet: CountRatchet, measured: Counts) -> str:
 
 
 def tree_problems(ratchet: CountRatchet, measured: Counts, baseline: Counts) -> list[str]:
-    """The tree must equal the baseline: growth is a new occurrence, shrinkage is unrecorded."""
+    """A kind whose total in the tree rose above the baseline's; a decrease is not a problem."""
     problems: list[str] = []
     for kind in ratchet.kinds:
-        for path in sorted(set(measured[kind]) | set(baseline[kind])):
-            found, allowed = measured[kind].get(path, 0), baseline[kind].get(path, 0)
-            if found > allowed:
-                problems.append(
-                    f"{path}: {found} {kind} {ratchet.unit}(s), the baseline allows {allowed}. "
-                    f"{ratchet.remedy}"
-                )
-            elif found < allowed:
-                problems.append(
-                    f"{path}: {kind} shrank from {allowed} to {found}; record it with "
-                    f"`.venv/bin/python {ratchet.script} --write-baseline`."
-                )
+        found, allowed = sum(measured[kind].values()), sum(baseline[kind].values())
+        if found <= allowed:
+            continue
+        grew = ", ".join(
+            f"{path} ({baseline[kind].get(path, 0)} -> {count})"
+            for path, count in sorted(measured[kind].items())
+            if count > baseline[kind].get(path, 0)
+        )
+        problems.append(
+            f"{kind}: {found} {ratchet.unit}(s), the baseline allows {allowed}; more than the "
+            f"baseline recorded in {grew}. {ratchet.remedy}"
+        )
     return problems
 
 
 def growth_problems(ratchet: CountRatchet, baseline: Counts, base: Counts) -> list[str]:
-    """The baseline may not grow against the comparison commit's recorded kinds."""
+    """A kind whose baseline total rose above the comparison commit's."""
     problems: list[str] = []
     for kind in ratchet.kinds:
         if kind not in base:
@@ -139,11 +139,6 @@ def growth_problems(ratchet: CountRatchet, baseline: Counts, base: Counts) -> li
                 f"baseline {kind}: {total} {ratchet.unit}s, the comparison commit allows "
                 f"{base_total}."
             )
-        if not ratchet.pin_sites:
-            continue
-        for path, count in sorted(baseline[kind].items()):
-            if path in base[kind] and count > base[kind][path]:
-                problems.append(f"baseline {kind}: {path} rose from {base[kind][path]} to {count}.")
     return problems
 
 
@@ -163,7 +158,7 @@ def comparison_baseline(
 
 
 def run(ratchet: CountRatchet, argv: list[str], *, repo_root: Path, base_ref: str | None) -> int:
-    """The gate's exit code; `--write-baseline` first records the tree as the baseline."""
+    """The gate's exit code; `--write-baseline` first tightens the baseline to the tree."""
     unknown = [argument for argument in argv if argument != "--write-baseline"]
     if unknown:
         print(

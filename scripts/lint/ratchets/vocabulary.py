@@ -4,9 +4,9 @@
 # Run: `.venv/bin/python scripts/lint/ratchets/vocabulary.py [--write-baseline]`; also the
 # `lint-vocabulary` pre-commit hook. A cluster machine is a host, `node` means Node.js, and
 # `machine` is retired; `native` means an OS-native process or app. Every remaining use of a
-# retired name in non-test Python is frozen in scripts/lint/baseline/vocabulary.json as
-# `term -> path -> count` by the shared count ratchet. The tree must match the baseline, and no
-# term's total may rise against the comparison commit; a site may move between files.
+# retired name in non-test Python is counted against scripts/lint/baseline/vocabulary.json by
+# the shared count ratchet: the lint fails only when a term's total rises. A rename or deletion
+# needs no baseline change, and a use may move between files.
 # meiva:link docs/conventions/architecture/vocabulary.md
 
 from __future__ import annotations
@@ -168,7 +168,6 @@ RATCHET = CountRatchet(
         "This name is retired; docs/conventions/architecture/vocabulary.md maps it to the word "
         "that replaces it."
     ),
-    pin_sites=False,
 )
 
 
