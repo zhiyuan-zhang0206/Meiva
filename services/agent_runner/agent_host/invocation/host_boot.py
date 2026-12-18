@@ -75,9 +75,9 @@ class HostLocalBoot:
             raise ValueError("host-local databases must belong to the locked daemon home")
         agents.mkdir(parents=True, exist_ok=True)
         host_database = migrate_node_db_to_host_db(state, darwin=darwin, timeout_s=self.timeout_s)
-        for agent_db in sorted(agents.glob("*/agent.db")):
-            if agent_db.resolve() == agent_db:
-                _ = ensure_agent_db_migrated(agent_db, darwin=darwin, timeout_s=self.timeout_s)
+        migrated = [path for path in sorted(agents.glob("*/agent.db")) if path.resolve() == path]
+        for agent_db in migrated:
+            _ = ensure_agent_db_migrated(agent_db, darwin=darwin, timeout_s=self.timeout_s)
         node = HostLocalNode(
             agents,
             host_database,
@@ -87,6 +87,8 @@ class HostLocalBoot:
             timeout_s=self.timeout_s,
             commit_gate=Lock(),
         )
+        for agent_db in migrated:  # a later write path need not migrate them again
+            node.record_agent_migrated(agent_db)
         return HostLocalWrites(node, self.admit_inbound, self.waker)
 
     def mount(

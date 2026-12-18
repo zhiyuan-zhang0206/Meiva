@@ -334,7 +334,11 @@ The Node gateway uses this token on its internal requests.
 | `/host-local/label` | `agent`, `label` (`""` clears it) | The label the Agent now shows, stored by the host that runs it |
 
 The roster is a best-effort discovery view. Agents without a readable local
-placement are omitted. Each returned placement reflects the committed state of
+placement are omitted. A roster read never migrates an `agent.db` (the host migrates every one
+at start) and keeps each Agent's row until that database or its WAL changes on disk
+(`RosterCache` in `host_local.py`), so a host with thousands of finished workers answers `ls`
+and the live roster from file stats rather than opening every database per request. The host
+fills these caches in the background right after it starts. Each returned placement reflects the committed state of
 that Agent when read, and operator commands resolve current custody independently.
 An Agent's number resolves on every operator route for the same set of Agents,
 so a hidden Codex worker answers to its number as it does to its UUID.

@@ -4,9 +4,10 @@ from contextlib import AsyncExitStack
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.agents.inbox.host_write import OriginPrincipal
+from base.agents.inbox.host_write import NotCurrentHostError, OriginPrincipal
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.live_chat import RuntimeDraft, TimelineHead
 from base.cluster.authority.peer_contract.legacy_aliases import LegacyAgentAliases
@@ -89,6 +90,16 @@ _log = logging.getLogger(__name__)
 _SQLITE_TIMEOUT_S = 5.0
 _PEER_TIMEOUT_S = 5.0
 _PEERS = ("agent:", "external:", "machine-schedule:")
+
+
+async def _warm_rosters(routes: LocalRoutes, relay: OperatorRelay) -> None:
+    """Read every local roster row once in the background, so the first roster after a start
+    answers from the cache instead of opening thousands of agent databases in the request."""
+    try:
+        _ = await routes.read_roster(b"{}")
+        await relay.warm()
+    except (NotCurrentHostError, OSError, SQLiteError, ValueError) as error:
+        _log.warning("Roster warm-up stopped: %s", type(error).__name__)
 
 
 def _host_turns(
@@ -591,6 +602,7 @@ async def _run_live_services(
             workers.start(agent)
         workers.start_node_outbox()
         _ = tasks.create_task(sweep_queues(inbox, outbox, stop))
+        _ = tasks.create_task(_warm_rosters(local_routes, op_relay))
         _ = tasks.create_task(shells.sweep_loop(stop))
         _ = tasks.create_task(harness.monitor(stop, poll_s=config.poll_s))
         _ = tasks.create_task(live_status.sync_loop(stop))
