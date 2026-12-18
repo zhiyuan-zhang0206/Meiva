@@ -6,16 +6,15 @@ Nothing runs. `merged-tree-structure` was removed from `.github/workflows/ci.yml
 (`#8091`), in the same window that retired the Trunk merge queue (`#8081`). There is no separate
 merged-tree lint job, and no artifact by that name to download.
 
-The violation class it watched for is still checked, on every pull request: CI checks out
-`github.sha`, which for a `pull_request` event is `refs/pull/N/merge` — the head merged into the
-base of that moment — and `backend-structure` runs the structural pre-commit gates against that
-checkout. A file that only crosses the 800-line ceiling once `main`'s change and the pull
-request's change are together is therefore visible in the ordinary required job.
+PR CI checks the synthetic merge commit in `refs/pull/N/merge`. The ordinary
+PR gate checks changed files, while the explicit high-risk paths also run
+`backend-structure`. A combined file that crosses its 800-line ceiling can
+therefore fail the changed-file structural check before merge.
 
-What is **not** covered is the layer this job never covered either: the base can advance after the
-run, and nothing re-tests the combination (`strict = false`). The current picture, including what
-finds a merge-order problem after the fact, is in
-[what verifies a merge](test-selection.md#what-verifies-a-merge).
+The base can advance after that check finishes, and branch protection keeps
+`strict = false`. A merge-order problem that reaches main is caught by
+[full verification on the merged revision](test-selection.md#what-verifies-a-merge)
+and fixed forward.
 
 ## Why it existed
 
