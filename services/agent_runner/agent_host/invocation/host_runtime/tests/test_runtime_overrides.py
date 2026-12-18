@@ -530,7 +530,13 @@ async def test_quota_account_without_fallback_keeps_admission_and_warns_without_
     raw = read_config(request.config, home=request.home)
     _ = raw.local_token_file.write_text(_TOKEN)
     raw.local_token_file.chmod(0o600)
-    config = raw.model_copy(update={"agents": [entry], "port": unused_tcp_port})
+    fixture = Path(__file__).parents[2] / "provider/tests/host_claude_cli.py"
+    executable = tmp_path / "claude"
+    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
+    executable.chmod(0o700)
+    config = raw.model_copy(
+        update={"agents": [entry], "claude": executable, "port": unused_tcp_port}
+    )
     _ = request.config.write_text(config.model_dump_json())
     agent = str(entry.agent)
     reset = system_clock().now() + timedelta(hours=1)
