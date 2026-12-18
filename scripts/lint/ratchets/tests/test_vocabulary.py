@@ -92,8 +92,15 @@ def test_a_use_may_move_into_a_file_that_already_has_one(tmp_path: Path) -> None
     )
     _ = (root / "svc/a.py").write_text("x = 1\n", encoding="utf-8")
     _ = (root / "svc/b.py").write_text("local_node = 2\nlocal_node = 1\n", encoding="utf-8")
-    assert _lint.main([], repo_root=root, base_ref="HEAD") == 1
-    assert _lint.main(["--write-baseline"], repo_root=root, base_ref="HEAD") == 0
+    assert _lint.main([], repo_root=root, base_ref="HEAD") == 0
+
+
+def test_a_removed_use_passes_without_touching_the_baseline(tmp_path: Path) -> None:
+    root = _repo(
+        tmp_path, {"svc/a.py": "local_node = 1\n"}, {**_EMPTY, "local_node": {"svc/a.py": 1}}
+    )
+    _ = (root / "svc/a.py").write_text("x = 1\n", encoding="utf-8")
+    assert _lint.main([], repo_root=root, base_ref="HEAD") == 0
 
 
 def test_a_term_new_to_the_baseline_is_frozen_at_its_first_count(tmp_path: Path) -> None:

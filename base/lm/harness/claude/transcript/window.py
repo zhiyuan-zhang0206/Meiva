@@ -48,14 +48,14 @@ def wire_id(key: str) -> str:
 # Claude home (every other project directory is searched after it).
 def record_location(environ: Mapping[str, str], workspace: Path) -> str:
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
-    return str(claude_home(None, environ) / "projects" / slug)
+    return str(claude_home(environ) / "projects" / slug)
 
 
 # meiva:note
 # The record file of a session as the session itself finds it: the Claude home is the one the session's own
 # environment names (`$HOME/.claude`, or the configured directory), the working directory is the session's.
 def session_file(environ: Mapping[str, str], workspace: Path, session_id: str) -> Path | None:
-    return transcript_path(claude_home(None, environ), workspace, session_id)
+    return transcript_path(claude_home(environ), workspace, session_id)
 
 
 # meiva:note
@@ -91,10 +91,10 @@ class OpeningInputRecord:
 
     @classmethod
     def capture(
-        cls, config_dir: Path | None, environ: Mapping[str, str], workspace: Path, session_id: str
+        cls, environ: Mapping[str, str], workspace: Path, session_id: str
     ) -> OpeningInputRecord | None:
         try:
-            path = transcript_path(claude_home(config_dir, environ), workspace, session_id)
+            path = transcript_path(claude_home(environ), workspace, session_id)
             if path is None:
                 return None
             with path.open("rb") as handle:

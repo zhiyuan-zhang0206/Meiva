@@ -9,10 +9,10 @@ default cautions below ([operations](../SKILL.md)).
 Before the per-symptom checks below, establish what the cluster recorded for the affected
 agent, machine or service in the window, from any machine and without ssh: the Loki window
 by `agent_id` and `machine`, then the trace for any `trace_id` it shows
-([troubleshooting](../../troubleshooting/SKILL.md)). Only then read `lsof`, `ps` and
-`~/.meiva/host/logs/agent-host.err.log` on the host; a check that finds nothing in one
-store (events carry nothing below INFO; DEBUG lives in the host's log files) does not show
-the thing did not happen.
+([troubleshooting](../../troubleshooting/SKILL.md)). Only then read `lsof`, `ps`,
+`~/.meiva/host/logs/host.jsonl` (the host's log) and `agent-host.err.log` (its crash output)
+on the host; a check that finds nothing in one store (events carry nothing below INFO; DEBUG
+lives in the host's log files) does not show the thing did not happen.
 
 Host surfaces to probe (`agent_host`, `invocation.host_runtime`): `:8280` `/api/*` browser
 HTTP, `:18281/healthz`, `:18282/host-local/deploy-status` (signed peer deploy), `:8290/login`
@@ -49,7 +49,7 @@ Each playbook: symptoms, checks, likely causes, response. Sizes and dates are il
 - Symptoms: host will not start, `:18281/healthz` refused, a peer shows offline while
   Tailscale is up.
 - Checks: `lsof -nP -iTCP:8280 -iTCP:18280 -iTCP:18281 -iTCP:18282 -iTCP:8290 -sTCP:LISTEN`;
-  `tailscale status`; the tail of `logs/agent-host.err.log`; the peer's
+  `tailscale status`; the tails of `logs/host.jsonl` and `logs/agent-host.err.log`; the peer's
   `:18282/host-local/deploy-status`.
 - Causes: a stale or duplicate process holding a port, an unloaded LaunchAgent, a peer
   asleep or off the tailnet, a signing-key or bearer-token mismatch (`node-gateway.token`).
@@ -60,7 +60,7 @@ Each playbook: symptoms, checks, likely causes, response. Sizes and dates are il
 
 - Symptoms: a service dying in a loop, respawn fights, a stale process after a rollout.
 - Checks: `launchctl print gui/$UID/<label>`; process start times against the deploy
-  completion time; the `logs/agent-host.err.log` tail.
+  completion time; the `logs/host.jsonl` and `logs/agent-host.err.log` tails.
 - Causes: a crash loop from bad config, a duplicate unit, a process that kept running old
   code across a deploy.
 - Response: fix the cause shown in the log; restart the exact unit through launchd or

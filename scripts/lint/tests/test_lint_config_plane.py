@@ -84,14 +84,14 @@ def test_a_new_reader_fails(tmp_path: Path) -> None:
     assert _lint.main([], repo_root=root, base_ref="HEAD~1") == 1
 
 
-def test_an_unrecorded_shrink_fails_until_the_baseline_is_rewritten(tmp_path: Path) -> None:
+def test_a_shrink_passes_without_touching_the_baseline(tmp_path: Path) -> None:
     root = _repo(
         tmp_path,
         {"svc/a.py": "import base.config\n"},
         {**_EMPTY, "base-config-import": {"svc/a.py": 1}},
     )
     _ = (root / "svc/a.py").write_text("x = 1\n", encoding="utf-8")
-    assert _lint.main([], repo_root=root, base_ref="HEAD") == 1
+    assert _lint.main([], repo_root=root, base_ref="HEAD") == 0
     assert _lint.main(["--write-baseline"], repo_root=root, base_ref="HEAD") == 0
     recorded = _ratchet.parse_baseline(
         _lint.RATCHET, (root / _lint.RATCHET.baseline).read_text(encoding="utf-8"), "test"

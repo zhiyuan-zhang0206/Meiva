@@ -106,7 +106,8 @@ the limit in force; the plist sets no resource limit.
 
 The host records its own starts and stops in the `host_lifecycle` table of `state/host.db`
 (`host_runtime/host_db/lifecycle.py`); it is the table's only writer. Right after it takes the
-instance lock, `main()` mints a `boot_id` (UUID4 hex) and inserts one row with its pid, its
+instance lock, `main()` inserts one row under the `boot_id` (UUID4 hex) it minted at start, which
+every line of its [log](#logs-and-stdio) carries, with its pid, its
 `release` (the `releases/<release_id>` directory name it runs from, else the loaded commit, else
 `unknown`) and `started_at`, after deleting rows that started more than 90 days ago. A host task
 advances `heartbeat_at` every 60 seconds; a failed heartbeat write is logged, not fatal. At an
@@ -142,6 +143,27 @@ output write sets `first_output_at` once; every output write moves
 host_inbox_received.received_at`; a running turn whose `last_output_at` (or
 `started_at`, before any output) is old has made no progress since. A row
 written before the output columns existed keeps NULL there, meaning unknown.
+
+### Logs and stdio
+
+A serving host start does two things before anything else
+([`lifecycle/stdio.py`](../stdio.py)):
+
+1. **It rotates launchd's stderr file.** launchd appends to `logs/agent-host.err.log` and never
+   rotates it. When fd 2 is a regular file over 10 MB, the host renames it to
+   `agent-host.err.log.1` (replacing an older one), opens a fresh file at the original path and
+   `dup2`s it onto fd 2, and onto fd 1 when fd 1 is the same file.
+2. **It opens its log**, `<host home>/logs/host.jsonl`, a
+   [flat JSON file](../../../../../base/log/docs/sinks.md#the-flat-json-file): 20 MB per file, ten
+   rotated files, none older than fourteen days. Every line carries `boot_id`, `home` and
+   `release`, the same `boot_id` and `release` as the start's
+   [lifecycle record](#host-lifecycle-record). The first line of a
+   start is `Agent Host starting: boot <boot_id>, release <release>`.
+
+From then on stdlib and loguru records go to `host.jsonl` only (httpx and httpcore at WARNING);
+stderr receives only crash output, such as an uncaught traceback or faulthandler.
+`--check-managed-provider-credentials` is a report for its caller, not a host start: it opens no
+log and keeps its records on its stderr.
 
 ### Turn recovery
 

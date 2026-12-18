@@ -89,14 +89,15 @@ variable that holds the `host_node` column, follows that name's owner.
 ## The vocabulary lint
 
 `scripts/lint/ratchets/vocabulary.py` (the `lint-vocabulary` hook, manual stage, run by CI)
-counts the retired names in non-test Python and freezes the counts in
+counts the retired names in non-test Python against the per-term totals in
 `scripts/lint/baseline/vocabulary.json`. A term matches in every case style and separator:
 `local_node`, `LocalNode`, `LOCAL_NODE`, `local-node` and "local nodes" are one term.
 
-- A new use fails the lint. Use the word from this page instead.
-- A rename or a deletion shrinks a count. Record it with
-  `.venv/bin/python scripts/lint/ratchets/vocabulary.py --write-baseline`.
-- A use may move between files, as in a module split, while its term's total stays the same.
+- The lint fails only when a term's total rises. Use the word from this page instead.
+- A rename or a deletion lowers a count and passes without touching the baseline;
+  `.venv/bin/python scripts/lint/ratchets/vocabulary.py --write-baseline` tightens the cap when
+  you want to.
+- A use may move between files, as in a module split.
 
 The lint owns the exact term list and the few paths where a term's words mean something else,
 such as a LangGraph node's name or a pytest node id. It does not read Markdown or TypeScript;

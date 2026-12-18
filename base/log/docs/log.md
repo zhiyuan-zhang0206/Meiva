@@ -29,12 +29,13 @@ Every log line is also an **event** in the unified event stream (event-system de
 - `init_gateway_process(name, home)` (`base.telemetry.process_logging`) — gateway and every long-running daemon (agent-host, ops, watchdog, ...): stderr + `<name>.log` + unified event pipeline (process=`name`, agent_id NULL on rows); each daemon has its own `<name>.log` for easier postmortem. Every root supplies its immutable loaded image, machine reader and owned pipeline producer; logging does not capture Git or discover a database factory. The image is any object with a `sha` (`LoadedImage`); production passes `base/native_process/loaded_commit.py`'s `LoadedCommit`.
 - `init_cli_process(name, home)` (`base.telemetry.process_logging`) — CLI verbs that bring a unit up (`cli-<verb>`): gateway's sinks, no `service_started` row.
 - Every entry passes the `home` it resolved; the file sinks write under `<home>/logs/`.
+- The agent host (`services/agent_runner/agent_host/invocation/host_runtime/__main__.py`) uses none of these: it opens one [flat JSON file](sinks.md#the-flat-json-file), `<host home>/logs/host.jsonl`, plus the stdlib intercept, and writes no log record to stderr. See [host logs](../../../services/agent_runner/agent_host/lifecycle/docs/host-local.md#logs-and-stdio).
 - All are **idempotent** (`init_done` guard): `logger.add` is not, and repeated calls (a watchdog reusing healthcheck every 60s) would accumulate sinks until fd exhaustion (errno 24).
 
 `add_event_sink(producer=..., machine_reader=...)` binds the root's actual writer at the existing eager logging startup point. The loguru adapter captures that same producer, while ordinary direct events share its concrete process binding. Startup rejects replacing another live writer; it never substitutes an unrelated database factory. Quiet SDK attachments retain their lazy factory without opening logging or a thread.
 
 ### Three sink types
-stderr, a rotated JSONL file and the unified event pipeline, and how every sink is registered: [log sinks](sinks.md).
+stderr, a rotated JSONL file and the unified event pipeline (plus the flat JSON file the agent host writes), and how every sink is registered: [log sinks](sinks.md).
 
 ### Key mechanism
 - The emitter's bounded queue + daemon drain thread (`base/telemetry.EventPipeline`) replaces loguru's `enqueue=True`, which uses `multiprocessing.SimpleQueue` allocating POSIX named semaphores; when an agent is SIGKILLed (routine operation) they leak permanently, eventually hitting `kern.posix.sem.max`, after which new agent startups fail with errno 28. The thread queue uses no kernel resources. A sink failure is contained on the drain thread (`catch=True`); the loguru file sinks keep a local copy of every log line. Queue loss is an error: local diagnostics and loss summaries bypass the saturated queue, and an independent metric drives the cluster alert. See [Queue loss](../../telemetry/otlp/docs/telemetry-otlp/export-backpressure.md).

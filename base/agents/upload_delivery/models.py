@@ -4,9 +4,16 @@ import hashlib
 import json
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from base.agents.messages.quote import Quote
 from base.agents.upload_delivery.naming import (
@@ -15,7 +22,6 @@ from base.agents.upload_delivery.naming import (
     name_key,
 )
 from base.agents.upload_delivery.paths import MAX_UPLOAD_BYTES
-from base.host.db_authority.unit import UnitIdentity
 
 # meiva:link base/agents/upload_delivery/docs/storage.md
 PROTOCOL = 2
@@ -35,6 +41,22 @@ class UploadQuotaExceededError(ValueError):
 
 class Record(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+
+
+class UnitIdentity(Record):
+    """One unit: the name of its host and its home path there (data)."""
+
+    machine: Annotated[
+        str, StringConstraints(min_length=1, max_length=255, pattern=r"^[^\x00-\x1f\x7f]+$")
+    ]
+    home: str = Field(min_length=1, max_length=4096)
+
+    @model_validator(mode="after")
+    def absolute_home(self) -> Self:
+        home = self.home
+        if any(ord(c) < 32 for c in home) or not PurePosixPath(home).is_absolute():
+            raise ValueError("a unit home is an absolute path on the unit's machine")
+        return self
 
 
 class StagedFile(Record):
