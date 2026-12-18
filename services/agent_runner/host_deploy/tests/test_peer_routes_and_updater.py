@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import plistlib
 import sqlite3
+import stat
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -365,7 +366,8 @@ async def _exercise_activate_and_status(
     expected_label = deploy_plist_label("mini", "rel-v2")
     plist_path = Path(str(act_body["plist_path"]))
     plist_doc = _OBJ.validate_python(plistlib.loads(plist_path.read_bytes()))
-    assert plist_doc["Label"] == expected_label
+    mode = stat.S_IMODE(plist_path.stat().st_mode)
+    assert (plist_doc["Label"], mode) == (expected_label, 0o600)
     assert (plist_doc["RunAtLoad"], plist_doc["KeepAlive"]) == (True, False)
     assert launchctl_calls == [
         ["launchctl", "bootout", f"gui/501/{expected_label}"],

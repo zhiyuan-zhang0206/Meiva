@@ -579,7 +579,7 @@ def write_launchd_plists(specs: Sequence[LaunchdSpec], plist_dir: Path) -> tuple
     written: list[Path] = []
     for spec in specs:
         dest = plist_dir / f"{spec.label}.plist"
-        write_bytes_atomic(dest, render_plist_bytes(spec), mode=0o644, suffix="")
+        write_bytes_atomic(dest, render_plist_bytes(spec), mode=0o600, suffix="")
         written.append(dest)
     return tuple(written)
 

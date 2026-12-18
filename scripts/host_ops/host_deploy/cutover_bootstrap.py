@@ -45,10 +45,10 @@ from .cluster_token import (
     config_shell_args,
     held_cluster_token,
     plan_config_files,
-    write_private,
 )
 from .fleet_config import FleetHostTarget, load_fleet_config
 from .fleet_services import FleetServices, wanted_kinds
+from .owner_only import OWNER_ONLY_SH, write_private
 from .plist import (
     STRIPPED_ENV,
     HostPlan,
@@ -130,7 +130,7 @@ reload_host() {{
 restart() {{ if launchctl print "gui/$U/$1" >/dev/null 2>&1; then launchctl kickstart -k "gui/$U/$1"
   else boot "$1"; fi; }}
 BB="$H/state/backups/cutover-$R/bin"; mkdir -p "$BB"
-for f in {backup_files} {host_file}; do [ -f "$A/$f" ] && cp -p "$A/$f" "$B/$f"; done
+for f in {backup_files} {host_file}; do [ -f "$A/$f" ] && private_copy "$A/$f" "$B/$f"; done
 for e in node_entry.py web_entry.py; do [ -f "$H/bin/$e" ] && cp -p "$H/bin/$e" "$BB/$e"; done
 NEWF=""; for f in {install_files}; do [ -f "$A/$f" ] || NEWF="$NEWF $f"; done
 [ -d "$H/current" ] && [ ! -L "$H/current" ] && {{ reload_host; finish false "current is a real directory"; }}
@@ -141,10 +141,11 @@ rollback() {{
   [ -n "$OLD" ] && flip current "$OLD"; [ -n "$OLD_PREV" ] && flip previous "$OLD_PREV"
   for e in node_entry.py web_entry.py; do [ -f "$BB/$e" ] && cp -p "$BB/$e" "$H/bin/$e"; done
   for f in $NEWF; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; rm -f "$A/$f"; done
-  [ -f "$B/{host_file}" ] && cp -p "$B/{host_file}" "$A/{host_file}"
+  [ -f "$B/{host_file}" ] && private_copy "$B/{host_file}" "$A/{host_file}"
   RESTORED=" "
   for f in {backup_files}; do
-    [ -f "$B/$f" ] && cp -p "$B/$f" "$A/$f" && reload "${{f%.plist}}" && RESTORED="$RESTORED${{f%.plist}} "
+    [ -f "$B/$f" ] && private_copy "$B/$f" "$A/$f" && reload "${{f%.plist}}" \
+    && RESTORED="$RESTORED${{f%.plist}} "
   done
   for l in {reload_labels}; do
     case "$RESTORED" in *" $l "*) ;; *) [ -f "$A/$l.plist" ] && restart "$l";; esac
@@ -168,7 +169,7 @@ UH={user_home}
 && mv -f -h "$UH/.local/bin/meiva.new" "$UH/.local/bin/meiva"; }} || true
 for f in {retired_files}; do launchctl bootout "gui/$U/${{f%.plist}}" >/dev/null 2>&1 || true; \
 rm -f "$A/$f"; done
-for f in {install_files} {host_file}; do cp "$S/plists/$f" "$A/$f"; done
+for f in {install_files} {host_file}; do private_copy "$S/plists/$f" "$A/$f"; done
 for l in {reload_labels}; do
   case " {install_labels} " in *" $l "*) reload "$l";; *) restart "$l";; esac
 done
@@ -288,10 +289,8 @@ class Ops:
         return self.sh(f"ls -1 {shlex.quote(directory)}")[1].decode().split()
 
     def write(self, path: str, data: bytes) -> None:
-        q = shlex.quote(path)
-        rc, _ = self.sh(f'mkdir -p "$(dirname {q})" && cat > {q}', data)
-        if rc != 0:
-            raise RuntimeError(f"write failed: {path}")
+        """Write `data` on the target as an owner-only file: every staged file may hold a secret."""
+        write_private(self, path, data)
 
     def require(self, script: str, what: str) -> None:
         rc, out = self.sh(f"{{ {script}\n}} 2>&1")
@@ -471,7 +470,7 @@ def _stage(ops: Ops, plan: TargetPlan, stage: str, bundle: Path) -> dict[str, by
         ops.write(f"{stage}/plists/{plan.host.label}.plist", plan.host.rendered)
     for config in (plan.host_config, plan.managed_births):
         if config is not None and config.rendered is not None:
-            write_private(ops, f"{stage}/{config.name}", config.rendered)
+            ops.write(f"{stage}/{config.name}", config.rendered)
     return installs
 
 
@@ -535,7 +534,7 @@ def cutover_script(
     q, h = shlex.quote, target.host_home
     retired = [name for c in plan.sidecars for name in c.retire]
     reloads = [c.new_label for c in plan.sidecars] + ([plan.web_label] if plan.web_label else [])
-    return _CUTOVER_SH.format(
+    return OWNER_ONLY_SH + _CUTOVER_SH.format(
         **config_shell_args((plan.host_config, plan.managed_births)),
         home=q(h),
         user_home=q(user_home),
@@ -585,7 +584,7 @@ def apply_target(
     if token_path is not None:
         if cluster_token is None:
             raise RuntimeError("target has a peer section but no cluster token was provisioned")
-        write_private(ops, token_path, cluster_token.encode("ascii"))
+        ops.write(token_path, cluster_token.encode("ascii"))
     user_home = ops.user_home()
     agents = f"{user_home}/Library/LaunchAgents"
     script_path = f"{stage}/cutover.sh"

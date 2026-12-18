@@ -9,6 +9,7 @@ import json
 import os
 import plistlib
 import shlex
+import stat
 import subprocess
 from pathlib import Path
 
@@ -343,6 +344,15 @@ def test_switch_installs_plists_config_and_starts_cloudflared(tmp_path: Path) ->
     config = (tmp_path / "host" / "cloudflared" / "config.yml").read_text()
     assert "http://127.0.0.1:18280" in config
     assert f"bootstrap gui/{os.getuid()} {agents}/{_CF}.plist" in log.read_text()
+    state = tmp_path / "host" / "state"
+    dirs = [state / "deploy-staging" / "single-origin-r1", state / "backups" / "single-origin-r1"]
+    owner_only = [
+        *(agents / f"{label}.plist" for label in (_HOST, _WEB, _CF)),
+        tmp_path / "host" / "cloudflared" / "config.yml",
+        *(path for directory in dirs for path in directory.iterdir()),
+    ]
+    modes = {p: stat.S_IMODE(p.stat().st_mode) for p in [*owner_only, *dirs]}
+    assert modes == {**dict.fromkeys(owner_only, 0o600), **dict.fromkeys(dirs, 0o700)}
 
 
 def test_failed_check_rolls_back_every_plist_and_never_starts_cloudflared(tmp_path: Path) -> None:
@@ -351,6 +361,8 @@ def test_failed_check_rolls_back_every_plist_and_never_starts_cloudflared(tmp_pa
     assert result["ok"] is False
     assert (agents / f"{_HOST}.plist").read_bytes() == host_old
     assert (agents / f"{_WEB}.plist").read_bytes() == web_old
+    restored = [agents / f"{_HOST}.plist", agents / f"{_WEB}.plist"]
+    assert [stat.S_IMODE(p.stat().st_mode) for p in restored] == [0o600, 0o600]
     assert not (agents / f"{_CF}.plist").exists()
     assert not (tmp_path / "host" / "cloudflared" / "config.yml").exists()
     assert _CF not in "".join(line for line in log.read_text().splitlines() if "bootstrap" in line)

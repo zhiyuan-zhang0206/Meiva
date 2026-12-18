@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import plistlib
 import shlex
+import stat
 import subprocess
 from pathlib import Path
 
@@ -97,6 +98,7 @@ def test_apply_installs_loads_and_a_second_run_changes_nothing(tmp_path: Path) -
     assert first["ok"] is True
     installed = tmp_path / "Library" / "LaunchAgents" / f"{_LABEL}.plist"
     assert installed.is_file()
+    assert stat.S_IMODE(installed.stat().st_mode) == 0o600
     calls = log.read_text()
     assert f"bootstrap gui/{os.getuid()} {installed}" in calls
     assert f"kickstart -k gui/{os.getuid()}/{_LABEL}" in calls

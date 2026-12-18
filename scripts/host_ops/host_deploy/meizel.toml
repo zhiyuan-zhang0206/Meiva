@@ -1,10 +1,11 @@
-exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover_bootstrap.py", "deploy_report.py", "fleet.py", "fleet_config.py", "fleet_services.py", "node_deploy.py", "node_entry.py", "plist.py", "running_host.py", "sidecar_units.py", "single_origin.py", "tailscale_keeper.py", "web_entry.py"]
+exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover_bootstrap.py", "deploy_report.py", "fleet.py", "fleet_config.py", "fleet_services.py", "node_deploy.py", "node_entry.py", "owner_only.py", "plist.py", "running_host.py", "sidecar_units.py", "single_origin.py", "tailscale_keeper.py", "web_entry.py"]
 
 [uses]
-"cutover_bootstrap.py" = ["cluster_token.py", "fleet_config.py", "fleet_services.py", "plist.py", "running_host.py", "sidecar_units.py"]
+"cluster_token.py" = ["owner_only.py"]
+"cutover_bootstrap.py" = ["cluster_token.py", "fleet_config.py", "fleet_services.py", "owner_only.py", "plist.py", "running_host.py", "sidecar_units.py"]
 "fleet_config.py" = ["fleet_services.py"]
 "sidecar_units.py" = ["fleet_services.py"]
-"single_origin.py" = ["cutover_bootstrap.py", "fleet_config.py"]
+"single_origin.py" = ["cutover_bootstrap.py", "fleet_config.py", "owner_only.py"]
 "__init__.py" = ["contracts.py", "fleet.py", "node_deploy.py", "plist.py"]
 "__main__.py" = ["cli.py"]
 "cli.py" = ["contracts.py", "deploy_report.py", "fleet.py", "fs_ops.py", "node_deploy.py"]
@@ -12,7 +13,7 @@ exports = ["__init__.py", "cli.py", "cluster_token.py", "contracts.py", "cutover
 "fleet.py" = ["fleet_config.py"]
 "plist.py" = ["fleet_config.py"]
 "running_host.py" = ["fleet_config.py", "plist.py"]
-"tailscale_keeper.py" = ["cutover_bootstrap.py", "fleet_config.py"]
+"tailscale_keeper.py" = ["cutover_bootstrap.py", "fleet_config.py", "owner_only.py"]
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }

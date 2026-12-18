@@ -4,7 +4,7 @@ Every peer listener admits a request only with `Authorization: Bearer <cluster t
 random value on every Node. The cutover reuses the token the targets already hold (so a retry or a
 partial run never splits the cluster), mints one when none holds it, and refuses when two targets
 disagree. The value travels to a target on the shell's stdin, lands in a mode 0600 file inside the
-host home, and is never printed, logged or put in a report.
+host home (`owner_only.write_private`), and is never printed, logged or put in a report.
 """
 
 from __future__ import annotations
@@ -15,9 +15,11 @@ import re
 import shlex
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Final, Protocol
+from typing import Final
 
 from pydantic import JsonValue, TypeAdapter
+
+from .owner_only import Shell
 
 TOKEN_FILE_NAME: Final[str] = "cluster-peer.token"  # noqa: S105 -- a file name, not a secret
 # Signed per-Agent / per-schedule grants retired by the cluster-token cutover.
@@ -29,10 +31,6 @@ RETIRED_CONFIG_KEYS: Final[tuple[str, ...]] = (
 MANAGED_BIRTHS: Final[str] = "state/managed-chat-births.json"
 _OBJECT: Final[TypeAdapter[dict[str, JsonValue]]] = TypeAdapter(dict[str, JsonValue])
 _TOKEN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_-]{32,256}")
-
-
-class Shell(Protocol):
-    def sh(self, script: str, stdin: bytes = b"") -> tuple[int, bytes]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,16 +144,3 @@ def choose_cluster_token(held: Iterable[str | None], mint: Callable[[], str]) ->
     if _TOKEN.fullmatch(token) is None:
         raise RuntimeError("minted cluster token does not match the host token format")
     return token
-
-
-def write_private(shell: Shell, path: str, data: bytes) -> None:
-    """Atomically write `data` (sent on stdin, never on the command line) with mode 0600."""
-    q = shlex.quote(path)
-    tmp = shlex.quote(f"{path}.new")
-    script = (
-        f'umask 077 && mkdir -p "$(dirname {q})" && cat > {tmp} && chmod 600 {tmp} '
-        f"&& mv -f {tmp} {q}"
-    )
-    rc, _ = shell.sh(script, data)
-    if rc != 0:
-        raise RuntimeError(f"private write failed: {path}")

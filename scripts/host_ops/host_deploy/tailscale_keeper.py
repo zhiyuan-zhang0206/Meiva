@@ -24,6 +24,7 @@ from services.agent_runner.host_deploy.plist import validate_clean_plist
 
 from .cutover_bootstrap import Ops
 from .fleet_config import FleetHostTarget, load_fleet_config
+from .owner_only import OWNER_ONLY_SH
 
 START_INTERVAL_S: Final[int] = 30
 
@@ -44,10 +45,10 @@ B="$H/state/backups/tailscale-keeper-$R"; OUT="$H/state/deploy-runs/tailscale-ke
 mkdir -p "$H/state/deploy-runs" "$H/logs" "$B" "$A"
 finish() {{ printf '{{"ok":%s,"release_id":"%s","detail":"%s"}}\\n' "$1" "$R" "$2" > "$OUT"; \
 [ "$1" = true ]; exit $?; }}
-[ -f "$A/$L.plist" ] && cp -p "$A/$L.plist" "$B/$L.plist"
+[ -f "$A/$L.plist" ] && private_copy "$A/$L.plist" "$B/$L.plist"
 launchctl bootout "gui/$U/$L" >/dev/null 2>&1 || true
 rm -f "$H/run/tailscale-state.json"
-cp "$S/$L.plist" "$A/$L.plist"
+private_copy "$S/$L.plist" "$A/$L.plist"
 for _ in 1 2 3 4 5; do launchctl bootstrap "gui/$U" "$A/$L.plist" && break; sleep 1; done
 launchctl kickstart -k "gui/$U/$L" >/dev/null 2>&1 || true
 for _ in $(seq 1 {tries}); do
@@ -55,7 +56,7 @@ for _ in $(seq 1 {tries}); do
   sleep 1
 done
 launchctl bootout "gui/$U/$L" >/dev/null 2>&1 || true
-if [ -f "$B/$L.plist" ]; then cp -p "$B/$L.plist" "$A/$L.plist"; else rm -f "$A/$L.plist"; fi
+if [ -f "$B/$L.plist" ]; then private_copy "$B/$L.plist" "$A/$L.plist"; else rm -f "$A/$L.plist"; fi
 finish false "no keeper state appeared; unloaded"
 """
 
@@ -127,7 +128,7 @@ def apply_target(
     agents = f"{ops.user_home()}/Library/LaunchAgents"
     stage = f"{target.host_home}/state/deploy-staging/tailscale-keeper-{rid}"
     ops.write(f"{stage}/{plan.label}.plist", plan.plist)
-    script = _LOAD_JOB_SH.format(
+    script = OWNER_ONLY_SH + _LOAD_JOB_SH.format(
         home=shlex.quote(target.host_home),
         agents=shlex.quote(agents),
         stage=shlex.quote(stage),

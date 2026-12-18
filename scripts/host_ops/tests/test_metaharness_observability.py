@@ -146,6 +146,7 @@ def test_build_and_write_launchd_plists_for_peer_and_station(tmp_path: Path) -> 
     ]
     written = write_launchd_plists(station_specs, plist_dir)
     assert len(written) == 5
+    assert {stat.S_IMODE(path.stat().st_mode) for path in written} == {0o600}
     collector_plist = plistlib.loads(written[0].read_bytes())
     assert collector_plist["Label"] == "com.meiva.metaharness.main-mini.otel-collector"
     assert collector_plist["ProgramArguments"] == [
