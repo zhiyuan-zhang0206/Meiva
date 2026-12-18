@@ -18,11 +18,11 @@ def _top_choices() -> set[str]:
 
 
 def test_core_verbs_exist() -> None:
-    assert {"pty", "agents", "firewall", "logs", "schedules"} <= _top_choices()
+    assert {"start", "stop", "pty", "agents", "firewall", "logs", "schedules"} <= _top_choices()
 
 
 def test_retired_lifecycle_verbs_are_not_commands() -> None:
-    assert not {"start", "stop", "restart", "status", "cluster", "init", "auth"} & _top_choices()
+    assert not {"restart", "status", "cluster", "init", "auth"} & _top_choices()
 
 
 def test_help_builds_parser_config_free(tmp_path: Path) -> None:

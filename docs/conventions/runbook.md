@@ -244,6 +244,10 @@ release predates the fleet command first needs the one-time `cutover_bootstrap`.
 `host activate` / `host rollback` remain for one host
 (`python -m scripts.host_ops.host_deploy --help`). Merging a PR does not deploy it.
 
+Use `meiva stop` to unload the local host job and wait for it to exit.
+`meiva start` loads the installed job for the current release and checks the
+host and browser health endpoints. Both commands leave sidecars running.
+
 ### Remote loops and deleting archives
 
 `ssh` reads stdin and swallows the rest of a pipeline's input: in a `while read` loop or any

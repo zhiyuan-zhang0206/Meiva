@@ -20,6 +20,10 @@ does not deploy it ([runbook](../runbook.md)).
   same way.
 - `status` reports the host layout.
 
+When the host job has been unloaded, activation and rollback bootstrap it after switching
+`current`. They use the selected release's prepared host plist when present, otherwise the
+installed LaunchAgent plist used by local staging. Both commands still wait for health.
+
 A restart sends the job SIGTERM and waits 30 seconds for the old process to exit before it
 falls back to `launchctl kickstart -k`.
 

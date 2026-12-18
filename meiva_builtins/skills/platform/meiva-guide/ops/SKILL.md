@@ -28,7 +28,11 @@ Hold this mental model once and the commands stop looking arbitrary.
   box lacks, spawn a peer on a machine that has it.
 
 
-## Deploy / Inspect / Roll back
+## Start, stop, deploy, inspect and roll back
+
+Run `meiva stop` to unload the local host job and wait for its exit. Run
+`meiva start` to load the installed job for the current release and wait for
+the host and browser health checks. Sidecars stay running.
 
 Hosts are deployed by the agent-host deployer, `python -m scripts.host_ops.host_deploy`
 (flags in `scripts/host_ops/host_deploy/cli.py`). Its `host` commands act on one
