@@ -4,6 +4,7 @@ exports = ["cli.py", "core"]
 "__main__.py" = ["cli.py"]
 "cli.py" = ["core"]
 "tests" = ["core"]
+"tests/test_relaunch.py" = ["__init__.py", "__main__.py"]
 
 [roots]
 "__main__.py" = { kinds = ["argv", "environ", "home"], why = "standalone sender reads argv and operator configuration" }

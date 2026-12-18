@@ -36,7 +36,6 @@ from base.lm.harness.antigravity.trajectory import (
     Trajectory,
     direct_child_descendants,
     live_step_status,
-    parse_run_status,
     parse_trajectory,
     trajectory_summaries,
 )
@@ -487,7 +486,7 @@ async def read_cascade_running(
     summary = summaries.get(cascade)
     if not is_object_dict(summary):
         raise AgyInterfaceError("The selected Cascade is absent from trajectory summaries")
-    state = parse_run_status(summary.get("status"), source="GetAllCascadeTrajectories")
+    state = RunStatus.from_wire(summary.get("status"), source="GetAllCascadeTrajectories")
     if state is RunStatus.RUNNING:
         return True
     unfinished = summary.get("notFullyIdle", False)

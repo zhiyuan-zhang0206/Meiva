@@ -26,6 +26,13 @@ class RunStatus(StrEnum):
     RUNNING = "running"
     IDLE = "idle"
 
+    @classmethod
+    def from_wire(cls, raw_status: object, *, source: str) -> RunStatus:
+        status = _STATUS.get(raw_status) if isinstance(raw_status, str) else None
+        if status is None:
+            raise AgyInterfaceError(f"{source} returned an unknown status {raw_status!r}")
+        return status
+
 
 _STATUS = {
     "CASCADE_RUN_STATUS_RUNNING": RunStatus.RUNNING,
@@ -208,19 +215,12 @@ def _summary_time(summary: Mapping[str, object]) -> datetime:
     return datetime.min.replace(tzinfo=UTC)
 
 
-def parse_run_status(raw_status: object, *, source: str) -> RunStatus:
-    status = _STATUS.get(raw_status) if isinstance(raw_status, str) else None
-    if status is None:
-        raise AgyInterfaceError(f"{source} returned an unknown status {raw_status!r}")
-    return status
-
-
 def live_step_status(status: object) -> bool:
     return isinstance(status, str) and status in _LIVE_STEP_STATUSES
 
 
 def parse_trajectory(payload: Mapping[str, object]) -> Trajectory:
-    status = parse_run_status(payload.get("status"), source="GetCascadeTrajectory")
+    status = RunStatus.from_wire(payload.get("status"), source="GetCascadeTrajectory")
     # meiva:note
     # The server's JSON omits a zero-valued field: a conversation that has no step yet answers with
     # neither `numTotalSteps` nor `trajectory.steps` (recorded on agy 1.5.5 right after `init`). An
