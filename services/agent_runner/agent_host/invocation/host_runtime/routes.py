@@ -61,7 +61,6 @@ from .history import HistoryEvidenceUnavailableError, read_history, read_verifie
 from .interactions.external_http import (
     ExternalHttpBridge,
     handle_external_http_action,
-    wrap_live_roster_handler,
     wrap_scoped_handler,
 )
 from .interactions.file_routes import OperatorFiles
@@ -246,9 +245,8 @@ class LocalRoutes:
                     operator=operator,
                 )
             ),
-            ("POST", "/host-local/operator-live-agents"): wrap_live_roster_handler(
-                self.external_bridge, operator_roster or self.empty_operator_roster
-            ),
+            ("POST", "/host-local/operator-live-agents"): operator_roster
+            or _errors(self.local_external_roster),
         }
         if delivery is not None:
             routes["POST", "/host-local/send"] = _errors(partial(self.send, delivery=delivery))
@@ -287,9 +285,13 @@ class LocalRoutes:
 
         return _errors(call)
 
-    async def empty_operator_roster(self, body: bytes) -> JSONAnswer:
+    async def local_external_roster(self, body: bytes) -> JSONAnswer:
         _ = StrictJSON.model_validate_json(body)
-        return _json(200, {"agents": []})
+        bridge = self.external_bridge
+        agents = (
+            [] if bridge is None else await asyncio.to_thread(bridge.list_node_roster, live=True)
+        )
+        return _json(200, {"agents": agents})
 
     async def refuse_scoped_operator(self, _body: bytes) -> JSONAnswer:
         return _json(404, {"error": "operator relay is not configured on this Node"})

@@ -32,3 +32,7 @@ does not name are allowed, so a newer host can add one. A list named as rows is
 not checked as part of its parent; the reader checks each row with that row's
 own validator, then skips and reports a row that fails instead of failing the
 page. A schema `format` the generator does not define fails generation.
+
+The live roster validates the `AgentRoster` envelope and then each
+`LiveRosterAgent` row. Rows include hosted and external MCP agents. The wire
+reader checks roster lineage after rejecting malformed rows.

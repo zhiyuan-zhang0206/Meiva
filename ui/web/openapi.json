@@ -541,6 +541,33 @@
         "title": "AgentMessageEnqueued",
         "type": "object"
       },
+      "AgentRoster": {
+        "additionalProperties": false,
+        "description": "The browser roster and any hosts its read could not reach.",
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/LiveRosterAgent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "incomplete_nodes": {
+            "default": [],
+            "items": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Incomplete Nodes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agents"
+        ],
+        "title": "AgentRoster",
+        "type": "object"
+      },
       "AgentStatus": {
         "enum": [
           "running",
@@ -2637,6 +2664,7 @@
       },
       "LiveOperatorAgent": {
         "additionalProperties": false,
+        "description": "Hosted activity including the observations used to build the visible roster.",
         "properties": {
           "agent": {
             "format": "uuid7",
@@ -2667,13 +2695,12 @@
           "label": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/_DisplayText"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Label"
+            ]
           },
           "status": {
             "anyOf": [
@@ -2752,20 +2779,6 @@
             ],
             "title": "Shells"
           },
-          "worker_observations": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/WorkerObservation"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Worker Observations"
-          },
           "active_shells_count": {
             "default": 0,
             "minimum": 0,
@@ -2794,16 +2807,6 @@
               }
             ]
           },
-          "worker": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/LiveSubagent"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "kind": {
             "anyOf": [
               {
@@ -2819,17 +2822,6 @@
             ],
             "title": "Kind"
           },
-          "client_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Client Name"
-          },
           "last_seen_at": {
             "anyOf": [
               {
@@ -2841,6 +2833,63 @@
               }
             ],
             "title": "Last Seen At"
+          },
+          "llm_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spawned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spawned At"
+          },
+          "worker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveSubagent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worker_observations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WorkerObservation"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Observations"
           }
         },
         "required": [
@@ -2886,6 +2935,223 @@
           "created_at"
         ],
         "title": "LivePriorMessage",
+        "type": "object"
+      },
+      "LiveRosterAgent": {
+        "additionalProperties": false,
+        "description": "One visible hosted or external agent in the browser roster.",
+        "properties": {
+          "agent": {
+            "format": "uuid7",
+            "title": "Agent",
+            "type": "string"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/_RosterHarness"
+          },
+          "node": {
+            "$ref": "#/components/schemas/LiveNodeID"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/LiveOperations"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "running",
+                  "idling",
+                  "online"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "chat_view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatViewState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_schedules": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ActiveSchedule"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Schedules"
+          },
+          "host_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveHostModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "subagents": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveSubagent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagents"
+          },
+          "shells": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LiveShell"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shells"
+          },
+          "active_shells_count": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Active Shells Count",
+            "type": "integer"
+          },
+          "active_workers_count": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Workers Count"
+          },
+          "parent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveAgentParent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cluster",
+                  "external"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "llm_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/_DisplayText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spawned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "pattern": "(?:Z|\\+00:00)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spawned At"
+          }
+        },
+        "required": [
+          "agent",
+          "harness",
+          "node",
+          "capabilities",
+          "alias"
+        ],
+        "title": "LiveRosterAgent",
         "type": "object"
       },
       "LiveShell": {
@@ -3067,9 +3333,10 @@
             "type": "string"
           },
           "harness": {
-            "$ref": "#/components/schemas/Harness"
+            "$ref": "#/components/schemas/_RosterHarness"
           },
           "node": {
+            "minLength": 1,
             "title": "Node",
             "type": "string"
           },
@@ -7908,6 +8175,11 @@
         "maxLength": 256,
         "minLength": 1,
         "pattern": "\\S",
+        "type": "string"
+      },
+      "_RosterHarness": {
+        "maxLength": 64,
+        "minLength": 1,
         "type": "string"
       }
     }

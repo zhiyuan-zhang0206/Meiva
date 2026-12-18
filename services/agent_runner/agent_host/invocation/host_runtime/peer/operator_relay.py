@@ -16,6 +16,7 @@ from base.agents.inbox.host_write import (
 from base.agents.incarnation.host_sdk import RESTART_REQUEST_LIMIT
 from base.agents.incarnation.identity import parse_agent_uuid
 from base.api_contracts.agent_roster import RosterAgent
+from base.api_contracts.live_chat import AgentRosterPage
 from base.cluster.authority.peer_contract.authority import AuthorityState
 from base.cluster.authority.peer_contract.trust import (
     ClusterTrust,
@@ -299,17 +300,16 @@ class OperatorRelay:
         except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             return _UNAVAILABLE
         external, external_children = await self._external_roster()
-        payload: dict[str, object] = {
-            "agents": visible_roster(
-                current,
-                (*local_children, *external_children),
-                external_agents=external,
-                focus=focus,
-            )
-        }
-        if incomplete:
-            payload["incomplete_nodes"] = sorted(incomplete)
-        return 200, canonical_json(payload), _JSON_CONTENT
+        agents = visible_roster(
+            current,
+            (*local_children, *external_children),
+            external_agents=external,
+            focus=focus,
+        )
+        roster = AgentRosterPage[dict[str, object]](
+            agents=tuple(agents), incomplete=tuple(sorted(incomplete))
+        )
+        return 200, canonical_json(roster.model_dump(mode="json")), _JSON_CONTENT
 
     async def warm(self) -> None:
         """Read every local placement once, so the first roster after a start is cheap too."""
@@ -409,14 +409,17 @@ class OperatorRelay:
             return (), ()
         try:
             rows = tuple(await asyncio.to_thread(self.external_rows))
-            roots = external_roster_roots(rows)
-            if not roots:
-                return rows, ()
-            async with asyncio.timeout(self.roster_deadline):
-                return rows, await self.local_children(*roots, membership_verified=False)
-        except (NotCurrentHostError, OSError, SQLiteError, ValueError, TimeoutError):
+        except (NotCurrentHostError, OSError, SQLiteError, ValueError):
             _RELAY_LOG.debug("External roster rows unavailable for the live roster")
             return (), ()
+        roots = external_roster_roots(rows)
+        if roots:
+            try:
+                async with asyncio.timeout(self.roster_deadline):
+                    return rows, await self.local_children(*roots, membership_verified=False)
+            except (NotCurrentHostError, OSError, SQLiteError, ValueError):
+                _RELAY_LOG.debug("External roster worker observations unavailable")
+        return rows, ()
 
     async def _activity(self, route: AgentRoute, trust: ClusterTrust) -> LiveOperatorAgent | None:
         try:

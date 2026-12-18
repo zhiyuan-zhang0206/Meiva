@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -12,7 +13,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.live_chat import LiveAgentParent, LiveSubagent
+from base.api_contracts.live_chat import AgentRoster, LiveAgentParent, LiveSubagent
 from base.cluster.authority.peer_contract.membership_store import MembershipLog
 from base.cluster.authority.peer_contract.placement import LinkKind
 from base.cluster.authority.peer_contract.tests.signing import (
@@ -531,6 +532,44 @@ async def test_the_roster_reads_no_hidden_worker_and_the_local_node_is_complete(
     payload = TypeAdapter(_Roster).validate_json(body)
     assert [row["agent"] for row in payload["agents"]] == [parent]
     assert "incomplete_nodes" not in payload
+
+
+@pytest.mark.parametrize("error", [ValueError, TimeoutError])
+async def test_roster_keeps_external_base_rows_if_worker_enrichment_fails(
+    tmp_path: Path, error: type[Exception]
+) -> None:
+    writes, fleet = _roster_fixture(tmp_path.resolve())
+    agent = "0190a000-0000-7000-8000-000000001234"
+    external = {
+        "agent": agent,
+        "harness": "external_mcp",
+        "node": "mini",
+        "alias": "123",
+        "status": "online",
+        "kind": "external",
+        "capabilities": {"submit": True, "stop": False},
+    }
+    reads: list[UUID] = []
+
+    async def children(
+        *roots: UUID, membership_verified: bool = False
+    ) -> tuple[WorkerObservation, ...]:
+        reads.extend(roots)
+        raise error("worker observations unavailable")
+
+    parent, hidden = fleet.mini
+    relay = replace(
+        _hidden_worker_relay(writes, parent, hidden, []),
+        external_rows=lambda: [external],
+        local_children=children,
+    )
+    status, body, _ = await relay.live_roster(b"{}")
+    roster = AgentRoster.model_validate_json(body)
+    assert status == 200
+    assert [str(row.agent) for row in roster.agents] == [str(fleet.mini[0]), agent]
+    assert roster.agents[-1].status == "online"
+    assert reads == [UUID(agent)]
+    assert roster.incomplete == ()
 
 
 @pytest.mark.parametrize("focus", ["77", "0190a000-0000-7000-8000-000000000015"])

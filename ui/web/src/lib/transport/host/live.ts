@@ -40,7 +40,7 @@ interface LiveSession {
 
 type Request = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
 
-/** A timeline row the reader left out; the rest of the page still shows. */
+/** A malformed row the roster or timeline reader left out. */
 function reportSkippedRow(problem: string) {
   console.warn(`[live-chat] skipped ${problem}`);
 }
@@ -151,7 +151,7 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
       const session = authorize();
       const path = focus === null ? LIVE_ROSTER : `${LIVE_ROSTER}?${new URLSearchParams({ focus: String(focus) })}`;
       try {
-        const { agents: rows, incompleteNodes } = readLiveRosterResult(await request(path, signal));
+        const { agents: rows, incompleteNodes } = readLiveRosterResult(await request(path, signal), reportSkippedRow);
         if (incompleteNodes.size > 0) incompleteSessions.add(session);
         else incompleteSessions.delete(session);
         const agents = new Map(rows.map((row) => [row.agent, row]));
