@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import os
 import plistlib
-import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,12 +42,6 @@ SIDECAR_MODULES: Final[dict[str, str]] = {
     "memory-search": "services.derived.memory_search.daemon",
     "pty-sessions": "services.agent_runner.pty_sessions.daemon",
 }
-
-
-def cloudflared_plist_label(node_name: str) -> str:
-    # A sidecar by name and lifecycle (opt-in per host, never restarted by a release diff), but not
-    # a Python module, so it stays out of SIDECAR_MODULES and the release-driven restart set.
-    return f"io.meiva.host.{validate_node_name(node_name)}.sidecar.cloudflared"
 
 
 def sidecar_plist_label(node_name: str, kind: str) -> str:
@@ -452,151 +445,6 @@ def render_sidecar_plist(
         stdout_path=resolved_home / "logs" / f"sidecar-{kind}.out.log",
         stderr_path=resolved_home / "logs" / f"sidecar-{kind}.err.log",
         environment=env_vars,
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class CloudflaredPathRule:
-    """One ordered ingress rule of a hostname: a path that matches `path` goes to local `port`."""
-
-    path: str
-    port: int
-
-
-# meiva:note
-# A path rule is a regular expression cloudflared matches against the request path. It must be
-# anchored (`^`), so a rule never matches in the middle of a path by accident; it must compile; and
-# it may not use the constructs Go's RE2 (cloudflared's engine) rejects: lookaround and
-# backreferences. A quote or a control character would break the YAML scalar, so they fail too.
-_RE2_UNSUPPORTED: Final[re.Pattern[str]] = re.compile(r"\(\?[=!]|\(\?<[=!]|\\[1-9]")
-_UNSAFE_PATH_CHARS: Final[re.Pattern[str]] = re.compile(r"['\x00-\x1f\x7f]")
-
-
-def validate_cloudflared_path_rule(hostname: str, rule: CloudflaredPathRule) -> None:
-    if not rule.path.startswith("^"):
-        raise ValueError(
-            f"cloudflared path rule for {hostname} must be anchored with ^: {rule.path!r}"
-        )
-    if _UNSAFE_PATH_CHARS.search(rule.path) or _RE2_UNSUPPORTED.search(rule.path):
-        raise ValueError(f"Unsafe cloudflared path rule for {hostname}: {rule.path!r}")
-    try:
-        _ = re.compile(rule.path)
-    except re.error as error:
-        raise ValueError(f"Invalid cloudflared path rule for {hostname}: {rule.path!r}") from error
-    if not (1 <= rule.port <= 65535):
-        raise ValueError(f"Invalid cloudflared path rule port for {hostname}: {rule.port}")
-
-
-def render_cloudflared_config(
-    *,
-    tunnel: str,
-    credentials_file: Path,
-    hostnames: Sequence[str],
-    origin_port: int,
-    access_team: str | None = None,
-    access_aud: Sequence[str] = (),
-    protocol: str | None = None,
-    path_rules: Mapping[str, Sequence[CloudflaredPathRule]] | None = None,
-) -> str:
-    """cloudflared `config.yml`: each hostname goes to the single-origin front door.
-
-    A hostname without path rules sends every path to `origin_port`. A hostname with path rules
-    sends only the paths its ordered rules match, each to the rule's port, and answers 404 for the
-    rest; an empty rule list makes the hostname answer 404 for everything. A final catch-all 404
-    ends the ingress.
-
-    With an Access team and audience tags the connector itself refuses any request without a valid
-    Cloudflare Access JWT, so the origin never sees an unauthenticated one even if the edge policy
-    is bypassed.
-    """
-    rules = dict(path_rules or {})
-    _check_cloudflared(tunnel, hostnames, origin_port, access_team, access_aud, protocol, rules)
-    lines = [f"tunnel: {tunnel}", f"credentials-file: {credentials_file}"]
-    if protocol is not None:
-        lines.append(f"protocol: {protocol}")
-    if access_team is not None:
-        lines += [
-            "originRequest:",
-            "  access:",
-            "    required: true",
-            f"    teamName: {access_team}",
-        ]
-        lines += ["    audTag:", *(f"      - {tag}" for tag in access_aud)]
-    lines += _cloudflared_ingress(hostnames, origin_port, rules)
-    return "\n".join(lines) + "\n"
-
-
-def _check_cloudflared(
-    tunnel: str,
-    hostnames: Sequence[str],
-    origin_port: int,
-    access_team: str | None,
-    access_aud: Sequence[str],
-    protocol: str | None,
-    rules: Mapping[str, Sequence[CloudflaredPathRule]],
-) -> None:
-    if not hostnames:
-        raise ValueError("cloudflared needs at least one hostname")
-    if not (1 <= origin_port <= 65535):
-        raise ValueError(f"Invalid origin_port: {origin_port}")
-    if (access_team is None) != (not access_aud):
-        raise ValueError("cloudflared access needs both a team name and audience tags")
-    for value in (tunnel, *hostnames, *([access_team] if access_team else []), *access_aud):
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
-            raise ValueError(f"Unsafe cloudflared value: {value!r}")
-    if protocol is not None and protocol not in {"auto", "http2", "quic"}:
-        raise ValueError(f"Invalid cloudflared protocol: {protocol!r}")
-    if unknown := sorted(set(rules) - set(hostnames)):
-        raise ValueError(f"cloudflared path rules name unknown hostnames: {', '.join(unknown)}")
-    for hostname, host_rules in rules.items():
-        for rule in host_rules:
-            validate_cloudflared_path_rule(hostname, rule)
-
-
-def _cloudflared_ingress(
-    hostnames: Sequence[str],
-    origin_port: int,
-    rules: Mapping[str, Sequence[CloudflaredPathRule]],
-) -> list[str]:
-    lines = ["ingress:"]
-    for hostname in hostnames:
-        if hostname not in rules:
-            lines += [f"  - hostname: {hostname}", f"    service: http://127.0.0.1:{origin_port}"]
-            continue
-        for rule in rules[hostname]:
-            lines += [
-                f"  - hostname: {hostname}",
-                f"    path: '{rule.path}'",
-                f"    service: http://127.0.0.1:{rule.port}",
-            ]
-        lines += [f"  - hostname: {hostname}", "    service: http_status:404"]
-    return [*lines, "  - service: http_status:404"]
-
-
-def render_cloudflared_plist(
-    *,
-    host_home: Path,
-    user_home: Path,
-    cloudflared_bin: Path,
-    config_path: Path,
-    node_name: str,
-    extra_path: str = DEFAULT_EXTRA_PATH,
-) -> bytes:
-    resolved_home = host_home.resolve()
-    return render_unit_plist(
-        label=cloudflared_plist_label(node_name),
-        program_arguments=[
-            str(cloudflared_bin),
-            "tunnel",
-            "--config",
-            str(config_path),
-            "--no-autoupdate",
-            "run",
-        ],
-        working_directory=resolved_home,
-        stdout_path=resolved_home / "logs" / "cloudflared.out.log",
-        stderr_path=resolved_home / "logs" / "cloudflared.err.log",
-        environment={"HOME": str(user_home.resolve()), "PATH": extra_path},
     )
 
 
