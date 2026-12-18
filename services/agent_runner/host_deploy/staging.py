@@ -26,7 +26,6 @@ from .fs_ops import (
     default_disk_free_bytes,
     default_run_subprocess,
     prune_backups,
-    prune_releases,
     read_symlink_target,
     write_deploy_status,
 )
@@ -59,12 +58,7 @@ def ensure_disk_headroom(
                 child.unlink(missing_ok=True)
 
     for keep in (keep_releases, 1):
-        _ = prune_releases(
-            layout.releases_dir,
-            current_link=layout.current_link,
-            previous_link=layout.previous_link,
-            keep=keep,
-        )
+        # A serving unit can still be pinned to an old release before a verified cutover.
         _ = prune_backups(layout.backups_dir, keep=keep)
         if disk_free_bytes(layout.host_home) >= required_bytes:
             return

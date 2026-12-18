@@ -5,11 +5,13 @@ import json
 import os
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from base.native_process.loaded_commit import read_release_record
+from services.agent_runner.agent_host.invocation.host_runtime.config import read_deploy_config
 from services.agent_runner.host_deploy import (
     DEFAULT_HOST_LABEL,
     Clock,
@@ -23,9 +25,17 @@ from services.agent_runner.host_deploy import (
     default_probe_url,
     default_run_subprocess,
     default_spawn_detached,
+    deploy_plist_label,
     host_plist_label,
+    read_symlink_target,
+    run_transient_update,
 )
-from services.agent_runner.host_deploy.contracts import resolve_host_config_path
+from services.agent_runner.host_deploy.contracts import (
+    ActivateSpec,
+    DeployResult,
+    resolve_host_config_path,
+    validate_release_id,
+)
 
 
 @dataclass(slots=True)
@@ -69,6 +79,77 @@ def build_default_deployer(
         browser_port=browser_port,
         label=resolved_label,
         uid=os.geteuid(),
+    )
+
+
+def activate_prepared_release(
+    deployer: NodeDeployer,
+    release_id: str,
+    *,
+    drain_timeout_s: float,
+    health_timeout_s: float,
+    force: bool,
+    detached_command: Sequence[str] | None,
+    port: int | None = None,
+    update: Callable[[ActivateSpec], DeployResult] | None = None,
+) -> DeployResult | None:
+    """Use the fleet cutover for a prepared release, including a manual rollback to one."""
+    record = read_release_record(deployer.releases_dir / validate_release_id(release_id))
+    if record is None:
+        return None
+    host = read_deploy_config(deployer.config_path, home=deployer.home)
+    cfg = host.deploy
+    if cfg is None:
+        raise ValueError("a prepared fleet release requires a host deploy configuration")
+    if detached_command is not None:
+        pid = deployer.spawn_detached(
+            detached_command,
+            deployer.home / "logs" / f"deploy-{release_id}.log",
+        )
+        current, previous = map(
+            read_symlink_target, (deployer.current_link, deployer.previous_link)
+        )
+        return DeployResult(
+            release_id,
+            "scheduled_detached",
+            str(current) if current else None,
+            str(previous) if previous else None,
+            None,
+            f"Spawned detached activation process pid={pid}",
+        )
+    spec = ActivateSpec(
+        release_id=release_id,
+        commit_sha=record.commit,
+        host_home=str(deployer.home),
+        config_path=str(deployer.config_path),
+        user_home=str(deployer.user_home),
+        node_name=host.node,
+        local_token_file=str(host.local_token_file),
+        uid=deployer.uid,
+        port=host.port if port is None else port,
+        browser_port=cfg.browser_port,
+        web_port=cfg.web_port,
+        host_label=cfg.host_label,
+        web_label=cfg.web_label,
+        deploy_label=deploy_plist_label(host.node, release_id),
+        plist_path=None,
+        drain_timeout_s=drain_timeout_s,
+        health_timeout_s=health_timeout_s,
+        web_health_timeout_s=cfg.web_health_timeout_s,
+        keep_releases=cfg.keep_releases,
+        backup_host_db=cfg.backup_host_db,
+        force=force,
+        darwin=sys.platform == "darwin",
+    )
+    if update is not None:
+        return update(spec)
+    return run_transient_update(
+        spec,
+        clock=deployer.clock,
+        monotonic=deployer.monotonic,
+        sleep=deployer.sleep,
+        run_subprocess=deployer.run_subprocess,
+        probe_url=deployer.probe_url,
     )
 
 

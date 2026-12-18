@@ -1,4 +1,4 @@
-"""Transient launchd updater: flips the single release tree and restarts only affected services."""
+"""Transient launchd updater: flips the single release tree and restarts its managed services."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import argparse
 import json
 import logging
 import os
-import plistlib
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -16,8 +15,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
+from base.native_process.os_platform import file_lock
 
 from .config import DEFAULT_EXTRA_PATH
 from .contracts import (
@@ -53,10 +51,10 @@ from .fs_ops import (
 from .git_store import diff_release_paths
 from .launchd import (
     bootout_launchd_agent,
-    graceful_restart_launchd_service,
     is_launchd_service_running,
-    parse_launchctl_arguments,
     reload_launchd_agent,
+    stop_launchd_agent,
+    web_serves_release,
 )
 from .meiva_entry import point_path_entry
 from .node_deploy import (
@@ -67,7 +65,7 @@ from .node_deploy import (
     host_plist_path,
     read_local_token,
 )
-from .plist import affected_services, discover_installed_services
+from .plist import discover_installed_services
 
 _log = logging.getLogger(__name__)
 
@@ -94,6 +92,13 @@ def _parse_ts(value: object) -> float | None:
         except ValueError:
             return None
     return None
+
+
+def _restore_link(link: Path, target: Path | None) -> None:
+    if target is None:
+        link.unlink(missing_ok=True)
+    else:
+        atomic_symlink(link, target)
 
 
 class _Activation:
@@ -134,29 +139,24 @@ class _Activation:
 
     def installed(self) -> dict[str, str]:
         spec = self.spec
-        if not spec.node_name:
-            return {"host": spec.host_label, **({"web": spec.web_label} if spec.web_label else {})}
-        return discover_installed_services(
-            self.agents_dir(), spec.node_name, host_label=spec.host_label, web_label=spec.web_label
+        installed = (
+            discover_installed_services(
+                self.agents_dir(),
+                spec.node_name,
+                host_label=spec.host_label,
+                web_label=spec.web_label,
+            )
+            if spec.node_name
+            else {"host": spec.host_label, **({"web": spec.web_label} if spec.web_label else {})}
         )
+        if "host" not in installed or (spec.web_label is not None and "web" not in installed):
+            raise RuntimeError("configured host or web LaunchAgent plist is missing")
+        return installed
 
     def derived_host_plist(self) -> bytes | None:
         """The host plist prepare derived with this release (`host preflight`), when there is one."""
         path = host_plist_path(self.layout, self.spec.release_id)
         return path.read_bytes() if path.is_file() else None
-
-    def host_plist_stale(self, derived: bytes) -> bool:
-        """Whether the installed host plist, or the job launchd loaded from it, is not `derived`."""
-        installed = self.agents_dir() / f"{self.spec.host_label}.plist"
-        if not installed.is_file() or installed.read_bytes() != derived:
-            return True
-        code, out = self.run(
-            ["launchctl", "print", f"gui/{self.spec.uid}/{self.spec.host_label}"], None
-        )
-        loaded = parse_launchctl_arguments(out) if code == 0 else None
-        doc = object_of(plistlib.loads, derived)
-        wanted = doc.get("ProgramArguments") if is_object_dict(doc) else None
-        return loaded is not None and list(loaded) != wanted
 
     def _replace(self, path: Path, data: bytes, *, mode: int) -> None:
         if path.is_file() and path.read_bytes() == data:
@@ -176,7 +176,8 @@ class _Activation:
         if host_plist is not None and self.host_plist is not None:
             self._replace(self.host_plist, host_plist, mode=0o600)
 
-    def restore_units(self) -> None:
+    def restore_units(self) -> list[str]:
+        failures: list[str] = []
         for path, backup in reversed(self.replaced):
             try:
                 if backup is None:
@@ -184,8 +185,10 @@ class _Activation:
                 else:
                     copy_file_atomic(backup, path)
             except OSError:
+                failures.append(path.name)
                 _log.warning("Could not restore %s", path, exc_info=True)
         self.replaced.clear()
+        return failures
 
     def _wait_for_drain(self) -> None:
         deadline = self.monotonic() + max(0.0, self.spec.drain_timeout_s)
@@ -246,14 +249,10 @@ class _Activation:
             self.sleep(0.25)
         return True
 
-    def await_commit(self, extra: dict[str, object], *, expected_sha: str | None) -> None:
-        """Hold the healthy release until the controller commits the fleet; raise to flip back.
-
-        The controller commits only when every host reports healthy, and sends rollback to every
-        host when any fails. Without either within `commit_timeout_s`, or when health fails here
-        meanwhile, this host flips back on its own: the fleet is all on the new release or none.
-        `expected_sha` is the commit the host must report, None when the host kept running.
-        """
+    def await_commit(
+        self, extra: dict[str, object], *, release: Path, web_label: str | None
+    ) -> None:
+        """Hold the verified release until the controller commits the fleet."""
         spec = self.spec
         if spec.commit_timeout_s is None:
             return
@@ -273,57 +272,70 @@ class _Activation:
         deadline = self.monotonic() + spec.commit_timeout_s
         failures = 0
         with self.recorder.stage("await_commit"):
-            while (decision := read_deploy_decision(self.layout, spec.release_id)) != "commit":
+            while True:
+                decision = read_deploy_decision(self.layout, spec.release_id)
+                if decision == "commit":
+                    return
                 if decision == "rollback":
                     raise RuntimeError("the controller rolled the fleet back")
-                failures = 0 if self.host_healthy(expected_sha) else failures + 1
+                healthy = self.host_healthy(spec.commit_sha) and (
+                    web_label is None or self.web_healthy(web_label, release)
+                )
+                failures = 0 if healthy else failures + 1
                 if failures >= _HEALTH_FAILURES_TO_ROLL_BACK:
-                    raise RuntimeError("host health failed while waiting for the fleet commit")
+                    raise RuntimeError(
+                        "host or web health failed while waiting for the fleet commit"
+                    )
                 if self.monotonic() >= deadline:
                     raise RuntimeError(f"no fleet commit within {spec.commit_timeout_s:g}s")
                 self.sleep(_COMMIT_POLL_S)
 
-    def wait_web_ready(self) -> bool:
+    def web_healthy(self, label: str, release: Path) -> bool:
+        return web_serves_release(
+            f"gui/{self.spec.uid}/{label}",
+            port=self.spec.web_port,
+            release=release,
+            run_subprocess=self.run,
+            probe_url=self.probe_url,
+        )
+
+    def wait_web_ready(self, label: str, release: Path) -> bool:
         deadline = self.monotonic() + self.spec.web_health_timeout_s
-        url = f"http://127.0.0.1:{self.spec.web_port}/login"
-        while not self.probe_url(url, 2.0):
+        while not self.web_healthy(label, release):
             if self.monotonic() >= deadline:
                 return False
             self.sleep(0.25)
         return True
 
     def restart(self, label: str) -> None:
-        if label == self.spec.host_label and self.host_plist is not None:
-            reload_launchd_agent(
-                uid=self.spec.uid,
-                label=label,
-                plist_path=self.host_plist,
-                run_subprocess=self.run,
-                sleep=self.sleep,
-                monotonic=self.monotonic,
-                phase=self.recorder.stage,
-            )
-            return
-        graceful_restart_launchd_service(
-            f"gui/{self.spec.uid}/{label}",
+        reload_launchd_agent(
+            uid=self.spec.uid,
+            label=label,
+            plist_path=self.agents_dir() / f"{label}.plist",
             run_subprocess=self.run,
             sleep=self.sleep,
             monotonic=self.monotonic,
-            graceful_timeout_s=30.0,
             phase=self.recorder.stage,
         )
 
-    def verify(
-        self, restarted: Sequence[str], installed: dict[str, str]
-    ) -> dict[str, float | None]:
-        """Restart `restarted` services and check each; raises on any failure."""
+    def wait_sidecar(self, label: str) -> bool:
+        target = f"gui/{self.spec.uid}/{label}"
+        deadline = self.monotonic() + self.spec.health_timeout_s
+        while not is_launchd_service_running(target, run_subprocess=self.run):
+            if self.monotonic() >= deadline:
+                return False
+            self.sleep(0.25)
+        return True
+
+    def verify(self, installed: dict[str, str], release: Path) -> dict[str, float | None]:
+        """Restart the installed services and check each before commit."""
         metrics: dict[str, float | None] = {
             "host_downtime_external_s": 0.0,
             "host_downtime_internal_s": 0.0,
         }
-        for kind in restarted:
+        for kind, label in installed.items():
             started = self.monotonic()
-            self.restart(installed[kind])
+            self.restart(label)
             if kind == "host":
                 with self.recorder.stage("healthz") as meta:
                     if not self.wait_host_healthy(self.spec.commit_sha):
@@ -337,45 +349,51 @@ class _Activation:
                 )
             elif kind == "web":
                 with self.recorder.stage("web_ready") as meta:
-                    if not self.wait_web_ready():
+                    meta.update({"port": self.spec.web_port, "release": release.name})
+                    if not self.wait_web_ready(label, release):
                         meta["status"] = "failed"
-                        raise RuntimeError("web did not serve /login in time")
-            else:
-                target = f"gui/{self.spec.uid}/{installed[kind]}"
-                if not is_launchd_service_running(target, run_subprocess=self.run):
-                    raise RuntimeError(f"sidecar {kind} is not running after restart")
+                        raise RuntimeError(
+                            f"web did not serve /login from {release.name} with HTTP 200"
+                        )
+            elif not self.wait_sidecar(label):
+                raise RuntimeError(f"sidecar {kind} is not running after restart")
         return metrics
 
     def rollback(
-        self,
-        prior: Path | None,
-        prior_previous: Path | None,
-        restarted: Sequence[str],
-        installed: dict[str, str],
+        self, prior: Path | None, prior_previous: Path | None, installed: dict[str, str]
     ) -> None:
-        self.restore_units()
-        if prior is None:
-            return
-        atomic_symlink(self.layout.current_link, prior)
-        if prior_previous is not None:
-            atomic_symlink(self.layout.previous_link, prior_previous)
-        for kind in restarted:
+        failures = self.restore_units()
+        _restore_link(self.layout.current_link, prior)
+        _restore_link(self.layout.previous_link, prior_previous)
+        for kind, label in installed.items():
             try:
-                self.restart(installed[kind])
+                if prior is None:
+                    stop_launchd_agent(
+                        f"gui/{self.spec.uid}/{label}",
+                        run_subprocess=self.run,
+                        sleep=self.sleep,
+                        monotonic=self.monotonic,
+                        timeout_s=30.0,
+                    )
+                else:
+                    self.restart(label)
             except Exception:
+                failures.append(kind)
                 _log.warning("Rollback restart of %s failed", kind, exc_info=True)
-        if "host" in restarted:
-            _ = self.wait_host_healthy(None)
+        if prior is not None:
+            if "host" in installed and not self.wait_host_healthy(None):
+                failures.append("host health")
+            if (web := installed.get("web")) is not None and not self.wait_web_ready(web, prior):
+                failures.append("web health")
+            failures.extend(
+                kind
+                for kind, label in installed.items()
+                if kind not in {"host", "web"} and not self.wait_sidecar(label)
+            )
+        if failures:
+            raise RuntimeError("could not restore " + ", ".join(failures))
 
-    def plan_restarts(
-        self, installed: dict[str, str], prior: Path | None
-    ) -> tuple[tuple[str, ...], dict[str, object], bytes | None]:
-        """The services to restart, the record of that choice, and the host plist to install.
-
-        The release diff picks the services; a derived host plist that differs from the installed
-        one (or from the job launchd loaded) restarts the host too, and a restarted host is then
-        reloaded from that plist.
-        """
+    def plan_restarts(self, installed: dict[str, str], prior: Path | None) -> dict[str, object]:
         spec = self.spec
         with self.recorder.stage("diff"):
             changed = self.diff_paths(
@@ -384,19 +402,11 @@ class _Activation:
                 release_id=spec.release_id,
                 run=self.run,
             )
-        restarted = affected_services(changed, installed.keys(), force_restart_all=spec.force)
-        host_plist = self.derived_host_plist() if "host" in installed else None
-        if host_plist is not None and "host" not in restarted and self.host_plist_stale(host_plist):
-            restarted = ("host", *restarted)
-        if host_plist is not None and "host" in restarted:
-            self.host_plist = self.agents_dir() / f"{installed['host']}.plist"
-        extra: dict[str, object] = {
-            "restarted_services": list(restarted),
-            "skipped_services": [k for k in installed if k not in restarted],
+        return {
+            "restarted_services": list(installed),
             "changed_paths_count": None if changed is None else len(changed),
             "host_plist_reloaded": self.host_plist is not None,
         }
-        return restarted, extra, host_plist
 
     def stop_admitting_and_back_up(self) -> Path:
         """Quiesce the host (unless forced) and take the activation backups."""
@@ -413,6 +423,12 @@ class _Activation:
                 darwin=spec.darwin,
             )
 
+    def point_cli_entry(self) -> None:
+        try:
+            _ = point_path_entry(Path(self.spec.user_home), self.layout.current_link)
+        except OSError:
+            _log.warning("Could not point the PATH meiva entry at current", exc_info=True)
+
     def run_activation(self) -> tuple[DeployResult, dict[str, object]]:
         spec, layout = self.spec, self.layout
         release_dir = layout.releases_dir / spec.release_id
@@ -421,24 +437,28 @@ class _Activation:
         installed = self.installed()
         prior = read_symlink_target(layout.current_link)
         prior_previous = read_symlink_target(layout.previous_link)
-        restarted, extra, host_plist = self.plan_restarts(installed, prior)
-        backup_dir = self.stop_admitting_and_back_up() if "host" in restarted else None
-        if prior is not None:
-            atomic_symlink(layout.previous_link, prior)
-        atomic_symlink(layout.current_link, release_dir)
+        host_plist = self.derived_host_plist()
+        if host_plist is not None:
+            self.host_plist = self.agents_dir() / f"{spec.host_label}.plist"
+        extra = self.plan_restarts(installed, prior)
+        backup_dir = self.stop_admitting_and_back_up()
         try:
-            _ = point_path_entry(Path(spec.user_home), layout.current_link)
-        except OSError:
-            _log.warning("Could not point the PATH meiva entry at current", exc_info=True)
-        try:
+            if prior is not None and prior != release_dir:
+                atomic_symlink(layout.previous_link, prior)
+            atomic_symlink(layout.current_link, release_dir)
+            self.point_cli_entry()
             self.install_units(release_dir, host_plist)
-            extra.update(self.verify(restarted, installed))
-            self.await_commit(extra, expected_sha=spec.commit_sha if "host" in restarted else None)
+            extra.update(self.verify(installed, release_dir))
+            self.await_commit(extra, release=release_dir, web_label=installed.get("web"))
             status, message = "active", f"Activated release {spec.release_id}"
         except Exception as exc:
             _log.warning("Activation of %s failed: %s", spec.release_id, exc)
-            self.rollback(prior, prior_previous, restarted, installed)
-            status, message = "rolled_back", f"{spec.release_id} rolled back: {exc}"
+            try:
+                self.rollback(prior, prior_previous, installed)
+            except Exception as rollback_exc:
+                status, message = "failed", f"{exc}; rollback failed: {rollback_exc}"
+            else:
+                status, message = "rolled_back", f"{spec.release_id} rolled back: {exc}"
         cur, prev = (
             read_symlink_target(layout.current_link),
             read_symlink_target(layout.previous_link),
@@ -479,68 +499,74 @@ def run_transient_update(
         status_path=status_path,
         echo=echo,
     )
-    cur, prev = read_symlink_target(layout.current_link), read_symlink_target(layout.previous_link)
-    base_extra: dict[str, object] = {"commit_sha": spec.commit_sha}
-    write_deploy_status(
-        status_path,
-        DeployResult(
-            release_id=spec.release_id,
-            status="activating",
-            current_target=str(cur) if cur else None,
-            previous_target=str(prev) if prev else None,
-            backup_dir=None,
-            message=f"Activating release {spec.release_id}",
-        ),
-        now=clock(),
-        extra=base_extra,
-    )
     try:
-        activation = _Activation(
-            spec,
-            clock=clock,
-            monotonic=monotonic,
-            sleep=sleep,
-            run_subprocess=run_subprocess,
-            probe_health=probe_health,
-            probe_url=probe_url,
-            http_post=http_post,
-            recorder=recorder,
-            diff_paths=diff_paths,
-            status_path=status_path,
-        )
-        try:
-            result, extra = activation.run_activation()
-        except Exception as exc:
-            result = DeployResult(
-                release_id=spec.release_id,
-                status="failed",
-                current_target=str(cur) if cur else None,
-                previous_target=str(prev) if prev else None,
-                backup_dir=None,
-                message=str(exc),
+        with file_lock(layout.deploy_runs_dir / "activation.lock"):
+            cur, prev = (
+                read_symlink_target(layout.current_link),
+                read_symlink_target(layout.previous_link),
             )
-            extra = {}
-        ok = result.status == "active"
-        recorder.flush()
-        write_deploy_status(
-            status_path,
-            result,
-            now=clock(),
-            extra={**base_extra, **extra, "ok": ok, "prune_pending": ok},
-        )
-        if ok:
-            run_post_active_prune(
-                spec, activation.layout, recorder=recorder, status_path=status_path, prune=prune
+            base_extra: dict[str, object] = {"commit_sha": spec.commit_sha}
+            write_deploy_status(
+                status_path,
+                DeployResult(
+                    release_id=spec.release_id,
+                    status="activating",
+                    current_target=str(cur) if cur else None,
+                    previous_target=str(prev) if prev else None,
+                    backup_dir=None,
+                    message=f"Activating release {spec.release_id}",
+                ),
+                now=clock(),
+                extra=base_extra,
             )
-        return result
+            activation = _Activation(
+                spec,
+                clock=clock,
+                monotonic=monotonic,
+                sleep=sleep,
+                run_subprocess=run_subprocess,
+                probe_health=probe_health,
+                probe_url=probe_url,
+                http_post=http_post,
+                recorder=recorder,
+                diff_paths=diff_paths,
+                status_path=status_path,
+            )
+            try:
+                result, extra = activation.run_activation()
+            except Exception as exc:
+                result = DeployResult(
+                    release_id=spec.release_id,
+                    status="failed",
+                    current_target=str(cur) if cur else None,
+                    previous_target=str(prev) if prev else None,
+                    backup_dir=None,
+                    message=str(exc),
+                )
+                extra = {}
+            ok = result.status == "active"
+            recorder.flush()
+            write_deploy_status(
+                status_path,
+                result,
+                now=clock(),
+                extra={**base_extra, **extra, "ok": ok, "prune_pending": ok},
+            )
+            if ok:
+                run_post_active_prune(
+                    spec, activation.layout, recorder=recorder, status_path=status_path, prune=prune
+                )
+            return result
     finally:
-        deploy_decision_path(layout, spec.release_id).unlink(missing_ok=True)
-        Path(spec.plist_path).unlink(missing_ok=True)
+        if spec.plist_path is not None:
+            deploy_decision_path(layout, spec.release_id).unlink(missing_ok=True)
         if spec_path is not None:
             spec_path.unlink(missing_ok=True)
-        _ = bootout_launchd_agent(
-            uid=spec.uid, label=spec.deploy_label, run_subprocess=run_subprocess
-        )
+        if spec.plist_path is not None:
+            Path(spec.plist_path).unlink(missing_ok=True)
+            _ = bootout_launchd_agent(
+                uid=spec.uid, label=spec.deploy_label, run_subprocess=run_subprocess
+            )
 
 
 _ACTIVATE_SPEC_ADAPTER = TypeAdapter(ActivateSpec)

@@ -139,7 +139,7 @@ class PruneResult:
 
 @dataclass(frozen=True, slots=True)
 class ActivateSpec:
-    """One unified release activation: single tree, diff-driven service restarts."""
+    """One unified release activation for the installed release services."""
 
     release_id: str
     commit_sha: str
@@ -153,7 +153,7 @@ class ActivateSpec:
     host_label: str
     web_label: str | None
     deploy_label: str
-    plist_path: str
+    plist_path: str | None
     node_name: str = ""
     launch_agents_dir: str | None = None
     local_token_file: str | None = None

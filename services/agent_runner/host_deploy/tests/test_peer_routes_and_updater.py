@@ -238,10 +238,15 @@ def _run_updater_for_v2(
                 if pid
                 else (0, "\tstate = not running\n")
             )
-        if args[:3] == ["launchctl", "kill", "SIGTERM"]:
-            running_pids[args[3]] = None
-        elif args[:2] == ["launchctl", "kickstart"]:
-            running_pids[args[2]] = 9999
+        if args[:2] == ["launchctl", "bootout"]:
+            running_pids[args[2]] = None
+        elif args[:2] == ["launchctl", "bootstrap"]:
+            running_pids[f"gui/501/{Path(args[3]).stem}"] = 9999
+        elif args[0] == "kill":
+            return 1, ""
+        elif args[0] == "/usr/sbin/lsof":
+            web_root = layout.current_link.resolve() / "ui" / "web"
+            return (0, f"n{web_root}\n") if "-d" in args else (0, "n127.0.0.1:8290\n")
         return 0, ""
 
     def updater_sleep(secs: float) -> None:
@@ -507,6 +512,7 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
         deploy_label=deploy_plist_label("mini", "rel-v2"),
         plist_path=str(plist_path),
         health_timeout_s=0.3,
+        web_health_timeout_s=0.3,
         force=True,
         darwin=False,
     )
@@ -518,10 +524,14 @@ def test_transient_updater_rolls_back_on_sha_mismatch_and_reaps_stale_plists(
     ) -> tuple[int, str]:
         calls.append(list(args))
         if args[:2] == ["launchctl", "print"]:
-            return 0, "\tstate = not running\n"
+            return 0, "\tstate = running\n\tpid = 9999\n"
+        if args[0] == "kill":
+            return 1, ""
+        if args[0] == "/usr/sbin/lsof":
+            root = layout.current_link.resolve() / "ui" / "web"
+            return (0, f"n{root}\n") if "-d" in args else (0, "n127.0.0.1:8290\n")
         return 0, ""
 
-    # Health endpoint answers 200, but reports OLD SHA (_COMMIT_V1 != _COMMIT_V2) -> MUST ROLL BACK!
     res = run_transient_update(
         spec,
         clock=lambda: now,

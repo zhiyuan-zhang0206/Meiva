@@ -97,7 +97,7 @@ def test_safe_extract_tar_gz_rejects_escapes(tmp_path: Path) -> None:
         safe_extract_tar_gz(sym_escape, tmp_path / "out3")
 
 
-def test_ensure_disk_headroom_prunes_old_releases_and_fails_closed(tmp_path: Path) -> None:
+def test_ensure_disk_headroom_reclaims_staging_and_preserves_releases(tmp_path: Path) -> None:
     layout = HostLayout(tmp_path / "host")
     for name in ("rel-1", "rel-2", "rel-3", "rel-4"):
         (layout.releases_dir / name / "source").mkdir(parents=True)
@@ -109,16 +109,13 @@ def test_ensure_disk_headroom_prunes_old_releases_and_fails_closed(tmp_path: Pat
     (layout.backups_dir / "rel-3").mkdir(parents=True)
 
     # First call sees 100 MiB (too small), pruning brings it to 3000 MiB.
-    calls = [0]
-
     def fake_disk_free(_path: Path) -> int:
-        calls[0] += 1
-        if (layout.releases_dir / "rel-3").exists():
+        if (layout.deploy_staging_dir / "rel-old").exists():
             return 100 * 1024 * 1024
         return 3000 * 1024 * 1024
 
     ensure_disk_headroom(layout, min_free_mb=1024, keep_releases=1, disk_free_bytes=fake_disk_free)
-    assert not (layout.releases_dir / "rel-3").exists()
+    assert (layout.releases_dir / "rel-3").exists()
     assert (layout.releases_dir / "rel-1").exists()
     assert (layout.releases_dir / "rel-2").exists()
     assert not (layout.deploy_staging_dir / "rel-old").exists()

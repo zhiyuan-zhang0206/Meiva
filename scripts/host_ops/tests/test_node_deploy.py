@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import sqlite3
@@ -10,8 +11,10 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from scripts.host_ops.host_deploy.node_deploy import NodeDeployer
+from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
+from scripts.host_ops.host_deploy.node_deploy import NodeDeployer, activate_prepared_release
 from scripts.host_ops.host_deploy.node_entry import build_entry_env, resolve_entry_target
+from services.agent_runner.host_deploy import ActivateSpec, DeployResult
 
 # A legacy host.json roster: the deployer reads the active Agents from it before the import.
 _NODE_JSON = '{"node":"mini","agents":[{"agent":"0190a000-0000-7000-8000-000000000001"}]}'
@@ -537,3 +540,59 @@ def test_stage_sha_and_prune_preserves_current_and_previous(tmp_path: Path) -> N
     assert (home / "releases" / "rel-1111aaa").exists()
     assert (home / "releases" / "rel-2222bbb").exists()
     assert (home / "releases" / "rel-4444ddd").exists()
+
+
+def test_local_prepared_release_uses_the_fleet_updater_and_web_config(tmp_path: Path) -> None:
+    home = tmp_path / "host"
+    release = home / "releases" / "rel-ready"
+    release.mkdir(parents=True)
+    commit = "a" * 40
+    _ = (release / RELEASE_RECORD).write_text(
+        ReleaseRecord(commit=commit, code_version=1, committed_at="2026-12-18T00:00:00Z").to_json()
+    )
+    config = home / "host.json"
+    doc: dict[str, object] = {
+        "node": "mini",
+        "cluster": "c",
+        "operator_key": "0" * 64,
+        "genesis_digest": "0" * 64,
+        "membership": [{"payload": "{}", "signature": "0" * 128}],
+        "agents": [],
+        "port": 19281,
+    }
+    doc["deploy"] = {
+        "python_bin": "/usr/local/bin/python",
+        "uv_bin": "/usr/local/bin/uv",
+        "node_bin": "/usr/local/bin/node",
+        "pnpm_bin": "/usr/local/bin/pnpm",
+        "host_label": "io.meiva.host.mini",
+        "web_label": "io.meiva.web.mini",
+        "web_port": 8291,
+    }
+    _ = config.write_text(json.dumps(doc))
+    deployer = NodeDeployer(home=home, config_path=config, user_home=tmp_path, port=18281)
+    calls: list[ActivateSpec] = []
+
+    def update(spec: ActivateSpec) -> DeployResult:
+        calls.append(spec)
+        return DeployResult(spec.release_id, "active", str(release), None, None, "active")
+
+    result = activate_prepared_release(
+        deployer,
+        release.name,
+        drain_timeout_s=10.0,
+        health_timeout_s=10.0,
+        force=False,
+        detached_command=None,
+        update=update,
+    )
+    assert result is not None and result.status == "active"
+    (spec,) = calls
+    assert (spec.release_id, spec.commit_sha, spec.node_name) == (release.name, commit, "mini")
+    assert (spec.host_label, spec.web_label, spec.web_port) == (
+        "io.meiva.host.mini",
+        "io.meiva.web.mini",
+        8291,
+    )
+    assert spec.port == 19281
+    assert spec.plist_path is None and spec.commit_timeout_s is None
