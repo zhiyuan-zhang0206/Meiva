@@ -205,8 +205,10 @@ def stage_quota_retry(conn: Connection, agent: UUID, root: HostTurnRecord) -> No
         if turn.status is not HostTurnStatus.FAILED or turn.cancel_requested:
             continue
         fact = sqlite_store.read_inbound_fact(conn, agent, turn.inbox_id)
-        if fact is None or fact.kind not in CHAT_INBOUND_KINDS:
-            raise ValueError("Quota replay requires the accepted chat receipt")
+        if fact is None:
+            raise ValueError("Quota replay requires the accepted inbox receipt")
+        if fact.kind not in CHAT_INBOUND_KINDS:
+            continue
         original = (
             fact.receipt.operation_key.value.removeprefix(QUOTA_RETRY_PREFIX).split(":")[0]
             if fact.kind == QUOTA_RETRY_KIND

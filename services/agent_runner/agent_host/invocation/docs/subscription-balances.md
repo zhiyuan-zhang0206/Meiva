@@ -67,33 +67,31 @@ unavailable.
 
 ## Quota fallback
 
-Fallback uses the same host-local readings and scoped provider faults. All
-Agents whose harness runs against the exhausted local account stop admitting
-input on it. A running turn reaches its terminal boundary first. The Host uses
-the Agent's ordered runtime override to select the next eligible harness and
-records the account and reset in the timeline.
+Fallback uses fresh host-local readings and scoped provider faults. Agents with
+a fallback list hold new input on an exhausted account and consider the next
+eligible harness at the turn boundary. Agents without a list keep their normal
+admission policy.
 
-- **Claude Code** reports a rejected SDK rate-limit observation on the turn
-  and an unsuccessful result, an HTTP 429/rate-limit result, or its declared
-  `You've hit your limit` error.
-- **Codex** reports a terminal app-server error or failed turn with
-  `codexErrorInfo` of `usageLimitExceeded` or `rateLimitExceeded`. The older
-  exact `usage limit reached` failure is also recognized.
+- **Claude Code** requires a same-turn rejected SDK observation for the shared
+  five-hour or all-model weekly window and an unsuccessful result. Generic HTTP
+  429, per-minute throttles, model-specific windows and server errors do not
+  establish account exhaustion.
+- **Codex** uses a failed turn with `codexErrorInfo: usageLimitExceeded`. The
+  older exact `usage limit reached` failure is also recognized.
 - **Antigravity** reports an ACP prompt error beginning with
-  `Individual quota reached.` The Host uses the relative reset when the error
-  reports it in hours, minutes and seconds.
+  `Individual quota reached.`. The Host uses the relative reset when present.
+  A reading establishes account exhaustion only when both model groups have
+  an exhausted window.
 
-Explicit faults and exhausted windows stay effective through their observed
-reset. When the provider supplies no reset, a later fresh available reading
-clears the fault. Fault receipts live beside the balance receipts in the private
-Host home. The Host can attribute one configured account per provider home, or
-use the designated Claude source to identify that home's account. An ambiguous
-provider home stays unbound and the Host reports the fault on the Agent that
-received it.
+Explicit faults stay effective through their observed reset. When the provider
+supplies no reset, a later fresh available reading clears the fault. Fault
+receipts live beside the balance receipts in the private Host home. The Host
+uses one configured account per provider home, or the designated Claude
+source. If the account is ambiguous, the fault stays on the failed turn.
 
-At 90% used, the Host queues one system note per Agent and identified quota
+At 90% used, the Host records one system note per Agent and identified quota
 window. Its durable inbox key includes the provider, account, window and reset.
-The note names the next available fallback and explains how a Host SDK caller
-can leave a catch-up letter and switch at turn end. The Host writes fallback
-settings in the existing runtime override. See
+Agents with an ordered fallback can receive it as chat with the catch-up
+instructions. For Agents without a list, the note appears on the timeline and
+does not start a turn. See
 [Subscription quota fallback](../../../../../base/agents/docs/harness/harness.md#subscription-quota-fallback).

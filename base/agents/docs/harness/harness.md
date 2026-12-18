@@ -130,7 +130,8 @@ The switch keeps the Agent UUID, alias, workspace, inbox and timeline. The Host
 ends and isolates the outgoing provider writer, commits the new runtime, and
 admits later inputs on the new harness. Failed chat inputs from a quota-ended
 turn get fresh delivery keys and are retried in their original order before new
-chat. Successful results and their records stay on the timeline.
+chat when a provider terminal establishes that no model steps or tools ran.
+Successful results and their records stay on the timeline.
 
 Set the current model and ordered fallback with the local Host CLI:
 
@@ -148,7 +149,9 @@ efforts, and harnesses without a usable launch configuration. The API-billed
 `meiva` harness may appear last. It requires a `native_fallback` launch profile
 for that Agent with a prefix thread and its own model API key file.
 
-An Agent with no available fallback pauses while its subscription is exhausted.
+An Agent with an ordered fallback pauses when its subscription is exhausted
+and no configured destination is available. An Agent without a list continues
+normal turn admission.
 Resetting a subscription does not move an Agent back to it. The Host records
 each switch and its reason as a lifecycle note in the Agent's existing timeline.
 While its current account still has quota, an Agent whose Host SDK is enabled

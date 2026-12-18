@@ -18,6 +18,8 @@ from base.lm.harness import (
     RateLimitObserved,
     SessionFailed,
     SessionStarted,
+    ToolResult,
+    ToolUse,
     TurnCompleted,
     TurnFaulted,
     TurnOrigin,
@@ -90,6 +92,7 @@ class ObservedHostTurn:
     defer: bool = False
     batch_steering: bool = False
     rejected_limit: RateLimitObserved | None = None
+    observed_tool: bool = False
 
     async def _offer(self, session: _Session, target: tuple[str, int]) -> None:
         if (steering := self.steering) is None:
@@ -212,6 +215,7 @@ class ObservedHostTurn:
                     self.in_context = False
                     self.inputs.clear()
                     self.rejected_limit = None
+                    self.observed_tool = False
                     self.defer = True
                     continue
                 await self._activity(event, key, expected_session, observe_claude_rate_limit)
@@ -225,6 +229,8 @@ class ObservedHostTurn:
         observe_claude_rate_limit: ClaudeRateLimitObserver | None,
     ) -> None:
         self._observe(event, key, expected_session)
+        if isinstance(event, (ToolUse, ToolResult)) and event.turn_id == self.turn_id:
+            self.observed_tool = True
         if key in self.pending and isinstance(event, InputInContext) and event.key == key:
             if self.steering is not None:
                 self.steering.acknowledge(key)
@@ -252,8 +258,17 @@ class ObservedHostTurn:
     async def _observe_limit(
         self, event: RateLimitObserved, reader: ClaudeRateLimitObserver | None
     ) -> None:
-        if event.status == "rejected" and event.turn_id in (None, self.turn_id):
-            self.rejected_limit = event
+        if (
+            event.turn_id is not None
+            and event.turn_id == self.turn_id
+            and event.rate_limit_type in {"five_hour", "seven_day"}
+        ):
+            if event.status == "rejected":
+                self.rejected_limit = event
+            elif self.rejected_limit is not None and (
+                self.rejected_limit.rate_limit_type == event.rate_limit_type
+            ):
+                self.rejected_limit = None
         if reader is not None:
             await reader(event)
 
@@ -297,7 +312,13 @@ def host_outcome(
         and not terminal.interrupted
         and (quota := _terminal_quota(terminal, observed.rejected_limit))
     ):
-        return _quota_outcome(expected, quota)
+        replayable = not terminal.steps and not observed.observed_tool
+        return _quota_outcome(
+            expected,
+            HarnessQuotaExhaustedError(
+                str(quota), resets_at=quota.resets_at, replayable=replayable
+            ),
+        )
     # Refused before any model step ran: nothing executed, so the turn is safely retryable.
     if (
         terminal.is_error
@@ -326,22 +347,31 @@ def _quota_outcome(expected: str, quota: HarnessQuotaExhaustedError) -> HostHarn
 def _terminal_quota(
     terminal: TurnCompleted, rejected: RateLimitObserved | None
 ) -> HarnessQuotaExhaustedError | None:
-    if terminal.error_code in {"usageLimitExceeded", "rateLimitExceeded"}:
+    if terminal.error_code == "usageLimitExceeded":
         return HarnessQuotaExhaustedError(terminal.stop_reason or terminal.error_code)
     if (
-        rejected is not None
-        or terminal.api_error_status == 429
+        rejected is None
+        or rejected.turn_id != terminal.turn_id
+        or rejected.rate_limit_type not in {"five_hour", "seven_day"}
+        or terminal.api_error_status not in (None, 429)
+    ):
+        return None
+    if not (
+        terminal.api_error_status == 429
         or terminal.error_code in {"rate_limit", "rate_limit_error"}
         or any(error.startswith("You've hit your limit") for error in terminal.errors)
     ):
-        resets_at = None
-        if rejected is not None and rejected.resets_at is not None:
+        return None
+    resets_at = None
+    if rejected.resets_at is not None:
+        try:
             resets_at = datetime.fromtimestamp(rejected.resets_at, UTC)
-        return HarnessQuotaExhaustedError(
-            terminal.errors[0] if terminal.errors else "Claude Code usage limit reached",
-            resets_at=resets_at,
-        )
-    return None
+        except (OverflowError, OSError, ValueError):
+            return None
+    return HarnessQuotaExhaustedError(
+        terminal.errors[0] if terminal.errors else "Claude Code usage limit reached",
+        resets_at=resets_at,
+    )
 
 
 def _agy_stop_reason(terminal: TurnCompleted) -> AgyTerminalReason | None:

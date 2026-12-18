@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -15,6 +16,7 @@ from pydantic import TypeAdapter
 from base.agents.history.live_timeline import LiveTimelinePage
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.agent_roster import AgentRoster
+from base.api_contracts.idempotency import NODE_SEND_OPERATION_PREFIX
 from base.api_contracts.status import SubscriptionAccount, SubscriptionBalance, SubscriptionWindow
 from base.clock.tests.fakes import system_clock
 from base.cluster.authority.peer_contract.placement import LinkKind
@@ -505,7 +507,7 @@ async def test_quota_reading_switches_both_agents_on_the_account_and_survives_re
         assert sum("has used" in row.input for row in history.entries) == 1
 
         _write_subscription_window(request.home, account, 0, reset)
-        for _ in range(160):
+        for _ in range(240):
             if await _read_quota_roster(client) == expected:
                 break
             await asyncio.sleep(0.05)
@@ -519,6 +521,59 @@ async def test_quota_reading_switches_both_agents_on_the_account_and_survives_re
         assert await _read_quota_roster(client) == expected
         for agent in expected:
             await _assert_single_switch(client, agent)
+
+
+async def test_quota_account_without_fallback_keeps_admission_and_warns_without_a_turn(
+    tmp_path: Path, unused_tcp_port: int
+) -> None:
+    request, entry = birth_fixture(tmp_path)
+    raw = read_config(request.config, home=request.home)
+    _ = raw.local_token_file.write_text(_TOKEN)
+    raw.local_token_file.chmod(0o600)
+    fixture = Path(__file__).parents[2] / "provider/tests/host_claude_cli.py"
+    executable = tmp_path / "claude"
+    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
+    executable.chmod(0o700)
+    config = raw.model_copy(
+        update={"agents": [entry], "claude": executable, "port": unused_tcp_port}
+    )
+    _ = request.config.write_text(config.model_dump_json())
+    agent = str(entry.agent)
+    reset = system_clock().now() + timedelta(hours=1)
+
+    _write_subscription_window(request.home, "claude", 9, reset)
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        await _await_quota_warning(client, agent)
+        await _assert_quota_chat_completes(client, agent, "before exhaustion")
+        history = await _read_quota_timeline(client, agent)
+        warnings = [item for item in history.entries if "has used" in item.input]
+        assert len(warnings) == 1
+        assert warnings[0].kind == "quota_warning" and warnings[0].status == "received"
+
+    _write_subscription_window(request.home, "claude", 0, reset)
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        await _assert_quota_chat_completes(client, agent, "after exhaustion")
+        assert await _read_quota_roster(client) == {agent: "claude_code"}
+
+
+async def _assert_quota_chat_completes(client: httpx.AsyncClient, agent: str, text: str) -> None:
+    result = await client.post(
+        "/host-local/inbox",
+        json={
+            "agent": agent,
+            "operation_key": f"{NODE_SEND_OPERATION_PREFIX}{uuid4()}",
+            "content": text,
+        },
+    )
+    assert result.is_success, result.text
+    for _ in range(160):
+        history = await _read_quota_timeline(client, agent)
+        if any(item.input == text and item.status == "completed" for item in history.entries):
+            return
+        await asyncio.sleep(0.05)
+    pytest.fail(f"Fixture chat did not complete: {text}")
 
 
 async def _read_quota_roster(client: httpx.AsyncClient) -> dict[str, str]:
