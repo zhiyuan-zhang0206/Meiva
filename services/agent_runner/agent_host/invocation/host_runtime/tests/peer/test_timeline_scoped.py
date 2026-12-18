@@ -49,7 +49,11 @@ async def test_scoped_browser_timeline_paginates_work_bytes_without_losing_turns
         assert await turns.run_next(AGENT) is not None
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
             assert write_work_step(
-                conn, 0, inbox, TimelineItem(item_id="work", kind="code_output", payload=payload)
+                conn,
+                0,
+                inbox,
+                TimelineItem(item_id="work", kind="code_output", payload=payload),
+                now=fixed_now(),
             )
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         install_prior_chat_schema(conn)
@@ -121,7 +125,7 @@ async def test_scoped_timeline_reconnect_recovers_completed_progress_until_settl
 
     async def publish(step: TimelineItem) -> None:
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
-            assert write_work_step(conn, 0, inbox, step)
+            assert write_work_step(conn, 0, inbox, step, now=fixed_now())
 
     async def execute(_turn: HostTurnInput) -> HostTurnResult:
         work = ProviderWorkSteps(publish, clock=fixed_now)

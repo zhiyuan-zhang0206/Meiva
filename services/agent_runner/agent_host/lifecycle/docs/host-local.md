@@ -128,6 +128,21 @@ other than `quiesced`, and downtime adds each start's gap since its predecessor'
 predecessor's last heartbeat. The table is additive (host.db schema version 16), so an older
 release ignores it and a rollback needs no migration.
 
+### Turn timing
+
+`host_turn_timing` in `agent.db` holds the stage times of each claimed turn by
+the host clock: `started_at` when the host claims the input (or accepts a
+steered input), `first_output_at` and `last_output_at` for the turn's projected
+output, and `ended_at` when the turn settles (`reconciliation_required` leaves
+it NULL). Output is a work item that changed (`write_work_step`, for the
+external harnesses) or the reply's publication (every harness, the Native one
+included, whose output reaches the journal only with its reply). The first
+output write sets `first_output_at` once; every output write moves
+`last_output_at`, in the same transaction. Claim wait is `started_at -
+host_inbox_received.received_at`; a running turn whose `last_output_at` (or
+`started_at`, before any output) is old has made no progress since. A row
+written before the output columns existed keeps NULL there, meaning unknown.
+
 ### Turn recovery
 
 A turn that does not complete normally settles by its cause. Every path first
