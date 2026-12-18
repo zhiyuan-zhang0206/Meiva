@@ -10,8 +10,7 @@ from unittest.mock import AsyncMock
 from langchain_core.messages import HumanMessage
 
 from agent.graph.exec.node import exec_node_impl
-from agent.graph.exec.process import SubprocessExecProcess
-from agent.graph.exec.tests.process_inputs import live_parent_facts
+from agent.graph.exec.process import ExecHostProcess
 from agent.state import AttachEntry, AttachState, BaseAgentState
 from agent.tests.test_state_slot import (
     ai_message_with_code,
@@ -32,7 +31,7 @@ def _rng() -> random.Random:
     return random.Random(0)  # noqa: S311
 
 
-async def test_exec_node_preserves_state_update_on_lifecycle():
+async def test_exec_node_preserves_state_update_on_lifecycle(exec_process: ExecHostProcess):
     """Merge plugin state updates staged before an exec signals a restart."""
 
     class _State(BaseAgentState):
@@ -51,7 +50,7 @@ async def test_exec_node_preserves_state_update_on_lifecycle():
         cast(BaseAgentState, state),
         runtime,
         config,
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
 
     update = command_update(cmd)
@@ -60,7 +59,7 @@ async def test_exec_node_preserves_state_update_on_lifecycle():
     assert not process_context.in_exec_turn()
 
 
-async def test_exec_node_keeps_plugin_notes_after_toolmessage():
+async def test_exec_node_keeps_plugin_notes_after_toolmessage(exec_process: ExecHostProcess):
     state_cls = messages_plugin_state_cls()
 
     code = (
@@ -71,9 +70,7 @@ async def test_exec_node_keeps_plugin_notes_after_toolmessage():
     state = state_cls(messages=[ai_message_with_code(code)], halted=False)
     runtime, config = make_runtime_and_config(AsyncMock())
 
-    cmd = await exec_node_impl(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
-    )
+    cmd = await exec_node_impl(state, runtime, config, process=exec_process)
 
     update = command_update(cmd)
     msgs = update_messages(update)
@@ -84,7 +81,9 @@ async def test_exec_node_keeps_plugin_notes_after_toolmessage():
     assert msgs[1].content == "project note"
 
 
-async def test_exec_node_checkpoints_child_attachment(tmp_path: Path):
+async def test_exec_node_checkpoints_child_attachment(
+    tmp_path: Path, exec_process: ExecHostProcess
+):
     """A normal child registration drains into a media message in the exec update.
 
     User ruling 2026-08-26: the attach message lands right after the exec
@@ -104,9 +103,7 @@ async def test_exec_node_checkpoints_child_attachment(tmp_path: Path):
     state = BaseAgentState(messages=[ai_message_with_code(code)], halted=False)
     runtime, config = make_runtime_and_config(AsyncMock(), {"llm_model": "claude-sonnet-5"})
 
-    cmd = await exec_node_impl(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
-    )
+    cmd = await exec_node_impl(state, runtime, config, process=exec_process)
 
     update = command_update(cmd)
     # Pending is drained (cleared) in the same update — nothing parked.
@@ -132,7 +129,9 @@ async def test_exec_node_checkpoints_child_attachment(tmp_path: Path):
 # The compact path (SystemHalt) writes nothing back — claim REMOVE_ALLs
 #     the whole history — so plugin notes must not
 #     leak into the update.
-async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
+async def test_exec_node_compact_path_drops_notes_and_findings(
+    tmp_path: Path, exec_process: ExecHostProcess
+):
 
     state_cls = messages_plugin_state_cls()
     # The real exec child rejects attach for a text-only model (user ruling
@@ -156,9 +155,7 @@ async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
     )
     runtime, config = make_runtime_and_config(AsyncMock(), {"llm_model": "claude-sonnet-5"})
 
-    cmd = await exec_node_impl(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
-    )
+    cmd = await exec_node_impl(state, runtime, config, process=exec_process)
 
     update = command_update(cmd)
     assert update.get("messages") == [], (

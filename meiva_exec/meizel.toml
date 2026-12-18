@@ -1,0 +1,19 @@
+exports = ["client.py", "protocol.py", "supervisor.py"]
+
+[uses]
+"__main__.py" = ["service.py", "unit.py", "wire.py"]
+"client.py" = ["protocol.py", "wire.py"]
+"decisions.py" = ["protocol.py"]
+"service.py" = ["protocol.py", "unit.py", "wire.py"]
+"supervisor.py" = ["client.py", "decisions.py", "protocol.py", "wire.py"]
+"tests" = ["decisions.py", "protocol.py", "supervisor.py", "unit.py"]
+"unit.py" = ["decisions.py", "protocol.py"]
+"wire.py" = ["protocol.py"]
+
+[purity]
+"__init__.py" = "strict"
+"decisions.py" = "strict"
+"protocol.py" = "strict"
+
+[roots]
+"__main__.py" = { kinds = ["argv", "clock", "pid"], why = "The Execution Host's process entry: reads its own argv (the inherited control descriptor) and the interpreter it runs as, which every unit it spawns runs as and whose checkout the editable-install guard inspects" }

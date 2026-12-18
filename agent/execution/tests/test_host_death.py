@@ -47,6 +47,9 @@ async def test_closing_the_hosts_control_pipe_kills_the_group(tmp_path: Path) ->
         stdin=subprocess.PIPE,
     )
     try:
+        assert proc.stdin is not None
+        _ = proc.stdin.write(b"\x01")
+        proc.stdin.flush()
         member, stdin_seen = await _read_output(out)
         assert stdin_seen == "''", "user code must see an empty stdin, not the control pipe"
         assert proc.stdin is not None
@@ -54,6 +57,23 @@ async def test_closing_the_hosts_control_pipe_kills_the_group(tmp_path: Path) ->
 
         assert await asyncio.to_thread(proc.wait, 15) == -signal.SIGKILL
         await _assert_gone(member)
+    finally:
+        domain.kill_and_reap()
+
+
+async def test_a_child_whose_host_leaves_before_the_release_runs_nothing(tmp_path: Path) -> None:
+    out = tmp_path / "child.out"
+    proc, domain = ExecProcessDomain.launch_posix(
+        [sys.executable, "-I", str(_CHILD), "leader", str(out)],
+        process_control=SYSTEM_PROCESS_CONTROL,
+        stdin=subprocess.PIPE,
+    )
+    try:
+        assert proc.stdin is not None
+        proc.stdin.close()
+
+        assert await asyncio.to_thread(proc.wait, 15) == -signal.SIGKILL
+        assert not out.exists()
     finally:
         domain.kill_and_reap()
 

@@ -11,6 +11,7 @@ Index of Meiva's package and domain documentation. Each package documents its de
 | [CLI](../cli/docs/cli.md) | CLI — cluster lifecycle: start / stop / restart / update / converge, multi-machine deployment orchestration |
 | [User interfaces](../ui/README.md) | User interfaces — shared Next.js web console (`ui/web`) and cross-platform Tauri native host shell (`ui/app` for macOS and Android) |
 | [Built-ins](../meiva_builtins/docs/meiva_builtins.md) | Built-ins — built-in features, skills and MCP integrations |
+| [Execution Host](../meiva_exec/README.md) | Execution Host — the per-machine sidecar that spawns and supervises every `execute_code` child |
 | [Base Library](../base/docs/base.md) | Base library — lm provider abstraction, agents-contract wire protocol, migrations, logging, configuration |
 | [Background services](../services/docs/services.md) | Background services — long-running subsystems such as browser MCP wrapper |
 | [External MCP Gateway](../services/agent_runner/external_mcp/README.md) | Remote Streamable HTTP MCP gateway, OAuth 2.0 + PKCE, channel-alignment rules, and external agent tools |

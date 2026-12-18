@@ -23,8 +23,7 @@ from langgraph.types import Command
 
 from agent.graph import exec_node, llm_node
 from agent.graph.exec.output import overflow_dir
-from agent.graph.exec.process import SubprocessExecProcess
-from agent.graph.exec.tests.process_inputs import live_parent_facts
+from agent.graph.exec.process import ExecHostProcess
 from agent.graph.llm.tests.llm_support import ScriptedModel
 from agent.graph.tests.node_output import messages_of
 from agent.state import AgentState
@@ -233,7 +232,7 @@ async def test_llm_node_preserves_usage_metadata(
 
 
 async def test_exec_node_output_uses_wrap_code_output_envelope(
-    hosted_resources: HostedTurnResources,
+    hosted_resources: HostedTurnResources, exec_process: ExecHostProcess
 ) -> None:
     """exec_node after normal completion, appended HumanMessage uses wrap_code_output
     envelope('Code execution output:' prefix), no longer old '[exec output]\\n...'
@@ -249,7 +248,7 @@ async def test_exec_node_output_uses_wrap_code_output_envelope(
         state,
         _make_runtime(hosted_resources=hosted_resources),
         config,
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
 
     assert isinstance(result, Command)
@@ -271,8 +270,7 @@ async def test_exec_node_output_uses_wrap_code_output_envelope(
 
 
 async def test_exec_node_protects_archives_referenced_by_its_current_state(
-    unit_home: Path,
-    hosted_resources: HostedTurnResources,
+    unit_home: Path, hosted_resources: HostedTurnResources, exec_process: ExecHostProcess
 ) -> None:
     """A real child exec cannot evict the previous output still in native context."""
     # Bodies exceed the 300-line soft-crop trigger; the new body stays under
@@ -293,7 +291,7 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
         ),
         runtime,
         config,
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
     prior_output = messages_of(first)[0]
     directory = overflow_dir(7, home=resolve_meiva_home())
@@ -305,9 +303,7 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
         ],
         halted=False,
     )
-    result = await exec_node(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
-    )
+    result = await exec_node(state, runtime, config, process=exec_process)
 
     assert new_body in messages_of(result)[0].content
     assert archive.read_text() == old_body

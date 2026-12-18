@@ -1,3 +1,5 @@
+exports = ["host_fixture.py"]
+
 [uses]
 "test_birth.py" = ["birth_fixture.py", "registry_fixture.py"]
 "registry_fixture.py" = ["birth_fixture.py"]

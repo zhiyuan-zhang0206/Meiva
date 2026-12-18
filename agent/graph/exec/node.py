@@ -8,30 +8,29 @@
 # after_exec, then claim, which decides whether to wait or continue the turn.
 #
 # Core mechanisms:
-#   - Subprocess backend (`agent/graph/exec/_subprocess.py`): the parent spawns
-#     one `python -I -X utf8 -m agent.execution.child` per exec, polls every 50ms, streams
-#     output through the chunk pipeline. Cancel/timeout sends a signal then
-#     closes the process group after a grace period. Natural root exit also closes
-#     the domain, so an `os._exit`
-#     cannot strand an ordinary descendant holding stdout. Cancellation returns
-#     only after the direct child is reaped and the pipe reader gets its bounded
-#     join. The child rebuilds the state snapshot from the request envelope; the
-#     state-update delta (plugin fields) rides the result
-#     envelope back and is validated here.
+#   - Execution Host backend (`agent/graph/exec/_exec_host.py`): the submitter writes the
+#     request envelope and submits one unit to the Execution Host (`meiva_exec`), the host's
+#     child process that spawns `python -I -B -X utf8 -m agent.execution.child`, polls it every
+#     50ms and streams its output back. Cancel/timeout sends a signal then kills the process
+#     group after a grace period; every exit kills the group while the leader is unreaped, so an
+#     `os._exit` cannot strand an ordinary descendant holding stdout. The child rebuilds the
+#     state snapshot from the request envelope; the state-update delta (plugin fields) rides the
+#     result envelope back and is validated here.
 #   - Halt signal uses exception type rather than exit code: agent code raising
 #     `LifecycleExit` (AgentRestart / SystemHalt) → captured
 #     in result_holder["lifecycle"] → exec_node decides halted + writes marker
 #     based on isinstance.
 #   - The child writes stdout/stderr line-buffered onto the pipe (both
 #     streams merge chronologically — same as what running Python in a
-#     terminal shows); the parent drains the pipe into a `StreamingTextIO`
-#     and pushes each new accumulated chunk to the stream every 50ms poll
+#     terminal shows); the Execution Host drains the pipe every 50ms poll and
+#     the submitter accumulates its `output` frames into a `StreamingTextIO`,
+#     pushing each new accumulated chunk to the stream
 #     (frontend streaming). Accumulation is bounded by
 #     `exec_output_accumulation_max_chars`: past it the middle is dropped as
 #     it streams and a `StreamCap` rides the result to the envelope, so a
 #     runaway print loop is truncated rather than left to OOM the parent —
 #     the run itself is not killed.
-#   - `run_in_subprocess` returns the `ExecResult` sum type
+#   - `run_on_exec_host` returns the `ExecResult` sum type
 #     (`ExecDone | ExecCancelled | ExecTimedOut | ExecLifecycle |
 #     ExecCrashed`) plus the raw child envelope; exec_node dispatches via
 #     `match`, illegal state combinations are unrepresentable. Ordinary

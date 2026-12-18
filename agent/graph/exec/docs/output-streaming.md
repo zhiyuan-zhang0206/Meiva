@@ -19,6 +19,6 @@ envelope and previews are [Exec Output — Soft Previews and Hard Limits](output
 ## Entry Points
 
 - `agent/graph/exec/_stream.py` — `StreamingTextIO` (bounded output accumulator)
-- `agent/graph/exec/_poll.py` — the poll-beat decision to stop on cancel or deadline
+- `meiva_exec/unit.py` — the Execution Host's output pump, which sends each beat's output as an `output` frame
 
 Parent: [Tool Execution](exec.md).

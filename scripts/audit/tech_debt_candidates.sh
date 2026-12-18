@@ -97,6 +97,7 @@ SCAN_ROOTS=(
   agent/
   meiva/
   meiva_builtins/
+  meiva_exec/
   base/
   cli/
   ops/

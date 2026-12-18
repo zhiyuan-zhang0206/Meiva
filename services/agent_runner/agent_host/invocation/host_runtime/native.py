@@ -13,8 +13,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
 
 from agent.checkpoint import AgentGraph
-from agent.execution.parent_facts import HostExecAttachment, ParentFacts
+from agent.execution.parent_facts import ParentFacts
 from agent.graph import build_graph
+from agent.graph.exec.process import ExecHostProcess
 from agent.graph.node_log import flush_node_exit_aggregate
 from agent.runtime.native.graph_hooks import CompleteAbort
 from agent.runtime.native.session import TurnCheckpoints
@@ -43,8 +44,8 @@ from base.native_process.runtime_incarnation import (
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S, INTERRUPT_POLL_S
 from base.native_process.turn_identity import HostedServiceResources
 from base.packages.composer_commands import CommandCatalog
-from base.toolchain.editable_install import current_interpreter_source_root
 from meiva import skills as meiva_skills
+from meiva_exec.supervisor import ExecHostSupervisor
 from services.agent_runner.agent_host.invocation.host_native import HostNativeTurn
 from services.agent_runner.agent_host.invocation.host_turn import HostTurnExecutor
 from services.agent_runner.agent_host.invocation.host_turn_types import (
@@ -122,6 +123,7 @@ class NativeGraph:
         *,
         home: Path,
         clock: Clock,
+        exec_host: ExecHostSupervisor,
         sdk: HostSDKServer | None = None,
     ) -> HostTurnResult:
         agent = request.inbound.receipt.agent
@@ -180,21 +182,23 @@ class NativeGraph:
             rng=self.rng,
             llm=llm,
         )
-        parent = self.parent
-        if sdk is not None:
-            parent = replace(
-                parent,
-                host_sdk=HostExecAttachment(
-                    sdk.path,
-                    partial(
-                        sdk.register_native_child,
-                        request,
-                        self.prompt.workspace,
-                        disabled=self.slices.prompt.sdk_disable,
-                    ),
-                ),
-            )
-        graph = build_graph(saver, EMPTY, parent=parent, rng=self.rng)
+        # meiva:note
+        # Each exec child is a unit of the Execution Host on this agent's own E8 connection; the
+        # host registers the child's pid for the SDK before the child's code runs.
+        runner = await exec_host.attach(
+            str(agent),
+            None
+            if sdk is None
+            else partial(
+                sdk.register_native_child,
+                agent,
+                self.prompt.workspace,
+                disabled=self.slices.prompt.sdk_disable,
+            ),
+        )
+        parent = self.parent if sdk is None else replace(self.parent, host_sdk_socket=sdk.path)
+        process = ExecHostProcess(parent, self.rng, runner)
+        graph = build_graph(saver, EMPTY, process=process, rng=self.rng)
         hooks = _GraphHooks()
         session = TurnCheckpoints(saver, graph, hooks).session(
             self.thread_id,
@@ -329,7 +333,6 @@ def native_graphs(
     config: NodeConfig,
     *,
     home: Path,
-    executable: str,
     environ: Mapping[str, str],
     rng: random.Random,
     runner_provider_environment: Mapping[str, str],
@@ -345,7 +348,6 @@ def native_graphs(
     _ = load_meiva_env(environment, home=Path(environment.get("MEIVA_HOME") or home))
     read_default = environment_field_reader(environment)
     catalog = build_model_catalog(home=home)
-    source_root = current_interpreter_source_root(executable)
     graphs: dict[UUID, NativeGraph] = {}
     models: dict[tuple[str, str | None, Path | None], BaseChatModel | NativeModelUnavailable] = {}
     profiles: dict[tuple[str, str | None], AgentSlices] = {}
@@ -372,7 +374,7 @@ def native_graphs(
         graphs[entry.agent] = NativeGraph(
             native.thread_id,
             NativeHostPrompt(workspace, entry.birth_label(), _no_open_questions),
-            ParentFacts(environment, workspace, executable, source_root, (), config.node),
+            ParentFacts(environment, workspace, config.node),
             slices,
             catalog,
             models[model_profile],

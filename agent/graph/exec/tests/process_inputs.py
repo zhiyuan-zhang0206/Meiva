@@ -1,6 +1,5 @@
 import asyncio
 import os
-import sys
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -18,7 +17,6 @@ from base.host.env.agent_slices import AgentSlices
 from base.lm.providers.registry import build_model_catalog
 from base.native_process.turn_identity import HostedTurnResources
 from base.paths import meiva_home, resolve_meiva_home
-from base.toolchain import editable_install
 
 
 @dataclass(frozen=True)
@@ -74,39 +72,20 @@ class ReportingExecProcess(ScriptedExecProcess):
 
 
 # meiva:note
-# This process as a spawning parent, read the way the agent host reads itself at boot
-# (`services.agent_runner.agent_host.daemon.read_parent_facts`): the live environment, the working
-# directory, the interpreter, the checkout that interpreter belongs to and the extra checkout its
-# editable install may name.
+# This process as a submitting parent, read the way the agent host reads itself at boot: the live
+# environment, the working directory and a node name. The interpreter and its checkout are the
+# Execution Host's own.
 def live_parent_facts() -> ParentFacts:
-    return ParentFacts(
-        environ=dict(os.environ),
-        cwd=Path.cwd().resolve(),
-        executable=sys.executable,
-        source_root=editable_install.current_interpreter_source_root(sys.executable),
-        editable_roots=(Path.home() / "Meiva",),
-        node="test-node",
-    )
+    return ParentFacts(environ=dict(os.environ), cwd=Path.cwd().resolve(), node="test-node")
 
 
-# meiva:note
-# This process as a spawning parent, minus the editable-install guard: whether the machine's
-# checkout records are healthy is the guard's own tests' subject, not a real child's.
 def real_parent(
-    *,
-    environ: Mapping[str, str] | None = None,
-    cwd: Path | None = None,
-    executable: str | None = None,
-    source_root: Path | None = None,
-    editable_roots: tuple[Path, ...] | None = None,
+    *, environ: Mapping[str, str] | None = None, cwd: Path | None = None
 ) -> ParentFacts:
     facts = live_parent_facts()
     return ParentFacts(
         environ=facts.environ if environ is None else environ,
         cwd=facts.cwd if cwd is None else cwd,
-        executable=facts.executable if executable is None else executable,
-        source_root=source_root,
-        editable_roots=facts.editable_roots if editable_roots is None else editable_roots,
         node=facts.node,
     )
 

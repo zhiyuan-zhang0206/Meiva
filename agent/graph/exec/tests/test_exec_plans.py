@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,6 @@ from agent.graph.exec._dispatch import (
     crashed_no_output_body,
     plan_dispatch,
 )
-from agent.graph.exec._poll import Stop, poll_stop
 from agent.graph.exec._result import (
     ExecCancelled,
     ExecChildError,
@@ -21,6 +21,7 @@ from agent.graph.exec._result import (
 )
 from base.agents.messages.inbound import InterruptReason
 from base.agents.messages.kwargs import ExecStatus
+from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 
 
 def test_a_finished_run_continues_the_turn() -> None:
@@ -146,71 +147,27 @@ def test_the_empty_crash_body_forms() -> None:
     assert "unknown" in crashed_no_output_body(plan.crash, code_reached=None)
 
 
-def _beat(
-    *, now: float = 0.0, deadline: float = 100.0, cancel_requested: bool = False
-) -> Stop | None:
-    return poll_stop(now=now, deadline=deadline, cancel_requested=cancel_requested)
-
-
-def test_a_quiet_beat_inside_the_deadline_only_waits() -> None:
-    assert _beat(now=0.1) is None
-
-
-def test_the_deadline_stops_the_run_only_once_passed() -> None:
-    assert _beat(now=100.0, deadline=100.0) is None
-    assert _beat(now=100.01, deadline=100.0) is Stop.DEADLINE
-
-
-def test_a_cancel_stops_the_run() -> None:
-    assert _beat(cancel_requested=True) is Stop.CANCEL
-
-
-def test_cancel_outranks_the_deadline_on_the_same_beat() -> None:
-    assert _beat(now=200.0, deadline=100.0, cancel_requested=True) is Stop.CANCEL
-
-
-def _parent(
-    *, cwd: Path, source_root: Path | None, environ: dict[str, str] | None = None
-) -> ParentFacts:
+def _parent(*, cwd: Path) -> ParentFacts:
     return ParentFacts(
-        environ={"VIRTUAL_ENV": "/source/.venv", "PATH": "/bin"} if environ is None else environ,
-        cwd=cwd,
-        executable="/source/.venv/bin/python",
-        source_root=source_root,
-        editable_roots=(),
-        node="test-node",
+        environ={"VIRTUAL_ENV": "/source/.venv", "PATH": "/bin"}, cwd=cwd, node="test-node"
     )
 
 
-def _plan(parent: ParentFacts, tmp_path: Path):
-    return plan_child_launch(parent, None, tmp_path / "request", tmp_path / "result")
+def test_the_child_starts_in_the_parents_directory(tmp_path: Path) -> None:
+    parent = _parent(cwd=tmp_path)
 
-
-def test_the_child_is_a_fresh_isolated_interpreter_in_the_parents_directory(
-    tmp_path: Path,
-) -> None:
-    launch = _plan(_parent(cwd=tmp_path, source_root=None), tmp_path)
-
-    assert launch.argv == (
-        "/source/.venv/bin/python",
-        "-I",
-        "-B",
-        "-X",
-        "utf8",
-        "-m",
-        "agent.execution.child",
+    launch = plan_child_launch(
+        parent, parent.environ, None, tmp_path / "request", tmp_path / "result"
     )
+
     assert launch.cwd == tmp_path
 
 
 def test_the_child_environment_names_the_envelopes_and_the_agent(tmp_path: Path) -> None:
-    parent = _parent(cwd=tmp_path, source_root=None)
+    parent = _parent(cwd=tmp_path)
 
     launch = plan_child_launch(
-        parent,
-        424242,
-        tmp_path / "request",
-        tmp_path / "result",
+        parent, parent.environ, 424242, tmp_path / "request", tmp_path / "result"
     )
 
     assert launch.env["MEIVA_AGENT_ID"] == "424242"
@@ -219,3 +176,16 @@ def test_the_child_environment_names_the_envelopes_and_the_agent(tmp_path: Path)
     assert launch.env["MEIVA_EXEC_RESULT_FILE"] == str(tmp_path / "result")
     assert launch.env["PATH"] == "/bin"
     assert parent.environ == {"VIRTUAL_ENV": "/source/.venv", "PATH": "/bin"}
+
+
+def test_the_child_reaches_the_host_sdk_only_through_its_parent(tmp_path: Path) -> None:
+    parent = replace(_parent(cwd=tmp_path), host_sdk_socket=tmp_path / "host-sdk.sock")
+    leaked = {**parent.environ, "MEIVA_HOST_SDK_SOCKET": "/elsewhere.sock"}
+
+    with_sdk = plan_child_launch(parent, leaked, 1, tmp_path / "q", tmp_path / "r")
+    without = plan_child_launch(
+        replace(parent, host_sdk_socket=None), leaked, 1, tmp_path / "q", tmp_path / "r"
+    )
+
+    assert with_sdk.env[HOST_SDK_SOCKET_ENV] == str(tmp_path / "host-sdk.sock")
+    assert HOST_SDK_SOCKET_ENV not in without.env

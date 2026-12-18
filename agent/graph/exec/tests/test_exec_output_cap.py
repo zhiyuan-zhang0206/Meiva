@@ -10,7 +10,7 @@ length survives into the banner and the instrumentation log line, and the
 overflow archive stops claiming to hold the full output once the middle is gone.
 
 The other half of the contract — that the run is truncated, never killed — is
-pinned end-to-end through `run_in_subprocess` (the budget lives in the
+pinned end-to-end through `run_on_exec_host` (the budget lives in the
 parent's accumulator; the child ships raw chunks).
 """
 
@@ -232,24 +232,26 @@ async def test_runaway_print_loop_is_truncated_and_the_run_completes(tmp_path: P
     normal `ExecDone` with bounded output and an explicit marker, so the model
     stays in the loop and can self-correct. The exec result taxonomy is
     unchanged — no new failure kind."""
-    from agent.graph.exec._subprocess import run_in_subprocess
+    from agent.graph.exec._exec_host import RunIds, run_on_exec_host
     from agent.graph.exec.node import ExecDone
+    from agent.graph.exec.tests.exec_host import live_exec_host
 
     budget = 5000
-    # The parent receives this budget explicitly; the child ships raw chunks.
+    # The submitter receives this budget explicitly; the Execution Host forwards raw chunks.
 
-    result, _payload = await run_in_subprocess(
-        code="for i in range(20000): print('spam', i)\nprint('DONE_MARKER')",
-        context=exec_context(1),
-        cancel_event=asyncio.Event(),
-        timeout=60.0,
-        accumulation_max_chars=budget,
-        parent=real_parent(),
-        exec_dir=tmp_path / "exec",
-        request_id=UUID(int=1),
-        result_id=UUID(int=2),
-        settings=EXEC_TEST_SETTINGS,
-    )
+    async with live_exec_host() as host:
+        result, _payload = await run_on_exec_host(
+            code="for i in range(20000): print('spam', i)\nprint('DONE_MARKER')",
+            context=exec_context(1),
+            cancel_event=asyncio.Event(),
+            timeout=60.0,
+            accumulation_max_chars=budget,
+            parent=real_parent(),
+            runner=host.link,
+            exec_dir=tmp_path / "exec",
+            ids=RunIds(UUID(int=3), UUID(int=1), UUID(int=2)),
+            settings=EXEC_TEST_SETTINGS,
+        )
 
     assert isinstance(result, ExecDone), f"the run must not be killed, got {type(result).__name__}"
     assert result.stream_cap is not None, "the cap must have engaged"

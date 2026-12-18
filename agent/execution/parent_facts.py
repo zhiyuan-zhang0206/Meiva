@@ -1,5 +1,9 @@
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
+# meiva:note
+# What a submitter launches every exec child with: its environment, the working directory, the
+# node name, the browser identity authority and the host SDK socket a child may call. The
+# interpreter and its checkout are the Execution Host's own (`meiva_exec`).
+
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,18 +11,9 @@ from base.agents.context.browser_identity import BrowserAuthority
 
 
 @dataclass(frozen=True)
-class HostExecAttachment:
-    socket: Path
-    register: Callable[[int], AbstractContextManager[None]]
-
-
-@dataclass(frozen=True)
 class ParentFacts:
     environ: Mapping[str, str]
     cwd: Path
-    executable: str
-    source_root: Path | None
-    editable_roots: tuple[Path, ...]
     node: str
     browser_authority: BrowserAuthority | None = None
-    host_sdk: HostExecAttachment | None = None
+    host_sdk_socket: Path | None = None

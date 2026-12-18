@@ -18,11 +18,10 @@ from pydantic import BaseModel, Field
 
 from agent.execution.protocol import ResultPayload
 from agent.graph.exec.node import ExecDone, ExecGoto, exec_node_impl
-from agent.graph.exec.process import ExecProcess, SubprocessExecProcess
+from agent.graph.exec.process import ExecHostProcess, ExecProcess
 from agent.graph.exec.tests.process_inputs import (
     ReportingExecProcess,
     ScriptedExecProcess,
-    live_parent_facts,
 )
 from agent.graph.tool_calls import normalize_tool_calls
 from agent.state import AgentState, build_agent_state
@@ -239,12 +238,12 @@ def _node_runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
     )
 
 
-async def test_real_children_do_not_share_globals() -> None:
+async def test_real_children_do_not_share_globals(exec_process: ExecHostProcess) -> None:
     result = await _run_calls(
         _state('shared_name = 42; print("first")', 'print("shared_name" in globals())'),
         _runtime(),
         {"configurable": {"thread_id": "7"}},
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
     first, second = result.results()
     assert first.tool_call_id == "call-0"
@@ -253,12 +252,12 @@ async def test_real_children_do_not_share_globals() -> None:
     assert "False" in second.text
 
 
-async def test_exception_does_not_skip_later_call() -> None:
+async def test_exception_does_not_skip_later_call(exec_process: ExecHostProcess) -> None:
     result = await _run_calls(
         _state('raise ValueError("first failed")', 'print("second ran")'),
         _runtime(),
         {"configurable": {"thread_id": "7"}},
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
     first, second = result.results()
     assert "ValueError: first failed" in first.text
@@ -371,7 +370,7 @@ async def test_lifecycle_pairs_skipped_calls_and_timeout_continues(outcome: str)
 # The turn-end declaration is agent input, so it is validated where it enters the state and
 # never reaches a `turn_end` record outside the closed set.
 # meiva:link agent/graph/llm/docs/turn-records.md
-async def test_a_turn_end_declaration_reaches_the_state() -> None:
+async def test_a_turn_end_declaration_reaches_the_state(exec_process: ExecHostProcess) -> None:
     result = await _run_calls(
         _state(
             "import meiva\n"
@@ -380,7 +379,7 @@ async def test_a_turn_end_declaration_reaches_the_state() -> None:
         ),
         _runtime(),
         _config(),
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
 
     assert result.values["ended_with"] == "deferred:time"
@@ -392,13 +391,13 @@ async def test_a_turn_end_declaration_reaches_the_state() -> None:
 # for this field (`base/agents/observation/ended_with.py`): the record says `invalid` (made
 # and refused, not absent) and the text the agent wrote rides the rejection event.
 async def test_a_turn_end_declaration_outside_the_set_is_recorded_invalid(
-    loguru_records: LogRecords,
+    loguru_records: LogRecords, exec_process: ExecHostProcess
 ) -> None:
     result = await _run_calls(
         _state("import meiva\nmeiva.state_update['ended_with'] = 'finished for today'\n"),
         _runtime(),
         _config(),
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
 
     assert result.values["ended_with"] == "invalid"
@@ -411,13 +410,13 @@ async def test_a_turn_end_declaration_outside_the_set_is_recorded_invalid(
 # meiva:note
 # `waiting:` with no object is the same path as an out-of-set value: refused, not fatal.
 async def test_a_waiting_declaration_without_its_object_is_recorded_invalid(
-    loguru_records: LogRecords,
+    loguru_records: LogRecords, exec_process: ExecHostProcess
 ) -> None:
     result = await _run_calls(
         _state("import meiva\nmeiva.state_update['ended_with'] = 'waiting:'\n"),
         _runtime(),
         _config(),
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
 
     assert result.values["ended_with"] == "invalid"
@@ -496,13 +495,15 @@ def test_normalize_recovers_each_content_call_without_merging() -> None:
     assert normalize_tool_calls(normalized) is None
 
 
-async def test_exec_recovers_missing_content_call_without_syntax_plugin() -> None:
+async def test_exec_recovers_missing_content_call_without_syntax_plugin(
+    exec_process: ExecHostProcess,
+) -> None:
     state = AgentState(messages=[_ai_with_two_content_tool_uses()])
     result = await _run_calls(
         state,
         _runtime(),
         _config(),
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
     fixed_ai = result.messages[0]
     assert isinstance(fixed_ai, AIMessage)
@@ -530,14 +531,14 @@ def _ai_with_hallucinated_tool_name() -> AIMessage:
     )
 
 
-async def test_exec_node_feeds_back_on_unknown_tool_name() -> None:
+async def test_exec_node_feeds_back_on_unknown_tool_name(exec_process: ExecHostProcess) -> None:
     state = AgentState(messages=[_ai_with_hallucinated_tool_name()])
 
     result = await _run_calls(
         state,
         _runtime(),
         _config(),
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
 
     assert result.values["halted"] is False
@@ -547,7 +548,7 @@ async def test_exec_node_feeds_back_on_unknown_tool_name() -> None:
     assert "execute_code" in tool_msg.text
 
 
-async def test_exec_node_feeds_back_when_code_key_missing() -> None:
+async def test_exec_node_feeds_back_when_code_key_missing(exec_process: ExecHostProcess) -> None:
     ai = AIMessage(
         id="ai_no_code",
         content=[],
@@ -561,7 +562,7 @@ async def test_exec_node_feeds_back_when_code_key_missing() -> None:
         state,
         _runtime(),
         _config(),
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=exec_process,
     )
 
     (tool_msg,) = result.results()
@@ -637,14 +638,16 @@ async def test_checkpoint_resume_keeps_results_and_deferred_notes() -> None:
     assert read_meiva_kwargs(second).get("sdk_calls") == []
 
 
-async def test_write_uids_survive_child_replay_and_distinguish_writes() -> None:
+async def test_write_uids_survive_child_replay_and_distinguish_writes(
+    exec_process: ExecHostProcess,
+) -> None:
     code = (
         "import meiva\n"
         "print('uids', meiva.context.sdk_operation_uid(), meiva.context.sdk_operation_uid())"
     )
     state = _state(code, code)
     runtime = _runtime()
-    process = SubprocessExecProcess(live_parent_facts(), rng=_rng())
+    process = exec_process
 
     first = await _run_calls(state, runtime, _config(), process=process)
     replay = await _run_calls(state, runtime, _config(), process=process)

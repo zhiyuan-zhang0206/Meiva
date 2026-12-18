@@ -1,6 +1,6 @@
 # meiva:note
 # Exec-subprocess protocol — request/result envelopes and typed (de)serialization
-# shared by the parent (`agent/graph/exec/_subprocess.py`) and child (`agent/execution/child.py`).
+# shared by the submitter (`agent/graph/exec/_exec_host.py`) and child (`agent/execution/child.py`).
 
 from __future__ import annotations
 

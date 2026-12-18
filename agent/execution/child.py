@@ -540,7 +540,7 @@ def main() -> None:
     if not request_path or not result_path:
         sys.stderr.write(
             "agent.execution.child needs MEIVA_EXEC_REQUEST_FILE and MEIVA_EXEC_RESULT_FILE "
-            "in the environment — spawn it via agent.graph.exec._subprocess\n"
+            "in the environment — it runs only as a unit of the Execution Host (meiva_exec)\n"
         )
         raise SystemExit(2)
     with contextlib.ExitStack() as tracing:
@@ -711,13 +711,18 @@ def _format_current_traceback(exc: BaseException) -> str:
     return "".join(traceback.format_exception(exc))
 
 
+def _die_with_group() -> None:
+    if os.getpgrp() == os.getpid():
+        os.killpg(os.getpgrp(), signal.SIGKILL)
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
 # meiva:note
-# Blocks on the host's end of the control pipe for the life of the process. The host spawns
-# this process with a pipe on stdin and keeps the write end until it has reaped it, so
-# end-of-file means the host is gone (or is closing a reaped child) and this process group
-# dies; a process that is not a group leader kills only itself, never the host's group. The
-# thread never stops or joins: its only exit is the kill, and the interpreter does not wait
-# for a daemon thread.
+# Blocks on the Execution Host's end of the control pipe for the life of the process. The
+# Execution Host keeps the write end until it has reaped this process, so end-of-file means it is
+# gone (or is closing a reaped child) and this process group dies; a process that is not a group
+# leader kills only itself. The thread never stops or joins: its only exit is the kill, and the
+# interpreter does not wait for a daemon thread.
 class _HostDeathWatch(threading.Thread):
     def __init__(self, control: int) -> None:
         super().__init__(name="parent-stdin-death-watch", daemon=True)
@@ -727,20 +732,25 @@ class _HostDeathWatch(threading.Thread):
         with contextlib.suppress(OSError):
             while os.read(self._control, 4096):
                 pass
-        if os.getpgrp() == os.getpid():
-            os.killpg(os.getpgrp(), signal.SIGKILL)
-        os.kill(os.getpid(), signal.SIGKILL)
+        _die_with_group()
 
 
 # meiva:note
-# Arm the host-death watch before anything else. User code keeps /dev/null as stdin; the
-# control pipe moves to a duplicate that only the watch reads. The group is this process's
-# own session group, so its descendants die with it unless they left the group.
+# The registration gate, then the death watch, before anything else. The Execution Host writes
+# one byte on the control pipe once the host has registered this process for the host SDK; until
+# then no user code may run, so this blocks. End-of-file instead means the Execution Host is gone,
+# and the group dies here. User code keeps /dev/null as stdin; the control pipe moves to a
+# duplicate that only the gate and the watch read.
 def die_with_host() -> None:
     control = os.dup(0)
     devnull = os.open(os.devnull, os.O_RDONLY)
     os.dup2(devnull, 0)
     os.close(devnull)
+    released = b""
+    with contextlib.suppress(OSError):
+        released = os.read(control, 1)
+    if not released:
+        _die_with_group()
     _HostDeathWatch(control).start()
 
 

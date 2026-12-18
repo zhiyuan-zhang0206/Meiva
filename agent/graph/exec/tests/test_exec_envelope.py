@@ -4,8 +4,8 @@ import pytest
 
 from agent.execution.protocol import ResultPayload, write_result
 from agent.graph.exec._child_boundary import payload_without_envelope, result_from_payload
+from agent.graph.exec._exec_host import read_result_envelope
 from agent.graph.exec._result import ExecChildError, ExecCrashed
-from agent.graph.exec._subprocess import read_result_envelope
 
 
 def test_a_watchdog_exit_without_an_envelope_reads_as_an_unsignalled_timeout() -> None:

@@ -1,7 +1,7 @@
 # meiva:note
-# The environment contract for exec children spawned by the local launch plan.
-# The caller supplies the actual child interpreter's source root. A child outside that
-# checkout, including a nested worktree, must not let bare uv target its editable venv.
+# The environment contract for exec children: the submitter's environment plus the identity and
+# the two envelope paths. The Execution Host adjusts it only for its own checkout
+# (`meiva_exec.decisions.unit_environment`).
 
 from __future__ import annotations
 
@@ -19,24 +19,10 @@ class ChildExecution:
     result_path: Path
 
 
-def _cwd_is_inside_checkout(cwd: Path, checkout_root: Path) -> bool:
-    return (
-        cwd.is_relative_to(checkout_root)
-        and not cwd.is_relative_to(checkout_root / ".worktrees")
-        and not cwd.is_relative_to(checkout_root / ".claude" / "worktrees")
-    )
-
-
 def build_child_environment(
-    environ: Mapping[str, str],
-    *,
-    cwd: Path,
-    source_root: Path | None,
-    execution: ChildExecution,
+    environ: Mapping[str, str], *, execution: ChildExecution
 ) -> dict[str, str]:
     env = dict(environ)
-    if source_root is not None and not _cwd_is_inside_checkout(cwd, source_root):
-        env.pop("VIRTUAL_ENV", None)
     if execution.agent_id is not None:
         env[AGENT_ID_ENV] = str(execution.agent_id)
     env["MEIVA_PROCESS_PROFILE"] = "agent"

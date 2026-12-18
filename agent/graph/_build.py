@@ -42,7 +42,7 @@ from ._init_context import init_context_node
 from .claim.node import claim_node
 from .claim.turn_end import record_stop_evidence, with_native_checkpoint
 from .exec.node import ExecGoto, exec_node
-from .exec.process import ParentFacts, SubprocessExecProcess
+from .exec.process import ExecProcess
 from .llm.goto import LlmGoto
 from .llm.node import llm_node
 
@@ -51,14 +51,14 @@ def build_graph(
     checkpointer: BaseCheckpointSaver[str] | None,
     extensions: ExtensionRegistry,
     *,
-    parent: ParentFacts,
+    process: ExecProcess,
     rng: random.Random,
 ) -> CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, BaseAgentState]:
     # meiva:note
     # Build the self-cycling native graph — deps injected via ainvoke(context=MeivaContext);
     #     this function takes the checkpointer and the plugin registry, plus what the process
-    #     root read for it: the parent facts every exec child is launched from, and the
-    #     generator the llm node's retry jitter and the exec envelope identities are drawn from.
+    #     root built for it: the exec process every execute_code call runs on (the Execution
+    #     Host, in production), and the generator the llm node's retry jitter is drawn from.
     #
     #     5-Node topology:
     #         START → init_context → claim → before_turn → llm ↔ exec → claim
@@ -94,7 +94,6 @@ def build_graph(
 
     state_cls = build_agent_state(extensions)
     g = StateGraph(state_cls, context_schema=MeivaContext)
-    process = SubprocessExecProcess(parent, rng)
 
     async def execute(
         state: BaseAgentState, runtime: Runtime[MeivaContext], config: RunnableConfig

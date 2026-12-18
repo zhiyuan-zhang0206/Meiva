@@ -1,6 +1,6 @@
 # Graph child process boundary
 
-The compiled graph binds one immutable `SubprocessExecProcess` through a required
+The compiled graph binds one immutable `ExecHostProcess` through a required
 `ExecProcess.run` operation. Each invocation supplies its own context, state,
 overlay and cancellation event. The node captures overlay before
 subscribing to durable interrupts and retains shield timeout, cancellation
@@ -15,22 +15,20 @@ and those reads occur without suspension; serialization now precedes the inner
 reads. No live configuration is frozen at graph construction; the only values handed in then
 are the process's `ParentFacts` and the generator the envelope identities are drawn from.
 
-The production adapter delegates to the existing subprocess backend. It is a frozen
-value holding the `ParentFacts` of this process (environment, cwd, interpreter,
-checkout, editable roots), which the agent host's root reads once with
-`services.agent_runner.agent_host.daemon.read_parent_facts` and passes to `build_graph`, and the `random.Random` it draws
-each call's request and result envelope identities from (`req-<uuid>.json`,
-`res-<uuid>.json`; the root builds a cryptographically secure one, a test a seeded one).
-Before it writes a request, `run_in_subprocess` prunes the agent's stale result files
-against its context's clock (`protocol.prune_stale`). After editable-install admission and writing the
-request envelope, `run_in_subprocess` spawns `agent.execution.child` itself
-(`_run_local_child`), streams its output into `StreamingTextIO`, forwards cancellation
-and the deadline, and supervises the child's process group. It then decodes the
-result envelope, maps it with `result_from_payload`, and deletes the request and
-result files. A test that must change what the child inherits
+The production adapter submits to the [Execution Host](../../../../meiva_exec/README.md). It is a
+frozen value holding the `ParentFacts` of this process (environment, cwd, node, the host SDK
+socket), the `random.Random` it draws each call's unit, request and result identities from
+(`req-<uuid>.json`, `res-<uuid>.json`; the root builds a cryptographically secure one, a test a
+seeded one), and the agent's `ExecRunner` (`meiva_exec.supervisor.AgentExecLink`), which the
+host attaches per agent with the registrar that registers each child for the host SDK.
+`run_on_exec_host` (`_exec_host.py`) prunes the agent's stale result files against its context's
+clock (`protocol.prune_stale`), writes the request envelope and submits one `run`; the
+Execution Host spawns `agent.execution.child`, streams its output and supervises its process
+group. The submitter then decodes the result envelope, maps it with `result_from_payload`, and
+deletes the request and result files. A test that must change what the child inherits
 constructs the adapter with its own `ParentFacts` (a changed copy of
-`live_parent_facts()` from `tests/process_inputs.py`) or hands one to the backend; none subclasses the adapter or
-patches the environment. Graph tests can supply scripted
+`live_parent_facts()` from `tests/process_inputs.py`) on a real Execution Host
+(`tests/exec_host.py`); none subclasses the adapter or patches the environment. Graph tests can supply scripted
 sum/envelope outcomes without replacing interruption, payload validation, elapsed
 measurement or reducer commits. A feature's base messages channel still requires
 its real registry declaration; a scripted result cannot bypass that validation.

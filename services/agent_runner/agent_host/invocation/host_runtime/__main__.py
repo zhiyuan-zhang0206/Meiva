@@ -391,7 +391,6 @@ def main() -> None:
             native = native_graphs(
                 config,
                 home=home,
-                executable=sys.executable,
                 environ=schedule_environment,
                 rng=random.SystemRandom(),
                 runner_provider_environment=(

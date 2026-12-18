@@ -5,10 +5,8 @@ import contextlib
 import os
 import re
 import sys
-import threading
 import time
-from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import replace
+from collections.abc import Mapping
 from pathlib import Path
 from uuid import UUID
 
@@ -19,7 +17,7 @@ from langchain_core.messages import HumanMessage
 from agent.execution.protocol import STALE_FILE_AGE_S
 from agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from agent.graph.exec._child_boundary import ParentFacts
-from agent.graph.exec._subprocess import run_in_subprocess
+from agent.graph.exec._exec_host import RunIds, run_on_exec_host
 from agent.graph.exec.node import (
     ExecCancelled,
     ExecChildError,
@@ -27,11 +25,10 @@ from agent.graph.exec.node import (
     ExecDone,
     ExecTimedOut,
 )
+from agent.graph.exec.tests.exec_host import live_exec_host
 from agent.graph.exec.tests.process_inputs import real_parent
-from base.clock import Clock, ClockConfig, Timers
 from base.host.env.dotenv_file import upsert_env
 from base.host.proc import kill_process_tree
-from base.log.tests.log_records import LogRecords
 from base.native_process.exec_domain import ExecProcessDomain
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import logs_dir, resolve_meiva_home
@@ -41,27 +38,7 @@ AGENT_ID = 424242
 _SLEEP_CHILD = Path(__file__).with_name("sleep_child.py")
 
 
-# meiva:note
-# Advances monotonic time past the exec deadline only after `ready()` observes the
-# child running, so timeout tests never depend on wall-clock import speed or sleep.
-# meiva:link agent/graph/exec/docs/subprocess-tests.md
-class _ExpireAfterReadyTimers:
-    def __init__(self, ready: Callable[[], bool], *, advance_s: float) -> None:
-        self._ready = ready
-        self._advance_s = advance_s
-        self._offset = 0.0
-
-    def monotonic(self) -> float:
-        now = time.monotonic()
-        if self._offset == 0.0 and self._ready():
-            self._offset = self._advance_s
-        return now + self._offset
-
-    def sleep(self, seconds: float) -> None:
-        time.sleep(seconds)
-
-    def asleep(self, seconds: float) -> Coroutine[object, object, None]:
-        return asyncio.sleep(seconds)
+_IDS = RunIds(UUID(int=3), UUID(int=1), UUID(int=2))
 
 
 async def run_exec_child(
@@ -72,7 +49,6 @@ async def run_exec_child(
     cancel_after: float | None = None,
     state: Mapping[str, object] | None = None,
     parent: ParentFacts | None = None,
-    timers: Timers | None = None,
 ):
     cancel_event = asyncio.Event()
     cancel_task: asyncio.Task[None] | None = None
@@ -83,24 +59,21 @@ async def run_exec_child(
             cancel_event.set()
 
         cancel_task = asyncio.create_task(_set_cancel())
-    context = exec_context(AGENT_ID)
-    if timers is not None:
-        clock_cfg = ClockConfig("UTC", None, message_timestamp_weekday=False)
-        context = replace(context, clock_factory=lambda: Clock(clock_cfg, timers=timers))
     try:
-        result, _payload = await run_in_subprocess(
-            code,
-            context,
-            cancel_event,
-            timeout,
-            state=state,
-            exec_dir=tmp_path / "exec",
-            parent=parent or real_parent(),
-            accumulation_max_chars=1_000_000,
-            request_id=UUID(int=1),
-            result_id=UUID(int=2),
-            settings=EXEC_TEST_SETTINGS,
-        )
+        async with live_exec_host() as host:
+            result, _payload = await run_on_exec_host(
+                code,
+                exec_context(AGENT_ID),
+                cancel_event,
+                timeout,
+                state=state,
+                exec_dir=tmp_path / "exec",
+                parent=parent or real_parent(),
+                runner=host.link,
+                accumulation_max_chars=1_000_000,
+                ids=_IDS,
+                settings=EXEC_TEST_SETTINGS,
+            )
         return result
     finally:
         if cancel_task is not None:
@@ -296,7 +269,6 @@ async def test_abrupt_root_exit_stops_descendant_before_reader_cleanup(
         assert isinstance(result, ExecCrashed)
         descendant_pid = int(pid_file.read_text(encoding="utf-8"))
         await _assert_tree_gone([descendant_pid])
-        assert not any(thread.name == f"exec-reader-{AGENT_ID}" for thread in threading.enumerate())
     finally:
         if descendant_pid is None and pid_file.exists():
             descendant_pid = int(pid_file.read_text(encoding="utf-8"))
@@ -335,7 +307,6 @@ async def test_signal_killed_child_is_a_crash_and_the_host_keeps_serving(
         assert "before the fault" in result.output
         descendant_pid = int(pid_file.read_text(encoding="utf-8"))
         await _assert_tree_gone([descendant_pid])
-        assert not any(thread.name == f"exec-reader-{AGENT_ID}" for thread in threading.enumerate())
 
         after = await run_exec_child(tmp_path, "print('still serving')")
         assert isinstance(after, ExecDone)
@@ -347,47 +318,31 @@ async def test_signal_killed_child_is_a_crash_and_the_host_keeps_serving(
             kill_process_tree(descendant_pid, grace_s=0.0)
 
 
+# meiva:note
+# The deadline runs in the Execution Host on the real clock from the release on, so the code
+# announces itself well inside it.
 async def test_subprocess_timeout(tmp_path: Path) -> None:
-    ready = tmp_path / "started.ready"
-    code = (
-        "import pathlib, time\n"
-        "print('started', flush=True)\n"
-        f"pathlib.Path({str(ready)!r}).write_text('ok', encoding='utf-8')\n"
-        "time.sleep(60)\n"
-    )
-    result = await run_exec_child(
-        tmp_path,
-        code,
-        timeout=30.0,
-        timers=_ExpireAfterReadyTimers(ready.exists, advance_s=31.0),
-    )
+    code = "import time\nprint('started', flush=True)\ntime.sleep(60)\n"
+    result = await run_exec_child(tmp_path, code, timeout=8.0)
     assert isinstance(result, ExecTimedOut)
     assert "started" in result.output
 
 
 # meiva:note
-# A child that ignores SIGTERM outlives the grace window and is SIGKILLed. The shared agent host binds
-# no agent to its logger, so the kill report names the run's agent itself; the
-# exec-subprocess-killed alert groups by that agent id.
-async def test_a_timed_out_child_that_ignores_sigterm_is_reported_with_its_agent(
-    tmp_path: Path, loguru_records: LogRecords
-) -> None:
-    ready = tmp_path / "started.ready"
+# A child that ignores SIGTERM outlives the grace window and its group is SIGKILLed; the run still
+# ends as a timeout.
+async def test_a_timed_out_child_that_ignores_sigterm_is_still_stopped(tmp_path: Path) -> None:
     code = (
-        "import pathlib, signal, time\n"
+        "import signal, time\n"
         "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        f"pathlib.Path({str(ready)!r}).write_text('ok', encoding='utf-8')\n"
+        "print('ignoring', flush=True)\n"
         "time.sleep(60)\n"
     )
-    result = await run_exec_child(
-        tmp_path,
-        code,
-        timeout=30.0,
-        timers=_ExpireAfterReadyTimers(ready.exists, advance_s=31.0),
-    )
+    started = time.monotonic()
+    result = await run_exec_child(tmp_path, code, timeout=8.0)
     assert isinstance(result, ExecTimedOut)
-    (killed,) = loguru_records.events("exec_subprocess_killed")
-    assert killed["extra"]["agent_id"] == AGENT_ID
+    assert "ignoring" in result.output
+    assert time.monotonic() - started < 40
 
 
 async def test_subprocess_cancel(tmp_path: Path) -> None:
@@ -412,7 +367,6 @@ async def test_natural_exit_reaps_ordinary_descendant_holding_stdout(tmp_path: P
         assert isinstance(result, ExecDone)
         descendant_pid = int(pid_file.read_text(encoding="utf-8"))
         await _assert_tree_gone([descendant_pid])
-        assert not any(thread.name == f"exec-reader-{AGENT_ID}" for thread in threading.enumerate())
     finally:
         if descendant_pid is not None:
             kill_process_tree(descendant_pid, grace_s=0.0)
@@ -431,17 +385,19 @@ async def test_outer_task_cancel_reaps_child_and_descendant(tmp_path: Path) -> N
         "print('tree-ready', flush=True)\n"
         "time.sleep(60)\n"
     )
+    host_context = live_exec_host()
+    host = await host_context.__aenter__()
     task = asyncio.create_task(
-        run_in_subprocess(
+        run_on_exec_host(
             code,
             exec_context(AGENT_ID),
             asyncio.Event(),
             60.0,
             exec_dir=tmp_path / "exec",
             parent=real_parent(),
+            runner=host.link,
             accumulation_max_chars=1_000_000,
-            request_id=UUID(int=1),
-            result_id=UUID(int=2),
+            ids=_IDS,
             settings=EXEC_TEST_SETTINGS,
         )
     )
@@ -458,7 +414,6 @@ async def test_outer_task_cancel_reaps_child_and_descendant(tmp_path: Path) -> N
             await asyncio.wait_for(task, timeout=15.0)
 
         await _assert_tree_gone(pids)
-        assert not any(thread.name == f"exec-reader-{AGENT_ID}" for thread in threading.enumerate())
         assert not list((tmp_path / "exec" / str(AGENT_ID)).iterdir())
     finally:
         if not task.done():
@@ -467,9 +422,7 @@ async def test_outer_task_cancel_reaps_child_and_descendant(tmp_path: Path) -> N
                 await task
         for pid in reversed(pids):
             kill_process_tree(pid, grace_s=0.0)
-        if pids:
-            with contextlib.suppress(ChildProcessError, ProcessLookupError):
-                os.waitpid(pids[0], 0)
+        await host_context.__aexit__(None, None, None)
 
 
 async def test_subprocess_state_snapshot_reaches_child(tmp_path: Path) -> None:
@@ -512,12 +465,7 @@ async def test_subprocess_kills_process_group_on_timeout(tmp_path: Path) -> None
         f"tmp.replace({str(pid_file)!r})\n"
         "time.sleep(60)\n"
     )
-    result = await run_exec_child(
-        tmp_path,
-        code,
-        timeout=30.0,
-        timers=_ExpireAfterReadyTimers(pid_file.exists, advance_s=31.0),
-    )
+    result = await run_exec_child(tmp_path, code, timeout=8.0)
     assert isinstance(result, ExecTimedOut)
     gc_pid = int(pid_file.read_text(encoding="utf-8"))
     await _assert_tree_gone([gc_pid])

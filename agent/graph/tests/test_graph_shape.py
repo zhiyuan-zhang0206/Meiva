@@ -21,8 +21,7 @@ from agent.graph import build_graph
 from agent.graph._init_context import init_context_node
 from agent.graph.claim.node import claim_node, settle_claimed_batch
 from agent.graph.exec.node import exec_node
-from agent.graph.exec.process import SubprocessExecProcess
-from agent.graph.exec.tests.process_inputs import live_parent_facts
+from agent.graph.exec.tests.process_inputs import ScriptedExecProcess
 from agent.graph.hooks.node import hook_node
 from agent.graph.llm.node import llm_node
 from agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk
@@ -50,7 +49,7 @@ class _Counter(BaseModel):
 def test_every_node_receives_the_plugins_state_channels() -> None:
     registry = ExtensionRegistry((("demo", FeatureContributions(state=(_Counter,))),))
 
-    graph = build_graph(None, registry, parent=live_parent_facts(), rng=_rng())
+    graph = build_graph(None, registry, process=ScriptedExecProcess(()), rng=_rng())
 
     state_cls = graph.builder.state_schema
     assert state_cls is not agent_state.BaseAgentState
@@ -92,7 +91,7 @@ async def _stream(
 
 
 async def test_the_built_in_loop_runs_its_native_nodes() -> None:
-    graph = build_graph(None, EMPTY, parent=live_parent_facts(), rng=_rng())
+    graph = build_graph(None, EMPTY, process=ScriptedExecProcess(()), rng=_rng())
     state = AgentState(
         messages=[
             SystemMessage(content="prompt"),
@@ -119,7 +118,7 @@ async def test_the_built_in_loop_runs_its_native_nodes() -> None:
 
 @pytest.mark.parametrize("harness", _EXTERNAL_HARNESSES)
 async def test_compiled_graph_rejects_external_harnesses(harness: Harness) -> None:
-    graph = build_graph(None, EMPTY, parent=live_parent_facts(), rng=_rng())
+    graph = build_graph(None, EMPTY, process=ScriptedExecProcess(()), rng=_rng())
     state = AgentState(messages=[SystemMessage(content="prompt"), HumanMessage(content="hi")])
 
     with pytest.raises(RuntimeError, match="native meiva"):
@@ -145,6 +144,4 @@ async def test_every_graph_node_rejects_external_harnesses(harness: Harness) -> 
     with pytest.raises(RuntimeError, match="native meiva"):
         _ = await llm_node(state, rt, cfg, rng=_rng())
     with pytest.raises(RuntimeError, match="native meiva"):
-        _ = await exec_node(
-            state, rt, cfg, process=SubprocessExecProcess(live_parent_facts(), _rng())
-        )
+        _ = await exec_node(state, rt, cfg, process=ScriptedExecProcess(()))

@@ -12,11 +12,10 @@ import psutil
 import pytest
 
 from agent.execution.tests.launch import EXEC_TEST_SETTINGS
-from agent.graph.exec import _subprocess
+from agent.graph.exec._exec_host import RunIds, run_on_exec_host
 from agent.graph.exec._result import ExecCrashed, ExecDone
-from agent.graph.exec.process import SubprocessExecProcess
+from agent.graph.exec.tests.exec_host import live_exec_host
 from agent.graph.exec.tests.process_inputs import real_parent
-from base.clock.tests.seeded_rng import seeded_rng
 from base.config.tests.configuration import defaults, fixture_slices
 from base.native_process.exec_domain import ExecProcessDomain
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
@@ -28,6 +27,7 @@ from meiva.tests.fixtures.pin_agent import exec_context
 _AGENT_ID = 424242
 
 _GROUP_CHILD = Path(__file__).parent / "resources" / "group_child.py"
+_IDS = RunIds(UUID(int=3), UUID(int=1), UUID(int=2))
 
 
 async def _wait_for(path: Path, timeout_s: float = 10.0) -> str:
@@ -93,18 +93,19 @@ async def test_a_run_ends_with_its_group_dead_and_its_files_removed(tmp_path: Pa
         "print('leader done')\n"
     )
 
-    result, payload = await _subprocess.run_in_subprocess(
-        code,
-        exec_context(_AGENT_ID),
-        asyncio.Event(),
-        30.0,
-        exec_dir=tmp_path / "exec",
-        parent=real_parent(),
-        accumulation_max_chars=1_000_000,
-        request_id=UUID(int=1),
-        result_id=UUID(int=2),
-        settings=EXEC_TEST_SETTINGS,
-    )
+    async with live_exec_host() as host:
+        result, payload = await run_on_exec_host(
+            code,
+            exec_context(_AGENT_ID),
+            asyncio.Event(),
+            30.0,
+            exec_dir=tmp_path / "exec",
+            parent=real_parent(),
+            runner=host.link,
+            accumulation_max_chars=1_000_000,
+            ids=_IDS,
+            settings=EXEC_TEST_SETTINGS,
+        )
 
     assert isinstance(result, ExecDone), result.output
     assert payload is not None and payload.kind == "done"
@@ -123,15 +124,14 @@ async def test_a_run_keeps_its_files_under_the_contexts_home(tmp_path: Path) -> 
         meiva_home=other_home,
         agent=fixture_slices(default_reader=defaults()),
     )
-    process = SubprocessExecProcess(real_parent(), rng=seeded_rng())
-
-    result, _payload = await process.run(
-        "print('ran')",
-        context,
-        asyncio.Event(),
-        state={},
-        settings=EXEC_TEST_SETTINGS,
-    )
+    async with live_exec_host() as host:
+        result, _payload = await host.process(real_parent()).run(
+            "print('ran')",
+            context,
+            asyncio.Event(),
+            state={},
+            settings=EXEC_TEST_SETTINGS,
+        )
 
     assert isinstance(result, ExecDone), result.output
     assert (exec_run_dir(other_home) / str(_AGENT_ID)).is_dir()
@@ -151,18 +151,19 @@ async def test_a_detached_output_holder_cannot_hold_the_run_past_the_drain_bound
     )
     try:
         started = time.monotonic()
-        result, _payload = await _subprocess.run_in_subprocess(
-            code,
-            exec_context(_AGENT_ID),
-            asyncio.Event(),
-            30.0,
-            exec_dir=tmp_path / "exec",
-            parent=real_parent(),
-            accumulation_max_chars=1_000_000,
-            request_id=UUID(int=1),
-            result_id=UUID(int=2),
-            settings=EXEC_TEST_SETTINGS,
-        )
+        async with live_exec_host() as host:
+            result, _payload = await run_on_exec_host(
+                code,
+                exec_context(_AGENT_ID),
+                asyncio.Event(),
+                30.0,
+                exec_dir=tmp_path / "exec",
+                parent=real_parent(),
+                runner=host.link,
+                accumulation_max_chars=1_000_000,
+                ids=_IDS,
+                settings=EXEC_TEST_SETTINGS,
+            )
 
         assert isinstance(result, ExecDone), result.output
         assert "before detach" in result.output
@@ -172,18 +173,21 @@ async def test_a_detached_output_holder_cannot_hold_the_run_past_the_drain_bound
             psutil.Process(int(pid_file.read_text())).kill()
 
 
-async def test_real_missing_executable_crashes_the_exec_without_a_child(tmp_path: Path) -> None:
-    outcome, _ = await _subprocess.run_in_subprocess(
-        "raise AssertionError('must never execute')",
-        exec_context(None),
-        asyncio.Event(),
-        2,
-        exec_dir=tmp_path,
-        parent=real_parent(executable=str(tmp_path / "absent")),
-        accumulation_max_chars=1_000_000,
-        request_id=UUID(int=1),
-        result_id=UUID(int=2),
-        settings=EXEC_TEST_SETTINGS,
-    )
+async def test_a_child_that_cannot_be_spawned_crashes_the_exec_without_a_child(
+    tmp_path: Path,
+) -> None:
+    async with live_exec_host() as host:
+        outcome, _ = await run_on_exec_host(
+            "raise AssertionError('must never execute')",
+            exec_context(None),
+            asyncio.Event(),
+            2,
+            exec_dir=tmp_path,
+            parent=real_parent(cwd=tmp_path / "absent"),
+            runner=host.link,
+            accumulation_max_chars=1_000_000,
+            ids=_IDS,
+            settings=EXEC_TEST_SETTINGS,
+        )
     assert isinstance(outcome, ExecCrashed)
     assert "could not be spawned" in outcome.output
