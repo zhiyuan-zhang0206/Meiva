@@ -1,5 +1,5 @@
 # meiva:note
-# The process group of one exec child, signalled only while its leader is unreaped.
+# The process group of one exec child, signalled only while its leader is unreaped (probe).
 
 from __future__ import annotations
 
