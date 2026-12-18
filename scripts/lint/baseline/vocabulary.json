@@ -483,7 +483,6 @@
     "base/config/domains/services/runtime.py": 7,
     "base/config/domains/storage/data_plane.py": 5,
     "base/config/domains/to_user.py": 6,
-    "base/config/runtime_config.py": 2,
     "base/config/service_read.py": 2,
     "base/daemon/health.py": 3,
     "base/daemon/schedules/inputs.py": 4,

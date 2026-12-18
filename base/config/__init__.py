@@ -30,7 +30,7 @@
 # meiva:note
 # Precedence: env var > Field default. `$MEIVA_HOME/.env` is the single source of
 # truth — the config panel and `meiva config set` write edits straight into it
-# (`set_key` / `unset_key` by alias; see `base/config/runtime_config.py`), and
+# (`set_key` / `unset_key` by alias; see `base/host/env/dotenv_file.py`), and
 # pydantic-settings reads it at startup. There is no separate override layer: a
 # value lives in exactly one place.
 # meiva:link base/docs/configuration/configuration.md
@@ -288,8 +288,7 @@ def field_alias(name: str) -> str:
 
 
 def field_alias_map() -> dict[str, str]:
-    """`{field name: env alias}` for every field — the flat map runtime_config /
-    lint / session env-forwarding build on."""
+    """`{field name: env alias}` for every field."""
     return dict(FIELD_ALIASES)
 
 
