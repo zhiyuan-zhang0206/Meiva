@@ -13,7 +13,7 @@ import { useNow } from "@/lib/format/now/use-now";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
 import { formatRelative, formatUptime } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
-import { harnessLabel } from "@/lib/harness/harness";
+import { harnessDisplayName } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
 import { useStore, type InspectorActivitySection } from "@/lib/state/store";
 import { useLiveChatView, useWallNow } from "@/lib/transport/transport-context";
@@ -59,7 +59,6 @@ export function SubagentsSection({ workers: liveWorkers, onInspectActivity }: {
               llm_model: known?.llm_model ?? worker.model ?? undefined,
               reasoning_effort: known?.reasoning_effort,
               last_seen_at: worker.last_active_at ?? known?.last_seen_at,
-              client_name: known?.client_name,
               chat_view: known?.chat_view,
               capabilities: known?.capabilities,
               active_shells_count: worker.active_shells_count,
@@ -117,7 +116,7 @@ function ObservedSession({ worker }: { worker: LiveSubagent }) {
   const rowText = useTranslations("agentRow");
   const now = useNow(1_000, useWallNow());
   const name = worker.label ?? t("unnamed");
-  const scope = t("harnessSessionScope", { harness: harnessLabel(worker.harness) });
+  const scope = t("harnessSessionScope", { harness: harnessDisplayName(worker.harness) });
   const timestamp = worker.last_active_at ?? worker.started_at;
   const working = worker.status === "running";
   return (
@@ -163,7 +162,7 @@ function BackgroundTaskRow({ task }: { task: LiveShell }) {
   const isHarness = task.source === "harness";
   const kind = t("taskShell");
   const shellSessionId = isHarness ? null : (task.shell_session_id ?? null);
-  const harnessName = task.harness ? harnessLabel(task.harness) : t("sourceHarness");
+  const harnessName = task.harness ? harnessDisplayName(task.harness) : t("sourceHarness");
   const subtitle = isHarness
     ? `${kind} · ${harnessName}`
     : `${kind}${shellSessionId != null ? ` · #${shellSessionId}` : ""}`;

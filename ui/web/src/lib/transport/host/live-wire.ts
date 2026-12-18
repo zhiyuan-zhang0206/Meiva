@@ -1,11 +1,10 @@
-import { HARNESSES } from "@/lib/contracts/models";
 import {
+  validateAgentRoster, validateLiveHostModel, validateLiveRosterAgent,
   validateLiveCliTurn, validateLivePriorMessage, validateLiveTimelineEntry, validateLiveTimelinePage, type Validator,
 } from "./wire-validators-generated.cjs";
 
-import { isAgentUuid, type AgentUuid, type LiveChatCapabilities, type LivePriorMessageWire, type LiveTimelineEntryWire, type LiveWorkItemWire, type LiveConversationLink, type LiveSchedule, type LiveShell, type LiveSubagent, type LiveWorkspaceDocument } from "@/lib/contracts/types";
+import type { AgentUuid, LivePriorMessageWire, LiveTimelineEntryWire, LiveWorkItemWire, LiveConversationLink, LiveRosterAgentWire, LiveWorkspaceDocument } from "@/lib/contracts/types";
 
-import { isChatView } from "./view-wire";
 import { isChatAttachment, type ChatAttachment } from "./inbox-wire";
 import { positiveInt64, record } from "./wire-values";
 
@@ -13,7 +12,7 @@ export interface LiveChatAgent extends LiveConversationLink {
   readonly node: string;
   readonly harness: string;
   readonly alias: string | null;
-  readonly capabilities: LiveChatCapabilities & { readonly submit: boolean; readonly stop: boolean; readonly attachments?: true; readonly workspace_files?: true; readonly activity?: true };
+  readonly capabilities: LiveRosterAgentWire["capabilities"];
 }
 
 const STATUS = ["received", "running", "completed", "failed", "reconciliation_required"] as const;
@@ -63,18 +62,7 @@ function status(value: unknown): value is TurnStatus {
   return STATUS.some((known) => known === value);
 }
 
-function displayText(value: unknown): boolean {
-  return value === undefined ||
-    (typeof value === "string" && value.length <= 256 && value.trim().length > 0);
-}
-
-function validParent(value: Record<string, unknown>): boolean {
-  const parent = value.parent;
-  return parent === undefined || (record(parent) && isAgentUuid(parent.agent) &&
-    parent.agent !== value.agent && (parent.alias == null || positiveInt64(parent.alias)));
-}
-
-function acyclicLineage(agents: readonly LiveRosterRow[]): boolean {
+function acyclicLineage(agents: readonly LiveChatAgent[]): boolean {
   const parents = new Map<AgentUuid, AgentUuid>();
   for (const { agent, parent } of agents) {
     if (parent) parents.set(agent, parent.agent);
@@ -93,111 +81,37 @@ function acyclicLineage(agents: readonly LiveRosterRow[]): boolean {
   return true;
 }
 
-function scheduleInstant(value: unknown): boolean {
-  return value === null || (typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
-    Number.isFinite(Date.parse(value)));
+function validRosterIdentity(row: LiveRosterAgentWire): boolean {
+  const { alias, parent, active_schedules, shells, subagents, chat_view } = row;
+  return (alias === null || positiveInt64(alias)) &&
+    (parent?.alias == null || positiveInt64(parent.alias)) &&
+    (!chat_view || ((chat_view.seen_id === "0" || positiveInt64(chat_view.seen_id)) &&
+      (chat_view.manual_unread_revision === null || positiveInt64(chat_view.manual_unread_revision)))) &&
+    (active_schedules?.every((item) => item.source === "platform"
+      ? item.id !== null && item.external_id === null
+      : item.id === null && item.external_id !== null) ?? true) &&
+    (shells?.every((item) => item.source === "platform"
+      ? item.task_id.startsWith("shell:") && item.shell_session_id != null && item.harness == null
+      : item.task_id.startsWith("harness:") && item.shell_session_id == null && !item.inspectable) ?? true) &&
+    (subagents?.every((item) => item.source === "harness"
+      ? item.agent == null && item.external_id != null && item.alias == null && !item.display_to_user
+      : item.agent != null && item.external_id == null && (item.alias === null || positiveInt64(item.alias))) ?? true);
 }
 
-function schedule(value: unknown): value is LiveSchedule {
-  if (!record(value)) return false;
-  const identity = value.source === "platform"
-    ? integer(value.id, 1) && value.external_id === null
-    : value.source === "harness" && value.id === null &&
-      typeof value.external_id === "string" && value.external_id.length > 0;
-  return identity && typeof value.name === "string" && value.name.trim().length > 0 &&
-    (value.status === "scheduled" || value.status === "running" || value.status === "stopped" || value.status === "error") &&
-    (value.trigger_kind === "at" || value.trigger_kind === "cron" || value.trigger_kind === "every") &&
-    (value.cron_expr === null || typeof value.cron_expr === "string") &&
-    (value.interval_seconds === null || integer(value.interval_seconds, 1)) &&
-    (value.timezone === null || typeof value.timezone === "string") &&
-    scheduleInstant(value.run_at) && scheduleInstant(value.next_launch_at);
-}
-
-function subagent(value: unknown): boolean {
-  if (!record(value)) return false;
-  const source = value.source;
-  const identity = source === "harness"
-    ? (value.agent === undefined || value.agent === null) &&
-      typeof value.external_id === "string" && value.external_id.length > 0 && value.external_id.length <= 128 &&
-      (value.alias === undefined || value.alias === null) &&
-      value.display_to_user === false
-    : (source === undefined || source === "platform") &&
-      isAgentUuid(value.agent) &&
-      (value.external_id === undefined || value.external_id === null) &&
-      (value.alias === null || positiveInt64(value.alias)) &&
-      typeof value.display_to_user === "boolean";
-  return identity &&
-    (value.label === undefined || value.label === null || typeof value.label === "string") &&
-    (value.status === "running" || value.status === "idling") &&
-    HARNESSES.some((harness) => harness === value.harness) &&
-    typeof value.node === "string" && value.node.length > 0 &&
-    (value.model === undefined || value.model === null || typeof value.model === "string") &&
-    (value.started_at === undefined || scheduleInstant(value.started_at)) &&
-    (value.last_active_at === undefined || scheduleInstant(value.last_active_at)) &&
-    [value.active_shells_count, value.active_schedules_count, value.active_workers_count]
-      .every((count) => count === undefined || integer(count, 0));
-}
-
-function shell(value: unknown): value is LiveShell {
-  if (!record(value) || value.kind !== "shell" || value.status !== "running" ||
-      typeof value.inspectable !== "boolean") return false;
-  const identity = value.source === "platform"
-    ? typeof value.task_id === "string" && /^shell:[A-Za-z0-9_.:-]{1,128}$/.test(value.task_id) &&
-      (value.harness === undefined || value.harness === null) &&
-      integer(value.shell_session_id, 0)
-    : value.source === "harness" &&
-      typeof value.task_id === "string" && /^harness:[A-Za-z0-9_.:-]{1,128}$/.test(value.task_id) &&
-      (value.harness === undefined || value.harness === null || HARNESSES.some((harness) => harness === value.harness)) &&
-      (value.shell_session_id === undefined || value.shell_session_id === null) &&
-      !value.inspectable;
-  return identity &&
-    (value.label === undefined || value.label === null || typeof value.label === "string") &&
-    (value.started_at === undefined || scheduleInstant(value.started_at)) &&
-    (value.uptime_seconds === undefined || value.uptime_seconds === null || integer(value.uptime_seconds, 0)) &&
-    (value.expires_at === undefined || scheduleInstant(value.expires_at));
-}
-
-type OptionalSubagentField = "source" | "active_shells_count" | "active_schedules_count" | "active_workers_count";
-type LiveSubagentWire = Omit<LiveSubagent, OptionalSubagentField> & Partial<Pick<LiveSubagent, OptionalSubagentField>>;
-type LiveRosterRow = Omit<LiveChatAgent, "subagents"> & {
-  readonly host_model?: unknown;
-  readonly subagents?: readonly LiveSubagentWire[];
-};
-
-function agent(value: unknown): value is LiveRosterRow {
-  return record(value) && isAgentUuid(value.agent) &&
-    typeof value.node === "string" && value.node.length > 0 &&
-    typeof value.harness === "string" && value.harness.length > 0 &&
-    (value.alias === null || positiveInt64(value.alias)) &&
-    (value.kind === undefined || value.kind === "cluster" || value.kind === "external") &&
-    (value.status === undefined || value.status === "online" || value.status === "running" || value.status === "idling") &&
-    (value.client_name === undefined || value.client_name === null || typeof value.client_name === "string") &&
-    (value.last_seen_at === undefined || value.last_seen_at === null || scheduleInstant(value.last_seen_at)) &&
-    (value.label === null || displayText(value.label)) && displayText(value.llm_model) &&
-    displayText(value.reasoning_effort) &&
-    (value.spawned_at === undefined || (typeof value.spawned_at === "string" &&
-      /(?:Z|\+00:00)$/.test(value.spawned_at) && Number.isFinite(Date.parse(value.spawned_at)))) &&
-    (value.active_schedules === undefined || (Array.isArray(value.active_schedules) && value.active_schedules.every(schedule))) &&
-    (value.active_shells_count === undefined || integer(value.active_shells_count, 0)) &&
-    (value.shells === undefined || (Array.isArray(value.shells) && value.shells.every(shell))) &&
-    (value.active_workers_count === undefined || integer(value.active_workers_count, 0)) &&
-    (value.subagents === undefined || (Array.isArray(value.subagents) && value.subagents.every(subagent))) &&
-    validParent(value) && (value.chat_view == null || isChatView(value.chat_view)) &&
-    record(value.capabilities) && typeof value.capabilities.submit === "boolean" &&
-    typeof value.capabilities.stop === "boolean" &&
-    (value.capabilities.attachments === undefined || value.capabilities.attachments === true) &&
-    (value.capabilities.workspace_files === undefined || value.capabilities.workspace_files === true) &&
-    (value.capabilities.activity === undefined || value.capabilities.activity === true) &&
-    [value.capabilities.set_chat_visibility, value.capabilities.advance_chat_seen,
-      value.capabilities.mark_chat_unread, value.capabilities.clear_chat_unread]
-      .every((permission) => permission === undefined || typeof permission === "boolean");
-}
-
-function liveAgent(row: LiveRosterRow): LiveChatAgent {
-  const { subagents, ...fields } = row;
-  const agent = subagents === undefined ? fields : {
-    ...fields,
-    subagents: subagents.map((worker) => ({
+function liveAgent(row: LiveRosterAgentWire, hostModel: unknown): LiveChatAgent {
+  const settings = validateLiveHostModel(hostModel) ? hostModel : undefined;
+  return {
+    ...row,
+    kind: row.kind ?? undefined,
+    status: row.status ?? undefined,
+    parent: row.parent ?? undefined,
+    spawned_at: row.spawned_at ?? undefined,
+    llm_model: settings?.model ?? row.llm_model ?? undefined,
+    reasoning_effort: settings ? settings.reasoning_effort ?? undefined : row.reasoning_effort ?? undefined,
+    active_schedules: row.active_schedules ?? undefined,
+    active_workers_count: row.active_workers_count ?? undefined,
+    shells: row.shells ?? undefined,
+    subagents: row.subagents?.map((worker) => ({
       ...worker,
       source: worker.source ?? "platform",
       active_shells_count: worker.active_shells_count ?? 0,
@@ -205,29 +119,30 @@ function liveAgent(row: LiveRosterRow): LiveChatAgent {
       active_workers_count: worker.active_workers_count ?? 0,
     })),
   };
-  const rawModel = row.host_model;
-  if (!record(rawModel)) return agent;
-  const { model, reasoning_effort: effort } = rawModel;
-  if (typeof model !== "string" || !displayText(model) ||
-      (effort !== null && (typeof effort !== "string" || !displayText(effort)))) return agent;
-  return { ...agent, llm_model: model, reasoning_effort: effort ?? undefined };
 }
 
-export function readLiveRosterResult(value: unknown): {
+export function readLiveRosterResult(value: unknown, report: Report): {
   agents: LiveChatAgent[];
   incompleteNodes: ReadonlySet<string>;
 } {
-  if (!record(value) || !Array.isArray(value.agents) || !value.agents.every(agent) ||
-      new Set(value.agents.map(({ agent }) => agent)).size !== value.agents.length ||
-      !acyclicLineage(value.agents)) {
-    throw new Error("Invalid live Chat roster.");
+  if (!validateAgentRoster(value)) {
+    throw new Error(`Invalid live Chat roster: ${problem(validateAgentRoster)}.`);
   }
-  const nodes: unknown = value.incomplete_nodes;
-  if ("incomplete_nodes" in value && (!Array.isArray(nodes) ||
-      !nodes.every((node: unknown) => typeof node === "string" && node.trim().length > 0))) {
-    throw new Error("Invalid live Chat roster nodes.");
+  const agents: LiveChatAgent[] = [];
+  for (const [index, raw] of value.agents.entries()) {
+    const { host_model, ...row } = record(raw) ? raw : {};
+    if (!validateLiveRosterAgent(row)) {
+      report(`malformed roster row ${index + 1}: ${problem(validateLiveRosterAgent)}`);
+    } else if (!validRosterIdentity(row)) {
+      report(`roster row ${index + 1} has inconsistent IDs or activity sources`);
+    } else {
+      agents.push(liveAgent(row, host_model));
+    }
   }
-  return { agents: value.agents.map(liveAgent), incompleteNodes: new Set<string>(Array.isArray(nodes) ? nodes : []) };
+  if (new Set(agents.map(({ agent }) => agent)).size !== agents.length || !acyclicLineage(agents)) {
+    throw new Error("Invalid live Chat roster lineage.");
+  }
+  return { agents, incompleteNodes: new Set(value.incomplete_nodes) };
 }
 
 function readPriorMessages(value: readonly unknown[], cursor: number | null): readonly PriorChatMessage[] {

@@ -227,7 +227,7 @@ async def test_external_timeline_hides_non_user_displays_and_clears_unread(
     }
 
 
-def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path: Path) -> None:
+def test_external_roster_projects_online_mcp_agent_and_active_schedules(tmp_path: Path) -> None:
     db_path = ensure_host_db(tmp_path / "state")
     bridge = _StubBridge(db_path)
     ext_uuid = UUID("0190a000-0000-7000-8000-000000009099")
@@ -239,9 +239,6 @@ def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path
             connected_host="mini",
             now="2026-12-16T10:00:00Z",
             allocate_uuid=lambda: str(ext_uuid),
-        )
-        _ = conn.execute(
-            "UPDATE external_agents SET harness = 'antigravity' WHERE uuid = ?", (str(ext_uuid),)
         )
         trigger = ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=3600)
         active_id = insert_schedule(
@@ -278,9 +275,9 @@ def test_external_roster_projects_answer_questions_and_active_schedules(tmp_path
     roster = bridge.list_node_roster(live=True)
     assert len(roster) == 1
     row = roster[0]
-    assert row["harness"] == "antigravity"
-    assert _OBJ.validate_python(row["capabilities"])["answer_questions"] is True
-    assert row["active_schedules_count"] == 1
+    assert row["harness"] == "external_mcp"
+    assert row["status"] == "online"
+    assert _OBJ.validate_python(row["capabilities"])["submit"] is True
     schedules = TypeAdapter(list[dict[str, JsonValue]]).validate_python(row["active_schedules"])
     assert len(schedules) == 1
     assert schedules[0]["source"] == "platform"

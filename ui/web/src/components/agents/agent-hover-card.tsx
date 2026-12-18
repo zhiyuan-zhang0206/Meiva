@@ -240,9 +240,6 @@ export function CurrentAgentHoverCard({ agent, displayLabel }: { agent: LiveConv
             {agent.node && <span className="truncate font-mono">{agent.node}</span>}
           </p>
         )}
-        {agent.client_name && agent.client_name !== agent.label && (
-          <p className="truncate font-mono text-[10.5px] text-muted-foreground">{agent.client_name}</p>
-        )}
         {activeTime && (
           <p className="tabular-nums text-muted-foreground">{t("hoverActive", { time: activeTime })}</p>
         )}

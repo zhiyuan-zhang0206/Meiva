@@ -5,18 +5,14 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 export type AgentUuid = `${string}-${string}-${string}-${string}-${string}`;
 export type ConversationAddress = number | AgentUuid;
-export type AgentKind = NonNullable<Schemas["LiveOperatorAgent"]["kind"]>;
-export type LiveAgentStatus = "online" | NonNullable<Schemas["LiveOperatorAgent"]["status"]>;
+export type AgentKind = NonNullable<Schemas["LiveRosterAgent"]["kind"]>;
+export type LiveAgentStatus = NonNullable<Schemas["LiveRosterAgent"]["status"]>;
 
 export type LiveChatViewState = Schemas["ChatViewState"];
 export type LiveChatViewChange = DistributiveOmit<Schemas["ChatViewWrite"], "operation_key">;
 
-export interface LiveChatCapabilities {
-  readonly set_chat_visibility?: boolean;
-  readonly advance_chat_seen?: boolean;
-  readonly mark_chat_unread?: boolean;
-  readonly clear_chat_unread?: boolean;
-}
+export type LiveChatCapabilities = Pick<Schemas["LiveOperations"],
+  "set_chat_visibility" | "advance_chat_seen" | "mark_chat_unread" | "clear_chat_unread">;
 
 export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly agent: AgentUuid;
@@ -24,7 +20,6 @@ export interface LiveConversationLink extends Partial<LiveInspectorMetadata> {
   readonly label?: string | null;
   readonly kind?: AgentKind;
   readonly status?: LiveAgentStatus;
-  readonly client_name?: string | null;
   readonly last_seen_at?: string | null;
   readonly parent?: Omit<Schemas["LiveAgentParent"], "agent"> & { readonly agent: AgentUuid };
   readonly chat_view?: LiveChatViewState | null;

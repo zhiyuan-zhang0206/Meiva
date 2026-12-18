@@ -6,6 +6,7 @@
 // pick up the new schema (re-export names here are stable). The
 // pre-commit hook enforces codegen ↔ schema sync; drift fails the commit.
 
+import type { AgentUuid, LiveConversationLink } from "./chat-address";
 import type { ChatQuote } from "./types-quote";
 import type { components } from "./types-generated";
 
@@ -30,6 +31,17 @@ export interface AgentStepsSnapshot {
 
 type Schemas = components["schemas"];
 // Each schema a generated host wire validator checks, as `<Schema>Wire`.
+export type AgentRosterWire = Schemas["AgentRoster"];
+export type LiveHostModelWire = Schemas["LiveHostModel"];
+// Ajv leaves omitted worker fields absent. The view fills the Pydantic defaults.
+type RosterWorker = Schemas["LiveSubagent"];
+type WorkerDefaults = "source" | "active_shells_count" | "active_schedules_count" | "active_workers_count";
+type RosterWorkerWire = Omit<RosterWorker, WorkerDefaults> & Partial<Pick<RosterWorker, WorkerDefaults>>;
+export type LiveRosterAgentWire = Omit<Schemas["LiveRosterAgent"], "agent" | "parent" | "subagents"> & {
+  agent: AgentUuid;
+  parent?: LiveConversationLink["parent"] | null;
+  subagents?: RosterWorkerWire[] | null;
+};
 export type LiveTimelinePageWire = Schemas["LiveTimelinePage"];
 export type LiveTimelineEntryWire = Schemas["LiveTimelineEntry"];
 export type LiveCliTurnWire = Schemas["LiveCliTurn"];
