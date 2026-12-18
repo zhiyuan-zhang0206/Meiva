@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import plistlib
 import shlex
 import sys
 from collections.abc import Callable, Sequence
@@ -20,7 +19,7 @@ from pathlib import Path
 from typing import Final, Protocol
 
 from services.agent_runner.host_deploy.contracts import validate_node_name
-from services.agent_runner.host_deploy.plist import validate_clean_plist
+from services.agent_runner.host_deploy.plist import render_unit_plist
 
 from .cutover_bootstrap import Ops
 from .fleet_config import FleetHostTarget, load_fleet_config
@@ -84,29 +83,28 @@ def render_keeper_plist(
     *, host_home: Path, user_home: Path, node_name: str, extra_path: str
 ) -> bytes:
     current = host_home / "current"
-    payload: dict[str, object] = {
-        "Label": keeper_label(node_name),
-        "ProgramArguments": [
+    return render_unit_plist(
+        label=keeper_label(node_name),
+        program_arguments=[
             str(current / ".venv" / "bin" / "python"),
             "-m",
             "services.agent_runner.tailscale_keeper.keeper",
         ],
-        "StartInterval": START_INTERVAL_S,
-        "RunAtLoad": True,
-        "ProcessType": "Background",
-        "WorkingDirectory": str(host_home),
-        "StandardOutPath": str(host_home / "logs" / "tailscale-keeper.out.log"),
-        "StandardErrorPath": str(host_home / "logs" / "tailscale-keeper.err.log"),
-        "EnvironmentVariables": {
+        working_directory=host_home,
+        stdout_path=host_home / "logs" / "tailscale-keeper.out.log",
+        stderr_path=host_home / "logs" / "tailscale-keeper.err.log",
+        environment={
             "HOME": str(user_home),
             "PATH": extra_path,
             "MEIVA_HOME": str(host_home),
             "PYTHONPATH": str(current),
         },
-    }
-    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered)
-    return rendered
+        lifecycle={
+            "StartInterval": START_INTERVAL_S,
+            "RunAtLoad": True,
+            "ProcessType": "Background",
+        },
+    )
 
 
 def plan_target(ops: KeeperOps, target: FleetHostTarget) -> KeeperPlan:

@@ -175,6 +175,57 @@ def validate_clean_plist(plist_bytes: bytes, *, allowed_roots: Sequence[Path] = 
         )
 
 
+# A long-running unit: launchd starts it at load, restarts it when it exits (no faster than every
+# 5 seconds) and gives it 30 seconds to stop.
+SERVICE_LIFECYCLE: Final[Mapping[str, object]] = {
+    "KeepAlive": True,
+    "RunAtLoad": True,
+    "ThrottleInterval": 5,
+    "ExitTimeOut": 30,
+}
+
+
+def dump_plist(
+    payload: Mapping[str, object], *, allowed_roots: Sequence[Path] = (), sort_keys: bool = False
+) -> bytes:
+    """XML plist bytes of `payload`; raises ValueError when they name a legacy staging path."""
+    rendered = plistlib.dumps(dict(payload), fmt=plistlib.FMT_XML, sort_keys=sort_keys)
+    validate_clean_plist(rendered, allowed_roots=allowed_roots)
+    return rendered
+
+
+def render_unit_plist(
+    *,
+    label: str,
+    program_arguments: Sequence[str],
+    working_directory: Path,
+    stdout_path: Path,
+    stderr_path: Path,
+    environment: Mapping[str, str],
+    lifecycle: Mapping[str, object] = SERVICE_LIFECYCLE,
+    allowed_roots: Sequence[Path] = (),
+    sort_keys: bool = False,
+) -> bytes:
+    """The one LaunchAgent plist renderer: every Meiva unit is this shape.
+
+    Keys come in the order `Label`, `ProgramArguments`, the `lifecycle` keys, `WorkingDirectory`,
+    `StandardOutPath`, `StandardErrorPath`, `EnvironmentVariables`, unless `sort_keys` orders them.
+    """
+    return dump_plist(
+        {
+            "Label": label,
+            "ProgramArguments": list(program_arguments),
+            **lifecycle,
+            "WorkingDirectory": str(working_directory),
+            "StandardOutPath": str(stdout_path),
+            "StandardErrorPath": str(stderr_path),
+            "EnvironmentVariables": dict(environment),
+        },
+        allowed_roots=allowed_roots,
+        sort_keys=sort_keys,
+    )
+
+
 def render_host_plist(
     *,
     host_home: Path,
@@ -197,9 +248,9 @@ def render_host_plist(
     }
     if extra_env:
         env_vars.update(extra_env)
-    payload: dict[str, object] = {
-        "Label": label,
-        "ProgramArguments": [
+    return render_unit_plist(
+        label=label,
+        program_arguments=[
             str(python_bin.resolve()),
             str(entry_script.resolve()),
             "--home",
@@ -208,18 +259,11 @@ def render_host_plist(
             str(config_path.resolve()),
             *extra_args,
         ],
-        "KeepAlive": True,
-        "RunAtLoad": True,
-        "ThrottleInterval": 5,
-        "ExitTimeOut": 30,
-        "WorkingDirectory": str(resolved_home),
-        "StandardOutPath": str(logs_dir / "agent-host.out.log"),
-        "StandardErrorPath": str(logs_dir / "agent-host.err.log"),
-        "EnvironmentVariables": env_vars,
-    }
-    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered)
-    return rendered
+        working_directory=resolved_home,
+        stdout_path=logs_dir / "agent-host.out.log",
+        stderr_path=logs_dir / "agent-host.err.log",
+        environment=env_vars,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,21 +380,14 @@ def render_web_plist(
     if node_bin is not None:
         prog_args.extend(["--node-bin", str(node_bin.resolve())])
     prog_args.extend(extra_args)
-    payload: dict[str, object] = {
-        "Label": label,
-        "ProgramArguments": prog_args,
-        "KeepAlive": True,
-        "RunAtLoad": True,
-        "ThrottleInterval": 5,
-        "ExitTimeOut": 30,
-        "WorkingDirectory": str(resolved_home),
-        "StandardOutPath": str(logs_dir / "web.out.log"),
-        "StandardErrorPath": str(logs_dir / "web.err.log"),
-        "EnvironmentVariables": env_vars,
-    }
-    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered)
-    return rendered
+    return render_unit_plist(
+        label=label,
+        program_arguments=prog_args,
+        working_directory=resolved_home,
+        stdout_path=logs_dir / "web.out.log",
+        stderr_path=logs_dir / "web.err.log",
+        environment=env_vars,
+    )
 
 
 def render_deploy_plist(
@@ -372,25 +409,22 @@ def render_deploy_plist(
         "MEIVA_HOME": str(resolved_home),
         "PYTHONPATH": str(source_root.resolve()),
     }
-    payload: dict[str, object] = {
-        "Label": label,
-        "ProgramArguments": [
+    return render_unit_plist(
+        label=label,
+        program_arguments=[
             str(_normalize_executable_path(python_bin)),
             "-m",
             "services.agent_runner.host_deploy.updater",
             "--spec",
             str(spec_path.resolve()),
         ],
-        "KeepAlive": False,
-        "RunAtLoad": True,
-        "WorkingDirectory": str(resolved_home),
-        "StandardOutPath": str(logs_dir / f"deploy-{validate_release_id(release_id)}.out.log"),
-        "StandardErrorPath": str(logs_dir / f"deploy-{validate_release_id(release_id)}.err.log"),
-        "EnvironmentVariables": env_vars,
-    }
-    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered, allowed_roots=(resolved_home,))
-    return rendered
+        working_directory=resolved_home,
+        stdout_path=logs_dir / f"deploy-{validate_release_id(release_id)}.out.log",
+        stderr_path=logs_dir / f"deploy-{validate_release_id(release_id)}.err.log",
+        environment=env_vars,
+        lifecycle={"KeepAlive": False, "RunAtLoad": True},
+        allowed_roots=(resolved_home,),
+    )
 
 
 def render_sidecar_plist(
@@ -415,9 +449,9 @@ def render_sidecar_plist(
     }
     if extra_env:
         env_vars.update(extra_env)
-    payload: dict[str, object] = {
-        "Label": label,
-        "ProgramArguments": [
+    return render_unit_plist(
+        label=label,
+        program_arguments=[
             str(python_bin.resolve()),
             str(entry_script.resolve()),
             "--home",
@@ -427,18 +461,11 @@ def render_sidecar_plist(
             "--",
             *daemon_args,
         ],
-        "KeepAlive": True,
-        "RunAtLoad": True,
-        "ThrottleInterval": 5,
-        "ExitTimeOut": 30,
-        "WorkingDirectory": str(resolved_home if working_directory is None else working_directory),
-        "StandardOutPath": str(resolved_home / "logs" / f"sidecar-{kind}.out.log"),
-        "StandardErrorPath": str(resolved_home / "logs" / f"sidecar-{kind}.err.log"),
-        "EnvironmentVariables": env_vars,
-    }
-    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered)
-    return rendered
+        working_directory=resolved_home if working_directory is None else working_directory,
+        stdout_path=resolved_home / "logs" / f"sidecar-{kind}.out.log",
+        stderr_path=resolved_home / "logs" / f"sidecar-{kind}.err.log",
+        environment=env_vars,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -569,9 +596,9 @@ def render_cloudflared_plist(
     extra_path: str = DEFAULT_EXTRA_PATH,
 ) -> bytes:
     resolved_home = host_home.resolve()
-    payload: dict[str, object] = {
-        "Label": cloudflared_plist_label(node_name),
-        "ProgramArguments": [
+    return render_unit_plist(
+        label=cloudflared_plist_label(node_name),
+        program_arguments=[
             str(cloudflared_bin),
             "tunnel",
             "--config",
@@ -579,18 +606,11 @@ def render_cloudflared_plist(
             "--no-autoupdate",
             "run",
         ],
-        "KeepAlive": True,
-        "RunAtLoad": True,
-        "ThrottleInterval": 5,
-        "ExitTimeOut": 30,
-        "WorkingDirectory": str(resolved_home),
-        "StandardOutPath": str(resolved_home / "logs" / "cloudflared.out.log"),
-        "StandardErrorPath": str(resolved_home / "logs" / "cloudflared.err.log"),
-        "EnvironmentVariables": {"HOME": str(user_home.resolve()), "PATH": extra_path},
-    }
-    rendered = plistlib.dumps(payload, fmt=plistlib.FMT_XML, sort_keys=False)
-    validate_clean_plist(rendered)
-    return rendered
+        working_directory=resolved_home,
+        stdout_path=resolved_home / "logs" / "cloudflared.out.log",
+        stderr_path=resolved_home / "logs" / "cloudflared.err.log",
+        environment={"HOME": str(user_home.resolve()), "PATH": extra_path},
+    )
 
 
 # The release marker differs on every commit; counting it would restart everything each time.

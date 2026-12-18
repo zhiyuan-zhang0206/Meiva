@@ -4,4 +4,5 @@ exports = ["agent_runner", "derived", "desktop", "entrypoints", "external_bridge
 "agent_runner" = ["derived", "desktop"]
 "derived" = ["pidfile.py"]
 "entrypoints" = ["desktop"]
+"external_bridge" = ["agent_runner"]
 "tests" = ["derived", "desktop", "pidfile.py"]
