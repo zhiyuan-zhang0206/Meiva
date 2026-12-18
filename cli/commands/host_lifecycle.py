@@ -15,10 +15,13 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.options import options
 from base.host.boundary.untyped import object_of
 from base.host.host_bootstrap import DEFAULT_HOST_PORT
-from cli.database.host_node import host_config_in, host_home
 from cli.database.runtime import CommandRuntime
-from services.agent_runner.host_deploy import CoreNodeDeployer, host_plist_label
-from services.agent_runner.host_deploy.node_deploy import running_host_local_endpoint
+from services.agent_runner.host_deploy import (
+    CoreHostDeployer,
+    host_plist_label,
+    resolve_host_config_path,
+    running_host_local_endpoint,
+)
 
 _ARGS = TypeAdapter(list[str])
 
@@ -58,11 +61,11 @@ def cmd_host_lifecycle(runtime: CommandRuntime, *, start: bool) -> int:
 
     try:
         user_home = runtime.session.user_home
-        home = host_home(runtime.host.environ, user_home=user_home)
-        config_path = host_config_in(home)
+        home = runtime.host_home
+        config_path = resolve_host_config_path(home)
         label = host_plist_label(runtime.machine.name())
         plist = user_home / "Library" / "LaunchAgents" / f"{label}.plist"
-        deployer = CoreNodeDeployer(
+        deployer = CoreHostDeployer(
             home=home,
             config_path=config_path,
             user_home=user_home,

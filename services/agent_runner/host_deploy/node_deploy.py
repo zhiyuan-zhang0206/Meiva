@@ -244,7 +244,7 @@ def run_host_preflight(
 
 
 @dataclass(slots=True)
-class CoreNodeDeployer:
+class CoreHostDeployer:
     home: Path
     config_path: Path
     user_home: Path

@@ -16,6 +16,7 @@ from .contracts import (
     SubprocessRunner,
     UrlProbe,
     format_release_id,
+    resolve_host_config_path,
     validate_node_name,
     validate_release_id,
 )
@@ -60,8 +61,9 @@ from .launchd import (
 from .node_deploy import (
     DEFAULT_HOST_LABEL,
     AgentRegistryMissingError,
-    CoreNodeDeployer,
+    CoreHostDeployer,
     read_active_agent_ids,
+    running_host_local_endpoint,
 )
 from .peer_client import (
     PeerControllerConfig,
@@ -125,7 +127,7 @@ __all__ = [
     "ActivateSpec",
     "AgentRegistryMissingError",
     "Clock",
-    "CoreNodeDeployer",
+    "CoreHostDeployer",
     "DeployActionRequest",
     "DeployPrepareRequest",
     "DeployResult",
@@ -190,7 +192,9 @@ __all__ = [
     "render_deploy_plist",
     "render_host_plist",
     "render_web_plist",
+    "resolve_host_config_path",
     "run_transient_update",
+    "running_host_local_endpoint",
     "safe_extract_tar_gz",
     "select_releases_to_prune",
     "sign_deploy_action",
