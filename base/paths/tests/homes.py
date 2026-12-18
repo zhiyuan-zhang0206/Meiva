@@ -1,8 +1,11 @@
 """Isolated bare and default-home fixtures, declared beside their consumers."""
 
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+from base.paths.scratch import SYSTEM_SCRATCH
 
 
 # meiva:note
@@ -46,6 +49,22 @@ def unit_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     `pytestmark = pytest.mark.usefixtures("installed_machine_identity")`.
     """
     return point_home(monkeypatch, tmp_path)
+
+
+# meiva:note
+# `unit_home` at a short path under `/tmp`, removed after the test.
+#
+# Registered under the name `unit_home`: a module whose tests start or fake a pty-sessions
+# service imports it (`short_unit_home as short_unit_home`) in place of `unit_home`, and its
+# tests keep taking `unit_home`. Under pytest's
+# `tmp_path` (a long TMPDIR or user name) `<home>/run/pty-sessions.sock` passes the
+# sun_path bound and the service binds in the user's shared `/tmp/meiva-pty-<uid>`
+# fallback, the directory the user's live services also use; under this home every
+# socket stays inside the test's own directory.
+@pytest.fixture(name="unit_home")
+def short_unit_home(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    with SYSTEM_SCRATCH.make(prefix="meiva-home-", parent=Path("/tmp")) as home:  # noqa: S108
+        yield point_home(monkeypatch, home.resolve())
 
 
 @pytest.fixture

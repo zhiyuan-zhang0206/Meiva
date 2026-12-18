@@ -29,6 +29,7 @@ from base.cluster.authority.peer_contract.tests.signing import (
     verify_document,
 )
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
+from base.host.tests.short_tmp import short_tmp as short_tmp
 from base.paths import repo_root, run_dir
 from base.sessions.backend import PtySessionBackend
 from base.sessions.pty.client import PtyClientConfig
@@ -217,8 +218,8 @@ async def _assert_activity_shell_count(activity: OperatorActivity, expected: int
 
 
 @pytest.mark.asyncio
-async def test_codeact_shells_lifecycle_and_active_counts(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
+async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> None:
+    home = short_tmp.resolve()
     workspace = (home / "workspace").resolve()
     workspace.mkdir()
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
@@ -280,8 +281,8 @@ async def test_codeact_shells_lifecycle_and_active_counts(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
-async def test_ttl_reaper_kills_expired_pty_session(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
+async def test_ttl_reaper_kills_expired_pty_session(short_tmp: Path) -> None:
+    home = short_tmp.resolve()
     workspace = (home / "workspace").resolve()
     workspace.mkdir()
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
@@ -317,8 +318,8 @@ async def test_ttl_reaper_kills_expired_pty_session(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_background_delivers_completion_inbox_and_wakes(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
+async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Path) -> None:
+    home = short_tmp.resolve()
     workspace = (home / "workspace").resolve()
     workspace.mkdir()
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))

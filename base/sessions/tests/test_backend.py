@@ -11,6 +11,7 @@ import pytest
 from base.clock import SYSTEM_TIMERS
 from base.config.domains.services.settings import ServiceSettings
 from base.host.env.registry import process_environment
+from base.paths.tests.homes import short_unit_home as short_unit_home
 from base.sessions.backend import (
     PosixProcSessionBackend,
     PtySessionBackend,

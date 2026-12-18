@@ -7,6 +7,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from base.host.tests.short_tmp import short_tmp as short_tmp
 from base.paths import repo_root, run_dir
 from base.sessions.backend import PtySessionBackend
 from base.sessions.pty.client import PtyClientConfig
@@ -20,8 +21,10 @@ def test_pty_daemon_parse_args_defaults_to_none(tmp_path: Path) -> None:
     assert pty_daemon.parse_args(["--home", str(example)]) == example
 
 
-def test_pty_daemon_home_cli_binds_under_explicit_node_home(tmp_path: Path) -> None:
-    node_home = (tmp_path / "node-home").resolve()
+def test_pty_daemon_home_cli_binds_under_explicit_node_home(
+    tmp_path: Path, short_tmp: Path
+) -> None:
+    node_home = (short_tmp / "node-home").resolve()
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": os.environ.get("HOME", str(tmp_path)),

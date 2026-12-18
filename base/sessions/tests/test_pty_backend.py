@@ -32,6 +32,7 @@ from base.config.domains.services.settings import ServiceSettings
 from base.host.atomic_io import SYSTEM_FS, AtomicWriter
 from base.host.env.registry import process_environment
 from base.paths import meiva_home
+from base.paths.tests.homes import short_unit_home as short_unit_home
 from base.sessions.backend import PosixProcSessionBackend, PtySessionBackend
 from base.sessions.env_forwarding import forward_env_dict
 from base.sessions.protocol import SessionBackend
@@ -114,7 +115,8 @@ def test_new_session_starts_a_login_shell_in_the_cwd(unit_home: Path) -> None:
     (info,) = client.list_sessions(socket_path=service_socket())
     assert (info.name, info.cwd) == (_NAME, str(cwd))
     assert info.cmd.endswith("bash -l -i")
-    assert shell_process(_NAME).cwd() == str(cwd.resolve())
+    # The forked child changes directory just before it execs the shell.
+    assert wait_for(lambda: shell_process(_NAME).cwd() == str(cwd.resolve()))
 
 
 @pytest.mark.usefixtures("pty_service")
